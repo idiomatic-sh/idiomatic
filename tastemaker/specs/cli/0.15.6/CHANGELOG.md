@@ -1,0 +1,33 @@
+## 0.15.6
+
+Enforce one factory per injectable component, static dispatch and caller-selected dependencies.
+
+## 0.15.5
+
+Expose construction through src/factory.rs and keep implementation choices at the edge.
+
+## 0.15.4
+
+Check binary startup, resource dispatch and edge forwarding. Include timing observers in first-render checks.
+
+## 0.15.3
+
+Name required Rust inputs in the scaffold and check unfinished slots with Tastemaker. Determine the output layout from its own files without matching any package name.
+
+## 0.15.2
+
+Use the command composition scaffold.
+
+## 0.15.1
+
+- Pin tm 0.1.4-compatible child spec and rule versions.
+
+# cli 0.15.0
+
+- Pin `idiomatic.arch/command@0.3.0`.
+- Place optional hexagonal presentation render modules at `src/output/render.rs` and `src/output/render/{*file}`, and allow `src/resources.rs` to invoke `crate::output::render::factory`.
+- Update `commands`, `edge`, `outcome`, `outcome-remedy`, `output`, `output-pager`, `output-progress`, `resource`, and `command-module` templates so injected v2 CLIs (with `pub(crate)` internal modules, `Edge<I>`, `CliRunner`, `QueryDispatcher`, and injected `ProgressSlot` with zero process-global statics) validate cleanly.
+
+# cli 0.14.2
+
+Test support stays inside the crate under test.

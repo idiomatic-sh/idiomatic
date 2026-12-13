@@ -739,6 +739,7 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
         if product == "ryo":
             for tool_id in (
                 "port-contracts",
+                "operator-baseline",
                 "collection-contracts",
                 "component-replays",
                 "replay-audit",
@@ -747,7 +748,7 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
                 tool = product_tools[tool_id]
                 assert {"pr", "pr-main", "pr-test"} <= set(tool["groups"])
                 assert "target" not in tool
-                if tool_id in {"collection-contracts", "replay-audit"}:
+                if tool_id in {"operator-baseline", "collection-contracts", "replay-audit"}:
                     assert "check" in tool["groups"]
                 script = tool_id.replace("-", "_")
                 assert tool["run"] == ["python3", f"../../ci/scripts/checks/{script}.py"]

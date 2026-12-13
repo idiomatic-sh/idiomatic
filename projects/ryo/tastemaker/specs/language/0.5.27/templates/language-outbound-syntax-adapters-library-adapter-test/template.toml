@@ -1,0 +1,287 @@
+description = "A file of a syntax adapter, the implementation of the syntax port for one parser library: `src/outbound/syntax/adapters/<library>/adapter_test.rs`."
+why = "The language is complete or says what it lacks: this file is placed at count 1 for every language, so a language added by its directory has it from the first scaffold, in the shape every other language has, and a language that lacks it is a finding at the language. The template asks for the declarations the file makes; the bodies and the language's words are the author's."
+content = '''
+{% if scaffold | default(false) -%}
+//! Check the real parser through the syntax port contract.
+
+use crate::cases::{Case, CaseName, Expect, Word, run};
+
+enum Input {
+    Text(&'static str, &'static str),
+    Standard(&'static str),
+}
+
+const STANDARD: &str = "tests/fixtures/standard";
+type Value = compile_error!("TM: specify the expected result type");
+type Failure = compile_error!("TM: specify the refusal type");
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName(compile_error!("TM: name the successful operation")),
+        word: Word::Succeeds,
+        input: compile_error!("TM: construct a representative input"),
+        expect: Expect::Value(compile_error!("TM: state the independent expected answer")),
+    },
+];
+
+fn subject(input: Input) -> Result<Value, Failure> {
+    compile_error!("TM: exercise the real parser through the syntax port contract")
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+{% else -%}
+//! The `{{ library }}` adapter of the syntax port: the port's contract rows run through it, then the cases specific to it.
+
+use crate::fixtures::contract::QuietKit;
+use ryo_language::{FileTreeFactory, FileTrees as _};
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::syntax::kind_name;
+use crate::outbound::syntax::fixtures::contract::{check, elements_of, output};
+
+/// Compare source text or the pinned standard with a complete preorder sequence.
+enum Input {
+    Text(&'static str, &'static str),
+    Standard(&'static str),
+}
+
+type Value = bool;
+type Failure = ();
+
+const STANDARD: &str = "tests/fixtures/standard";
+
+/// The rows of what is specific to this adapter.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("an_empty_file_is_its_root_alone"),
+        word: Word::Succeeds,
+        input: || Input::Text("", "source-file"),
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("the_text_of_a_file_is_a_token_under_its_root"),
+        word: Word::Succeeds,
+        input: || Input::Text("a", "source-file text"),
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("pinned_standard_has_a_root_and_text"),
+        word: Word::Succeeds,
+        input: || Input::Standard("source-file text"),
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("a_missing_token_is_a_difference"),
+        word: Word::Succeeds,
+        input: || Input::Standard("source-file"),
+        expect: Expect::Value(false),
+    },
+];
+
+fn subject(input: Input) -> Value {
+    let pinned;
+    let (text, expected) = match input {
+        Input::Text(text, expected) => (text, expected),
+        Input::Standard(expected) => {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(STANDARD).join("README.md");
+            pinned = std::fs::read_to_string(path).expect("the pinned standard is readable");
+            (pinned.as_str(), expected)
+        }
+    };
+    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    let mut adapter = super::factory::new(QuietKit, output(&mut tree));
+    let shown = elements_of(&mut adapter, text)
+        .iter()
+        .map(|(kind, _)| <&str>::from(kind_name(*kind)))
+        .collect::<Vec<_>>()
+        .join(" ");
+    shown == expected
+}
+
+#[test]
+fn succeeds() {
+    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    let mut adapter = super::factory::new(QuietKit, output(&mut tree));
+    check(&mut adapter);
+    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+{% endif -%}
+'''
+
+[params]
+lang = { type = "identifier", from = "directory-name", description = "The language, its directory's name." }
+
+[given]
+file = 'src/outbound/syntax/adapters/{library}/adapter_test.rs'
+params = { lang = 'demo' }
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.files.'src/outbound/syntax/adapters/demo_parser/adapter_test.rs' = '''
+//! The `demo_parser` adapter of the syntax port: the port's contract rows run through it, then the cases specific to it.
+
+use crate::fixtures::contract::QuietKit;
+use ryo_language::{FileTreeFactory, FileTrees as _};
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::syntax::kind_name;
+use crate::outbound::syntax::fixtures::contract::{check, elements_of, output};
+
+/// Compare source text or the pinned standard with a complete preorder sequence.
+enum Input {
+    Text(&'static str, &'static str),
+    Standard(&'static str),
+}
+
+type Value = bool;
+type Failure = ();
+
+const STANDARD: &str = "tests/fixtures/standard";
+
+/// The rows of what is specific to this adapter.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("an_empty_file_is_its_root_alone"),
+        word: Word::Succeeds,
+        input: || Input::Text("", "source-file"),
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("the_text_of_a_file_is_a_token_under_its_root"),
+        word: Word::Succeeds,
+        input: || Input::Text("a", "source-file text"),
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("pinned_standard_has_a_root_and_text"),
+        word: Word::Succeeds,
+        input: || Input::Standard("source-file text"),
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("a_missing_token_is_a_difference"),
+        word: Word::Succeeds,
+        input: || Input::Standard("source-file"),
+        expect: Expect::Value(false),
+    },
+];
+
+fn subject(input: Input) -> Value {
+    let pinned;
+    let (text, expected) = match input {
+        Input::Text(text, expected) => (text, expected),
+        Input::Standard(expected) => {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(STANDARD).join("README.md");
+            pinned = std::fs::read_to_string(path).expect("the pinned standard is readable");
+            (pinned.as_str(), expected)
+        }
+    };
+    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    let mut adapter = super::factory::new(QuietKit, output(&mut tree));
+    let shown = elements_of(&mut adapter, text)
+        .iter()
+        .map(|(kind, _)| <&str>::from(kind_name(*kind)))
+        .collect::<Vec<_>>()
+        .join(" ");
+    shown == expected
+}
+
+#[test]
+fn succeeds() {
+    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    let mut adapter = super::factory::new(QuietKit, output(&mut tree));
+    check(&mut adapter);
+    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry more than its template.'
+given.files.'src/outbound/syntax/adapters/demo_parser/adapter_test.rs' = '''
+//! The `demo_parser` adapter of the syntax port: the port's contract rows run through it, then the cases specific to it.
+
+use crate::fixtures::contract::QuietKit;
+use ryo_language::{FileTreeFactory, FileTrees as _};
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::syntax::kind_name;
+use crate::outbound::syntax::fixtures::contract::{check, elements_of, output};
+
+/// Compare source text or the pinned standard with a complete preorder sequence.
+enum Input {
+    Text(&'static str, &'static str),
+    Standard(&'static str),
+}
+
+type Value = bool;
+type Failure = ();
+
+const STANDARD: &str = "tests/fixtures/standard";
+
+/// The rows of what is specific to this adapter.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("an_empty_file_is_its_root_alone"),
+        word: Word::Succeeds,
+        input: || Input::Text("", "source-file"),
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("the_text_of_a_file_is_a_token_under_its_root"),
+        word: Word::Succeeds,
+        input: || Input::Text("a", "source-file text"),
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("pinned_standard_has_a_root_and_text"),
+        word: Word::Succeeds,
+        input: || Input::Standard("source-file text"),
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("a_missing_token_is_a_difference"),
+        word: Word::Succeeds,
+        input: || Input::Standard("source-file"),
+        expect: Expect::Value(false),
+    },
+];
+
+fn subject(input: Input) -> Value {
+    let pinned;
+    let (text, expected) = match input {
+        Input::Text(text, expected) => (text, expected),
+        Input::Standard(expected) => {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(STANDARD).join("README.md");
+            pinned = std::fs::read_to_string(path).expect("the pinned standard is readable");
+            (pinned.as_str(), expected)
+        }
+    };
+    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    let mut adapter = super::factory::new(QuietKit, output(&mut tree));
+    let shown = elements_of(&mut adapter, text)
+        .iter()
+        .map(|(kind, _)| <&str>::from(kind_name(*kind)))
+        .collect::<Vec<_>>()
+        .join(" ");
+    shown == expected
+}
+
+#[test]
+fn succeeds() {
+    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    let mut adapter = super::factory::new(QuietKit, output(&mut tree));
+    check(&mut adapter);
+    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+// More.
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'language-outbound-syntax-adapters-library-adapter-test#count', path = '.' },
+]

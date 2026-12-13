@@ -62,9 +62,9 @@ class SurfaceTests(unittest.TestCase):
                 pub mod factory;
                 pub use factory as alternate;
                 pub use factory::*;
-                pub use ryo_other::factory::build as build_other;
+                pub use ryo_other::factory::new as build_other;
             """)
-            (root / "factory.rs").write_text("pub fn build() -> impl Copy { 0 }")
+            (root / "factory.rs").write_text("pub fn new() -> impl Copy { 0 }")
             before, dropped = surface.scan("sdk", root)
             self.assertEqual(before["use"], 3)
             self.assertEqual(dict(dropped), {"use": 3})
@@ -73,15 +73,24 @@ class SurfaceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "crates/providers/example").mkdir(parents=True)
-            (root / "crates/tool").mkdir()
+            (root / "crates/providers/group/inner").mkdir(parents=True)
             (root / "tastemaker.toml").write_text("""
                 [[specs]]
                 spec = "idiomatic.ryo/language-crate"
-                include = ["crates/providers/{lang}"]
+                include = ["crates/providers/{lang}", "crates/providers/group/inner"]
+                exclude = ["crates/providers/group"]
             """)
             self.assertEqual(
                 surface.placements(root / "crates"), {"providers/example": "language"}
             )
+            manifest = root / "tastemaker.toml"
+            manifest.write_text(
+                manifest.read_text().replace(
+                    '"crates/providers/group"', '{ placed-by = "x" }'
+                )
+            )
+            with self.assertRaisesRegex(ValueError, "path exclusion"):
+                surface.placements(root / "crates")
         self.assertFalse(surface.admits("domain", ("x", "types"), "mod", True))
         self.assertFalse(surface.admits("cli", ("resources", "Alias"), "type", True))
 
@@ -89,7 +98,8 @@ class SurfaceTests(unittest.TestCase):
         for role in ("domain", "domain-adapter", "workflow", "sdk", "language", "cli"):
             with self.subTest(role=role):
                 self.assertTrue(surface.admits(role, ("factory",), "mod"))
-                self.assertTrue(surface.admits(role, ("factory", "linked"), "fn"))
+                self.assertTrue(surface.admits(role, ("factory", "new"), "fn"))
+                self.assertFalse(surface.admits(role, ("factory", "linked"), "fn"))
                 self.assertFalse(surface.admits(role, ("factory", "Worker"), "type"))
                 self.assertFalse(surface.admits(role, ("composition",), "mod"))
 
@@ -113,8 +123,8 @@ class SurfaceTests(unittest.TestCase):
             ("workflow", "inbound::Hidden", "type", False),
             ("language", "parse", "fn", False),
             ("language", "register", "fn", False),
-            ("language", "factory::register_with_settings", "fn", True),
-            ("language", "factory::linked_with_settings", "fn", True),
+            ("language", "factory::register_with_settings", "fn", False),
+            ("language", "factory::linked_with_settings", "fn", False),
             ("language", "factory::other", "fn", False),
             ("language", "GoPoint", "use", False),
             ("language", "settings::types::Setting", "type", True),

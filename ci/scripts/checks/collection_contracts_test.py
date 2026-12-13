@@ -235,3 +235,200 @@ def test_moving_a_production_member_requires_a_covering_scope(tmp_path, role):
     assert (
         len(placements(tmp_path, [directory], [covered], old, renames)[directory]) == 2
     )
+
+
+NESTED = {
+    "spec": "idiomatic.ryo/demo-crate",
+    "include": ["crates/{crate}"],
+}
+BINDING = """
+[[specs]]
+spec = "idiomatic.ryo/collection-contracts@0.3.0"
+include = ["src/*/collections/{collection}"]
+params = { shape = "function", checker = "crate::cases::check_{stem}", entry = "{stem}_contract" }
+"""
+
+
+def write_nested_role(root, content=BINDING):
+    (root / "tastemaker.toml").write_text(
+        '[[specs]]\nspec = "idiomatic.ryo/demo-crate"\ninclude = ["crates/{crate}"]\n'
+    )
+    (root / "tastemaker.lock").write_text(
+        '[packages."idiomatic.ryo".specs]\ndemo-crate = "1.2.3"\n'
+    )
+    definition = root / "tastemaker/specs/demo-crate/1.2.3/spec.toml"
+    definition.parent.mkdir(parents=True)
+    definition.write_text(content)
+    return definition
+
+
+def test_named_collections_follow_production_declarations(tmp_path):
+    write_nested_role(tmp_path)
+    crate = tmp_path / "crates/another"
+    collection = crate / "src/measure/collections/indices"
+    (collection / "value").mkdir(parents=True)
+    (collection / "value/item.rs").touch()
+    interface = collection / "interface.rs"
+    interface.write_text(
+        "trait IndicesItem { const NAME: crate::names::RowIndexName; }"
+    )
+    expected = placements(tmp_path, [crate], [NESTED])[crate]
+    module = "measure::collections::indices::value"
+    assert expected == {
+        f"{module}::item_test::row_index_contract": Contract(
+            "cases::check_row_index", f"{module}::item", "function"
+        )
+    }
+    interface.write_text("trait IndicesItem { const KEY: Key; }")
+    with pytest.raises(ValueError, match="missing or ambiguous"):
+        placements(tmp_path, [crate], [NESTED])
+    interface.write_text("trait IndicesItem { const NAME: Option<Key>; }")
+    with pytest.raises(ValueError, match="unsupported collection identity"):
+        placements(tmp_path, [crate], [NESTED])
+
+
+def test_output_contract_follows_owning_module(tmp_path):
+    write_nested_role(
+        tmp_path,
+        """
+[[specs]]
+spec = "idiomatic.ryo/collection-contracts"
+include = ["src/output/{output}/adapters"]
+params = { shape = "method", checker = "crate::output::{output}::contract::{Output}ContractCase::check", entry = "{output}_contract" }
+""",
+    )
+    crate = tmp_path / "crates/client"
+    member = crate / "src/output/query_log/adapters/text"
+    member.mkdir(parents=True)
+    (member / "adapter.rs").touch()
+    module = "output::query_log::adapters::text"
+    assert placements(tmp_path, [crate], [NESTED])[crate] == {
+        f"{module}::adapter_test::query_log_contract": Contract(
+            "output::query_log::contract::QueryLogContractCase::check",
+            f"{module}::adapter",
+            "method",
+        )
+    }
+
+
+@pytest.mark.parametrize(
+    ("replacement", "message"),
+    [
+        ("", "removed collection contracts"),
+        (BINDING.replace("cases::", "wrong::"), "changed collection contract"),
+        (BINDING.replace("function", "method"), "changed collection contract"),
+        (BINDING.replace("_contract", "_other"), "changed collection contract"),
+    ],
+)
+def test_nested_base_policy_survives_edits(tmp_path, replacement, message):
+    def git(*args):
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init")
+    root = tmp_path / "project"
+    root.mkdir()
+    definition = write_nested_role(root)
+    directory = root / "crates/demo"
+    collection = directory / "src/measure/collections/indices"
+    (collection / "value").mkdir(parents=True)
+    (collection / "value/item.rs").write_text("struct Value;")
+    (collection / "interface.rs").write_text("trait IndicesItem { const NAME: Index; }")
+    git("add", ".")
+    git(
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=test@example.org",
+        "commit",
+        "-m",
+        "base",
+    )
+    definition.write_text(replacement)
+    previous, renamed = base_scope(root, "HEAD")
+    with pytest.raises(ValueError, match=message):
+        placements(root, [directory], [NESTED], previous, renamed)
+
+
+def test_exclusions_are_relative_to_each_placement(tmp_path):
+    write_nested_role(
+        tmp_path,
+        BINDING.replace(
+            "params =", 'exclude = ["src/catalog/collections/schema"]\nparams ='
+        ),
+    )
+    spec = dict(
+        NESTED,
+        include=["crates/{name}", "crates/{name}/interface"],
+        exclude=["crates/table"],
+    )
+    # Neither excluded folder has an interface. Only the nested crate owes a contract.
+    (tmp_path / "crates/table/src/catalog/collections/index/one").mkdir(parents=True)
+    crate = tmp_path / "crates/table/interface"
+    (crate / "src/catalog/collections/schema/one").mkdir(parents=True)
+    collection = crate / "src/run/collections/schema"
+    (collection / "one").mkdir(parents=True)
+    (collection / "one/item.rs").touch()
+    (collection / "interface.rs").write_text(
+        "trait SchemaItem { const NAME: HTTPName; }"
+    )
+    assert placements(tmp_path, [crate], [spec]) == {}
+    nested = dict(NESTED, include=["crates/{name}/interface"])
+    expected = placements(tmp_path, [crate], [spec, nested])[crate]
+    assert list(expected) == ["run::collections::schema::one::item_test::http_contract"]
+
+
+@pytest.mark.parametrize(
+    ("interface", "message"),
+    [
+        (None, "missing collection interface"),
+        ("trait ThingsItem { fn apply(&self); }", "missing or ambiguous"),
+        (
+            "trait ThingsItem { const NAME: Option<Key>; }",
+            "unsupported collection identity",
+        ),
+        (
+            "use crate::names::RowIndexName as Idx; trait ThingsItem { const NAME: Idx; }",
+            "unsupported collection identity",
+        ),
+        (
+            "trait ThingsItem { fn run() { const NAME: Key = KEY; } }",
+            "missing or ambiguous",
+        ),
+        ("trait ThingsItem { /* const NAME: Key; */ }", "missing or ambiguous"),
+    ],
+)
+def test_malformed_collection_cannot_opt_out(tmp_path, interface, message):
+    write_nested_role(tmp_path)
+    crate = tmp_path / "crates/demo"
+    collection = crate / "src/demo/collections/things"
+    (collection / "one").mkdir(parents=True)
+    (collection / "one/item.rs").touch()
+    if interface is not None:
+        (collection / "interface.rs").write_text(interface)
+    with pytest.raises(ValueError, match=message):
+        placements(tmp_path, [crate], [NESTED])
+
+
+def test_method_before_name_and_acronym(tmp_path):
+    write_nested_role(tmp_path)
+    crate = tmp_path / "crates/demo"
+    collection = crate / "src/demo/collections/things"
+    (collection / "one").mkdir(parents=True)
+    (collection / "one/item.rs").touch()
+    (collection / "interface.rs").write_text("""
+        pub trait ThingsItem {
+            fn run(&self) { if ready() { do_work(); } }
+            const NAME: crate::names::HTTPStatusName;
+        }
+    """)
+    expected = placements(tmp_path, [crate], [NESTED])[crate]
+    assert list(expected) == [
+        "demo::collections::things::one::item_test::http_status_contract"
+    ]
+
+
+def test_unpinned_crate_spec_has_a_diagnostic(tmp_path):
+    write_nested_role(tmp_path)
+    (tmp_path / "tastemaker.lock").write_text('[packages."idiomatic.ryo".specs]\n')
+    with pytest.raises(ValueError, match="unpinned crate spec demo-crate"):
+        placements(tmp_path, [], [NESTED])

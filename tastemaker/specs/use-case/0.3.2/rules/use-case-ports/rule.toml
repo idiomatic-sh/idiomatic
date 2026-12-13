@@ -1,0 +1,413 @@
+description = "Use cases receive statically dispatched collaborators. Reject trait objects and generic fields without recognized contract bounds."
+why = "The caller supplies each implementation at construction. Name the operation through a service port, an outbound port, another use case or the instrumentation contract. A static environment can group collaborators through associated types. Checking generic fields inside wrappers prevents an unrelated bound from standing in for the required contract."
+
+query = '''
+param domain-libraries: set<string>;
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
+let tree-tokens = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span", l."text" as "text" from "syntax-tree" as l where l."text" != "";
+let structs = select * from tree-nodes where kind = "struct";
+let struct-children = select l."id" as "id", r."child" as "node" from structs as l join "syntax-child" as r on l."id" = r."parent";
+let generic-lists = select * from tree-nodes where kind = "generic-param-list";
+let struct-generics = select l."id" as "id", l."node" as "list" from struct-children as l join generic-lists as r on l."node" = r."id";
+let list-children = select l."id" as "id", r."child" as "node" from struct-generics as l join "syntax-child" as r on l."list" = r."parent";
+let type-params = select * from tree-nodes where kind = "type-param";
+let struct-params = select l."id" as "id", l."node" as "param" from list-children as l join type-params as r on l."node" = r."id";
+let param-children = select l."id" as "id", r."child" as "node" from struct-params as l join "syntax-child" as r on l."param" = r."parent";
+let names = select * from tree-nodes where kind = "name";
+let param-names = select l."id" as "id", l."node" as "name-node" from param-children as l join names as r on l."node" = r."id";
+let param-name-tokens = select l."id" as "id", r."child" as "token" from param-names as l join "syntax-child" as r on l."name-node" = r."parent";
+let generic-names = select l."id" as "id", r."text" as "name" from param-name-tokens as l join tree-tokens as r on l."token" = r."id";
+let field-lists = select * from tree-nodes where glob_any(kind, "{record-field-list,tuple-field-list}");
+let struct-lists = select l."id" as "id", l."node" as "list" from struct-children as l join field-lists as r on l."node" = r."id";
+let list-fields = select l."id" as "id", r."child" as "node" from struct-lists as l join "syntax-child" as r on l."list" = r."parent";
+let field-nodes = select * from tree-nodes where glob_any(kind, "{record-field,tuple-field}");
+let fields = select l."id" as "id", l."node" as "field", r."file" as "file", r."span" as "span" from list-fields as l join field-nodes as r on l."node" = r."id";
+let field-ids = select l."field" as "id" from fields as l join fields as r on l."field" = r."field";
+let path-types = select * from tree-nodes where kind = "path-type";
+let type-children = select r."child" as "node", l."id" as "type" from path-types as l join "syntax-child" as r on l."id" = r."parent";
+let paths = select * from tree-nodes where kind = "path";
+let type-paths = select l."node" as "node", l."type" as "type" from type-children as l join paths as r on l."node" = r."id";
+let type-path-children = select r."child" as "node", l."type" as "type" from type-paths as l join "syntax-child" as r on l."node" = r."parent";
+let segments = select * from tree-nodes where kind = "path-segment";
+let type-segments = select l."node" as "segment", l."type" as "type" from type-path-children as l join segments as r on l."node" = r."id";
+let segment-children = select r."child" as "node", l."segment" as "segment", l."type" as "type" from type-segments as l join "syntax-child" as r on l."segment" = r."parent";
+let name-refs = select * from tree-nodes where kind = "name-ref";
+let segment-refs = select l."node" as "node", l."segment" as "segment", l."type" as "type" from segment-children as l join name-refs as r on l."node" = r."id";
+let ref-tokens = select l."segment" as "segment", r."child" as "token", l."type" as "type" from segment-refs as l join "syntax-child" as r on l."node" = r."parent";
+let type-names = select r."text" as "name", l."segment" as "segment", l."type" as "type" from ref-tokens as l join tree-tokens as r on l."token" = r."id";
+let named-types = select l."type" as "id", l."name" as "name" from type-names as l join type-names as r on l."type" = r."type" and l."segment" = r."segment";
+let nested = axis(from=named-types, relation="syntax-child", direction=nearest-ancestor, domain=field-ids);
+let owned = select l."name" as "name", r."id" as "id", r."file" as "file", r."span" as "span" from nested as l join fields as r on l."related" = r."field";
+let held = select l."id" as "owner", l."name" as "name", l."file" as "file", l."span" as "span" from owned as l join generic-names as r on l."id" = r."id" and l."name" = r."name";
+let all-params = select * from tree-nodes where kind = "type-param";
+let all-param-children = select l."id" as "param", r."child" as "node", l."file" as "file" from all-params as l join "syntax-child" as r on l."id" = r."parent";
+let all-param-names = select l."param" as "param", l."node" as "name-node", l."file" as "file" from all-param-children as l join names as r on l."node" = r."id";
+let all-param-tokens = select l."param" as "param", r."child" as "token", l."file" as "file" from all-param-names as l join "syntax-child" as r on l."name-node" = r."parent";
+let param-texts = select l."param" as "param", l."file" as "file", r."text" as "name" from all-param-tokens as l join tree-tokens as r on l."token" = r."id";
+let children = select l.parent as parent, r.id as id, r.kind as kind from "syntax-child" as l join tree-nodes as r on l.child = r.id;
+let struct-names = select id, name from "defines" where kind = "struct";
+let generic-fields = select l.file as file, l.span as span, l.name as name, r.name as owner from held as l join struct-names as r on l.owner = r.id;
+let impls = select id from tree-nodes where kind = "impl";
+let impl-paths = select l.id as id, r.id as ty from impls as l join children as r on l.id = r.parent where r.kind = "path-type";
+let impl-names = select l.id as id, r.name as name from impl-paths as l join type-names as r on l.ty = r.type;
+let owners = union(left=struct-names, right=impl-names);
+let lists = select l.name as owner, r.id as list from owners as l join children as r on l.id = r.parent where r.kind = "generic-param-list";
+let params = select l.owner as owner, r.id as param from lists as l join children as r on l.list = r.parent where r.kind = "type-param";
+let local-params = select l.owner as owner, l.param as param, r.file as file, r.name as name from params as l join param-texts as r on l.param = r.param;
+let bounds = select l.parent as param, r.id as bound from children as l join children as r on l.id = r.parent where l.kind = "type-bound-list" and r.kind = "type-bound";
+let direct = select l.param as param, r.id as ty from bounds as l join children as r on l.bound = r.parent where r.kind = "path-type";
+let named-bounds = select l.param as param from direct as l join type-names as r on l.ty = r.type where glob_any(r.name, "{*Env,*UseCase,*ServicePort,*OutboundPort,Instruments}");
+let paths-of-bounds = select l.param as param, r.id as id from direct as l join children as r on l.ty = r.parent where r.kind = "path";
+let qualifiers = select l.param as param, r.id as id from paths-of-bounds as l join children as r on l.id = r.parent where r.kind = "path";
+let tokens-of-refs = select l.id as id, r.child as token from name-refs as l join "syntax-child" as r on l.id = r.parent;
+let refs = select l.id as id, r.text as name from tokens-of-refs as l join tree-tokens as r on l.token = r.id;
+let domain-refs = select id from refs where name in $domain-libraries;
+let qualified = axis(from=domain-refs, relation="syntax-child", direction=nearest-ancestor, domain=qualifiers);
+let domain-bounds = select r.param as param from qualified as l join qualifiers as r on l.related = r.id;
+let admitting = union(left=named-bounds, right=domain-bounds);
+let admitted = select l.owner as owner, l.file as file, l.name as name from local-params as l join admitting as r on l.param = r.param;
+let held-ports = antijoin(left=generic-fields, right=admitted, left-on=["file", "owner", "name"], right-on=["file", "owner", "name"]);
+let unbounded = project(from=held-ports, columns=["file", "span", "name"]);
+let objects = select file, span from tree-nodes where kind = "dyn-trait-type";
+let dynamic = extend(from=objects, values={"name": "dyn"});
+let violations = union(left=unbounded, right=dynamic);
+emit violations subject "file" key("span", "name");
+'''
+
+[diagnostic]
+primary = "span"
+message = "The use case lacks a static contract for `{name}`."
+help = "Give the collaborator a generic type parameter bounded by a ServicePort, OutboundPort, UseCase or Instruments contract. Declare the bound on the struct or its impl. A static Env may supply associated types. Inject the implementation through the component factory."
+
+[params.domain-libraries]
+type = "set<string>"
+description = "Domain libraries whose qualified trait bounds are admitted alongside the standard contracts. An empty set admits no additional libraries."
+
+[given]
+include = ['src/inbound/use_cases/greet/use_case.rs']
+params = { domain-libraries = [] }
+
+[[scenarios]]
+id = 'dyn-ports'
+scenario = 'Shared ownership cannot hide a trait object.'
+given.files.'src/inbound/use_cases/greet/use_case.rs' = '''
+//! The `greet` use case: the struct holding only the ports it calls.
+
+use crate::outbound::names::interface::NamesOutboundPort;
+
+/// `greet`, over the port it calls.
+pub struct GreetUseCaseImpl {
+    names: std::sync::Arc<dyn NamesOutboundPort>,
+}
+
+impl GreetUseCase for GreetUseCaseImpl {
+    fn greet(&self, name: &str) -> String {
+        self.names.load(name)
+    }
+}
+'''
+then.findings = [{ path = 'src/inbound/use_cases/greet/use_case.rs', line = 7 }]
+
+[[scenarios]]
+id = 'no-ports'
+scenario = 'A use case that calls no port.'
+given.files.'src/inbound/use_cases/greet/use_case.rs' = '''
+//! The `greet` use case: the struct holding only the ports it calls.
+
+use crate::outbound::names::interface::NamesOutboundPort;
+
+/// `greet`, calling no port.
+pub struct GreetUseCaseImpl;
+'''
+
+[[scenarios]]
+id = 'plain-fields'
+scenario = 'Ordinary fields beside a static port.'
+given.files.'src/inbound/use_cases/greet/use_case.rs' = '''
+//! The `greet` use case: the struct holding only the ports it calls.
+
+use crate::outbound::names::interface::NamesOutboundPort;
+
+/// `greet`.
+pub struct GreetUseCaseImpl<N: NamesOutboundPort> {
+    names: N,
+    greeting: String,
+    attempts: u32,
+}
+'''
+
+[[scenarios]]
+id = 'unused-generic'
+scenario = 'A generic parameter no field mentions.'
+given.files.'src/inbound/use_cases/greet/use_case.rs' = '''
+//! The `greet` use case: the struct holding only the ports it calls.
+
+use crate::outbound::names::interface::NamesOutboundPort;
+
+/// `greet`.
+pub struct GreetUseCaseImpl<N> {
+    label: String,
+    marker: std::marker::PhantomData<fn()>,
+}
+'''
+
+[[scenarios]]
+id = 'generic-port'
+scenario = 'A field held as a generic parameter with a non-contract bound is rejected.'
+given.files.'src/inbound/use_cases/greet/use_case.rs' = '''
+//! The `greet` use case: the struct holding a non-contract generic field.
+
+use crate::outbound::names::interface::NamesOutboundPort;
+
+/// `greet`.
+pub struct GreetUseCaseImpl<N: Clone> {
+    names: N,
+}
+'''
+then.findings = [
+  { path = 'src/inbound/use_cases/greet/use_case.rs', line = 7 },
+]
+
+[[scenarios]]
+id = 'generic-in-arc'
+scenario = 'A generic port behind an Arc.'
+given.files.'src/inbound/use_cases/greet/use_case.rs' = '''
+//! The `greet` use case: the struct holding only the ports it calls.
+
+use crate::outbound::names::interface::NamesOutboundPort;
+
+/// `greet`.
+pub struct GreetUseCaseImpl<N> {
+    names: std::sync::Arc<N>,
+}
+'''
+then.findings = [
+  { path = 'src/inbound/use_cases/greet/use_case.rs', line = 7 },
+]
+
+[[scenarios]]
+id = 'two-generic-ports'
+scenario = 'Two generic ports are two findings.'
+given.files.'src/inbound/use_cases/greet/use_case.rs' = '''
+//! The `greet` use case: the struct holding only the ports it calls.
+
+use crate::outbound::names::interface::NamesOutboundPort;
+
+/// `greet`.
+pub struct GreetUseCaseImpl<N, C> {
+    names: N,
+    clock: C,
+}
+'''
+then.findings = [
+  { path = 'src/inbound/use_cases/greet/use_case.rs', line = 7 },
+  { path = 'src/inbound/use_cases/greet/use_case.rs', line = 8 },
+]
+
+[[scenarios]]
+id = 'positional-generic-port'
+scenario = 'A generic port in a tuple struct.'
+given.files.'src/inbound/use_cases/greet/use_case.rs' = '''
+//! The `greet` use case: the struct holding only the ports it calls.
+
+use crate::outbound::names::interface::NamesOutboundPort;
+
+/// `greet`.
+pub struct GreetUseCaseImpl<N>(N);
+'''
+then.findings = [
+  { path = 'src/inbound/use_cases/greet/use_case.rs', line = 6 },
+]
+
+[[scenarios]]
+id = 'where-clause-port'
+scenario = 'A where clause alone does not declare the inline contract bound.'
+given.files.'src/inbound/use_cases/greet/use_case.rs' = '''
+//! The `greet` use case: the struct holding only the ports it calls.
+
+use crate::outbound::names::interface::NamesOutboundPort;
+
+/// `greet`.
+pub struct GreetUseCaseImpl<N>
+where
+    N: NamesOutboundPort,
+{
+    names: N,
+}
+'''
+then.findings = [
+  { path = 'src/inbound/use_cases/greet/use_case.rs', line = 10 },
+]
+
+[[scenarios]]
+id = 'environment-parameter'
+scenario = 'Form B: the struct takes one environment, bounded by the `<Name>Env` trait beside it, whose associated types name the collaborators.'
+given.files.'src/inbound/use_cases/greet/use_case.rs' = '''
+//! The `greet` use case: its environment beside the struct.
+
+/// What `greet` is built over: the use cases it calls, as associated types.
+pub trait GreetEnv: Send + Sync {
+    /// The use case that finds the names.
+    type Names: NamesUseCase;
+}
+
+/// `greet`, over its environment.
+pub struct GreetUseCaseImpl<E: GreetEnv> {
+    names: E::Names,
+}
+
+impl<E: GreetEnv> GreetUseCase for GreetUseCaseImpl<E> {
+    fn greet(&self, name: &str) -> String {
+        self.names.names(name)
+    }
+}
+'''
+
+[[scenarios]]
+id = 'use-case-parameter'
+scenario = 'A use case generic over another use case, bounded at its impl.'
+given.files.'src/inbound/use_cases/greet/use_case.rs' = '''
+//! The `greet` use case over the use case that finds names.
+
+/// `greet`, over the names use case.
+pub struct GreetUseCaseImpl<N> {
+    names: N,
+}
+
+impl<N: NamesUseCase> GreetUseCase for GreetUseCaseImpl<N> {
+    fn greet(&self, name: &str) -> String {
+        self.names.names(name)
+    }
+}
+'''
+
+[[scenarios]]
+id = 'domain-interface-parameter'
+scenario = 'A parameter bounded by a trait of a domain crate the entry names.'
+given.params = { domain-libraries = ["demo_table"] }
+given.files.'src/inbound/use_cases/greet/use_case.rs' = '''
+//! The `greet` use case over the store factory it is handed.
+
+use crate::outbound::names::interface::NamesOutboundPort;
+
+/// `greet`, over a store factory and the port it calls.
+pub struct GreetUseCaseImpl<F, N: NamesOutboundPort> {
+    stores: F,
+    names: N,
+}
+
+impl<F: demo_table::StoreFactory + Send, N: NamesOutboundPort> GreetUseCase for GreetUseCaseImpl<F, N> {
+    fn greet(&self, name: &str) -> String {
+        self.names.load(name)
+    }
+}
+'''
+
+[[scenarios]]
+id = 'other-crate-trait-parameter'
+scenario = 'A parameter bounded by a trait of a crate the entry does not name as a domain crate is still a generic port.'
+given.params = { domain-libraries = ["demo_table"] }
+given.files.'src/inbound/use_cases/greet/use_case.rs' = '''
+//! The `greet` use case over a store factory of an adapter crate.
+
+/// `greet`, over a store factory.
+pub struct GreetUseCaseImpl<F> {
+    stores: F,
+}
+
+impl<F: demo_store::StoreFactory> GreetUseCase for GreetUseCaseImpl<F> {
+    fn greet(&self, name: &str) -> String {
+        String::new()
+    }
+}
+'''
+then.findings = [
+  { path = 'src/inbound/use_cases/greet/use_case.rs', line = 5 },
+]
+
+[[scenarios]]
+id = 'static-port-and-instruments-parameters'
+scenario = 'Static generic `*OutboundPort` and `Instruments` parameters are admitted.'
+given.files.'src/inbound/use_cases/greet/use_case.rs' = '''
+//! The `greet` use case over static port and instruments parameters.
+
+/// `greet`, statically generic over its port and instruments.
+pub struct GreetUseCaseImpl<N, I> {
+    names: N,
+    instruments: I,
+}
+
+impl<N: NamesOutboundPort, I: Instruments> GreetUseCase for GreetUseCaseImpl<N, I> {
+    fn greet(&self, name: &str) -> String {
+        self.names.load(name)
+    }
+}
+'''
+
+
+[[scenarios]]
+id = "static-service-and-outbound"
+scenario = "The operation and storage can have independent static contracts."
+given.files.'src/inbound/use_cases/greet/use_case.rs' = '''
+pub(super) struct GreetUseCaseImpl<S: GreetServicePort, N: NamesOutboundPort, I: Instruments> {
+    greeting: S,
+    names: N,
+    kit: I,
+}
+'''
+
+[[scenarios]]
+id = "plain-port-suffix"
+scenario = "The port suffix alone does not identify a service or outbound contract."
+given.files.'src/inbound/use_cases/greet/use_case.rs' = 'struct GreetUseCaseImpl<N: NamesPort>(N);'
+then.findings = [{ path = 'src/inbound/use_cases/greet/use_case.rs', line = 1 }]
+
+[[scenarios]]
+id = "borrowed-and-boxed-objects"
+scenario = "Reject erased contracts in tuples, references and nested wrappers."
+given.files.'src/inbound/use_cases/greet/use_case.rs' = '''
+struct GreetUseCaseImpl<'a>(
+    &'a dyn GreetServicePort,
+    Option<Box<dyn NamesOutboundPort + Send>>,
+);
+'''
+then.findings = [
+  { path = 'src/inbound/use_cases/greet/use_case.rs', line = 2 },
+  { path = 'src/inbound/use_cases/greet/use_case.rs', line = 3 },
+]
+
+[[scenarios]]
+id = "erased-constructor"
+scenario = "Static storage cannot compensate for an erased constructor parameter."
+given.files.'src/inbound/use_cases/greet/use_case.rs' = '''
+struct GreetUseCaseImpl<N: NamesOutboundPort>(N);
+impl<N: NamesOutboundPort> GreetUseCaseImpl<N> {
+    fn new(names: N, observer: &dyn Instruments) -> Self { Self(names) }
+}
+'''
+then.findings = [{ path = 'src/inbound/use_cases/greet/use_case.rs', line = 3 }]
+
+
+[[scenarios]]
+id = "unrelated-owner"
+scenario = "A bound on another struct cannot satisfy a field with a matching type parameter."
+given.files.'src/inbound/use_cases/greet/use_case.rs' = '''
+struct GreetPorts<N: NamesOutboundPort>(N);
+struct GreetUseCaseImpl<N>(N);
+'''
+then.findings = [{ path = 'src/inbound/use_cases/greet/use_case.rs', line = 2 }]
+
+[[scenarios]]
+id = "nested-bound"
+scenario = "A contract mentioned as an argument of a different trait is not the parameter's bound."
+given.files.'src/inbound/use_cases/greet/use_case.rs' = '''
+struct GreetUseCaseImpl<N: Convert<NamesServicePort>>(N);
+'''
+then.findings = [{ path = 'src/inbound/use_cases/greet/use_case.rs', line = 1 }]
+
+[[scenarios]]
+id = "qualified-operation"
+scenario = "A qualified service port may be written beside an additional constraint."
+given.files.'src/inbound/use_cases/greet/use_case.rs' = '''
+struct GreetUseCaseImpl<N: Send + crate::application::names::interface::NamesServicePort>(N);
+'''

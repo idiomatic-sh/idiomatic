@@ -1,0 +1,70 @@
+description = "Plain #[test] behavioral proof of a use case against fakes."
+why = "The scaffold uses the shared runner for successful and refused requests through the same injected implementation."
+content = '''
+//! Exercise `{{ part }}` through the inbound contract.
+{% if scaffold | default(false) %}
+use crate::cases::{Word, run};
+use super::fixtures::contract::{self, CASES};
+
+
+fn subject(request: contract::Input) -> Result<contract::Value, contract::Failure> {
+    let operation = compile_error!("TM: supply the operation for the {{ part }} contract");
+    let kit = compile_error!("TM: supply instruments for the {{ part }} contract");
+    let implementation = super::factory::new(operation, kit);
+    contract::check(&implementation, request)
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+
+#[test]
+fn refuses() {
+    run(CASES, Word::Refuses, subject);
+}
+{% endif %}
+'''
+
+[params]
+part = { type = "identifier", from = "directory-name", description = "The use case's directory name." }
+
+[[scenarios]]
+id = 'example-use-case-test'
+scenario = 'A plain #[test] use case proof passes.'
+given.file = 'src/inbound/use_cases/greet/use_case_test.rs'
+given.params = { part = 'greet' }
+given.files.'src/inbound/use_cases/greet/use_case_test.rs' = '''
+//! Exercise the workflow and verify the publisher’s observable effects.
+
+use std::sync::Mutex;
+use super::{fixtures::{Publisher, contract}, service::GreetService, use_case::GreetUseCaseImpl};
+
+#[test]
+fn publishes_only_successful_results() {
+    let attempts = Mutex::new(Vec::new());
+    let subject = GreetUseCaseImpl::new(
+        GreetService::new(instrumentation::Off),
+        Publisher { attempts: &attempts, limit: 5 },
+    );
+    contract::check(&subject);
+    assert_eq!(attempts.into_inner().expect("recorded attempts"), ["café"]);
+}
+
+#[test]
+fn reports_publication_failure() {
+    let attempts = Mutex::new(Vec::new());
+    let subject = GreetUseCaseImpl::new(
+        GreetService::new(instrumentation::Off),
+        Publisher { attempts: &attempts, limit: 3 },
+    );
+    contract::check_publication_failure(&subject);
+}
+'''
+
+[[scenarios]]
+id = 'missing-file'
+scenario = 'A placed proof file cannot disappear.'
+given.file = 'src/inbound/use_cases/greet/use_case_test.rs'
+given.params = { part = 'greet' }
+then.findings = [{ rule = '#count', path = '.' }]

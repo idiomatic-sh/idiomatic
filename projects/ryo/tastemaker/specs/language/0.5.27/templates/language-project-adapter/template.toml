@@ -1,0 +1,144 @@
+description = "A file of a manifest reading adapter, the implementation of the manifest reading port for one manifest format or tool: `src/outbound/manifest_reading/adapters/<adapter>/adapter.rs`."
+why = "Each manifest_reading adapter receives the provider’s kit at construction. The scaffold shows measured operations. The provider owns the exact interface, format-specific helpers and shared contract cases."
+content = '''
+//! The manifest reading port, implemented for `{{ adapter }}`.
+
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
+use ryo_language::Instruments;
+{% if scaffold | default(false) -%}
+use crate::domain::packages::types::Declared;
+use crate::outbound::manifest_reading::errors::ManifestReadingError;
+use crate::outbound::manifest_reading::types::ManifestRequest;
+{% endif %}
+#[derive(Debug)]
+pub(super) struct ManifestReading{{ adapter | pascal }}Adapter<I: Instruments> {
+    instruments: I,
+}
+
+impl<I: Instruments> ManifestReading{{ adapter | pascal }}Adapter<I> {
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: Instruments> ManifestReadingOutboundPort for ManifestReading{{ adapter | pascal }}Adapter<I> {
+{% if scaffold | default(false) %}    // Match this provider's interface and implement the format-specific helpers here.
+    fn declared(&self, request: ManifestRequest<'_>) -> Result<Declared, ManifestReadingError> {
+        self.instruments.measure(concat!(module_path!(), "::declared").into(), || {
+            read_manifest(request)
+        })
+    }
+{% endif -%}
+}
+'''
+
+[given]
+file = 'src/outbound/manifest_reading/adapters/{adapter}/adapter.rs'
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.files.'src/outbound/manifest_reading/adapters/demo_tool/adapter.rs' = '''
+//! The manifest reading port, implemented for `demo_tool`.
+
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
+use ryo_language::Instruments;
+use crate::domain::packages::types::Declared;
+use crate::outbound::manifest_reading::errors::ManifestReadingError;
+use crate::outbound::manifest_reading::types::ManifestRequest;
+
+#[derive(Debug)]
+pub(super) struct ManifestReadingDemoToolAdapter<I: Instruments> {
+    instruments: I,
+}
+
+impl<I: Instruments> ManifestReadingDemoToolAdapter<I> {
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: Instruments> ManifestReadingOutboundPort for ManifestReadingDemoToolAdapter<I> {
+    // Match this provider's interface and implement the format-specific helpers here.
+    fn declared(&self, request: ManifestRequest<'_>) -> Result<Declared, ManifestReadingError> {
+        self.instruments.measure(concat!(module_path!(), "::declared").into(), || {
+            read_manifest(request)
+        })
+    }
+}
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry more than its template.'
+given.files.'src/outbound/manifest_reading/adapters/demo_tool/adapter.rs' = '''
+//! The manifest reading port, implemented for `demo_tool`.
+
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
+use ryo_language::Instruments;
+use crate::domain::packages::types::Declared;
+use crate::outbound::manifest_reading::errors::ManifestReadingError;
+use crate::outbound::manifest_reading::types::ManifestRequest;
+
+#[derive(Debug)]
+pub(super) struct ManifestReadingDemoToolAdapter<I: Instruments> {
+    instruments: I,
+}
+
+impl<I: Instruments> ManifestReadingDemoToolAdapter<I> {
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: Instruments> ManifestReadingOutboundPort for ManifestReadingDemoToolAdapter<I> {
+    // Match this provider's interface and implement the format-specific helpers here.
+    fn declared(&self, request: ManifestRequest<'_>) -> Result<Declared, ManifestReadingError> {
+        self.instruments.measure(concat!(module_path!(), "::declared").into(), || {
+            read_manifest(request)
+        })
+    }
+}
+// More.
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'language-project-adapter#count', path = '.' },
+]
+
+[[scenarios]]
+id = 'missing-constructor'
+scenario = 'The adapter must provide a constructor for the provider’s kit.'
+given.files.'src/outbound/manifest_reading/adapters/demo_tool/adapter.rs' = '''
+//! The manifest reading port, implemented for `demo_tool`.
+
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
+use ryo_language::Instruments;
+use crate::domain::packages::types::Declared;
+use crate::outbound::manifest_reading::errors::ManifestReadingError;
+use crate::outbound::manifest_reading::types::ManifestRequest;
+
+#[derive(Debug)]
+pub(super) struct ManifestReadingDemoToolAdapter<I: Instruments> {
+    instruments: I,
+}
+
+impl<I: Instruments> ManifestReadingDemoToolAdapter<I> {
+    pub(crate) const fn alternate(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: Instruments> ManifestReadingOutboundPort for ManifestReadingDemoToolAdapter<I> {
+    // Match this provider's interface and implement the format-specific helpers here.
+    fn declared(&self, request: ManifestRequest<'_>) -> Result<Declared, ManifestReadingError> {
+        self.instruments.measure(concat!(module_path!(), "::declared").into(), || {
+            read_manifest(request)
+        })
+    }
+}
+'''
+then.findings = [{ rule = 'language-project-adapter#template', path = 'src/outbound/manifest_reading/adapters/demo_tool/adapter.rs' }]

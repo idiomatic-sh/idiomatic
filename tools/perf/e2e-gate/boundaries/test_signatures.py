@@ -6,8 +6,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import signatures
 import tomllib
+
+import signatures
 
 ROOT = Path(__file__).resolve().parents[4] / "projects/ryo"
 NIGHTLY = (
@@ -49,8 +50,59 @@ class CompiledContracts(unittest.TestCase):
 
     def pairs(self):
         return {
-            ("::".join(a), "::".join(b)) for a, b in signatures.violations(self.docs)
+            ("::".join(a), "::".join(b)) for a, b in signatures.violations(self.docs)[1]
         }
+
+    def test_compiled_factory_has_one_direct_opaque_constructor(self):
+        new = "pub fn new() -> impl Fn() -> u8 { || 1 }"
+        factory = "pub mod factory;"
+        for body, root, expected in (
+            (new + "fn helper() {}", factory, []),
+            ("pub fn new() -> Result<impl Copy, ()> { Ok(1) }", factory, []),
+            ("", factory, ["missing public factory::new"]),
+            (
+                new
+                + "macro_rules! another { () => { pub fn build() {} } } another!();",
+                factory,
+                ["unexpected factory export build"],
+            ),
+            (new, factory + "mod port { pub mod factory { pub fn build() {} } }", []),
+            (
+                "pub fn new() -> u8 { 1 }",
+                factory,
+                ["factory::new must return a contract"],
+            ),
+            (
+                new,
+                factory + "pub use factory::new as other;",
+                ["forbidden factory alias example::other"],
+            ),
+        ):
+            with self.subTest(body=body, root=root):
+                (self.cwd / "factory.rs").write_text(body)
+                self.compile(root)
+                factories, _ = signatures.violations(self.docs)
+                self.assertEqual(factories, [("example", error) for error in expected])
+
+    def test_registration_is_only_a_provider_contract(self):
+        self.compile(
+            """
+            pub trait LanguageRegistration<I> { type Registered; }
+            pub struct FixedNamesError;
+        """,
+            name="ryo_language",
+        )
+        (self.cwd / "factory.rs").write_text("""
+            use ryo_language::{LanguageRegistration, FixedNamesError};
+            pub fn new<I, R: LanguageRegistration<I>>() -> Result<R::Registered, FixedNamesError> {
+                loop {}
+            }
+        """)
+        self.compile("pub mod factory;", deps=("ryo_language",))
+        file = self.docs["example"][1]
+        for role, valid in (("language", True), ("workflow", False)):
+            errors, _ = signatures.violations({"example": (("example", role), file)})
+            self.assertEqual(not errors, valid)
 
     def test_nested_signatures_and_private_field(self):
         self.compile("""
@@ -299,9 +351,9 @@ class CompiledContracts(unittest.TestCase):
         )
         default = signatures.documents(self.cwd, False)
         extra = signatures.documents(self.cwd, True)
-        self.assertEqual(signatures.violations(default), [])
+        self.assertEqual(signatures.violations(default)[1], [])
         self.assertEqual(
-            signatures.violations(extra),
+            signatures.violations(extra)[1],
             [
                 (
                     ("shop", "purchase", "interface", "Checkout", "ledger"),

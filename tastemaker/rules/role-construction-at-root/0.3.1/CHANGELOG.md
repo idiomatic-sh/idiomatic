@@ -1,0 +1,19 @@
+## 0.3.1
+
+Enforce one factory per injectable component, static dispatch and caller-selected dependencies.
+
+# role-construction-at-root 0.3.0
+
+Recognize constructors by their return type across aliases and owning wrappers. Check unresolved selections without maintaining a constructor name list.
+
+## 0.2.0
+
+Check receiverless factories in trait implementations too. Identify mandatory test predicates structurally through nested conjunctions and single-branch alternatives.
+
+Detect conversion calls, explicit local types, casts, generic arguments and qualified selections. Recognize receiverless constructors returning `Arc<Self>`, `Box<Self>` or `Rc<Self>`. Exclude test-only declarations and calls guarded by `all(not(miri), test)`.
+
+Check consumer signatures, fields, type aliases and generic defaults for concrete dependencies. Discover arbitrary role names in adapter and use case modules.
+
+## 0.1.0
+
+Discover concrete collaborator types from role implementations across the workspace and check their construction outside composition roots.

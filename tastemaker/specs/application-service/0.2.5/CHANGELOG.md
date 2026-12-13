@@ -1,0 +1,24 @@
+## 0.2.5
+
+Enforce one factory per injectable component, static dispatch and caller-selected dependencies.
+
+## 0.2.4
+
+Name required Rust inputs in the scaffold and check unfinished slots with Tastemaker.
+
+## 0.2.3
+
+Name required Rust inputs in the scaffold and check unfinished slots with Tastemaker.
+
+## 0.2.2
+
+Scaffold a named service with a constructor and a service port.
+
+# application-service 0.2.1
+
+- Allow an operation to declare its contract in interface.rs or implement an existing contract.
+
+# application-service 0.2.0
+
+- Plain `#[test]` functions (drops `CASES`/`Word` test-table rules).
+- Single-level private sub-concepts under `concepts/` via `idiomatic.arch/subconcept@0.1.0`.

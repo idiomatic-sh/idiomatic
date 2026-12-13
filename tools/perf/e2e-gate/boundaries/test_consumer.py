@@ -11,8 +11,7 @@ from pathlib import Path
 
 import consumer
 
-
-FACTORY = "pub fn open() -> impl Iterator<Item=u8> { 0..1 }"
+FACTORY = "pub fn new() -> impl Iterator<Item=u8> { 0..1 }"
 
 
 class ConsumerTests(unittest.TestCase):
@@ -72,7 +71,7 @@ class ConsumerTests(unittest.TestCase):
         for role in ("domain", "domain-adapter", "workflow", "sdk", "language", "cli"):
             with self.subTest(role=role):
                 self.assertIn(
-                    "public construction function in src/factory.rs",
+                    "public factory::new in src/factory.rs",
                     list(consumer.Publications().missing(role, self.root, set())),
                 )
 
@@ -142,15 +141,13 @@ class ConsumerTests(unittest.TestCase):
         for code in ("", "mod factory;", "pub mod factory {" + FACTORY + "}"):
             self.assertTrue(self.publication_gaps(role, code))
         for invalid in (
-            "pub fn clear() {}",
-            "pub fn count() -> usize { 1 }",
-            "pub fn create() -> Result<u8, impl Copy> { Err(0) }",
+            "pub fn new() {}",
+            "pub fn new() -> usize { 1 }",
+            "pub fn new() -> Result<u8, impl Copy> { Err(0) }",
         ):
-            files = {"factory.rs": FACTORY + invalid}
+            files = {"factory.rs": invalid}
             self.assertTrue(self.publication_gaps(role, root, files))
-        files = {
-            "factory.rs": "pub fn make() -> Result<impl Copy + Send, ()> { Ok(1) }"
-        }
+        files = {"factory.rs": "pub fn new() -> Result<impl Copy + Send, ()> { Ok(1) }"}
         self.assertFalse(self.publication_gaps(role, root, files))
         (self.root / "factory.rs").unlink()
         self.assertTrue(self.publication_gaps(role, root, {"factory/mod.rs": FACTORY}))
@@ -175,31 +172,51 @@ class ConsumerTests(unittest.TestCase):
                     len(self.publication_gaps("workflow", root, edited)), 1
                 )
 
-    def test_language_needs_both_public_entry_points(self):
-        linked = "pub fn linked<I>() -> Result<LanguageConnection<I>, E> { loop {} }"
-        register = "pub fn register<R: Reg>() -> Result<R::Registered, E> { loop {} }"
-        files = {"lib.rs": "pub mod factory;", "factory.rs": linked + register}
+    def test_factory_has_one_public_new_even_for_providers(self):
+        root = "pub mod factory;"
+        other = "pub fn linked() -> impl Copy { 0 }"
+        for role in ("language", "domain-adapter"):
+            with self.subTest(role=role):
+                self.assertTrue(
+                    self.publication_gaps(role, root, {"factory.rs": other})
+                )
+                files = {"factory.rs": FACTORY + other + "fn private() {}"}
+                self.assertFalse(self.publication_gaps(role, root, files))
+                routes = consumer.routes(role, self.root)
+                self.assertEqual(
+                    routes,
+                    {"factory": True, "factory::new": True, "factory::linked": False},
+                )
+                self.assertEqual(
+                    consumer.accessible(self.root, self.lib, [], routes), set(routes)
+                )
+
+    def test_provider_registration_uses_the_shared_constructor_name(self):
+        files = {
+            "lib.rs": "pub mod factory;",
+            "factory.rs": "pub fn new<R: Reg>() -> Result<R::Registered, ryo_language::FixedNamesError> { loop {} }",
+        }
         self.assertFalse(self.source_gaps("language", files))
-        files["factory.rs"] = linked
-        files["lib.rs"] += register
-        self.assertEqual(
-            self.source_gaps("language", files), ["public factory::register function"]
+        self.assertTrue(self.source_gaps("domain-adapter", files))
+        files["factory.rs"] = (
+            "pub fn new<I>() -> Result<LanguageConnection<I>, FixedNamesError> { loop {} }"
         )
+        self.assertTrue(self.source_gaps("language", files))
 
     def test_factory_alias_cannot_satisfy_the_direct_import_requirement(self):
         inventory = consumer.Publications()
         inventory.origins = {
             "factory": (("factory",), "mod"),
-            "construct": (("factory", "open"), "fn"),
+            "construct": (("factory", "new"), "fn"),
         }
         gaps = list(inventory.missing("sdk", self.root, set(inventory.origins)))
-        self.assertIn("public construction function in src/factory.rs", gaps)
+        self.assertIn("public factory::new in src/factory.rs", gaps)
 
     def test_sdk_requires_direct_factory_and_rejects_extra_aliases(self):
         for visibility in ("", "pub "):
             with self.subTest(visibility=visibility):
                 self.compile(
-                    visibility + "mod factory; pub use factory::open as construct;"
+                    visibility + "mod factory; pub use factory::new as construct;"
                 )
                 inventory = consumer.Publications()
                 routes = consumer.routes("sdk", self.root, publications=inventory)
@@ -208,7 +225,7 @@ class ConsumerTests(unittest.TestCase):
                 self.assertFalse(routes["construct"])
                 gaps = list(inventory.missing("sdk", self.root, actual))
                 self.assertEqual(
-                    "public construction function in src/factory.rs" in gaps,
+                    "public factory::new in src/factory.rs" in gaps,
                     not visibility,
                 )
 

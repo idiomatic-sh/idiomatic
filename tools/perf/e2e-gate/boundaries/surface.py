@@ -180,9 +180,16 @@ def placements(crates):
             "sdk",
         }:
             continue
+        excluded = set()
+        for pattern in spec.get("exclude", []):
+            if not isinstance(pattern, str):
+                raise ValueError(f"expected a path exclusion on {role} crate placement")
+            excluded.update(crates.parent.glob(re.sub(r"\{[^}]+\}", "*", pattern)))
         for include in spec["include"]:
             pattern = re.sub(r"\{[^}]+\}", "*", include)
             for path in crates.parent.glob(pattern):
+                if path in excluded or not excluded.isdisjoint(path.parents):
+                    continue
                 name = path.relative_to(crates).as_posix()
                 if name in roles:
                     raise ValueError(f"ambiguous role for {name}")
@@ -201,15 +208,7 @@ def admits(role, key, kind, restricted=False):
     if key[0] == "factory":
         if len(key) == 1:
             return kind == "mod"
-        return len(key) == 2 and kind == "fn" and (
-            role != "language"
-            or key[1] in {
-                "linked",
-                "register",
-                "linked_with_settings",
-                "register_with_settings",
-            }
-        )
+        return key == ("factory", "new") and kind == "fn"
     if role == "sdk":
         if len(key) == 1:
             return kind == "use" or (kind == "mod" and key[0] == "resources")
@@ -358,8 +357,7 @@ if __name__ == "__main__":
             continue
         crate = str(path.parent.parent.relative_to(crates))
         if crate not in roles:
-            print(f"No crate role for {crate}, skipped", file=sys.stderr)
-            continue
+            raise ValueError(f"No crate role for {crate}")
         counts, dropped = scan(roles[crate], path.parent, details, crate=crate)
         print(crate, *[c[k] for c in (counts, dropped) for k in columns], sep="\t")
         totals += counts

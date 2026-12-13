@@ -1,0 +1,29 @@
+description = "The command interface."
+why = "Expose the operation through its contract. Only its component factory names the implementation."
+content = '''
+{% if scaffold | default(false) %}
+compile_error!("TM: declare or import the caller settings, output contract and outcome as Settings, Output and Outcome");
+pub(crate) use super::command::{{ part | pascal }}Arguments;
+{% endif %}
+pub trait {{ part | pascal }}CommandServicePort {
+{% if scaffold | default(false) %}
+    fn run(&self, arguments: {{ part | pascal }}Arguments) -> Outcome;
+{% endif %}
+}
+'''
+[params]
+part = { type = "identifier", from = "directory-name", description = "The operation name." }
+
+[[scenarios]]
+id = "present"
+scenario = "A discovered operation owns its interface."
+given.file = "src/resources/greeting/show/interface.rs"
+given.params = { part = "show" }
+given.files.'src/resources/greeting/show/interface.rs' = "pub trait ShowCommandServicePort { fn show(&self); }"
+
+[[scenarios]]
+id = "missing"
+scenario = "The operation cannot omit this role."
+given.file = "src/resources/greeting/show/interface.rs"
+given.params = { part = "show" }
+then.findings = [{ rule = "interface#count", path = "." }]

@@ -281,6 +281,12 @@ run = ["python3", "../../ci/scripts/checks/port_contracts.py"]
 timeout-seconds = 1800
 
 [[tools]]
+id = "operator-baseline"
+groups = ["pr", "pr-test", "pr-main", "check"]
+run = ["python3", "../../ci/scripts/checks/operator_baseline.py"]
+timeout-seconds = 60
+
+[[tools]]
 id = "collection-contracts"
 groups = ["pr", "pr-test", "pr-main", "check"]
 run = ["python3", "../../ci/scripts/checks/collection_contracts.py"]

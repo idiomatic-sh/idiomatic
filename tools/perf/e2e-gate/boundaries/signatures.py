@@ -11,9 +11,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+import tomllib
+
 import consumer
 import surface
-import tomllib
 
 
 def documents(root, all_features):
@@ -129,6 +130,8 @@ class Contract:
         self.edges = set()
         self.visited = set()
         self.pending_impls = {}
+        self.factory_errors = set()
+        self.has_constructor = False
 
     def path(self, item):
         return tuple(self.paths[str(item)]["path"])
@@ -192,6 +195,32 @@ class Contract:
             self.record(owner, [impl["generics"], subject, trait])
             self.associated(owner, impl["items"], public_only=trait is None)
 
+    def factory_result(self, result):
+        """Check opaque results and resolve the provider registration contract."""
+        if not result:
+            return False
+        path = result.get("resolved_path")
+        if path and self.path(path["id"]) in {
+            ("core", "result", "Result"),
+            ("std", "result", "Result"),
+        }:
+            args = path["args"]["angle_bracketed"]["args"]
+            result = args[0]["type"]
+            associated = result.get("qualified_path")
+            if self.role == "language" and associated and associated.get("trait"):
+                trait = self.path(associated["trait"]["id"])
+                error = args[1]["type"].get("resolved_path")
+                if error:
+                    failure = self.path(error["id"])
+                    return (
+                        associated["name"] == "Registered"
+                        and "generic" in associated["self_type"]
+                        and trait[0] == failure[0] == "ryo_language"
+                        and trait[-1] == "LanguageRegistration"
+                        and failure[-1] == "FixedNamesError"
+                    )
+        return "impl_trait" in result
+
     def visit(self, ident, parent=(), permitted=True):
         ident = str(ident)
         if (ident, permitted) in self.visited:
@@ -199,6 +228,15 @@ class Contract:
         self.visited.add((ident, permitted))
         item = self.index[ident]
         kind, data = next(iter(item["inner"].items()))
+        if parent == (self.name, "factory"):
+            if kind == "function" and item["name"] == "new":
+                self.has_constructor = True
+                if not self.factory_result(data["sig"]["output"]):
+                    self.factory_errors.add("factory::new must return a contract")
+            else:
+                self.factory_errors.add(
+                    f"unexpected factory export {item['name'] or kind}"
+                )
         if kind == "use":
             if data["id"] is None:
                 raise ValueError(
@@ -207,6 +245,12 @@ class Contract:
             target = str(data["id"])
             source = self.path(target)
             name = "*" if data["is_glob"] else data["name"]
+            if source[1:2] == ("factory",) or (
+                parent == (self.name,) and name == "factory"
+            ):
+                self.factory_errors.add(
+                    f"forbidden factory alias {'::'.join(parent + (name,))}"
+                )
             if self.paths[target]["crate_id"] == 0:
                 alias = parent[1:] + (name,)
                 self.visit(
@@ -249,6 +293,8 @@ class Contract:
 
     def read(self):
         self.visit(self.root)
+        if not self.has_constructor:
+            self.factory_errors.add("missing public factory::new")
         # Discover every reachable trait before checking impls, in any item order.
         for ident, (owner, ids, from_trait) in self.pending_impls.items():
             self.implementations(ident, owner, ids, from_trait=from_trait)
@@ -259,15 +305,20 @@ def violations(documents):
     """Resolve IDs in their own rustdoc document before joining producer paths."""
     allowed = set()
     edges = set()
+    factories = []
     for name, ((crate, role), file) in sorted(documents.items()):
-        public, signatures = Contract(name, role, json.loads(file.read_bytes())).read()
+        contract = Contract(name, role, json.loads(file.read_bytes()))
+        public, signatures = contract.read()
+        factories.extend(
+            (crate, message) for message in sorted(contract.factory_errors)
+        )
         print(
             f"{crate}\t{len(public)} admitted items\t{len(signatures)} signature references",
             file=sys.stderr,
         )
         allowed.update(public)
         edges.update(signatures)
-    return sorted(
+    return factories, sorted(
         (source, target)
         for source, target in edges
         if target[0] in documents and target not in allowed
@@ -280,14 +331,16 @@ def main():
     parser.add_argument("--all-features", action="store_true")
     args = parser.parse_args()
     docs = documents(args.root.resolve(), args.all_features)
-    findings = violations(docs)
+    factories, findings = violations(docs)
+    for crate, message in factories:
+        print(f"{crate}\t{message}")
     for owner, target in findings:
         print("::".join(owner), "->", "::".join(target))
     print(
-        f"Checked {len(docs)} libraries, found {len(findings)} signature references outside their contracts.",
+        f"Checked {len(docs)} libraries, found {len(factories)} factory violations and {len(findings)} signature references outside their contracts.",
         file=sys.stderr,
     )
-    return int(bool(findings))
+    return int(bool(factories or findings))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,44 @@
+description = "Require one visible service port named for the application operation."
+why = "Callers need a local contract even if the operation also uses traits from other modules."
+query = '''
+let roots = select id, file, span from "syntax-tree" where kind = "source-file";
+let direct = select l.file as file, r.child as id from roots as l join "syntax-child" as r on l.id = r.parent;
+let typed = select l.file as file, l.id as id from direct as l join "syntax-tree" as r on l.id = r.id where r.kind = "trait";
+let tests = select declaration as id from "decorates" where target = "cfg" and matches(arguments, "\A\s*(test|any\s*\(\s*test\s*,?\s*\)|all\s*\(\s*((?:[^()]|\([^()]*\))*,\s*)?test\s*(,.*)?\))\s*\z");
+let runtime = antijoin(left=typed, right=tests, left-on=["id"], right-on=["id"]);
+let traits = select l.file as file, l.id as id, r.name as name from runtime as l join "defines" as r on l.id = r.id where glob_any(r.name, "*ServicePort");
+let ports = capture(from=traits, path="file", pattern="{*root}/{part}/interface.rs", captures=["root","part"]);
+let primary = select file, id from ports where name = concat(pascal(part), "ServicePort");
+let visible = select l.file as file, l.id as id from primary as l join "visibility" as r on l.id = r.declaration where glob_any(r.text, "{pub,pub(crate)}");
+let missing = antijoin(left=roots, right=visible, left-on=["file"], right-on=["file"]);
+let counts = group-count(from=primary, keys=["file"], count="ports", distinct="id");
+let extra = select l.id as id, l.file as file, l.span as span from roots as l join counts as r on l.file = r.file where r.ports > 1;
+let bad = union(left=missing, right=extra);
+emit bad subject "file" key("span");
+'''
+[diagnostic]
+primary = "span"
+message = "Declare exactly one visible service port named for this operation."
+help = "For weigh, declare pub(crate) trait WeighServicePort in interface.rs."
+
+[given]
+include = ["**/interface.rs"]
+
+[[scenarios]]
+id = "service"
+scenario = "The service can return an associated handle."
+given.files.'src/weigh/interface.rs' = 'pub(crate) trait WeighServicePort { fn weigh(&self) -> impl ReceiptServicePort; } pub trait ReceiptServicePort { fn value(&self) -> u8; }'
+
+[[scenarios]]
+id = "wrong"
+scenario = "Require a single production trait with the operation name."
+given.files.'src/weigh/interface.rs' = 'pub struct Report;'
+given.files.'src/search/interface.rs' = 'pub trait ReadServicePort {}'
+given.files.'src/read/interface.rs' = 'pub trait ReadServicePort {} pub trait ReadServicePort {}'
+given.files.'src/list/interface.rs' = '#[cfg(test)] pub trait ListServicePort {}'
+then.findings = [
+  { path = "src/weigh/interface.rs", line = 1 },
+  { path = "src/search/interface.rs", line = 1 },
+  { path = "src/read/interface.rs", line = 1 },
+  { path = "src/list/interface.rs", line = 1 },
+]

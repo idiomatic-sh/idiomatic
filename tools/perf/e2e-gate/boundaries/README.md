@@ -4,7 +4,7 @@ This is the boundary design for the 24 library crates in the [78cb72a76 snapshot
 
 ## Decide what a consumer can name
 
-Every Ryo crate role publishes construction functions in `src/factory.rs` through `pub mod factory;`. Keep composition helpers private at every depth.
+Every Ryo crate declares `pub mod factory;` in `src/lib.rs`. The sole public item in `src/factory.rs` is `pub fn new`. Callers use `factory::new` directly. Keep aliases and composition helpers private. Nested adapter factories remain private to the crate.
 
 A workflow publishes a use-case interface, the input, report and failures it owns, plus a narrow construction path. CLI and SDK roots select policy, dependencies, lifecycle and instruments. Construction functions in the supplying crate can assemble private types from those choices and return opaque implementations. A private layer must stay private through nested fields, variants, aliases, bounds, associated types and re-exports.
 
@@ -51,7 +51,7 @@ Map failures at the boundary. Keep machine-readable categories, spans, path and 
 | `domain-crate` | Apply the flat concept contract to eight kernel crates. | Check zero-copy reads and allocation growth on large inputs. |
 | `domain-adapter-crate` | Apply the adapter contract to store, engine and language interface. | Check construction, reuse and retained memory per worker. |
 | `workflow-crate` | Apply the workflow boundary to query and validate. | Compare full entry to internal replay for conversion and routing costs. |
-| `language-crate` | Export provider registration, linking and necessary settings. | Construct once and exercise both entry paths for each provider. |
+| `language-crate` | Expose provider construction through `factory::new` and publish necessary settings. | Construct once and exercise each provider through the registrar. |
 | `language` | Hide provider-specific parser, syntax and semantic detail. | Defer work until requested and reuse the same parsed representation. |
 | `contract` | Implement the common walk and project interfaces without provider-only public types. | Bind writers, visitors and scratch to workers. Replay real request data. |
 | `file-recognition` | Keep recognition behind the provider contract. | Borrow paths and avoid allocating normalized strings per file. |
@@ -169,14 +169,14 @@ The table consumer can import both `ryo_table::IndexBuilder` and `ryo_table::row
 
 ### Minimum public API
 
-The probe joins source declarations to admitted imports that Rust accepted. A private declaration or an unrelated public module cannot satisfy a role. Every role requires at least one public function in `src/factory.rs`. Each public factory function must return an opaque contract such as `impl Read` or `Result<impl Read, Error>`. Language factories may also return the provider’s `LanguageConnection<I>` or registrar’s `R::Registered`, directly or inside `Result`. The following obligations apply alongside this shared requirement.
+The probe joins source declarations to admitted imports that Rust accepted. A private declaration or an unrelated public module cannot satisfy a role. Every role requires exactly one public constructor, `factory::new`, returning an opaque contract such as `impl Read` or `Result<impl Read, Error>`. A provider may also return `Result<R::Registered, ryo_language::FixedNamesError>` for a caller-supplied `R: LanguageRegistration<I>`. The following obligations apply alongside this shared requirement.
 
 | Role | Required publication |
 |---|---|
 | Domain | Each public immediate concept with a service or interface exposes a callable trait. Private concepts are excluded. A data-only domain can publish concept types, failures or schemas. |
 | Domain adapter | The factory supplies implementations of consumer contracts. |
 | Workflow | A callable trait, caller data and failures for each locally owned inbound interface. The probe does not prescribe type names. |
-| Language | Both `factory::linked` and `factory::register`. Optional `linked_with_settings` and `register_with_settings` also belong in `factory`. The `settings` module stays at the crate root. |
+| Language | The provider uses the shared constructor. The optional `settings` module stays at the crate root. |
 | SDK | A public function or a published handle with a public receiver method in `entry.rs` or `types.rs` for every discovered resource entry. |
 | CLI | A public command tree and a free runner or a public runner with construction and execution methods. |
 
@@ -184,10 +184,10 @@ The historical import counts above exclude missing-publication diagnostics.
 
 Rust confirms the import paths. Role discovery uses conventional files and directory modules. Method presence and factory return syntax come from the syntax tree, so inline or remapped modules, conditional compilation, macros and indirect type aliases can limit this evidence. The check does not call methods, verify complete signatures, prove that a constructor builds the right type or preserve an exact historical API. Keep explicit caller tests for those guarantees.
 
-The scan found 45 missing publications. All 24 library crates lack the public factory path. Nine providers each lack the two required factory operations. Query lacks public types in the inbound types module. The table’s `row_key` and `row_lookup` concepts lack callable public interfaces. One missing module can cause more than one diagnostic.
+The snapshot lacks 27 required publications. All 24 library crates lack `factory::new`. Query lacks public types in the inbound types module. The table’s `row_key` and `row_lookup` concepts lack callable public interfaces.
 
 ### Compiled signatures
 
-The pinned nightly emits private and hidden items. The checker starts at each library root and follows public declarations and re-exports. It inspects fields, variant payloads, aliases, nested arguments, bounds, associated items and methods, including macro-generated declarations. It follows concrete implementations on reachable structs, unions and enums. A public implementation of an external trait can expose storage even when a field is private. For example, the table crate’s `InlineKey` exposes `Storage` in both its `AsRef` implementation and `as_ref` method. Storing it privately by itself is allowed.
+The pinned nightly emits private and hidden items. The compiled check reports a missing constructor, other public factory items, factory aliases and invalid returns separately from signature references. It resolves the provider’s associated type and error against the language contract crate. The checker starts at each library root and follows public declarations and re-exports. It inspects fields, variant payloads, aliases, nested arguments, bounds, associated items and methods, including macro-generated declarations. It follows concrete implementations on reachable structs, unions and enums. A public implementation of an external trait can expose storage even when a field is private. For example, the table crate’s `InlineKey` exposes `Storage` in both its `AsRef` implementation and `as_ref` method. Storing it privately by itself is allowed.
 
 Both modes reported 4,666 distinct source-to-target pairs involving 1,172 workspace targets outside their producing contracts. A single type can contribute to many pairs and to the import and TM inventories. Never sum these counts. The check considers Rust paths across the classified workspace libraries. The checker follows borrowed receivers and implementations of public local traits for foreign and generic types. Third-party API stability, arbitrary feature combinations, synthetic and compiler-provided blanket implementations remain outside this measurement. The two modes use separate Cargo artifact directories and verify every selected library produced a document. A missing artifact, unresolved public use or unsupported rustdoc format fails the check.
