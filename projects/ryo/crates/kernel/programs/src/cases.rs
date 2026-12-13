@@ -41,6 +41,18 @@ pub(crate) const SAMPLE_QUERY: &str =
 /// Shared test environment implementing syntax, lower, load, and bind environments with `Off`.
 pub(crate) struct TestEnv;
 impl SyntaxEnv for TestEnv {
+    type Documents = ryo_ryoql::ProgramTextService<
+        ryo_ryoql::ProgramLineService<
+            ryo_ryoql::QuerySyntaxService<
+                ryo_ryoql::QueryTokensService<Self::Instruments>,
+                Self::Instruments,
+            >,
+            ryo_ryoql::QueryTokensService<Self::Instruments>,
+            Self::Instruments,
+        >,
+        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        Self::Instruments,
+    >;
     type Instruments = Off;
 }
 impl ryo_plan::lower::service::LowerEnv for TestEnv {
@@ -412,7 +424,7 @@ where
 /// Run a single-pack load with a fresh `LoadService` returning `plan`.
 pub(crate) fn load_plan(plan: Plan, ords: &[RuleOrdinal], langs: &[LinkedLanguage]) -> LoadedRules {
     let svc = LoadService::<TestEnv>::new(
-        ParseService::new(SyntaxService::<TestEnv>::new(Off), Off),
+        ParseService::new(SyntaxService::<TestEnv>::new(grammar(), Off), Off),
         MockLower::with_plan(plan),
         MockPrepare::default(),
         TermsService,
@@ -444,5 +456,18 @@ pub(crate) fn bind_with(
             kind_words: &[],
         },
         &mut DictionaryFactory::new(Off).layer(&FrozenDictionary::default()),
+    )
+}
+
+/// Wire the grammar for this fixture.
+pub(crate) const fn grammar() -> <TestEnv as SyntaxEnv>::Documents {
+    ryo_ryoql::ProgramTextService::new(
+        ryo_ryoql::ProgramLineService::new(
+            ryo_ryoql::QuerySyntaxService::new(ryo_ryoql::QueryTokensService::new(Off), Off),
+            ryo_ryoql::QueryTokensService::new(Off),
+            Off,
+        ),
+        ryo_ryoql::ProgramIdentityService::new(Off),
+        Off,
     )
 }

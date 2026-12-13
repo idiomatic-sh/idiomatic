@@ -86,7 +86,10 @@ fn load_with_specs(
     hosted_decls: &[HostedRelation],
 ) -> LoadedRules {
     let loader = LoadService::<AssemblyTestEnv>::new(
-        ParseService::new(SyntaxService::<TestEnv>::new(Off), Off),
+        ParseService::new(
+            SyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
+            Off,
+        ),
         MockLower::with_plan(plan_data),
         prepare,
         SampleTerms,

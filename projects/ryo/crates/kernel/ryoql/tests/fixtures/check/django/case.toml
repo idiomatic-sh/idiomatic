@@ -10,10 +10,12 @@ workload = "Django Ruff gate (413 rules, Python 3.10). LOG009 and 12 imported so
 request_sha256 = "919b6bfc8ebd409a0bb1b451e87bb6d56195c38920289aaf0e6d60739489d3ef"
 findings_sha256 = "1858fb82ef872d808bd25673c55cf01d1a457624b37c0c0a3bf91667a4bce45b"
 [entry_clocks]
+"ryoql.module-program" = "ryoql.syntax.fragment"
 "ryoql.validate-linked" = "ryoql.check.validate"
 "ryoql.syntax.read" = "ryoql.syntax.read"
 
 [components]
+"ryoql.module-program" = "src/program_text/service.rs"
 "ryoql.validate-linked" = "src/validation/service.rs"
 "ryoql.call-tokens" = "src/query_tokens/service.rs"
 "ryoql.expression" = "src/query_syntax/service.rs"
@@ -35,6 +37,7 @@ findings_sha256 = "1858fb82ef872d808bd25673c55cf01d1a457624b37c0c0a3bf91667a4bce
 "ryoql.locate" = "src/conditions/service.rs"
 
 [operations]
+"ryoql.module-program" = 1
 "ryoql.validate-linked" = 1
 "ryoql.call-tokens" = 1
 "ryoql.expression" = 1
@@ -1632,6 +1635,12 @@ calls = 135
 counts = {}
 
 [[points]]
+operation = "ryoql.module-program"
+point = "ryoql.syntax.fragment"
+calls = 1
+counts = {}
+
+[[points]]
 operation = "ryoql.root-program"
 point = "ryo_ryoql::program_text::service::program"
 calls = 1
@@ -2196,6 +2205,7 @@ calls = 116
 counts = {}
 
 [expected_outputs]
+"ryoql.module-program" = ["written-module-signature"]
 "ryoql.validate-linked" = ["linked-admission-and-parameters"]
 "ryoql.call-tokens" = ["written-call-expression"]
 "ryoql.expression" = ["written-call-expression"]

@@ -29,6 +29,18 @@ use std::marker::PhantomData;
 /// Real `SyntaxEnv` for `LoadReplay`.
 struct ReplaySyntaxEnv;
 impl SyntaxEnv for ReplaySyntaxEnv {
+    type Documents = ryo_ryoql::ProgramTextService<
+        ryo_ryoql::ProgramLineService<
+            ryo_ryoql::QuerySyntaxService<
+                ryo_ryoql::QueryTokensService<Self::Instruments>,
+                Self::Instruments,
+            >,
+            ryo_ryoql::QueryTokensService<Self::Instruments>,
+            Self::Instruments,
+        >,
+        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        Self::Instruments,
+    >;
     type Instruments = InnerOff;
 }
 
@@ -249,7 +261,24 @@ where
 /// Real loader shared by cache misses and the uncached corpus matrix.
 pub(crate) fn real_loader() -> impl ryo_programs::Load {
     LoadService::<ReplayLoadEnv>::new(
-        ParseService::new(SyntaxService::<ReplaySyntaxEnv>::new(InnerOff), InnerOff),
+        ParseService::new(
+            SyntaxService::<ReplaySyntaxEnv>::new(
+                ryo_ryoql::ProgramTextService::new(
+                    ryo_ryoql::ProgramLineService::new(
+                        ryo_ryoql::QuerySyntaxService::new(
+                            ryo_ryoql::QueryTokensService::new(InnerOff),
+                            InnerOff,
+                        ),
+                        ryo_ryoql::QueryTokensService::new(InnerOff),
+                        InnerOff,
+                    ),
+                    ryo_ryoql::ProgramIdentityService::new(InnerOff),
+                    InnerOff,
+                ),
+                InnerOff,
+            ),
+            InnerOff,
+        ),
         LowerService::<ReplayLoadLowerEnv>::new(LowerParts {
             catalog: CatalogService,
             operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),

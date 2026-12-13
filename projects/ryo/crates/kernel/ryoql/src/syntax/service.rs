@@ -11,26 +11,33 @@ use super::{
     },
 };
 use crate::parse::types::RyoqlPoint;
+use crate::program_text::interface::ReadDocuments;
 use crate::syntax::errors::QueryBundleError;
 use instrumentation::{Instruments, PointName};
 use std::collections::BTreeMap;
-use winnow::{Parser as _, stream::LocatingSlice};
-/// Instrumentation selected when wiring a syntax service.
+/// Document grammar and instrumentation selected when wiring a syntax service.
 pub trait SyntaxEnv: Send + Sync {
+    /// Grammar selected at the application root.
+    type Documents: ReadDocuments;
     /// The injected recorder or Off.
     type Instruments: Instruments;
 }
 /// RyoQL grammar reader bound to its instrumentation.
 #[derive(Debug)]
 pub struct SyntaxService<E: SyntaxEnv> {
+    /// Retained document grammar.
+    documents: E::Documents,
     /// Recorder supplied when constructing this service.
     instruments: E::Instruments,
 }
 impl<E: SyntaxEnv> SyntaxService<E> {
-    /// Bind the recorder for the lifetime of this service.
+    /// Bind the grammar and recorder for the lifetime of this service.
     #[must_use = "use the constructed syntax reader to parse the source"]
-    pub const fn new(instruments: E::Instruments) -> Self {
-        Self { instruments }
+    pub const fn new(documents: E::Documents, instruments: E::Instruments) -> Self {
+        Self {
+            documents,
+            instruments,
+        }
     }
 }
 /// Borrow the import trace.
@@ -200,20 +207,21 @@ pub fn type_name_text(value: &TypeName) -> QueryView<'_> {
 
 /// Attach `source_id` to an unlocated syntax refusal so root and fragment readers report
 /// identical `SyntaxError::Located` errors.
-fn locate_syntax_error(source_id: &QuerySourceId, error: SyntaxError) -> SyntaxError {
-    match error {
-        SyntaxError::Unreadable { span, message } => SyntaxError::Located {
-            origin: QueryOrigin {
-                source_id: source_id.clone(),
-                span,
-                trace: Vec::new().into(),
+impl From<(&QuerySourceId, Self)> for SyntaxError {
+    fn from((source_id, error): (&QuerySourceId, Self)) -> Self {
+        match error {
+            SyntaxError::Unreadable { span, message } => SyntaxError::Located {
+                origin: QueryOrigin {
+                    source_id: source_id.clone(),
+                    span,
+                    trace: Vec::new().into(),
+                },
+                message,
             },
-            message,
-        },
-        SyntaxError::Located { .. } => error,
+            SyntaxError::Located { .. } => error,
+        }
     }
 }
-
 impl<E: SyntaxEnv> Syntax for SyntaxService<E> {
     ///
     /// # Errors
@@ -223,11 +231,7 @@ impl<E: SyntaxEnv> Syntax for SyntaxService<E> {
         let start = self
             .instruments
             .enter(PointName::from(RyoqlPoint::SyntaxRead));
-        let reader = crate::program_text::service::ProgramReader::new(&self.instruments);
-        let result = (|input: &mut LocatingSlice<&str>| reader.program(input))
-            .parse(LocatingSlice::new(<&str>::from(text)))
-            .map_err(|error| crate::program_text::service::unreadable(&error))
-            .and_then(|program| reader.desugar_program(program));
+        let result = self.documents.read_program(text);
         self.instruments.leave(start, &[]);
         result
     }
@@ -262,19 +266,7 @@ impl<E: SyntaxEnv> Syntax for SyntaxService<E> {
         source_id: &QuerySourceId,
         text: QueryView<'_>,
     ) -> Result<FragmentProgram, SyntaxError> {
-        let start = self
-            .instruments
-            .enter(PointName::from(RyoqlPoint::SyntaxFragment));
-        let result = (|cursor: &mut LocatingSlice<&str>| {
-            crate::program_text::service::ProgramReader::new(&self.instruments)
-                .fragment_program(cursor)
-        })
-        .parse(LocatingSlice::new(<&str>::from(text)))
-        .map_err(|error| crate::program_text::service::unreadable(&error))
-        .and_then(crate::program_text::service::desugar_fragment)
-        .map_err(|error| locate_syntax_error(source_id, error));
-        self.instruments.leave(start, &[]);
-        result
+        self.documents.read_module(source_id, text)
     }
 
     ///
@@ -287,7 +279,7 @@ impl<E: SyntaxEnv> Syntax for SyntaxService<E> {
             .enter(PointName::from(RyoqlPoint::SyntaxRoot));
         let result = self
             .read(root(bundle))
-            .map_err(|error| locate_syntax_error(root_id(bundle), error));
+            .map_err(|error| SyntaxError::from((root_id(bundle), error)));
         self.instruments.leave(start, &[]);
         result
     }

@@ -1,4 +1,5 @@
 //! Every original grammar production, keyword and punctuation mark has a working example.
+
 use crate::syntax::constants::{Keyword, Mark, keyword_text, mark_text};
 use crate::syntax::service_test::GRAMMAR;
 #[test]
@@ -66,90 +67,75 @@ fn misread(name: &str, text: &str) -> usize {
     use winnow::prelude::*;
     use winnow::stream::LocatingSlice;
     fn whole<'i, O>(
-        parser: impl Parser<
-            LocatingSlice<&'i str>,
-            O,
-            winnow::error::ErrMode<winnow::error::ContextError>,
-        >,
+        parser: impl FnMut(&mut LocatingSlice<&'i str>) -> ModalResult<O>,
         text: &'i str,
     ) -> usize {
         terminated(parser, eof)
             .parse(LocatingSlice::new(text))
             .map_or(1, |_| 0)
     }
-    let lines = crate::program_line::service::LineReader::new(&instrumentation::Off);
-    let documents = crate::program_text::service::ProgramReader::new(&instrumentation::Off);
-    let expressions = crate::query_syntax::service::ExpressionReader::new(&instrumentation::Off);
+    use crate::{
+        program_line::interface::{DeclarationGrammar as _, ProgramLines as _},
+        program_text::interface::ProgramGrammar as _,
+        query_syntax::interface::{QueryExpressions as _, SelectGrammar as _},
+        query_tokens::interface::{ArgumentGrammar as _, QueryTokens as _},
+    };
+    use instrumentation::Off;
+    let documents = crate::cases::grammar(Off);
+    let tokens = crate::QueryTokensService::new(Off);
+    let expressions = crate::QuerySyntaxService::new(crate::QueryTokensService::new(Off), Off);
+    let lines = crate::ProgramLineService::new(
+        crate::QuerySyntaxService::new(crate::QueryTokensService::new(Off), Off),
+        crate::QueryTokensService::new(Off),
+        Off,
+    );
     match name {
-        "program" => whole(
-            |input: &mut LocatingSlice<&str>| documents.program(input),
-            text,
-        ),
-        "fragment_program" => whole(
-            |input: &mut LocatingSlice<&str>| documents.fragment_program(input),
-            text,
-        ),
-        "fragment_line" => whole(
-            |input: &mut LocatingSlice<&str>| lines.fragment_line(input),
-            text,
-        ),
-        "fragment_input_line" => whole(crate::program_line::service::fragment_input_line, text),
-        "fragment_output_line" => whole(crate::program_line::service::fragment_output_line, text),
-        "relation_signature" => whole(crate::program_line::service::relation_signature, text),
-        "fragment_return_line" => whole(crate::program_line::service::fragment_return_line, text),
-        "line" => whole(|input: &mut LocatingSlice<&str>| lines.line(input), text),
-        "import_line" => whole(crate::program_line::service::import_line, text),
-        "parameter_line" => whole(crate::program_line::service::parameter_line, text),
-        "step_line" => whole(
-            |input: &mut LocatingSlice<&str>| lines.step_line(input),
-            text,
-        ),
-        "emit_line" => whole(
-            |input: &mut LocatingSlice<&str>| lines.emit_line(input),
-            text,
-        ),
-        "observe_line" => whole(crate::program_line::service::observe_line, text),
-        "expression" => whole(
-            |input: &mut LocatingSlice<&str>| expressions.expression(input),
-            text,
-        ),
-        "select" => whole(crate::query_syntax::service::select, text),
-        "select_column" => whole(crate::query_syntax::service::select_column, text),
-        "source" => whole(crate::query_syntax::service::source, text),
-        "join" => whole(crate::query_syntax::service::join, text),
-        "join_key" => whole(crate::query_syntax::service::join_key, text),
-        "filters" => whole(crate::query_syntax::service::filters, text),
-        "condition" => whole(crate::query_syntax::service::condition, text),
-        "conjunction" => whole(crate::query_syntax::service::conjunction, text),
-        "factor" => whole(crate::query_syntax::service::factor, text),
-        "written_membership" => whole(crate::query_syntax::service::written_membership, text),
-        "filter" => whole(crate::query_syntax::service::filter, text),
-        "float_text_filter" => whole(crate::query_syntax::service::float_text_filter, text),
-        "numeric_filter" => whole(crate::query_syntax::service::numeric_filter, text),
+        "program" => whole(|input| documents.program(input), text),
+        "fragment_program" => whole(|input| documents.fragment_program(input), text),
+        "fragment_line" => whole(|input| lines.fragment_line(input), text),
+        "fragment_input_line" => whole(|cursor| lines.fragment_input_line(cursor), text),
+        "fragment_output_line" => whole(|cursor| lines.fragment_output_line(cursor), text),
+        "relation_signature" => whole(|cursor| lines.relation_signature(cursor), text),
+        "fragment_return_line" => whole(|cursor| lines.fragment_return_line(cursor), text),
+        "line" => whole(|input| lines.line(input), text),
+        "import_line" => whole(|cursor| lines.import_line(cursor), text),
+        "parameter_line" => whole(|cursor| lines.parameter_line(cursor), text),
+        "step_line" => whole(|input| lines.step_line(input), text),
+        "emit_line" => whole(|input| lines.emit_line(input), text),
+        "observe_line" => whole(|cursor| lines.observe_line(cursor), text),
+        "expression" => whole(|input| expressions.expression(input), text),
+        "select" => whole(|cursor| expressions.select(cursor), text),
+        "select_column" => whole(|cursor| expressions.select_column(cursor), text),
+        "source" => whole(|cursor| expressions.source(cursor), text),
+        "join" => whole(|cursor| expressions.join(cursor), text),
+        "join_key" => whole(|cursor| expressions.join_key(cursor), text),
+        "filters" => whole(|cursor| expressions.filters(cursor), text),
+        "condition" => whole(|cursor| expressions.condition(cursor), text),
+        "conjunction" => whole(|cursor| expressions.conjunction(cursor), text),
+        "factor" => whole(|cursor| expressions.factor(cursor), text),
+        "written_membership" => whole(|cursor| expressions.written_membership(cursor), text),
+        "filter" => whole(|cursor| expressions.filter(cursor), text),
+        "float_text_filter" => whole(|cursor| expressions.float_text_filter(cursor), text),
+        "numeric_filter" => whole(|cursor| expressions.numeric_filter(cursor), text),
         "integer_successor_filter" => {
-            whole(crate::query_syntax::service::integer_successor_filter, text)
+            whole(|cursor| expressions.integer_successor_filter(cursor), text)
         }
-        "glob_filter" => whole(crate::query_syntax::service::glob_filter, text),
-        "affix_filter" => whole(crate::query_syntax::service::affix_filter, text),
-        "comparison_filter" => whole(crate::query_syntax::service::comparison_filter, text),
-        "test" => whole(crate::query_syntax::service::test, text),
-        "operand" => whole(crate::query_tokens::service::operand, text),
-        "function" => whole(crate::query_tokens::service::function, text),
-        "column_reference" => whole(crate::query_tokens::service::column_reference, text),
-        "call" => whole(
-            |input: &mut LocatingSlice<&str>| {
-                crate::query_tokens::service::CallReader::new(&instrumentation::Off).call(input)
-            },
-            text,
-        ),
-        "argument" => whole(crate::query_tokens::service::argument, text),
-        "value" => whole(crate::query_tokens::service::value, text),
-        "parameter" => whole(crate::query_tokens::service::parameter, text),
-        "number" => whole(crate::query_tokens::service::number, text),
-        "name_or_string" => whole(crate::query_tokens::service::name_or_string, text),
-        "quoted" => whole(crate::query_tokens::service::quoted, text),
-        "string" => whole(crate::query_tokens::service::string, text),
-        "word" => whole(crate::query_tokens::service::word, text),
+        "glob_filter" => whole(|cursor| expressions.glob_filter(cursor), text),
+        "affix_filter" => whole(|cursor| expressions.affix_filter(cursor), text),
+        "comparison_filter" => whole(|cursor| expressions.comparison_filter(cursor), text),
+        "test" => whole(|cursor| expressions.test(cursor), text),
+        "operand" => whole(|cursor| tokens.operand(cursor), text),
+        "function" => whole(|cursor| tokens.function(cursor), text),
+        "column_reference" => whole(|cursor| tokens.column_reference(cursor), text),
+        "call" => whole(|input| tokens.call(input), text),
+        "argument" => whole(|cursor| tokens.argument(cursor), text),
+        "value" => whole(|cursor| tokens.value(cursor), text),
+        "parameter" => whole(|cursor| tokens.parameter(cursor), text),
+        "number" => whole(|cursor| tokens.number(cursor), text),
+        "name_or_string" => whole(|cursor| tokens.name_or_string(cursor), text),
+        "quoted" => whole(|cursor| tokens.quoted(cursor), text),
+        "string" => whole(|cursor| tokens.string(cursor), text),
+        "word" => whole(|cursor| tokens.word(cursor), text),
         _ => 1,
     }
 }

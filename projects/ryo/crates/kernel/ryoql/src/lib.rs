@@ -46,3 +46,10 @@ pub use validation::{errors::ValidationError, interface::Validation, service::Va
 
 #[cfg(test)]
 mod cases;
+
+pub use program::service::ProgramIdentityService;
+pub use program_line::service::ProgramLineService;
+pub use program_text::interface::ReadDocuments;
+pub use program_text::service::ProgramTextService;
+pub use query_syntax::service::QuerySyntaxService;
+pub use query_tokens::service::QueryTokensService;

@@ -1034,6 +1034,18 @@ impl<K: Instruments> RunComposer<K> {
     /// Builds every kernel service once for `self.kit`.
     fn build_kernel_services(&self) -> KernelServices<K> {
         let syntax = SharedSyntax(Arc::new(SyntaxService::<SdkSyntaxEnv<K>>::new(
+            ryo_ryoql::ProgramTextService::new(
+                ryo_ryoql::ProgramLineService::new(
+                    ryo_ryoql::QuerySyntaxService::new(
+                        ryo_ryoql::QueryTokensService::new(self.kit.clone()),
+                        self.kit.clone(),
+                    ),
+                    ryo_ryoql::QueryTokensService::new(self.kit.clone()),
+                    self.kit.clone(),
+                ),
+                ryo_ryoql::ProgramIdentityService::new(self.kit.clone()),
+                self.kit.clone(),
+            ),
             self.kit.clone(),
         )));
         let operator_items = ryo_operators::OperatorItems::all();
@@ -1600,4 +1612,20 @@ where
         pool,
         memory_port,
     )
+}
+
+impl<K: Instruments> ryo_ryoql::SyntaxEnv for SdkSyntaxEnv<K> {
+    type Documents = ryo_ryoql::ProgramTextService<
+        ryo_ryoql::ProgramLineService<
+            ryo_ryoql::QuerySyntaxService<
+                ryo_ryoql::QueryTokensService<Self::Instruments>,
+                Self::Instruments,
+            >,
+            ryo_ryoql::QueryTokensService<Self::Instruments>,
+            Self::Instruments,
+        >,
+        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        Self::Instruments,
+    >;
+    type Instruments = K;
 }

@@ -26,6 +26,18 @@ use super::command::ValidateCommand;
 struct ValidateSyntax<I>(PhantomData<fn() -> I>);
 
 impl<I: Instruments> SyntaxEnv for ValidateSyntax<I> {
+    type Documents = ryo_ryoql::ProgramTextService<
+        ryo_ryoql::ProgramLineService<
+            ryo_ryoql::QuerySyntaxService<
+                ryo_ryoql::QueryTokensService<Self::Instruments>,
+                Self::Instruments,
+            >,
+            ryo_ryoql::QueryTokensService<Self::Instruments>,
+            Self::Instruments,
+        >,
+        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        Self::Instruments,
+    >;
     type Instruments = I;
 }
 
@@ -73,7 +85,21 @@ where
     I: Instruments,
 {
     let kit = edge.kit.clone();
-    let syntax = SyntaxService::<ValidateSyntax<I>>::new(kit.clone());
+    let syntax = SyntaxService::<ValidateSyntax<I>>::new(
+        ryo_ryoql::ProgramTextService::new(
+            ryo_ryoql::ProgramLineService::new(
+                ryo_ryoql::QuerySyntaxService::new(
+                    ryo_ryoql::QueryTokensService::new(kit.clone()),
+                    kit.clone(),
+                ),
+                ryo_ryoql::QueryTokensService::new(kit.clone()),
+                kit.clone(),
+            ),
+            ryo_ryoql::ProgramIdentityService::new(kit.clone()),
+            kit.clone(),
+        ),
+        kit.clone(),
+    );
     let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), kit.clone());
     let check = CheckService::<ValidateCheck<I>>::new(
         syntax,

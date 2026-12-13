@@ -31,6 +31,18 @@ use ryo_symbols::Lookup as _;
 struct SchemaTestEnv;
 
 impl SyntaxEnv for SchemaTestEnv {
+    type Documents = ryo_ryoql::ProgramTextService<
+        ryo_ryoql::ProgramLineService<
+            ryo_ryoql::QuerySyntaxService<
+                ryo_ryoql::QueryTokensService<Self::Instruments>,
+                Self::Instruments,
+            >,
+            ryo_ryoql::QueryTokensService<Self::Instruments>,
+            Self::Instruments,
+        >,
+        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        Self::Instruments,
+    >;
     type Instruments = Off;
 }
 
@@ -87,7 +99,18 @@ type Failure = CompiledPackSchemaError;
 
 /// Compiles one valid rule into a real [`Programs`] value.
 fn sample_programs() -> Programs {
-    let syntax = SyntaxService::<SchemaTestEnv>::new(Off);
+    let syntax = SyntaxService::<SchemaTestEnv>::new(
+        ryo_ryoql::ProgramTextService::new(
+            ryo_ryoql::ProgramLineService::new(
+                ryo_ryoql::QuerySyntaxService::new(ryo_ryoql::QueryTokensService::new(Off), Off),
+                ryo_ryoql::QueryTokensService::new(Off),
+                Off,
+            ),
+            ryo_ryoql::ProgramIdentityService::new(Off),
+            Off,
+        ),
+        Off,
+    );
     let parse = ParseService::new(syntax, Off);
     let compare = CompareService::new(ryo_operators::FunctionItems::all(), Off);
     let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);

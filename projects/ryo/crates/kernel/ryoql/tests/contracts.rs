@@ -4,12 +4,35 @@ use ryo_ryoql::{QuerySourceId, QueryView, Syntax as _, SyntaxEnv, SyntaxService}
 
 struct Environment;
 impl SyntaxEnv for Environment {
+    type Documents = ryo_ryoql::ProgramTextService<
+        ryo_ryoql::ProgramLineService<
+            ryo_ryoql::QuerySyntaxService<
+                ryo_ryoql::QueryTokensService<Self::Instruments>,
+                Self::Instruments,
+            >,
+            ryo_ryoql::QueryTokensService<Self::Instruments>,
+            Self::Instruments,
+        >,
+        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        Self::Instruments,
+    >;
     type Instruments = Off;
 }
 
 #[test]
 fn reads_the_shipped_log009_root_and_all_twelve_reachable_fragments() {
-    let parser = SyntaxService::<Environment>::new(Off);
+    let parser = SyntaxService::<Environment>::new(
+        ryo_ryoql::ProgramTextService::new(
+            ryo_ryoql::ProgramLineService::new(
+                ryo_ryoql::QuerySyntaxService::new(ryo_ryoql::QueryTokensService::new(Off), Off),
+                ryo_ryoql::QueryTokensService::new(Off),
+                Off,
+            ),
+            ryo_ryoql::ProgramIdentityService::new(Off),
+            Off,
+        ),
+        Off,
+    );
     let root = include_str!("fixtures/check/django/rule.ryoql");
     let program = parser
         .read(QueryView::from(root))

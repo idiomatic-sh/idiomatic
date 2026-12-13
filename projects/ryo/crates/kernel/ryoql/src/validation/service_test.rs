@@ -31,7 +31,7 @@ where
 }
 
 fn valid_program() -> WrittenProgram {
-    SyntaxService::<crate::cases::Environment<Off>>::new(Off)
+    SyntaxService::<crate::cases::Environment<Off>>::new(crate::cases::grammar(Off), Off)
         .read(SOURCE.into())
         .expect("valid step")
 }
@@ -273,9 +273,10 @@ fn conflicting_declarations_reject_the_named_relation_at_the_request_span() {
     );
     let unknown =
         "let rows = project(from=missing, columns=[file]); emit rows subject file key(span);";
-    let missing = SyntaxService::<crate::cases::Environment<Off>>::new(Off)
-        .read(unknown.into())
-        .expect("a well-formed projection");
+    let missing =
+        SyntaxService::<crate::cases::Environment<Off>>::new(crate::cases::grammar(Off), Off)
+            .read(unknown.into())
+            .expect("a well-formed projection");
     let missing_err = validator(Off)
         .validate(&missing, &request(unknown, &catalog(&[])))
         .expect_err("unknown step must be refused");
@@ -288,9 +289,10 @@ fn conflicting_declarations_reject_the_named_relation_at_the_request_span() {
 #[test]
 fn invalid_parameter_type_keeps_the_written_type_and_declaration_span() {
     let source = format!("param p: set<>; {SOURCE}");
-    let program = SyntaxService::<crate::cases::Environment<Off>>::new(Off)
-        .read(source.as_str().into())
-        .expect("a syntactically valid declaration");
+    let program =
+        SyntaxService::<crate::cases::Environment<Off>>::new(crate::cases::grammar(Off), Off)
+            .read(source.as_str().into())
+            .expect("a syntactically valid declaration");
     let error = validator(Off)
         .validate(&program, &request(&source, &catalog(&[])))
         .expect_err("unsupported parameter type");

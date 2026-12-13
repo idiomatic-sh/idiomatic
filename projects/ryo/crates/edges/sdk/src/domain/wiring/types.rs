@@ -1,12 +1,10 @@
 //! Shared syntax kit binding and typed handles to query collaborators.
 
 use core::marker::PhantomData;
-use instrumentation::Instruments;
 use ryo_plan::{JudgedQuery, Lower, LowerRequest, Plan, PlanError, StepNodes, WorkerRule};
 use ryo_relations::KindVocabularies;
 use ryo_ryoql::syntax::errors::SyntaxError;
 use ryo_ryoql::syntax::interface::Syntax;
-use ryo_ryoql::syntax::service::SyntaxEnv;
 use ryo_ryoql::syntax::types::{
     FragmentProgram, ParsedQueryBundle, QuerySourceId, QueryView, RyoQlQuery, WrittenProgram,
 };
@@ -116,10 +114,6 @@ impl<T: Lower> Lower for SharedLower<T> {
     }
 }
 
-/// Static [`SyntaxEnv`] binding the SDK's injected measurement kit `K`.
+/// Static [`ryo_ryoql::SyntaxEnv`] binding the SDK's injected measurement kit `K`.
 #[derive(Debug)]
 pub(crate) struct SdkSyntaxEnv<K>(PhantomData<K>);
-
-impl<K: Instruments> SyntaxEnv for SdkSyntaxEnv<K> {
-    type Instruments = K;
-}

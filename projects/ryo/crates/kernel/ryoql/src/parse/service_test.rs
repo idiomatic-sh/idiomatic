@@ -13,7 +13,10 @@ use instrumentation::recording::Recorder;
 fn ordered_rules_keep_parser_diagnostic_and_skip_missing_text() {
     let kit = Recorder::default();
     let service = ParseService::new(
-        SyntaxService::<Environment<Recorder>>::new(kit.clone()),
+        SyntaxService::<Environment<Recorder>>::new(
+            crate::cases::grammar(kit.clone()),
+            kit.clone(),
+        ),
         kit.clone(),
     );
     let inputs = [
@@ -51,7 +54,10 @@ fn ordered_rules_keep_parser_diagnostic_and_skip_missing_text() {
 fn unread_fragment_refuses_the_catalog_and_retains_its_id_and_offset() {
     let kit = Recorder::default();
     let service = ParseService::new(
-        SyntaxService::<Environment<Recorder>>::new(kit.clone()),
+        SyntaxService::<Environment<Recorder>>::new(
+            crate::cases::grammar(kit.clone()),
+            kit.clone(),
+        ),
         kit.clone(),
     );
     let error = service

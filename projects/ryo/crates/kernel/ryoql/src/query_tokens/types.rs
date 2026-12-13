@@ -368,3 +368,6 @@ impl From<ObservationName> for OwnedSpelling {
         value.0
     }
 }
+
+/// Borrowed source word recognised by the lexer.
+pub(crate) struct BareWord<'i>(pub &'i str);

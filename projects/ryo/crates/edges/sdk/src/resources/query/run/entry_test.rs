@@ -980,7 +980,21 @@ fn check_refusal_mapping_spec_parity() -> RunVerdict {
 fn check_headings_spec_parity() -> RunVerdict {
     let kit = InstrumentsOff;
     let syntax = SharedSyntax(Arc::new(
-        SyntaxService::<SdkSyntaxEnv<InstrumentsOff>>::new(kit),
+        SyntaxService::<SdkSyntaxEnv<InstrumentsOff>>::new(
+            ryo_ryoql::ProgramTextService::new(
+                ryo_ryoql::ProgramLineService::new(
+                    ryo_ryoql::QuerySyntaxService::new(
+                        ryo_ryoql::QueryTokensService::new(kit),
+                        kit,
+                    ),
+                    ryo_ryoql::QueryTokensService::new(kit),
+                    kit,
+                ),
+                ryo_ryoql::ProgramIdentityService::new(kit),
+                kit,
+            ),
+            kit,
+        ),
     ));
     let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), kit);
     let check = SharedCheck(Arc::new(CheckService::<SdkCheckEnv<InstrumentsOff>>::new(

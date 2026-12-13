@@ -1,4 +1,5 @@
 //! Whole-document refusals and fragment source ranges.
+use super::interface::ProgramGrammar as _;
 use crate::{Syntax as _, SyntaxError, cases::parser};
 use winnow::Parser as _;
 const FRAGMENT_DOCUMENT: &str = "import nested from \"shared/predicate\";\ninput candidates: relation<id: node, file: file, span: span, line: number>;\nparam inline-pattern: string;\nparam range-pattern: string;\noutput relation<id: node, file: file, span: span>;\nlet violations = select id, file, span from candidates;\nreturn violations;";
@@ -57,8 +58,7 @@ fn fragment_document_reads_typed_signature_nested_import_and_return() {
     use winnow::stream::LocatingSlice;
 
     let parsed = (|cursor: &mut LocatingSlice<&str>| {
-        crate::program_text::service::ProgramReader::new(&instrumentation::Off)
-            .fragment_program(cursor)
+        crate::cases::grammar(instrumentation::Off).fragment_program(cursor)
     })
     .parse(LocatingSlice::new(FRAGMENT_DOCUMENT))
     .expect("fragment has a signature and result");
@@ -451,7 +451,7 @@ fn repeated_syntax_path_preserves_handwritten_projections_and_join_keys() {
 #[test]
 fn root_program_balances_a_complete_read_and_a_missing_emit() {
     let kit = instrumentation::recording::Recorder::default();
-    let reader = super::service::ProgramReader::new(&kit);
+    let reader = crate::cases::grammar(kit.clone());
     let program = reader
         .program(&mut winnow::stream::LocatingSlice::new(crate::cases::ROOT))
         .expect("complete root");

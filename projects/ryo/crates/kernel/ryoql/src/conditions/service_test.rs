@@ -49,11 +49,12 @@ fn checker_accepts_its_collaborators_in_a_const_constructor() {
     use instrumentation::Off;
     use ryo_operators::operator_catalog::service::OperatorCatalogService;
     const fn bind(
+        syntax: SyntaxService<Environment<Off>>,
         operators: OperatorCatalogService<Off>,
         validation_operators: OperatorCatalogService<Off>,
     ) -> CheckService<Environment<Off>> {
         CheckService::new(
-            SyntaxService::new(Off),
+            syntax,
             ryo_relations::CatalogService,
             operators,
             crate::ConditionSitesService::new(Off),
@@ -63,6 +64,7 @@ fn checker_accepts_its_collaborators_in_a_const_constructor() {
         )
     }
     let check = bind(
+        crate::cases::parser(),
         OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
     );

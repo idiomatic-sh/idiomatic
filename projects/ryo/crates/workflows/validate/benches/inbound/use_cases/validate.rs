@@ -102,6 +102,18 @@ pub(crate) fn matches_rows(
 pub(crate) struct BenchSyntaxEnv;
 
 impl SyntaxEnv for BenchSyntaxEnv {
+    type Documents = ryo_ryoql::ProgramTextService<
+        ryo_ryoql::ProgramLineService<
+            ryo_ryoql::QuerySyntaxService<
+                ryo_ryoql::QueryTokensService<Self::Instruments>,
+                Self::Instruments,
+            >,
+            ryo_ryoql::QueryTokensService<Self::Instruments>,
+            Self::Instruments,
+        >,
+        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        Self::Instruments,
+    >;
     type Instruments = Off;
 }
 
@@ -137,7 +149,21 @@ impl LowerEnv for BenchLowerEnv {
 pub(crate) fn check_service() -> CheckService<BenchCheckEnv> {
     let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     CheckService::new(
-        SyntaxService::new(Off),
+        SyntaxService::new(
+            ryo_ryoql::ProgramTextService::new(
+                ryo_ryoql::ProgramLineService::new(
+                    ryo_ryoql::QuerySyntaxService::new(
+                        ryo_ryoql::QueryTokensService::new(Off),
+                        Off,
+                    ),
+                    ryo_ryoql::QueryTokensService::new(Off),
+                    Off,
+                ),
+                ryo_ryoql::ProgramIdentityService::new(Off),
+                Off,
+            ),
+            Off,
+        ),
         CatalogService,
         operators.clone(),
         ryo_ryoql::ConditionSitesService::new(Off),

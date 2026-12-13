@@ -100,7 +100,21 @@ where
     I: Instruments,
 {
     let kit = languages.kit;
-    let syntax = SharedSyntax(Arc::new(SyntaxService::<SdkSyntaxEnv<I>>::new(kit.clone())));
+    let syntax = SharedSyntax(Arc::new(SyntaxService::<SdkSyntaxEnv<I>>::new(
+        ryo_ryoql::ProgramTextService::new(
+            ryo_ryoql::ProgramLineService::new(
+                ryo_ryoql::QuerySyntaxService::new(
+                    ryo_ryoql::QueryTokensService::new(kit.clone()),
+                    kit.clone(),
+                ),
+                ryo_ryoql::QueryTokensService::new(kit.clone()),
+                kit.clone(),
+            ),
+            ryo_ryoql::ProgramIdentityService::new(kit.clone()),
+            kit.clone(),
+        ),
+        kit.clone(),
+    )));
     let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), kit.clone());
     let check = CheckService::<SdkCheckEnv<I>>::new(
         syntax,

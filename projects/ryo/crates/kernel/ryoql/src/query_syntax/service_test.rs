@@ -1,4 +1,5 @@
 //! Real written expressions, operator arguments, precedence and column projections.
+use super::interface::{QueryExpressions as _, SelectGrammar as _};
 use crate::{
     ArgumentValue as Argument, Columns, Condition, Expression, Filter, Joining, SourceReference,
     Syntax as _, WrittenFunction, WrittenOperand, WrittenTest, cases::parser,
@@ -320,7 +321,11 @@ fn where_is_optional_but_a_written_where_requires_a_condition() {
         let mut input = winnow::stream::LocatingSlice::new(expression.as_str());
         assert!(
             matches!(
-                super::service::select(&mut input),
+                crate::QuerySyntaxService::new(
+                    crate::QueryTokensService::new(instrumentation::Off),
+                    instrumentation::Off
+                )
+                .select(&mut input),
                 Err(winnow::error::ErrMode::Cut(_))
             ),
             "a written where cannot backtrack into a call for {suffix:?}"
@@ -342,7 +347,8 @@ fn where_is_optional_but_a_written_where_requires_a_condition() {
 fn expression_balances_both_alternatives_and_a_refusal() {
     use winnow::stream::LocatingSlice;
     let kit = instrumentation::recording::Recorder::default();
-    let reader = super::service::ExpressionReader::new(&kit);
+    let reader =
+        crate::QuerySyntaxService::new(crate::QueryTokensService::new(kit.clone()), kit.clone());
     assert!(matches!(
         reader.expression(&mut LocatingSlice::new("select * from rows")),
         Ok(Expression::Select(_))

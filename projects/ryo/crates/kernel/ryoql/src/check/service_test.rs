@@ -15,7 +15,10 @@ use ryo_relations::CatalogService;
 fn check_parsed_equals_check_and_reads_only_the_root() {
     let kit = Recorder::default();
     let parser = ParseService::new(
-        SyntaxService::<Environment<Recorder>>::new(kit.clone()),
+        SyntaxService::<Environment<Recorder>>::new(
+            crate::cases::grammar(kit.clone()),
+            kit.clone(),
+        ),
         kit.clone(),
     );
     let check = checker(kit.clone());
@@ -475,7 +478,7 @@ impl CheckEnv for AlternateCheckEnv {
 fn checker_uses_the_selected_locator_input_and_validation_services() {
     let recording = Recorder::default();
     let check = CheckService::<AlternateCheckEnv>::new(
-        SyntaxService::new(Off),
+        SyntaxService::new(crate::cases::grammar(Off), Off),
         CatalogService,
         OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         EmitOriginLocator,
