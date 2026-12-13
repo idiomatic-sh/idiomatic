@@ -59,7 +59,7 @@ impl<P: Paths> super::interface::DiscoverTargets for TargetDiscovery<P> {
         match &manifest.lib {
             Section::Present(_) => Some(self.paths.written(&source, &Relative(LIBRARY.into()))),
             Section::Absent => (package.autolib == Discovery::Automatic
-                && in_source(&self.paths.told(entries, &source, Vec::new), LIBRARY)
+                && in_source(&self.paths.told(entries, &source, Vec::new), LIBRARY.into())
                     == SourcePresence::Present)
                 .then(|| self.paths.written(&source, &Relative(LIBRARY.into()))),
         }
@@ -159,7 +159,7 @@ impl<P: Paths> super::interface::DiscoverTargets for TargetDiscovery<P> {
             &mut *entries,
         );
         if let Some(source) = self.paths.join(directory, &Relative(SOURCE.into()))
-            && in_source(&self.paths.told(entries, &source, Vec::new), MAIN)
+            && in_source(&self.paths.told(entries, &source, Vec::new), MAIN.into())
                 == SourcePresence::Present
         {
             bins.extend([(
@@ -183,7 +183,7 @@ impl<P: Paths> super::interface::DiscoverTargets for TargetDiscovery<P> {
                 targets.extend(self.paths.join(directory, &Relative(path.0.clone())));
             }
             Build::Found => {
-                if in_source(&self.paths.told(entries, directory, Vec::new), BUILD)
+                if in_source(&self.paths.told(entries, directory, Vec::new), BUILD.into())
                     == SourcePresence::Present
                 {
                     targets.extend([self.paths.written(directory, &Relative(BUILD.into()))]);
@@ -257,10 +257,10 @@ fn target_name(each: &TargetSection, default_name: &PackageName) -> TargetName {
 }
 
 /// Whether a directory listing contains this source file.
-fn in_source(entries: &[Entry], file: &str) -> SourcePresence {
+fn in_source(entries: &[Entry], file: ryo_language::NameText<'_>) -> SourcePresence {
     if entries
         .iter()
-        .any(|each| &*each.name == file && each.kind == EntryKind::File)
+        .any(|each| &*each.name == <&str>::from(file) && each.kind == EntryKind::File)
     {
         SourcePresence::Present
     } else {

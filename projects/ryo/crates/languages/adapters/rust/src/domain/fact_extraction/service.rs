@@ -8,7 +8,7 @@ use crate::domain::fact_notes::types::{
 };
 use crate::domain::module_tree::constants::{CRATE, GLOB, SELF, SELF_TYPE, SUPER};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{kind_bits, kind_of, leaf_of};
+use crate::domain::syntax::service::{kind_bits, kind_of};
 use crate::domain::syntax::types::{Kind, Leaf, LexemeText};
 use crate::domain::tokens::types::Token;
 use ryo_language::{ByteSpan, Decoded, DecodedText, ElementReads, Position, Tree};
@@ -41,7 +41,7 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtractionSe
     }
     /// Interpret the leaf flag of a discovered child.
     fn is_token(&self, tree: &Tree<'_>, at: Position) -> Leaf {
-        leaf_of(self.elements.flags_at(tree.elements, at))
+        Leaf::from(self.elements.flags_at(tree.elements, at))
     }
     /// Select the first direct child of a particular kind.
     fn child(&self, tree: &Tree<'_>, at: Position, wanted: Kind) -> Option<Position> {
@@ -49,21 +49,19 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtractionSe
             .children(tree.elements, at)
             .find(|each| self.kind(tree, *each) == wanted)
     }
-    /// Walk outward from the parent up to and including the root.
-    fn ancestors<'a>(
-        &'a self,
-        tree: &'a Tree<'a>,
-        at: Position,
-    ) -> impl Iterator<Item = Position> + 'a {
-        let mut next = at;
-        std::iter::from_fn(move || {
-            let parent = self.elements.parent_at(tree.elements, next);
-            if parent == next {
+    /// Walk toward the root, stopping at the nearest ancestor of one of the requested kinds.
+    fn ancestor(&self, tree: &Tree<'_>, at: Position, wanted: &[Kind]) -> Option<Position> {
+        let mut current = at;
+        loop {
+            let parent = self.elements.parent_at(tree.elements, current);
+            if parent == current {
                 return None;
             }
-            next = parent;
-            Some(next)
-        })
+            if wanted.contains(&self.kind(tree, parent)) {
+                return Some(parent);
+            }
+            current = parent;
+        }
     }
     /// The name a `NAME` or `NAME_REF` at `at` holds, stripping raw identifier prefix `r#`.
     fn first_token<'a>(&self, tree: &Tree<'a>, at: Position) -> Option<LexemeText<'a>> {
@@ -183,8 +181,8 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtractionSe
             });
             if segments.len() < 2
                 || self
-                    .ancestors(tree, node)
-                    .any(|each| self.kind(tree, each) == Kind::Node(Node::UseTree))
+                    .ancestor(tree, node, &[Kind::Node(Node::UseTree)])
+                    .is_some()
             {
                 continue;
             }
@@ -202,23 +200,21 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtractionSe
 
     /// The names of the inline `mod name { ... }` blocks around `node`, outermost first.
     fn enclosing_of<'a>(&self, tree: &Tree<'a>, node: Position) -> Vec<NoteName<'a>> {
-        let blocks = |each: &Position| {
-            self.kind(tree, *each) == Kind::Node(Node::Module)
-                && self
-                    .child(tree, *each, Kind::Node(Node::ItemList))
-                    .is_some()
-        };
-        let name_of = |each: Position| {
-            let name = self.child(tree, each, Kind::Node(Node::Name))?;
-            self.first_token(tree, name)
-        };
-        let around: Vec<Position> = self.ancestors(tree, node).filter(blocks).collect();
-        around
-            .iter()
-            .rev()
-            .filter_map(|each| name_of(*each))
-            .map(|name| NoteName(Cow::Borrowed(name.0)))
-            .collect()
+        let mut names = Vec::new();
+        let mut current = node;
+        while let Some(module) = self.ancestor(tree, current, &[Kind::Node(Node::Module)]) {
+            if self
+                .child(tree, module, Kind::Node(Node::ItemList))
+                .is_some()
+                && let Some(name) = self.child(tree, module, Kind::Node(Node::Name))
+                && let Some(token) = self.first_token(tree, name)
+            {
+                names.push(NoteName(Cow::Borrowed(token.0)));
+            }
+            current = module;
+        }
+        names.reverse();
+        names
     }
 
     /// Adds each leaf of `use_tree`, under the segments `prefix` its groups write.
@@ -343,12 +339,11 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtractionSe
 
     /// The span of the innermost block of statements or inline module around `node`.
     fn scope_of(&self, tree: &Tree<'_>, node: Position) -> Option<ByteSpan> {
-        let scope = self.ancestors(tree, node).find(|each| {
-            matches!(
-                self.kind(tree, *each),
-                Kind::Node(Node::StmtList | Node::ItemList)
-            )
-        })?;
+        let scope = self.ancestor(
+            tree,
+            node,
+            &[Kind::Node(Node::StmtList), Kind::Node(Node::ItemList)],
+        )?;
         Some(ByteSpan {
             start: self.elements.start_at(tree.elements, scope),
             end: self.elements.end_at(tree.elements, scope),

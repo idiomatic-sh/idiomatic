@@ -28,6 +28,16 @@ pub(crate) enum Leaf {
     Node,
 }
 
+impl From<ryo_language::Flags> for Leaf {
+    fn from(flags: ryo_language::Flags) -> Self {
+        if u16::from(flags) & u16::from(ryo_language::TOKEN) == 0 {
+            Self::Node
+        } else {
+            Self::Token
+        }
+    }
+}
+
 /// Whether an element is the root of its tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Rootness {
