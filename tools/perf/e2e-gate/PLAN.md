@@ -64,6 +64,17 @@ The Rust provider at `0afb5a03d` selects Cargo discovery, target, path and note 
 | Opus review | Revision requested. Fixed duplicate listing, numbering scope and mixed-request tests. Remaining work includes shared borrowed file, shape, table and expansion services, the split between library and alias naming, and more project port substitution tests. |
 | Remote | #787 through #790 failed architecture checks. #788 through #790 also failed timing. This issue needs its own remote result. |
 
+### Python schedule and frame traversal
+
+At `b06bff66c`, Python selects the schedule, frame traversal and reaching-definition builders in its composition root. The walkers and builders share the file-owned flow data. Tests exercise a substitute schedule, a broken schedule and six ordered recorder events on both successful and incomplete paths.
+
+| Evidence | Result |
+|---|---|
+| Full local TM against #791 | 5,211 to 5,087 overall with 124 removals and zero additions. The first scan found three new collaborator findings for `Index`. Using the actual shared `FlowModel` removed them. |
+| Rust checks for the Python adapter | Formatting, strict all-target Clippy, 105 unit tests, seven integration tests and the doctest passed. |
+| Opus | Revision requested. The early-exit recorder check and ordering documentation are in place. The generated fill API still constrains the model builder. Independent index lookup and additional phase and lexical substitutions remain open. |
+| Remote | Run the PR workflow against #791 and record its result separately. |
+
 ## Evidence and next actions
 
 | Workstream | Evidence | Next action and exit condition |
