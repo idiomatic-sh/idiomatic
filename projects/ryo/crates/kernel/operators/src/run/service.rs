@@ -23,7 +23,7 @@ pub struct WorkerStores<F>(F);
 
 impl<F: StoreFactory> WorkerStores<F> {
     /// Retain the factory chosen for worker and coordinator stores.
-    #[must_use]
+    #[must_use = "install the worker factory on the scan and cross-file services"]
     pub const fn new(stores: F) -> Self {
         Self(stores)
     }

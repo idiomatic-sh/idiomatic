@@ -20,6 +20,7 @@ mod suites;
 
 /// Restore and check the measured service and hot-operator boundaries.
 fn replay() -> Result<(), Box<dyn std::error::Error>> {
+    worker::verify();
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let run_dir = manifest_dir.join("tests/fixtures/run");
     let kernels_dir = manifest_dir.join("tests/fixtures/kernels");
@@ -108,6 +109,8 @@ mod prepare;
 mod run;
 #[path = "suites/stops.rs"]
 mod stops;
+#[path = "suites/worker.rs"]
+mod worker;
 
 /// Rows in the first growth input; the second contains four times as many.
 const SIZE: u32 = 256;
@@ -145,6 +148,7 @@ benchmarks!(
     stops::stops_proceed,
     run::run_project,
     run::run_as_of_excluding,
+    worker::worker_lifecycle,
 );
 /// Collect all required native Divan observations and verify their roster.
 fn growth(count: u32) -> std::io::Result<()> {

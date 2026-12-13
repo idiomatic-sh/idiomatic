@@ -339,3 +339,43 @@ fn ending_the_file_releases_its_node_and_keeps_the_returned_table_readable() {
     ));
     assert_eq!(output.rows_as_words(), [[0, 0], [0, 1], [1, 2]]);
 }
+
+/// Publication must recycle a zero-row handle and retain an actual result until replacement.
+#[test]
+fn publishing_empty_and_unopened_outputs_releases_the_previous_table() {
+    use crate::run::interface::{Publication as _, WorkerTables as _};
+    use ryo_table::TableWrite as _;
+    use ryo_table::{CellKind, Shape, ShapeColumn};
+    let mut work = test_operations::workload(OperatorName::Project, 2, Off).unwrap();
+    let mut evaluation = crate::kernels::types::Evaluation {
+        driver: &work.driver,
+        program: &work.plan,
+        node: work.node,
+        buffers: &mut work.worker,
+        inputs: &mut work.input,
+        resources: &mut work.context,
+        excluded: None,
+        frame_slots: &[const { std::cell::OnceCell::new() }; 2],
+        primary_reader: None,
+        rows_in: 0_u64.into(),
+        output: NodeTable::Absent,
+    };
+    let shape = Shape::from(vec![ShapeColumn {
+        name: String::from("key").into(),
+        kind: CellKind::Number,
+    }]);
+    let empty = TestTable::from_rows(&shape, &[]);
+    let released = std::sync::Arc::as_ptr(empty.as_ref());
+    evaluation.publish(empty);
+    assert!(matches!(evaluation.output, NodeTable::Empty));
+    let recycled = evaluation.buffers.write(&shape, 1.into()).finish();
+    assert_eq!(released, std::sync::Arc::as_ptr(recycled.as_ref()));
+    let value = TestTable::from_rows(&shape, &[&[11]]);
+    let retained = std::sync::Arc::downgrade(value.as_ref());
+    evaluation.publish_optional(Some(value));
+    assert!(matches!(evaluation.output, NodeTable::Materialized(_)));
+    assert!(retained.upgrade().is_some());
+    evaluation.publish_optional(None);
+    assert!(matches!(evaluation.output, NodeTable::Empty));
+    assert!(retained.upgrade().is_none());
+}
