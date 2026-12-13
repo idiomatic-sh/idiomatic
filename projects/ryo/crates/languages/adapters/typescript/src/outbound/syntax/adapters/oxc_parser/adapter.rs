@@ -47,13 +47,15 @@ use oxc_ast_visit::{Visit, walk};
 use oxc_parser::{Parser, ParserReturn, config::TokensParserConfig};
 use oxc_span::{GetSpan as _, Span};
 use ryo_language::{
-    ByteSlice, Count, FileTree, FileTreeWriter, IdentifierTest, NameText, Offset,
-    SourceTextService, SourceWords, SyntaxAcceptance, Trees as _, WalkError, WordForm,
+    ByteSlice, Count, FileTree, FileTreeWriter, IdentifierTest, NameText, Offset, SourceWords,
+    SyntaxAcceptance, WalkError, WordForm,
 };
 
 /// The Oxc syntax adapter.
 #[derive(Debug)]
-pub(crate) struct SyntaxOxcParserAdapter<I, F, N, D, T> {
+pub(crate) struct SyntaxOxcParserAdapter<I, F, N, D, T, E> {
+    /// Measured source reader selected for the initial parse.
+    source: E,
     /// File-level passes sharing the adapter instrument kit.
     passes: OxcPasses<I, F, N, D, T>,
 }
@@ -292,7 +294,8 @@ impl<
     N: crate::domain::numbered_fields::interface::NumberedFields + Send + Sync,
     D: ryo_language::Decoded + Send + Sync,
     T: ryo_language::Trees + Send + Sync,
-> SyntaxPort<I> for SyntaxOxcParserAdapter<I, F, N, D, T>
+    E: ryo_language::Trees + Send + Sync,
+> SyntaxPort<I> for SyntaxOxcParserAdapter<I, F, N, D, T, E>
 {
     type Scratch = OxcWalkScratch;
 
@@ -437,11 +440,20 @@ impl<
     N: crate::domain::numbered_fields::interface::NumberedFields + Send + Sync,
     D: ryo_language::Decoded + Send + Sync,
     T: ryo_language::Trees + Send + Sync,
-> SyntaxOxcParserAdapter<I, F, N, D, T>
+    E: ryo_language::Trees + Send + Sync,
+> SyntaxOxcParserAdapter<I, F, N, D, T, E>
 {
     /// Bind all Oxc passes to the kit supplied by the composition root.
-    pub(crate) const fn new(instruments: I, fields: F, roles: N, decoded: D, trees: T) -> Self {
+    pub(crate) const fn new(
+        instruments: I,
+        fields: F,
+        roles: N,
+        decoded: D,
+        trees: T,
+        source: E,
+    ) -> Self {
         Self {
+            source,
             passes: OxcPasses {
                 instruments,
                 fields,
@@ -461,9 +473,7 @@ impl<
         out: &mut NumberedWriter<'_, '_, '_, impl ryo_language::Instruments>,
         scratch: &mut OxcWalkScratch,
     ) {
-        let source = SourceTextService::new(&self.passes.instruments)
-            .readable_text(ByteSlice::from(text.0))
-            .0;
+        let source = self.source.readable_text(ByteSlice::from(text.0)).0;
         let source_str = <&str>::from(source);
         let source_type = source_type_of(dialect);
         let readable = Offset::from(u32::try_from(source_str.len()).unwrap_or(u32::MAX));

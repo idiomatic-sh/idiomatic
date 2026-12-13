@@ -222,6 +222,7 @@ where
                 numbered_fields(instruments.clone()),
                 ryo_language::DecodedService,
                 ryo_language::TreesService,
+                ryo_language::SourceTextService::owned(instruments.clone()),
             ),
             embedded: TypeScriptEmbeddedReaders {
                 vue: vue(instruments.clone()),

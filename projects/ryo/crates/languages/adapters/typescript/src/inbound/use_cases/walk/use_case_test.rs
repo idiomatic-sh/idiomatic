@@ -542,6 +542,7 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
             crate::numbered_fields(QuietKit),
             ryo_language::DecodedService,
             ryo_language::TreesService,
+            ryo_language::SourceTextService::owned(QuietKit),
         ),
         reads: AtomicUsize::new(0_usize),
         semantics: AtomicUsize::new(0_usize),
