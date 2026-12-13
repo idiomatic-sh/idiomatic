@@ -90,3 +90,11 @@ impl<Cursor: ColumnRead> PartialEq for Key<'_, Cursor> {
     }
 }
 impl<Cursor: ColumnRead> Eq for Key<'_, Cursor> {}
+
+/// The dictionary and validated column kinds shared by both ordered inputs.
+pub(crate) struct BoundOrdering<'a, Symbols> {
+    /// Active file dictionary.
+    pub symbols: &'a Symbols,
+    /// Expected column kinds in projection order.
+    pub kinds: &'a [ryo_table::CellKind],
+}

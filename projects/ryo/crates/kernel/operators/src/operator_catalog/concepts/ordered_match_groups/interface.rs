@@ -5,8 +5,8 @@ use crate::operator_catalog::collections::operators::ordered_match::types::{
 };
 use crate::operator_catalog::concepts::arguments::types::OutputColumn;
 use crate::operator_catalog::concepts::columns::interface::RowWrite;
-use crate::operator_catalog::concepts::semantic_ordering::interface::SemanticOrdering;
 use crate::operator_catalog::errors::OperatorFault;
+use ryo_symbols::Lookup;
 use ryo_table::{CellWord, RowNumber, TableColumns};
 
 /// Pair either the next unused row or the nearest point on an ordered timeline.
@@ -28,7 +28,7 @@ pub(crate) trait OrderedPairing {
         &self,
         left: &mut BoundInput<'a, Rows>,
         right: &mut BoundInput<'a, Rows>,
-        dictionary: &impl SemanticOrdering,
+        dictionary: &impl Lookup,
         emit: impl FnMut(RowNumber, RowNumber),
     ) -> Result<(), OperatorFault>
     where

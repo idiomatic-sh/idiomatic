@@ -95,10 +95,12 @@ use crate::operator_catalog::concepts::arguments::types::{AsOfBound, Side};
 use crate::operator_catalog::concepts::cell_ordinal::interface::CellOrdinal as _;
 use crate::operator_catalog::concepts::column_cache::interface::ColumnCache as _;
 use crate::operator_catalog::concepts::ordered_match_keys::interface::OrderedMerge;
-use crate::operator_catalog::concepts::ordered_match_keys::schema::Key;
+use crate::operator_catalog::concepts::ordered_match_keys::schema::{BoundOrdering, Key};
 use crate::operator_catalog::concepts::read_columns::interface::ReadColumns as _;
 use crate::operator_catalog::concepts::row_numbers::interface::RowNumbers as _;
-use crate::operator_catalog::concepts::semantic_ordering::interface::SemanticOrdering;
+use crate::operator_catalog::concepts::semantic_ordering::interface::{
+    KeyOrdering, SemanticOrdering,
+};
 use crate::operator_catalog::concepts::shape_columns::interface::ShapeColumns as _;
 use crate::operator_catalog::concepts::write_projection::interface::WriteProjection as _;
 
@@ -303,47 +305,6 @@ where
     Ok(groups)
 }
 
-/// Resolve a single grouping column once per input row. Dictionary bytes are borrowed.
-fn single_key<'d, Rows>(
-    input: &mut BoundInput<'_, Rows>,
-    column: ColumnNumber,
-    kind: CellKind,
-    dictionary: &'d impl SemanticOrdering,
-) -> Result<Vec<OrderedKey<Part<'d>>>, OperatorFault>
-where
-    Rows: TableColumns,
-{
-    let cursor = input.columns.open_column(column);
-    input.ordered_rows(|row| {
-        let word = cursor.at(row);
-        if kind == CellKind::Symbol && u64::from(word) >= u64::from(dictionary.count()) {
-            return Err(OperatorFault::ShapeMismatch);
-        }
-        Ok(dictionary.part(kind, word))
-    })
-}
-
-/// Composite keys refer to their original row. Key width does not change row storage.
-fn composite_keys<'a, 'b, Rows>(
-    input: &mut BoundInput<'a, Rows>,
-    bound: &'b [Rows::Cursor<'a>],
-    dictionary: &'b impl SemanticOrdering,
-    kinds: &'b [CellKind],
-) -> Result<Vec<OrderedKey<impl Ord>>, OperatorFault>
-where
-    Rows: TableColumns,
-{
-    input.ordered_rows(|row| {
-        dictionary.checked_semantic_key(
-            Key {
-                columns: bound,
-                row,
-            },
-            kinds,
-        )
-    })
-}
-
 /// Consume strictly later rows, or emit every right-hand tie at the selected nearest order.
 fn join_group(
     left: &[OrderedRow],
@@ -381,12 +342,14 @@ fn key_kinds(shape: &Shape, keys: &[ColumnName]) -> Result<Vec<CellKind>, Operat
         .collect()
 }
 
-impl<Owner: OperationInstruments + OrderedProjection + OrderedMerge> OrderedPairing for Owner {
+impl<Owner: OperationInstruments + OrderedProjection + OrderedMerge + SemanticOrdering>
+    OrderedPairing for Owner
+{
     fn consume_inputs<'a, Rows>(
         &self,
         left: &mut BoundInput<'a, Rows>,
         right: &mut BoundInput<'a, Rows>,
-        dictionary: &impl SemanticOrdering,
+        dictionary: &impl Lookup,
         mut emit: impl FnMut(RowNumber, RowNumber),
     ) -> Result<(), OperatorFault>
     where
@@ -407,8 +370,13 @@ impl<Owner: OperationInstruments + OrderedProjection + OrderedMerge> OrderedPair
                         symbol_groups(left, right, [*left_key, *right_key], dictionary, emit)?;
                     }
                     ([left_key], [right_key], [kind]) => {
-                        let left = single_key(left, *left_key, *kind, dictionary)?;
-                        let right = single_key(right, *right_key, *kind, dictionary)?;
+                        let ordering = self.bind_ordering(dictionary, &kinds);
+                        let left_column = left.columns.open_column(*left_key);
+                        let left =
+                            left.ordered_rows(|row| Ok(ordering.part(*kind, left_column.at(row))))?;
+                        let right_column = right.columns.open_column(*right_key);
+                        let right = right
+                            .ordered_rows(|row| Ok(ordering.part(*kind, right_column.at(row))))?;
                         self.merge_keys(&left, &right, &mut emit)?;
                     }
                     (
@@ -423,8 +391,19 @@ impl<Owner: OperationInstruments + OrderedProjection + OrderedMerge> OrderedPair
                     _ => {
                         let left_keys = left.columns.bind_columns(&left_ids);
                         let right_keys = right.columns.bind_columns(&right_ids);
-                        let left = composite_keys(left, left_keys.as_ref(), dictionary, &kinds)?;
-                        let right = composite_keys(right, right_keys.as_ref(), dictionary, &kinds)?;
+                        let ordering = self.bind_ordering(dictionary, &kinds);
+                        let left = left.ordered_rows(|row| {
+                            ordering.checked_semantic_key(Key {
+                                columns: left_keys.as_ref(),
+                                row,
+                            })
+                        })?;
+                        let right = right.ordered_rows(|row| {
+                            ordering.checked_semantic_key(Key {
+                                columns: right_keys.as_ref(),
+                                row,
+                            })
+                        })?;
                         self.merge_keys(&left, &right, &mut emit)?;
                     }
                 }
@@ -496,15 +475,13 @@ use std::cmp::Ordering;
 struct SemanticKey<'a, Cursor, Symbols> {
     /// Projected columns and row.
     key: Key<'a, Cursor>,
-    /// Shared spelling source for both join sides.
-    symbols: &'a Symbols,
-    /// Physical column kinds in projection order.
-    kinds: &'a [CellKind],
+    /// Both inputs share a single bound dictionary and projection.
+    ordering: &'a BoundOrdering<'a, Symbols>,
 }
-impl<I: instrumentation::Instruments> SemanticOrdering for Dictionary<I> {
+impl<Symbols: Lookup> KeyOrdering for BoundOrdering<'_, Symbols> {
     fn part(&self, kind: CellKind, word: CellWord) -> Part<'_> {
         match kind {
-            CellKind::Symbol => Part::Text(Spelling(self.text(word.low_ordinal()).into())),
+            CellKind::Symbol => Part::Text(Spelling(self.symbols.text(word.low_ordinal()).into())),
             CellKind::Number => Part::Number(SignedWord(u64::from(word).cast_signed())),
             CellKind::File | CellKind::Node | CellKind::Span | CellKind::Flag => Part::Word(word),
         }
@@ -513,24 +490,23 @@ impl<I: instrumentation::Instruments> SemanticOrdering for Dictionary<I> {
     fn checked_semantic_key<'a, Cursor>(
         &'a self,
         key: Key<'a, Cursor>,
-        kinds: &'a [CellKind],
     ) -> Result<impl Ord + 'a, OperatorFault>
     where
         Cursor: ColumnRead,
     {
-        if key.columns.len() != kinds.len() {
+        if key.columns.len() != self.kinds.len() {
             return Err(OperatorFault::ShapeMismatch);
         }
-        for (&column, &kind) in key.columns.iter().zip(kinds) {
-            if kind == CellKind::Symbol && u64::from(column.at(key.row)) >= u64::from(self.count())
+        for (&column, &kind) in key.columns.iter().zip(self.kinds) {
+            if kind == CellKind::Symbol
+                && u64::from(column.at(key.row)) >= u64::from(self.symbols.count())
             {
                 return Err(OperatorFault::ShapeMismatch);
             }
         }
         Ok(SemanticKey {
             key,
-            symbols: self,
-            kinds,
+            ordering: self,
         })
     }
 }
@@ -541,31 +517,29 @@ fn parts<'a, Cursor, Symbols>(
 ) -> impl Iterator<Item = Part<'a>>
 where
     Cursor: ColumnRead,
-    Symbols: SemanticOrdering,
+    Symbols: Lookup,
 {
     key.key
         .columns
         .iter()
-        .zip(key.kinds)
-        .map(move |(&column, &kind)| key.symbols.part(kind, column.at(key.key.row)))
+        .zip(key.ordering.kinds)
+        .map(move |(&column, &kind)| key.ordering.part(kind, column.at(key.key.row)))
 }
-impl<Cursor: ColumnRead, Symbols: SemanticOrdering> Ord for SemanticKey<'_, Cursor, Symbols> {
+impl<Cursor: ColumnRead, Symbols: Lookup> Ord for SemanticKey<'_, Cursor, Symbols> {
     fn cmp(&self, other: &Self) -> Ordering {
         parts(self).cmp(parts(other))
     }
 }
-impl<Cursor: ColumnRead, Symbols: SemanticOrdering> PartialOrd
-    for SemanticKey<'_, Cursor, Symbols>
-{
+impl<Cursor: ColumnRead, Symbols: Lookup> PartialOrd for SemanticKey<'_, Cursor, Symbols> {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
 
-impl<Cursor: ColumnRead, Symbols: SemanticOrdering> PartialEq for SemanticKey<'_, Cursor, Symbols> {
+impl<Cursor: ColumnRead, Symbols: Lookup> PartialEq for SemanticKey<'_, Cursor, Symbols> {
     fn eq(&self, other: &Self) -> bool {
         self.cmp(other).is_eq()
     }
 }
 
-impl<Cursor: ColumnRead, Symbols: SemanticOrdering> Eq for SemanticKey<'_, Cursor, Symbols> {}
+impl<Cursor: ColumnRead, Symbols: Lookup> Eq for SemanticKey<'_, Cursor, Symbols> {}

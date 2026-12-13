@@ -432,6 +432,7 @@ fn operator_contract() {
 struct ObservedMerge<Worker> {
     worker: Worker,
     lengths: std::cell::Cell<(usize, usize)>,
+    kinds: std::cell::RefCell<Vec<CellKind>>,
 }
 use super::types::OrderedKey;
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
@@ -440,6 +441,19 @@ impl<Worker: OperationInstruments> OperationInstruments for ObservedMerge<Worker
     type Kit = Worker::Kit;
     fn operation_observer(&self) -> &Self::Kit {
         self.worker.operation_observer()
+    }
+}
+use crate::operator_catalog::concepts::semantic_ordering::interface::{
+    KeyOrdering, SemanticOrdering,
+};
+impl<Worker: SemanticOrdering> SemanticOrdering for ObservedMerge<Worker> {
+    fn bind_ordering<'a>(
+        &self,
+        symbols: &'a impl ryo_symbols::Lookup,
+        kinds: &'a [CellKind],
+    ) -> impl KeyOrdering + 'a {
+        self.kinds.borrow_mut().extend_from_slice(kinds);
+        self.worker.bind_ordering(symbols, kinds)
     }
 }
 impl<Worker: OrderedMerge> OrderedMerge for ObservedMerge<Worker> {
@@ -462,6 +476,7 @@ fn pairing_uses_the_selected_merge_with_both_ordered_inputs() {
     let owner = ObservedMerge {
         worker: crate::test_worker::kernels(kit),
         lengths: std::cell::Cell::new((0, 0)),
+        kinds: std::cell::RefCell::new(Vec::new()),
     };
     let words = DictionaryFactory::new(instrumentation::Off)
         .layer(&ryo_symbols::FrozenDictionary::default());
@@ -476,4 +491,5 @@ fn pairing_uses_the_selected_merge_with_both_ordered_inputs() {
     .expect("matched numbers");
     assert_eq!(pairs, [(2, 7), (8, 10)]);
     assert_eq!(owner.lengths.get(), (2, 3));
+    assert_eq!(owner.kinds.into_inner(), [CellKind::Number]);
 }

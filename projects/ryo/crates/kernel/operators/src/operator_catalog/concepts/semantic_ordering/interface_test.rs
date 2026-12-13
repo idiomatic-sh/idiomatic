@@ -1,5 +1,5 @@
 //! Verify semantic key cell ordering and symbol bounds checking.
-use super::interface::SemanticOrdering as _;
+use super::interface::{KeyOrdering as _, SemanticOrdering as _};
 use crate::operator_catalog::concepts::ordered_match_keys::schema::Key;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
@@ -27,46 +27,41 @@ fn orders_symbols_lexically_and_numbers_signed() {
     let alpha = CellWord::from(u64::from(u32::from(
         dict.intern(b"alpha".as_slice().into()),
     )));
-    assert!(dict.part(CellKind::Symbol, alpha) < dict.part(CellKind::Symbol, zebra));
+    let owner = crate::test_worker::kernels(instrumentation::Off);
+    let kinds = [CellKind::Symbol];
+    let order = owner.bind_ordering(&dict, &kinds);
+    assert!(order.part(CellKind::Symbol, alpha) < order.part(CellKind::Symbol, zebra));
 
     let neg = CellWord::from((-5_i64).cast_unsigned());
     let pos = CellWord::from(3_u64);
-    assert!(dict.part(CellKind::Number, neg) < dict.part(CellKind::Number, pos));
+    let numeric = owner.bind_ordering(&dict, &[CellKind::Number]);
+    assert!(numeric.part(CellKind::Number, neg) < numeric.part(CellKind::Number, pos));
 
     let words = [zebra, alpha];
     let columns = [SliceColumn(&words)];
-    let kinds = [CellKind::Symbol];
-    let first = dict
-        .checked_semantic_key(
-            Key {
-                columns: &columns,
-                row: 0.into(),
-            },
-            &kinds,
-        )
+    let first = order
+        .checked_semantic_key(Key {
+            columns: &columns,
+            row: 0.into(),
+        })
         .expect("valid symbol");
-    let second = dict
-        .checked_semantic_key(
-            Key {
-                columns: &columns,
-                row: 1.into(),
-            },
-            &kinds,
-        )
+    let second = order
+        .checked_semantic_key(Key {
+            columns: &columns,
+            row: 1.into(),
+        })
         .expect("valid symbol");
     assert!(second < first);
 
     let bad_words = [CellWord::from(999_u64)];
     let bad_cols = [SliceColumn(&bad_words)];
     assert_eq!(
-        dict.checked_semantic_key(
-            Key {
+        order
+            .checked_semantic_key(Key {
                 columns: &bad_cols,
                 row: 0.into(),
-            },
-            &kinds,
-        )
-        .err(),
+            })
+            .err(),
         Some(OperatorFault::ShapeMismatch)
     );
 }
@@ -74,16 +69,15 @@ fn orders_symbols_lexically_and_numbers_signed() {
 #[test]
 fn semantic_keys_reject_missing_and_surplus_kinds_before_reading_cells() {
     let dict = DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
+    let owner = crate::test_worker::kernels(instrumentation::Off);
     let columns = [SliceColumn(&[])];
     for kinds in [&[][..], &[CellKind::Symbol, CellKind::Number][..]] {
+        let order = owner.bind_ordering(&dict, kinds);
         assert!(matches!(
-            dict.checked_semantic_key(
-                Key {
-                    columns: &columns,
-                    row: 0.into()
-                },
-                kinds
-            ),
+            order.checked_semantic_key(Key {
+                columns: &columns,
+                row: 0.into()
+            },),
             Err(OperatorFault::ShapeMismatch)
         ));
     }

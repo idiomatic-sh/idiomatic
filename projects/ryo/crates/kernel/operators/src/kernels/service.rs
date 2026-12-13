@@ -2907,3 +2907,17 @@ where
         })
     }
 }
+
+use crate::operator_catalog::concepts::ordered_match_keys::schema::BoundOrdering;
+use crate::operator_catalog::concepts::semantic_ordering::interface::{
+    KeyOrdering, SemanticOrdering,
+};
+impl<C, I, Ops, Fns> SemanticOrdering for KernelsService<C, I, Ops, Fns> {
+    fn bind_ordering<'a>(
+        &self,
+        symbols: &'a impl ryo_symbols::Lookup,
+        kinds: &'a [ryo_table::CellKind],
+    ) -> impl KeyOrdering + 'a {
+        BoundOrdering { symbols, kinds }
+    }
+}
