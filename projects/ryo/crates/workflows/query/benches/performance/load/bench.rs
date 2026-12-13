@@ -1,10 +1,10 @@
-//! `query`'s `load` provider variant benchmark comparing `programs` and `programs_with_cache`.
+//! `query`'s `load` provider variant benchmark comparing `programs` and `programs_with_blake3_cache`.
 
 use crate::outbound::corpus::memory::InnerOff;
 use ryo_operators::RuleOrdinal;
 use ryo_plan::{RuleId, RuleRole, WrittenText};
 use ryo_programs::{Load, LoadRequest, LoadedRules};
-use ryo_query::outbound::load::factory::{programs, programs_with_cache};
+use ryo_query::outbound::load::factory::{programs, programs_with_blake3_cache};
 use ryo_query::outbound::load::interface::LoadPort as _;
 use ryo_query::outbound::load::types::{
     LoadGroup, LoadGroups, LoadPack, LoadRule, PackBuild, PackBuildIdentity, PackCacheDirectory,
@@ -19,7 +19,7 @@ use ryo_symbols::{FrozenDictionary, TextId};
 enum Variant {
     /// Uncached `programs` adapter.
     Programs,
-    /// On-disk `.ryopack` cached `programs_with_cache` adapter.
+    /// On-disk `.ryopack` cached `programs_with_blake3_cache` adapter.
     ProgramsWithCache,
 }
 
@@ -45,7 +45,7 @@ impl Load for EmptyLoader {
     }
 }
 
-/// Measures `LoadPort::load` across `programs` and `programs_with_cache` variants.
+/// Measures `LoadPort::load` across `programs` and `programs_with_blake3_cache` variants.
 #[divan::bench(args = Variant::ALL)]
 fn load_group(bencher: divan::Bencher<'_, '_>, variant: Variant) {
     let catalog = query_module_catalog_try_new(Vec::new()).expect("empty catalog");
@@ -77,8 +77,9 @@ fn load_group(bencher: divan::Bencher<'_, '_>, variant: Variant) {
         }
         Variant::ProgramsWithCache => {
             let dir = tempfile::tempdir().expect("temp pack cache dir");
-            let adapter = programs_with_cache(
+            let adapter = programs_with_blake3_cache(
                 EmptyLoader,
+                ryo_relations::CatalogService,
                 PackCachePolicy::Enabled(PackCacheLocation {
                     directory: PackCacheDirectory::from(dir.path().to_path_buf()),
                     build: PackBuild::Explicit(PackBuildIdentity::from("bench-load-pack")),

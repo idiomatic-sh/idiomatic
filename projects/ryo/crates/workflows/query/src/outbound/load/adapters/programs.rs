@@ -1,7 +1,7 @@
 //! `ryo_programs::Load` adapter with optional fail-closed on-disk `.ryopack` rule-pack caching.
 
 pub(crate) mod adapter;
-mod concepts;
+pub(in crate::outbound::load) mod concepts;
 mod constants;
 mod schemas;
 pub(crate) mod types;

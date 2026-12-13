@@ -1,4 +1,4 @@
-//! Adapter-local data types for `.ryopack` key framing, encoding, and decoding.
+//! Adapter-local data types for `.ryopack` framing, encoding, and decoding.
 
 use super::constants::GROUP_KEY_BYTES;
 use crate::outbound::load::types::{PackBuildIdentity, PackCacheDirectory};
@@ -10,6 +10,12 @@ pub(crate) struct PackGroupKey(pub [u8; GROUP_KEY_BYTES]);
 /// Lowercase 64-character hex filename stem derived from a [`PackGroupKey`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PackFileName(pub String);
+
+impl From<PackGroupKey> for PackFileName {
+    fn from(key: PackGroupKey) -> Self {
+        Self(blake3::Hash::from_bytes(key.0).to_hex().to_string())
+    }
+}
 
 /// Borrowed raw on-disk `.ryopack` frame bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

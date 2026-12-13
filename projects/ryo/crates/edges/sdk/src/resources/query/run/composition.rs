@@ -1013,8 +1013,9 @@ impl<K: Instruments> RunComposer<K> {
             self.kit.clone(),
         );
         let load = SharedLoad(Arc::new(
-            ryo_query::outbound::load::factory::programs_with_cache(
+            ryo_query::outbound::load::factory::programs_with_blake3_cache(
                 loader,
+                CatalogService,
                 pack_cache,
                 self.kit.clone(),
             ),

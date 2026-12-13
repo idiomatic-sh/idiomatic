@@ -1,11 +1,10 @@
 //! Disk I/O, binary build identification, atomic `.ryopack` writes, and bounded mtime eviction.
 
-use super::concepts::pack_key::service::group_key_hex;
 use super::constants::{
     MAX_CACHED_PACKS, MAX_PACK_FILE_BYTES, PACK_FILE_EXTENSION, PACK_TEMP_PREFIX, PACK_TEMP_SUFFIX,
     PACKS_SUBDIR,
 };
-use super::types::{EncodedPack, PackFrameBytes, PackGroupKey};
+use super::types::{EncodedPack, PackFileName, PackFrameBytes, PackGroupKey};
 use crate::outbound::load::types::{PackBuild, PackBuildIdentity, PackCacheDirectory};
 use object::Object as _;
 use std::fs::{File, create_dir_all, read, read_dir, remove_file};
@@ -77,7 +76,7 @@ pub(super) fn packs_dir(directory: &PackCacheDirectory) -> PathBuf {
 
 /// Returns `<cache_dir>/packs/<key_hex>.ryopack`.
 pub(super) fn pack_file_path(directory: &PackCacheDirectory, key: PackGroupKey) -> PathBuf {
-    let mut name = group_key_hex(key).0;
+    let mut name = PackFileName::from(key).0;
     name.push_str(PACK_FILE_EXTENSION);
     packs_dir(directory).join(name)
 }

@@ -1,12 +1,13 @@
 //! Canonical `blake3` hashing of `(BuildIdentity, LoadGroup)` into a 32-byte [`PackGroupKey`].
 
+use super::super::super::adapter::PackKey;
 use super::super::super::constants::PACK_FILE_HEADER;
-use super::super::super::types::{PackFileName, PackGroupKey};
+use super::super::super::types::PackGroupKey;
 use crate::outbound::load::types::{LoadGroup, LoadPack, LoadRule, PackBuildIdentity};
 use ryo_operators::{PlanConstant, PlanNumber};
 use ryo_plan::{ContextObservation, ContextTable, RuleRole};
 use ryo_programs::{LinkedLanguage, Parameter, Supply};
-use ryo_relations::{Catalog as _, CatalogService, HostKind, HostedRelation};
+use ryo_relations::{Catalog, HostKind, HostedRelation};
 use ryo_ryoql::RuleText;
 use ryo_table::{CellKind, Count, Shape};
 
@@ -196,61 +197,65 @@ fn hash_hosted(hasher: &mut blake3::Hasher, rel: &HostedRelation) {
     }
 }
 
-/// Hash one [`LinkedLanguage`] (vocabulary, relation supplies, and declared shapes).
-fn hash_language(hasher: &mut blake3::Hasher, lang: &LinkedLanguage) {
-    hash_str(hasher, KeyText(lang.vocabulary.language.as_ref()));
-    hash_len(hasher, Count::from(lang.vocabulary.kinds.len()));
-    for kind in &lang.vocabulary.kinds {
-        hash_str(hasher, KeyText(kind.as_ref()));
-    }
-    hash_len(hasher, Count::from(lang.vocabulary.fields.len()));
-    for field in &lang.vocabulary.fields {
-        hash_str(hasher, KeyText(field.as_ref()));
-    }
-    hash_len(hasher, Count::from(lang.vocabulary.fixed.len()));
-    for fixed in &lang.vocabulary.fixed {
-        hash_str(hasher, KeyText(fixed.as_ref()));
-    }
-    hash_len(hasher, Count::from(lang.supplies.len()));
-    for supply in &lang.supplies {
-        let rel_num = u64::try_from(usize::from(CatalogService.number_of(supply.relation)))
-            .unwrap_or(u64::MAX);
-        let _hasher = hasher.update(&rel_num.to_le_bytes());
-        let supply_tag = match supply.supply {
-            Supply::Embedded => 0_u8,
-            Supply::Filled => 1_u8,
-            Supply::Tree => 2_u8,
-            Supply::Unavailable => 3_u8,
-        };
-        hash_tag(hasher, KeyTag(supply_tag));
-    }
-    hash_len(hasher, Count::from(lang.declares.len()));
-    for decl in &lang.declares {
-        hash_str(hasher, KeyText(decl.name.as_ref()));
-        hash_shape(hasher, &decl.shape);
-    }
-}
-
 /// Computes persisted cache addresses with the recorder chosen by the load adapter's caller.
 #[derive(Debug)]
-pub(crate) struct PackKeyService<I> {
+pub(in crate::outbound::load) struct PackKeyService<C, I> {
+    /// Relation numbering used by the loader.
+    catalog: C,
     /// Shared load instrumentation.
     instruments: I,
 }
 
-impl<I: instrumentation::Instruments> PackKeyService<I> {
-    /// Bind the recorder when the cache is configured.
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+impl<C: Catalog, I: instrumentation::Instruments> PackKeyService<C, I> {
+    /// Bind the selected relation catalog and recorder when the cache is configured.
+    #[must_use = "supply the keys to the cached programs adapter"]
+    pub(in crate::outbound::load) const fn new(catalog: C, instruments: I) -> Self {
+        Self {
+            catalog,
+            instruments,
+        }
     }
 
-    /// Compute the deterministic 32-byte `blake3` [`PackGroupKey`] for `(build, group)`.
-    #[must_use = "use the computed PackGroupKey to address and verify on-disk .ryopack files"]
-    pub(crate) fn compute_group_key(
-        &self,
-        build: &PackBuildIdentity,
-        group: &LoadGroup<'_>,
-    ) -> PackGroupKey {
+    /// Hash one [`LinkedLanguage`] (vocabulary, relation supplies, and declared shapes).
+    fn hash_language(&self, hasher: &mut blake3::Hasher, lang: &LinkedLanguage) {
+        hash_str(hasher, KeyText(lang.vocabulary.language.as_ref()));
+        hash_len(hasher, Count::from(lang.vocabulary.kinds.len()));
+        for kind in &lang.vocabulary.kinds {
+            hash_str(hasher, KeyText(kind.as_ref()));
+        }
+        hash_len(hasher, Count::from(lang.vocabulary.fields.len()));
+        for field in &lang.vocabulary.fields {
+            hash_str(hasher, KeyText(field.as_ref()));
+        }
+        hash_len(hasher, Count::from(lang.vocabulary.fixed.len()));
+        for fixed in &lang.vocabulary.fixed {
+            hash_str(hasher, KeyText(fixed.as_ref()));
+        }
+        hash_len(hasher, Count::from(lang.supplies.len()));
+        for supply in &lang.supplies {
+            let rel_num = u64::try_from(usize::from(self.catalog.number_of(supply.relation)))
+                .unwrap_or(u64::MAX);
+            let _hasher = hasher.update(&rel_num.to_le_bytes());
+            let supply_tag = match supply.supply {
+                Supply::Embedded => 0_u8,
+                Supply::Filled => 1_u8,
+                Supply::Tree => 2_u8,
+                Supply::Unavailable => 3_u8,
+            };
+            hash_tag(hasher, KeyTag(supply_tag));
+        }
+        hash_len(hasher, Count::from(lang.declares.len()));
+        for decl in &lang.declares {
+            hash_str(hasher, KeyText(decl.name.as_ref()));
+            hash_shape(hasher, &decl.shape);
+        }
+    }
+}
+
+impl<C: Catalog + Send + Sync, I: instrumentation::Instruments> PackKey for PackKeyService<C, I> {
+    type Instruments = I;
+
+    fn compute_group_key(&self, build: &PackBuildIdentity, group: &LoadGroup<'_>) -> PackGroupKey {
         self.instruments.measure(
             concat!(module_path!(), stringify!(::compute_group_key)).into(),
             || {
@@ -267,16 +272,10 @@ impl<I: instrumentation::Instruments> PackKeyService<I> {
                 }
                 hash_len(&mut hasher, Count::from(group.languages.len()));
                 for lang in group.languages {
-                    hash_language(&mut hasher, lang);
+                    self.hash_language(&mut hasher, lang);
                 }
                 PackGroupKey(*hasher.finalize().as_bytes())
             },
         )
     }
-}
-
-/// Format `key` as a lowercase 64-character hexadecimal filename stem.
-#[must_use = "use the hex digest to name the .ryopack cache file"]
-pub(crate) fn group_key_hex(key: PackGroupKey) -> PackFileName {
-    PackFileName(blake3::Hash::from_bytes(key.0).to_hex().to_string())
 }

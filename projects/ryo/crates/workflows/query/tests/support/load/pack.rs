@@ -12,7 +12,7 @@ use ryo_programs::{
     LinkedLanguage, Load, LoadRequest, LoadedRules, ProgramSnapshots, RelationSupply, Supply,
     bases, program_emit,
 };
-use ryo_query::outbound::load::factory::programs_with_cache;
+use ryo_query::outbound::load::factory::programs_with_blake3_cache;
 use ryo_query::outbound::load::interface::LoadPort as _;
 use ryo_query::outbound::load::types::{
     LoadGroup, LoadGroups, LoadPack, LoadRule, PackBuild, PackBuildIdentity, PackCacheDirectory,
@@ -327,11 +327,12 @@ fn load<I>(state: &Request<I>) -> Result<Vec<LoadedRules>, ReplayError>
 where
     I: Instruments,
 {
-    let adapter = programs_with_cache(
+    let adapter = programs_with_blake3_cache(
         Counted {
             loader: real_loader(),
             calls: Arc::clone(&state.calls),
         },
+        ryo_relations::CatalogService,
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: state.directory.clone(),
             build: PackBuild::Explicit(PackBuildIdentity::from("build-v1")),

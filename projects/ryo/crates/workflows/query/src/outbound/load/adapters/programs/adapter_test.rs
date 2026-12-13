@@ -2,11 +2,13 @@
 //! [`LoadProgramsAdapter`].
 
 use super::adapter::LoadProgramsAdapter;
+use super::adapter::PackKey;
 use super::concepts::pack_key::service::PackKeyService;
 use super::constants::{MAX_CACHED_PACKS, PACK_CHECKSUM_BYTES, PACK_FILE_EXTENSION};
+use super::types::PackGroupKey;
 use super::writer::{pack_file_path, packs_dir};
 use crate::outbound::cache::fixtures::fake::NoopInstruments;
-use crate::outbound::load::factory::{programs as programs_factory, programs_with_cache};
+use crate::outbound::load::factory::{programs as programs_factory, programs_with_blake3_cache};
 use crate::outbound::load::fixtures::contract::check;
 use crate::outbound::load::fixtures::fake::empty_loaded_rules;
 use crate::outbound::load::fixtures::queries;
@@ -207,8 +209,9 @@ fn passes_contract() {
     check(&built);
 
     let dir = tempdir().expect("tempdir");
-    let cached = programs_with_cache(
+    let cached = programs_with_blake3_cache(
         MockLoad::default(),
+        CatalogService,
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: PackCacheDirectory::from(dir.path().to_path_buf()),
             build: PackBuild::Explicit(PackBuildIdentity::from(String::from("test-build"))),
@@ -222,7 +225,7 @@ fn passes_contract() {
 fn forwards_groups_in_order_and_records_points() {
     let mock = MockLoad::default();
     let recorder = Recorder::default();
-    let metered = LoadProgramsAdapter::new(mock.clone(), recorder.clone());
+    let metered = programs_factory(mock.clone(), recorder.clone());
 
     let empty = metered.load(LoadGroups { groups: &[] });
     assert!(empty.is_empty());
@@ -379,8 +382,91 @@ fn project_and_file_inputs_have_distinct_programs() {
     }
 }
 
+/// Give a second cache namespace to the same build and group.
+struct AlternateKeys<K>(K);
+
+impl<K: PackKey> PackKey for AlternateKeys<K> {
+    type Instruments = K::Instruments;
+
+    fn compute_group_key(&self, build: &PackBuildIdentity, group: &LoadGroup<'_>) -> PackGroupKey {
+        let canonical = self.0.compute_group_key(build, group);
+        PackGroupKey(canonical.0.map(|byte| !byte))
+    }
+}
+
+#[test]
+fn selected_keys_control_both_the_written_pack_and_the_next_lookup() {
+    let dir = tempdir().expect("tempdir");
+    let directory = PackCacheDirectory::from(dir.path().to_path_buf());
+    let build = PackBuildIdentity::from("alternate-build");
+    let languages = [sample_language()];
+    let groups = [LoadGroup {
+        packs: &[],
+        hosted: &[],
+        languages: &languages,
+    }];
+    let canonical = PackKeyService::new(CatalogService, Off).compute_group_key(&build, &groups[0]);
+    let alternate = PackGroupKey(canonical.0.map(|byte| !byte));
+    let recorder = Recorder::default();
+    let loader = MockLoad::default();
+    let adapter = LoadProgramsAdapter::with_cache(
+        loader.clone(),
+        PackCachePolicy::Enabled(PackCacheLocation {
+            directory: directory.clone(),
+            build: PackBuild::Explicit(build),
+        }),
+        AlternateKeys(PackKeyService::new(CatalogService, recorder.clone())),
+        recorder.clone(),
+    );
+    assert_eq!(adapter.load(LoadGroups { groups: &groups }).len(), 1);
+    assert!(pack_file_path(&directory, alternate).is_file());
+    assert!(!pack_file_path(&directory, canonical).exists());
+    assert_eq!(adapter.load(LoadGroups { groups: &groups }).len(), 1);
+    assert_eq!(loader.seen.lock().expect("seen loads").len(), 1);
+    assert_eq!(key_calls(&recorder), Some(2));
+}
+
+/// Read the number of completed key lookups from the current worker's recorder.
+fn key_calls(recorder: &Recorder) -> Option<u64> {
+    let snapshot = recorder.snapshot().expect("balanced cache spans");
+    let worker = snapshot
+        .threads
+        .get(&std::thread::current().id())
+        .expect("recorded load");
+    worker.points.get("ryo_query::outbound::load::adapters::programs::concepts::pack_key::service::compute_group_key")
+        .map(|point| point.calls)
+}
+
+#[test]
+fn unavailable_or_disabled_cache_loads_without_computing_a_key() {
+    let dir = tempdir().expect("tempdir");
+    let languages = [sample_language()];
+    let groups = [LoadGroup {
+        packs: &[],
+        hosted: &[],
+        languages: &languages,
+    }];
+    for policy in [
+        PackCachePolicy::Disabled,
+        PackCachePolicy::Enabled(PackCacheLocation {
+            directory: PackCacheDirectory::from(dir.path().to_path_buf()),
+            build: PackBuild::Unavailable,
+        }),
+    ] {
+        let recorder = Recorder::default();
+        let loader = MockLoad::default();
+        let adapter =
+            programs_with_blake3_cache(loader.clone(), CatalogService, policy, recorder.clone());
+        assert_eq!(adapter.load(LoadGroups { groups: &groups }).len(), 1);
+        assert_eq!(loader.seen.lock().expect("seen loads").len(), 1);
+        assert_eq!(key_calls(&recorder), None);
+    }
+    assert!(read_dir(dir.path()).expect("empty cache").next().is_none());
+}
+
 /// The first cache miss extracts one plan and subsequent hits only restore its bytes.
-fn assert_single_snapshot(recorder: &Recorder) {
+fn assert_single_snapshot(recorder: &Recorder, lookups: u64) {
+    assert_eq!(key_calls(recorder), Some(lookups));
     let snapshot = recorder.snapshot().expect("cache measurements");
     let calls = |point: &str| {
         snapshot
@@ -415,8 +501,9 @@ fn miss_writes_pack_and_hit_restores_without_recompiling() {
     let build = PackBuildIdentity::from(String::from("build-v1"));
     let (loader, calls) = CountingRealLoad::new();
     let recorder = Recorder::default();
-    let adapter = LoadProgramsAdapter::with_cache(
+    let adapter = programs_with_blake3_cache(
         loader,
+        CatalogService,
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: cache_dir.clone(),
             build: PackBuild::Explicit(build.clone()),
@@ -445,9 +532,9 @@ fn miss_writes_pack_and_hit_restores_without_recompiling() {
     assert_eq!(calls.load(Ordering::SeqCst), 1_usize);
     assert_eq!(group_outcome_count(&recorder, LoadOutcome::Miss), 1_u64);
     assert_eq!(group_outcome_count(&recorder, LoadOutcome::Hit), 0_u64);
-    assert_single_snapshot(&recorder);
+    assert_single_snapshot(&recorder, 1);
 
-    let key = PackKeyService::new(Off).compute_group_key(&build, &group);
+    let key = PackKeyService::new(CatalogService, Off).compute_group_key(&build, &group);
     let pack_path = pack_file_path(&cache_dir, key);
     let expected =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/load/persisted");
@@ -462,7 +549,7 @@ fn miss_writes_pack_and_hit_restores_without_recompiling() {
     let second = adapter.load(LoadGroups { groups: &[group] });
     assert_eq!(calls.load(Ordering::SeqCst), 1_usize);
     assert_eq!(group_outcome_count(&recorder, LoadOutcome::Hit), 1_u64);
-    assert_single_snapshot(&recorder);
+    assert_single_snapshot(&recorder, 2);
 
     let ord = RuleOrdinal::from(0_u32);
     assert_eq!(
@@ -510,8 +597,9 @@ fn miss_writes_pack_and_hit_restores_without_recompiling() {
 
     // Different build identity misses even in the same cache directory.
     let (other_loader, other_calls) = CountingRealLoad::new();
-    let other_adapter = LoadProgramsAdapter::with_cache(
+    let other_adapter = programs_with_blake3_cache(
         other_loader,
+        CatalogService,
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: cache_dir,
             build: PackBuild::Explicit(PackBuildIdentity::from(String::from("build-v2"))),
@@ -528,8 +616,9 @@ fn refused_rules_are_never_cached() {
     let cache_dir = PackCacheDirectory::from(dir.path().to_path_buf());
     let build = PackBuildIdentity::from(String::from("build-v1"));
     let (loader, calls) = CountingRealLoad::new();
-    let adapter = LoadProgramsAdapter::with_cache(
+    let adapter = programs_with_blake3_cache(
         loader,
+        CatalogService,
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: cache_dir.clone(),
             build: PackBuild::Explicit(build.clone()),
@@ -570,7 +659,7 @@ fn refused_rules_are_never_cached() {
     assert!(
         !pack_file_path(
             &cache_dir,
-            PackKeyService::new(Off).compute_group_key(&build, &bad_group)
+            PackKeyService::new(CatalogService, Off).compute_group_key(&build, &bad_group)
         )
         .exists(),
         "refused group must never be written to disk"
@@ -584,8 +673,9 @@ fn eviction_caps_packs_dir() {
     let cache_dir = PackCacheDirectory::from(dir.path().to_path_buf());
     let build = PackBuildIdentity::from(String::from("build-v1"));
     let (loader, _calls) = CountingRealLoad::new();
-    let adapter = LoadProgramsAdapter::with_cache(
+    let adapter = programs_with_blake3_cache(
         loader,
+        CatalogService,
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: cache_dir.clone(),
             build: PackBuild::Explicit(build.clone()),
@@ -622,7 +712,7 @@ fn eviction_caps_packs_dir() {
             hosted: &[],
             languages: &languages,
         };
-        let key = PackKeyService::new(Off).compute_group_key(&build, &group);
+        let key = PackKeyService::new(CatalogService, Off).compute_group_key(&build, &group);
         let _loaded = adapter.load(LoadGroups { groups: &[group] });
         let path = pack_file_path(&cache_dir, key);
         let anchor = *base_time.get_or_insert_with(|| {
@@ -665,8 +755,9 @@ fn rechecksummed_payload_truncations_and_mutations_never_panic() {
     let cache_dir = PackCacheDirectory::from(dir.path().to_path_buf());
     let build = PackBuildIdentity::from(String::from("build-fuzz"));
     let (loader, calls) = CountingRealLoad::new();
-    let adapter = LoadProgramsAdapter::with_cache(
+    let adapter = programs_with_blake3_cache(
         loader,
+        CatalogService,
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: cache_dir.clone(),
             build: PackBuild::Explicit(build.clone()),
@@ -689,7 +780,7 @@ fn rechecksummed_payload_truncations_and_mutations_never_panic() {
         hosted: &[],
         languages: &languages,
     };
-    let key = PackKeyService::new(Off).compute_group_key(&build, &group);
+    let key = PackKeyService::new(CatalogService, Off).compute_group_key(&build, &group);
     let path = pack_file_path(&cache_dir, key);
 
     let initial = adapter.load(LoadGroups { groups: &[group] });

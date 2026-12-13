@@ -3,7 +3,7 @@
 pub(super) mod call_args_codec;
 pub(super) mod call_codec;
 pub(super) mod operator_codec;
-pub(super) mod pack_key;
+pub(in crate::outbound::load) mod pack_key;
 pub(super) mod pack_wire;
 pub(super) mod prefix_codec;
 pub(super) mod prefix_pattern_codec;

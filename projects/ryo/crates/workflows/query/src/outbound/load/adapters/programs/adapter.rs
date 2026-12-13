@@ -1,54 +1,72 @@
 //! [`LoadPort`] adapter forwarding each group in order to `ryo_programs::Load`, with optional
 //! fail-closed on-disk `.ryopack` caching.
 
-use super::concepts::pack_key::service::PackKeyService;
 use super::concepts::program_codec::service::ProgramEncoder;
 use super::schemas::{decode_pack, encode_pack};
-use super::types::{PackCacheState, PackFrameBytes};
+use super::types::{PackCacheState, PackFrameBytes, PackGroupKey};
 use super::writer::{read_pack_bytes, remove_pack_file, resolve_pack_build, write_pack_atomic};
 use crate::outbound::load::interface::LoadPort;
 use crate::outbound::load::types::{
-    LoadCount, LoadGroup, LoadGroups, LoadOutcome, LoadPoint, PackCachePolicy,
+    LoadCount, LoadGroup, LoadGroups, LoadOutcome, LoadPoint, PackBuildIdentity, PackCachePolicy,
 };
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
 use ryo_programs::{Load, LoadRequest, LoadedRules, PackSource, RuleSource};
 
+/// Derive the address a persisted group must match on both reads and writes.
+pub(in crate::outbound::load) trait PackKey: Send + Sync {
+    /// The same measurement kit type as the load adapter.
+    type Instruments: Instruments;
+
+    /// Hash the build identity and every input affecting compilation of this group.
+    #[must_use = "use the computed key to address and verify the pack"]
+    fn compute_group_key(&self, build: &PackBuildIdentity, group: &LoadGroup<'_>) -> PackGroupKey;
+}
+
 /// Adapter wrapping `ryo_programs::Load` to lower each compatible group in order, optionally
 /// caching refusal-free compiled [`ryo_programs::Programs`] on disk as `.ryopack` files.
 #[derive(Debug)]
-pub(crate) struct LoadProgramsAdapter<L, I> {
+pub(crate) struct LoadProgramsAdapter<L, I, C> {
     /// Underlying `ryo_programs::Load` collaborator.
     loader: L,
     /// Optional resolved on-disk pack cache state.
-    cache: Option<PackCacheState<PackKeyService<I>, ProgramEncoder<I>>>,
+    cache: C,
     /// Injected measurement kit.
     instruments: I,
 }
 
-impl<L, I: Instruments> LoadProgramsAdapter<L, I> {
+impl<L, I: Instruments> LoadProgramsAdapter<L, I, ()> {
     /// Builds a `programs` load adapter over `loader` and `instruments` with on-disk caching disabled.
     #[must_use = "use the constructed programs load adapter as a LoadPort"]
-    pub(crate) const fn new(loader: L, instruments: I) -> Self {
+    pub(in crate::outbound::load) const fn new(loader: L, instruments: I) -> Self {
         Self {
             loader,
-            cache: None,
+            cache: (),
             instruments,
         }
     }
+}
 
+impl<L, I: Instruments, K: PackKey<Instruments = I>>
+    LoadProgramsAdapter<L, I, Option<PackCacheState<K, ProgramEncoder<I>>>>
+{
     /// Builds a `programs` load adapter with a configurable on-disk `.ryopack` cache policy.
     ///
     /// When `policy` is `Disabled`, or when its build identity cannot be resolved, caching degrades
     /// cleanly to uncached loading.
     #[must_use = "use the constructed programs load adapter as a LoadPort"]
-    pub(crate) fn with_cache(loader: L, policy: PackCachePolicy, instruments: I) -> Self {
+    pub(in crate::outbound::load) fn with_cache(
+        loader: L,
+        policy: PackCachePolicy,
+        keys: K,
+        instruments: I,
+    ) -> Self {
         let cache = match policy {
             PackCachePolicy::Disabled => None,
             PackCachePolicy::Enabled(loc) => {
                 resolve_pack_build(&loc.build).map(|build| PackCacheState {
-                    keys: PackKeyService::new(instruments.clone()),
+                    keys,
                     encoder: ProgramEncoder::new(instruments.clone()),
                     directory: loc.directory,
                     build,
@@ -103,17 +121,18 @@ where
     loader.load(request)
 }
 
-impl<L: Load, I: Instruments> LoadPort for LoadProgramsAdapter<L, I> {
+impl<L: Load, I: Instruments> LoadPort for LoadProgramsAdapter<L, I, ()> {
     fn load(&self, groups: LoadGroups<'_>) -> Vec<LoadedRules> {
-        let envelope_point = PointName::from(LoadPoint::Groups);
-        let envelope_start = self.instruments.enter(envelope_point);
+        self.load_groups(groups, |group, _point| load_uncached(&self.loader, group))
+    }
+}
 
-        let mut results = Vec::with_capacity(groups.groups.len());
-        let group_point = PointName::from(LoadPoint::Group);
-
-        for group in groups.groups {
-            let group_start = self.instruments.enter(group_point);
-            let loaded = if let Some(cache) = &self.cache {
+impl<L: Load, I: Instruments, K: PackKey<Instruments = I>> LoadPort
+    for LoadProgramsAdapter<L, I, Option<PackCacheState<K, ProgramEncoder<I>>>>
+{
+    fn load(&self, groups: LoadGroups<'_>) -> Vec<LoadedRules> {
+        self.load_groups(groups, |group, group_point| {
+            if let Some(cache) = &self.cache {
                 let key = cache.keys.compute_group_key(&cache.build, group);
                 let (hit, corrupt_on_disk) = match read_pack_bytes(&cache.directory, key) {
                     Ok(raw) => match decode_pack(raw, &cache.build, key) {
@@ -152,7 +171,27 @@ impl<L: Load, I: Instruments> LoadPort for LoadProgramsAdapter<L, I> {
                 }
             } else {
                 load_uncached(&self.loader, group)
-            };
+            }
+        })
+    }
+}
+
+impl<L, I: Instruments, C> LoadProgramsAdapter<L, I, C> {
+    /// Record the same group boundaries for either cache configuration.
+    fn load_groups(
+        &self,
+        groups: LoadGroups<'_>,
+        load: impl Fn(&LoadGroup<'_>, PointName) -> LoadedRules,
+    ) -> Vec<LoadedRules> {
+        let envelope_point = PointName::from(LoadPoint::Groups);
+        let envelope_start = self.instruments.enter(envelope_point);
+
+        let mut results = Vec::with_capacity(groups.groups.len());
+        let group_point = PointName::from(LoadPoint::Group);
+
+        for group in groups.groups {
+            let group_start = self.instruments.enter(group_point);
+            let loaded = load(group, group_point);
             self.instruments.leave(group_start, &[]);
             results.push(loaded);
         }

@@ -1,6 +1,8 @@
 //! Sensitivity and determinism tests for [`PackKeyService::compute_group_key`].
 
-use super::service::{PackKeyService, group_key_hex};
+use super::super::super::adapter::PackKey as _;
+use super::super::super::types::PackFileName;
+use super::service::PackKeyService;
 use crate::outbound::load::types::{LoadGroup, LoadPack, LoadRule, PackBuildIdentity};
 use ryo_operators::{LiteralText, ParameterName, PlanConstant, RuleOrdinal};
 use ryo_plan::{RuleId, RuleRole, WrittenText};
@@ -89,13 +91,13 @@ fn group_key_is_deterministic_and_sensitive_to_build_and_pack_inputs() {
     };
 
     let kit = instrumentation::recording::Recorder::default();
-    let keys = PackKeyService::new(kit.clone());
+    let keys = PackKeyService::new(ryo_relations::CatalogService, kit.clone());
     let k_base = keys.compute_group_key(&build_a, &base_group);
     let snapshot = kit.snapshot().expect("closed key computation");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_query::outbound::load::adapters::programs::concepts::pack_key::service::compute_group_key"];
     assert_eq!(point.calls, 1_u64);
     assert_eq!(k_base, keys.compute_group_key(&build_a, &base_group));
-    assert_eq!(group_key_hex(k_base).0.len(), 64_usize);
+    assert_eq!(PackFileName::from(k_base).0.len(), 64_usize);
     assert_ne!(k_base, keys.compute_group_key(&build_b, &base_group));
 
     let packs_mod_b = [LoadPack {
@@ -181,7 +183,7 @@ fn group_key_is_sensitive_to_hosted_and_language_inputs() {
         hosted: &hosted_a,
         languages: &lang_a,
     };
-    let keys = PackKeyService::new(instrumentation::Off);
+    let keys = PackKeyService::new(ryo_relations::CatalogService, instrumentation::Off);
     let k_base = keys.compute_group_key(&build, &base_group);
     assert_ne!(
         k_base,
