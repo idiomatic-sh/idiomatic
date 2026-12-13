@@ -115,7 +115,7 @@ rules = [
   { rule = "idiomatic.arch/no-silent-skip@0.1.0", include = ["**/*_test.rs", "**/tests/**/*.rs", "**/benches/**/*.rs", "**/src/inbound/use_cases/*/acceptance.rs", "**/src/inbound/contracts/*/acceptance.rs", "**/fixtures.rs", "**/fixtures/**/*.rs"], exclude = ["**/tests/fixtures/corpus/**"], description = "No test prints that it passes over a case and goes on: a case it cannot run fails." },
   { rule = "idiomatic.arch/cases-not-empty@0.1.0", include = ["**/*_test.rs", "**/tests/**/*.rs", "**/benches/**/*.rs", "**/src/inbound/use_cases/*/acceptance.rs", "**/src/inbound/contracts/*/acceptance.rs", "**/fixtures.rs", "**/fixtures/**/*.rs"], exclude = ["**/tests/fixtures/corpus/**"], description = "A test never turns a fixture directory it cannot read into no cases." },
   { rule = "idiomatic.arch/no-unwrap-or-on-lookup@0.1.0", include = ["**/*.rs"], exclude = ["**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/*_test.rs", "**/test.rs", "**/*_test/**", "**/src/inbound/use_cases/*/acceptance.rs", "**/src/inbound/contracts/*/acceptance.rs", "**/fixtures/**", "**/fixtures.rs"], description = "A lookup in an internal table by its own index fails loudly when it misses, never answers a default." },
-  { rule = "idiomatic.arch/no-collaborator-params@0.1.6", include = ["**/*.rs", "**/Cargo.toml"], exclude = ["**/factory.rs", "**/composition.rs", "**/*_test.rs", "**/test.rs", "**/*_test/**", "**/cases.rs", "**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/fixtures/**", "**/fixtures.rs", "**/src/inbound/use_cases/*/acceptance.rs", "**/src/inbound/contracts/*/acceptance.rs"], description = "Inject collaborators through a constructed service and read them from `&self`. Check direct and wrapped arguments while allowing generic bounds used only for call data." },
+  { rule = "idiomatic.arch/no-collaborator-params@0.1.6", include = ["**/*.rs", "**/Cargo.toml"], exclude = ["**/*_test.rs", "**/test.rs", "**/*_test/**", "**/cases.rs", "**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/fixtures/**", "**/fixtures.rs", "**/src/inbound/use_cases/*/acceptance.rs", "**/src/inbound/contracts/*/acceptance.rs"], description = "Inject collaborators through a constructed service and read them from `&self`. Check direct and wrapped arguments while allowing generic bounds used only for call data." },
   { rule = "idiomatic.arch/no-operation-dependency-params@0.1.0", include = ["**/src/**/*.rs"], exclude = ["{apart}/*/src/lib.rs", "{entry-root}/**/entry.rs", "**/main.rs", "**/connections.rs", "**/factory.rs", "**/composition.rs", "**/*_test.rs", "**/test.rs", "**/*_test/**", "**/cases.rs", "**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/fixtures/**", "**/fixtures.rs", "**/src/inbound/use_cases/*/acceptance.rs", "**/src/inbound/contracts/*/acceptance.rs"], params = { dependencies = { param = "dependency-types" }, dependency-names = { param = "dependency-names" } }, description = "Service operations and their helpers receive call data. Inject settings and instrumentation at construction." },
   { rule = "idiomatic.arch/closed-vocabulary-mapping@0.1.0", include = ["**/src/**/*.rs"], exclude = ["**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/*_test.rs", "**/test.rs", "**/*_test/**", "**/cases.rs", "**/src/inbound/use_cases/*/acceptance.rs", "**/src/inbound/contracts/*/acceptance.rs", "**/acceptance.rs", "**/fixtures/**", "**/fixtures.rs"], params = { constructors = { param = "vocabulary-constructors" }, target-types = { param = "vocabulary-targets" } }, description = "Calls to listed vocabulary literal constructors occur only inside a closed `From<...>` trait implementation for a listed target type." },
   { rule = "idiomatic.arch/no-concrete-collaborator-in-core@0.2.1", include = ["**/src/**/*.rs"], exclude = ["**/composition.rs", "**/connections.rs", "**/factory.rs", "**/main.rs", "**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/*_test.rs", "**/test.rs", "**/*_test/**", "**/cases.rs", "**/src/inbound/use_cases/*/acceptance.rs", "**/src/inbound/contracts/*/acceptance.rs", "**/acceptance.rs", "**/fixtures/**", "**/fixtures.rs"], params = { concrete-implementers = { param = "concrete-collaborators" } }, description = "Consumers depend on contracts (DIP). The composition root selects concrete implementations and injects them at construction (DI)." },
@@ -1650,6 +1650,80 @@ impl AsRef<Store> for Saved { fn as_ref(&self) -> &Store { &self.0 } }
 '''
 then.only = ["idiomatic.arch/idiomatic-rust/no-sync-in-public-api"]
 then.findings = [{ rule = "idiomatic.arch/idiomatic-rust/no-sync-in-public-api", path = "demo/src/holder/service.rs", line = 1 }]
+
+[[scenarios]]
+id = 'composition-files-supply-evidence'
+scenario = 'A method declared in composition exposes the collaborator to another crate. The composition function itself can take the collaborator.'
+given.files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
+closed = false
+specs = [
+  { spec = "idiomatic.arch/idiomatic-rust", include = ["."], params = { domain-packages = [], vocabulary-constructors = [], vocabulary-targets = [], dependency-types = [], dependency-names = [], entry-root = "nodirectory", concrete-collaborators = [], apart = "nodirectory", cli = "nodirectory", libraries = ["rayon::*"] } },
+]
+'''
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["worker", "demo"]
+'''
+given.files.'worker/Cargo.toml' = '''
+[package]
+name = "worker"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'worker/src/lib.rs' = '''
+mod composition;
+mod factory;
+pub mod types;
+pub mod interface;
+'''
+given.files.'worker/src/types.rs' = '''
+pub struct Payload<P> { pub(crate) pool: P }
+pub struct Opaque<P> { pub(crate) pool: P }
+'''
+given.files.'worker/src/interface.rs' = '''
+pub trait ColumnPool { fn allocate(&self) -> usize; }
+'''
+given.files.'worker/src/composition.rs' = '''
+use crate::types::Payload;
+use crate::interface::ColumnPool;
+impl<P> Payload<P> {
+    pub fn pool(&self) -> &P { &self.pool }
+}
+fn wire<P: ColumnPool>(pool: P) -> Payload<P> { Payload { pool } }
+fn probe<P: ColumnPool>(pool: &P) -> usize { pool.allocate() }
+'''
+given.files.'worker/src/factory.rs' = '''
+use crate::interface::ColumnPool;
+fn probe<P: ColumnPool>(pool: &P) -> usize { pool.allocate() }
+'''
+given.files.'demo/Cargo.toml' = '''
+[package]
+name = "demo"
+version = "0.1.0"
+edition = "2024"
+[dependencies]
+worker = { path = "../worker" }
+'''
+given.files.'demo/src/lib.rs' = '''
+mod work;
+mod service;
+'''
+given.files.'demo/src/service.rs' = '''
+use worker::interface::ColumnPool;
+pub struct WorkService<P> { pool: P }
+impl<P: ColumnPool> WorkService<P> { pub fn new(pool: P) -> Self { Self { pool } } }
+'''
+given.files.'demo/src/work.rs' = '''
+use worker::types::{Payload, Opaque};
+use worker::interface::ColumnPool;
+fn exposed<P: ColumnPool>(payload: &Payload<P>) -> usize { payload.pool().allocate() }
+fn opaque<P: ColumnPool>(_: &Opaque<P>) {}
+'''
+then.only = ['idiomatic.arch/no-collaborator-params']
+then.findings = [
+  { rule = 'idiomatic.arch/no-collaborator-params', path = 'demo/src/work.rs', line = 3 },
+]
 
 [[scenarios]]
 id = 'drilled-collaborator-param-is-reported'
