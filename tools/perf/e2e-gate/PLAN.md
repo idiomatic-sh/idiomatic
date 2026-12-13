@@ -14,7 +14,19 @@ The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks an
 
 ### Current full scan
 
-At [`6477f7e22`](https://github.com/idiomatic-sh/idiomatic/commit/6477f7e22), the full Ryo check returned **4,910 findings across 23 crates**. Relative to `09ba51231`, 677 cleared and zero appeared when comparing rule, path and message with multiplicity. The gate remains closed. The preceding full check on `afd145948` found 4,917. At `6477f7e22`, 2,470 library tests, 1,770 replay captures with wrong-answer controls, formatting and strict all-target Clippy passed.
+At [`cbb067df0`](https://github.com/idiomatic-sh/idiomatic/commit/cbb067df0), the pre-migration full check found **4,953 findings across 23 crates**. All 4,910 earlier findings remain. Two new rules add exactly 43. The shared trait check covers handwritten operations. The provider check covers declarations that expand into operations. All 347 Ryo definitions validated and the repository root passed. Opus reviewed the rules. Aliases, indirect bounds and arbitrary macro expansions still require compiler and behavioral checks.
+
+| Crate | contract-operation-receiver | provider-fill-receivers |
+|---|---:|---:|
+| Language interface | 10 | 6 |
+| Operators | 4 | 0 |
+| TypeScript | 3 | 2 |
+| Rust | 1 | 2 |
+| Python | 0 | 3 |
+| CSS, Go, HTML, JSON, Markdown and TOML, each | 0 | 2 |
+| Total | 18 | 25 |
+
+**Prior batch.** At [`6477f7e22`](https://github.com/idiomatic-sh/idiomatic/commit/6477f7e22), the full Ryo check returned **4,910 findings across 23 crates**. Relative to `09ba51231`, 677 cleared and zero appeared when comparing rule, path and message with multiplicity. The gate remains closed. The preceding full check on `afd145948` found 4,917. At `6477f7e22`, 2,470 library tests, 1,770 replay captures with wrong-answer controls, formatting and strict all-target Clippy passed.
 
 | Rule | Open |
 |---|---:|
@@ -41,6 +53,10 @@ At [`6477f7e22`](https://github.com/idiomatic-sh/idiomatic/commit/6477f7e22), th
 | Worker wiring | [#787](https://github.com/idiomatic-sh/idiomatic/pull/787) includes the panic recovery regression and restores scans inside the timed pass. Opus reviewed both changes. At `d15d8afa6`, 2,469 library tests, 1,769 replays and all 1,549 parent comparisons passed. The integration branch adds Go’s `fields.walk` replay. | Track remote CI. Add a separate oversized-file unwind control. The current test covers reuse of a small-file arena. |
 
 ### Published checks
+
+At 05:00 UTC, [#789](https://github.com/idiomatic-sh/idiomatic/pull/789) extended stack 781 to 55. It covers the common language entry points. The five affected adapters passed 171 tests and 277 replay checks locally. The PR alone leaves 5,587 workspace findings. The lower integration counts include unpublished migrations. #787 and #788 were updated after a test dependency and a fixture path violated workspace boundaries. Manual checks 49069370718 and 49069373063 supplement missing PR runs. Verify the exact head and event before counting a pass.
+
+For #466, #511, #561 and #615, shared fixture manifests changed the inputs of existing operations when siblings added data. Isolate sibling changes and recheck missing comparisons, including the six suspected CLI losses around #782. Keep the comparison gate intact.
 
 At 04:40 UTC on December 13, the 54 PRs in stack 781 had 33 successful runs, 16 failures, four running and one missing pull-request run (#782) at the latest snapshot. [#785](https://github.com/idiomatic-sh/idiomatic/actions/runs/49065266917), [#786](https://github.com/idiomatic-sh/idiomatic/actions/runs/49066297996), [#787](https://github.com/idiomatic-sh/idiomatic/actions/runs/49067306373) and [#788](https://github.com/idiomatic-sh/idiomatic/actions/runs/49067753233) were running. [#784](https://github.com/idiomatic-sh/idiomatic/actions/runs/49061129317) lost 11 timing comparisons. Opus reviewed the explicit literal file mapping in [#786](https://github.com/idiomatic-sh/idiomatic/pull/786). Locally it restored all 1,549 comparisons, passed 585 CI tests and seven subtests and verified 383 affected-package captures with wrong-answer controls. The integration follow-up at `8bd04a0a7` also passed all 585 CI tests and seven subtests, preserving all 1,549 comparisons. The full scan at `d0489bb70` again found 4,910 diagnostics and no new ones relative to `09ba51231`. The rerun passed 62 TypeScript library tests, formatting and all 1,770 replay checks. The #788 follow-up adds trait and implementation shadowing controls and distinguishes a feature named cfg from a predicate. All 43 rule scenarios and 50 shared spec scenarios passed. EditorConfig and Taplo passed on the language delta. Track remote results independently.
 
