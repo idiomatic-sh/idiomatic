@@ -1,3 +1,7 @@
+## 0.3.2
+
+Use `no-collaborator-params@0.1.6` to distinguish generic worker data from helper arguments that supply collaborators.
+
 ## 0.3.1
 
 Check injected collaborator parameters on trait declarations and implementations with `no-collaborator-params@0.1.5`.

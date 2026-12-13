@@ -1,5 +1,9 @@
 # no-collaborator-params
 
+## 0.1.6
+
+Check how a helper uses each generic bound. A type argument used only in a worker payload or an associated type equality can describe call data. Match argument positions to stored fields, including enum variants and aliases. Keep diagnostics for directly supplied collaborators, accessible wrappers, mixed uses and unknown holders.
+
 ## 0.1.5
 
 Check operations declared on traits and defined in trait implementations. Match direct parameter types against both method and inherited bounds. Ignore bounds used only inside nominal data arguments on these operations. Keep constructors and per-call worker data eligible under the same rules as inherent methods.
