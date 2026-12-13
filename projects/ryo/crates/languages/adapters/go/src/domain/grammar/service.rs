@@ -8,9 +8,21 @@ use super::types::{
 };
 use crate::domain::tokens::types::Token;
 
-/// Stateless service implementing `Grammar`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct GrammarService;
+/// Provider-bound `Grammar` operations.
+#[derive(Clone, Debug)]
+pub(crate) struct GrammarService<I> {
+    /// Instruments selected at link time.
+    instruments: I,
+}
+impl<I> GrammarService<I>
+where
+    I: ryo_language::Instruments,
+{
+    /// Bind the provider kit once for all files.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
 /// Fallback empty node returned if an out-of-range index is ever queried.
 const EMPTY: Raw = Raw {
@@ -32,15 +44,10 @@ const fn index_of(link: NodeLink) -> Index {
     Index(link.0.get() - 1_u32)
 }
 
-impl Grammar for GrammarService {
-    type Assembler<I: ryo_language::Instruments> = super::types::GrammarAssembler<I>;
-    fn assembler<I>(&self, instruments: I) -> Self::Assembler<I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::GrammarAssembler { instruments }
-    }
-
+impl<I> Grammar for GrammarService<I>
+where
+    I: ryo_language::Instruments,
+{
     fn raw(&self, tree: &Concrete<'_>, at: Index) -> Raw {
         let place = usize::try_from(at.0).unwrap_or(usize::MAX);
         tree.nodes
@@ -67,24 +74,28 @@ impl Grammar for GrammarService {
             .map(|each| self.form(tree, index_of(each)))
     }
 
-    fn children<'a>(&self, tree: &'a Concrete<'_>, at: Index) -> impl Iterator<Item = Index> + 'a {
+    fn children<'a>(
+        &'a self,
+        tree: &'a Concrete<'_>,
+        at: Index,
+    ) -> impl Iterator<Item = Index> + 'a {
         let mut next = self.raw(tree, at).first.map(index_of);
         std::iter::from_fn(move || {
             let current = next?;
-            next = GrammarService.raw(tree, current).next.map(index_of);
+            next = self.raw(tree, current).next.map(index_of);
             Some(current)
         })
     }
 
     fn children_back<'a>(
-        &self,
+        &'a self,
         tree: &'a Concrete<'_>,
         at: Index,
     ) -> impl Iterator<Item = Index> + 'a {
         let mut next = self.raw(tree, at).last.map(index_of);
         std::iter::from_fn(move || {
             let current = next?;
-            next = GrammarService.raw(tree, current).previous.map(index_of);
+            next = self.raw(tree, current).previous.map(index_of);
             Some(current)
         })
     }
@@ -101,9 +112,9 @@ impl Grammar for GrammarService {
         )
     }
 
-    fn named<'a>(&self, tree: &'a Concrete<'_>, at: Index) -> impl Iterator<Item = Index> + 'a {
+    fn named<'a>(&'a self, tree: &'a Concrete<'_>, at: Index) -> impl Iterator<Item = Index> + 'a {
         self.children(tree, at).filter(move |each| {
-            let node = GrammarService.raw(tree, *each);
+            let node = self.raw(tree, *each);
             node.naming == Naming::Named && node.form != GrammarForm::Comment
         })
     }
@@ -167,16 +178,7 @@ impl Grammar for GrammarService {
         let to = usize::try_from(self.stop(tree, at).0).unwrap_or(usize::MAX);
         GoText(tree.text.0.get(from..to).unwrap_or_default())
     }
-}
 
-/// Resolve a compact parent or sibling link in the assembled prefix.
-fn linked_node(nodes: &mut [Raw], link: NodeLink) -> Option<&mut Raw> {
-    nodes.get_mut(usize::try_from(index_of(link).0).unwrap_or(usize::MAX))
-}
-
-impl<I: ryo_language::Instruments> super::interface::AssembleGrammar
-    for super::types::GrammarAssembler<I>
-{
     fn assemble<'t>(
         &self,
         text: GoText<'t>,
@@ -216,4 +218,9 @@ impl<I: ryo_language::Instruments> super::interface::AssembleGrammar
         self.instruments.leave(mark, &[]);
         tree
     }
+}
+
+/// Resolve a compact parent or sibling link in the assembled prefix.
+fn linked_node(nodes: &mut [Raw], link: NodeLink) -> Option<&mut Raw> {
+    nodes.get_mut(usize::try_from(index_of(link).0).unwrap_or(usize::MAX))
 }

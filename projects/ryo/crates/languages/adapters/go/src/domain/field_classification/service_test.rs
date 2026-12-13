@@ -1,0 +1,65 @@
+//! Classify an identifier beneath different parents.
+
+use super::interface::FieldClassification as _;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::file_view::types::WalkedTree;
+use crate::domain::modfile::types::GoTreeWriter;
+use crate::domain::nodes::types::Node;
+use crate::domain::roles::types::AstField;
+use crate::domain::syntax::interface::Output as _;
+use crate::domain::syntax::service::kinds;
+use crate::domain::syntax::types::Kind;
+use crate::domain::tokens::types::Token;
+use ryo_language::{ByteSlice, Count, FileId, Offset, Position, finished, writer};
+
+type Input = Node;
+type Value = AstField;
+type Failure = ();
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("file_identifier_names_the_package"),
+        word: Word::Succeeds,
+        input: || Node::File,
+        expect: Expect::Value(AstField::Name),
+    },
+    Case {
+        name: CaseName("call_identifier_names_the_callee"),
+        word: Word::Succeeds,
+        input: || Node::CallExpr,
+        expect: Expect::Value(AstField::Fun),
+    },
+];
+
+fn subject(parent_kind: Input) -> Value {
+    let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
+    let mut builder = writer(&mut table, Count::from(kinds().count()));
+    let mut out = GoTreeWriter {
+        builder: &mut builder,
+    };
+    out.enter(Kind::Node(parent_kind), Offset::from(0_u32));
+    out.enter(Kind::Node(Node::Ident), Offset::from(0_u32));
+    out.token(
+        Kind::Token(Token::Ident),
+        Offset::from(0_u32),
+        Offset::from(1_u32),
+        None,
+    );
+    out.leave(Offset::from(1_u32));
+    out.leave(Offset::from(1_u32));
+    let built = finished(&mut builder);
+    let tree = WalkedTree {
+        table: built,
+        source: ByteSlice::from(b"x".as_slice()),
+        file: FileId::from(0_u32),
+    };
+    let ident = Position::from(1_u32);
+    crate::build_fields(crate::fixtures::contract::QuietKit).field_of(&tree, ident)
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}

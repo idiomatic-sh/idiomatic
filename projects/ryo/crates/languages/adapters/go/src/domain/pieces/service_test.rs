@@ -6,7 +6,6 @@ use super::types::AstPieces;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::grammar::types::ByteIndex;
 use crate::domain::nodes::types::Node;
-use crate::domain::pieces::interface::ArrangePieces as _;
 use crate::domain::tokens::types::Token;
 
 /// What a row finds.
@@ -44,17 +43,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn answer(finding: Input) -> String {
+    let service = PiecesService::new(crate::fixtures::contract::QuietKit);
     let mut pieces = AstPieces::default();
     match finding {
         Finding::Nodes => {
-            PiecesService.node(&mut pieces, Node::FieldList, ByteIndex(4), ByteIndex(8));
-            PiecesService.node(&mut pieces, Node::Field, ByteIndex(5), ByteIndex(7));
-            PiecesService.node(&mut pieces, Node::Ident, ByteIndex(5), ByteIndex(7));
-            PiecesService.node(&mut pieces, Node::FuncType, ByteIndex(0), ByteIndex(8));
-            PiecesService.node(&mut pieces, Node::FuncDecl, ByteIndex(0), ByteIndex(9));
-            PiecesService
-                .arranger(crate::fixtures::contract::QuietKit)
-                .arrange(&mut pieces);
+            service.node(&mut pieces, Node::FieldList, ByteIndex(4), ByteIndex(8));
+            service.node(&mut pieces, Node::Field, ByteIndex(5), ByteIndex(7));
+            service.node(&mut pieces, Node::Ident, ByteIndex(5), ByteIndex(7));
+            service.node(&mut pieces, Node::FuncType, ByteIndex(0), ByteIndex(8));
+            service.node(&mut pieces, Node::FuncDecl, ByteIndex(0), ByteIndex(9));
+            service.arrange(&mut pieces);
             pieces
                 .nodes
                 .iter()
@@ -63,8 +61,8 @@ fn answer(finding: Input) -> String {
                 .join(", ")
         }
         Finding::Strings => {
-            PiecesService.token(&mut pieces, Token::String, ByteIndex(0), ByteIndex(3));
-            PiecesService.token(&mut pieces, Token::Add, ByteIndex(3), ByteIndex(4));
+            service.token(&mut pieces, Token::String, ByteIndex(0), ByteIndex(3));
+            service.token(&mut pieces, Token::Add, ByteIndex(3), ByteIndex(4));
             pieces
                 .lexemes
                 .iter()

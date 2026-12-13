@@ -17,7 +17,7 @@ pub(crate) struct DeclarationsService<I, G, P> {
     /// Navigate the concrete grammar.
     grammar: G,
     /// Record syntax nodes and tokens.
-    pieces: P,
+    declaration_pieces: P,
 }
 
 impl<I: ryo_language::Instruments, G: Grammar, P: Pieces> DeclarationsService<I, G, P> {
@@ -26,7 +26,7 @@ impl<I: ryo_language::Instruments, G: Grammar, P: Pieces> DeclarationsService<I,
         Self {
             instruments,
             grammar,
-            pieces,
+            declaration_pieces: pieces,
         }
     }
     /// Where the function type of the signature at `at` ends: after its results, or its parameters.
@@ -48,8 +48,9 @@ impl<I: ryo_language::Instruments, G: Grammar, P: Pieces> DeclarationsService<I,
         {
             let from = self.grammar.start(tree, result);
             let to = self.grammar.ending(tree, result);
-            self.pieces.node(pieces, Node::FieldList, from, to);
-            self.pieces.node(pieces, Node::Field, from, to);
+            self.declaration_pieces
+                .node(pieces, Node::FieldList, from, to);
+            self.declaration_pieces.node(pieces, Node::Field, from, to);
         }
     }
 
@@ -86,13 +87,13 @@ impl<I: ryo_language::Instruments, G: Grammar, P: Pieces> Declarations
                 stringify!(::),
                 stringify!(DeclarationsService.function)
             )));
-        self.pieces.node(
+        self.declaration_pieces.node(
             pieces,
             Node::FuncDecl,
             self.grammar.start(tree, at),
             self.grammar.ending(tree, at),
         );
-        self.pieces.node(
+        self.declaration_pieces.node(
             pieces,
             Node::FuncType,
             self.grammar.start(tree, at),
@@ -103,13 +104,13 @@ impl<I: ryo_language::Instruments, G: Grammar, P: Pieces> Declarations
     }
 
     fn closure(&self, tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index) {
-        self.pieces.node(
+        self.declaration_pieces.node(
             pieces,
             Node::FuncLit,
             self.grammar.start(tree, at),
             self.grammar.ending(tree, at),
         );
-        self.pieces.node(
+        self.declaration_pieces.node(
             pieces,
             Node::FuncType,
             self.grammar.start(tree, at),
@@ -119,7 +120,7 @@ impl<I: ryo_language::Instruments, G: Grammar, P: Pieces> Declarations
     }
 
     fn signature(&self, tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index) {
-        self.pieces.node(
+        self.declaration_pieces.node(
             pieces,
             Node::FuncType,
             self.grammar.start(tree, at),
@@ -129,7 +130,7 @@ impl<I: ryo_language::Instruments, G: Grammar, P: Pieces> Declarations
     }
 
     fn method_element(&self, tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index) {
-        self.pieces.node(
+        self.declaration_pieces.node(
             pieces,
             Node::Field,
             self.grammar.start(tree, at),
@@ -141,7 +142,7 @@ impl<I: ryo_language::Instruments, G: Grammar, P: Pieces> Declarations
             .map_or(self.grammar.start(tree, at), |each| {
                 self.grammar.start(tree, each)
             });
-        self.pieces.node(
+        self.declaration_pieces.node(
             pieces,
             Node::FuncType,
             parameters,
@@ -155,7 +156,7 @@ impl<I: ryo_language::Instruments, G: Grammar, P: Pieces> Declarations
             self.grammar.spelled(tree, at, Token::Ellipsis),
             self.grammar.field(tree, at, Role::Type),
         ) {
-            self.pieces.node(
+            self.declaration_pieces.node(
                 pieces,
                 Node::Ellipsis,
                 self.grammar.start(tree, dots),
@@ -192,8 +193,12 @@ impl<I: ryo_language::Instruments, G: Grammar, P: Pieces> Declarations
                 let from = group
                     .take()
                     .unwrap_or_else(|| self.grammar.start(tree, child));
-                self.pieces
-                    .node(pieces, Node::Field, from, self.grammar.ending(tree, child));
+                self.declaration_pieces.node(
+                    pieces,
+                    Node::Field,
+                    from,
+                    self.grammar.ending(tree, child),
+                );
                 if self.grammar.form(tree, child) == GrammarForm::Variadic {
                     self.variadic(tree, pieces, child);
                 }
@@ -207,8 +212,10 @@ impl<I: ryo_language::Instruments, G: Grammar, P: Pieces> Declarations
         if self.grammar.form(tree, at) == GrammarForm::Declaration
             && self.is_statement(tree, at).is_some()
         {
-            self.pieces.node(pieces, Node::DeclStmt, from, to);
+            self.declaration_pieces
+                .node(pieces, Node::DeclStmt, from, to);
         }
-        self.pieces.node(pieces, Node::GenDecl, from, to);
+        self.declaration_pieces
+            .node(pieces, Node::GenDecl, from, to);
     }
 }

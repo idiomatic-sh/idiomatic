@@ -16,7 +16,7 @@ pub(crate) struct StatementsService<I, G, P> {
     /// Navigate the concrete grammar.
     grammar: G,
     /// Record syntax nodes and tokens.
-    pieces: P,
+    statement_pieces: P,
 }
 
 impl<I: ryo_language::Instruments, G: Grammar, P: Pieces> StatementsService<I, G, P> {
@@ -25,7 +25,7 @@ impl<I: ryo_language::Instruments, G: Grammar, P: Pieces> StatementsService<I, G
         Self {
             instruments,
             grammar,
-            pieces,
+            statement_pieces: pieces,
         }
     }
 }
@@ -35,10 +35,10 @@ impl<I: ryo_language::Instruments, G: Grammar, P: Pieces> Statements
 {
     fn clauses(&self, tree: &Concrete<'_>, pieces: &mut AstPieces, kind: Node, at: Index) {
         let to = self.grammar.ending(tree, at);
-        self.pieces
+        self.statement_pieces
             .node(pieces, kind, self.grammar.start(tree, at), to);
         if let Some(open) = self.grammar.spelled(tree, at, Token::Lbrace) {
-            self.pieces
+            self.statement_pieces
                 .node(pieces, Node::BlockStmt, self.grammar.start(tree, open), to);
         }
     }
@@ -78,8 +78,8 @@ impl<I: ryo_language::Instruments, G: Grammar, P: Pieces> Statements
         } else {
             Node::ExprStmt
         };
-        self.pieces.node(pieces, header, from, close);
-        self.pieces.node(
+        self.statement_pieces.node(pieces, header, from, close);
+        self.statement_pieces.node(
             pieces,
             Node::TypeAssertExpr,
             self.grammar.start(tree, value),
@@ -98,7 +98,7 @@ impl<I: ryo_language::Instruments, G: Grammar, P: Pieces> Statements
         } else {
             Node::ForStmt
         };
-        self.pieces.node(
+        self.statement_pieces.node(
             pieces,
             kind,
             self.grammar.start(tree, at),
@@ -112,7 +112,7 @@ impl<I: ryo_language::Instruments, G: Grammar, P: Pieces> Statements
         } else {
             Node::ExprStmt
         };
-        self.pieces.node(
+        self.statement_pieces.node(
             pieces,
             kind,
             self.grammar.start(tree, at),
@@ -122,18 +122,19 @@ impl<I: ryo_language::Instruments, G: Grammar, P: Pieces> Statements
 
     fn labeled(&self, tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index) {
         let to = self.grammar.ending(tree, at);
-        self.pieces
+        self.statement_pieces
             .node(pieces, Node::LabeledStmt, self.grammar.start(tree, at), to);
         if self.grammar.empty_label(tree, at).is_some() {
-            self.pieces.node(pieces, Node::EmptyStmt, to, to);
+            self.statement_pieces.node(pieces, Node::EmptyStmt, to, to);
         }
     }
 
     fn branch(&self, tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index, jump: Token) {
         let (from, to) = (self.grammar.start(tree, at), self.grammar.ending(tree, at));
-        self.pieces.node(pieces, Node::BranchStmt, from, to);
+        self.statement_pieces
+            .node(pieces, Node::BranchStmt, from, to);
         if usize::from(self.grammar.child_count(tree, at)) == 0 {
-            self.pieces.token(pieces, jump, from, to);
+            self.statement_pieces.token(pieces, jump, from, to);
         }
     }
 }

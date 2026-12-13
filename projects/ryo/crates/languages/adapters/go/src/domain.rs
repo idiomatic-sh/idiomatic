@@ -8,6 +8,7 @@ pub(crate) mod definitions;
 pub(crate) mod expressions;
 pub(crate) mod extras;
 pub(crate) mod fact_notes;
+pub(crate) mod field_classification;
 pub(crate) mod file_view;
 pub(crate) mod go_names;
 pub(crate) mod grammar;

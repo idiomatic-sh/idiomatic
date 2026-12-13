@@ -91,11 +91,11 @@ fn subject(source: Input) -> Value {
         found_by(source, |tree, pieces| {
             let declarations = DeclarationsService::new(
                 crate::fixtures::contract::QuietKit,
-                GrammarService,
-                PiecesService,
+                GrammarService::new(crate::fixtures::contract::QuietKit),
+                PiecesService::new(crate::fixtures::contract::QuietKit),
             );
             for at in (0..tree.nodes.len()).map(|n| Index(u32::try_from(n).unwrap_or(u32::MAX))) {
-                let kind = GrammarService.form(tree, at);
+                let kind = GrammarService::new(crate::fixtures::contract::QuietKit).form(tree, at);
                 if matches!(kind, GrammarForm::Function | GrammarForm::Method) {
                     declarations.function(tree, pieces, at);
                 } else if kind == GrammarForm::Closure {

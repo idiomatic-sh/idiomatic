@@ -3,17 +3,16 @@
 //! the language itself), classifies written field roles, and lends the file to `FileVisit`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::interface::{FileView, OpenFile as _};
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::fact_notes::interface::FactNotes;
+use crate::domain::field_classification::interface::FieldClassification;
+use crate::domain::file_view::interface::OpenFile;
 use crate::domain::file_view::types::{GoFillScratch, GoWalk, GoWalkFile};
 use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS, UNKNOWN_REASONS};
+use crate::domain::language::interface::Language;
 use crate::domain::language::types::GoFileKind;
-use crate::domain::language::{interface::Language as _, service::LanguageService};
-use crate::domain::modfile::interface::Modfile as _;
-use crate::domain::modfile::service::ModfileService;
+use crate::domain::modfile::interface::Modfile;
 use crate::domain::modfile::types::GoTreeWriter;
 use crate::domain::nodes::types::Node;
-use crate::domain::roles::interface::ClassifyRoles;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::tokens::types::Token;
 use crate::outbound::notes::interface::NotesPort;
@@ -31,31 +30,31 @@ use strum::EnumCount as _;
 
 /// Collaborators lent together when a walk is asked for project notes.
 #[derive(Debug)]
-pub(crate) struct WalkNotes<N, I> {
+pub(crate) struct WalkNotes<N, A> {
     /// Extract the imports from the file view.
-    pub(crate) facts: crate::domain::fact_notes::service::FactNotesService<I>,
+    pub(crate) facts: A,
     /// Serialize those facts into the project note.
     pub(crate) codec: N,
 }
 
 /// Collaborators injected into the Go walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, N, I, F>
+pub(crate) struct WalkPorts<S, N, I, F, L, M, V, A>
 where
     I: Instruments,
 {
     /// Assigns grammar roles once the complete tree is available.
     pub(crate) fields: F,
     /// Native file recognition, bound at provider construction.
-    pub(crate) language: LanguageService<I>,
+    pub(crate) language: L,
     /// Parser for module manifests.
-    pub(crate) modfile: ModfileService<I>,
+    pub(crate) modfile: M,
     /// Finish the tree and borrow the per-file buffers.
-    pub(crate) views: <FileViewService as FileView>::Opener<I>,
+    pub(crate) views: V,
     /// Syntax parser adapter.
     pub(crate) syntax: S,
     /// Per-file project note collaborators, composed once at link time.
-    pub(crate) notes: WalkNotes<N, I>,
+    pub(crate) notes: WalkNotes<N, A>,
     /// Measuring kit injected at link time.
     pub(crate) instruments: I,
 }
@@ -96,10 +95,14 @@ impl<S: WalkScratch> WalkScratch for GoScratch<S> {
     }
 }
 
-impl<S, N, I, F> WalkUseCase for GoWalk<WalkPorts<S, N, I, F>>
+impl<S, N, I, F, L, M, V, A> WalkUseCase for GoWalk<WalkPorts<S, N, I, F, L, M, V, A>>
 where
     S: SyntaxPort + 'static,
-    F: ClassifyRoles + Send + Sync + 'static,
+    F: FieldClassification + Send + Sync + 'static,
+    L: Language + Send + Sync + 'static,
+    M: Modfile + Send + Sync + 'static,
+    V: OpenFile<I> + Send + Sync + 'static,
+    A: FactNotes + Send + Sync + 'static,
     N: NotesPort + 'static,
     I: Instruments,
 {

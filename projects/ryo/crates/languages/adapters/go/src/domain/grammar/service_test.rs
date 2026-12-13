@@ -211,6 +211,7 @@ fn tree() -> Concrete<'static> {
 }
 
 fn answer(question: Input) -> String {
+    let service = GrammarService::new(crate::fixtures::contract::QuietKit);
     let tree = tree();
     let places = |found: Vec<Index>| {
         found
@@ -221,10 +222,9 @@ fn answer(question: Input) -> String {
     };
     match question {
         Question::Assemble => {
-            use super::interface::AssembleGrammar as _;
             let mut scratch = tree.nodes.clone();
-            let assembler = GrammarService.assembler(crate::fixtures::contract::QuietKit);
-            let rebuilt = assembler.assemble(tree.text, &mut scratch, |index| {
+
+            let rebuilt = service.assemble(tree.text, &mut scratch, |index| {
                 let raw = *tree.nodes.get(usize::try_from(index.0).ok()?)?;
                 Some(Raw {
                     first: None,
@@ -239,34 +239,34 @@ fn answer(question: Input) -> String {
         }
         Question::Children => format!(
             "{} | {}",
-            places(GrammarService.children(&tree, Index(1)).collect()),
-            places(GrammarService.children_back(&tree, Index(1)).collect())
+            places(service.children(&tree, Index(1)).collect()),
+            places(service.children_back(&tree, Index(1)).collect())
         ),
         Question::Counts => format!(
             "{} children, {} named children, {} without comments",
-            usize::from(GrammarService.child_count(&tree, Index(1))),
-            usize::from(GrammarService.named_count(&tree, Index(1))),
-            GrammarService.named(&tree, Index(1)).count()
+            usize::from(service.child_count(&tree, Index(1))),
+            usize::from(service.named_count(&tree, Index(1))),
+            service.named(&tree, Index(1)).count()
         ),
         Question::Parts => format!(
             "type at {}, lbrace at {}",
-            GrammarService
+            service
                 .field(&tree, Index(1), Role::Type)
                 .map_or(0, |each| each.0),
-            GrammarService
+            service
                 .spelled(&tree, Index(1), Token::Lbrace)
                 .map_or(0, |each| each.0)
         ),
-        Question::Parent => format!("{:?}", GrammarService.parent_form(&tree, Index(2))),
-        Question::Ending(at) => GrammarService
+        Question::Parent => format!("{:?}", service.parent_form(&tree, Index(2))),
+        Question::Ending(at) => service
             .ending(&tree, Index(u32::try_from(at).unwrap_or(u32::MAX)))
             .0
             .to_string(),
-        Question::NextToken(at) => GrammarService
+        Question::NextToken(at) => service
             .next_token(&tree, Index(u32::try_from(at).unwrap_or(u32::MAX)))
             .0
             .to_string(),
-        Question::Label(at) => GrammarService
+        Question::Label(at) => service
             .empty_label(&tree, Index(u32::try_from(at).unwrap_or(u32::MAX)))
             .map_or_else(|| "none".to_owned(), |each| each.0.to_string()),
     }

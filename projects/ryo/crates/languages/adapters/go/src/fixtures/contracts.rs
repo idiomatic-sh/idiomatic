@@ -1,16 +1,13 @@
 //! The contracts of the language over its own ports, for this crate's unit tests.
 
-use crate::domain::file_view::types::GoWalk;
 use crate::domain::links::{interface::Links as _, service::LinksService};
 use crate::domain::modules::{interface::Modules as _, service::ModulesService};
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
-use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::manifest_reading::factory::gomod;
 use crate::outbound::manifest_reading::interface::ManifestReadingPort;
 use crate::outbound::notes::factory::postcard;
 use crate::outbound::notes::interface::NotesPort;
-use crate::outbound::syntax::interface::SyntaxPort;
 
 /// Test project environment backed by real outbound adapters.
 struct NativeProjectPorts<M, N> {
@@ -39,14 +36,7 @@ where
 
 /// The `walk` use case over the language's real syntax and notes adapters.
 #[must_use = "builds the concrete Go walk for crate unit tests"]
-pub(crate) fn walk() -> GoWalk<
-    WalkPorts<
-        impl SyntaxPort,
-        impl NotesPort,
-        QuietKit,
-        impl crate::domain::roles::interface::ClassifyRoles + Send + Sync,
-    >,
-> {
+pub(crate) fn walk() -> impl ryo_language::walk::interface::WalkUseCase<Instruments = QuietKit> {
     crate::build_walk(QuietKit)
 }
 

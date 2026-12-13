@@ -2,7 +2,6 @@
 
 use super::interface::TreeShapes as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::pieces::interface::ArrangePieces as _;
 use crate::domain::pieces::interface::Pieces as _;
 use crate::domain::pieces::service::PiecesService;
 use crate::fixtures::found::found_by;
@@ -307,9 +306,7 @@ fn subject(source: Input) -> Value {
     Box::leak(
         found_by(source, |tree, pieces| {
             crate::build_shapes(crate::fixtures::contract::QuietKit).find(tree, pieces);
-            PiecesService
-                .arranger(crate::fixtures::contract::QuietKit)
-                .arrange(pieces);
+            PiecesService::new(crate::fixtures::contract::QuietKit).arrange(pieces);
         })
         .into_boxed_str(),
     )

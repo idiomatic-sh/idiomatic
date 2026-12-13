@@ -13,13 +13,13 @@ use ryo_language::{
 use tree_sitter::{Node as Library, Parser};
 
 use crate::domain::extras::types::Extra;
-use crate::domain::grammar::interface::AssembleGrammar;
+use crate::domain::grammar::interface::Grammar;
 use crate::domain::grammar::types::{
     ByteIndex, GoText, GrammarForm, Index, Naming, NodeLink, NodePresence, Raw,
 };
 use crate::domain::modfile::types::GoTreeWriter;
 use crate::domain::nodes::types::Node;
-use crate::domain::pieces::interface::ArrangePieces;
+use crate::domain::pieces::interface::Pieces;
 use crate::domain::pieces::types::AstPieces;
 use crate::domain::syntax::interface::Output;
 use crate::domain::syntax::types::Kind;
@@ -166,11 +166,9 @@ pub(super) fn concrete<'t>(
     text: GoText<'t>,
     reports: &mut Vec<Report>,
 ) -> crate::domain::grammar::types::Concrete<'t> {
-    use crate::domain::grammar::interface::Grammar as _;
     let mut nodes = Vec::new();
     let mut open = Vec::new();
-    crate::domain::grammar::service::GrammarService
-        .assembler(crate::fixtures::contract::QuietKit)
+    crate::domain::grammar::service::GrammarService::new(crate::fixtures::contract::QuietKit)
         .assemble(text, &mut nodes, records(tree, &mut open, reports))
 }
 
@@ -431,9 +429,9 @@ impl ryo_language::WalkScratch for TreeSitterScratch {
 
 impl<
     I: ryo_language::Instruments,
-    A: AssembleGrammar + Send + Sync,
+    A: Grammar + Send + Sync,
     S: TreeShapes + Send + Sync,
-    O: ArrangePieces + Send + Sync,
+    O: Pieces + Send + Sync,
 > SyntaxPort for SyntaxTreeSitterGoAdapter<I, A, S, O>
 {
     type Scratch = TreeSitterScratch;

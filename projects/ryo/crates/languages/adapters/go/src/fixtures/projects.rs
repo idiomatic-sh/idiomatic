@@ -202,7 +202,7 @@ pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
     if walker.recognizes(SourcePath::from(path)) != ryo_language::Recognition::Reads {
         return Bytes::default();
     }
-    let mut scratch = crate::inbound::use_cases::walk::use_case::GoScratch::default();
+    let mut scratch = Default::default();
     let mut file_tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
         crate::fixtures::contract::QuietKit,
     ));

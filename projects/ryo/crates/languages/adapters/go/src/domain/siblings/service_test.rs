@@ -40,10 +40,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject((wanted, kind): Input) -> Value {
-    (
-        SiblingsService.triviality(kind),
-        SiblingsService.matching(wanted, kind),
-    )
+    let service = SiblingsService::new(crate::fixtures::contract::QuietKit);
+    (service.triviality(kind), service.matching(wanted, kind))
 }
 
 #[test]
