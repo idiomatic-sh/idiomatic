@@ -515,9 +515,11 @@ fn every_registered_project_classifies_paths_on_the_root_recorder() {
     }
 }
 
-/// A provider's standalone and CLI entry points must expose the same pair of engines.
+/// With recording disabled, compare walk and project metadata in adapter directory order.
+/// Tastemaker's `idiomatic.ryo/provider-composition` separately checks both builders and
+/// the bindings passed to `link!`. Matching metadata alone cannot establish that wiring.
 #[test]
-fn standalone_links_match_the_registered_walk_and_project_for_every_provider() {
+fn standalone_and_cli_metadata_agree_in_discovery_order_with_recording_off() {
     let registry = LanguageRegistry::new(Off)
         .connect()
         .expect("CLI language registry");
@@ -529,7 +531,11 @@ fn standalone_links_match_the_registered_walk_and_project_for_every_provider() {
     assert_eq!(direct.len(), registry.languages.0.len());
     for (standalone, registered) in direct.iter().zip(&registry.languages.0) {
         let name = standalone.name();
-        assert_eq!(name, registered.name());
+        assert_eq!(
+            name,
+            registered.name(),
+            "provider order differs from directory order"
+        );
         assert_eq!(standalone.build(), registered.build(), "{name:?}");
         let walk = standalone.walk();
         let cli = registered.walk();
