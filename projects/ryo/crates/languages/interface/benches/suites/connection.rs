@@ -4,6 +4,9 @@ use crate::language_capture::{LanguageFixture, check_operation_count, decode_cap
 use crate::store_table::open_worker;
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
+mod registration;
+
+use ryo_language::Connected as _;
 use ryo_language::{
     Bytes, CatalogService, CellKind, CellWord, Cells as _, CellsService, ColumnNumber, ColumnSet,
     Connection as _, ConnectionService, Demand, DiagnosticRows as _, FactAnswer, FactSource as _,
@@ -198,6 +201,7 @@ impl<I: Instruments> ReplayCase<I> for ConnectionReplay {
                 },
             );
         }
+        registration::check_project(&fixture, &project_rows)?;
         let expected = ConnectionObserved {
             project_rows,
             filled_rows,
@@ -438,8 +442,8 @@ where
         &[],
         "bench project declares no per-file relations"
     );
-    let declarations = linked_declarations(&connection);
-    let port = LanguagePortService::new(Languages(vec![connection]), kit.clone());
+    let declarations = registration::linked_declarations(&connection);
+    let port = ryo_language::language_port(Languages(vec![connection]), kit.clone());
     let declarations_match = declarations && port.unknown_reasons().0.is_empty();
     assert_eq!(
         port.connections().len(),
@@ -699,30 +703,6 @@ impl ReplayCase<RecordingKit> for ColumnReplay {
     }
 }
 
-/// Check the linked contract through the public reader and project interfaces.
-fn linked_declarations<I>(connection: &ryo_language::LanguageConnection<I>) -> bool
-where
-    I: Instruments,
-{
-    let walk = connection.walk();
-    let path = ryo_language::SourcePath::from("Cargo.toml");
-    walk.vocabulary() == WalkVocabulary::default()
-        && usize::from(walk.kind_count()) == 4
-        && walk.spells(KindBits::from(1)) == TextCarriage::Carries
-        && walk.configuration_identity() == ryo_language::ParseConfigurationIdentity::default()
-        && walk.includes_expansions(Relation::TokenLink) == ryo_language::Expansions::Excluded
-        && walk.named_declarations() == std::slice::from_ref(&NAMED_SCHEMA)
-        && walk.recognizes(path) == ryo_language::Recognition::Reads
-        && walk.skips().is_empty()
-        && walk.unknown_reasons().is_empty()
-        && matches!(walk.source_words(), ryo_language::SourceWords::Undeclared)
-        && walk.uses_project() == ryo_language::ProjectUse::Ignores
-        && walk
-            .capabilities()
-            .contains(&ryo_language::OptionalCapability::Identifier)
-        && connection.project().primary_role(path) == ryo_language::PrimaryFileRole::Configuration
-}
-
 /// Export the linked grammars once for a pinned registration, independent of file contents.
 pub(crate) struct LinkedVocabularyReplay<const SINGLE: bool>;
 impl<const SINGLE: bool> ReplayCase<RecordingKit> for LinkedVocabularyReplay<SINGLE> {
@@ -763,32 +743,6 @@ impl<const SINGLE: bool> ReplayCase<RecordingKit> for LinkedVocabularyReplay<SIN
 
 /// Install one numbered walk and its project engine before any file is opened.
 pub(crate) struct RegistrationReplay;
-impl ReplayCase<RecordingKit> for RegistrationReplay {
-    const OPERATION: OperationId = OperationId::new("language.connection.register");
-    type Prepared = Option<crate::connection_fake::Registration>;
-    type Expected = String;
-    type Output<'a> = Option<ryo_language::LanguageConnection<ComponentKit>>;
-    fn prepare(
-        capture: &Capture,
-        kit: RecordingKit,
-    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_operation_count(capture, Self::OPERATION, 1)?;
-        crate::connection_fake::registration(capture, kit.at_point("language.connection.register"))
-    }
-    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let (name, build, walk, project) = state.take()?;
-        Some(walk.into_connection(name, build, project))
-    }
-    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
-    where
-        Self::Prepared: 'a,
-    {
-        checks.check(
-            "registration",
-            crate::connection_fake::verify_registration(expected, actual),
-        );
-    }
-}
 
 impl ryo_replay::Counterexample<ConnectionReplay> for ConnectionObserved {
     fn change(&mut self) -> Result<(), ReplayError> {

@@ -7,6 +7,8 @@ use crate::project_requests::{OwnedRequest, build_request};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_language::ProjectRows as _;
+use ryo_language::author::concepts::candidate_inventory::interface::CandidateInventory as _;
+use ryo_language::author::concepts::candidate_inventory::service::CandidateInventoryService;
 use ryo_language::project::interface::{PerFileCapability as _, ProjectUseCase as _};
 use ryo_language::{
     AbsenceCause, Bytes, Coverage, FileId, FilePath, LanguagePort as _, LanguagePortService,
@@ -545,6 +547,12 @@ impl EntryInput {
         .map_err(|error| ReplayError::new(error.to_string()))?;
         let port = ryo_language::language_port(Languages(vec![connection]), kit);
         let expected = crate::file_roles::expected_entries(capture)?;
+        let paths = request.manifests.iter().map(|entry| entry.path.clone());
+        let mut inventory = ProjectEntries(paths.collect());
+        CandidateInventoryService::new(Off).normalize(&mut inventory);
+        if inventory.0 != expected {
+            return Err(ReplayError::new("candidate inventory differs"));
+        }
         let notes = vec![ryo_language::FileNote::Unwritten; files.len()];
         Ok(Preparation {
             prepared: EntryInput {
