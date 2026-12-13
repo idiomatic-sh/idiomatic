@@ -4,7 +4,7 @@ content = '''
 //! Reading a source with the language's own parse, for the tests of the items of a relation: the rows the language writes of the
 //! item's relation, each in full, and the causes for which it says the relation is read only in part.
 
-use ryo_language::{self, FillItem};
+use ryo_language::FillItem;
 
 use crate::fixtures::contract::Reading;
 
@@ -38,7 +38,7 @@ given.files.'src/fixtures/reading.rs' = '''
 //! Reading a source with the language's own parse, for the tests of the items of a relation: the rows the language writes of the
 //! item's relation, each in full, and the causes for which it says the relation is read only in part.
 
-use ryo_language::{self, FillItem};
+use ryo_language::FillItem;
 
 use crate::fixtures::contract::Reading;
 
@@ -65,7 +65,7 @@ given.files.'src/fixtures/reading.rs' = '''
 //! Reading a source with the language's own parse, for the tests of the items of a relation: the rows the language writes of the
 //! item's relation, each in full, and the causes for which it says the relation is read only in part.
 
-use ryo_language::{self, FillItem};
+use ryo_language::FillItem;
 
 use crate::fixtures::contract::Reading;
 

@@ -29,7 +29,7 @@ pub(crate) struct WalkUseCaseImpl<P> {
 
 impl<P> WalkUseCaseImpl<P> {
     /// Bind this provider's ports once.
-    #[must_use]
+    #[must_use = "the worker owns its bound ports and scratch"]
     pub(crate) const fn new(ports: P, scratch: {{ stem }}Scratch) -> Self {
         Self { ports, scratch }
     }
@@ -106,7 +106,7 @@ where
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let syntax = &mut self.ports.syntax;
         let table = self.ports.instruments.measure(
-            ryo_language::PointName::from(concat!(module_path!(), "::walk_syntax")),
+            ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
             move || syntax.read(SyntaxSource(request.source.into())),
         );
         let mut file = {{ stem }}File {
@@ -251,7 +251,7 @@ pub(crate) struct WalkUseCaseImpl<P> {
 
 impl<P> WalkUseCaseImpl<P> {
     /// Bind this provider's ports once.
-    #[must_use]
+    #[must_use = "the worker owns its bound ports and scratch"]
     pub(crate) const fn new(ports: P, scratch: DemoScratch) -> Self {
         Self { ports, scratch }
     }
@@ -328,7 +328,7 @@ where
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let syntax = &mut self.ports.syntax;
         let table = self.ports.instruments.measure(
-            ryo_language::PointName::from(concat!(module_path!(), "::walk_syntax")),
+            ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
             move || syntax.read(SyntaxSource(request.source.into())),
         );
         let mut file = DemoFile {
@@ -381,7 +381,7 @@ pub(crate) struct WalkUseCaseImpl<P> {
 
 impl<P> WalkUseCaseImpl<P> {
     /// Bind this provider's ports once.
-    #[must_use]
+    #[must_use = "the worker owns its bound ports and scratch"]
     pub(crate) const fn new(ports: P, scratch: PythonScratch) -> Self {
         Self { ports, scratch }
     }
@@ -458,7 +458,7 @@ where
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let syntax = &mut self.ports.syntax;
         let table = self.ports.instruments.measure(
-            ryo_language::PointName::from(concat!(module_path!(), "::walk_syntax")),
+            ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
             move || syntax.read(SyntaxSource(request.source.into())),
         );
         let mut file = PythonFile {
@@ -523,7 +523,7 @@ pub(crate) struct WalkUseCaseImpl<P> {
 
 impl<P> WalkUseCaseImpl<P> {
     /// Bind this provider's ports once.
-    #[must_use]
+    #[must_use = "the worker owns its bound ports and scratch"]
     pub(crate) const fn new(ports: P, scratch: DemoScratch) -> Self {
         Self { ports, scratch }
     }
@@ -600,7 +600,7 @@ where
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let syntax = &mut self.ports.syntax;
         let table = self.ports.instruments.measure(
-            ryo_language::PointName::from(concat!(module_path!(), "::walk_syntax")),
+            ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
             move || syntax.read(SyntaxSource(request.source.into())),
         );
         let mut file = DemoFile {
@@ -650,7 +650,7 @@ pub(crate) struct WalkUseCaseImpl<P> {
 
 impl<P> WalkUseCaseImpl<P> {
     /// Bind this provider's ports once.
-    #[must_use]
+    #[must_use = "the worker owns its bound ports and scratch"]
     pub(crate) const fn new(ports: P, scratch: DemoScratch) -> Self {
         Self { ports, scratch }
     }
@@ -877,7 +877,7 @@ pub(crate) struct WalkUseCaseImpl<P> {
 
 impl<P> WalkUseCaseImpl<P> {
     /// Bind this provider's ports once.
-    #[must_use]
+    #[must_use = "the worker owns its bound ports and scratch"]
     pub(crate) const fn new(ports: P, scratch: DemoScratch) -> Self {
         Self { ports, scratch }
     }
@@ -954,7 +954,7 @@ where
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let syntax = &mut self.ports.syntax;
         let table = self.ports.instruments.measure(
-            ryo_language::PointName::from(concat!(module_path!(), "::walk_syntax")),
+            ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
             move || syntax.read(SyntaxSource(request.source.into())),
         );
         let mut file = DemoFile {
@@ -1010,7 +1010,7 @@ pub(crate) struct WalkUseCaseImpl<P> {
 
 impl<P> WalkUseCaseImpl<P> {
     /// Bind this provider's ports once.
-    #[must_use]
+    #[must_use = "the worker owns its bound ports and scratch"]
     pub(crate) const fn new(ports: P, scratch: TypeScriptScratch) -> Self {
         Self { ports, scratch }
     }
@@ -1087,7 +1087,7 @@ where
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let syntax = &mut self.ports.syntax;
         let table = self.ports.instruments.measure(
-            ryo_language::PointName::from(concat!(module_path!(), "::walk_syntax")),
+            ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
             move || syntax.read(SyntaxSource(request.source.into())),
         );
         let mut file = TypeScriptFile {

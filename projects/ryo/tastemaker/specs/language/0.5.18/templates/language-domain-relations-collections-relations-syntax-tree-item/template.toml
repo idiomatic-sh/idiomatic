@@ -16,8 +16,8 @@ ryo_language::fills! {
     readers(syntax: SyntaxServicePort) |file, words, rows| {
         file.pending.push(Position::from(0_u32));
         while let Some(at) = file.pending.pop() {
-            let kind = syntax.kind(file.table, at);
-            let text = syntax.token_text(file.table, file.source, at);
+            let kind = <&str>::from(syntax.kind(file.table, at));
+            let text = <&[u8]>::from(syntax.token_text(file.table, file.source, at));
             rows.write(SyntaxTreeRow {
                 id: syntax.node(file.file, at),
                 kind: Symbol::from(u32::from(words.intern(TextBytes::from(kind.as_bytes())))),
@@ -56,8 +56,8 @@ ryo_language::fills! {
     readers(syntax: SyntaxServicePort) |file, words, rows| {
         file.pending.push(Position::from(0_u32));
         while let Some(at) = file.pending.pop() {
-            let kind = syntax.kind(file.table, at);
-            let text = syntax.token_text(file.table, file.source, at);
+            let kind = <&str>::from(syntax.kind(file.table, at));
+            let text = <&[u8]>::from(syntax.token_text(file.table, file.source, at));
             rows.write(SyntaxTreeRow {
                 id: syntax.node(file.file, at),
                 kind: Symbol::from(u32::from(words.intern(TextBytes::from(kind.as_bytes())))),
@@ -89,8 +89,8 @@ ryo_language::fills! {
     readers(syntax: SyntaxServicePort) |file, words, rows| {
         file.pending.push(Position::from(0_u32));
         while let Some(at) = file.pending.pop() {
-            let kind = syntax.kind(file.table, at);
-            let text = syntax.token_text(file.table, file.source, at);
+            let kind = <&str>::from(syntax.kind(file.table, at));
+            let text = <&[u8]>::from(syntax.token_text(file.table, file.source, at));
             rows.write(SyntaxTreeRow {
                 id: syntax.node(file.file, at),
                 kind: Symbol::from(u32::from(words.intern(TextBytes::from(kind.as_bytes())))),

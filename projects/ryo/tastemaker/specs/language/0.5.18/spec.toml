@@ -798,8 +798,8 @@ ryo_language::fills! {
     readers(syntax: SyntaxServicePort) |file, words, rows| {
         file.pending.push(Position::from(0_u32));
         while let Some(at) = file.pending.pop() {
-            let kind = syntax.kind(file.table, at);
-            let text = syntax.token_text(file.table, file.source, at);
+            let kind = <&str>::from(syntax.kind(file.table, at));
+            let text = <&[u8]>::from(syntax.token_text(file.table, file.source, at));
             rows.write(SyntaxTreeRow {
                 id: syntax.node(file.file, at),
                 kind: Symbol::from(u32::from(words.intern(TextBytes::from(kind.as_bytes())))),
@@ -913,16 +913,14 @@ pub(crate) trait SyntaxServicePort {
     fn node(&self, file: FileId, at: Position) -> NodeId;
 
     /// Return the element's vocabulary name.
-    fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> &'static str;
+    fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> ryo_language::NameText<'static>;
 
     /// Token bytes at this position, empty for nodes.
-    fn token_text<'a>(&self, table: &FileTree<impl Instruments>, source: ByteSlice<'a>, at: Position) -> &'a [u8];
+    fn token_text<'a>(&self, table: &FileTree<impl Instruments>, source: ByteSlice<'a>, at: Position) -> ByteSlice<'a>;
 }
 '''
 files.'demo/src/domain/syntax/service.rs' = '''
 //! The syntax service reads kinds and text from the language's syntax tree.
-
-use ryo_language;
 
 use super::types::Kind;
 use crate::domain::extras::types::Extra;
@@ -950,27 +948,27 @@ impl<I: Instruments, C: Cells> SyntaxService<I, C> {
 impl<I: Instruments, C: Cells> SyntaxServicePort for SyntaxService<I, C> {
     fn node(&self, file: FileId, at: Position) -> NodeId {
         self.instruments.measure_leaf(
-            concat!(module_path!(), "::SyntaxService.node").into(),
+            concat!(module_path!(), stringify!(::), stringify!(SyntaxService.node)).into(),
             || self.cells.node_id(file, at),
         )
     }
 
-    fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> &'static str {
+    fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> ryo_language::NameText<'static> {
         self.instruments.measure_leaf(
-            concat!(module_path!(), "::SyntaxService.kind").into(),
-            || <&str>::from(kind_name(kind_of(table.kind_of(at)))),
+            concat!(module_path!(), stringify!(::), stringify!(SyntaxService.kind)).into(),
+            || kind_name(kind_of(table.kind_of(at))),
         )
     }
 
-    fn token_text<'a>(&self, table: &FileTree<impl Instruments>, source: ByteSlice<'a>, at: Position) -> &'a [u8] {
+    fn token_text<'a>(&self, table: &FileTree<impl Instruments>, source: ByteSlice<'a>, at: Position) -> ByteSlice<'a> {
         self.instruments.measure_leaf(
-            concat!(module_path!(), "::SyntaxService.token_text").into(),
+            concat!(module_path!(), stringify!(::), stringify!(SyntaxService.token_text)).into(),
             || {
                 if table.form_of(at) == ElementForm::Token {
                     let span = table.span_of(at);
-                    &<&[u8]>::from(source)[usize::from(span.start)..usize::from(span.end)]
+                    ByteSlice::from(&<&[u8]>::from(source)[usize::from(span.start)..usize::from(span.end)])
                 } else {
-                    &[]
+                    ByteSlice::from([].as_slice())
                 }
             },
         )
@@ -1271,7 +1269,7 @@ files.'demo/src/fixtures/reading.rs' = '''
 //! Reading a source with the language's own parse, for the tests of the items of a relation: the rows the language writes of the
 //! item's relation, each in full, and the causes for which it says the relation is read only in part.
 
-use ryo_language::{self, FillItem};
+use ryo_language::FillItem;
 
 use crate::fixtures::contract::Reading;
 
@@ -1341,7 +1339,7 @@ pub(crate) struct WalkUseCaseImpl<P> {
 
 impl<P> WalkUseCaseImpl<P> {
     /// Bind this provider's ports once.
-    #[must_use]
+    #[must_use = "the worker owns its bound ports and scratch"]
     pub(crate) const fn new(ports: P, scratch: DemoScratch) -> Self {
         Self { ports, scratch }
     }
@@ -1418,7 +1416,7 @@ where
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let syntax = &mut self.ports.syntax;
         let table = self.ports.instruments.measure(
-            ryo_language::PointName::from(concat!(module_path!(), "::walk_syntax")),
+            ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
             move || syntax.read(SyntaxSource(request.source.into())),
         );
         let mut file = DemoFile {
@@ -1540,8 +1538,8 @@ mod domain;
 
 use crate::inbound::use_cases::walk::use_case::{WalkPorts, WalkUseCaseImpl};
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use domain::language::service::LanguageService;
-use domain::syntax::service::SyntaxService;
+use crate::domain::language::service::LanguageService;
+use crate::domain::syntax::service::SyntaxService;
 
 /// Concrete types stay at the provider's composition root.
 type ProviderFills<I> = ryo_language::FillService<I, ryo_language::CatalogService, SyntaxService<I, ryo_language::CellsService>>;
@@ -1807,7 +1805,6 @@ fn subject(input: Input) -> Value {
     };
     let mut tree = FileTreeFactory::new(QuietKit).empty();
     let mut adapter = SyntaxDemoParserAdapter::new(QuietKit, output(&mut tree));
-    check(&mut adapter);
     let shown = elements_of(&mut adapter, text)
         .iter()
         .map(|(kind, _)| <&str>::from(kind_name(*kind)))
@@ -1818,6 +1815,9 @@ fn subject(input: Input) -> Value {
 
 #[test]
 fn succeeds() {
+    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    let mut adapter = SyntaxDemoParserAdapter::new(QuietKit, output(&mut tree));
+    check(&mut adapter);
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 '''
@@ -9052,8 +9052,8 @@ mod domain;
 
 use crate::inbound::use_cases::walk::use_case::{WalkPorts, WalkUseCaseImpl};
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use domain::language::service::LanguageService;
-use domain::syntax::service::SyntaxService;
+use crate::domain::language::service::LanguageService;
+use crate::domain::syntax::service::SyntaxService;
 
 /// Concrete types stay at the provider's composition root.
 type ProviderFills<I> = ryo_language::FillService<I, ryo_language::CatalogService, SyntaxService<I, ryo_language::CellsService>>;
@@ -11341,8 +11341,6 @@ pub enum SyntaxError {
 given.files.'demo/src/domain/syntax/service.rs' = '''
 //! The syntax service reads kinds and text from the language's syntax tree.
 
-use ryo_language;
-
 use super::types::Kind;
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
@@ -11369,27 +11367,27 @@ impl<I: Instruments, C: Cells> SyntaxService<I, C> {
 impl<I: Instruments, C: Cells> SyntaxServicePort for SyntaxService<I, C> {
     fn node(&self, file: FileId, at: Position) -> NodeId {
         self.instruments.measure_leaf(
-            concat!(module_path!(), "::SyntaxService.node").into(),
+            concat!(module_path!(), stringify!(::), stringify!(SyntaxService.node)).into(),
             || self.cells.node_id(file, at),
         )
     }
 
-    fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> &'static str {
+    fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> ryo_language::NameText<'static> {
         self.instruments.measure_leaf(
-            concat!(module_path!(), "::SyntaxService.kind").into(),
-            || <&str>::from(kind_name(kind_of(table.kind_of(at)))),
+            concat!(module_path!(), stringify!(::), stringify!(SyntaxService.kind)).into(),
+            || kind_name(kind_of(table.kind_of(at))),
         )
     }
 
-    fn token_text<'a>(&self, table: &FileTree<impl Instruments>, source: ByteSlice<'a>, at: Position) -> &'a [u8] {
+    fn token_text<'a>(&self, table: &FileTree<impl Instruments>, source: ByteSlice<'a>, at: Position) -> ByteSlice<'a> {
         self.instruments.measure_leaf(
-            concat!(module_path!(), "::SyntaxService.token_text").into(),
+            concat!(module_path!(), stringify!(::), stringify!(SyntaxService.token_text)).into(),
             || {
                 if table.form_of(at) == ElementForm::Token {
                     let span = table.span_of(at);
-                    &<&[u8]>::from(source)[usize::from(span.start)..usize::from(span.end)]
+                    ByteSlice::from(&<&[u8]>::from(source)[usize::from(span.start)..usize::from(span.end)])
                 } else {
-                    &[]
+                    ByteSlice::from([].as_slice())
                 }
             },
         )
@@ -14872,7 +14870,7 @@ given.files.'demo/src/fixtures/reading.rs' = '''
 //! Reading a source with the language's own parse, for the tests of the items of a relation: the rows the language writes of the
 //! item's relation, each in full, and the causes for which it says the relation is read only in part.
 
-use ryo_language::{self, FillItem};
+use ryo_language::FillItem;
 
 use crate::fixtures::contract::Reading;
 
@@ -14951,7 +14949,7 @@ pub(crate) struct WalkUseCaseImpl<P> {
 
 impl<P> WalkUseCaseImpl<P> {
     /// Bind this provider's ports once.
-    #[must_use]
+    #[must_use = "the worker owns its bound ports and scratch"]
     pub(crate) const fn new(ports: P, scratch: DemoScratch) -> Self {
         Self { ports, scratch }
     }
@@ -15028,7 +15026,7 @@ where
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let syntax = &mut self.ports.syntax;
         let table = self.ports.instruments.measure(
-            ryo_language::PointName::from(concat!(module_path!(), "::walk_syntax")),
+            ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
             move || syntax.read(SyntaxSource(request.source.into())),
         );
         let mut file = DemoFile {
@@ -15239,8 +15237,8 @@ mod domain;
 
 use crate::inbound::use_cases::walk::use_case::{WalkPorts, WalkUseCaseImpl};
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use domain::language::service::LanguageService;
-use domain::syntax::service::SyntaxService;
+use crate::domain::language::service::LanguageService;
+use crate::domain::syntax::service::SyntaxService;
 
 /// Concrete types stay at the provider's composition root.
 type ProviderFills<I> = ryo_language::FillService<I, ryo_language::CatalogService, SyntaxService<I, ryo_language::CellsService>>;
@@ -15788,7 +15786,7 @@ given.files.'demo/src/fixtures/reading.rs' = '''
 //! Reading a source with the language's own parse, for the tests of the items of a relation: the rows the language writes of the
 //! item's relation, each in full, and the causes for which it says the relation is read only in part.
 
-use ryo_language::{self, FillItem};
+use ryo_language::FillItem;
 
 use crate::fixtures::contract::Reading;
 
@@ -15867,7 +15865,7 @@ pub(crate) struct WalkUseCaseImpl<P> {
 
 impl<P> WalkUseCaseImpl<P> {
     /// Bind this provider's ports once.
-    #[must_use]
+    #[must_use = "the worker owns its bound ports and scratch"]
     pub(crate) const fn new(ports: P, scratch: DemoScratch) -> Self {
         Self { ports, scratch }
     }
@@ -15944,7 +15942,7 @@ where
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let syntax = &mut self.ports.syntax;
         let table = self.ports.instruments.measure(
-            ryo_language::PointName::from(concat!(module_path!(), "::walk_syntax")),
+            ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
             move || syntax.read(SyntaxSource(request.source.into())),
         );
         let mut file = DemoFile {
@@ -16156,8 +16154,8 @@ mod domain;
 
 use crate::inbound::use_cases::walk::use_case::{WalkPorts, WalkUseCaseImpl};
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use domain::language::service::LanguageService;
-use domain::syntax::service::SyntaxService;
+use crate::domain::language::service::LanguageService;
+use crate::domain::syntax::service::SyntaxService;
 
 /// Concrete types stay at the provider's composition root.
 type ProviderFills<I> = ryo_language::FillService<I, ryo_language::CatalogService, SyntaxService<I, ryo_language::CellsService>>;
@@ -16705,7 +16703,7 @@ given.files.'demo/src/fixtures/reading.rs' = '''
 //! Reading a source with the language's own parse, for the tests of the items of a relation: the rows the language writes of the
 //! item's relation, each in full, and the causes for which it says the relation is read only in part.
 
-use ryo_language::{self, FillItem};
+use ryo_language::FillItem;
 
 use crate::fixtures::contract::Reading;
 
@@ -16947,8 +16945,8 @@ mod domain;
 
 use crate::inbound::use_cases::walk::use_case::{WalkPorts, WalkUseCaseImpl};
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use domain::language::service::LanguageService;
-use domain::syntax::service::SyntaxService;
+use crate::domain::language::service::LanguageService;
+use crate::domain::syntax::service::SyntaxService;
 
 /// Concrete types stay at the provider's composition root.
 type ProviderFills<I> = ryo_language::FillService<I, ryo_language::CatalogService, SyntaxService<I, ryo_language::CellsService>>;
@@ -17498,7 +17496,7 @@ given.files.'demo/src/fixtures/reading.rs' = '''
 //! Reading a source with the language's own parse, for the tests of the items of a relation: the rows the language writes of the
 //! item's relation, each in full, and the causes for which it says the relation is read only in part.
 
-use ryo_language::{self, FillItem};
+use ryo_language::FillItem;
 
 use crate::fixtures::contract::Reading;
 
@@ -17577,7 +17575,7 @@ pub(crate) struct WalkUseCaseImpl<P> {
 
 impl<P> WalkUseCaseImpl<P> {
     /// Bind this provider's ports once.
-    #[must_use]
+    #[must_use = "the worker owns its bound ports and scratch"]
     pub(crate) const fn new(ports: P, scratch: DemoScratch) -> Self {
         Self { ports, scratch }
     }
@@ -17654,7 +17652,7 @@ where
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let syntax = &mut self.ports.syntax;
         let table = self.ports.instruments.measure(
-            ryo_language::PointName::from(concat!(module_path!(), "::walk_syntax")),
+            ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
             move || syntax.read(SyntaxSource(request.source.into())),
         );
         let mut file = DemoFile {
@@ -17863,8 +17861,8 @@ mod domain;
 
 use crate::inbound::use_cases::walk::use_case::{WalkPorts, WalkUseCaseImpl};
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use domain::language::service::LanguageService;
-use domain::syntax::service::SyntaxService;
+use crate::domain::language::service::LanguageService;
+use crate::domain::syntax::service::SyntaxService;
 
 /// Concrete types stay at the provider's composition root.
 type ProviderFills<I> = ryo_language::FillService<I, ryo_language::CatalogService, SyntaxService<I, ryo_language::CellsService>>;
@@ -18412,7 +18410,7 @@ given.files.'demo/src/fixtures/reading.rs' = '''
 //! Reading a source with the language's own parse, for the tests of the items of a relation: the rows the language writes of the
 //! item's relation, each in full, and the causes for which it says the relation is read only in part.
 
-use ryo_language::{self, FillItem};
+use ryo_language::FillItem;
 
 use crate::fixtures::contract::Reading;
 
@@ -18491,7 +18489,7 @@ pub(crate) struct WalkUseCaseImpl<P> {
 
 impl<P> WalkUseCaseImpl<P> {
     /// Bind this provider's ports once.
-    #[must_use]
+    #[must_use = "the worker owns its bound ports and scratch"]
     pub(crate) const fn new(ports: P, scratch: DemoScratch) -> Self {
         Self { ports, scratch }
     }
@@ -18568,7 +18566,7 @@ where
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let syntax = &mut self.ports.syntax;
         let table = self.ports.instruments.measure(
-            ryo_language::PointName::from(concat!(module_path!(), "::walk_syntax")),
+            ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
             move || syntax.read(SyntaxSource(request.source.into())),
         );
         let mut file = DemoFile {
@@ -18779,8 +18777,8 @@ mod domain;
 
 use crate::inbound::use_cases::walk::use_case::{WalkPorts, WalkUseCaseImpl};
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use domain::language::service::LanguageService;
-use domain::syntax::service::SyntaxService;
+use crate::domain::language::service::LanguageService;
+use crate::domain::syntax::service::SyntaxService;
 
 /// Concrete types stay at the provider's composition root.
 type ProviderFills<I> = ryo_language::FillService<I, ryo_language::CatalogService, SyntaxService<I, ryo_language::CellsService>>;

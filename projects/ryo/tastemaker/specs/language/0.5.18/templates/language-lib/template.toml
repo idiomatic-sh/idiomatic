@@ -12,8 +12,8 @@ mod domain;
 
 use crate::inbound::use_cases::walk::use_case::{WalkPorts, WalkUseCaseImpl};
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use domain::language::service::LanguageService;
-use domain::syntax::service::SyntaxService;
+use crate::domain::language::service::LanguageService;
+use crate::domain::syntax::service::SyntaxService;
 
 /// Concrete types stay at the provider's composition root.
 type ProviderFills<I> = ryo_language::FillService<I, ryo_language::CatalogService, SyntaxService<I, ryo_language::CellsService>>;
@@ -145,8 +145,8 @@ mod domain;
 
 use crate::inbound::use_cases::walk::use_case::{WalkPorts, WalkUseCaseImpl};
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use domain::language::service::LanguageService;
-use domain::syntax::service::SyntaxService;
+use crate::domain::language::service::LanguageService;
+use crate::domain::syntax::service::SyntaxService;
 
 /// Concrete types stay at the provider's composition root.
 type ProviderFills<I> = ryo_language::FillService<I, ryo_language::CatalogService, SyntaxService<I, ryo_language::CellsService>>;
@@ -271,8 +271,8 @@ mod domain;
 
 use crate::inbound::use_cases::walk::use_case::{WalkPorts, WalkUseCaseImpl};
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use domain::language::service::LanguageService;
-use domain::syntax::service::SyntaxService;
+use crate::domain::language::service::LanguageService;
+use crate::domain::syntax::service::SyntaxService;
 
 /// Concrete types stay at the provider's composition root.
 type ProviderFills<I> = ryo_language::FillService<I, ryo_language::CatalogService, SyntaxService<I, ryo_language::CellsService>>;

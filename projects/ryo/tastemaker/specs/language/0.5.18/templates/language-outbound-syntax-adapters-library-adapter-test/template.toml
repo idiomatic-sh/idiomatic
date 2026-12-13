@@ -61,7 +61,6 @@ fn subject(input: Input) -> Value {
     };
     let mut tree = FileTreeFactory::new(QuietKit).empty();
     let mut adapter = Syntax{{ library | pascal }}Adapter::new(QuietKit, output(&mut tree));
-    check(&mut adapter);
     let shown = elements_of(&mut adapter, text)
         .iter()
         .map(|(kind, _)| <&str>::from(kind_name(*kind)))
@@ -72,6 +71,9 @@ fn subject(input: Input) -> Value {
 
 #[test]
 fn succeeds() {
+    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    let mut adapter = Syntax{{ library | pascal }}Adapter::new(QuietKit, output(&mut tree));
+    check(&mut adapter);
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 '''
@@ -147,7 +149,6 @@ fn subject(input: Input) -> Value {
     };
     let mut tree = FileTreeFactory::new(QuietKit).empty();
     let mut adapter = SyntaxDemoParserAdapter::new(QuietKit, output(&mut tree));
-    check(&mut adapter);
     let shown = elements_of(&mut adapter, text)
         .iter()
         .map(|(kind, _)| <&str>::from(kind_name(*kind)))
@@ -158,6 +159,9 @@ fn subject(input: Input) -> Value {
 
 #[test]
 fn succeeds() {
+    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    let mut adapter = SyntaxDemoParserAdapter::new(QuietKit, output(&mut tree));
+    check(&mut adapter);
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 '''
@@ -226,7 +230,6 @@ fn subject(input: Input) -> Value {
     };
     let mut tree = FileTreeFactory::new(QuietKit).empty();
     let mut adapter = SyntaxDemoParserAdapter::new(QuietKit, output(&mut tree));
-    check(&mut adapter);
     let shown = elements_of(&mut adapter, text)
         .iter()
         .map(|(kind, _)| <&str>::from(kind_name(*kind)))
@@ -237,6 +240,9 @@ fn subject(input: Input) -> Value {
 
 #[test]
 fn succeeds() {
+    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    let mut adapter = SyntaxDemoParserAdapter::new(QuietKit, output(&mut tree));
+    check(&mut adapter);
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 

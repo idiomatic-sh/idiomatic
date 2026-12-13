@@ -12,10 +12,10 @@ pub(crate) trait SyntaxServicePort {
     fn node(&self, file: FileId, at: Position) -> NodeId;
 
     /// Return the element's vocabulary name.
-    fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> &'static str;
+    fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> ryo_language::NameText<'static>;
 
     /// Token bytes at this position, empty for nodes.
-    fn token_text<'a>(&self, table: &FileTree<impl Instruments>, source: ByteSlice<'a>, at: Position) -> &'a [u8];
+    fn token_text<'a>(&self, table: &FileTree<impl Instruments>, source: ByteSlice<'a>, at: Position) -> ByteSlice<'a>;
 }
 {% endif %}
 '''

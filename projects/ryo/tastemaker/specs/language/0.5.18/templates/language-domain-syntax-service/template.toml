@@ -3,8 +3,6 @@ why = "The language is complete or says what it lacks: this file is placed at co
 content = '''
 //! The syntax service reads kinds and text from the language's syntax tree.
 
-use ryo_language;
-
 use super::types::Kind;
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
@@ -32,27 +30,27 @@ impl<I: Instruments, C: Cells> SyntaxService<I, C> {
 impl<I: Instruments, C: Cells> SyntaxServicePort for SyntaxService<I, C> {
     fn node(&self, file: FileId, at: Position) -> NodeId {
         self.instruments.measure_leaf(
-            concat!(module_path!(), "::SyntaxService.node").into(),
+            concat!(module_path!(), stringify!(::), stringify!(SyntaxService.node)).into(),
             || self.cells.node_id(file, at),
         )
     }
 
-    fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> &'static str {
+    fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> ryo_language::NameText<'static> {
         self.instruments.measure_leaf(
-            concat!(module_path!(), "::SyntaxService.kind").into(),
-            || <&str>::from(kind_name(kind_of(table.kind_of(at)))),
+            concat!(module_path!(), stringify!(::), stringify!(SyntaxService.kind)).into(),
+            || kind_name(kind_of(table.kind_of(at))),
         )
     }
 
-    fn token_text<'a>(&self, table: &FileTree<impl Instruments>, source: ByteSlice<'a>, at: Position) -> &'a [u8] {
+    fn token_text<'a>(&self, table: &FileTree<impl Instruments>, source: ByteSlice<'a>, at: Position) -> ByteSlice<'a> {
         self.instruments.measure_leaf(
-            concat!(module_path!(), "::SyntaxService.token_text").into(),
+            concat!(module_path!(), stringify!(::), stringify!(SyntaxService.token_text)).into(),
             || {
                 if table.form_of(at) == ElementForm::Token {
                     let span = table.span_of(at);
-                    &<&[u8]>::from(source)[usize::from(span.start)..usize::from(span.end)]
+                    ByteSlice::from(&<&[u8]>::from(source)[usize::from(span.start)..usize::from(span.end)])
                 } else {
-                    &[]
+                    ByteSlice::from([].as_slice())
                 }
             },
         )
@@ -71,8 +69,6 @@ scenario = 'The rendered template passes.'
 given.files.'src/domain/syntax/service.rs' = '''
 //! The syntax service reads kinds and text from the language's syntax tree.
 
-use ryo_language;
-
 use super::types::Kind;
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
@@ -99,27 +95,27 @@ impl<I: Instruments, C: Cells> SyntaxService<I, C> {
 impl<I: Instruments, C: Cells> SyntaxServicePort for SyntaxService<I, C> {
     fn node(&self, file: FileId, at: Position) -> NodeId {
         self.instruments.measure_leaf(
-            concat!(module_path!(), "::SyntaxService.node").into(),
+            concat!(module_path!(), stringify!(::), stringify!(SyntaxService.node)).into(),
             || self.cells.node_id(file, at),
         )
     }
 
-    fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> &'static str {
+    fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> ryo_language::NameText<'static> {
         self.instruments.measure_leaf(
-            concat!(module_path!(), "::SyntaxService.kind").into(),
-            || <&str>::from(kind_name(kind_of(table.kind_of(at)))),
+            concat!(module_path!(), stringify!(::), stringify!(SyntaxService.kind)).into(),
+            || kind_name(kind_of(table.kind_of(at))),
         )
     }
 
-    fn token_text<'a>(&self, table: &FileTree<impl Instruments>, source: ByteSlice<'a>, at: Position) -> &'a [u8] {
+    fn token_text<'a>(&self, table: &FileTree<impl Instruments>, source: ByteSlice<'a>, at: Position) -> ByteSlice<'a> {
         self.instruments.measure_leaf(
-            concat!(module_path!(), "::SyntaxService.token_text").into(),
+            concat!(module_path!(), stringify!(::), stringify!(SyntaxService.token_text)).into(),
             || {
                 if table.form_of(at) == ElementForm::Token {
                     let span = table.span_of(at);
-                    &<&[u8]>::from(source)[usize::from(span.start)..usize::from(span.end)]
+                    ByteSlice::from(&<&[u8]>::from(source)[usize::from(span.start)..usize::from(span.end)])
                 } else {
-                    &[]
+                    ByteSlice::from([].as_slice())
                 }
             },
         )
@@ -134,8 +130,6 @@ scenario = 'A file may carry more than its template.'
 given.files.'src/domain/syntax/service.rs' = '''
 //! The syntax service reads kinds and text from the language's syntax tree.
 
-use ryo_language;
-
 use super::types::Kind;
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
@@ -162,27 +156,27 @@ impl<I: Instruments, C: Cells> SyntaxService<I, C> {
 impl<I: Instruments, C: Cells> SyntaxServicePort for SyntaxService<I, C> {
     fn node(&self, file: FileId, at: Position) -> NodeId {
         self.instruments.measure_leaf(
-            concat!(module_path!(), "::SyntaxService.node").into(),
+            concat!(module_path!(), stringify!(::), stringify!(SyntaxService.node)).into(),
             || self.cells.node_id(file, at),
         )
     }
 
-    fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> &'static str {
+    fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> ryo_language::NameText<'static> {
         self.instruments.measure_leaf(
-            concat!(module_path!(), "::SyntaxService.kind").into(),
-            || <&str>::from(kind_name(kind_of(table.kind_of(at)))),
+            concat!(module_path!(), stringify!(::), stringify!(SyntaxService.kind)).into(),
+            || kind_name(kind_of(table.kind_of(at))),
         )
     }
 
-    fn token_text<'a>(&self, table: &FileTree<impl Instruments>, source: ByteSlice<'a>, at: Position) -> &'a [u8] {
+    fn token_text<'a>(&self, table: &FileTree<impl Instruments>, source: ByteSlice<'a>, at: Position) -> ByteSlice<'a> {
         self.instruments.measure_leaf(
-            concat!(module_path!(), "::SyntaxService.token_text").into(),
+            concat!(module_path!(), stringify!(::), stringify!(SyntaxService.token_text)).into(),
             || {
                 if table.form_of(at) == ElementForm::Token {
                     let span = table.span_of(at);
-                    &<&[u8]>::from(source)[usize::from(span.start)..usize::from(span.end)]
+                    ByteSlice::from(&<&[u8]>::from(source)[usize::from(span.start)..usize::from(span.end)])
                 } else {
-                    &[]
+                    ByteSlice::from([].as_slice())
                 }
             },
         )
