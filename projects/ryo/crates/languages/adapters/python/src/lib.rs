@@ -41,7 +41,7 @@ use domain::terminal_flow::service::TerminalFlowService;
 use domain::type_facts::service::TypeFactsService;
 use ryo_language::{ManifestFile, ManifestName};
 pub use types::PythonPoint;
-use types::{ProviderCells, PythonSemantics, SemanticProvider};
+use types::{ProviderCells as _, PythonSemantics, SemanticProvider};
 
 #[cfg(test)]
 pub(crate) mod cases;

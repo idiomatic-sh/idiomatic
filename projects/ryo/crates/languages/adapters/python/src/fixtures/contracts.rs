@@ -7,7 +7,7 @@ use crate::outbound::literal_expression::interface::LiteralExpressionPort;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::settings::parser_settings::value::PythonParserSettings;
-use crate::types::{ProviderCells, PythonSemantics};
+use crate::types::{ProviderCells as _, PythonSemantics};
 use ryo_language::project::interface::ProjectUseCase;
 
 /// Walk Python with default parser settings and a quiet worker.
