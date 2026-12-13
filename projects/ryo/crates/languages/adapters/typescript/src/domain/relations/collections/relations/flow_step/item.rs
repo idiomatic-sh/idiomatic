@@ -2,7 +2,7 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::TypeScriptWalk;
+use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::syntax_reading::interface::SyntaxReading as _;
 use crate::domain::syntax_reading::service::SyntaxReadingService;
 use ryo_language::author::concepts::flow::service::FlowWordsService;
@@ -13,7 +13,7 @@ pub(crate) struct FlowStepItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `flow-step` from the walked file: every step that is a node, once.
 ryo_language::fills! {
-    FlowStepItem<I> => ryo_language::FlowStep, walk(TypeScriptWalk<I>) |file, words, rows, worker| {
+    FlowStepItem<I> => ryo_language::FlowStep, file('f, TypeScriptFile<'f, I>) |file, words, rows, worker| {
         /// One row of the relation.
         type Row = <ryo_language::FlowStep as ryo_language::RelationsItem>::Row;
         let file = &*file;

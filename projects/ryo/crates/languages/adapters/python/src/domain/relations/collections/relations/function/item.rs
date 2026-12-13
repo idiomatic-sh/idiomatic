@@ -1,8 +1,8 @@
 //! The `function` relation of the language: every `def`, async or not, at any depth, methods included; a lambda is no function.
 
-use crate::domain::model_view::types::PythonWalk;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
+use crate::domain::relations::types::PythonFile;
 
 use crate::domain::node::types::{Numbered, SyntaxFile};
 use crate::domain::nodes::types::Node;
@@ -35,7 +35,7 @@ fn function_row(
 
 // The engine fills `function` from the walked file: every row of the file, or the row of one definition, read from its node.
 ryo_language::fills! {
-    FunctionItem<I> => ryo_language::Function, walk(PythonWalk<I>) |file, words, rows| {
+    FunctionItem<I> => ryo_language::Function, file('f, PythonFile<'f, I>) |file, words, rows| {
         for kind in [Node::FunctionDef, Node::AsyncFunctionDef] {
             for numbered in NodeService.nodes_of_kind(&file.syntax, Kind::Node(kind)) {
                 if let Some(row) = function_row(&file.syntax, words, numbered) {

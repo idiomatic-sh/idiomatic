@@ -56,7 +56,7 @@ type RustWalkPorts<S, N, I> = WalkPorts<
     ryo_language::BuildersService,
     ryo_language::ExpansionMarksService,
     FieldsService,
-    domain::file_view::service::FileViewService,
+    domain::file_view::service::FileViewService<I, ryo_language::ElementReadsService>,
     domain::model::service::ModelService,
     domain::language::service::LanguageService<I>,
     domain::fields::types::FieldClassifier<I>,
@@ -64,7 +64,7 @@ type RustWalkPorts<S, N, I> = WalkPorts<
 /// Macro mention readers for one worker.
 type RustMentions<I> = domain::mention::service::MentionService<
     I,
-    domain::file_view::service::FileViewService,
+    ryo_language::ElementReadsService,
     ryo_language::ElementReadsService,
     ryo_language::CellsService,
     domain::scopes::service::ScopesService,
@@ -90,7 +90,7 @@ where
     I: Instruments,
 {
     RustMentions::new(
-        domain::file_view::service::FileViewService,
+        ryo_language::ElementReadsService,
         ryo_language::ElementReadsService,
         ryo_language::CellsService,
         domain::scopes::service::ScopesService,
@@ -369,7 +369,10 @@ where
             builders: ryo_language::BuildersService,
             expansion_marks: ryo_language::ExpansionMarksService,
             roles: FieldsService,
-            files: domain::file_view::service::FileViewService,
+            files: domain::file_view::service::FileViewService::new(
+                ryo_language::ElementReadsService,
+                instruments.clone(),
+            ),
             model: domain::model::service::ModelService,
             fields: FieldsService.classifier(instruments.clone()),
             mentions: mentions(instruments.clone()),

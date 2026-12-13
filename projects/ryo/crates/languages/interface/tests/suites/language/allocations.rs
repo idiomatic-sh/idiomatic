@@ -3,18 +3,17 @@
 use crate::store_table::open_worker;
 use crate::subject::walk::interface::WalkUseCase;
 use crate::subject::{
-    AbsenceCause, ByteSlice, Cells as _, CellsService, ColumnNumber, ColumnRead as _,
-    Connection as _, ConnectionService, Count, Coverage, Demand, DiagnosticCode,
-    DiagnosticMetadata, DiagnosticPhase, Dictionary, ElementForm, EmbeddedMapping, EmbeddedText,
-    Expansions, FactAnswer, FactSource, FieldNames, FieldRequest, FileCompleteness, FileId,
-    FileRelation, FileTree, FileTreeWriter, Fill, FillCompleteness, FillExtent, Fillers,
-    FixedNames, Function, FunctionRow, KindBits, LanguageNaming, NO_FIELD, NameText, NoteRequest,
-    NumberedConsumer, NumberedFile, NumberedWalk, Offset, OptionalCapability,
-    ParseConfigurationIdentity, ParsedFile, ParsedVisit, Position, ProjectUse, Recognition,
-    Relation, RowNumber, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol, Symbols,
-    SyntaxAcceptance, SyntaxCompleteness, TextCarriage, TreeImpact, TreeRead as _, TreeText as _,
-    TreeWrite as _, TypedReader as _, UnknownName, VisitRequest, WalkError, WalkKinds, WalkRequest,
-    WalkVocabulary, WordRequest,
+    AbsenceCause, ByteSlice, Cells as _, CellsService, ColumnNumber, ColumnRead as _, Count,
+    Coverage, Demand, DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, Dictionary, ElementForm,
+    EmbeddedMapping, EmbeddedText, Expansions, FactAnswer, FactSource, FieldNames, FieldRequest,
+    FileCompleteness, FileId, FileRelation, FileTree, FileTreeWriter, Fill, FillCompleteness,
+    FillDispatch as _, FillExtent, Fillers, FixedNames, Function, FunctionRow, KindBits,
+    LanguageNaming, NO_FIELD, NameText, NoteRequest, NumberedConsumer, NumberedFile, NumberedWalk,
+    Offset, OptionalCapability, ParseConfigurationIdentity, ParsedFile, ParsedVisit, Position,
+    ProjectUse, Recognition, Relation, RowNumber, Rows, SkippedDirectory, SourcePath, SourceWords,
+    Symbol, Symbols, SyntaxAcceptance, SyntaxCompleteness, TextCarriage, TreeImpact, TreeRead as _,
+    TreeText as _, TreeWrite as _, TypedReader as _, UnknownName, VisitRequest, WalkError,
+    WalkKinds, WalkRequest, WalkVocabulary, WordRequest,
 };
 use crate::{blocks, catalog_shape, isolated, live_bytes};
 use instrumentation::Off;
@@ -98,6 +97,9 @@ impl Fillers for AllocatingLanguage {
     type Instruments = Off;
     type File<'f> = AllocatingFile<'f>;
     type Renderer = ryo_language::NoSyntaxRenderer;
+    fn renderer(&self) -> &Self::Renderer {
+        &ryo_language::NoSyntaxRenderer
+    }
     ryo_language::each_relation!(all_but_function);
 
     fn named<Sink>(&self) -> ryo_language::NamedFills<Self, Sink>
@@ -108,8 +110,8 @@ impl Fillers for AllocatingLanguage {
     }
 
     compact_methods! {
-        fn function(instruments: &impl ryo_language::Instruments,file: &mut Self::File<'_>, words: &mut Dictionary<Off>, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
-            ConnectionService.filled::<FunctionFiller>(instruments, file, words, demand, rows)
+        fn function(&self, file: &mut Self::File<'_>, words: &mut Dictionary<Off>, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
+            ryo_language::FillService::new(Off).filled::<FunctionFiller>(file, words, demand, rows)
         }
         fn completeness(&self, _: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }

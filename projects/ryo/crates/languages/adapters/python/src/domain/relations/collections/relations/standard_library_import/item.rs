@@ -1,5 +1,5 @@
 //! Positive, platform-independent standard-library membership for real imports.
-use crate::domain::model_view::types::PythonWalk;
+use crate::domain::relations::types::PythonFile;
 use crate::domain::standard_library::interface::{StandardLibrary as _, WriteStandardLibrary as _};
 use crate::domain::standard_library::service::StandardLibraryService;
 
@@ -9,7 +9,7 @@ pub(crate) struct StandardLibraryImportItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `standard-library-import` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    StandardLibraryImportItem<I> => ryo_language::StandardLibraryImport, walk(PythonWalk<I>) |file, words, rows, kit| {
+    StandardLibraryImportItem<I> => ryo_language::StandardLibraryImport, file('f, PythonFile<'f, I>) |file, words, rows, kit| {
         StandardLibraryService.writer(kit).standard_library_import_rows(&file.syntax, file.target, &mut file.buffers.text, words, rows);
     }
 }

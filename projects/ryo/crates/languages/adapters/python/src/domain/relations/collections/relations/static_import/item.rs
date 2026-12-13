@@ -4,11 +4,11 @@
 
 use crate::domain::model_view::interface::BuildModel as _;
 
-use crate::domain::model_view::types::PythonWalk;
 use crate::domain::name_facts::interface::NameFacts as _;
 use crate::domain::name_facts::service::NameFactsService;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
+use crate::domain::relations::types::PythonFile;
 use crate::domain::unresolved_names::interface::UnresolvedNames as _;
 use crate::domain::unresolved_names::service::UnresolvedNamesService;
 
@@ -26,7 +26,7 @@ pub(crate) struct StaticImportItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `static-import` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    StaticImportItem<I> => ryo_language::StaticImport, walk(PythonWalk<I>) |file, words, rows| {
+    StaticImportItem<I> => ryo_language::StaticImport, file('f, PythonFile<'f, I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::StaticImport as ryo_language::RelationsItem>::Row;
         // The owner of a node is the scope the model says it is evaluated in.

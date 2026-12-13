@@ -30,22 +30,65 @@ use ryo_language::{
     Rows, SyntaxCompleteness, TextCarriage, TreeText as _, WalkError, WalkVocabulary,
 };
 
-/// Generates whole-relation `Fillers` methods delegating to `RustFillItem::fill`.
+/// Enumerate the associated item of each supported catalog relation once.
+macro_rules! rust_relations {
+    ($expand:ident) => {
+        $expand! {
+            annotates: Annotates => AnnotatesItem;
+            assigns: Assigns => AssignsItem;
+            attribute_path: AttributePath => AttributePathItem;
+            call_argument: CallArgument => CallArgumentItem;
+            comment: Comment => CommentItem;
+            decorates: Decorates => DecoratesItem;
+            defines: Defines => DefinesItem;
+            expression_shape: ExpressionShape => ExpressionShapeItem;
+            function: Function => FunctionItem;
+            inherits: Inherits => InheritsItem;
+            numeric_literal: NumericLiteral => NumericLiteralItem;
+            parameter: Parameter => ParameterItem;
+            reference: Reference => ReferenceItem;
+            resolves: Resolves => ResolvesItem;
+            scope: Scope => ScopeItem;
+            source_location: SourceLocation => SourceLocationItem;
+            static_call: StaticCall => StaticCallItem;
+            static_import: StaticImport => StaticImportItem;
+            string_literal: StringLiteral => StringLiteralItem;
+            syntax_error: SyntaxError => SyntaxErrorItem;
+            visibility: Visibility => VisibilityItem;
+        }
+    };
+}
+
+/// Require the selected worker to implement all registered relation readers.
+macro_rules! require_readers {
+    ($( $module:ident: $relation:ident => $item:path; )*) => {
+        /// Contract used by the Rust walk for relation dispatch.
+        trait RustRelations: crate::domain::file_view::interface::FileView
+            $(+ crate::domain::file_view::interface::RustFillRows<$item>)* {}
+        impl<T> RustRelations for T
+        where T:crate::domain::file_view::interface::FileView
+            $(+ crate::domain::file_view::interface::RustFillRows<$item>)* {}
+    }
+}
+rust_relations!(require_readers);
+
+/// Dispatch through the selected worker for every supported catalog relation.
 macro_rules! written {
     ($( $module:ident: $relation:ident => $item:path; )*) => {
         $(
             fn $module(
-                instruments: &impl ryo_language::Instruments,
+                &self,
                 file: &mut Self::File<'_>,
                 words: &mut Dictionary<I>,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
+                let instruments = &self.ports.instruments;
                 let start = instruments.enter(ryo_language::PointName::from(concat!(
                     module_path!(), stringify!(::), stringify!($module)
                 )));
                 file.ensure_elements();
-                file.ports.files.fill_relation::<$item>(instruments, &mut file.view, words, rows);
+                self.ports.files.fill_relation::<$item>(&mut file.view, words, rows);
                 let answer = Fill::Written(match demand {
                     Demand::Columns(_) | Demand::Exists => FillExtent::Asked,
                     Demand::Key { .. } => FillExtent::Whole,
@@ -62,7 +105,7 @@ macro_rules! absent {
     ($( $module:ident: $relation:ident => $cause:ident; )*) => {
         $(
             fn $module(
-                _instruments: &impl ryo_language::Instruments,
+                &self,
                 _file: &mut Self::File<'_>,
                 _words: &mut Dictionary<I>,
                 _demand: &Demand,
@@ -80,7 +123,7 @@ where
     B: ryo_language::Builders + Send + Sync + 'static,
     X: ryo_language::ExpansionMarks + Send + Sync + 'static,
     R: crate::domain::fields::interface::Fields + Send + Sync + 'static,
-    V: crate::domain::file_view::interface::FileView + Send + Sync + 'static,
+    V: RustRelations + Send + Sync + 'static,
     D: crate::domain::model::interface::Model + Send + Sync + 'static,
     L: crate::domain::language::interface::Language + Send + Sync + 'static,
     A: crate::domain::fields::interface::ClassifyFields + Send + Sync + 'static,
@@ -98,30 +141,11 @@ where
         Self: 'f;
 
     type Renderer = NoSyntaxRenderer;
-
-    written! {
-        annotates: Annotates => AnnotatesItem;
-        assigns: Assigns => AssignsItem;
-        attribute_path: AttributePath => AttributePathItem;
-        call_argument: CallArgument => CallArgumentItem;
-        comment: Comment => CommentItem;
-        decorates: Decorates => DecoratesItem;
-        defines: Defines => DefinesItem;
-        expression_shape: ExpressionShape => ExpressionShapeItem;
-        function: Function => FunctionItem;
-        inherits: Inherits => InheritsItem;
-        numeric_literal: NumericLiteral => NumericLiteralItem;
-        parameter: Parameter => ParameterItem;
-        reference: Reference => ReferenceItem;
-        resolves: Resolves => ResolvesItem;
-        scope: Scope => ScopeItem;
-        source_location: SourceLocation => SourceLocationItem;
-        static_call: StaticCall => StaticCallItem;
-        static_import: StaticImport => StaticImportItem;
-        string_literal: StringLiteral => StringLiteralItem;
-        syntax_error: SyntaxError => SyntaxErrorItem;
-        visibility: Visibility => VisibilityItem;
+    fn renderer(&self) -> &Self::Renderer {
+        &NoSyntaxRenderer
     }
+
+    rust_relations!(written);
 
     absent! {
         analyzed_source: AnalyzedSource => NotYetRead;

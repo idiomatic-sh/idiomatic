@@ -5,7 +5,7 @@ use crate::domain::bindings::interface::Bindings as _;
 use crate::domain::bindings::service::BindingsService;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::TypeScriptWalk;
+use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::Scopes as _;
 use crate::domain::scopes::service::ScopesService;
@@ -18,7 +18,7 @@ pub(crate) struct BindingUseItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `binding-use` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    BindingUseItem<I> => ryo_language::BindingUse, walk(TypeScriptWalk<I>) |file, words, rows, kit| {
+    BindingUseItem<I> => ryo_language::BindingUse, file('f, TypeScriptFile<'f, I>) |file, words, rows, kit| {
         /// One row of the relation.
         type Row = <ryo_language::BindingUse as ryo_language::RelationsItem>::Row;
         let file = &*file;

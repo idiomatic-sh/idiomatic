@@ -2,13 +2,13 @@
 
 use crate::domain::keyed_rows::interface::KeyedRows as _;
 use crate::domain::lexical_facts::interface::WriteLexicalFacts as _;
-use crate::domain::model_view::types::PythonWalk;
+use crate::domain::relations::types::PythonFile;
 
 /// Reads the `reference` rows of one Python file from its syntax tree.
 pub(crate) struct ReferenceItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    ReferenceItem<I> => ryo_language::Reference, walk(PythonWalk<I>) |file, words, rows| {
+    ReferenceItem<I> => ryo_language::Reference, file('f, PythonFile<'f, I>) |file, words, rows| {
         file.lexical.reference_rows(file, words, rows);
     }
     key(ryo_language::Column::Reference(ryo_language::ReferenceColumn::Occurrence)) |file, words, key, rows| {

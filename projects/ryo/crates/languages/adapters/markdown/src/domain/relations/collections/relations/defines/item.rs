@@ -1,7 +1,7 @@
 //! The `defines` relation of the language: a heading is a section, the definition of a link reference or of a footnote is a label, and
 //! so is an anchor raw HTML gives. A section is named by its title, and held by the section around it.
 
-use crate::domain::file_view::types::MarkdownWalk;
+use crate::domain::file_view::types::{FileViews, MarkdownFile};
 use crate::domain::walked_model::interface::WalkedModel as _;
 use crate::domain::walked_model::service::WalkedModelService;
 use crate::domain::walked_prose::interface::WalkedProse as _;
@@ -12,7 +12,7 @@ use ryo_language::Defines;
 pub(crate) struct DefinesItem<I>(std::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    DefinesItem<I> => Defines, walk(MarkdownWalk<(), I>) |file, words, rows, kit| {
+    DefinesItem<I> => Defines, file('f, MarkdownFile<'f, FileViews<I>, I>) |file, words, rows, kit| {
         let document = WalkedModelService.sectioned(file);
         WalkedProseService::new(kit).defines_rows(document, words, rows);
     }

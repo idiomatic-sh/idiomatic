@@ -1,7 +1,6 @@
 //! Stream attribute paths in the order in which they are written.
 
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::ReadFile as _;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use ryo_language::{AttributePathRow, ByteSpan, Cells as _, CellsService, ElementReads as _};
 use ryo_language::{Position, Tree};
@@ -192,7 +191,7 @@ impl<I: ryo_language::Instruments> super::interface::AttributePaths
             kind_bits(Kind::Node(Node::Path)),
             kind_bits(Kind::Node(Node::TokenTree)),
         ];
-        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
+        for at in ryo_language::ElementReadsService.visited(tree.elements, VisitScope::OwnOnly) {
             if !wanted.contains(&ryo_language::ElementReadsService.kind_at(tree.elements, at)) {
                 continue;
             }
@@ -200,7 +199,7 @@ impl<I: ryo_language::Instruments> super::interface::AttributePaths
                 let name = self.path_name(&tree, symbols, path);
                 rows.write(AttributePathRow {
                     id: CellsService.node_id(tree.file, path.first),
-                    name: FileViewService.cell(name, symbols, tree.source, words),
+                    name: ryo_language::ElementReadsService.cell(name, symbols, tree.source, words),
                     file: tree.file,
                     span: ByteSpan {
                         start: start(&tree, path.first),

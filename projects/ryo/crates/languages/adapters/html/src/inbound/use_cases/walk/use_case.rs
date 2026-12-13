@@ -58,8 +58,12 @@ impl WalkScratch for HtmlScratch {
     }
 }
 
-impl<S, I> WalkUseCase for HtmlWalk<WalkPorts<S, I>, I>
+impl<S, I, D> WalkUseCase for HtmlWalk<WalkPorts<S, I>, I, D>
 where
+    Self: for<'f> ryo_language::Fillers<
+            Instruments = I,
+            File<'f> = crate::domain::file_view::types::HtmlFile<'f, I>,
+        >,
     S: SyntaxPort + 'static,
     I: Instruments,
 {

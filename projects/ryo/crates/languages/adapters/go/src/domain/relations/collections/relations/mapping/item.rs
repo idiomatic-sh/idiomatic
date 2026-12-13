@@ -2,7 +2,7 @@
 //! and each `require` block. A go source is no keyed document and writes no mapping.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::GoWalk;
+use crate::domain::file_view::types::GoFile;
 use crate::domain::modules::interface::Modules as _;
 use crate::domain::modules::service::ModulesService;
 use crate::domain::syntax::service::{kind_bits, node_cell};
@@ -13,7 +13,7 @@ use ryo_language::{Integer, Mapping, RelationsItem, TreeRead as _};
 pub(crate) struct MappingItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    MappingItem<I> => Mapping, walk(GoWalk<I>) |file, _words, rows| {
+    MappingItem<I> => Mapping, file('f, GoFile<'f, I>) |file, _words, rows| {
         /// One row of the relation.
         type Row = <Mapping as RelationsItem>::Row;
         let tree = file.tree;

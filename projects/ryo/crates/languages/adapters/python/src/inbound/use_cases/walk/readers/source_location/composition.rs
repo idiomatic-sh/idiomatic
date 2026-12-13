@@ -3,9 +3,9 @@
 //! language fills it here, beside its walk.
 
 use crate::domain::layout_facts::interface::LayoutFacts as _;
-use crate::domain::model_view::types::PythonWalk;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
+use crate::domain::relations::types::PythonFile;
 
 use ryo_language::{Integer, Position, TreeRead as _};
 
@@ -13,7 +13,7 @@ use ryo_language::{Integer, Position, TreeRead as _};
 pub(crate) struct SourceLocationItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    SourceLocationItem<I> => ryo_language::SourceLocation, walk(PythonWalk<I>) |file, _words, rows| {
+    SourceLocationItem<I> => ryo_language::SourceLocation, file('f, PythonFile<'f, I>) |file, _words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::SourceLocation as ryo_language::RelationsItem>::Row;
         let lines = &mut file.buffers.lines;

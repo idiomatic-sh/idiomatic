@@ -1,7 +1,7 @@
 //! Implementation of the `mention` named relation filler.
 
 use super::interface::Mention;
-use crate::domain::file_view::interface::FileView;
+use crate::domain::file_view::interface::ReadFile;
 use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::Scopes;
@@ -39,7 +39,7 @@ impl<I: ryo_language::Instruments, V, E, C, S> MentionService<I, V, E, C, S> {
     }
 }
 
-impl<I: ryo_language::Instruments, V: FileView, E: ElementReads, C: Cells, S: Scopes> Mention
+impl<I: ryo_language::Instruments, V: ReadFile, E: ElementReads, C: Cells, S: Scopes> Mention
     for MentionService<I, V, E, C, S>
 {
     fn fill(

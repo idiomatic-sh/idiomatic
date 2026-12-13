@@ -42,6 +42,9 @@ macro_rules! stub_walk {
             type Instruments = Off;
             type File<'f> = ();
             type Renderer = NoSyntaxRenderer;
+            fn renderer(&self) -> &Self::Renderer {
+                &NoSyntaxRenderer
+            }
             ryo_relations::each_relation!(crate::no_fillers);
             fn completeness(&self, _: &()) -> FileCompleteness {
                 FileCompleteness {
@@ -311,6 +314,9 @@ impl Fillers for GatedWalk {
     type Instruments = Recorder;
     type File<'f> = ();
     type Renderer = NoSyntaxRenderer;
+    fn renderer(&self) -> &Self::Renderer {
+        &NoSyntaxRenderer
+    }
     ryo_relations::each_relation!(crate::no_fillers);
     fn completeness(&self, (): &()) -> FileCompleteness {
         FileCompleteness {

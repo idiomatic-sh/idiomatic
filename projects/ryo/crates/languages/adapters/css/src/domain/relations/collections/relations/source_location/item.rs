@@ -2,7 +2,7 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::CssWalk;
+use crate::domain::file_view::types::CssFile;
 use ryo_language::{
     ByteSlice, Integer, Offset, Position, SourceLocation, SourceLocationRow, TreeRead as _,
 };
@@ -46,7 +46,7 @@ fn place(starts: &[Offset], offset: Offset) -> LineColumn {
 }
 
 ryo_language::fills! {
-    SourceLocationItem<I> => SourceLocation, walk(CssWalk<(), I>) |file, _words, rows| {
+    SourceLocationItem<I> => SourceLocation, file('f, CssFile<'f, I>) |file, _words, rows| {
         let syntax = file.syntax;
         fill_line_starts(syntax.text, file.line_starts);
         let starts = file.line_starts.as_slice();

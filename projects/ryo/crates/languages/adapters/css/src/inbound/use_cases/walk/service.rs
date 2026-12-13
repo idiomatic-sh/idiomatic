@@ -11,27 +11,46 @@ use crate::domain::relations::collections::relations::{
 use crate::domain::syntax::service::{field_name, fields, kind_names, kind_of};
 use crate::domain::syntax::types::Kind;
 use ryo_language::{
-    AbsenceCause, Connection as _, ConnectionService, Coverage, Demand, Dictionary, FieldNames,
-    FileCompleteness, Fill, FillCompleteness, Fillers, FixedNames, KindBits, NameText,
-    NoSyntaxRenderer, Relation, RelationsItem, Rows, SyntaxCompleteness, TextCarriage,
-    TreeText as _, WalkVocabulary,
+    AbsenceCause, Coverage, Demand, Dictionary, FieldNames, FileCompleteness, Fill,
+    FillCompleteness, Fillers, FixedNames, KindBits, NameText, NoSyntaxRenderer, Relation,
+    RelationsItem, Rows, SyntaxCompleteness, TextCarriage, TreeText as _, WalkVocabulary,
 };
 
-/// Generates whole-relation `Fillers` methods delegating to `ConnectionService.filled`.
+use ryo_language::require_fill_rows;
+
+/// Use the same catalog for the worker bounds and the relation methods.
+macro_rules! relations {
+    ($expand:ident) => {
+        $expand! {
+            FillRows, filled {
+                comment: Comment => CommentItem<I>;
+                reference: Reference => ReferenceItem<I>;
+                source_location: SourceLocation => SourceLocationItem<I>;
+                static_import: StaticImport => StaticImportItem<I>;
+                string_literal: StringLiteral => StringLiteralItem<I>;
+                syntax_error: SyntaxError => SyntaxErrorItem<I>;
+            }
+        }
+    };
+}
+relations!(require_fill_rows);
+
+/// Generates whole-relation `Fillers` methods delegating to `FillDispatch::filled`.
 macro_rules! written {
-    ($( $module:ident: $relation:ident => $item:path; )*) => {
+    (FillRows, filled { $( $module:ident: $relation:ident => $item:path; )* }) => {
         $(
             fn $module(
-                instruments: &impl ryo_language::Instruments,
+                &self,
                 file: &mut Self::File<'_>,
                 words: &mut Dictionary<I>,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
+                let instruments = &self.views.instruments;
                 let start = instruments.enter(ryo_language::PointName::from(concat!(
                     module_path!(), stringify!(::), stringify!($module)
                 )));
-                let answer = ConnectionService.filled::<$item>(instruments, file, words, demand, rows);
+                let answer = self.fills.filled::<$item>(file, words, demand, rows);
                 instruments.leave(start, &[]);
                 answer
             }
@@ -44,7 +63,7 @@ macro_rules! absent {
     ($( $module:ident: $relation:ident => $cause:ident; )*) => {
         $(
             fn $module(
-                _instruments: &impl ryo_language::Instruments,
+                &self,
                 _file: &mut Self::File<'_>,
                 _words: &mut Dictionary<I>,
                 _demand: &Demand,
@@ -56,8 +75,9 @@ macro_rules! absent {
     };
 }
 
-impl<P, I: ryo_language::Instruments> Fillers for CssWalk<P, I>
+impl<P, I: ryo_language::Instruments, D> Fillers for CssWalk<P, I, D>
 where
+    D: ProviderRelations<I> + Send + Sync + 'static,
     P: Send + Sync + 'static,
 {
     type Instruments = I;
@@ -67,15 +87,11 @@ where
         Self: 'f;
 
     type Renderer = NoSyntaxRenderer;
-
-    written! {
-        comment: Comment => CommentItem<I>;
-        reference: Reference => ReferenceItem<I>;
-        source_location: SourceLocation => SourceLocationItem<I>;
-        static_import: StaticImport => StaticImportItem<I>;
-        string_literal: StringLiteral => StringLiteralItem<I>;
-        syntax_error: SyntaxError => SyntaxErrorItem<I>;
+    fn renderer(&self) -> &Self::Renderer {
+        &NoSyntaxRenderer
     }
+
+    relations!(written);
 
     absent! {
         analyzed_source: AnalyzedSource => NotYetRead;

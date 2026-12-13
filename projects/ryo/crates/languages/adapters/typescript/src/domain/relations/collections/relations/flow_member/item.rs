@@ -2,7 +2,7 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::TypeScriptWalk;
+use crate::domain::file_view::types::TypeScriptFile;
 use ryo_language::Integer;
 
 /// Reads the `flow-member` rows of one TypeScript file from the graphs its read kept.
@@ -10,7 +10,7 @@ pub(crate) struct FlowMemberItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `flow-member` from the walked file: every node's block, once.
 ryo_language::fills! {
-    FlowMemberItem<I> => ryo_language::FlowMember, walk(TypeScriptWalk<I>) |file, _words, rows| {
+    FlowMemberItem<I> => ryo_language::FlowMember, file('f, TypeScriptFile<'f, I>) |file, _words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::FlowMember as ryo_language::RelationsItem>::Row;
         let Some(flow) = &file.flow else {

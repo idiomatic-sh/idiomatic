@@ -6,7 +6,7 @@
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::GoWalk;
+use crate::domain::file_view::types::GoFile;
 use crate::domain::go_names::interface::GoNames as _;
 use crate::domain::go_names::service::GoNamesService;
 use crate::domain::modules::interface::Modules as _;
@@ -21,7 +21,7 @@ use ryo_language::{
 pub(crate) struct EntryItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    EntryItem<I> => Entry, walk(GoWalk<I>) |file, words, rows| {
+    EntryItem<I> => Entry, file('f, GoFile<'f, I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <Entry as RelationsItem>::Row;
         let tree = file.tree;

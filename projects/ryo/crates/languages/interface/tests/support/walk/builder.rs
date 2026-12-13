@@ -2,11 +2,11 @@
 use crate::connection_fake::ConnProject;
 use crate::language_capture::{FixtureEvent, FixtureFile, check_operation_count};
 use crate::numbered_fake::BatchWalk;
-use ryo_language::walk::service::FillKeyService;
 use ryo_language::{
     Column, Count, HeapBytes, LanguageConnection, ParseMemoryError, ParseMemoryMultiplier,
     ParseMemoryReport, ScratchShrinkError, ScratchShrinkReport, TokenLinkColumn,
 };
+use ryo_language::{FillDispatch as _, FillService};
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,
@@ -16,7 +16,7 @@ use ryo_replay::{
 pub(crate) struct KeyReplay;
 impl ReplayCase<RecordingKit> for KeyReplay {
     const OPERATION: OperationId = OperationId::new("language.walk.match_key");
-    type Prepared = ([Column; 2], Column, ComponentKit);
+    type Prepared = ([Column; 2], Column, FillService<ComponentKit>);
     type Expected = usize;
     type Output<'a> = Count;
 
@@ -48,14 +48,16 @@ impl ReplayCase<RecordingKit> for KeyReplay {
             prepared: (
                 [column(first)?, column(second)?],
                 column(requested)?,
-                kit.at_point("ryo_language::walk::service::FillKeyService.key_ordinal"),
+                FillService::new(
+                    kit.at_point("ryo_language::walk::service::FillKeyService.key_ordinal"),
+                ),
             ),
             expected,
         })
     }
 
-    fn run((declared, requested, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        FillKeyService::new(kit).key_ordinal(declared, *requested)
+    fn run((declared, requested, selector): &mut Self::Prepared) -> Self::Output<'_> {
+        selector.key_ordinal(declared, *requested)
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -182,7 +184,7 @@ impl ReplayCase<RecordingKit> for ParseMemoryReplay {
         );
         let walk = BatchWalk {
             files: std::collections::HashMap::from([(0_u32, file)]),
-            worker: core::marker::PhantomData,
+            fills: FillService::new(kit.clone()),
         };
         let linked = ryo_language::link!(
             "bench-lang",
@@ -277,7 +279,7 @@ impl ReplayCase<RecordingKit> for ScratchReplay {
                 (1_u32, fixture_file(&large)?),
                 (2_u32, fixture_file(&tiny)?),
             ]),
-            worker: core::marker::PhantomData,
+            fills: FillService::new(kit.clone()),
         };
         let linked = ryo_language::link!(
             "bench-lang",

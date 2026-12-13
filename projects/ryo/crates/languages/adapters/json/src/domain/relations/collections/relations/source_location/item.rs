@@ -3,7 +3,7 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::JsonWalk;
+use crate::domain::file_view::types::{FileViews, JsonFile};
 use ryo_language::{
     ByteSlice, Integer, Offset, Position, RelationsItem, SourceLocation, TreeRead as _,
 };
@@ -50,7 +50,7 @@ fn place(starts: &[Offset], offset: Offset) -> LinePlace {
 }
 
 ryo_language::fills! {
-    SourceLocationItem<I> => SourceLocation, walk(JsonWalk<(), I>) |file, _words, rows| {
+    SourceLocationItem<I> => SourceLocation, file('f, JsonFile<'f, FileViews<I>, I>) |file, _words, rows| {
         /// One row of the relation.
         type Row = <SourceLocation as RelationsItem>::Row;
         let syntax = file.syntax;

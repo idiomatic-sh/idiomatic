@@ -80,7 +80,11 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
     match scenario {
         Given::KindCount => {
             let count = usize::from(
-                <CssWalk<WalkPorts<SyntaxFake, QuietKit>, QuietKit> as WalkUseCase>::KIND_COUNT,
+                <CssWalk<
+                    WalkPorts<SyntaxFake, QuietKit>,
+                    QuietKit,
+                    ryo_language::FillService<QuietKit>,
+                > as WalkUseCase>::KIND_COUNT,
             );
             Ok(count == kinds().count())
         }

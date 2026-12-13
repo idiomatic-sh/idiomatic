@@ -5,7 +5,7 @@ use crate::domain::annotation_evaluation::interface::AnnotationEvaluation as _;
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
 
-use crate::domain::model_view::types::PythonWalk;
+use crate::domain::relations::types::PythonFile;
 
 use crate::domain::relations::collections::relations::compiler_feature::item::feature_flag;
 use crate::domain::syntax::constants::MODULE_FUTURE_ANNOTATIONS;
@@ -16,7 +16,7 @@ pub(crate) struct AnnotationEvaluationItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `annotation-evaluation` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    AnnotationEvaluationItem<I> => ryo_language::AnnotationEvaluation, walk(PythonWalk<I>) |file, words, rows_out| {
+    AnnotationEvaluationItem<I> => ryo_language::AnnotationEvaluation, file('f, PythonFile<'f, I>) |file, words, rows_out| {
         /// One row of the relation.
         type Out = <ryo_language::AnnotationEvaluation as ryo_language::RelationsItem>::Row;
         if file.syntax.completeness.syntax != ryo_language::SyntaxCompleteness::Complete {

@@ -428,7 +428,11 @@ where
     B: ryo_language::Builders + Send + Sync + 'static,
     X: ryo_language::ExpansionMarks + Send + Sync + 'static,
     R: crate::domain::fields::interface::Fields + Send + Sync + 'static,
-    V: crate::domain::file_view::interface::FileView + Send + Sync + 'static,
+    V: Send + Sync + 'static,
+    Self: for<'file> ryo_language::Fillers<
+            Instruments = I,
+            File<'file> = WalkFile<'file, WalkPorts<S, N, I, F, H, M, B, X, R, V, D, L, A>, I, H>,
+        >,
     D: crate::domain::model::interface::Model + Send + Sync + 'static,
     L: crate::domain::language::interface::Language + Send + Sync + 'static,
     A: crate::domain::fields::interface::ClassifyFields + Send + Sync + 'static,

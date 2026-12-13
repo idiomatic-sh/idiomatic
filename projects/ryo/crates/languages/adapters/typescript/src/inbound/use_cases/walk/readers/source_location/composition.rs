@@ -2,7 +2,7 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::TypeScriptWalk;
+use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::model::interface::{IndexLines as _, Model as _};
 use crate::domain::model::service::ModelService;
 use ryo_language::{Integer, Offset, Position, TreeRead as _};
@@ -33,7 +33,7 @@ fn place(starts: &[Offset], offset: Offset) -> LineColumn {
 }
 
 ryo_language::fills! {
-    SourceLocationItem<I> => ryo_language::SourceLocation, walk(TypeScriptWalk<I>) |file, _words, rows, kit| {
+    SourceLocationItem<I> => ryo_language::SourceLocation, file('f, TypeScriptFile<'f, I>) |file, _words, rows, kit| {
         /// One row of the relation.
         type Row = <ryo_language::SourceLocation as ryo_language::RelationsItem>::Row;
         let bytes = <&[u8]>::from(file.source);

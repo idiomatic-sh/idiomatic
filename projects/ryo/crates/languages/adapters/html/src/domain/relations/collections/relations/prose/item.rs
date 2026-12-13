@@ -1,6 +1,6 @@
 //! The `prose` relation, read from the HTML DOM.
 
-use crate::domain::file_view::types::HtmlWalk;
+use crate::domain::file_view::types::HtmlFile;
 use crate::domain::walked_values::interface::WalkedValues as _;
 use crate::domain::walked_values::service::WalkedValuesService;
 use ryo_language::Prose;
@@ -9,7 +9,7 @@ use ryo_language::Prose;
 pub(crate) struct ProseItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    ProseItem<I> => Prose, walk(HtmlWalk<(), I>) |file, words, rows, kit| {
+    ProseItem<I> => Prose, file('f, HtmlFile<'f, I>) |file, words, rows, kit| {
         WalkedValuesService::new(kit).prose_rows(file, words, rows);
     }
 }

@@ -18,9 +18,9 @@ use instrumentation::{
 };
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    AbsenceCause, Bytes, Cells as _, CellsService, Connection as _, ConnectionService, Coverage,
-    Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileRelation,
-    FileTree, FileTreeWriter, Fill, FillCompleteness, Fillers, FixedNames, Function, FunctionRow,
+    AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, Dictionary, ElementForm,
+    Expansions, FieldNames, FileCompleteness, FileRelation, FileTree, FileTreeWriter, Fill,
+    FillCompleteness, FillDispatch as _, Fillers, FixedNames, Function, FunctionRow,
     GivenProjectInventory, Intern as _, KindBits, LanguageBuild, LanguageName, ManifestName,
     NO_FIELD, NameText, NumberedWalk, ObservedEntries, Offset, OptionalCapability,
     ParseConfigurationIdentity, ParsedFile, ParsedVisit, Position, PrimaryFileRole, ProjectEngine,
@@ -1112,10 +1112,10 @@ fn check_worker_pool_over() -> RunVerdict {
 
 /// Minimal real `WalkUseCase` recognizing `.mini` files and emitting one `FunctionRow` per
 /// whitespace-delimited token.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct MiniWalk<K> {
     /// Worker instrumentation type for the fixture.
-    worker: core::marker::PhantomData<K>,
+    fills: ryo_language::FillService<K>,
 }
 
 /// Per-file state lent to `MiniWalk`'s fillers.
@@ -1171,16 +1171,20 @@ impl<K: Instruments> Fillers for MiniWalk<K> {
     type Instruments = K;
     type File<'f> = MiniFileState<'f, K>;
     type Renderer = ryo_language::NoSyntaxRenderer;
+    fn renderer(&self) -> &Self::Renderer {
+        &ryo_language::NoSyntaxRenderer
+    }
     ryo_language::each_relation!(all_but_mini);
 
     fn function(
-        instruments: &impl Instruments,
+        &self,
         file: &mut Self::File<'_>,
         words: &mut Dictionary<K>,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ConnectionService.filled::<MiniFunctionItem<K>>(instruments, file, words, demand, rows)
+        self.fills
+            .filled::<MiniFunctionItem<K>>(file, words, demand, rows)
     }
 
     fn completeness(&self, _file: &Self::File<'_>) -> FileCompleteness {
@@ -1374,6 +1378,9 @@ macro_rules! impl_named_stub_walk {
             type Instruments = InstrumentsOff;
             type File<'f> = ();
             type Renderer = ryo_language::NoSyntaxRenderer;
+            fn renderer(&self) -> &Self::Renderer {
+                &ryo_language::NoSyntaxRenderer
+            }
             ryo_language::each_relation!(ryo_language::no_fillers);
             fn completeness(&self, _file: &Self::File<'_>) -> FileCompleteness {
                 FileCompleteness {
@@ -1523,7 +1530,7 @@ where
         .register_provider(|worker, dictionaries, registrar| {
             let numbered = NumberedWalk::new(
                 MiniWalk {
-                    worker: core::marker::PhantomData::<K>,
+                    fills: ryo_language::FillService::new(worker.clone()),
                 },
                 dictionaries,
                 worker,

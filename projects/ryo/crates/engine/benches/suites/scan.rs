@@ -195,14 +195,17 @@ where
     let shared_map = Arc::new(map);
     let walk_arc = Arc::new(
         NumberedWalk::new(
-            ScanWalk(Arc::clone(&shared_map), kit.clone()),
+            ScanWalk(
+                Arc::clone(&shared_map),
+                ryo_language::FillService::new(kit.clone()),
+            ),
             ryo_symbols::DictionaryFactory::new(kit.clone()),
             kit.clone(),
         )
         .map_err(|err| ReplayError::new(err.to_string()))?,
     );
     let conn_walk = NumberedWalk::new(
-        ScanWalk(shared_map, kit.clone()),
+        ScanWalk(shared_map, ryo_language::FillService::new(kit.clone())),
         ryo_symbols::DictionaryFactory::new(kit.clone()),
         kit.clone(),
     )

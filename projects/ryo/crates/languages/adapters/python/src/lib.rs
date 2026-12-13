@@ -138,6 +138,7 @@ fn build_walk<I>(
         impl outbound::format_syntax::interface::FormatSyntaxPort,
         impl outbound::literal_expression::interface::LiteralExpressionPort,
         <PythonSemantics as SemanticProvider<I>>::Builder,
+        ryo_language::FillService<I>,
     >,
 >
 where
@@ -146,6 +147,7 @@ where
     let builder = model_builder(instruments.clone());
     PythonWalk {
         ports: WalkPorts {
+            fills: ryo_language::FillService::new(instruments.clone()),
             bindings: domain::binding_facts::service::BindingFactsService
                 .writer(instruments.clone()),
             keyed: domain::keyed_rows::service::KeyedRowsService::new(instruments.clone()),

@@ -3,7 +3,7 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{ElementText, JsonWalk};
+use crate::domain::file_view::types::{ElementText, FileViews, JsonFile};
 use crate::domain::relations::constants::UNDECODED;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::{Keyness, Kind};
@@ -16,7 +16,7 @@ use ryo_language::{Flag, Missing, RelationsItem, ReportText, StringLiteral, Tree
 pub(crate) struct StringLiteralItem<I>(std::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    StringLiteralItem<I> => StringLiteral, walk(JsonWalk<(), I>) |file, words, rows| {
+    StringLiteralItem<I> => StringLiteral, file('f, JsonFile<'f, FileViews<I>, I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <StringLiteral as RelationsItem>::Row;
         let syntax = file.syntax;

@@ -1,7 +1,7 @@
 //! The `reference` relation, read from the HTML DOM: every URL-valued attribute, with what it points at resolved to a path of the run
 //! as a link is (`href="../guide.html#setup"` in `docs/a.html` points at `guide.html#setup`).
 
-use crate::domain::file_view::types::HtmlWalk;
+use crate::domain::file_view::types::HtmlFile;
 use crate::domain::walked_values::interface::WalkedValues as _;
 use crate::domain::walked_values::service::WalkedValuesService;
 use ryo_language::Reference;
@@ -10,7 +10,7 @@ use ryo_language::Reference;
 pub(crate) struct ReferenceItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    ReferenceItem<I> => Reference, walk(HtmlWalk<(), I>) |file, words, rows, kit| {
+    ReferenceItem<I> => Reference, file('f, HtmlFile<'f, I>) |file, words, rows, kit| {
         WalkedValuesService::new(kit).reference_rows(file, words, rows);
     }
 }

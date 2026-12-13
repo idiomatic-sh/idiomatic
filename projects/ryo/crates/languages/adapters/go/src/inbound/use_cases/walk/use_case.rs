@@ -39,10 +39,12 @@ pub(crate) struct WalkNotes<N, A> {
 
 /// Collaborators injected into the Go walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, N, I, F, L, M, V, A>
+pub(crate) struct WalkPorts<S, N, I, F, L, M, V, A, D>
 where
     I: Instruments,
 {
+    /// Dispatch for the relation items of this worker.
+    pub(crate) fills: D,
     /// Assigns grammar roles once the complete tree is available.
     pub(crate) fields: F,
     /// Native file recognition, bound at provider construction.
@@ -95,8 +97,12 @@ impl<S: WalkScratch> WalkScratch for GoScratch<S> {
     }
 }
 
-impl<S, N, I, F, L, M, V, A> WalkUseCase for GoWalk<WalkPorts<S, N, I, F, L, M, V, A>>
+impl<S, N, I, F, L, M, V, A, D> WalkUseCase for GoWalk<WalkPorts<S, N, I, F, L, M, V, A, D>>
 where
+    Self: for<'f> ryo_language::Fillers<
+            Instruments = I,
+            File<'f> = GoWalkFile<'f, WalkNotes<N, A>, I>,
+        >,
     S: SyntaxPort + 'static,
     F: FieldClassification + Send + Sync + 'static,
     L: Language + Send + Sync + 'static,

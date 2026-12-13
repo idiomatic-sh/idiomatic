@@ -71,6 +71,9 @@ pub use connection::concepts::fact_source::interface::FactSource;
 pub use connection::concepts::file_project::interface::FileProject;
 pub use connection::concepts::file_visit::interface::{FileSources, FileVisit, ParsedVisit};
 pub use connection::concepts::file_visit::types::{FileFacts, ParsedFile};
+pub use connection::concepts::filler_writer::interface::{
+    FillDispatch, FillItem, FillRows, KeyedFillItem,
+};
 pub use connection::concepts::language_connection::interface::{NumberedReader, WalkEngine};
 pub use connection::concepts::language_connection::types::LanguageConnection;
 pub use connection::concepts::language_port::errors::LanguageError;
@@ -98,8 +101,8 @@ pub use connection::concepts::vocabulary::types::{
 pub use connection::constants::UNRENDERED_LANGUAGE_REASON;
 pub use connection::errors::{ProjectError, WalkError};
 pub use connection::interface::{
-    Connection, FileNotes, FillItem, Fillers, KeyedFillItem, NamedFills, NamedWriter,
-    NoSyntaxRenderer, ParsedNoteWriter, SourceNoteWriter, SyntaxRenderer,
+    Connection, FileNotes, Fillers, NamedFills, NamedWriter, NoSyntaxRenderer, ParsedNoteWriter,
+    SourceNoteWriter, SyntaxRenderer,
 };
 pub use connection::service::{ConnectionService, WalkFiles};
 pub use connection::types::{
@@ -107,6 +110,7 @@ pub use connection::types::{
     FillCompleteness, FillExtent, FillerSentence, LanguageNaming, NamedRequest, NoteRequest,
     PartialRows, ProjectUse, Recognition, RenderSupport, VisitRequest, WalkRequest, WordRequest,
 };
+pub use walk::service::FillService;
 
 pub use project::concepts::linked::interface::ManifestRoute;
 pub use project::concepts::linked::types::{

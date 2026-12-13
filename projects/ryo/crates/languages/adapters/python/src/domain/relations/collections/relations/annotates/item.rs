@@ -5,7 +5,7 @@ use crate::domain::node::interface::{ExpressionChildren as _, Node as _};
 use crate::domain::node::service::NodeService;
 use crate::domain::nodes::types::Node;
 
-use crate::domain::model_view::types::PythonWalk;
+use crate::domain::relations::types::PythonFile;
 use crate::domain::syntax::types::Kind;
 
 use crate::domain::node::types::Numbered;
@@ -15,7 +15,7 @@ pub(crate) struct AnnotatesItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `annotates` from the walked file: every annotated parameter, function and assignment, once.
 ryo_language::fills! {
-    AnnotatesItem<I> => ryo_language::Annotates, walk(PythonWalk<I>) |file, words, rows, kit| {
+    AnnotatesItem<I> => ryo_language::Annotates, file('f, PythonFile<'f, I>) |file, words, rows, kit| {
         /// One row of the relation.
         type Row = <ryo_language::Annotates as ryo_language::RelationsItem>::Row;
         let children = NodeService.children(kit);

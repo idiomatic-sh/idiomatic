@@ -1,6 +1,6 @@
 //! TypeScript inherits rows.
 
-use crate::domain::file_view::types::TypeScriptWalk;
+use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::interface::{NameFacts as _, WriteNameFacts as _};
 use crate::domain::name_facts::service::NameFactsService;
 
@@ -9,7 +9,7 @@ pub(crate) struct InheritsItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `inherits` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    InheritsItem<I> => ryo_language::Inherits, walk(TypeScriptWalk<I>) |file, words, rows, kit| {
+    InheritsItem<I> => ryo_language::Inherits, file('f, TypeScriptFile<'f, I>) |file, words, rows, kit| {
         NameFactsService.writer(kit).inherits_rows(file, words, rows);
     }
 }

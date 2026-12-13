@@ -5,11 +5,11 @@ use crate::store_table::open_worker;
 use crate::subject::walk::interface::WalkUseCase;
 use crate::subject::{
     AbsenceCause, ByteSlice, CellWord, Cells as _, CellsService, Column, ColumnNumber,
-    ColumnRead as _, Connection as _, ConnectionService, Count, Coverage, Demand, Dictionary,
-    ElementForm, Expansions, FactAnswer, FactSource, FieldNames, FieldRequest, FileCompleteness,
-    FileId, FileRelation, FileTree, FileTreeWriter, Fill, FillCompleteness, FillExtent, Fillers,
-    FixedNames, Function, FunctionRow, KindBits, LanguageNaming, Missing, NO_FIELD, NameText,
-    NodeId, NoteRequest, NumberedConsumer, NumberedFile, NumberedWalk, Offset, OptionalCapability,
+    ColumnRead as _, Count, Coverage, Demand, Dictionary, ElementForm, Expansions, FactAnswer,
+    FactSource, FieldNames, FieldRequest, FileCompleteness, FileId, FileRelation, FileTree,
+    FileTreeWriter, Fill, FillCompleteness, FillDispatch as _, FillExtent, Fillers, FixedNames,
+    Function, FunctionRow, KindBits, LanguageNaming, Missing, NO_FIELD, NameText, NodeId,
+    NoteRequest, NumberedConsumer, NumberedFile, NumberedWalk, Offset, OptionalCapability,
     ParseConfigurationIdentity, ParsedFile, ParsedVisit, Position, ProjectUse, Recognition,
     Relation, ReportText, RowNumber, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol,
     Symbols, SyntaxCompleteness, TextCarriage, TokenLink, TokenLinkColumn, TokenLinkRow,
@@ -134,6 +134,9 @@ impl Fillers for PooledFillWalk {
     type Instruments = Off;
     type File<'f> = PooledFillState<'f>;
     type Renderer = ryo_language::NoSyntaxRenderer;
+    fn renderer(&self) -> &Self::Renderer {
+        &ryo_language::NoSyntaxRenderer
+    }
     ryo_language::each_relation!(all_but_pooled);
 
     fn named<Sink>(&self) -> ryo_language::NamedFills<Self, Sink>
@@ -144,11 +147,11 @@ impl Fillers for PooledFillWalk {
     }
 
     compact_methods! {
-        fn function(instruments: &impl ryo_language::Instruments,file: &mut Self::File<'_>, words: &mut Dictionary<Off>, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
-            ConnectionService.filled::<PooledFunctionItem>(instruments, file, words, demand, rows)
+        fn function(&self, file: &mut Self::File<'_>, words: &mut Dictionary<Off>, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
+            ryo_language::FillService::new(Off).filled::<PooledFunctionItem>(file, words, demand, rows)
         }
-        fn token_link(instruments: &impl ryo_language::Instruments,file: &mut Self::File<'_>, words: &mut Dictionary<Off>, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
-            ConnectionService.filled_keyed::<PooledTokenLinkItem>(instruments, file, words, demand, rows)
+        fn token_link(&self, file: &mut Self::File<'_>, words: &mut Dictionary<Off>, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
+            ryo_language::FillService::new(Off).filled_keyed::<PooledTokenLinkItem>(file, words, demand, rows)
         }
         fn completeness(&self, _: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }

@@ -3,7 +3,7 @@
 //! entry, and the restated key stays in `syntax_tree` as written. A key-value whose value TOML cannot read keeps its entry, and the
 //! relation says the value is read in part.
 
-use crate::domain::file_view::types::TomlWalk;
+use crate::domain::file_view::types::{FileViews, TomlFile};
 use crate::domain::walked_documents::interface::WalkedDocuments as _;
 use crate::domain::walked_documents::service::WalkedDocumentsService;
 use crate::domain::walked_values::interface::WalkedValues as _;
@@ -14,7 +14,7 @@ use ryo_language::Entry;
 pub(crate) struct EntryItem<I>(std::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    EntryItem<I> => Entry, walk(TomlWalk<(), I>) |file, words, rows, kit| {
+    EntryItem<I> => Entry, file('f, TomlFile<'f, FileViews<I>, I>) |file, words, rows, kit| {
         let document = WalkedDocumentsService.modelled(file);
         WalkedValuesService::new(kit).entry_rows(document, words, rows);
     }

@@ -9,7 +9,9 @@ use std::collections::HashMap;
 /// The TOML language as the engine walks it, over the ports `P` its walk calls. Its fillers call no port, so a `fills!` item names
 /// the language with none (`TomlWalk<(), I>`), and the same fillers serve the walk an edge composes over its ports.
 #[derive(Debug)]
-pub(crate) struct TomlWalk<P, I> {
+pub(crate) struct TomlWalk<P, I, D> {
+    /// Dispatch for the relation items of this worker.
+    pub(crate) fills: D,
     /// Bound file operations shared across visits.
     pub(crate) views: FileViews<I>,
     /// The ports the walk calls.

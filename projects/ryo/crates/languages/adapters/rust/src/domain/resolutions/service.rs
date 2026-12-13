@@ -2,8 +2,7 @@
 
 use crate::domain::declarations::interface::Declarations as _;
 use crate::domain::declarations::service::DeclarationsService;
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::ReadFile as _;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::references::interface::References as _;
@@ -151,7 +150,7 @@ impl<I: ryo_language::Instruments> super::interface::Resolutions for Resolutions
             )));
         let FileParts { tree, symbols, .. } = file;
         let path_type_kind = kind_bits(Kind::Node(Node::PathType));
-        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
+        for at in ryo_language::ElementReadsService.visited(tree.elements, VisitScope::OwnOnly) {
             if ryo_language::ElementReadsService.kind_at(tree.elements, at) != path_type_kind {
                 continue;
             }
@@ -164,8 +163,8 @@ impl<I: ryo_language::Instruments> super::interface::Resolutions for Resolutions
             let owner = self.holder(&tree, at);
             rows.write(ResolvesRow {
                 occurrence: ryo_language::CellsService.node_id(tree.file, at),
-                owner: FileViewService.cell(owner, symbols, tree.source, words),
-                name: FileViewService.cell(name, symbols, tree.source, words),
+                owner: ryo_language::ElementReadsService.cell(owner, symbols, tree.source, words),
+                name: ryo_language::ElementReadsService.cell(name, symbols, tree.source, words),
                 definition: ryo_language::CellsService.node_id(tree.file, definition),
                 file: tree.file,
                 span: ByteSpan {

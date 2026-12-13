@@ -3,8 +3,7 @@
 use super::types::Declaring;
 use crate::domain::declarations::interface::Declarations as _;
 use crate::domain::declarations::service::DeclarationsService;
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::ReadFile as _;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use ryo_language::{ByteSpan, Cells as _, CellsService, ElementReads as _, VisibilityRow};
 
@@ -94,7 +93,7 @@ impl<I: ryo_language::Instruments> super::interface::Visibilities for Visibiliti
         let FileParts { tree, symbols, .. } = file;
         let names = NameCompletionService::new(self.instruments);
         let vis_kind = kind_bits(Kind::Node(Node::Visibility));
-        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
+        for at in ryo_language::ElementReadsService.visited(tree.elements, VisitScope::OwnOnly) {
             if ryo_language::ElementReadsService.kind_at(tree.elements, at) != vis_kind {
                 continue;
             }
@@ -104,7 +103,7 @@ impl<I: ryo_language::Instruments> super::interface::Visibilities for Visibiliti
                 rows.write(VisibilityRow {
                     occurrence: CellsService.node_id(tree.file, at),
                     declaration: CellsService.node_id(tree.file, declaration),
-                    text: FileViewService.cell(text, symbols, tree.source, words),
+                    text: ryo_language::ElementReadsService.cell(text, symbols, tree.source, words),
                     file: tree.file,
                     span: ByteSpan {
                         start: start(&tree, at),

@@ -553,6 +553,7 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
     };
     let walk = TypeScriptWalk {
         ports: WalkPorts {
+            fills: ryo_language::FillService::new(QuietKit),
             language: crate::domain::language::service::LanguageService::new(QuietKit),
             views: CountingOpener {
                 inner: FileViewService.opener(QuietKit),

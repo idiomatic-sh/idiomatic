@@ -2,8 +2,7 @@
 
 use super::interface::StringLiterals;
 use crate::domain::fact_extraction::constants::PATH_ATTRIBUTE;
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::ReadFile as _;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::Scopes as _;
@@ -50,7 +49,9 @@ impl<I: ryo_language::Instruments> StringLiterals for StringLiteralsService<'_, 
             kind_bits(Kind::Node(Node::Literal)),
             kind_bits(Kind::Token(Token::String)),
         ];
-        for at in FileViewService.visited(tree.elements, VisitScope::WithExpansions) {
+        for at in
+            ryo_language::ElementReadsService.visited(tree.elements, VisitScope::WithExpansions)
+        {
             if !wanted.contains(&ryo_language::ElementReadsService.kind_at(tree.elements, at)) {
                 continue;
             }
@@ -65,8 +66,8 @@ impl<I: ryo_language::Instruments> StringLiterals for StringLiteralsService<'_, 
             let owner = ScopesService.owner(&tree, at);
             rows.write(StringLiteralRow {
                 occurrence: CellsService.node_id(tree.file, at),
-                owner: FileViewService.cell(owner, symbols, tree.source, words),
-                value: FileViewService.cell(value, symbols, tree.source, words),
+                owner: ryo_language::ElementReadsService.cell(owner, symbols, tree.source, words),
+                value: ryo_language::ElementReadsService.cell(value, symbols, tree.source, words),
                 file: tree.file,
                 span: ByteSpan {
                     start: start(&tree, at),

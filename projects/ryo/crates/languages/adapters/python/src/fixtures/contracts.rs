@@ -82,12 +82,14 @@ pub(crate) fn walk() -> PythonWalk<
         impl FormatSyntaxPort,
         impl LiteralExpressionPort,
         <crate::types::PythonSemantics as crate::types::SemanticProvider<QuietKit>>::Builder,
+        ryo_language::FillService<QuietKit>,
     >,
 > {
     let settings = PythonParserSettings::default();
     let builder = crate::model_builder(QuietKit);
     PythonWalk {
         ports: WalkPorts {
+            fills: ryo_language::FillService::new(QuietKit),
             bindings: crate::domain::binding_facts::service::BindingFactsService.writer(QuietKit),
             lexical: crate::domain::lexical_facts::service::LexicalFactsService.writer(QuietKit),
             keyed: crate::domain::keyed_rows::service::KeyedRowsService::new(QuietKit),

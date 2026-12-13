@@ -1,8 +1,7 @@
 //! The `expression_shape` relation of the language: each node under the file's root and the class of nodes structurally equal to
 //! it, from the file's shapes. The root is the file, which no other node equals.
 
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::interface::RustFill;
+use crate::domain::file_view::interface::{ReadFile, RustFill, RustFillRows};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
 use crate::domain::nodes::types::Node;
@@ -21,9 +20,13 @@ pub(crate) struct ExpressionShapeItem;
 
 impl RustFill for ExpressionShapeItem {
     type Relation = ExpressionShape;
+}
 
+impl<I: ryo_language::Instruments, V: ReadFile> RustFillRows<ExpressionShapeItem>
+    for FileViewService<I, V>
+{
     ryo_language::fills! {
-        method ExpressionShapeItem;
+        method ExpressionShapeItem => view;
         fn fill(
             file: &mut RustFile<'_, impl RustShapes>,
             _words: &mut Dictionary<impl ryo_language::Instruments>,
@@ -34,9 +37,9 @@ impl RustFill for ExpressionShapeItem {
                 tree,
                 symbols,
                 model,
-            } = FileViewService.split(file);
+            } = view.split(file);
             let root_kind = kind_bits(Kind::Node(Node::SourceFile));
-            for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
+            for at in view.visited(tree.elements, VisitScope::OwnOnly) {
                 if ElementReadsService.kind_at(tree.elements, at) != root_kind {
                     continue;
                 }

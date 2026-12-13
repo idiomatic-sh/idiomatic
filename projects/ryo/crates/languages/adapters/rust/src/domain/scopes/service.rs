@@ -3,8 +3,7 @@
 use super::interface::Scopes;
 use super::types::Namelessness;
 use super::types::ScopeWriter;
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::ReadFile as _;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{ancestors, child, end, kind, kind_bits, start};
@@ -113,7 +112,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteScopes for ScopeWriter
             kind_bits(Kind::Node(Node::Trait)),
             kind_bits(Kind::Node(Node::Fn)),
         ];
-        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
+        for at in ryo_language::ElementReadsService.visited(tree.elements, VisitScope::OwnOnly) {
             if !wanted.contains(&ryo_language::ElementReadsService.kind_at(tree.elements, at)) {
                 continue;
             }
@@ -151,7 +150,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteScopes for ScopeWriter
             self.instruments,
         );
         let fn_kind = kind_bits(Kind::Node(Node::Fn));
-        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
+        for at in ryo_language::ElementReadsService.visited(tree.elements, VisitScope::OwnOnly) {
             if ryo_language::ElementReadsService.kind_at(tree.elements, at) != fn_kind {
                 continue;
             }
@@ -164,7 +163,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteScopes for ScopeWriter
             };
             rows.write(FunctionRow {
                 id: ryo_language::CellsService.node_id(tree.file, at),
-                name: FileViewService.cell(name, symbols, tree.source, words),
+                name: ryo_language::ElementReadsService.cell(name, symbols, tree.source, words),
                 file: tree.file,
                 span: ryo_language::ByteSpan {
                     start: start(&tree, at),

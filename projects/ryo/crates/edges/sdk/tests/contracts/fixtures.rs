@@ -12,17 +12,16 @@ use ryo::query::{
 use ryo_language::author::types::RootPath;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, Cells as _, CellsService, Connection as _, ConnectionService,
-    Coverage, Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness,
-    FilePackageRow, FileRelation, FileTree, FileTreeWriter, Fill, FillCompleteness, Fillers,
-    FixedNames, Function, FunctionRow, IdentifierTest, Intern as _, KindBits, LanguageBuild,
-    ManifestName, NO_FIELD, NameText, ObservedEntries, Offset, OptionalCapability,
-    ParseConfigurationIdentity, ParsedFile, ParsedVisit, Position, PrimaryFileRole,
-    ProjectContext as _, ProjectContextService, ProjectEngine, ProjectEntries, ProjectError,
-    ProjectFileRows, ProjectRequest, ProjectUse, Recognition, Relation, Resolved, Rows,
-    SkippedDirectory, SourcePath, SourceWords, Symbol, SyntaxCompleteness, TextBytes, TextCarriage,
-    TreeRead as _, TreeWrite as _, UnknownName, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
-    WordForm,
+    AbsenceCause, ByteSlice, Bytes, Cells as _, CellsService, Coverage, Demand, Dictionary,
+    ElementForm, Expansions, FieldNames, FileCompleteness, FilePackageRow, FileRelation, FileTree,
+    FileTreeWriter, Fill, FillCompleteness, FillDispatch as _, Fillers, FixedNames, Function,
+    FunctionRow, IdentifierTest, Intern as _, KindBits, LanguageBuild, ManifestName, NO_FIELD,
+    NameText, ObservedEntries, Offset, OptionalCapability, ParseConfigurationIdentity, ParsedFile,
+    ParsedVisit, Position, PrimaryFileRole, ProjectContext as _, ProjectContextService,
+    ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectUse,
+    Recognition, Relation, Resolved, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol,
+    SyntaxCompleteness, TextBytes, TextCarriage, TreeRead as _, TreeWrite as _, UnknownName,
+    WalkError, WalkKinds, WalkRequest, WalkVocabulary, WordForm,
 };
 use ryo_query::GlobSchema;
 use ryo_query::outbound::scheduler::types::{JobCount, JobNumber, Spread};
@@ -75,6 +74,8 @@ static DEMO_IDENTIFIERS: DemoIdentifiers = DemoIdentifiers;
 pub(crate) struct DemoWalk<K = Off> {
     /// Measurement kit shared with the worker.
     pub(crate) kit: K,
+    /// Worker for the fixture relations.
+    pub(crate) fills: ryo_language::FillService<K>,
     /// Parser configuration identity distinguishing two provider configurations for cache tests.
     pub(crate) config: &'static [u8; 7],
     /// When true, emits a function row even for tokens without the `fn_` prefix.
@@ -89,10 +90,11 @@ impl Default for DemoWalk<Off> {
     }
 }
 
-impl<K> DemoWalk<K> {
+impl<K: Instruments> DemoWalk<K> {
     /// Binds the fixture to the registering edge's kit.
     pub(crate) fn new(kit: K) -> Self {
         Self {
+            fills: ryo_language::FillService::new(kit.clone()),
             kit,
             config: b"demo-v1",
             include_plain: false,
@@ -156,16 +158,20 @@ impl<K: Instruments> Fillers for DemoWalk<K> {
     type Instruments = K;
     type File<'f> = DemoFileState<'f, K>;
     type Renderer = ryo_language::NoSyntaxRenderer;
+    fn renderer(&self) -> &Self::Renderer {
+        &ryo_language::NoSyntaxRenderer
+    }
     ryo_language::each_relation!(all_but_demo);
 
     fn function(
-        instruments: &impl Instruments,
+        &self,
         file: &mut Self::File<'_>,
         words: &mut Dictionary<K>,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ConnectionService.filled::<DemoFunctionItem<K>>(instruments, file, words, demand, rows)
+        self.fills
+            .filled::<DemoFunctionItem<K>>(file, words, demand, rows)
     }
 
     fn completeness(&self, file: &Self::File<'_>) -> FileCompleteness {
@@ -385,16 +391,19 @@ impl Fillers for BetaWalk {
     type Instruments = Off;
     type File<'f> = BetaFileState<'f>;
     type Renderer = ryo_language::NoSyntaxRenderer;
+    fn renderer(&self) -> &Self::Renderer {
+        &ryo_language::NoSyntaxRenderer
+    }
     ryo_language::each_relation!(all_but_demo);
 
     fn function(
-        instruments: &impl Instruments,
+        &self,
         file: &mut Self::File<'_>,
         words: &mut Dictionary<Off>,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ConnectionService.filled::<BetaFunctionItem>(instruments, file, words, demand, rows)
+        ryo_language::FillService::new(Off).filled::<BetaFunctionItem>(file, words, demand, rows)
     }
 
     fn completeness(&self, _file: &Self::File<'_>) -> FileCompleteness {

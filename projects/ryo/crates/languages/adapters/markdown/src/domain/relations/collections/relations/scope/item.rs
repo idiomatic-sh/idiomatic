@@ -3,7 +3,7 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{MarkdownWalk, SectionedFile};
+use crate::domain::file_view::types::{FileViews, MarkdownFile, SectionedFile};
 use crate::domain::model::types::Scoped;
 use crate::domain::model::{interface::Model as _, service::ModelService};
 use crate::domain::nodes::types::Node;
@@ -17,7 +17,7 @@ use ryo_language::{ByteSpan, Scope, ScopeRow, TreeRead as _};
 pub(crate) struct ScopeItem<I>(std::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    ScopeItem<I> => Scope, walk(MarkdownWalk<(), I>) |file, _words, rows, kit| {
+    ScopeItem<I> => Scope, file('f, MarkdownFile<'f, FileViews<I>, I>) |file, _words, rows, kit| {
         let SectionedFile {
             sections,
             syntax,

@@ -1,8 +1,7 @@
 //! The filler of `source-location`: where every element of a walked file is, by its lines, its columns and its bytes. A line ends at
 //! `\n`, at `\r` and at `\r\n`; a column is the bytes from the start of its line; a line is numbered from one.
 
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::interface::RustFill;
+use crate::domain::file_view::interface::{ReadFile, RustFill, RustFillRows};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
 use crate::domain::model::interface::{Model as _, ReadLines as _};
@@ -42,9 +41,13 @@ fn place(starts: &[Offset], offset: Offset) -> LineColumn {
 
 impl RustFill for SourceLocationItem {
     type Relation = SourceLocation;
+}
 
+impl<I: ryo_language::Instruments, V: ReadFile> RustFillRows<SourceLocationItem>
+    for FileViewService<I, V>
+{
     ryo_language::fills! {
-        method SourceLocationItem, kit;
+        method SourceLocationItem, kit => view;
         fn fill(
             file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
             _words: &mut Dictionary<impl ryo_language::Instruments>,
@@ -54,11 +57,11 @@ impl RustFill for SourceLocationItem {
             type Row = <SourceLocation as RelationsItem>::Row;
             let FileParts {
                 tree: owned, model, ..
-            } = FileViewService.split(file);
+            } = view.split(file);
             let tree = &owned;
             let source_bytes: &[u8] = tree.source.into();
             let starts = ModelService.lines(kit).line_starts(tree.source, model);
-            for position in FileViewService.visited(tree.elements, VisitScope::WithExpansions) {
+            for position in view.visited(tree.elements, VisitScope::WithExpansions) {
                 let start = ElementReadsService.start_at(tree.elements, position);
                 let end = ElementReadsService.end_at(tree.elements, position);
                 let span = ByteSpan { start, end };

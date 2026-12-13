@@ -3,7 +3,7 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::GoWalk;
+use crate::domain::file_view::types::GoFile;
 use crate::domain::go_names::interface::GoNames as _;
 use crate::domain::go_names::service::GoNamesService;
 use crate::domain::syntax::service::{kind_bits, node_cell, span_of};
@@ -15,7 +15,7 @@ use ryo_language::{Comment, RelationsItem, TreeRead as _};
 pub(crate) struct CommentItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    CommentItem<I> => Comment, walk(GoWalk<I>) |file, words, rows| {
+    CommentItem<I> => Comment, file('f, GoFile<'f, I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <Comment as RelationsItem>::Row;
         let tree = file.tree;

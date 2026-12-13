@@ -69,6 +69,9 @@ impl<I: instrumentation::Instruments> Fillers for FakeWalk<I> {
     type Instruments = I;
     type File<'f> = FakeFile;
     type Renderer = NoSyntaxRenderer;
+    fn renderer(&self) -> &Self::Renderer {
+        &NoSyntaxRenderer
+    }
     ryo_relations::each_relation!(crate::no_fillers);
 
     fn completeness(&self, file: &Self::File<'_>) -> FileCompleteness {

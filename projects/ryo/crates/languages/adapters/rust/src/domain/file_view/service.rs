@@ -1,19 +1,15 @@
 //! Implementation of `FileView`: splitting a walked Rust file view, iterating positions, and converting cells.
 
-use super::interface::{FileCell, FileView, RustFill};
+use super::interface::{FileCell, FileView, ReadFile, RustFill, RustFillRows};
 use super::types::{FileParts, RustFile, VisitScope};
 use ryo_language::{
-    ByteSlice, ByteSpan, CatalogMembership, DeclarationKind, Dictionary, ElementReads as _,
-    ElementReadsService, Elements, FileId, Flag, Integer, Intern as _, NO_SYMBOL, NodeId,
-    ParameterKind, Position, RelationsItem, Rows, Symbol, SymbolTable as _, SymbolTableService,
-    SymbolText, Symbols, TextBytes, Tree,
+    ByteSlice, ByteSpan, CatalogMembership, DeclarationKind, Dictionary, Elements, FileId, Flag,
+    Integer, Intern as _, NO_SYMBOL, NodeId, ParameterKind, Position, RelationsItem, Rows, Symbol,
+    SymbolTable as _, SymbolTableService, SymbolText, Symbols, TextBytes, Tree,
 };
 
-/// Stateless service implementing `FileView`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct FileViewService;
-
-impl FileView for FileViewService {
+/// Add Rust-specific file operations to the worker’s element reader.
+impl<E: ryo_language::ElementReads> ReadFile for E {
     fn split<'a>(
         &self,
         file: &'a mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
@@ -30,10 +26,9 @@ impl FileView for FileViewService {
     }
 
     fn visited(&self, elements: &Elements, scope: VisitScope) -> impl Iterator<Item = Position> {
-        let own =
-            u32::try_from(ElementReadsService.positions(elements).count()).unwrap_or(u32::MAX);
+        let own = u32::try_from(self.positions(elements).count()).unwrap_or(u32::MAX);
         let end = match scope {
-            VisitScope::WithExpansions => u32::from(ElementReadsService.end_of(elements)),
+            VisitScope::WithExpansions => u32::from(self.end_of(elements)),
             VisitScope::OwnOnly => own,
         };
         (0_u32..end).map(Position::from)
@@ -51,24 +46,67 @@ impl FileView for FileViewService {
     {
         value.cell(symbols, source, words)
     }
+}
+/// Per-worker dispatcher for the typed Rust relation readers.
+pub(crate) struct FileViewService<I, V> {
+    /// Recorder selected with the walk.
+    pub(crate) instruments: I,
+    /// Reader selected at the same composition root.
+    pub(crate) view: V,
+}
 
+impl<I: ryo_language::Instruments, V> FileViewService<I, V> {
+    /// Bind the view and recorder once for this walk.
+    #[must_use = "retain the dispatcher on the walk"]
+    pub(crate) const fn new(view: V, instruments: I) -> Self {
+        Self { instruments, view }
+    }
+}
+
+impl<I: ryo_language::Instruments, V: ReadFile> ReadFile for FileViewService<I, V> {
+    fn split<'a>(
+        &self,
+        file: &'a mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
+    ) -> FileParts<'a> {
+        self.view.split(file)
+    }
+
+    fn visited(&self, elements: &Elements, scope: VisitScope) -> impl Iterator<Item = Position> {
+        self.view.visited(elements, scope)
+    }
+    fn cell<T>(
+        &self,
+        value: T,
+        symbols: &Symbols,
+        source: ByteSlice<'_>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
+    ) -> T
+    where
+        T: FileCell,
+    {
+        self.view.cell(value, symbols, source, words)
+    }
+}
+impl<I: ryo_language::Instruments, V: ReadFile> FileView for FileViewService<I, V> {
     fn fill_relation<F>(
         &self,
-        instruments: &impl ryo_language::Instruments,
         file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<<F::Relation as RelationsItem>::Row>,
     ) where
         F: RustFill,
+        Self: RustFillRows<F>,
         CatalogMembership: From<[F::Relation; 0]>,
     {
-        let start = instruments.enter(ryo_language::PointName::from(concat!(
-            module_path!(),
-            stringify!(::),
-            stringify!(FileViewService.fill_relation)
-        )));
-        F::fill(instruments, file, words, rows);
-        instruments.leave(start, &[]);
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(FileViewService.fill_relation)
+            )));
+        <Self as RustFillRows<F>>::fill(self, file, words, rows);
+        self.instruments.leave(start, &[]);
     }
 }
 

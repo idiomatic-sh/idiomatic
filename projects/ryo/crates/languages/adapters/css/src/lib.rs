@@ -17,11 +17,14 @@ use crate::outbound::syntax::interface::SyntaxPort;
 use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageRegistration};
 
 /// Builds the concrete CSS walk wired with its `cssparser` adapter and measuring kit.
-fn build_walk<I>(instruments: I) -> CssWalk<WalkPorts<impl SyntaxPort<I>, I>, I>
+fn build_walk<I>(
+    instruments: I,
+) -> CssWalk<WalkPorts<impl SyntaxPort<I>, I>, I, ryo_language::FillService<I>>
 where
     I: Instruments,
 {
     CssWalk {
+        fills: ryo_language::FillService::new(instruments.clone()),
         views: FileViewService.opener(instruments.clone()),
         ports: WalkPorts {
             language: domain::language::service::LanguageService::new(instruments.clone()),

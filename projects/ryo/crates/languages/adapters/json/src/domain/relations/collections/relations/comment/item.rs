@@ -4,7 +4,7 @@
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::JsonWalk;
+use crate::domain::file_view::types::{FileViews, JsonFile};
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::walked_values::interface::WalkedValues as _;
@@ -15,7 +15,7 @@ use ryo_language::{Comment, Flag, RelationsItem, TreeRead as _};
 pub(crate) struct CommentItem<I>(std::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    CommentItem<I> => Comment, walk(JsonWalk<(), I>) |file, words, rows| {
+    CommentItem<I> => Comment, file('f, JsonFile<'f, FileViews<I>, I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <Comment as RelationsItem>::Row;
         let syntax = file.syntax;

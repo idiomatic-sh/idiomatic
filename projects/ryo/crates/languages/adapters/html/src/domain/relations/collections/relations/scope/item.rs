@@ -1,6 +1,6 @@
 //! The `scope` relation, read from the HTML DOM.
 
-use crate::domain::file_view::types::HtmlWalk;
+use crate::domain::file_view::types::HtmlFile;
 use crate::domain::walked_values::interface::WalkedValues as _;
 use crate::domain::walked_values::service::WalkedValuesService;
 use ryo_language::Scope;
@@ -9,7 +9,7 @@ use ryo_language::Scope;
 pub(crate) struct ScopeItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    ScopeItem<I> => Scope, walk(HtmlWalk<(), I>) |file, _words, rows, kit| {
+    ScopeItem<I> => Scope, file('f, HtmlFile<'f, I>) |file, _words, rows, kit| {
         WalkedValuesService::new(kit).scope_rows(file, rows);
     }
 }

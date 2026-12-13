@@ -10,8 +10,13 @@ use crate::outbound::syntax::interface::SyntaxPort;
 
 /// The `walk` use case over the language's real `cssparser` adapter.
 #[must_use = "builds the concrete CSS walk for crate unit tests"]
-pub(crate) fn walk() -> CssWalk<WalkPorts<impl SyntaxPort<QuietKit>, QuietKit>, QuietKit> {
+pub(crate) fn walk() -> CssWalk<
+    WalkPorts<impl SyntaxPort<QuietKit>, QuietKit>,
+    QuietKit,
+    ryo_language::FillService<QuietKit>,
+> {
     CssWalk {
+        fills: ryo_language::FillService::new(QuietKit),
         views: FileViewService.opener(QuietKit),
         ports: WalkPorts {
             language: crate::domain::language::service::LanguageService::new(QuietKit),

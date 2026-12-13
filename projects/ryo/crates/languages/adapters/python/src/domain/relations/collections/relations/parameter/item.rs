@@ -3,11 +3,11 @@
 
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
-use crate::domain::model_view::types::PythonWalk;
 use crate::domain::name_facts::interface::NameFacts as _;
 use crate::domain::name_facts::service::NameFactsService;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
+use crate::domain::relations::types::PythonFile;
 
 use crate::domain::node::types::Numbered;
 use crate::domain::nodes::types::Node;
@@ -20,7 +20,7 @@ pub(crate) struct ParameterItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `parameter` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    ParameterItem<I> => ryo_language::Parameter, walk(PythonWalk<I>) |file, words, rows| {
+    ParameterItem<I> => ryo_language::Parameter, file('f, PythonFile<'f, I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::Parameter as ryo_language::RelationsItem>::Row;
         let memo = &mut file.model.words.get_mut().fixed;

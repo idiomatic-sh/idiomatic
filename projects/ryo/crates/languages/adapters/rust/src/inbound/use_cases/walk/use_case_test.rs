@@ -286,26 +286,51 @@ fn probe_error_closes_span() -> &'static str {
 
 /// Checks the public fill answer and the nested production instrumentation together.
 fn probe_demand_columns() -> Result<&'static str, WalkError> {
+    const ITEM: &str =
+        "ryo_rust::domain::relations::collections::relations::function::item::FunctionItem.fill";
     for point in [
         "rust.walk.syntax",
         "ryo_rust::domain::fields::service::FieldClassifier.classify",
         "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::adapter::SyntaxRaApSyntaxAdapter.read",
         "ryo_rust::inbound::use_cases::walk::service::function",
         "ryo_rust::domain::file_view::service::FileViewService.fill_relation",
-        "ryo_rust::domain::relations::collections::relations::function::item::FunctionItem.fill",
+        ITEM,
     ] {
         let kit = CountingKit {
             point: Some(point.into()),
             ..CountingKit::default()
         };
-        let summary = FillProbe::new(&walk_with(kit.clone()), kit.clone()).fill(
+        // The fact source has its own recorder. Only the walk owns these provider points.
+        let caller = CountingKit {
+            point: Some(point.into()),
+            ..CountingKit::default()
+        };
+        let summary = FillProbe::new(&walk_with(kit.clone()), caller.clone()).fill(
             SourcePath::from("sample.rs"),
             SyntaxSource(b"fn alpha() {}"),
             Relation::Function,
             all_columns(Count::from(4_usize)),
         )?;
+        if point == ITEM {
+            assert_eq!(kit.components.load(Ordering::Relaxed), 1, "item dispatch");
+            assert_eq!(
+                caller.components.load(Ordering::Relaxed),
+                0,
+                "caller dispatch"
+            );
+        }
         assert_eq!(kit.enters.load(Ordering::Relaxed), 1, "enter {point}");
         assert_eq!(kit.leaves.load(Ordering::Relaxed), 1, "leave {point}");
+        assert_eq!(
+            caller.enters.load(Ordering::Relaxed),
+            0,
+            "caller entered {point}"
+        );
+        assert_eq!(
+            caller.leaves.load(Ordering::Relaxed),
+            0,
+            "caller left {point}"
+        );
         assert_eq!(classify_fill(&summary), "asked,4,1");
     }
     Ok("asked,4,1")

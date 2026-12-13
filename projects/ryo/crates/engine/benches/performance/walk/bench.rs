@@ -15,9 +15,9 @@ use ryo_language::connection::concepts::vocabulary::types::{
 };
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    AbsenceCause, Bytes, Cells as _, CellsService, Connection as _, ConnectionService, Coverage,
-    Demand, ElementForm, Expansions, FactSource as _, FileCompleteness, FilePath, FileProject,
-    FileRelation, FileTree, FileTreeWriter, Fill, FillCompleteness, FillItem, Fillers, FixedNames,
+    AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, ElementForm, Expansions,
+    FactSource as _, FileCompleteness, FilePath, FileProject, FileRelation, FileTree,
+    FileTreeWriter, Fill, FillCompleteness, FillDispatch as _, FillItem, Fillers, FixedNames,
     Function, FunctionRow, Intern as _, KindBits, LanguageNaming, LanguageNumber, ManifestName,
     ManifestText, NameText, NoteRequest, ObservedEntries, ObservedEntryState, OptionalCapability,
     ParsedFile, ParsedVisit, PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError,
@@ -154,10 +154,13 @@ pub(crate) struct WalkFile<'f, I>(FileId, &'f [(u32, u32)], Option<&'f FileTree<
 /// Function filler for [`ScanWalk`] emitting one [`FunctionRow`] per token in the corpus tree.
 struct FunctionFill<I>(std::marker::PhantomData<I>);
 impl<I: Instruments> FillItem for FunctionFill<I> {
-    type Walk = ScanWalk<I>;
+    type File<'f> = WalkFile<'f, I>;
+    type Instruments = I;
     type Relation = Function;
+}
+impl<I: Instruments> ryo_language::FillRows<FunctionFill<I>> for ryo_language::FillService<I> {
     fn fill(
-        _instruments: &impl Instruments,
+        &self,
         file: &mut WalkFile<'_, I>,
         words: &mut Dictionary<I>,
         rows: &mut impl Rows<FunctionRow>,
@@ -190,10 +193,13 @@ impl<I: Instruments> FillItem for FunctionFill<I> {
 /// Token-link filler for [`ScanWalk`].
 struct TokenLinkFill<I>(std::marker::PhantomData<I>);
 impl<I: Instruments> FillItem for TokenLinkFill<I> {
-    type Walk = ScanWalk<I>;
+    type File<'f> = WalkFile<'f, I>;
+    type Instruments = I;
     type Relation = TokenLink;
+}
+impl<I: Instruments> ryo_language::FillRows<TokenLinkFill<I>> for ryo_language::FillService<I> {
     fn fill(
-        _instruments: &impl Instruments,
+        &self,
         file: &mut WalkFile<'_, I>,
         _: &mut Dictionary<I>,
         rows: &mut impl Rows<TokenLinkRow>,
@@ -274,29 +280,35 @@ pub(crate) fn fill_functions(
 
 /// Corpus-backed [`WalkUseCase`] replaying file trees, `function`, and `token-link` rows.
 #[derive(Clone)]
-pub(crate) struct ScanWalk<I>(pub Arc<HashMap<u32, FixtureFile>>, pub I);
+pub(crate) struct ScanWalk<I>(
+    pub Arc<HashMap<u32, FixtureFile>>,
+    pub ryo_language::FillService<I>,
+);
 impl<I: Instruments> Fillers for ScanWalk<I> {
     type Instruments = I;
     type File<'f> = WalkFile<'f, I>;
     type Renderer = ryo_language::NoSyntaxRenderer;
+    fn renderer(&self) -> &Self::Renderer {
+        &ryo_language::NoSyntaxRenderer
+    }
     ryo_relations::each_relation!(fill_only_bench_relations);
     fn function(
-        instruments: &impl Instruments,
+        &self,
         file: &mut Self::File<'_>,
         words: &mut Dictionary<I>,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ConnectionService.filled::<FunctionFill<I>>(instruments, file, words, demand, rows)
+        self.1.filled::<FunctionFill<I>>(file, words, demand, rows)
     }
     fn token_link(
-        instruments: &impl Instruments,
+        &self,
         file: &mut Self::File<'_>,
         words: &mut Dictionary<I>,
         demand: &Demand,
         rows: &mut impl Rows<TokenLinkRow>,
     ) -> Fill {
-        ConnectionService.filled::<TokenLinkFill<I>>(instruments, file, words, demand, rows)
+        self.1.filled::<TokenLinkFill<I>>(file, words, demand, rows)
     }
     fn completeness(&self, _: &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {

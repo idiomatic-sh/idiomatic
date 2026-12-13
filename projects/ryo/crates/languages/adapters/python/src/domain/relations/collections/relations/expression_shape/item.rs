@@ -7,7 +7,6 @@ use crate::domain::expression_shapes::interface::{
     ExpressionShapes as _, WriteExpressionShapes as _,
 };
 use crate::domain::expression_shapes::service::ExpressionShapesService;
-use crate::domain::model_view::types::PythonWalk;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::relations::types::PythonFile;
@@ -65,7 +64,7 @@ fn shaped(
 // The engine fills `expression-shape` from the walked file: every row of the file, or the row of one expression, read from the
 // class the file's shapes give it.
 ryo_language::fills! {
-    ExpressionShapeItem<I> => ryo_language::ExpressionShape, walk(PythonWalk<I>) |file, words, rows, kit| {
+    ExpressionShapeItem<I> => ryo_language::ExpressionShape, file('f, PythonFile<'f, I>) |file, words, rows, kit| {
         if told_whole(file, rows) == ryo_language::SyntaxCompleteness::Incomplete {
             return;
         }

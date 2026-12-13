@@ -16,11 +16,11 @@ use ryo::query::{
 };
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    AbsenceCause, Bytes, Cells as _, CellsService, Connection as _, ConnectionService, Coverage,
-    Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileRelation,
-    FileTree, FileTreeWriter, Fill, FillCompleteness, Fillers, FixedNames, Function, FunctionRow,
-    Intern as _, KindBits, LanguageBuild, ManifestName, NO_FIELD, NameText, ObservedEntries,
-    Offset, OptionalCapability, ParseConfigurationIdentity, ParsedFile, ParsedVisit, Position,
+    AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, Dictionary, ElementForm,
+    Expansions, FieldNames, FileCompleteness, FileRelation, FileTree, FileTreeWriter, Fill,
+    FillCompleteness, FillDispatch as _, Fillers, FixedNames, Function, FunctionRow, Intern as _,
+    KindBits, LanguageBuild, ManifestName, NO_FIELD, NameText, ObservedEntries, Offset,
+    OptionalCapability, ParseConfigurationIdentity, ParsedFile, ParsedVisit, Position,
     PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest,
     ProjectUse, Recognition, Relation, Resolved, Rows, SkippedDirectory, SourcePath, SourceWords,
     Symbol, SyntaxCompleteness, TextBytes, TextCarriage, TreeRead as _, TreeWrite as _,
@@ -92,16 +92,20 @@ impl Fillers for AllocDemoWalk {
     type Instruments = InstrumentsOff;
     type File<'f> = AllocFileState<'f>;
     type Renderer = ryo_language::NoSyntaxRenderer;
+    fn renderer(&self) -> &Self::Renderer {
+        &ryo_language::NoSyntaxRenderer
+    }
     ryo_language::each_relation!(all_but_alloc);
 
     fn function(
-        instruments: &impl ryo_language::Instruments,
+        &self,
         file: &mut Self::File<'_>,
         words: &mut Dictionary<InstrumentsOff>,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ConnectionService.filled::<AllocFunctionItem>(instruments, file, words, demand, rows)
+        ryo_language::FillService::new(InstrumentsOff)
+            .filled::<AllocFunctionItem>(file, words, demand, rows)
     }
 
     fn completeness(&self, _file: &Self::File<'_>) -> FileCompleteness {

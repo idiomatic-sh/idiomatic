@@ -6,8 +6,7 @@ use super::types::DeclarationWriter;
 use crate::domain::bindings::interface::Bindings as _;
 use crate::domain::bindings::service::BindingsService;
 use crate::domain::bindings::types::PossibleConstant;
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::ReadFile as _;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::implementations::interface::{Implementations as _, Index as _};
 use crate::domain::implementations::service::ImplementationsService;
@@ -482,7 +481,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteDeclarations
             kind_bits(Kind::Node(Node::Impl)),
             kind_bits(Kind::Node(Node::Label)),
         ];
-        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
+        for at in ryo_language::ElementReadsService.visited(tree.elements, VisitScope::OwnOnly) {
             if !wanted.contains(&ryo_language::ElementReadsService.kind_at(tree.elements, at)) {
                 continue;
             }
@@ -498,9 +497,24 @@ impl<I: ryo_language::Instruments> super::interface::WriteDeclarations
                         id: ryo_language::CellsService
                             .node_id(tree.file, DeclarationsService.identity(&declared, at)),
                         kind: DeclarationsService.declaration_kind(declared.declared),
-                        refinement: FileViewService.cell(refinement, symbols, tree.source, words),
-                        name: FileViewService.cell(declared.name, symbols, tree.source, words),
-                        owner: FileViewService.cell(owner, symbols, tree.source, words),
+                        refinement: ryo_language::ElementReadsService.cell(
+                            refinement,
+                            symbols,
+                            tree.source,
+                            words,
+                        ),
+                        name: ryo_language::ElementReadsService.cell(
+                            declared.name,
+                            symbols,
+                            tree.source,
+                            words,
+                        ),
+                        owner: ryo_language::ElementReadsService.cell(
+                            owner,
+                            symbols,
+                            tree.source,
+                            words,
+                        ),
                         file: tree.file,
                         span: DeclarationsService.declaration_span(&declared),
                     });
@@ -537,7 +551,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteDeclarations
             kind_bits(Kind::Node(Node::Trait)),
             kind_bits(Kind::Node(Node::Impl)),
         ];
-        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
+        for at in ryo_language::ElementReadsService.visited(tree.elements, VisitScope::OwnOnly) {
             if !wanted.contains(&ryo_language::ElementReadsService.kind_at(tree.elements, at)) {
                 continue;
             }
@@ -553,7 +567,12 @@ impl<I: ryo_language::Instruments> super::interface::WriteDeclarations
                     rows.write(InheritsRow {
                         occurrence: ryo_language::CellsService.node_id(tree.file, bound.contract),
                         declaration: ryo_language::CellsService.node_id(tree.file, at),
-                        target: FileViewService.cell(bound.target, symbols, tree.source, words),
+                        target: ryo_language::ElementReadsService.cell(
+                            bound.target,
+                            symbols,
+                            tree.source,
+                            words,
+                        ),
                         file: tree.file,
                         span: ryo_language::ByteSpan {
                             start: start(&tree, bound.contract),
@@ -569,7 +588,12 @@ impl<I: ryo_language::Instruments> super::interface::WriteDeclarations
                     occurrence: ryo_language::CellsService.node_id(tree.file, implemented.contract),
                     declaration: ryo_language::CellsService
                         .node_id(tree.file, implemented.declaration),
-                    target: FileViewService.cell(implemented.target, symbols, tree.source, words),
+                    target: ryo_language::ElementReadsService.cell(
+                        implemented.target,
+                        symbols,
+                        tree.source,
+                        words,
+                    ),
                     file: tree.file,
                     span: ryo_language::ByteSpan {
                         start: start(&tree, implemented.contract),

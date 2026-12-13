@@ -13,7 +13,7 @@ use crate::domain::unresolved_names::types::Unresolved;
 
 use crate::domain::nodes::types::Node;
 
-use crate::domain::model_view::types::PythonWalk;
+use crate::domain::relations::types::PythonFile;
 use crate::domain::syntax::types::Kind;
 
 use crate::domain::model_view::types::ModelPart;
@@ -28,7 +28,7 @@ pub(crate) struct StaticCallItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `static-call` from the walked file: every call, by the dotted name it calls.
 ryo_language::fills! {
-    StaticCallItem<I> => ryo_language::StaticCall, walk(PythonWalk<I>) |file, words, rows, kit| {
+    StaticCallItem<I> => ryo_language::StaticCall, file('f, PythonFile<'f, I>) |file, words, rows, kit| {
         /// One row of the relation.
         type Row = <ryo_language::StaticCall as ryo_language::RelationsItem>::Row;
         let children = NodeService.children(kit);

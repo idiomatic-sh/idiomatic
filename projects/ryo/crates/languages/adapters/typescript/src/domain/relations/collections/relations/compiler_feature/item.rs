@@ -3,7 +3,7 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::TypeScriptWalk;
+use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::language::constants::TYPESCRIPT_SYNTAX;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::TYPESCRIPT_SYNTAX_FLAG;
@@ -18,7 +18,7 @@ pub(crate) struct CompilerFeatureItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `compiler-feature` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    CompilerFeatureItem<I> => ryo_language::CompilerFeature, walk(TypeScriptWalk<I>) |file, words, rows| {
+    CompilerFeatureItem<I> => ryo_language::CompilerFeature, file('f, TypeScriptFile<'f, I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::CompilerFeature as ryo_language::RelationsItem>::Row;
         let file = &*file;

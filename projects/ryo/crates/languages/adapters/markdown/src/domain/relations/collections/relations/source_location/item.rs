@@ -2,7 +2,7 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::MarkdownWalk;
+use crate::domain::file_view::types::{FileViews, MarkdownFile};
 use ryo_language::{
     ByteSlice, Integer, Offset, Position, SourceLocation, SourceLocationRow, TreeRead as _,
 };
@@ -48,7 +48,7 @@ fn place(starts: &[Offset], offset: Offset) -> LineColumn {
 }
 
 ryo_language::fills! {
-    SourceLocationItem<I> => SourceLocation, walk(MarkdownWalk<(), I>) |file, _words, rows| {
+    SourceLocationItem<I> => SourceLocation, file('f, MarkdownFile<'f, FileViews<I>, I>) |file, _words, rows| {
         let syntax = file.syntax;
         fill_line_starts(syntax.text, file.line_starts);
         let count = u32::try_from(usize::from(syntax.table.element_count())).unwrap_or(u32::MAX);

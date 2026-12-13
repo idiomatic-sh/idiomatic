@@ -12,8 +12,10 @@ use crate::outbound::syntax::interface::SyntaxPort;
 
 /// The `walk` use case over the language's real syntax adapter.
 #[must_use = "returns the HTML walk use case wired with the real SWC adapter"]
-pub(crate) fn walk() -> HtmlWalk<WalkPorts<impl SyntaxPort, QuietKit>, QuietKit> {
+pub(crate) fn walk()
+-> HtmlWalk<WalkPorts<impl SyntaxPort, QuietKit>, QuietKit, ryo_language::FillService<QuietKit>> {
     HtmlWalk {
+        fills: ryo_language::FillService::new(QuietKit),
         views: FileViewService.opener(QuietKit),
         ports: WalkPorts {
             language: crate::domain::language::service::LanguageService::new(QuietKit),

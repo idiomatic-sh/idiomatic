@@ -4,12 +4,12 @@ use crate::screen_fixture::DEMO_IDENTIFIERS;
 use instrumentation::Instruments;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    AbsenceCause, Bytes, Cells as _, CellsService, Connection as _, ConnectionService, Coverage,
-    Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FilePath,
-    FileProject, FileRelation, FileTree, FileTreeWriter, Fill, FillCompleteness, Fillers,
-    FixedNames, Function, FunctionRow, Intern as _, KindBits, LanguageBuild, LanguageConnection,
-    ManifestName, Missing, NO_FIELD, NameText, NumberedWalk, ObservedEntries, ObservedEntryState,
-    Offset, OptionalCapability, ParseConfigurationIdentity, ParsedFile, ParsedVisit, Position,
+    AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, Dictionary, ElementForm,
+    Expansions, FieldNames, FileCompleteness, FilePath, FileProject, FileRelation, FileTree,
+    FileTreeWriter, Fill, FillCompleteness, FillDispatch as _, Fillers, FixedNames, Function,
+    FunctionRow, Intern as _, KindBits, LanguageBuild, LanguageConnection, ManifestName, Missing,
+    NO_FIELD, NameText, NumberedWalk, ObservedEntries, ObservedEntryState, Offset,
+    OptionalCapability, ParseConfigurationIdentity, ParsedFile, ParsedVisit, Position,
     PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest,
     ProjectSearchScope, ProjectUse, Recognition, Relation, ReportText, Resolved, Rows,
     SkippedDirectory, SourcePath, SourceWords, Symbol, SyntaxCompleteness, TextBytes, TextCarriage,
@@ -33,7 +33,7 @@ pub(crate) const FIELD_NAME: u16 = 1;
 
 /// Local language walk double supporting complete, syntax-recovered, partial, duplicate, and faulted files.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct DemoWalk<I>(pub(crate) I);
+pub(crate) struct DemoWalk<I>(pub(crate) ryo_language::FillService<I>);
 
 /// Per-file state lent to `DemoWalk`'s fillers.
 pub(crate) struct DemoFileState<'f, I> {
@@ -117,16 +117,20 @@ impl<I: Instruments> Fillers for DemoWalk<I> {
     type Instruments = I;
     type File<'f> = DemoFileState<'f, I>;
     type Renderer = ryo_language::NoSyntaxRenderer;
+    fn renderer(&self) -> &Self::Renderer {
+        &ryo_language::NoSyntaxRenderer
+    }
     ryo_language::each_relation!(all_but_demo);
 
     fn function(
-        instruments: &impl Instruments,
+        &self,
         file: &mut Self::File<'_>,
         words: &mut Dictionary<I>,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ConnectionService.filled::<DemoFunctionItem<I>>(instruments, file, words, demand, rows)
+        self.0
+            .filled::<DemoFunctionItem<I>>(file, words, demand, rows)
     }
 
     fn completeness(&self, file: &Self::File<'_>) -> FileCompleteness {
@@ -337,7 +341,7 @@ where
     I: Instruments,
 {
     let walk = NumberedWalk::new(
-        DemoWalk(kit.clone()),
+        DemoWalk(ryo_language::FillService::new(kit.clone())),
         ryo_symbols::DictionaryFactory::new(kit.clone()),
         kit,
     )

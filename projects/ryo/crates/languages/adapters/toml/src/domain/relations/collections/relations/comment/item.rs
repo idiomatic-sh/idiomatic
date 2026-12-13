@@ -2,7 +2,7 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::TomlWalk;
+use crate::domain::file_view::types::{FileViews, TomlFile};
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
@@ -12,7 +12,7 @@ use ryo_language::{Comment, CommentRow, Flag, NameText, TreeRead as _};
 pub(crate) struct CommentItem<I>(std::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    CommentItem<I> => Comment, walk(TomlWalk<(), I>) |file, words, rows| {
+    CommentItem<I> => Comment, file('f, TomlFile<'f, FileViews<I>, I>) |file, words, rows| {
         let syntax = file.syntax;
         for &id in syntax.table.ids_of_kind(kind_bits(Kind::Token(Token::Comment))) {
             // The comment's text is what follows its `#`.

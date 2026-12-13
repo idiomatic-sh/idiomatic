@@ -967,10 +967,9 @@ fn distinct_native_cache_directories_and_configuration_identities_stay_isolated(
     let shared_store = dir.path().join("shared-cache");
     let linter_v1 = Linter::new(
         demo_registrations(DemoWalk {
-            kit: InstrumentsOff,
             config: b"demo-v1",
             include_plain: false,
-            uses_project: false,
+            ..DemoWalk::new(InstrumentsOff)
         })
         .expect("demo v1"),
         WorkerPool::current_thread(InstrumentsOff),
@@ -978,10 +977,9 @@ fn distinct_native_cache_directories_and_configuration_identities_stay_isolated(
     );
     let linter_v2 = Linter::new(
         demo_registrations(DemoWalk {
-            kit: InstrumentsOff,
             config: b"demo-v2",
             include_plain: true,
-            uses_project: false,
+            ..DemoWalk::new(InstrumentsOff)
         })
         .expect("demo v2"),
         WorkerPool::current_thread(InstrumentsOff),

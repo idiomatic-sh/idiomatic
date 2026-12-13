@@ -1,6 +1,6 @@
 //! TypeScript `flow_block` rows: the basic blocks of the file's control flow graphs, numbered from zero, as the read kept them from `oxc_semantic`'s graph.
 
-use crate::domain::file_view::types::TypeScriptWalk;
+use crate::domain::file_view::types::TypeScriptFile;
 use ryo_language::Integer;
 
 /// Reads the `flow-block` rows of one TypeScript file from the graphs its read kept.
@@ -8,7 +8,7 @@ pub(crate) struct FlowBlockItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `flow-block` from the walked file: every block of the file's control flow graphs, once.
 ryo_language::fills! {
-    FlowBlockItem<I> => ryo_language::FlowBlock, walk(TypeScriptWalk<I>) |file, _words, rows| {
+    FlowBlockItem<I> => ryo_language::FlowBlock, file('f, TypeScriptFile<'f, I>) |file, _words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::FlowBlock as ryo_language::RelationsItem>::Row;
         let Some(flow) = &file.flow else {

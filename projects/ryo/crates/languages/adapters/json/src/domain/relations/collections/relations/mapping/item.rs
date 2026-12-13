@@ -4,7 +4,7 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{JsonWalk, ModelledFile};
+use crate::domain::file_view::types::{FileViews, JsonFile, ModelledFile};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
@@ -16,7 +16,7 @@ use ryo_language::{Mapping, RelationsItem, TreeRead as _};
 pub(crate) struct MappingItem<I>(std::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    MappingItem<I> => Mapping, walk(JsonWalk<(), I>) |file, _words, rows| {
+    MappingItem<I> => Mapping, file('f, JsonFile<'f, FileViews<I>, I>) |file, _words, rows| {
         /// One row of the relation.
         type Row = <Mapping as RelationsItem>::Row;
         let ModelledFile { model, syntax } = WalkedValuesService.modelled(file);

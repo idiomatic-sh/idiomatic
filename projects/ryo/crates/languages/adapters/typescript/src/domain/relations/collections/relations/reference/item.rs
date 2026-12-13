@@ -2,7 +2,7 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::TypeScriptWalk;
+use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::interface::NameFacts as _;
 use crate::domain::name_facts::service::NameFactsService;
 use crate::domain::name_facts::types::NameReference;
@@ -18,7 +18,7 @@ pub(crate) struct ReferenceItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `reference` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    ReferenceItem<I> => ryo_language::Reference, walk(TypeScriptWalk<I>) |file, words, rows| {
+    ReferenceItem<I> => ryo_language::Reference, file('f, TypeScriptFile<'f, I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::Reference as ryo_language::RelationsItem>::Row;
         let file = &*file;

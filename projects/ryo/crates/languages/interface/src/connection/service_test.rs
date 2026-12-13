@@ -180,7 +180,7 @@ compact_methods! {
     }
     fn verify_render_outcomes() {
         let (mut state, mut words, context) = (MockState::new(0_u32), DictionaryFactory::new(Off).layer(&FrozenDictionary::default()), RenderContext::from("expr".to_owned()));
-        let sources = WalkFiles::new(&MockWalk(std::marker::PhantomData), &Off);
+        let walk = MockWalk::new(Off, 3); let sources = WalkFiles::new(&walk, &Off);
         let mut source = sources.file_source(&mut state);
         let mut render = |node: u32| source.render(RenderRequest { node: Position::from(node), context: &context }, &mut words);
         assert!(matches!(render(0_u32), Ok(RenderOutcome::Rendered(_))), "rendered");
@@ -195,7 +195,7 @@ compact_methods! {
         let mut store = test_tables::open_worker(probe.clone());
         let prepared = store.prepare(&token_link_shape());
         let (mut state, mut words) = (MockState::new(7_u32), DictionaryFactory::new(Off).layer(&FrozenDictionary::default()));
-        let sources = WalkFiles::new(&MockWalk(std::marker::PhantomData), &Off);
+        let walk = MockWalk::new(Off, 3); let sources = WalkFiles::new(&walk, &Off);
         let mut source = sources.file_source(&mut state);
         for demand in demands {
             probe.reset();
@@ -219,7 +219,7 @@ compact_methods! {
         let prepared = store.prepare(&token_link_shape());
         let kit = instrumentation::recording::Recorder::default();
         let (mut state, mut words) = (MockState::new(4_u32), DictionaryFactory::new(kit.clone()).layer(&FrozenDictionary::default()));
-        let sources = WalkFiles::new(&MockWalk(std::marker::PhantomData), &kit);
+        let walk = MockWalk::new(kit.clone(), 3); let sources = WalkFiles::new(&walk, &kit);
         let mut source = sources.file_source(&mut state);
         let mut expect = |rel: Relation, demand: &Demand, want: (FactAnswer, usize)| {
             let mut sink = store.write_filled(&prepared);
@@ -264,7 +264,7 @@ compact_methods! {
         let mut state = MockState::new(2_u32);
         let mut named_words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
         let mut run_named = |mock: &mut MockState| {
-            let sources = WalkFiles::new(&MockWalk(std::marker::PhantomData), &Off);
+            let walk = MockWalk::new(Off, 3); let sources = WalkFiles::new(&walk, &Off);
             let mut source = sources.file_source(mock);
             let (mut sink_a, mut sink_b) = (store.write_filled(&prepared), store.write_filled(&prepared));
             let req = NamedRequest { relations: &[&SCHEMA_A, &SCHEMA_B], words: &mut named_words };
@@ -294,26 +294,39 @@ compact_methods! {
     }
 }
 
-struct MockWalk<I>(std::marker::PhantomData<I>);
+struct MockWalk<I> {
+    fills: crate::FillService<I>,
+    link_count: u32,
+}
+
+impl<I: Instruments> MockWalk<I> {
+    fn new(kit: I, link_count: u32) -> Self {
+        Self {
+            fills: crate::FillService::new(kit),
+            link_count,
+        }
+    }
+}
 struct MockState {
+    link_count: u32,
     file: FileId,
     short_named: bool,
     seen_renders: Vec<Position>,
 }
 impl MockState {
     compact_methods! {
-        fn new(file: u32) -> Self { Self { file: FileId::from(file), short_named: false, seen_renders: Vec::new() } }
+        fn new(file: u32) -> Self { Self { link_count: 0, file: FileId::from(file), short_named: false, seen_renders: Vec::new() } }
     }
 }
 
 struct TokenLinkFill<I>(std::marker::PhantomData<I>);
 crate::fills! {
     TokenLinkFill<I> => TokenLink, walk(MockWalk<I>) |file, _words, rows| {
-        for index in 0_u32..3_u32 { rows.write(link_row(file.file, index)); }
+        for index in 0_u32..file.link_count { rows.write(link_row(file.file, index)); }
     }
     key(Column::TokenLink(TokenLinkColumn::Source)) |file, _words, key, rows| {
         let pos = u32::from(CellsService.node_position(ryo_relations::NodeId::from(u64::from(key))));
-        if pos < 3_u32 { rows.write(link_row(file.file, pos)); }
+        if pos < file.link_count { rows.write(link_row(file.file, pos)); }
     }
 }
 
@@ -331,6 +344,7 @@ impl<I: Instruments> SyntaxRenderer<MockWalk<I>> for MockWalk<I> {
     const SUPPORT: RenderSupport = RenderSupport::Supported;
 
     fn render(
+        &self,
         file: &mut MockState,
         request: RenderRequest<'_>,
         words: &mut Dictionary<I>,
@@ -351,6 +365,9 @@ impl<I: Instruments> Fillers for MockWalk<I> {
     type Instruments = I;
     type File<'f> = MockState;
     type Renderer = Self;
+    fn renderer(&self) -> &Self::Renderer {
+        self
+    }
     ryo_relations::each_relation!(no_fillers_except_token_link_group);
 
     fn named<Sink>(&self) -> crate::NamedFills<Self, Sink>
@@ -391,8 +408,10 @@ impl<I: Instruments> Fillers for MockWalk<I> {
     }
 
     compact_methods! {
-        fn token_link(instruments: &impl Instruments,file: &mut Self::File<'_>, words: &mut Dictionary<I>, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
-            ConnectionService.filled_keyed::<TokenLinkFill<I>>(instruments, file, words, demand, rows)
+        fn token_link(&self, file: &mut Self::File<'_>, words: &mut Dictionary<I>, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
+            use crate::FillDispatch as _;
+            file.link_count = self.link_count;
+            self.fills.filled_keyed::<TokenLinkFill<I>>(file, words, demand, rows)
         }
         fn completeness(&self, _: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }
@@ -472,6 +491,9 @@ impl<I: Instruments> Fillers for UnrenderedWalk<I> {
     type Instruments = I;
     type File<'f> = ();
     type Renderer = NoSyntaxRenderer;
+    fn renderer(&self) -> &Self::Renderer {
+        &NoSyntaxRenderer
+    }
     ryo_relations::each_relation!(crate::no_fillers);
     fn named<Sink>(&self) -> crate::NamedFills<Self, Sink>
     where
@@ -540,8 +562,60 @@ fn note_dispatch_preserves_an_existing_prefix_and_forwards_the_source_once() {
     absent.notes(finished, bytes, &mut output);
     assert_eq!(output, Bytes::from(b"kept:".to_vec()));
     let mut state = MockState::new(7);
-    let sources = WalkFiles::new(&MockWalk(std::marker::PhantomData), &Off);
+    let walk = MockWalk::new(Off, 3);
+    let sources = WalkFiles::new(&walk, &Off);
     let mut source = sources.file_source(&mut state);
     source.notes(finished, bytes, &mut output);
     assert_eq!(output, Bytes::from(b"kept:hello".to_vec()));
+}
+
+#[test]
+fn changing_the_walk_changes_rows_and_only_the_bound_worker_measures_the_item() {
+    let mut store = test_tables::open_worker(FillProbe::default());
+    let prepared = store.prepare(&token_link_shape());
+    let mut state = MockState::new(4);
+    for count in [1_u32, 3] {
+        let worker = instrumentation::recording::Recorder::default();
+        let outer = instrumentation::recording::Recorder::default();
+        let mut words = DictionaryFactory::new(worker.clone()).layer(&FrozenDictionary::default());
+        let walk = MockWalk::new(worker.clone(), count);
+        let binding = WalkFiles::new(&walk, &outer);
+        let mut source = binding.file_source(&mut state);
+        let node = u64::from(CellsService.node_id(FileId::from(4), Position::from(1)));
+        for (demand, extent, expected) in [
+            (Demand::Exists, FillExtent::Asked, count),
+            (key_of(0, node), FillExtent::Asked, u32::from(count > 1)),
+            (key_of(2, 1), FillExtent::Whole, count),
+        ] {
+            let mut sink = store.write_filled(&prepared);
+            assert_eq!(
+                source.fill(Relation::TokenLink, &demand, &mut words, &mut sink),
+                FactAnswer::Answered(extent)
+            );
+            let slot = store.filled(sink).expect("typed link table");
+            assert_eq!(
+                usize::from(store.raw(&slot).rows()),
+                usize::try_from(expected).expect("test row count")
+            );
+        }
+        let mut sink = store.write_filled(&prepared);
+        assert_eq!(
+            source.fill(Relation::Function, &Demand::Exists, &mut words, &mut sink),
+            FactAnswer::Refused(AbsenceCause::NoSuchConstruct)
+        );
+        let inner = worker.snapshot().expect("provider spans closed");
+        let caller = outer.snapshot().expect("connection spans closed");
+        let id = std::thread::current().id();
+        for (point, calls) in [
+            (concat!(module_path!(), "::TokenLinkFill.fill"), 2),
+            (concat!(module_path!(), "::TokenLinkFill.fill_key"), 1),
+        ] {
+            assert_eq!(inner.threads[&id].points[point].calls, calls);
+            assert!(!caller.threads[&id].points.contains_key(point));
+        }
+        assert_eq!(
+            caller.threads[&id].points["language.fill.token_link"].calls,
+            3
+        );
+    }
 }

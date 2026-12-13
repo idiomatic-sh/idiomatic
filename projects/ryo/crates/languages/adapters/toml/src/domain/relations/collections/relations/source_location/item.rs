@@ -2,7 +2,7 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::TomlWalk;
+use crate::domain::file_view::types::{FileViews, TomlFile};
 use ryo_language::{
     ByteSlice, Integer, Offset, Position, SourceLocation, SourceLocationRow, TreeRead as _,
 };
@@ -49,7 +49,7 @@ fn place(starts: &[Offset], offset: Offset) -> LinePlace {
 }
 
 ryo_language::fills! {
-    SourceLocationItem<I> => SourceLocation, walk(TomlWalk<(), I>) |file, _words, rows| {
+    SourceLocationItem<I> => SourceLocation, file('f, TomlFile<'f, FileViews<I>, I>) |file, _words, rows| {
         let syntax = file.syntax;
         fill_line_starts(syntax.text, file.line_starts);
         let starts: &[Offset] = file.line_starts;

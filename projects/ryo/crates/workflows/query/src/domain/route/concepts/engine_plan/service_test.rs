@@ -17,18 +17,17 @@ use ryo_engine::{
 };
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    AbsenceCause, Bytes, Cells as _, CellsService, Connection as _, ConnectionService, Coverage,
-    Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FilePath,
-    FileRelation, FileTree, FileTreeWriter, Fill, FillCompleteness, Fillers, FixedNames, Function,
-    FunctionRow, Intern as _, KindBits, LanguageBuild, LanguageConnection, LanguageError,
-    LanguageNumber, LanguagePort, LinkedName, LinkedNames, ManifestName, ManifestReading, NO_FIELD,
-    NameText, NumberedWalk, ObservedEntries, Offset, OptionalCapability,
-    ParseConfigurationIdentity, ParsedFile, ParsedVisit, Position, PrimaryFileRole, ProjectAnswer,
-    ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectToRead,
-    ProjectUse, Recognition, Resolved, RootPath, Rows, SkippedDirectory, SourcePath, SourceWords,
-    Symbol, SymbolTableService, SyntaxCompleteness, TextBytes, TextCarriage, ToolMessage,
-    TreeRead as _, TreeWrite as _, UnknownName, UnknownReasons, WalkError, WalkKinds, WalkRequest,
-    WalkVocabulary,
+    AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, Dictionary, ElementForm,
+    Expansions, FieldNames, FileCompleteness, FilePath, FileRelation, FileTree, FileTreeWriter,
+    Fill, FillCompleteness, FillDispatch as _, Fillers, FixedNames, Function, FunctionRow,
+    Intern as _, KindBits, LanguageBuild, LanguageConnection, LanguageError, LanguageNumber,
+    LanguagePort, LinkedName, LinkedNames, ManifestName, ManifestReading, NO_FIELD, NameText,
+    NumberedWalk, ObservedEntries, Offset, OptionalCapability, ParseConfigurationIdentity,
+    ParsedFile, ParsedVisit, Position, PrimaryFileRole, ProjectAnswer, ProjectEngine,
+    ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectToRead, ProjectUse,
+    Recognition, Resolved, RootPath, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol,
+    SymbolTableService, SyntaxCompleteness, TextBytes, TextCarriage, ToolMessage, TreeRead as _,
+    TreeWrite as _, UnknownName, UnknownReasons, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
 use ryo_operators::{
     ColumnSet, CompareService, KernelsService, LogicalNode, LogicalProgram, OperatorCall,
@@ -241,7 +240,9 @@ fn build_routed_shards_omits_project_only_rules_while_keeping_them_in_closed_rul
 
 /// Minimal test language recognizing `*.ext` files and declining unclaimed files (`README.md`).
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct ExtWalk;
+pub(crate) struct ExtWalk {
+    fills: ryo_language::FillService<Off>,
+}
 
 pub(crate) struct ExtFileState<'f> {
     tree: &'f FileTree<Off>,
@@ -290,16 +291,20 @@ impl Fillers for ExtWalk {
     type Instruments = Off;
     type File<'f> = ExtFileState<'f>;
     type Renderer = ryo_language::NoSyntaxRenderer;
+    fn renderer(&self) -> &Self::Renderer {
+        &ryo_language::NoSyntaxRenderer
+    }
     ryo_language::each_relation!(all_but_function);
 
     fn function(
-        instruments: &impl ryo_language::Instruments,
+        &self,
         file: &mut Self::File<'_>,
         words: &mut Dictionary<Off>,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ConnectionService.filled::<ExtFunctionItem>(instruments, file, words, demand, rows)
+        self.fills
+            .filled::<ExtFunctionItem>(file, words, demand, rows)
     }
 
     fn completeness(&self, _file: &Self::File<'_>) -> FileCompleteness {
@@ -516,8 +521,14 @@ pub(crate) struct ExtLanguagePort {
 
 impl ExtLanguagePort {
     pub(crate) fn new() -> Self {
-        let walk = NumberedWalk::new(ExtWalk, ryo_symbols::DictionaryFactory::new(Off), Off)
-            .expect("ext walk links");
+        let walk = NumberedWalk::new(
+            ExtWalk {
+                fills: ryo_language::FillService::new(Off),
+            },
+            ryo_symbols::DictionaryFactory::new(Off),
+            Off,
+        )
+        .expect("ext walk links");
         let conn = LanguageConnection::new(
             LanguageName::from("ext".to_owned()),
             LanguageBuild::from("ext-test-1".to_owned()),
@@ -730,8 +741,14 @@ impl FullOpeners {
     fn new() -> Self {
         Self {
             walk: Arc::new(
-                NumberedWalk::new(ExtWalk, ryo_symbols::DictionaryFactory::new(Off), Off)
-                    .expect("ext walk links"),
+                NumberedWalk::new(
+                    ExtWalk {
+                        fills: ryo_language::FillService::new(Off),
+                    },
+                    ryo_symbols::DictionaryFactory::new(Off),
+                    Off,
+                )
+                .expect("ext walk links"),
             ),
         }
     }

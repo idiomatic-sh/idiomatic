@@ -2,7 +2,7 @@
 //! points at (the adapter resolves the url the library decoded against the stylesheet's own path), owned by the declaration or rule it
 //! is written in.
 
-use crate::domain::file_view::types::CssWalk;
+use crate::domain::file_view::types::CssFile;
 use crate::domain::walked_targets::interface::{WalkedTargets as _, WriteTargets as _};
 use crate::domain::walked_targets::service::WalkedTargetsService;
 use ryo_language::Reference;
@@ -11,7 +11,7 @@ use ryo_language::Reference;
 pub(crate) struct ReferenceItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    ReferenceItem<I> => Reference, walk(CssWalk<(), I>) |file, words, rows, kit| {
+    ReferenceItem<I> => Reference, file('f, CssFile<'f, I>) |file, words, rows, kit| {
         WalkedTargetsService.writer(kit).reference_rows(file.syntax, words, rows);
     }
 }

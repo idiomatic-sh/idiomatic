@@ -5,10 +5,10 @@ use instrumentation::Instruments;
 use ryo_language::connection::concepts::vocabulary::types::{FieldNames, WalkKinds};
 
 use ryo_language::{
-    AbsenceCause, ByteSpan, Bytes, Cells as _, CellsService, Connection as _, ConnectionService,
-    Coverage, Demand, DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, FileCompleteness,
-    FileId, FileTreeWriter, Fill, FillCompleteness, FillItem, Fillers, FixedNames, KindBits,
-    NO_FIELD, NameText, Offset, Position, Relation, Rows, Symbol, SyntaxCompleteness, TextCarriage,
+    AbsenceCause, ByteSpan, Bytes, Cells as _, CellsService, Coverage, Demand, DiagnosticCode,
+    DiagnosticMetadata, DiagnosticPhase, FileCompleteness, FileId, FileTreeWriter, Fill,
+    FillCompleteness, FillDispatch as _, FillItem, Fillers, FixedNames, KindBits, NO_FIELD,
+    NameText, Offset, Position, Relation, Rows, Symbol, SyntaxCompleteness, TextCarriage,
     TokenLink, TokenLinkRow, TreeImpact, TreeWrite as _, WalkVocabulary,
 };
 use ryo_symbols::Dictionary;
@@ -42,12 +42,16 @@ impl<I> FillItem for BatchTokenLinkFill<I>
 where
     I: Instruments,
 {
-    type Walk = BatchWalk<I>;
+    type Instruments = I;
+    type File<'f> = WalkFileState<'f>;
     type Relation = TokenLink;
-
+}
+impl<I: Instruments> ryo_language::FillRows<BatchTokenLinkFill<I>>
+    for ryo_language::FillService<I>
+{
     fn fill(
-        _instruments: &impl Instruments,
-        file: &mut <Self::Walk as Fillers>::File<'_>,
+        &self,
+        file: &mut WalkFileState<'_>,
         _words: &mut Dictionary<I>,
         rows: &mut impl Rows<TokenLinkRow>,
     ) {
@@ -86,24 +90,28 @@ pub(crate) struct BatchWalk<I> {
     /// Pre-indexed corpus file records keyed by file ordinal.
     pub(crate) files: HashMap<u32, FixtureFile>,
     /// Instrumentation type of the worker reading these files.
-    pub(crate) worker: core::marker::PhantomData<I>,
+    pub(crate) fills: ryo_language::FillService<I>,
 }
 
 impl<I: Instruments> Fillers for BatchWalk<I> {
     type Instruments = I;
     type File<'f> = WalkFileState<'f>;
     type Renderer = ryo_language::NoSyntaxRenderer;
+    fn renderer(&self) -> &Self::Renderer {
+        &ryo_language::NoSyntaxRenderer
+    }
 
     ryo_relations::each_relation!(walk_no_fillers_except_token_link);
 
     fn token_link(
-        instruments: &impl Instruments,
+        &self,
         file: &mut Self::File<'_>,
         words: &mut Dictionary<I>,
         demand: &Demand,
         rows: &mut impl Rows<TokenLinkRow>,
     ) -> Fill {
-        ConnectionService.filled::<BatchTokenLinkFill<I>>(instruments, file, words, demand, rows)
+        self.fills
+            .filled::<BatchTokenLinkFill<I>>(file, words, demand, rows)
     }
 
     fn completeness(&self, _file: &Self::File<'_>) -> FileCompleteness {

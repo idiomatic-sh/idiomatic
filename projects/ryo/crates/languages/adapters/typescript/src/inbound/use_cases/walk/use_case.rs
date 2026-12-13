@@ -76,7 +76,9 @@ pub(crate) struct WalkNotes<N, F> {
 
 /// Collaborators injected into the TypeScript walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, E, N, I, L, V, F, M> {
+pub(crate) struct WalkPorts<S, E, N, I, L, V, F, M, D> {
+    /// Dispatch for the relation items of this worker.
+    pub(crate) fills: D,
     /// Native file recognition, bound at provider construction.
     pub(crate) language: L,
     /// Opens the shared tree for all lazy relation views.
@@ -171,8 +173,12 @@ impl<P: WalkScratch> WalkScratch for TypeScriptScratch<P> {
 }
 
 /// Walk use case implementation for TypeScript.
-impl<S, E, N, I, L, V, F, M> WalkUseCase for TypeScriptWalk<WalkPorts<S, E, N, I, L, V, F, M>>
+impl<S, E, N, I, L, V, F, M, D> WalkUseCase for TypeScriptWalk<WalkPorts<S, E, N, I, L, V, F, M, D>>
 where
+    Self: for<'f> ryo_language::Fillers<
+            Instruments = I,
+            File<'f> = TypeScriptWalkFile<'f, S, S::Scratch, WalkNotes<N, F>, I>,
+        >,
     S: SyntaxPort<I> + 'static,
     E: EmbeddedReaders,
     N: NotesPort + 'static,

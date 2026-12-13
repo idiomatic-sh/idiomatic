@@ -3,14 +3,12 @@
 
 use super::super::service::fills_are_complete_of;
 use crate::domain::model_flow::types::FlowState;
-use crate::domain::model_view::types::{Analysed, Built, FillBuffers, PartState, PythonWalk};
-use crate::domain::node::types::{SyntaxFile, Wholeness};
-use crate::domain::relations::types::PythonFile;
+use crate::domain::model_view::types::{Built, PartState};
 use crate::fixtures::contract::{ColumnSink, QuietKit};
-use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
+use crate::fixtures::walking::with_parsed;
 use ryo_language::{
-    CellWord, ColumnNumber, Demand, FactAnswer, FactSource as _, FileId, FileSources as _,
-    FillCompleteness, FrozenDictionary, NameText, Relation, SyntaxCompleteness, WalkFiles,
+    CellWord, ColumnNumber, Demand, FactAnswer, FactSource as _, FileSources as _,
+    FillCompleteness, FrozenDictionary, Relation, WalkFiles,
 };
 
 /// Relations requiring flow analysis.
@@ -27,64 +25,30 @@ const FLOW_RELATIONS: [Relation; 6] = [
 pub(in super::super) fn check_flow_incomplete_partial() -> String {
     let source = "def f(x):\n    y = x + 1\n    return y\n";
     let walk = crate::fixtures::contracts::walk();
-    let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit));
-    let mut buffers = FillBuffers::default();
     let mut issues = Vec::new();
     let mut ran = false;
 
-    viewed(&mut fixture, source, FileId::from(0_u32), &mut |view| {
+    with_parsed(&walk, source, |file| {
         ran = true;
-        view.model.flow.state = FlowState::Incomplete;
-        let target = view.model.target;
-        let mut file = PythonFile {
-            bindings: &walk.ports.bindings,
-            lexical: &walk.ports.lexical,
-            keyed: &walk.ports.keyed,
-            builder: &walk.ports.builder,
-            indentation: &walk.ports.indentation,
-            evaluations: &walk.ports.evaluations,
-            terminals: &walk.ports.terminals,
-            shapes: &walk.ports.shapes,
-            keys: &walk.ports.keys,
-            renderer: &walk.ports.renderer,
-            types: &walk.ports.types,
-            layout: &walk.ports.layout,
-            syntax: SyntaxFile {
-                table: view.table,
-                nodes: view.tree.nodes,
-                tree: view.tree,
-                text: NameText::from(source),
-                file: view.file,
-                completeness: Wholeness {
-                    syntax: SyntaxCompleteness::Complete,
-                    lexical: SyntaxCompleteness::Complete,
-                },
-            },
-            target,
-            model: view.model,
-            built: Built {
-                lexical: PartState::Ready,
-                resolution: PartState::Ready,
-                flow: PartState::Ready,
-                reads_by_name: PartState::Ready,
-                shadows_by_binding: PartState::Ready,
-                reads_by_node: PartState::Ready,
-            },
-            analysed: Analysed::default(),
-            buffers: &mut buffers,
+        file.model.flow.state = FlowState::Incomplete;
+        file.built = Built {
+            lexical: PartState::Ready,
+            resolution: PartState::Ready,
+            flow: PartState::Ready,
+            reads_by_name: PartState::Ready,
+            shadows_by_binding: PartState::Ready,
+            reads_by_node: PartState::Ready,
         };
 
-        if fills_are_complete_of(file.syntax.completeness, file.target)
-            != FillCompleteness::Complete
-        {
+        if fills_are_complete_of(file.ast.completeness, file.target) != FillCompleteness::Complete {
             issues.push("fills_are_complete_of must be strictly flow-independent".to_owned());
         }
         let mut words = ryo_language::Dictionaries::layer(
             &ryo_language::DictionaryFactory::new(QuietKit),
             &FrozenDictionary::default(),
         );
-        let sources = WalkFiles::new(&PythonWalk { ports: QuietKit }, &QuietKit);
-        let mut fact_source = sources.file_source(&mut file);
+        let sources = WalkFiles::new(&walk, &QuietKit);
+        let mut fact_source = sources.file_source(file);
         if fact_source.fills_are_complete() != FillCompleteness::Complete {
             issues.push(
                 "FactSource::fills_are_complete must ignore FlowState::Incomplete".to_owned(),
@@ -120,7 +84,7 @@ pub(in super::super) fn check_flow_incomplete_partial() -> String {
         }
     });
     if !ran {
-        issues.push("viewed callback did not execute".to_owned());
+        issues.push("parsed callback did not execute".to_owned());
     }
     issues.join("\n")
 }

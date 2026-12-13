@@ -1,7 +1,6 @@
 //! Read one classification row per original expression and union member.
 use crate::domain::expression_types::interface::{ExpressionTypes as _, WriteExpressionTypes as _};
 use crate::domain::expression_types::service::ExpressionTypesService;
-use crate::domain::model_view::types::PythonWalk;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::relations::types::PythonFile;
@@ -50,7 +49,7 @@ fn typed(
 // The engine fills `expression-type` from the walked file: every row of the file, or the rows of one expression, read from the
 // type the file's types give it.
 ryo_language::fills! {
-    ExpressionTypeItem<I> => ryo_language::ExpressionType, walk(PythonWalk<I>) |file, words, rows, kit| {
+    ExpressionTypeItem<I> => ryo_language::ExpressionType, file('f, PythonFile<'f, I>) |file, words, rows, kit| {
         told_incomplete(file, rows);
         typed(file);
         ExpressionTypesService.writer(kit).expression_type_rows(&file.syntax, &file.buffers.types, words, &mut file.model.words.get_mut().fixed, rows);

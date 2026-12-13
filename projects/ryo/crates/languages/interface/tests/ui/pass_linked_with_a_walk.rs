@@ -32,6 +32,7 @@ impl Fillers for WordsWalk {
     type Instruments = Off;
     type File<'f> = ();
     type Renderer = ryo_language::NoSyntaxRenderer;
+    fn renderer(&self) -> &Self::Renderer { &ryo_language::NoSyntaxRenderer }
 
     ryo_language::each_relation!(ryo_language::no_fillers);
 

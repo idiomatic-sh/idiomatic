@@ -16,25 +16,30 @@ pub(crate) trait FileCell {
     ) -> Self;
 }
 
-/// Per-relation filler implemented by every Rust relation item over `RustFile`.
+/// Associates a Rust relation marker with its catalog row type.
 pub(crate) trait RustFill
 where
     CatalogMembership: From<[Self::Relation; 0]>,
 {
     /// Catalog relation filled by this item.
     type Relation: RelationsItem;
-
+}
+/// A worker-owned implementation of the selected relation.
+pub(crate) trait RustFillRows<F: RustFill>
+where
+    CatalogMembership: From<[F::Relation; 0]>,
+{
     /// Fills `rows` from `file`, interning any derived text in `words`.
     fn fill(
-        instruments: &impl ryo_language::Instruments,
+        &self,
         file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
-        rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
+        rows: &mut impl Rows<<F::Relation as RelationsItem>::Row>,
     );
 }
 
 /// Operations over a walked Rust file view.
-pub(crate) trait FileView {
+pub(crate) trait ReadFile {
     /// Splits `file` into independent borrows of its tree, symbols, model, and finished `FileTree`.
     fn split<'a>(
         &self,
@@ -54,15 +59,17 @@ pub(crate) trait FileView {
     ) -> T
     where
         T: FileCell;
-
+}
+/// Split a walked file and dispatch its worker-bound relation readers.
+pub(crate) trait FileView: ReadFile {
     /// Runs a relation filler `F` over `file`, writing its rows into `rows`.
     fn fill_relation<F>(
         &self,
-        instruments: &impl ryo_language::Instruments,
         file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<<F::Relation as RelationsItem>::Row>,
     ) where
         F: RustFill,
+        Self: RustFillRows<F>,
         CatalogMembership: From<[F::Relation; 0]>;
 }

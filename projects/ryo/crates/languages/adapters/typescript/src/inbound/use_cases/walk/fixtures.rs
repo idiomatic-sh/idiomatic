@@ -52,6 +52,7 @@ pub(crate) fn fake_walk()
 -> impl ryo_language::walk::interface::WalkUseCase<Instruments = WalkQuietInstruments> {
     TypeScriptWalk {
         ports: WalkPorts {
+            fills: ryo_language::FillService::new(WalkQuietInstruments),
             language: crate::domain::language::service::LanguageService::new(WalkQuietInstruments),
             views: FileViewService.opener(WalkQuietInstruments),
             model: crate::domain::model::service::ModelService,

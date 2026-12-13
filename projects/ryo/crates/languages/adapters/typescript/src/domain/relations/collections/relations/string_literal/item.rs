@@ -5,7 +5,7 @@ use crate::domain::fact_notes::interface::FactNotes as _;
 use crate::domain::fact_notes::service::FactNotesService;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::TypeScriptWalk;
+use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::interface::NameFacts as _;
 use crate::domain::name_facts::service::NameFactsService;
 use crate::domain::nodes::types::Node;
@@ -20,7 +20,7 @@ pub(crate) struct StringLiteralItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `string-literal` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    StringLiteralItem<I> => ryo_language::StringLiteral, walk(TypeScriptWalk<I>) |file, words, rows| {
+    StringLiteralItem<I> => ryo_language::StringLiteral, file('f, TypeScriptFile<'f, I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::StringLiteral as ryo_language::RelationsItem>::Row;
         let file = &*file;

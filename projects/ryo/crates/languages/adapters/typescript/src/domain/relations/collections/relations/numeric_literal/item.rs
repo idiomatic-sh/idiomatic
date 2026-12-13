@@ -1,6 +1,6 @@
 //! TypeScript `numeric_literal` rows: the kind and value the parser decoded for each numeric literal, never its spelling.
 
-use crate::domain::file_view::types::TypeScriptWalk;
+use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::syntax_reading::interface::{SyntaxReading as _, WriteNumbers as _};
 use crate::domain::syntax_reading::service::SyntaxReadingService;
 
@@ -9,7 +9,7 @@ pub(crate) struct NumericLiteralItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `numeric-literal` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    NumericLiteralItem<I> => ryo_language::NumericLiteral, walk(TypeScriptWalk<I>) |file, words, rows, kit| {
+    NumericLiteralItem<I> => ryo_language::NumericLiteral, file('f, TypeScriptFile<'f, I>) |file, words, rows, kit| {
         SyntaxReadingService.numbers(kit).numeric_literal_rows(file, words, rows);
     }
 }

@@ -1,7 +1,6 @@
 //! Unit tests for the `file_view` domain service.
 
-use super::interface::FileView as _;
-use super::service::FileViewService;
+use super::interface::ReadFile as _;
 use super::types::{FileParts, RustFile, VisitScope};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::ReadIndexes;
@@ -10,9 +9,10 @@ use crate::domain::relations::collections::relations::function::item::FunctionIt
 use crate::fixtures::reading::reading;
 use crate::outbound::syntax::fixtures::script::table_of;
 use crate::outbound::syntax::fixtures::trees::tree_of;
+use ryo_language::ElementReadsService;
 use ryo_language::{ByteSlice, FileId, NO_SYMBOL, Symbol, Symbols};
 
-/// Scenarios exercising `FileViewService`.
+/// Scenarios exercising `ElementReadsService`.
 #[derive(Clone, Copy)]
 enum Scenario {
     /// Splits a `RustFile` and counts visited own elements.
@@ -60,8 +60,8 @@ fn subject(scenario: Scenario) -> &'static str {
                 symbols: &mut symbols,
                 model: &mut model,
             };
-            let FileParts { tree, .. } = FileViewService.split(&mut file);
-            let count = FileViewService
+            let FileParts { tree, .. } = ElementReadsService.split(&mut file);
+            let count = ElementReadsService
                 .visited(tree.elements, VisitScope::OwnOnly)
                 .count();
             let result = reading::<FunctionItem>("fn f() {}");
@@ -79,7 +79,7 @@ fn subject(scenario: Scenario) -> &'static str {
                 &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
                 &ryo_language::FrozenDictionary::default(),
             );
-            let out_of_range = FileViewService.cell(
+            let out_of_range = ElementReadsService.cell(
                 Symbol::from(42_u32),
                 &symbols,
                 ByteSlice::from(&b"fn f() {}"[..]),

@@ -3,7 +3,7 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::GoWalk;
+use crate::domain::file_view::types::GoFile;
 use crate::domain::go_names::interface::{GoNames as _, WriteNames as _};
 use crate::domain::go_names::service::GoNamesService;
 use ryo_language::StaticCall;
@@ -12,7 +12,7 @@ use ryo_language::StaticCall;
 pub(crate) struct StaticCallItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    StaticCallItem<I> => StaticCall, walk(GoWalk<I>) |file, words, rows, kit| {
+    StaticCallItem<I> => StaticCall, file('f, GoFile<'f, I>) |file, words, rows, kit| {
         let words = FileViewService.words(words, file.scratch);
         GoNamesService.writer(kit).static_call_rows(&file.tree, &words, rows);
     }

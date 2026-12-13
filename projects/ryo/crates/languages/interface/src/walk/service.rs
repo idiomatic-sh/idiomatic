@@ -1,32 +1,99 @@
 //! Macros expanding per-relation `Fillers` methods, `fills!` items, and `FactSource` fill arms.
 
+use crate::connection::concepts::filler_writer::interface::{
+    FillDispatch, FillItem, FillRows, KeyedFillItem,
+};
+use crate::connection::types::{Fill, FillExtent};
+use instrumentation::Instruments;
+use ryo_operators::Demand;
+use ryo_relations::{Catalog as _, CatalogMembership, CatalogService, RelationsItem, Rows};
+use ryo_symbols::Dictionary;
+
 impl super::interface::WalkScratch for () {
     #[inline]
     fn reset_after_file(&mut self) {}
 }
 
-/// Select the declared fill arm for a key supplied by the reader.
-#[derive(Debug)]
-pub struct FillKeyService<'i, I: instrumentation::Instruments> {
+/// Dispatch catalog relations and select keyed arms on the registered worker.
+#[derive(Clone, Copy, Debug)]
+pub struct FillService<I> {
     /// Worker that requested the keyed relation.
-    instruments: &'i I,
+    instruments: I,
 }
 
-impl<'i, I: instrumentation::Instruments> FillKeyService<'i, I> {
-    /// Borrow the worker for this dispatch.
+impl<I: Instruments> FillService<I> {
+    /// Bind the worker for all dispatches.
     #[must_use = "use the bound service to select a keyed fill"]
-    pub const fn new(instruments: &'i I) -> Self {
+    pub const fn new(instruments: I) -> Self {
         Self { instruments }
     }
-
-    /// Return the one-based arm ordinal for this column, or zero for an undeclared column.
-    #[inline]
-    #[must_use = "the ordinal selects which provider arm can fill this request"]
-    pub fn key_ordinal(
+}
+impl<Worker: Instruments> FillDispatch for FillService<Worker> {
+    fn filled<I>(
         &self,
-        declared: &[crate::Column],
-        requested: crate::Column,
-    ) -> crate::Count {
+        file: &mut I::File<'_>,
+        words: &mut Dictionary<I::Instruments>,
+        demand: &Demand,
+        rows: &mut impl Rows<<I::Relation as RelationsItem>::Row>,
+    ) -> Fill
+    where
+        I: FillItem,
+        Self: FillRows<I>,
+        CatalogMembership: From<[I::Relation; 0]>,
+    {
+        self.fill(file, words, rows);
+        Fill::Written(match demand {
+            Demand::Columns(_) | Demand::Exists => FillExtent::Asked,
+            Demand::Key { .. } => FillExtent::Whole,
+        })
+    }
+
+    fn filled_keyed<I>(
+        &self,
+        file: &mut I::File<'_>,
+        words: &mut Dictionary<I::Instruments>,
+        demand: &Demand,
+        rows: &mut impl Rows<<I::Relation as RelationsItem>::Row>,
+    ) -> Fill
+    where
+        I: FillItem,
+        Self: KeyedFillItem<I>,
+        CatalogMembership: From<[I::Relation; 0]>,
+    {
+        match demand {
+            Demand::Key { column, key } => {
+                let relation_columns = CatalogService.columns(I::Relation::relation());
+                let matched = match usize::try_from(u32::from(*column)) {
+                    Ok(ordinal) => relation_columns
+                        .get(ordinal)
+                        .copied()
+                        .filter(|col| <Self as KeyedFillItem<I>>::KEYS.contains(col)),
+                    Err(_) => None,
+                };
+                if let Some(col) = matched {
+                    self.fill_key(file, words, col, *key, rows);
+                    Fill::Written(FillExtent::Asked)
+                } else {
+                    self.fill(file, words, rows);
+                    Fill::Written(FillExtent::Whole)
+                }
+            }
+            Demand::Columns(_) | Demand::Exists => {
+                self.fill(file, words, rows);
+                Fill::Written(FillExtent::Asked)
+            }
+        }
+    }
+
+    type Recorder = Worker;
+
+    fn instruments(&self) -> &Worker {
+        &self.instruments
+    }
+
+    // Keep the original keyed-selector point stable across worker migration.
+    #[inline]
+    fn key_ordinal(&self, declared: &[crate::Column], requested: crate::Column) -> crate::Count {
         self.instruments.measure_leaf(
             instrumentation::PointName::from(concat!(
                 module_path!(),
@@ -45,9 +112,26 @@ impl<'i, I: instrumentation::Instruments> FillKeyService<'i, I> {
     }
 }
 
+/// Derive the worker contract from the same relation list that emits the provider methods.
+/// A provider that declares a keyed item must supply its keyed implementation as well.
+#[macro_export]
+macro_rules! require_fill_rows {
+    ($( $reader:ident, $operation:path { $( $module:ident: $relation:ident => $item:path; )* } )*) => {
+        /// All typed readers needed by this language's walk.
+        trait ProviderRelations<I: $crate::Instruments>: $crate::FillDispatch<Recorder = I>
+            $($(+ $crate::$reader<$item>)*)* {}
+
+        impl<I: $crate::Instruments, D> ProviderRelations<I> for D
+        where
+            D: $crate::FillDispatch<Recorder = I> $($(+ $crate::$reader<$item>)*)* {}
+    };
+}
+
 /// Declares how a language fills one catalog relation from its per-file state.
 ///
-/// An optional instrument parameter on the item, as in `Item<I> => Relation, walk(Walk<I>)`,
+/// Declare a view directly with `Item<I> => Relation, file('f, View<'f, I>)`.
+/// The `walk(Walk<I>)` shorthand projects the registered walk's file type.
+/// An optional instrument parameter on the item
 /// lets the walk lend a typed, construction-bound reader to its fillers through the file view.
 /// This parameter is omitted from the measured item name. An optional fourth binding after
 /// `rows` lends the same worker kit to services called by this filler.
@@ -60,11 +144,13 @@ impl<'i, I: instrumentation::Instruments> FillKeyService<'i, I> {
 #[macro_export]
 macro_rules! fills {
     (
-        method $item:ident $(, $worker:ident)?;
+        method $item:ident $(, $worker:ident)? $(=> $view:ident)?;
         fn $method:ident($( $arg:ident: $ty:ty ),* $(,)?) $body:block
     ) => {
-        fn $method(instruments: &impl $crate::Instruments, $( $arg: $ty ),*) {
+        fn $method(&self, $( $arg: $ty ),*) {
+            let instruments = &self.instruments;
             $(let $worker = instruments;)?
+            $(let $view = &self.view;)?
             $crate::fills!(@measure instruments, $item.$method, $body)
         }
     };
@@ -76,7 +162,19 @@ macro_rules! fills {
         )
     };
     (
-        $item:ident $(<$kit:ident>)? => $relation:ty, walk ($walk:ty)
+        $item:ident $(<$kit:ident>)? => $relation:ty, walk ($walk:ty) $($body:tt)*
+    ) => {
+        $crate::fills!(@item $item $(<$kit>)? => $relation,
+            <$walk as $crate::Fillers>::Instruments,
+            file('f, <$walk as $crate::Fillers>::File<'f>) $($body)*);
+    };
+    (
+        $item:ident<$kit:ident> => $relation:ty, file($life:lifetime, $view:ty) $($body:tt)*
+    ) => {
+        $crate::fills!(@item $item<$kit> => $relation, $kit, file($life, $view) $($body)*);
+    };
+    (
+        @item $item:ident $(<$kit:ident>)? => $relation:ty, $dictionary:ty, file($life:lifetime, $view:ty)
         |$file:ident, $words:ident, $rows:ident $(, $worker:ident)?|
         { $($body:tt)* }
         $(
@@ -86,15 +184,21 @@ macro_rules! fills {
         )*
     ) => {
         impl $(<$kit: $crate::Instruments>)? $crate::FillItem for $item $(<$kit>)? {
-            type Walk = $walk;
+            type File<$life> = $view;
+            type Instruments = $dictionary;
             type Relation = $relation;
+        }
 
+        impl<Recorder: $crate::Instruments $(, $kit: $crate::Instruments)?>
+            $crate::FillRows<$item $(<$kit>)?> for $crate::FillService<Recorder>
+        {
             fn fill(
-                instruments: &impl $crate::Instruments,
-                $file: &mut <$walk as $crate::Fillers>::File<'_>,
-                $words: &mut $crate::Dictionary<<Self::Walk as $crate::Fillers>::Instruments>,
+                &self,
+                $file: &mut <$item $(<$kit>)? as $crate::FillItem>::File<'_>,
+                $words: &mut $crate::Dictionary<$dictionary>,
                 $rows: &mut impl $crate::Rows<<$relation as $crate::RelationsItem>::Row>,
             ) {
+                let instruments = $crate::FillDispatch::instruments(self);
                 $crate::fills!(@measure instruments, $item.fill, {
                     $(let $worker = instruments;)?
                     $($body)*
@@ -103,13 +207,13 @@ macro_rules! fills {
         }
 
         $crate::fills! {
-            @keyed $item $(<$kit>)?, $relation, $walk;
+            @keyed $item $(<$kit>)?, $relation, $dictionary;
             $( ($column) |$key_file, $key_words, $key, $key_rows| { $($key_body)* } )*
         }
     };
-    (@keyed $item:ident $(<$kit:ident>)?, $relation:ty, $walk:ty;) => {};
+    (@keyed $item:ident $(<$kit:ident>)?, $relation:ty, $dictionary:ty;) => {};
     (
-        @keyed $item:ident $(<$kit:ident>)?, $relation:ty, $walk:ty;
+        @keyed $item:ident $(<$kit:ident>)?, $relation:ty, $dictionary:ty;
         $( ($column:expr) |$file:ident, $words:ident, $key:ident, $rows:ident| { $($body:tt)* } )+
     ) => {
         $crate::fills!(@no_duplicate_keys $( $column ),+);
@@ -133,24 +237,27 @@ macro_rules! fills {
             };
         )+
 
-        impl $(<$kit: $crate::Instruments>)? $crate::KeyedFillItem for $item $(<$kit>)? {
+        impl<Recorder: $crate::Instruments $(, $kit: $crate::Instruments)?>
+            $crate::KeyedFillItem<$item $(<$kit>)?> for $crate::FillService<Recorder>
+        {
             const KEYS: &'static [$crate::Column] = &[ $( $column ),+ ];
 
             fn fill_key(
-                instruments: &impl $crate::Instruments,
-                file: &mut <$walk as $crate::Fillers>::File<'_>,
-                words: &mut $crate::Dictionary<<Self::Walk as $crate::Fillers>::Instruments>,
+                &self,
+                file: &mut <$item $(<$kit>)? as $crate::FillItem>::File<'_>,
+                words: &mut $crate::Dictionary<$dictionary>,
                 column: $crate::Column,
                 key: $crate::CellWord,
                 rows: &mut impl $crate::Rows<<$relation as $crate::RelationsItem>::Row>,
             ) {
-                let selected = $crate::walk::service::FillKeyService::new(instruments)
-                    .key_ordinal(<Self as $crate::KeyedFillItem>::KEYS, column);
+                const DECLARED_KEYS: &[$crate::Column] = &[$( $column ),+];
+                let instruments = $crate::FillDispatch::instruments(self);
+                let selected = $crate::FillDispatch::key_ordinal(self, DECLARED_KEYS, column);
                 $(
                     // Resolve the selector slot and provider metrics at compile time.
                     let inventory = const {
                         const ACTIVE: $crate::Column = $column;
-                        let declared = <Self as $crate::KeyedFillItem>::KEYS;
+                        let declared = DECLARED_KEYS;
                         let mut keys = declared;
                         let mut count = 0_u64;
                         let mut ordinal = 0_u64;
@@ -217,7 +324,7 @@ macro_rules! filler_method {
     ) => {
         /// Writes every row (or one declared key's rows) of this relation for the open file.
         fn $module(
-            _instruments: &impl $crate::Instruments,
+            &self,
             file: &mut Self::File<'_>,
             words: &mut $crate::Dictionary<Self::Instruments>,
             demand: &$crate::Demand,
@@ -239,7 +346,7 @@ macro_rules! no_fillers {
     (@entry semantic_child $row:ident) => {};
     (@entry $module:ident $row:ident) => {
         fn $module(
-            _instruments: &impl $crate::Instruments,
+            &self,
             _file: &mut Self::File<'_>,
             _words: &mut $crate::Dictionary<Self::Instruments>,
             _demand: &$crate::Demand,
@@ -265,7 +372,7 @@ macro_rules! no_filler {
         form Filled $key:tt, size $size:ident, keys $keys:tt, columns $columns:tt
     ) => {
         fn $module(
-            _instruments: &impl $crate::Instruments,
+            &self,
             _file: &mut Self::File<'_>,
             _words: &mut $crate::Dictionary<Self::Instruments>,
             _demand: &$crate::Demand,

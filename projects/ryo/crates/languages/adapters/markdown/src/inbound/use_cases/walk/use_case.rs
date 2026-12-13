@@ -94,8 +94,16 @@ impl WalkScratch for MarkdownScratch {
     }
 }
 
-impl<S, I> WalkUseCase for MarkdownWalk<WalkPorts<S, I>, I>
+impl<S, I, D> WalkUseCase for MarkdownWalk<WalkPorts<S, I>, I, D>
 where
+    Self: for<'f> ryo_language::Fillers<
+            Instruments = I,
+            File<'f> = crate::domain::file_view::types::MarkdownFile<
+                'f,
+                crate::domain::file_view::types::FileViews<I>,
+                I,
+            >,
+        >,
     S: SyntaxPort<I> + 'static,
     I: Instruments,
 {

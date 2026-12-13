@@ -1,5 +1,5 @@
 //! Parsed annotation expressions retain their host, context, and physical mapping.
-use crate::domain::model_view::types::PythonWalk;
+use crate::domain::relations::types::PythonFile;
 use crate::domain::semantic_syntax::interface::{SemanticSyntax as _, WriteSemanticSyntax as _};
 use crate::domain::semantic_syntax::service::SemanticSyntaxService;
 
@@ -10,7 +10,7 @@ pub(crate) struct EmbeddedExpressionItem<I>(core::marker::PhantomData<I>);
 // The engine fills `embedded-expression` from the walked file: every row of the file, once. The walk embeds the expression of a
 // string only where the language reads the string as a type expression, so every segment it wrote is a row.
 ryo_language::fills! {
-    EmbeddedExpressionItem<I> => ryo_language::EmbeddedExpression, walk(PythonWalk<I>) |file, words, rows, kit| {
+    EmbeddedExpressionItem<I> => ryo_language::EmbeddedExpression, file('f, PythonFile<'f, I>) |file, words, rows, kit| {
         SemanticSyntaxService.writer(kit).embedded_rows(&file.syntax, &mut file.model.words.get_mut().fixed, words, rows);
     }
 }

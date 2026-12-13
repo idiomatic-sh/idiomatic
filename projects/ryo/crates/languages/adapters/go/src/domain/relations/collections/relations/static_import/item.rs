@@ -4,7 +4,7 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::GoWalk;
+use crate::domain::file_view::types::GoFile;
 use crate::domain::go_names::interface::{GoNames as _, WriteNames as _};
 use crate::domain::go_names::service::GoNamesService;
 use ryo_language::StaticImport;
@@ -13,7 +13,7 @@ use ryo_language::StaticImport;
 pub(crate) struct StaticImportItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    StaticImportItem<I> => StaticImport, walk(GoWalk<I>) |file, words, rows, kit| {
+    StaticImportItem<I> => StaticImport, file('f, GoFile<'f, I>) |file, words, rows, kit| {
         let words = FileViewService.words(words, file.scratch);
         GoNamesService.writer(kit).static_import_rows(&file.tree, &words, rows);
     }

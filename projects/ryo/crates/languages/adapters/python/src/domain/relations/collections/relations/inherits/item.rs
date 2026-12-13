@@ -5,11 +5,11 @@
 use crate::domain::model::types::TextBuffer;
 use crate::domain::model_lexical::interface::ModelLexical as _;
 use crate::domain::model_lexical::service::ModelLexicalService;
-use crate::domain::model_view::types::PythonWalk;
 use crate::domain::name_facts::interface::NameFacts as _;
 use crate::domain::name_facts::service::NameFactsService;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
+use crate::domain::relations::types::PythonFile;
 use crate::domain::unresolved_names::interface::UnresolvedNames as _;
 use crate::domain::unresolved_names::service::UnresolvedNamesService;
 
@@ -63,7 +63,7 @@ fn bases_above<'f>(
 
 // The engine fills `inherits` from the walked file: every row of the file, or the row of one base, read from the class above it.
 ryo_language::fills! {
-    InheritsItem<I> => ryo_language::Inherits, walk(PythonWalk<I>) |file, words, rows| {
+    InheritsItem<I> => ryo_language::Inherits, file('f, PythonFile<'f, I>) |file, words, rows| {
         let name = &mut file.buffers.text;
         for Numbered { id, node } in NodeService.nodes_of_kind(&file.syntax, Kind::Node(Node::ClassDef)) {
             let AnyNodeRef::StmtClassDef(class) = node else {

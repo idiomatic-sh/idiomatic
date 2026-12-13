@@ -29,6 +29,9 @@ impl Fillers for StubWalk {
     type Instruments = Off;
     type File<'f> = ();
     type Renderer = NoSyntaxRenderer;
+    fn renderer(&self) -> &Self::Renderer {
+        &NoSyntaxRenderer
+    }
     ryo_relations::each_relation!(crate::no_fillers);
     fn completeness(&self, _file: &()) -> FileCompleteness {
         FileCompleteness {

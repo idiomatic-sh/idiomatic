@@ -2,7 +2,7 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::HtmlWalk;
+use crate::domain::file_view::types::HtmlFile;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{Kind, Property};
 use ryo_language::{Flag, StringLiteral, StringLiteralRow};
@@ -11,7 +11,7 @@ use ryo_language::{Flag, StringLiteral, StringLiteralRow};
 pub(crate) struct StringLiteralItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    StringLiteralItem<I> => StringLiteral, walk(HtmlWalk<(), I>) |file, words, rows| {
+    StringLiteralItem<I> => StringLiteral, file('f, HtmlFile<'f, I>) |file, words, rows| {
         let tree = file.tree;
         for at in FileViewService.elements(tree) {
             if FileViewService.kind(tree, at) == Kind::Node(Node::Attribute) {

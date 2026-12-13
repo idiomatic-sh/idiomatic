@@ -3,7 +3,7 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{GoWalk, WalkedTree};
+use crate::domain::file_view::types::{GoFile, WalkedTree};
 use crate::domain::go_names::interface::GoNames as _;
 use crate::domain::go_names::service::GoNamesService;
 use crate::domain::nodes::types::Node;
@@ -31,7 +31,7 @@ fn walked_declaration(
 }
 
 ryo_language::fills! {
-    InheritsItem<I> => Inherits, walk(GoWalk<I>) |file, words, rows| {
+    InheritsItem<I> => Inherits, file('f, GoFile<'f, I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <Inherits as RelationsItem>::Row;
         let tree = file.tree;

@@ -4,6 +4,7 @@ use super::concepts::numbered::interface::LanguageRegistration;
 use super::concepts::numbered::types::NumberedWalk;
 use super::constants::{NO_CONFIGURATION, UNAVAILABLE_CAPABILITY};
 use super::interface::WalkUseCase;
+use crate::FillDispatch as _;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{ByteSlice, FixedNames, ManifestName, PrimaryFileRole, SourcePath};
@@ -77,10 +78,13 @@ impl<I: Instruments> Fillers for CountingWalk<I> {
     type Instruments = I;
     type File<'f> = CountingState<'f, I>;
     type Renderer = NoSyntaxRenderer;
+    fn renderer(&self) -> &Self::Renderer {
+        &NoSyntaxRenderer
+    }
     ryo_relations::each_relation!(no_fillers_except_syntax_error_group);
 
     fn syntax_error(
-        _instruments: &impl Instruments,
+        &self,
         file: &mut Self::File<'_>,
         words: &mut Dictionary<I>,
         demand: &Demand,
@@ -437,7 +441,9 @@ crate::fills! {
     }
 }
 
-struct MethodDiagnostics;
+struct MethodDiagnostics {
+    instruments: NestedFillProbe,
+}
 
 impl MethodDiagnostics {
     crate::fills! {
@@ -503,8 +509,7 @@ fn diagnostic_filler_lends_the_same_worker_to_the_nested_batch() {
     };
     let mut words = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let mut rows = crate::connection::concepts::project_rows::types::ProjectFileRows::new();
-    let answer = ConnectionService.filled::<CountingDiagnostics>(
-        &kit,
+    let answer = crate::FillService::new(kit.clone()).filled::<CountingDiagnostics>(
         &mut file,
         &mut words,
         &Demand::Exists,
@@ -525,7 +530,10 @@ fn diagnostic_filler_lends_the_same_worker_to_the_nested_batch() {
         )),
     };
     let mut method_rows = crate::connection::concepts::project_rows::types::ProjectFileRows::new();
-    MethodDiagnostics::fill(&method_kit, &mut file, &mut words, &mut method_rows);
+    MethodDiagnostics {
+        instruments: method_kit.clone(),
+    }
+    .fill(&mut file, &mut words, &mut method_rows);
     assert_eq!(
         method_kit.events.load(Ordering::SeqCst),
         4,
@@ -608,7 +616,7 @@ fn ordinal_tracks_declaration_order_and_reserves_zero_for_an_absent_arm() {
     use crate::{Column, TokenLinkColumn};
     let source = Column::TokenLink(TokenLinkColumn::Source);
     let target = Column::TokenLink(TokenLinkColumn::Target);
-    let selector = super::service::FillKeyService::new(&Off);
+    let selector = crate::FillService::new(Off);
     assert_eq!(
         usize::from(selector.key_ordinal(&[source, target], target)),
         2
@@ -687,7 +695,7 @@ impl Instruments for KeyDispatchProbe {
 
 #[test]
 fn keyed_fill_dispatches_once_for_first_second_and_missing_arms() {
-    use crate::{CellWord, Column, KeyedFillItem as _, TokenLinkColumn};
+    use crate::{CellWord, Column, TokenLinkColumn};
     let tree = FileTreeFactory::new(Off).empty();
     let mut words = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let mut rows = crate::connection::concepts::project_rows::types::ProjectFileRows::new();
@@ -704,8 +712,8 @@ fn keyed_fill_dispatches_once_for_first_second_and_missing_arms() {
             step: Arc::default(),
             ordinal: u64::from(ordinal),
         };
-        MultiArmLinks::fill_key(
-            &kit,
+        <crate::FillService<_> as crate::KeyedFillItem<MultiArmLinks>>::fill_key(
+            &crate::FillService::new(kit.clone()),
             &mut file,
             &mut words,
             Column::TokenLink(column),

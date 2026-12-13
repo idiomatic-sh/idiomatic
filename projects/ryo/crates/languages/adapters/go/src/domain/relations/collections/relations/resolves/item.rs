@@ -4,7 +4,7 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::GoWalk;
+use crate::domain::file_view::types::GoFile;
 use crate::domain::specs::interface::Specs as _;
 use crate::domain::specs::interface::WriteResolutions as _;
 use crate::domain::specs::service::SpecsService;
@@ -14,7 +14,7 @@ use ryo_language::Resolves;
 pub(crate) struct ResolvesItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    ResolvesItem<I> => Resolves, walk(GoWalk<I>) |file, words, rows, kit| {
+    ResolvesItem<I> => Resolves, file('f, GoFile<'f, I>) |file, words, rows, kit| {
         let words = FileViewService.words(words, file.scratch);
         SpecsService.writer(kit).resolves_rows(&file.tree, &words, rows);
     }

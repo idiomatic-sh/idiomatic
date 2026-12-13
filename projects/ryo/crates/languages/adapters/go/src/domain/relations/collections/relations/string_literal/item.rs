@@ -4,7 +4,7 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::GoWalk;
+use crate::domain::file_view::types::GoFile;
 use crate::domain::go_names::interface::{GoNames as _, WriteNames as _};
 use crate::domain::go_names::service::GoNamesService;
 use ryo_language::StringLiteral;
@@ -13,7 +13,7 @@ use ryo_language::StringLiteral;
 pub(crate) struct StringLiteralItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    StringLiteralItem<I> => StringLiteral, walk(GoWalk<I>) |file, words, rows, kit| {
+    StringLiteralItem<I> => StringLiteral, file('f, GoFile<'f, I>) |file, words, rows, kit| {
         let words = FileViewService.words(words, file.scratch);
         GoNamesService.writer(kit).string_literal_rows(&file.tree, &words, rows);
     }

@@ -1,13 +1,13 @@
 //! The `binding_resolution` relation of the language: binding events resolving each read in Python control flow.
 
 use crate::domain::binding_facts::interface::WriteBindingFacts as _;
-use crate::domain::model_view::types::PythonWalk;
+use crate::domain::relations::types::PythonFile;
 
 /// Reads the `binding_resolution` rows of one Python file from its syntax tree.
 pub(crate) struct BindingResolutionItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    BindingResolutionItem<I> => ryo_language::BindingResolution, walk(PythonWalk<I>) |file, words, rows| {
+    BindingResolutionItem<I> => ryo_language::BindingResolution, file('f, PythonFile<'f, I>) |file, words, rows| {
         file.bindings.binding_resolution_rows(file, words, rows);
     }
 }

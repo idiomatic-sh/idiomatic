@@ -2,7 +2,7 @@
 //! library decoded against the stylesheet's own path). An `@import` brings in every rule of the stylesheet it names and binds no name
 //! it could list: its binding is the unknown value of that.
 
-use crate::domain::file_view::types::CssWalk;
+use crate::domain::file_view::types::CssFile;
 use crate::domain::walked_targets::interface::{WalkedTargets as _, WriteTargets as _};
 use crate::domain::walked_targets::service::WalkedTargetsService;
 use ryo_language::StaticImport;
@@ -11,7 +11,7 @@ use ryo_language::StaticImport;
 pub(crate) struct StaticImportItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    StaticImportItem<I> => StaticImport, walk(CssWalk<(), I>) |file, words, rows, kit| {
+    StaticImportItem<I> => StaticImport, file('f, CssFile<'f, I>) |file, words, rows, kit| {
         WalkedTargetsService.writer(kit).static_import_rows(file.syntax, words, rows);
     }
 }

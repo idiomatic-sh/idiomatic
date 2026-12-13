@@ -2,7 +2,7 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::GoWalk;
+use crate::domain::file_view::types::GoFile;
 use crate::domain::signatures::interface::{Signatures as _, WriteSignatures as _};
 use crate::domain::signatures::service::SignaturesService;
 use ryo_language::Function;
@@ -11,7 +11,7 @@ use ryo_language::Function;
 pub(crate) struct FunctionItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    FunctionItem<I> => Function, walk(GoWalk<I>) |file, words, rows, kit| {
+    FunctionItem<I> => Function, file('f, GoFile<'f, I>) |file, words, rows, kit| {
         let words = FileViewService.words(words, file.scratch);
         SignaturesService.writer(kit).function_rows(&file.tree, &words, rows);
     }

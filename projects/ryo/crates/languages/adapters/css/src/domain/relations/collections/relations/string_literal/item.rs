@@ -2,7 +2,7 @@
 //! owned by the declaration or rule it is written in. A url-token is no string: `reference` reads the path it points at. The string
 //! an `@import` names its stylesheet by is an import specifier.
 
-use crate::domain::file_view::types::CssWalk;
+use crate::domain::file_view::types::CssFile;
 use crate::domain::walked_targets::interface::{WalkedTargets as _, WriteTargets as _};
 use crate::domain::walked_targets::service::WalkedTargetsService;
 use ryo_language::StringLiteral;
@@ -11,7 +11,7 @@ use ryo_language::StringLiteral;
 pub(crate) struct StringLiteralItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    StringLiteralItem<I> => StringLiteral, walk(CssWalk<(), I>) |file, words, rows, kit| {
+    StringLiteralItem<I> => StringLiteral, file('f, CssFile<'f, I>) |file, words, rows, kit| {
         WalkedTargetsService.writer(kit).string_literal_rows(file.syntax, words, rows);
     }
 }

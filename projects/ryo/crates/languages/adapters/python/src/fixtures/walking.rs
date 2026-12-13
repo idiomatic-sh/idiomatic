@@ -169,3 +169,40 @@ where
     let mut noop = NoopVisit;
     walked_with(walk, path, bytes, table, scratch, &mut noop)
 }
+
+/// Lends the actual worker state to tests that force a partial result between fills.
+struct StateVisit<F>(F);
+
+impl<W, F> ryo_language::ParsedVisit<W> for StateVisit<F>
+where
+    W: ryo_language::Fillers,
+    F: for<'f> FnMut(&mut W::File<'f>),
+{
+    fn visit(&mut self, parsed: ryo_language::ParsedFile<'_, '_, W>) {
+        (self.0)(parsed.state);
+    }
+}
+
+/// Parses a fixture with the linked walk and lends its state before the first fill.
+pub(crate) fn with_parsed<W>(walk: &W, source: &str, visit: impl for<'f> FnMut(&mut W::File<'f>))
+where
+    W: WalkUseCase<Instruments = crate::fixtures::contract::QuietKit>,
+    W::Scratch: Default,
+{
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
+    let mut builder = writer(&mut tree, W::KIND_COUNT);
+    let result = walk.walk(
+        WalkRequest {
+            path: SourcePath::from("input.py"),
+            file: FileId::from(0_u32),
+            source: ByteSlice::from(source.as_bytes()),
+            fields: FieldRequest::Wanted,
+        },
+        &mut builder,
+        &mut W::Scratch::default(),
+        &mut StateVisit(visit),
+    );
+    assert!(result.is_ok(), "fixture walk failed: {result:?}");
+}

@@ -1,6 +1,5 @@
 //! Reading a source with the language's own walk, for tests of relation items.
 
-use crate::domain::file_view::types::GoWalk;
 use crate::fixtures::contracts::walk;
 use crate::inbound::use_cases::walk::fixtures::{FillSummary, all_columns, fill_with};
 use crate::outbound::syntax::types::SyntaxSource;
@@ -19,7 +18,7 @@ pub(crate) const SHOWN: &str = "item.go";
 #[must_use = "returns the fact fill answer produced by walking the sample source"]
 pub(crate) fn reading<Item>(source: &'static str) -> FactAnswer
 where
-    Item: FillItem<Walk = GoWalk<crate::fixtures::contract::QuietKit>>,
+    Item: FillItem<Instruments = crate::fixtures::contract::QuietKit>,
     CatalogMembership: From<[Item::Relation; 0]>,
 {
     let relation = <Item::Relation as RelationsItem>::relation();

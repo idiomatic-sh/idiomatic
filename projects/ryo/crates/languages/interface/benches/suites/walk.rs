@@ -163,7 +163,7 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
         let walk = NumberedWalk::new(
             BatchWalk {
                 files: files_map,
-                worker: core::marker::PhantomData,
+                fills: ryo_language::FillService::new(kit.clone()),
             },
             DictionaryFactory::new(kit.clone()),
             kit.clone(),
@@ -315,7 +315,7 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
     let Ok(walk) = NumberedWalk::new(
         BatchWalk {
             files: files_map,
-            worker: core::marker::PhantomData,
+            fills: ryo_language::FillService::new(Off),
         },
         DictionaryFactory::new(Off),
         Off,
@@ -564,7 +564,7 @@ impl SingleVisit {
         let walk = NumberedWalk::new(
             BatchWalk {
                 files: HashMap::from([(0_u32, record)]),
-                worker: core::marker::PhantomData,
+                fills: ryo_language::FillService::new(kit.clone()),
             },
             DictionaryFactory::new(kit.clone()),
             kit.clone(),
@@ -662,7 +662,7 @@ impl ReplayCase<RecordingKit> for VocabularyReplay {
         let walk = NumberedWalk::new(
             BatchWalk {
                 files: std::mem::take(files),
-                worker: core::marker::PhantomData,
+                fills: ryo_language::FillService::new(kit.clone()),
             },
             DictionaryFactory::new(kit.clone()),
             kit.clone(),

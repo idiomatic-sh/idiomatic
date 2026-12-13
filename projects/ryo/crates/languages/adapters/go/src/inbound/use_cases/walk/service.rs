@@ -23,28 +23,60 @@ use crate::domain::syntax::service::{kind_names, kind_of};
 use crate::domain::syntax::types::Kind;
 use crate::outbound::notes::interface::NotesPort;
 use ryo_language::{
-    AbsenceCause, Connection as _, ConnectionService, Coverage, Demand, Dictionary, FieldNames,
-    FileCompleteness, Fill, FillCompleteness, Fillers, FixedNames, KindBits, NameText,
-    NoSyntaxRenderer, Relation, RelationsItem, Rows, SyntaxCompleteness, TextCarriage,
-    TreeText as _, WalkVocabulary,
+    AbsenceCause, Coverage, Demand, Dictionary, FieldNames, FileCompleteness, Fill,
+    FillCompleteness, Fillers, FixedNames, KindBits, NameText, NoSyntaxRenderer, Relation,
+    RelationsItem, Rows, SyntaxCompleteness, TextCarriage, TreeText as _, WalkVocabulary,
 };
 
-/// Generates whole-relation `Fillers` methods delegating through `ConnectionService.filled`.
+use ryo_language::require_fill_rows;
+
+/// Use the same catalog for the worker bounds and the relation methods.
+macro_rules! relations {
+    ($expand:ident) => {
+        $expand! {
+            FillRows, filled {
+                source_location: SourceLocation => SourceLocationItem<I>;
+                defines: Defines => DefinesItem<I>;
+                reference: Reference => ReferenceItem<I>;
+                resolves: Resolves => ResolvesItem<I>;
+                parameter: Parameter => ParameterItem<I>;
+                inherits: Inherits => InheritsItem<I>;
+                annotates: Annotates => AnnotatesItem<I>;
+                assigns: Assigns => AssignsItem<I>;
+                static_call: StaticCall => StaticCallItem<I>;
+                call_argument: CallArgument => CallArgumentItem<I>;
+                entry: Entry => EntryItem<I>;
+                function: Function => FunctionItem<I>;
+                mapping: Mapping => MappingItem<I>;
+                scope: Scope => ScopeItem<I>;
+                comment: Comment => CommentItem<I>;
+                directive: Directive => DirectiveItem<I>;
+                static_import: StaticImport => StaticImportItem<I>;
+                string_literal: StringLiteral => StringLiteralItem<I>;
+                syntax_error: SyntaxError => SyntaxErrorItem<I>;
+            }
+        }
+    };
+}
+relations!(require_fill_rows);
+
+/// Generates whole-relation `Fillers` methods delegating through `FillDispatch::filled`.
 macro_rules! written {
-    ($file:ident => $extract:expr; $( $module:ident: $relation:ident => $item:path; )*) => {
+    (FillRows, filled { $( $module:ident: $relation:ident => $item:path; )* }) => {
         $(
             fn $module(
-                instruments: &impl ryo_language::Instruments,
-                $file: &mut Self::File<'_>,
+                &self,
+                file: &mut Self::File<'_>,
                 words: &mut Dictionary<I>,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
+                let instruments = &self.ports.instruments;
                 let start = instruments.enter(ryo_language::PointName::from(concat!(
                     module_path!(), stringify!(::), stringify!($module)
                 )));
-                let target: &mut GoFile<'_,I> = $extract;
-                let answer = ConnectionService.filled::<$item>(instruments, target, words, demand, rows);
+                let target: &mut GoFile<'_,I> = &mut file.file;
+                let answer = self.ports.fills.filled::<$item>(target, words, demand, rows);
                 instruments.leave(start, &[]);
                 answer
             }
@@ -57,7 +89,7 @@ macro_rules! absent {
     ($( $module:ident: $relation:ident => $cause:ident; )*) => {
         $(
             fn $module(
-                _instruments: &impl ryo_language::Instruments,
+                &self,
                 _file: &mut Self::File<'_>,
                 _words: &mut Dictionary<I>,
                 _demand: &Demand,
@@ -287,74 +319,9 @@ fn go_vocabulary(kinds: ryo_language::WalkKinds) -> WalkVocabulary {
     }
 }
 
-impl<I: ryo_language::Instruments> Fillers for GoWalk<I> {
-    type Instruments = I;
-    type File<'f>
-        = GoFile<'f, I>
-    where
-        Self: 'f;
-
-    type Renderer = NoSyntaxRenderer;
-
-    written! {
-        file => file;
-        source_location: SourceLocation => SourceLocationItem<I>;
-        defines: Defines => DefinesItem<I>;
-        reference: Reference => ReferenceItem<I>;
-        resolves: Resolves => ResolvesItem<I>;
-        parameter: Parameter => ParameterItem<I>;
-        inherits: Inherits => InheritsItem<I>;
-        annotates: Annotates => AnnotatesItem<I>;
-        assigns: Assigns => AssignsItem<I>;
-        static_call: StaticCall => StaticCallItem<I>;
-        call_argument: CallArgument => CallArgumentItem<I>;
-        entry: Entry => EntryItem<I>;
-        function: Function => FunctionItem<I>;
-        mapping: Mapping => MappingItem<I>;
-        scope: Scope => ScopeItem<I>;
-        comment: Comment => CommentItem<I>;
-        directive: Directive => DirectiveItem<I>;
-        static_import: StaticImport => StaticImportItem<I>;
-        string_literal: StringLiteral => StringLiteralItem<I>;
-        syntax_error: SyntaxError => SyntaxErrorItem<I>;
-    }
-
-    each_absent!(absent);
-
-    fn completeness(&self, file: &Self::File<'_>) -> FileCompleteness {
-        file_completeness(file)
-    }
-
-    fn coverage(&self, relation: Relation) -> Coverage {
-        go_coverage(relation)
-    }
-
-    fn fills_are_complete(&self, file: &Self::File<'_>) -> FillCompleteness {
-        file_fills_are_complete(file)
-    }
-
-    fn named<Sink>(&self) -> ryo_language::NamedFills<Self, Sink>
-    where
-        Sink: ryo_language::TableFill + ?Sized,
-    {
-        ryo_language::NamedFills::Unsupported
-    }
-
-    fn notes(&self) -> ryo_language::FileNotes<Self> {
-        ryo_language::FileNotes::Absent
-    }
-
-    fn spells(&self, kind: KindBits) -> TextCarriage {
-        go_spells(kind)
-    }
-
-    fn vocabulary(&self) -> WalkVocabulary {
-        go_vocabulary(kind_names(&self.ports))
-    }
-}
-
-impl<S, N, I, F, L, M, V, A> Fillers for GoWalk<WalkPorts<S, N, I, F, L, M, V, A>>
+impl<S, N, I, F, L, M, V, A, D> Fillers for GoWalk<WalkPorts<S, N, I, F, L, M, V, A, D>>
 where
+    D: ProviderRelations<I> + Send + Sync + 'static,
     S: Send + Sync + 'static,
     F: Send + Sync + 'static,
     L: Send + Sync + 'static,
@@ -371,29 +338,11 @@ where
         Self: 'f;
 
     type Renderer = NoSyntaxRenderer;
-
-    written! {
-        file => &mut file.file;
-        source_location: SourceLocation => SourceLocationItem<I>;
-        defines: Defines => DefinesItem<I>;
-        reference: Reference => ReferenceItem<I>;
-        resolves: Resolves => ResolvesItem<I>;
-        parameter: Parameter => ParameterItem<I>;
-        inherits: Inherits => InheritsItem<I>;
-        annotates: Annotates => AnnotatesItem<I>;
-        assigns: Assigns => AssignsItem<I>;
-        static_call: StaticCall => StaticCallItem<I>;
-        call_argument: CallArgument => CallArgumentItem<I>;
-        entry: Entry => EntryItem<I>;
-        function: Function => FunctionItem<I>;
-        mapping: Mapping => MappingItem<I>;
-        scope: Scope => ScopeItem<I>;
-        comment: Comment => CommentItem<I>;
-        directive: Directive => DirectiveItem<I>;
-        static_import: StaticImport => StaticImportItem<I>;
-        string_literal: StringLiteral => StringLiteralItem<I>;
-        syntax_error: SyntaxError => SyntaxErrorItem<I>;
+    fn renderer(&self) -> &Self::Renderer {
+        &NoSyntaxRenderer
     }
+
+    relations!(written);
 
     each_absent!(absent);
 

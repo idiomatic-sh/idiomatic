@@ -56,6 +56,8 @@ pub(crate) struct CountingKit {
     pub(crate) point: Option<PointName>,
     /// Count of `enter` calls recorded.
     pub(crate) enters: Arc<AtomicUsize>,
+    /// Dispatches through `measure_component`, distinct from ordinary spans.
+    pub(crate) components: Arc<AtomicUsize>,
     /// Count of `leave` calls recorded.
     pub(crate) leaves: Arc<AtomicUsize>,
 }
@@ -68,6 +70,18 @@ impl Instruments for CountingKit {
             let _prev = self.enters.fetch_add(1, Ordering::Relaxed);
         }
         point
+    }
+
+    fn measure_component<T>(
+        &self,
+        point: PointName,
+        counts: &[MeasurementCount],
+        operation: impl FnOnce() -> T,
+    ) -> T {
+        if self.point == Some(point) {
+            let _previous = self.components.fetch_add(1, Ordering::Relaxed);
+        }
+        self.measure_with_counts(point, counts, operation)
     }
 
     fn leave(&self, start: Self::Start, _counts: &[MeasurementCount]) {

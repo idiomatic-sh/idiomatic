@@ -3,7 +3,6 @@ use super::constants::TOKEN_LINK_INCOMPLETE;
 use crate::domain::layout_facts::interface::LayoutFacts as _;
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
-use crate::domain::model_view::types::PythonWalk;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::relations::types::PythonFile;
@@ -71,7 +70,7 @@ fn indexed(
 // The engine fills `token-link` from the walked file: every row of the file in one pass over its tokens, or the links from or
 // to one token, read from what each token is linked to.
 ryo_language::fills! {
-    TokenLinkItem<I> => ryo_language::TokenLink, walk(PythonWalk<I>) |file, words, rows| {
+    TokenLinkItem<I> => ryo_language::TokenLink, file('f, PythonFile<'f, I>) |file, words, rows| {
         let syntax = file.syntax;
         let memo = &mut file.model.words.get_mut().fixed;
         let pairing = file.layout.token_links(&syntax, &mut file.buffers.brackets, &mut |link| {

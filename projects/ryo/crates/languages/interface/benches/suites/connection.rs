@@ -7,10 +7,10 @@ use instrumentation::{Instruments, Off};
 use ryo_language::{
     Bytes, CellKind, CellWord, Cells as _, CellsService, ColumnNumber, ColumnSet, Connection as _,
     ConnectionService, Demand, FactAnswer, FactSource as _, FileId, FileNote, FilePath, FileRows,
-    FixedNames, FixedWord, GivenProjectInventory, KindBits, LanguageNumber, LanguagePort as _,
-    LanguagePortService, Languages, ManifestFile, ManifestReading, ManifestText, NameText,
-    NamedRequest, ObservedEntries, Position, ProjectFileRows, ProjectSearchScope, ProjectToRead,
-    Relation, RenderContext, Repository, RootPath, Rows, Symbols, link,
+    FillDispatch as _, FixedNames, FixedWord, GivenProjectInventory, KindBits, LanguageNumber,
+    LanguagePort as _, LanguagePortService, Languages, ManifestFile, ManifestReading, ManifestText,
+    NameText, NamedRequest, ObservedEntries, Position, ProjectFileRows, ProjectSearchScope,
+    ProjectToRead, Relation, RenderContext, Repository, RootPath, Rows, Symbols, link,
 };
 use ryo_language::{Dictionaries as _, DictionaryFactory};
 use ryo_language::{FileSources as _, ParsedFile, ParsedVisit as _, WalkFiles};
@@ -47,23 +47,21 @@ impl<I: Instruments> Fillers for ConnWalk<I> {
     type Instruments = I;
     type File<'f> = ConnFileState;
     type Renderer = Self;
+    fn renderer(&self) -> &Self::Renderer {
+        self
+    }
 
     ryo_relations::each_relation!(conn_no_fillers_except_token_link);
 
     fn token_link(
-        instruments: &impl Instruments,
+        &self,
         file: &mut Self::File<'_>,
         words: &mut Dictionary<I>,
         demand: &Demand,
         rows: &mut impl Rows<TokenLinkRow>,
     ) -> Fill {
-        ConnectionService.filled_keyed::<ConnTokenLinkFill<I>>(
-            instruments,
-            file,
-            words,
-            demand,
-            rows,
-        )
+        self.0
+            .filled_keyed::<ConnTokenLinkFill<I>>(file, words, demand, rows)
     }
 
     fn completeness(&self, _file: &Self::File<'_>) -> FileCompleteness {
@@ -330,7 +328,8 @@ where
             links: file.links.clone(),
             named_rows: file.links.len(),
         };
-        let sources = WalkFiles::new(&ConnWalk(std::marker::PhantomData), kit);
+        let walk = ConnWalk(ryo_language::FillService::new(kit.clone()));
+        let sources = WalkFiles::new(&walk, kit);
         {
             let mut source = sources.file_source(&mut state);
 
@@ -415,7 +414,7 @@ where
 {
     let Ok(connection) = link!(
         "bench-lang",
-        walk: ConnWalk(std::marker::PhantomData),
+        walk: ConnWalk(ryo_language::FillService::new(kit.clone())),
         project: ConnProject,
         dictionaries: DictionaryFactory::new(kit.clone()),
         instruments: kit.clone(),
@@ -532,7 +531,8 @@ pub(crate) fn fill_and_read(bencher: Bencher<'_, '_>, count: u32) {
     bencher.bench_local(|| {
         ryo_symbols::intern::service::clear(&mut words);
         ryo_symbols::intern::service::clear(&mut named_words);
-        let sources = WalkFiles::new(&ConnWalk(std::marker::PhantomData), &Off);
+        let walk = ConnWalk(ryo_language::FillService::new(Off));
+        let sources = WalkFiles::new(&walk, &Off);
         let mut source = sources.file_source(&mut state);
 
         let mut sink = store.write_filled(&link_shape);
@@ -585,7 +585,8 @@ impl ReplayCase<RecordingKit> for FillReplay {
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let FillInput(file, words, demand, kit, store, shape) = state;
         let mut sink = store.write_filled(shape);
-        let sources = WalkFiles::new(&ConnWalk(std::marker::PhantomData), kit);
+        let walk = ConnWalk(ryo_language::FillService::new(kit.clone()));
+        let sources = WalkFiles::new(&walk, kit);
         let mut source = sources.file_source(file);
         let answer = source.fill(Relation::TokenLink, demand, words, &mut sink);
         (answer, store.filled(sink))

@@ -3,7 +3,7 @@
 
 use crate::domain::attribute_paths::interface::AttributePaths as _;
 use crate::domain::attribute_paths::service::AttributePathsService;
-use crate::domain::file_view::interface::{FileView as _, RustFill};
+use crate::domain::file_view::interface::{ReadFile, RustFill, RustFillRows};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::RustFile;
 use ryo_language::{AttributePath, AttributePathRow, Dictionary, Rows};
@@ -13,15 +13,19 @@ pub(crate) struct AttributePathItem;
 
 impl RustFill for AttributePathItem {
     type Relation = AttributePath;
+}
 
+impl<I: ryo_language::Instruments, V: ReadFile> RustFillRows<AttributePathItem>
+    for FileViewService<I, V>
+{
     ryo_language::fills! {
-        method AttributePathItem, kit;
+        method AttributePathItem, kit => view;
         fn fill(
             file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
             words: &mut Dictionary<impl ryo_language::Instruments>,
             rows: &mut impl Rows<AttributePathRow>,
         ) {
-            AttributePathsService::new(kit).attribute_path_rows(FileViewService.split(file), words, rows);
+            AttributePathsService::new(kit).attribute_path_rows(view.split(file), words, rows);
         }
     }
 }

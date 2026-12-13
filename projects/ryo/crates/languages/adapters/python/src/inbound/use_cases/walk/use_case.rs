@@ -9,7 +9,6 @@ use crate::domain::model::interface::Model as _;
 use crate::domain::model::service::ModelService;
 use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::model_view::types::Built;
-use crate::types::{PythonSemantics, SemanticProvider};
 
 use crate::domain::model_view::types::QualifiedPath;
 
@@ -103,7 +102,9 @@ pub(crate) struct WalkNotes<N, I> {
 }
 
 /// The ports the walk calls, which the edge injects.
-pub(crate) struct WalkPorts<S, N, I, B, F, L, M> {
+pub(crate) struct WalkPorts<S, N, I, B, F, L, M, D> {
+    /// Catalog dispatch bound to the worker's recording kit.
+    pub(crate) fills: D,
     /// Binding writer for unkeyed demands.
     pub(crate) bindings: crate::domain::binding_facts::types::BindingWriter<I>,
     /// Lexical writer for unkeyed demands.
@@ -265,7 +266,7 @@ impl WalkScratch for PythonWalkScratch {
     }
 }
 
-impl<S, N, I, B, F, L, M> WalkUseCase for PythonWalk<WalkPorts<S, N, I, B, F, L, M>>
+impl<S, N, I, B, F, L, M, D> WalkUseCase for PythonWalk<WalkPorts<S, N, I, B, F, L, M, D>>
 where
     S: SyntaxPort<I> + 'static,
     N: NotesPort + 'static,
@@ -274,8 +275,11 @@ where
     F: FormatSyntaxPort,
     L: LiteralExpressionPort,
     M: crate::domain::model_view::interface::BuildModel<Instruments = I> + Send + Sync + 'static,
-    // WalkUseCase extends Fillers and hands the same associated file to FileVisit.
-    PythonSemantics: SemanticProvider<I, Builder = M>,
+    // The visit borrows exactly the file state consumed by this walk's fillers.
+    Self: for<'f> ryo_language::Fillers<
+            Instruments = I,
+            File<'f> = PythonWalkFile<'f, WalkNotes<N, I>, I, M>,
+        >,
 {
     type Scratch = PythonWalkScratch;
 
@@ -457,14 +461,10 @@ where
                     terminals: &self.ports.terminals,
                     shapes: &self.ports.shapes,
                     keys: &self.ports.keys,
-                    renderer: &self.ports.renderer,
                     types: &self.ports.types,
                     layout: &self.ports.layout,
                     indentation: &self.ports.indentation,
                     notes: &self.ports.notes,
-                    brace_format: &self.ports.brace_format,
-                    format_syntax: &self.ports.format_syntax,
-                    literal_expression: &self.ports.literal_expression,
                 };
                 visit.visit(ParsedFile {
                     tree: finalized,
@@ -545,7 +545,7 @@ pub(crate) fn fixed_names() -> FixedNames {
     )
 }
 
-impl<S, N, I, B, F, L, M> PythonWalk<WalkPorts<S, N, I, B, F, L, M>>
+impl<S, N, I, B, F, L, M, D> PythonWalk<WalkPorts<S, N, I, B, F, L, M, D>>
 where
     S: SyntaxPort<I>,
     N: NotesPort,

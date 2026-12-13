@@ -97,8 +97,16 @@ impl WalkScratch for TomlScratch {
     }
 }
 
-impl<S, I> WalkUseCase for TomlWalk<WalkPorts<S, I>, I>
+impl<S, I, D> WalkUseCase for TomlWalk<WalkPorts<S, I>, I, D>
 where
+    Self: for<'f> ryo_language::Fillers<
+            Instruments = I,
+            File<'f> = crate::domain::file_view::types::TomlFile<
+                'f,
+                crate::domain::file_view::types::FileViews<I>,
+                I,
+            >,
+        >,
     S: SyntaxPort<I> + 'static,
     I: Instruments,
 {

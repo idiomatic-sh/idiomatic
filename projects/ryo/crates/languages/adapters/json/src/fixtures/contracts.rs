@@ -11,8 +11,13 @@ use crate::outbound::syntax::interface::SyntaxPort;
 
 /// The `walk` use case over JSON's real `jsonc_parser` syntax adapter.
 #[must_use = "builds the concrete JSON walk for crate unit tests"]
-pub(crate) fn walk() -> JsonWalk<WalkPorts<impl SyntaxPort<QuietKit>, QuietKit>, QuietKit> {
+pub(crate) fn walk() -> JsonWalk<
+    WalkPorts<impl SyntaxPort<QuietKit>, QuietKit>,
+    QuietKit,
+    ryo_language::FillService<QuietKit>,
+> {
     JsonWalk {
+        fills: ryo_language::FillService::new(QuietKit),
         views: FileViewService.opener(QuietKit),
         ports: WalkPorts {
             language: crate::domain::language::service::LanguageService::new(QuietKit),

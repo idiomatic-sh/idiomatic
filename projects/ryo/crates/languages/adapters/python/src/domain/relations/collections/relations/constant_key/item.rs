@@ -4,7 +4,6 @@ use crate::domain::key_facts::constants::STORAGE_REFUSED;
 use crate::domain::key_facts::interface::KeyFacts as _;
 use crate::domain::model::types::KeyClass;
 use crate::domain::model::types::KeyTableState;
-use crate::domain::model_view::types::PythonWalk;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::relations::types::PythonFile;
@@ -80,7 +79,7 @@ pub(crate) fn keyed_constants(
 // The engine fills `constant-key` from the walked file: every row of the file, or the row of one constant, read from the class
 // the file's keys give it.
 ryo_language::fills! {
-    ConstantKeyItem<I> => ryo_language::ConstantKey, walk(PythonWalk<I>) |file, words, rows| {
+    ConstantKeyItem<I> => ryo_language::ConstantKey, file('f, PythonFile<'f, I>) |file, words, rows| {
         keyed_constants(file, words);
         if file.buffers.keys.state == KeyTableState::Partial {
             rows.partial(ryo_language::ReportText::from(STORAGE_REFUSED), ryo_language::Missing::Any);

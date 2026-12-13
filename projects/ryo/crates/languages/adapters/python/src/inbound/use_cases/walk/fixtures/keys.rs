@@ -3,7 +3,7 @@
 use super::super::use_case::PythonWalkScratch;
 use crate::fixtures::contract::ColumnSink;
 use crate::fixtures::contracts::walk as python_walk;
-use crate::fixtures::walking::{declared_keys, walk_words, walked_with, whole_demand};
+use crate::fixtures::walking::{declared_keys, walk_words, walked_with, whole_demand, with_parsed};
 use crate::outbound::syntax::fixtures::library::fixture_sources;
 use ryo_language::{
     CellWord, ColumnNumber, Demand, Dictionary, FactAnswer, FactSource, FileFacts, FileVisit,
@@ -176,25 +176,23 @@ pub(in super::super) fn check_keys(asked: KeyCheck) -> Result<String, WalkError>
 use crate::domain::model::interface::Model as _;
 use crate::domain::model::service::ModelService;
 use crate::domain::model::types::KeyTableState;
-use crate::domain::model_view::types::{Analysed, Built, FillBuffers, PythonWalk};
-use crate::domain::node::types::{SyntaxFile, Wholeness};
-use crate::domain::relations::types::PythonFile;
+use crate::domain::model_view::types::Analysed;
 use crate::fixtures::contract::QuietKit;
-use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
-use ryo_language::{
-    FileId, FileSources as _, FrozenDictionary, Missing, NameText, PartialRows, SyntaxCompleteness,
-    WalkFiles,
-};
+use ryo_language::{FileSources as _, FrozenDictionary, Missing, PartialRows, WalkFiles};
 
 /// Dispatch through the real worker and keep every emitted column, including partial fills.
-fn class_fill(
-    file: &mut <PythonWalk<QuietKit> as ryo_language::Fillers>::File<'_>,
+fn class_fill<W>(
+    sources: &WalkFiles<'_, W>,
+    file: &mut W::File<'_>,
     relation: Relation,
     demand: &Demand,
     words: &mut Dictionary<QuietKit>,
-) -> (FactAnswer, ColumnSink) {
+) -> (FactAnswer, ColumnSink)
+where
+    W: ryo_language::Fillers<Instruments = QuietKit>,
+{
     let mut sink = ColumnSink::default();
-    let answer = WalkFiles::new(&PythonWalk { ports: QuietKit }, &QuietKit)
+    let answer = sources
         .file_source(file)
         .fill(relation, demand, words, &mut sink);
     (answer, sink)
@@ -205,97 +203,60 @@ fn class_fill(
 fn check_class_refusal(relation: Relation, reason: &str) {
     let source = "1\n";
     let walk = python_walk();
-    let mut buffers = FillBuffers::default();
+    let sources = WalkFiles::new(&walk, &QuietKit);
     let mut visits = 0_usize;
-    viewed(
-        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit)),
-        source,
-        FileId::from(0_u32),
-        &mut |view| {
-            visits = visits.saturating_add(1);
-            let target = view.model.target;
-            let mut file = PythonFile {
-                bindings: &walk.ports.bindings,
-                lexical: &walk.ports.lexical,
-                keyed: &walk.ports.keyed,
-                renderer: &walk.ports.renderer,
-                builder: &walk.ports.builder,
-                indentation: &walk.ports.indentation,
-                evaluations: &walk.ports.evaluations,
-                terminals: &walk.ports.terminals,
-                shapes: &walk.ports.shapes,
-                keys: &walk.ports.keys,
-                types: &walk.ports.types,
-                layout: &walk.ports.layout,
-                syntax: SyntaxFile {
-                    table: view.table,
-                    nodes: view.tree.nodes,
-                    tree: view.tree,
-                    text: NameText::from(source),
-                    file: view.file,
-                    completeness: Wholeness {
-                        syntax: SyntaxCompleteness::Complete,
-                        lexical: SyntaxCompleteness::Complete,
-                    },
-                },
-                target,
-                model: view.model,
-                built: Built::default(),
-                analysed: Analysed::default(),
-                buffers: &mut buffers,
-            };
-
-            let mut words = ryo_language::Dictionaries::layer(
-                &ryo_language::DictionaryFactory::new(QuietKit),
-                &FrozenDictionary::default(),
+    with_parsed(&walk, source, |file| {
+        visits = visits.saturating_add(1);
+        let mut words = ryo_language::Dictionaries::layer(
+            &ryo_language::DictionaryFactory::new(QuietKit),
+            &FrozenDictionary::default(),
+        );
+        let whole = whole_demand(relation);
+        let (success, columns) = class_fill(&sources, file, relation, &whole, &mut words);
+        assert!(matches!(success, FactAnswer::Answered(_)));
+        let keys = declared_keys(relation);
+        let [(_, place, _)] = keys.as_slice() else {
+            panic!("expected one id column for {relation:?}")
+        };
+        let Some([id]) = columns.columns.get(*place).map(Vec::as_slice) else {
+            panic!("expected exactly one constant expression for {relation:?}")
+        };
+        let keyed = key_demand(*place, u64::from(*id));
+        let (key_success, key_columns) = class_fill(&sources, file, relation, &keyed, &mut words);
+        assert!(matches!(
+            key_success,
+            FactAnswer::Answered(FillExtent::Asked)
+        ));
+        assert_eq!(key_columns.columns, columns.columns);
+        // Leave the populated slots intact so dropping a partial guard leaks a real row.
+        if relation == Relation::ConstantKey {
+            file.buffers.keys.state = KeyTableState::Partial;
+        } else {
+            assert_eq!(relation, Relation::ExpressionShape);
+            file.buffers.shapes.state = KeyTableState::Partial;
+        }
+        for demand in [&whole, &keyed] {
+            let (answer, emitted) = class_fill(&sources, file, relation, demand, &mut words);
+            assert_eq!(
+                answer,
+                FactAnswer::Partial(PartialRows {
+                    cause: reason.to_owned().into(),
+                    missing: Missing::Any
+                })
             );
-            let whole = whole_demand(relation);
-            let (success, columns) = class_fill(&mut file, relation, &whole, &mut words);
-            assert!(matches!(success, FactAnswer::Answered(_)));
-            let keys = declared_keys(relation);
-            let [(_, place, _)] = keys.as_slice() else {
-                panic!("expected one id column for {relation:?}")
-            };
-            let Some([id]) = columns.columns.get(*place).map(Vec::as_slice) else {
-                panic!("expected exactly one constant expression for {relation:?}")
-            };
-            let keyed = key_demand(*place, u64::from(*id));
-            let (key_success, key_columns) = class_fill(&mut file, relation, &keyed, &mut words);
-            assert!(matches!(
-                key_success,
-                FactAnswer::Answered(FillExtent::Asked)
-            ));
-            assert_eq!(key_columns.columns, columns.columns);
-            // Leave the populated slots intact so dropping a partial guard leaks a real row.
-            if relation == Relation::ConstantKey {
-                file.buffers.keys.state = KeyTableState::Partial;
-            } else {
-                assert_eq!(relation, Relation::ExpressionShape);
-                file.buffers.shapes.state = KeyTableState::Partial;
-            }
-            for demand in [&whole, &keyed] {
-                let (answer, emitted) = class_fill(&mut file, relation, demand, &mut words);
-                assert_eq!(
-                    answer,
-                    FactAnswer::Partial(PartialRows {
-                        cause: reason.to_owned().into(),
-                        missing: Missing::Any
-                    })
-                );
-                assert!(
-                    emitted.columns.iter().all(Vec::is_empty),
-                    "{relation:?} exposed stale classes"
-                );
-            }
-            ModelService.clear_key_table(&mut file.buffers.keys);
-            ModelService.clear_key_table(&mut file.buffers.shapes);
-            file.analysed = Analysed::default();
-            for (demand, answer) in [(&whole, success), (&keyed, key_success)] {
-                let (recovered, output) = class_fill(&mut file, relation, demand, &mut words);
-                assert_eq!(recovered, answer);
-                assert_eq!(output.columns, columns.columns);
-            }
-        },
-    );
+            assert!(
+                emitted.columns.iter().all(Vec::is_empty),
+                "{relation:?} exposed stale classes"
+            );
+        }
+        ModelService.clear_key_table(&mut file.buffers.keys);
+        ModelService.clear_key_table(&mut file.buffers.shapes);
+        file.analysed = Analysed::default();
+        for (demand, answer) in [(&whole, success), (&keyed, key_success)] {
+            let (recovered, output) = class_fill(&sources, file, relation, demand, &mut words);
+            assert_eq!(recovered, answer);
+            assert_eq!(output.columns, columns.columns);
+        }
+    });
     assert_eq!(visits, 1);
 }

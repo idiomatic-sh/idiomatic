@@ -3,7 +3,7 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::MarkdownWalk;
+use crate::domain::file_view::types::{FileViews, MarkdownFile};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{COMMENT_CLOSE, COMMENT_OPEN};
 use crate::domain::syntax::service::kind_bits;
@@ -14,7 +14,7 @@ use ryo_language::{Comment, CommentRow, Flag, NameText, TreeRead as _};
 pub(crate) struct CommentItem<I>(std::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    CommentItem<I> => Comment, walk(MarkdownWalk<(), I>) |file, words, rows| {
+    CommentItem<I> => Comment, file('f, MarkdownFile<'f, FileViews<I>, I>) |file, words, rows| {
         let syntax = file.syntax;
         for &id in syntax.table.ids_of_kind(kind_bits(Kind::Node(Node::Html))) {
             let text = <&str>::from(FileViewService.written(&syntax, id)).trim_start();

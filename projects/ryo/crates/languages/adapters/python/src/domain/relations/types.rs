@@ -10,7 +10,11 @@ use ryo_language::{FileId, FileTree};
 /// One walked file as the fillers read it: its syntax in place, the language version it is read under, and its semantic model,
 /// built by the first fill that needs it.
 #[derive(Debug)]
-pub(crate) struct PythonFile<'f, I, M> {
+pub(crate) struct PythonFile<
+    'f,
+    I: ryo_language::Instruments,
+    M = <crate::types::PythonSemantics as crate::types::SemanticProvider<I>>::Builder,
+> {
     /// File-wide binding rows.
     pub(crate) bindings: &'f BindingWriter<I>,
     /// File-wide lexical rows.
@@ -20,8 +24,6 @@ pub(crate) struct PythonFile<'f, I, M> {
 
     /// Lazy semantic builder lent by the linked walk.
     pub(crate) builder: &'f M,
-    /// Named regions lent by the linked walk.
-    pub(crate) indentation: &'f crate::domain::indent_region::service::IndentRegionService<I>,
     /// File-level evaluations writer.
     pub(crate) evaluations:
         &'f crate::domain::annotation_evaluation::service::AnnotationEvaluationService<I>,
@@ -31,8 +33,6 @@ pub(crate) struct PythonFile<'f, I, M> {
     pub(crate) shapes: &'f crate::domain::shape_facts::service::ShapeFactsService<I>,
     /// Whole-file expression keys.
     pub(crate) keys: &'f crate::domain::key_facts::service::KeyFactsService<I>,
-    /// Renderer for individual syntax requests.
-    pub(crate) renderer: &'f crate::domain::rendering::service::RenderingService<I>,
     /// Whole-file expression types.
     pub(crate) types: &'f crate::domain::type_facts::service::TypeFactsService<I>,
     /// Token layout lent by the linked walk.
@@ -53,7 +53,7 @@ pub(crate) struct PythonFile<'f, I, M> {
 
 /// One walked file paired with the walk's borrowed ports (composed once at link time).
 #[derive(Debug)]
-pub(crate) struct PythonWalkFile<'f, N, B, F, L, I, M> {
+pub(crate) struct PythonWalkFile<'f, N, I, M> {
     /// File-wide binding rows.
     pub(crate) bindings: &'f BindingWriter<I>,
     /// File-wide lexical rows.
@@ -74,8 +74,6 @@ pub(crate) struct PythonWalkFile<'f, N, B, F, L, I, M> {
     pub(crate) shapes: &'f crate::domain::shape_facts::service::ShapeFactsService<I>,
     /// Whole-file expression keys.
     pub(crate) keys: &'f crate::domain::key_facts::service::KeyFactsService<I>,
-    /// Renderer for individual syntax requests.
-    pub(crate) renderer: &'f crate::domain::rendering::service::RenderingService<I>,
     /// Whole-file expression types.
     pub(crate) types: &'f crate::domain::type_facts::service::TypeFactsService<I>,
     /// Token layout lent by the linked walk.
@@ -100,10 +98,4 @@ pub(crate) struct PythonWalkFile<'f, N, B, F, L, I, M> {
     pub(crate) typed: std::cell::OnceCell<TypedIndex<'f>>,
     /// Borrowed per-file notes codec from the walk's ports.
     pub(crate) notes: &'f N,
-    /// Borrowed brace-format parser adapter.
-    pub(crate) brace_format: &'f B,
-    /// Borrowed percent-format parser adapter.
-    pub(crate) format_syntax: &'f F,
-    /// Borrowed string-annotation parser adapter.
-    pub(crate) literal_expression: &'f L,
 }

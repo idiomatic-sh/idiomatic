@@ -2,8 +2,7 @@
 
 use super::constants::{GLOB, ROOT, SELF_SEGMENT, UNDERSCORE};
 use super::types::{Ending, Import, Imported, Rooting};
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::ReadFile as _;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::references::constants::SEPARATOR;
@@ -261,7 +260,7 @@ impl<I: ryo_language::Instruments> super::interface::Imports for ImportsService<
             )));
         let FileParts { tree, symbols, .. } = file;
         let use_kind = kind_bits(Kind::Node(Node::Use));
-        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
+        for at in ryo_language::ElementReadsService.visited(tree.elements, VisitScope::OwnOnly) {
             if ryo_language::ElementReadsService.kind_at(tree.elements, at) != use_kind {
                 continue;
             }
@@ -275,9 +274,24 @@ impl<I: ryo_language::Instruments> super::interface::Imports for ImportsService<
                 let owner = ScopesService.owner(&tree, at);
                 rows.write(StaticImportRow {
                     occurrence: CellsService.node_id(tree.file, leaf),
-                    owner: FileViewService.cell(owner, symbols, tree.source, words),
-                    binding: FileViewService.cell(import.binding, symbols, tree.source, words),
-                    target: FileViewService.cell(import.target, symbols, tree.source, words),
+                    owner: ryo_language::ElementReadsService.cell(
+                        owner,
+                        symbols,
+                        tree.source,
+                        words,
+                    ),
+                    binding: ryo_language::ElementReadsService.cell(
+                        import.binding,
+                        symbols,
+                        tree.source,
+                        words,
+                    ),
+                    target: ryo_language::ElementReadsService.cell(
+                        import.target,
+                        symbols,
+                        tree.source,
+                        words,
+                    ),
                     file: tree.file,
                     span: ByteSpan {
                         start: start(&tree, leaf),

@@ -29,7 +29,9 @@ pub(crate) struct TextBuffer(pub(crate) String);
 
 /// The CSS language as the engine walks it, over the ports `P` its walk calls.
 #[derive(Debug)]
-pub(crate) struct CssWalk<P, I> {
+pub(crate) struct CssWalk<P, I, D> {
+    /// Dispatch for the relation items of this worker.
+    pub(crate) fills: D,
     /// The ports the walk calls.
     pub(crate) ports: P,
     /// Opens files with the instruments selected at link time.

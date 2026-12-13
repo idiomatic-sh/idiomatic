@@ -373,7 +373,7 @@ fn detached_identifiers_do_not_produce_mentions() -> Value {
     let mut baseline = ColumnSink::default();
     let mut swapped = ColumnSink::default();
     let selected = super::service::MentionService::new(
-        crate::domain::file_view::service::FileViewService,
+        ryo_language::ElementReadsService,
         Detached(ryo_language::ElementReadsService),
         ryo_language::CellsService,
         crate::domain::scopes::service::ScopesService,

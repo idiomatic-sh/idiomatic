@@ -38,6 +38,7 @@ mod private_language {
     type Instruments = instrumentation::Off;
         type File<'f> = HiddenFileModel<'f>;
         type Renderer = ryo_language::NoSyntaxRenderer;
+        fn renderer(&self) -> &Self::Renderer { &ryo_language::NoSyntaxRenderer }
 
         ryo_language::each_relation!(ryo_language::no_fillers);
 

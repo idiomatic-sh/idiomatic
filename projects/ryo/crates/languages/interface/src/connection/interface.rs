@@ -1,15 +1,15 @@
-//! Primary `Connection` contract and its handles: `Fillers`, `FillItem`, and `KeyedFillItem`.
+//! Primary `Connection` contract and its language walk handles.
 
 use super::concepts::vocabulary::types::WalkVocabulary;
 use super::errors::WalkError;
-use super::types::{Coverage, FileCompleteness, FileRows, Fill, FillCompleteness, NamedRequest};
+use super::types::{Coverage, FileCompleteness, FileRows, FillCompleteness, NamedRequest};
 use crate::author::types::{ByteSlice, Bytes, FixedNames, FixedWord};
 use instrumentation::Instruments;
-use ryo_operators::{Demand, RenderOutcome, RenderRequest, TextCarriage};
+use ryo_operators::{RenderOutcome, RenderRequest, TextCarriage};
 use ryo_relations::syntax_error::SyntaxErrorRow;
-use ryo_relations::{CatalogMembership, Column, FileId, Relation, RelationsItem, Rows};
+use ryo_relations::{FileId, Relation, Rows};
 use ryo_symbols::{Dictionary, TextId};
-use ryo_table::{CellWord, TableFill};
+use ryo_table::TableFill;
 use ryo_tree::{FileTree, KindBits};
 
 /// Helper operations called by language crates and macro expansions.
@@ -25,32 +25,6 @@ pub trait Connection {
         words: &mut Dictionary<impl Instruments>,
         rows: &mut impl Rows<SyntaxErrorRow>,
     );
-
-    /// Runs an unkeyed `FillItem` whole, reporting `Asked` or `Whole` per `demand`.
-    fn filled<I>(
-        &self,
-        instruments: &impl Instruments,
-        file: &mut <I::Walk as Fillers>::File<'_>,
-        words: &mut Dictionary<<I::Walk as Fillers>::Instruments>,
-        demand: &Demand,
-        rows: &mut impl Rows<<I::Relation as RelationsItem>::Row>,
-    ) -> Fill
-    where
-        I: FillItem,
-        CatalogMembership: From<[I::Relation; 0]>;
-
-    /// Runs a `KeyedFillItem`, dispatching to `fill_key` when `demand` names a declared key.
-    fn filled_keyed<I>(
-        &self,
-        instruments: &impl Instruments,
-        file: &mut <I::Walk as Fillers>::File<'_>,
-        words: &mut Dictionary<<I::Walk as Fillers>::Instruments>,
-        demand: &Demand,
-        rows: &mut impl Rows<<I::Relation as RelationsItem>::Row>,
-    ) -> Fill
-    where
-        I: KeyedFillItem,
-        CatalogMembership: From<[I::Relation; 0]>;
 }
 
 /// Expands one `Fillers` method for every `Filled` relation of the catalog.
@@ -60,7 +34,7 @@ macro_rules! filler_methods {
     };
 }
 
-/// Static syntax renderer implemented only by languages that support `render-syntax`.
+/// Syntax renderer implemented only by languages that support `render-syntax`.
 ///
 /// Non-rendering languages set `type Renderer = NoSyntaxRenderer` on [`Fillers`], so the
 /// `FileSource` wrapper enforces a single uniform `RenderOutcome::Unsupported` response without
@@ -75,6 +49,7 @@ pub trait SyntaxRenderer<W: Fillers + ?Sized>: Send + Sync {
     ///
     /// Returns `WalkError` if rendering fails due to a parser or language refusal.
     fn render(
+        &self,
         file: &mut W::File<'_>,
         request: RenderRequest<'_>,
         words: &mut Dictionary<W::Instruments>,
@@ -137,8 +112,10 @@ pub trait Fillers: Send + Sync + 'static {
     where
         Self: 'f;
 
-    /// Static syntax renderer for this language, or [`NoSyntaxRenderer`] when unsupported.
+    /// Syntax renderer for this language, or [`NoSyntaxRenderer`] when unsupported.
     type Renderer: SyntaxRenderer<Self>;
+    /// Renderer supplied by this worker for the lifetime of the visit.
+    fn renderer(&self) -> &Self::Renderer;
 
     ryo_relations::each_relation!(filler_methods);
 
@@ -168,43 +145,4 @@ pub trait Fillers: Send + Sync + 'static {
 
     /// Returns the configured walk’s kinds, fields, and fixed names.
     fn vocabulary(&self) -> WalkVocabulary;
-}
-
-/// Collection-member item implemented by `fills!` for a whole-relation filler.
-pub trait FillItem
-where
-    CatalogMembership: From<[Self::Relation; 0]>,
-{
-    /// Catalog relation filled by this item.
-    type Relation: RelationsItem;
-
-    /// Language walk whose per-file state this filler reads.
-    type Walk: Fillers;
-
-    /// Writes every row of `Self::Relation` for the open file.
-    fn fill(
-        instruments: &impl Instruments,
-        file: &mut <Self::Walk as Fillers>::File<'_>,
-        words: &mut Dictionary<<Self::Walk as Fillers>::Instruments>,
-        rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-    );
-}
-
-/// Collection-member item implemented by `fills!` when one or more key clauses are present.
-pub trait KeyedFillItem: FillItem
-where
-    CatalogMembership: From<[Self::Relation; 0]>,
-{
-    /// Columns for which this item provides a dedicated keyed fill body.
-    const KEYS: &'static [Column];
-
-    /// Writes only the rows whose `column` equals `key`.
-    fn fill_key(
-        instruments: &impl Instruments,
-        file: &mut <Self::Walk as Fillers>::File<'_>,
-        words: &mut Dictionary<<Self::Walk as Fillers>::Instruments>,
-        column: Column,
-        key: CellWord,
-        rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-    );
 }

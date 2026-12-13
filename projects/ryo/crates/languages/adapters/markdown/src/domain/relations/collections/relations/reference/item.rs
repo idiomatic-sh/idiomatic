@@ -3,7 +3,7 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{MarkdownWalk, SectionedFile};
+use crate::domain::file_view::types::{FileViews, MarkdownFile, SectionedFile};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
@@ -15,7 +15,7 @@ use ryo_language::{NameText, Reference, ReferenceRow, TreeRead as _};
 pub(crate) struct ReferenceItem<I>(std::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    ReferenceItem<I> => Reference, walk(MarkdownWalk<(), I>) |file, words, rows| {
+    ReferenceItem<I> => Reference, file('f, MarkdownFile<'f, FileViews<I>, I>) |file, words, rows| {
         let SectionedFile {
             sections,
             syntax,
