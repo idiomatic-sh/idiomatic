@@ -1,6 +1,6 @@
 # Ryo enforcement and performance plan
 
-The stack stays open. Add a ready PR per independent change and check it against its parent. Do not merge. The coordinating agent owns this checklist, integration, review findings and remote results. Update the evidence whenever a workstream changes. Keep local results, remote verdicts and remaining scope separate.
+The stack stays open. Open one ready PR per issue and check it against its parent. Keep its implementation, tests, documentation, evidence and review fixes together as commits on that PR. Use a new PR for a separate issue. Do not merge. The coordinating agent owns this checklist, integration, review findings and remote results. Update the evidence whenever a workstream changes. Keep local results, remote verdicts and remaining scope separate.
 
 ## Enforcement checkpoint
 

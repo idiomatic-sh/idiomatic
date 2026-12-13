@@ -7,9 +7,9 @@ description: Apply dependency inversion, constructor injection and composition-r
 
 ## Depend on contracts
 
-Apply the dependency inversion principle (DIP) to all executable behavior across component boundaries, including nested domain logic. The consumer depends on a narrow trait defined by its needs. Reuse an existing contract when it fits. Concrete implementations depend on that contract. Keep adapter types out of consumer imports, fields, signatures, aliases and generic defaults.
+Apply the dependency inversion principle (DIP) to all executable behavior across component boundaries, including nested domain logic. Both the consumer and the implementation depend on a trait shaped by the consumer’s needs. Keep adapter types out of consumer imports, fields, signatures, aliases and generic defaults.
 
-Use dependency injection (DI) to supply the implementation. A constructor taking concrete `ryo_store::Stores` still couples the engine to the adapter. Accept `S: StoreFactory` or `E::Stores` with `type Stores: StoreFactory`. Verify a second implementation can replace the first by changing only the wiring.
+Use dependency injection (DI) to supply the implementation. A constructor taking concrete `ryo_store::Stores` still couples the engine to the adapter. Accept `S: StoreFactory` or `E::Stores` with `type Stores: StoreFactory`. Switch backends by changing only the wiring.
 
 ## Compose at the edge
 
@@ -23,9 +23,21 @@ Use dependency injection (DI) to supply the implementation. A constructor taking
 - Use cases implement inbound contracts. Adapters implement ports. Executable collection items implement the collection trait, including macro-generated items. Keep shared policy in the owner. Provide the selected kit through the constructed implementation or its bound worker.
 - Pure private helpers can live beside the service. Keep plain data and declaration-only items passive. A free function must never bypass the contract or choose dependencies.
 
+## Review the boundary
+
+| Principle | Evidence to require |
+|---|---|
+| Dependency direction | Core compiles without adapter, provider, rule or benchmark crates. Providers stay independent of rules and benchmarks. |
+| Interface segregation | Consumers need every operation they request. Split a capability when implementations would ignore inputs or stub methods. |
+| Behavioral substitutability | Every implementation passes the same contract checks for results, ordering, errors and lifecycle. |
+| Single responsibility | One owner decides shared policy. An adapter handles only its boundary-specific work. |
+| Resource ownership | Identify who creates, shares, resets and releases each resource, including on failure. |
+
+For example, the engine asks `StoreFactory` for worker storage. The edge chooses the backend, the factory creates the store on the owning thread, and the worker controls its lifetime. Run the same table contract against each backend.
+
 ## Keep one execution path
 
-- Let the caller own filters and requested output. Put routing, gating, caching, containment, lifecycle and error policy in the shared wrapper. Give adapters only leaf operations. Keep policy and hint parameters out of adapters. Remove ignored hints and duplicated decisions across implementations.
+- Let callers own filters and requested output. Keep routing, caching, containment, lifecycle and error policy in the shared wrapper. Keep policy and hint parameters out of adapters.
 - Restrict constructors and build validated values such as `ContainedPath` once at the boundary. Require them in every related port method. Report I/O, serialization and path failures through `Result`. Never turn a failure into `None` or a default value.
 - Require one lifecycle trait method for scratch reset and shrink. The wrapper calls it on success and failure. Expose an optional capability explicitly through `Option<&dyn SubPort>` where dynamic dispatch is allowed. Never stub it with `NotApplicable`, `Unsupported` or a fake `Ok(empty)`. Require every parameter, field, dependency and return value in contracts we own. Use named outcomes for meaningful absence.
 - Migrate callers and delete the old API. Leave no compatibility shims, forwarding re-exports, deprecated aliases, fallback stubs or parallel implementations of the same policy.
