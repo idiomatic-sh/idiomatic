@@ -4,6 +4,14 @@ The stack stays open. Open one ready PR per issue and check it against its paren
 
 ## Enforcement checkpoint
 
+### Worker attribution in the standalone runner
+
+[Outbound contracts](https://github.com/idiomatic-sh/idiomatic/pull/817) are published. The title check passed on the second [#816 run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49177984969). Product jobs remain separate.
+
+The existing Asymptote tool now runs all six runner tests on every configured invocation. A cold scratch build hid a stale path in a cached binary. The test now uses the live working directory. Opus identified a second risk when main compared itself to its own tip, so the configured command passes `--all`. The simulated push check and 67 Python tests passed.
+
+Two real JSON files produced the same exact findings and spans with instruments off and on. The test checked per-thread scheduler, parser, source, tree, symbol, fill and cache observations on the supplied recorder. Five repeat runs passed. The warm run skipped walking. An edit reread both files locally. The syntax fill recorded a dispatch with no lazy rows. This still leaves useful lazy work, other providers, allocation ownership and exclusive CPU time to verify.
+
 ### Shared outbound behavior
 
 [Replay verification](https://github.com/idiomatic-sh/idiomatic/pull/816) is published and remote CI restarted after the PR title failed Commitizen. This batch extends discovery from 51 production adapters to all 29 port fakes. TM checks the owning test. CI requires a passing Rust test, the port's own shared checker and the exact implementation type.

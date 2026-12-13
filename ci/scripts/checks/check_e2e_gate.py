@@ -1,8 +1,8 @@
-"""Compile-check `tools/perf/e2e-gate/runner` and syntax-check `e2e-gate.py` when any watched input changes.
+"""Test `tools/perf/e2e-gate/runner` and syntax-check `e2e-gate.py` when any watched input changes.
 
 Watches `tools/perf/e2e-gate/**`, every direct and transitive local Cargo path dependency of
 `tools/perf/e2e-gate/runner/Cargo.toml`, shared CI/toolchain triggers, and unmatched Ryo workspace
-configuration files. Runs `cargo check --all-targets --offline` inside a scratch directory seeded with
+configuration files. Runs `cargo test --all-targets --offline` inside a scratch directory seeded with
 `projects/ryo/Cargo.lock` so the working tree is never dirtied and no unpinned crates are fetched.
 """
 
@@ -188,7 +188,7 @@ def rewrite_manifest_for_scratch(manifest_text: str, runner_dir: Path) -> str:
 
 
 def run_checks(repo_root: Path, workspace_root: Path) -> int:
-    """Syntax-check `e2e-gate.py` and offline-check `e2e-gate/runner` in a scratch directory."""
+    """Syntax-check `e2e-gate.py` and test `e2e-gate/runner` in a scratch directory."""
     gate_script = (repo_root / GATE_REL_SCRIPT).resolve()
     compile(gate_script.read_text(encoding="utf-8"), str(gate_script), "exec")
 
@@ -211,7 +211,7 @@ def run_checks(repo_root: Path, workspace_root: Path) -> int:
 
         command = [
             "cargo",
-            "check",
+            "test",
             "--manifest-path",
             str(scratch_manifest),
             "--all-targets",
@@ -227,11 +227,11 @@ def run_checks(repo_root: Path, workspace_root: Path) -> int:
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="check_e2e_gate.py",
-        description="Compile-check tools/perf/e2e-gate/runner and syntax-check e2e-gate.py when watched inputs change.",
+        description="Test tools/perf/e2e-gate/runner and syntax-check e2e-gate.py when watched inputs change.",
     )
     parser.add_argument("--base", default=None, help="Git base ref to diff against (defaults to GITHUB_BASE_REF or origin/main).")
     parser.add_argument("--all", action="store_true", help="Run checks unconditionally regardless of git diff.")
-    parser.add_argument("--dry-run", action="store_true", help="Print the decision without executing cargo check.")
+    parser.add_argument("--dry-run", action="store_true", help="Print the decision without executing cargo test.")
     parser.add_argument("--files", nargs="+", default=None, help="Simulate changed paths instead of reading git diff.")
     return parser.parse_args(list(argv))
 

@@ -160,9 +160,9 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "check-e2e-gate"
-groups = ["pr", "pr-test"]
-# Fast compile and syntax check for the Ryo-owned E2E gate runner and script whenever the gate or any crate it depends on changes.
-run = ["python3", "../../ci/scripts/checks/check_e2e_gate.py"]
+groups = ["pr", "pr-test", "pr-main", "check"]
+# Exercise the standalone runner's scheduler and cache recording tests outside the Ryo Cargo workspace.
+run = ["python3", "../../ci/scripts/checks/check_e2e_gate.py", "--all"]
 timeout-seconds = 1800
 
 [[tools]]

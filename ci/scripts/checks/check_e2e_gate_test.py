@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from ci.scripts.checks import check_e2e_gate
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -113,3 +115,28 @@ def test_dry_run_against_real_ryo_workspace_watches_sdk_and_skips_cli() -> None:
     )
     assert skipped.returncode == 0, skipped.stderr
     assert "; skipping" in skipped.stdout, skipped.stdout
+
+
+@pytest.mark.parametrize("status", [0, 101])
+def test_runs_runner_tests_offline_and_propagates_their_status(monkeypatch: pytest.MonkeyPatch, status: int) -> None:
+    workspace = REPO_ROOT / "projects/ryo"
+    runner = REPO_ROOT / "tools/perf/e2e-gate/runner"
+    manifests: list[Path] = []
+
+    def run(command: list[str], *, cwd: Path, check: bool) -> subprocess.CompletedProcess[str]:
+        assert cwd == workspace
+        assert not check
+        assert command[:2] == ["cargo", "test"]
+        assert "--offline" in command
+        assert "--all-targets" in command
+        manifest = Path(command[command.index("--manifest-path") + 1])
+        assert manifest.parent != runner
+        assert (runner / "src/main.rs").as_posix() in manifest.read_text(encoding="utf-8")
+        assert manifest.with_name("Cargo.lock").read_bytes() == (workspace / "Cargo.lock").read_bytes()
+        manifests.append(manifest)
+        return subprocess.CompletedProcess(command, status)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert check_e2e_gate.run_checks(REPO_ROOT, workspace) == status
+    assert len(manifests) == 1
+    assert not manifests[0].exists()

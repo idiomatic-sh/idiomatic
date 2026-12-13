@@ -688,9 +688,9 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
     assert checked_32bit_packages == kernel_packages
     assert by_id["bench"]["run"] == ["python3", "../../tools/perf/e2e-gate/e2e-gate.py", "--full"]
     assert by_id["bench"]["groups"] == ["bench"]
-    assert by_id["check-e2e-gate"]["run"] == ["python3", "../../ci/scripts/checks/check_e2e_gate.py"]
+    assert by_id["check-e2e-gate"]["run"] == ["python3", "../../ci/scripts/checks/check_e2e_gate.py", "--all"]
     assert "target" not in by_id["check-e2e-gate"]
-    assert {"pr", "pr-test"} <= set(by_id["check-e2e-gate"]["groups"])
+    assert {"pr", "pr-test", "pr-main", "check"} <= set(by_id["check-e2e-gate"]["groups"])
     # All 9 language adapters remain in `check` for nightly/release runs, while PR `pr-test` runs the single
     # cargo-metadata reverse-dependency runner `test-affected` across all three products (no overlapping manual test-* lists).
     lang_dirs = sorted(p.name for p in (ROOT / "projects/ryo/crates/languages/adapters").iterdir() if p.is_dir())
@@ -737,6 +737,7 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
         pr_main_tools = [tid for tid, t in product_tools.items() if "pr-main" in t["groups"]]
         expected_main_tools = ["test-main"]
         if product == "ryo":
+            expected_main_tools.append("check-e2e-gate")
             for tool_id in (
                 "port-contracts",
                 "operator-baseline",

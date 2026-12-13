@@ -1966,43 +1966,49 @@ mod tests {
         }
     }
 
-    fn list_runner_manifest(cache_dir: Option<&Path>) -> (PassSummary, Completed) {
-        let kit = Completed::default();
+    fn disk_query(
+        root: &Path,
+        files: &[&str],
+        rule: &str,
+        query: &str,
+        cache_dir: Option<&Path>,
+        kit: impl Instruments,
+    ) -> PassSummary {
         let request = QueryRequest {
-                project_inputs: ProjectAuthorityInputs {
-                    repository: RepositorySource::FromCorpus,
-                    inventory: ClosedInventory::FromCorpus,
+            project_inputs: ProjectAuthorityInputs {
+                repository: RepositorySource::FromCorpus,
+                inventory: ClosedInventory::FromCorpus,
+            },
+            given_project_inventory: GivenProjectInventory::default(),
+            source_language: SourceLanguage::Recognized,
+            root: root.to_owned(),
+            project_search_scope: ProjectSearchScope::Undeclared,
+            rules: BTreeMap::from([(
+                RuleId::try_from(WrittenText::from(rule.to_owned())).expect("rule id"),
+                NamedQuery {
+                    query: RyoQlQuery::try_from(QueryText::from(query.to_owned())).expect("query"),
+                    applicability: QueryApplicability::Always,
+                    parameters: BTreeMap::new(),
+                    include: Vec::new(),
+                    exclude: Vec::new(),
+                    observations: Vec::new(),
                 },
-                given_project_inventory: GivenProjectInventory::default(),
-                source_language: SourceLanguage::Recognized,
-                root: PathBuf::from(env!("CARGO_MANIFEST_DIR")),
-                project_search_scope: ProjectSearchScope::Undeclared,
-                rules: BTreeMap::from([(
-                    RuleId::try_from(WrittenText::from(String::from("list-files"))).expect("rule id"),
-                    NamedQuery {
-                        query: RyoQlQuery::try_from(QueryText::from(String::from(
-                            "let f = select path from \"filesystem.file\";\nemit f subject \"path\" key(\"path\");",
-                        )))
-                        .expect("file query"),
-                        applicability: QueryApplicability::Always,
-                        parameters: BTreeMap::new(),
-                        include: Vec::new(),
-                        exclude: Vec::new(),
-                        observations: Vec::new(),
-                    },
-                )]),
-                files: Vec::new(),
-                hosted: Vec::new(),
-                corpus: Corpus::Disk(CorpusListing::Listed(PathList::from(vec![FilePath::from(
-                    String::from("Cargo.toml"),
-                )]))),
-                beside: Vec::new(),
-            };
+            )]),
+            files: Vec::new(),
+            hosted: Vec::new(),
+            corpus: Corpus::Disk(CorpusListing::Listed(PathList::from(
+                files
+                    .iter()
+                    .map(|file| FilePath::from(String::from(*file)))
+                    .collect::<Vec<_>>(),
+            ))),
+            beside: Vec::new(),
+        };
         let summary = run_once(
             &PassMeta {
-                pass_name: "list-files",
+                pass_name: rule,
                 rules_loaded: 1,
-                files_listed: 1,
+                files_listed: files.len(),
                 dump_jsonl: None,
                 dump_dedup_jsonl: None,
             },
@@ -2010,16 +2016,128 @@ mod tests {
             2,
             cache_dir,
             vec![request],
-            kit.clone(),
+            kit,
         )
-        .expect("run one file");
+        .expect("run disk query");
         assert_eq!(summary.refused_error, None);
-        assert_eq!(summary.rows_emitted, 1);
         assert_eq!(
             (summary.unknowns, summary.unread, summary.skipped),
             (0, 0, 0)
         );
+        summary
+    }
+
+    fn list_runner_manifest(cache_dir: Option<&Path>) -> (PassSummary, Completed) {
+        let kit = Completed::default();
+        // Cargo can reuse this test binary after the previous scratch manifest has gone.
+        let root = std::env::current_dir().expect("Cargo runs tests in the package directory");
+        let summary = disk_query(
+            &root,
+            &["Cargo.toml"],
+            "list-files",
+            "let f = select path from \"filesystem.file\";\nemit f subject \"path\" key(\"path\");",
+            cache_dir,
+            kit.clone(),
+        );
+        assert_eq!(summary.rows_emitted, 1);
         (summary, kit)
+    }
+
+    #[test]
+    fn syntax_workers_report_to_the_supplied_recorder_without_changing_the_answer() {
+        use instrumentation::recording::Recorder;
+        let root = tempfile::tempdir().expect("syntax corpus");
+        let recorded = tempfile::tempdir().expect("recorded cache");
+        let disabled = tempfile::tempdir().expect("unrecorded cache");
+        let query = r#"let s = select file, span from "syntax-tree" where kind = "number";
+emit s subject "file" key("span");"#;
+        let files = &["one.json", "two.json"];
+        fs::write(root.path().join(files[0]), "[1]").expect("first file");
+        fs::write(root.path().join(files[1]), "[2]").expect("second file");
+
+        let first = "{\"rule\":\"json-syntax\",\"file\":\"one.json\",\"start\":1,\"end\":2}\n";
+        let added = "{\"rule\":\"json-syntax\",\"file\":\"one.json\",\"start\":3,\"end\":4}\n";
+        let second = "{\"rule\":\"json-syntax\",\"file\":\"two.json\",\"start\":1,\"end\":2}\n";
+        for phase in ["cold", "warm", "edit"] {
+            let expected = if phase == "edit" {
+                fs::write(root.path().join(files[0]), "[1,3]").expect("edit one file");
+                [first, added, second].concat()
+            } else {
+                [first, second].concat()
+            };
+            let kit = Recorder::default();
+            let plain = disk_query(
+                root.path(),
+                files,
+                "json-syntax",
+                query,
+                Some(disabled.path()),
+                InstrumentsOff,
+            );
+            let measured = disk_query(
+                root.path(),
+                files,
+                "json-syntax",
+                query,
+                Some(recorded.path()),
+                kit.clone(),
+            );
+            let digest = format!("{:x}", Sha256::digest(expected.as_bytes()));
+            for answer in [&plain, &measured] {
+                assert_eq!(answer.rows_emitted, expected.lines().count(), "{phase}");
+                assert_eq!(answer.sha256_all, digest, "{phase}");
+                assert_eq!(answer.sha256_dedup, digest, "{phase}");
+            }
+
+            let snapshot = kit.snapshot().expect("every worker closed its own spans");
+            let caller = std::thread::current().id();
+            let root_points = &snapshot.threads[&caller].points;
+            assert_eq!(root_points["sdk.linter.lint"].counts["rows_out"], 1);
+            assert_eq!(root_points["scheduler.on_owner"].outcomes["ran"], 1);
+            let mut bytes = 0;
+            let mut walks = 0;
+            let mut reads = 0;
+            // The pool may give both files to one worker.
+            for (thread, worker) in &snapshot.threads {
+                let points = &worker.points;
+                if let Some(cache) = points.get("cache.read") {
+                    let outcome = if phase == "cold" { "empty" } else { "loaded" };
+                    reads += cache.outcomes[outcome];
+                }
+                let calls = points.get("language.walk").map_or(0, |walk| walk.calls);
+                for point in [
+                    "scheduler.job",
+                    "json.walk.syntax",
+                    concat!(
+                        "ryo_json::outbound::syntax::adapters::jsonc_parser::adapter::",
+                        "SyntaxJsoncParserAdapter.read"
+                    ),
+                    "language.source.prefix",
+                    "tree.write.present",
+                    "language.token_words",
+                    "language.fill.syntax_tree",
+                    "execute.scan.fill",
+                ] {
+                    let observed = points.get(point).map_or(0, |span| span.calls);
+                    assert_eq!(observed, calls, "{phase} {thread:?} {point}");
+                }
+                if calls == 0 {
+                    continue;
+                }
+                assert_ne!(*thread, caller, "{phase}");
+                assert_eq!(points["language.walk"].outcomes["walked"], calls);
+                assert!(points["symbols.intern"].calls > 0);
+                walks += calls;
+                bytes += points["language.source.prefix"].counts["bytes"];
+            }
+            assert_eq!(reads, 1, "{phase}");
+            match phase {
+                "cold" => assert_eq!((walks, bytes), (2, 6)),
+                "warm" => assert_eq!((walks, bytes), (0, 0)),
+                // The edited file must be read. The unchanged file may be reused.
+                _ => assert!(matches!((walks, bytes), (1, 5) | (2, 8))),
+            }
+        }
     }
 
     #[test]
