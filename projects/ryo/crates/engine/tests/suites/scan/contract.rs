@@ -68,6 +68,8 @@ fn assert_scan_points(log: &PointLog) {
         "execute.scan.evaluation",
         "execute.rule.evaluate",
         "execute.scan.publish",
+        "symbols.intern",
+        "tree.write.present",
     ] {
         let (enters, leaves) = log.pair(point);
         assert!(
