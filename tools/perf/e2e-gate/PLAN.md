@@ -10,6 +10,15 @@ The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks an
 
 At each integrated batch the coordinator records the revision for each result, verifies current GitHub runs against PR head commits and updates open decisions. The operator, provider and engine workers own their local tests and negative controls. The coordinator owns all other families, cross-branch integration and independent review. Count only integrated changes here.
 
+### Query validation at the CLI and SDK roots
+
+The change at `c42255fc5` builds on #803. The run and validate roots choose condition attribution, observation input admission and linked validation. They give the validator the same catalog selections as the checker. Both test and replay roots follow the same contract. The checker still reports an invalid parameter type at the declaration span.
+
+- Existing checker replays retain their measurements. Three independently selectable operations exercise `Conditions::located`, `ObservationInputs::validate_local_input` and `Validation::validate` directly on four corpora. They check source identity and span, the typed duplicate-column refusal and message, and admission with an empty parameter list. Linked validation rejects nonzero archived counts until the fixture can verify names and types. These archived cases do not establish full workload parity.
+- Local verification passed formatting, strict workspace Clippy, 2,491 library tests, 26 compile cases, 17 language contracts, two RyoQL scenarios, the RyoQL contract, two validation point tests and 1,791 replay captures with wrong-answer controls. The RyoQL runner verified 161 captures, 19 separately selected workflow operations and 22 component operations. A concurrent run failed the 400-rule planning growth check. It passed in isolation and on the final workspace run with unchanged thresholds.
+- Claude Opus passed the cumulative code review. The workspace Tastemaker scan moved from 4,602 findings on #803 to 4,583 here. The SDK cleared three and RyoQL cleared sixteen. No new finding appeared. The full gate remains red.
+- Remote checks are separate. The December 13 scan at 11:10 UTC found 33 passing, 34 failing and two running across the previous 69 linked heads. The [#800 run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49095381202) failed the Ryo architecture check. This revision awaits its own remote run. Continue the workspace migration before profiling.
+
 ### Typed worker composition
 
 The CLI and SDK choose the worker instruments, table and tree factories and project population builder. The worker carries the selected types through the language reader, scan and handover. This requires changing the contracts and their callers together. The concrete project population return type remains a constraint on substituting implementations.
