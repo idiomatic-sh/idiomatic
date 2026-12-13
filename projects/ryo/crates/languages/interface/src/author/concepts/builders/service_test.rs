@@ -11,18 +11,22 @@ use crate::author::concepts::element_reads::interface::ElementReads as _;
 use crate::author::concepts::element_reads::service::{
     ElementReadsService, has_incomplete_syntax, origin_at, source_order,
 };
+use crate::author::concepts::element_reads::types::TableBuilder;
 use crate::author::concepts::element_reads::types::{Elements, SourceOrder};
 use crate::author::concepts::symbol_table::interface::SymbolTable as _;
 use crate::author::concepts::symbol_table::service::SymbolTableService;
 use crate::author::concepts::symbol_table::types::{SymbolText, Symbols};
 use crate::author::service_test::completion::fixtures::intern_decoded;
 use crate::author::types::ByteSlice;
+use crate::{FileTreeFactory, FileTrees as _};
 use ryo_relations::ReportText;
 use ryo_table::{Count, NO_SPAN, NameText, Offset, Position};
+use ryo_tree::tree_write::service::{finished, writer};
 use ryo_tree::{
     DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, ElementOrigin, KindBits, PropertyId,
     TreeImpact,
 };
+use ryo_tree::{FileTree, TreeText, TreeWrite as _};
 
 /// Test formatter that writes partial text then returns `fmt::Error`.
 struct RefusingScalar;
@@ -319,4 +323,227 @@ fn reopening_a_dirty_table_keeps_only_the_new_source_and_its_first_symbol() {
         )],
         "one table initialization through the requesting worker"
     );
+}
+
+/// Whether any diagnostic on a finished `TreeText` compromises syntax completeness.
+fn incomplete_syntax_of_tree(tree: &impl TreeText) -> SyntaxCompleteness {
+    if tree
+        .diagnostics()
+        .any(|diagnostic| diagnostic.metadata.impact != TreeImpact::Preserved)
+    {
+        SyntaxCompleteness::Incomplete
+    } else {
+        SyntaxCompleteness::Complete
+    }
+}
+
+/// Whether any diagnostic on a finished `TreeText` compromises lexical completeness.
+fn incomplete_lexical_stream_of_tree(tree: &impl TreeText) -> SyntaxCompleteness {
+    if tree
+        .diagnostics()
+        .any(|diagnostic| diagnostic.metadata.impact == TreeImpact::Incomplete)
+    {
+        SyntaxCompleteness::Incomplete
+    } else {
+        SyntaxCompleteness::Complete
+    }
+}
+
+/// Derive lexical completeness from the diagnostics actually exposed by the reader.
+fn incomplete_lexical_stream(elements: &Elements) -> SyntaxCompleteness {
+    if ElementReadsService
+        .diagnostics(elements)
+        .any(|entry| entry.metadata.impact == TreeImpact::Incomplete)
+    {
+        SyntaxCompleteness::Incomplete
+    } else {
+        SyntaxCompleteness::Complete
+    }
+}
+
+/// Records one validation diagnostic with a fixture code and the chosen impact.
+fn record_fixture(found: &mut TableBuilder<'_>, impact: TreeImpact, message: &str) {
+    diagnose_with_metadata(
+        found,
+        DiagnosticMetadata {
+            phase: DiagnosticPhase::Validation,
+            impact,
+            code: DiagnosticCode::from("fixture.code"),
+        },
+        ReportText::from(message),
+        Offset::from(0_u32),
+        Offset::from(1_u32),
+    );
+}
+
+#[test]
+fn reports_are_listed_in_order_and_cleared() {
+    let mut elements = Elements::default();
+    let mut symbols = Symbols::default();
+    let mut found = BuildersService.table_builder(
+        &mut elements,
+        &mut symbols,
+        ByteSlice::from(&b"hello, world"[..]),
+    );
+    record_fixture(&mut found, TreeImpact::Preserved, "first");
+    record_fixture(&mut found, TreeImpact::Incomplete, "second");
+    let listing: Vec<_> = ElementReadsService
+        .diagnostics(found.engine_mut().elements)
+        .collect();
+    assert_eq!(listing.len(), 2_usize, "two diagnostics should be recorded");
+    assert_eq!(
+        listing.first().map(|entry| <&str>::from(entry.message)),
+        Some("first"),
+        "first message should preserve order"
+    );
+    assert_eq!(
+        listing.get(1).map(|entry| <&str>::from(entry.message)),
+        Some("second"),
+        "second message should preserve order"
+    );
+    assert_eq!(
+        listing.get(1).map(|entry| entry.metadata.code),
+        Some(DiagnosticCode::from("fixture.code")),
+        "diagnostic code should be retained"
+    );
+    assert_eq!(
+        ElementReadsService.diagnostic_count(found.engine_mut().elements),
+        Count::from(2_usize),
+        "count should match"
+    );
+    BuildersService.clear_elements(found.engine_mut().elements);
+    assert_eq!(
+        ElementReadsService.diagnostic_count(found.engine_mut().elements),
+        Count::from(0_usize),
+        "clearing should reset count"
+    );
+    assert!(
+        ElementReadsService
+            .diagnostics(found.engine_mut().elements)
+            .next()
+            .is_none(),
+        "clearing should leave no diagnostics"
+    );
+}
+
+#[test]
+fn completeness_follows_the_impact_of_the_reports() {
+    let mut elements = Elements::default();
+    let mut symbols = Symbols::default();
+    let mut found = BuildersService.table_builder(
+        &mut elements,
+        &mut symbols,
+        ByteSlice::from(&b"hello, world"[..]),
+    );
+    assert_eq!(
+        has_incomplete_syntax(found.engine_mut().elements),
+        SyntaxCompleteness::Complete,
+        "empty diagnostics leave syntax complete"
+    );
+    record_fixture(&mut found, TreeImpact::Preserved, "kept");
+    assert_eq!(
+        has_incomplete_syntax(found.engine_mut().elements),
+        SyntaxCompleteness::Complete,
+        "preserved impact leaves syntax complete"
+    );
+    assert_eq!(
+        incomplete_lexical_stream(found.engine_mut().elements),
+        SyntaxCompleteness::Complete,
+        "preserved impact leaves lexical stream complete"
+    );
+    record_fixture(&mut found, TreeImpact::LexicallyComplete, "recovered");
+    assert_eq!(
+        has_incomplete_syntax(found.engine_mut().elements),
+        SyntaxCompleteness::Incomplete,
+        "lexically-complete impact makes syntax incomplete"
+    );
+    assert_eq!(
+        incomplete_lexical_stream(found.engine_mut().elements),
+        SyntaxCompleteness::Complete,
+        "lexically-complete impact leaves lexical stream complete"
+    );
+    record_fixture(&mut found, TreeImpact::Incomplete, "lost");
+    assert_eq!(
+        incomplete_lexical_stream(found.engine_mut().elements),
+        SyntaxCompleteness::Incomplete,
+        "incomplete impact makes lexical stream incomplete"
+    );
+
+    let mut tree: FileTree<instrumentation::Off> =
+        FileTreeFactory::new(instrumentation::Off).empty();
+    let mut sink = writer(&mut tree, Count::from(4_usize));
+    sink.enter_node(0_u16.into(), 0_u16.into(), Offset::from(0_u32));
+    sink.diagnose_with_metadata(
+        Offset::from(0_u32),
+        Offset::from(1_u32),
+        "recovered".into(),
+        DiagnosticMetadata {
+            phase: DiagnosticPhase::Validation,
+            impact: TreeImpact::LexicallyComplete,
+            code: DiagnosticCode::from("fixture.tree"),
+        },
+    );
+    sink.leave_node(Offset::from(1_u32));
+    let built = finished(&mut sink);
+    assert_eq!(
+        incomplete_syntax_of_tree(built),
+        SyntaxCompleteness::Incomplete,
+        "tree diagnostic with lexically-complete impact marks syntax incomplete"
+    );
+    assert_eq!(
+        incomplete_lexical_stream_of_tree(built),
+        SyntaxCompleteness::Complete,
+        "tree diagnostic with lexically-complete impact keeps lexical stream complete"
+    );
+}
+
+#[test]
+fn diagnostic_reuse_resets_all_columns_after_a_large_file() {
+    let mut elements = Elements::default();
+    let mut symbols = Symbols::default();
+    let mut found = BuildersService.table_builder(
+        &mut elements,
+        &mut symbols,
+        ByteSlice::from(&b"hello, world"[..]),
+    );
+    for _ in 0_usize..300_usize {
+        record_fixture(
+            &mut found,
+            TreeImpact::Incomplete,
+            "oversized fixture message",
+        );
+    }
+    BuildersService.clear_elements(found.engine_mut().elements);
+    let metadata = DiagnosticMetadata {
+        phase: DiagnosticPhase::Parse,
+        impact: TreeImpact::Preserved,
+        code: DiagnosticCode::from("new.file"),
+    };
+    diagnose_with_metadata(
+        &mut found,
+        metadata,
+        ReportText::from("échec"),
+        Offset::from(7),
+        Offset::from(12),
+    );
+    assert_eq!(
+        ElementReadsService.diagnostic_count(found.engine_mut().elements),
+        Count::from(1_usize)
+    );
+    assert_eq!(
+        has_incomplete_syntax(found.engine_mut().elements),
+        SyntaxCompleteness::Complete
+    );
+    assert_eq!(
+        incomplete_lexical_stream(found.engine_mut().elements),
+        SyntaxCompleteness::Complete
+    );
+    let entry = ElementReadsService
+        .diagnostics(found.engine_mut().elements)
+        .next()
+        .expect("one diagnostic after reuse");
+    assert_eq!(entry.metadata, metadata);
+    assert_eq!(entry.start, Offset::from(7));
+    assert_eq!(entry.end, Offset::from(12));
+    assert_eq!(<&str>::from(entry.message), "échec");
 }

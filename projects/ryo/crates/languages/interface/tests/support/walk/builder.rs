@@ -1,16 +1,20 @@
 //! Worker-bound walk requests with separately decoded answers.
 use crate::connection_fake::ConnProject;
-use crate::language_capture::{FixtureEvent, FixtureFile, check_operation_count};
+use crate::language_capture::{FixtureEvent, FixtureFile, check_operation_count, decode_capture};
 use crate::numbered_fake::BatchWalk;
-use ryo_language::FillService;
 use ryo_language::{
     Column, Count, HeapBytes, LanguageConnection, ParseMemoryError, ParseMemoryMultiplier,
     ParseMemoryReport, ScratchShrinkError, ScratchShrinkReport, TokenLinkColumn,
+};
+use ryo_language::{
+    DictionaryFactory, FactSource, FileCompleteness, FileTree, FileTreeFactory, FileTrees as _,
+    FillService, NumberedConsumer, NumberedFile, NumberedWalk, Symbol, Symbols,
 };
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,
 };
+use std::collections::HashMap;
 
 /// Select one typed arm in the supplied declaration order without invoking a provider.
 pub(crate) struct KeyReplay;
@@ -188,14 +192,14 @@ impl ReplayCase<RecordingKit> for ParseMemoryReplay {
             "ryo_language::walk::concepts::parse_memory::service::ParseMemoryService.check_multiplier",
         );
         let walk = BatchWalk {
-            files: std::collections::HashMap::from([(0_u32, file)]),
+            files: HashMap::from([(0_u32, file)]),
             fills: FillService::new(ryo_language::CatalogService, kit.clone()),
         };
         let linked = ryo_language::link!(
             "bench-lang",
             walk: walk,
             project: ConnProject,
-            dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
+            dictionaries: DictionaryFactory::new(kit.clone()),
             instruments: kit.clone(),
         )
         .map_err(|err| ReplayError::new(err.to_string()))?;
@@ -271,7 +275,7 @@ impl ReplayCase<RecordingKit> for ScratchReplay {
         let large = tiny.repeat(repeat);
         let kit = kit.at_point("ryo_language::walk::concepts::parse_memory::service::ParseMemoryService.check_scratch_high_water_shrink");
         let walk = BatchWalk {
-            files: std::collections::HashMap::from([
+            files: HashMap::from([
                 (0_u32, fixture_file(&tiny)?),
                 (1_u32, fixture_file(&large)?),
                 (2_u32, fixture_file(&tiny)?),
@@ -282,7 +286,7 @@ impl ReplayCase<RecordingKit> for ScratchReplay {
             "bench-lang",
             walk: walk,
             project: ConnProject,
-            dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
+            dictionaries: DictionaryFactory::new(kit.clone()),
             instruments: kit.clone(),
         )
         .map_err(|err| ReplayError::new(err.to_string()))?;
@@ -331,5 +335,101 @@ impl ReplayCase<RecordingKit> for ScratchReplay {
                     })
                 }),
         );
+    }
+}
+
+/// Owned observation buffers reserved before the numbered reader runs.
+#[derive(Default)]
+pub(crate) struct NumberedObservation {
+    /// One entry per tree element, including the no-symbol slots.
+    pub(crate) words: Vec<Symbol>,
+    /// The requested per-file project notes.
+    pub(crate) notes: Vec<u8>,
+    /// Completion status for each consumer visit.
+    pub(crate) visits: Vec<FileCompleteness>,
+}
+
+impl NumberedConsumer for NumberedObservation {
+    type Instruments = ComponentKit;
+    fn consume<F>(&mut self, file: NumberedFile<'_, ComponentKit, F>, _symbols: &mut Symbols)
+    where
+        F: FactSource<Instruments = ComponentKit>,
+    {
+        self.words.extend_from_slice(file.words);
+        self.notes
+            .extend_from_slice(<&[u8]>::from(file.notes.as_slice()));
+        self.visits.push(file.completeness);
+    }
+}
+
+/// Own the source and the reader's output so all spelling lookups happen after timing.
+pub(crate) struct SingleVisit {
+    /// Worker-bound numbered walker.
+    pub(crate) walk:
+        NumberedWalk<BatchWalk<ComponentKit>, ComponentKit, DictionaryFactory<ComponentKit>>,
+    /// Path supplied to the walk.
+    pub(crate) path: String,
+    /// File bytes that token extents address.
+    pub(crate) source: Vec<u8>,
+    /// Tree receiving the captured event stream.
+    pub(crate) tree: FileTree<ComponentKit>,
+    /// File-local symbol table for resolving observed spellings.
+    pub(crate) symbols: Symbols,
+    /// Outputs captured by the consumer.
+    pub(crate) observed: NumberedObservation,
+}
+
+impl SingleVisit {
+    /// Prepare the first file with a selected worker clock.
+    pub(crate) fn prepare(
+        operation: OperationId,
+        capture: &Capture,
+        kit: &RecordingKit,
+    ) -> Result<Preparation<Self, (String, Vec<String>)>, ReplayError> {
+        check_operation_count(capture, operation, 1)?;
+        let record = decode_capture(capture)?
+            .files
+            .into_iter()
+            .next()
+            .ok_or_else(|| ReplayError::new("missing first file"))?;
+        let path = record.path.clone();
+        let source = record.source.clone();
+        let mut reference = str::from_utf8(capture.file("first-walk.capture")?)
+            .map_err(|error| ReplayError::new(error.to_string()))?
+            .lines();
+        let notes = reference
+            .next()
+            .ok_or_else(|| ReplayError::new("missing expected notes"))?
+            .to_owned();
+        let elements = reference.map(str::to_owned).collect::<Vec<_>>();
+        if elements.is_empty() {
+            return Err(ReplayError::new("missing first file elements"));
+        }
+        let kit = kit.at_point(operation.into());
+        let walk = NumberedWalk::from_walk(
+            BatchWalk {
+                files: HashMap::from([(0_u32, record)]),
+                fills: FillService::new(ryo_language::CatalogService, kit.clone()),
+            },
+            DictionaryFactory::new(kit.clone()),
+            kit.clone(),
+        )
+        .map_err(|error| ReplayError::new(error.to_string()))?;
+        let observed = NumberedObservation {
+            words: Vec::with_capacity(elements.len()),
+            notes: Vec::with_capacity(notes.len()),
+            visits: Vec::with_capacity(1),
+        };
+        Ok(Preparation {
+            prepared: SingleVisit {
+                walk,
+                path,
+                source,
+                tree: FileTreeFactory::new(kit.clone()).empty(),
+                symbols: Symbols::default(),
+                observed,
+            },
+            expected: (notes, elements),
+        })
     }
 }

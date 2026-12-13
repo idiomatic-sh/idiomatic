@@ -7,12 +7,15 @@ use super::types::{
 };
 #[cfg(test)]
 use super::types::{CompletionEngine, ElementCompletion};
-use crate::author::concepts::diagnostic_log::interface::RetainedDiagnostics as _;
+use crate::author::concepts::diagnostics::constants::UNSPECIFIED_CODE;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::flow::service::clear_flow;
 use ryo_relations::{NO_SYMBOL, Symbol};
-use ryo_table::{Count, Offset, Position};
-use ryo_tree::{ChildOrdinal, Diagnostic, Extent, Flags, KindBits, SyntaxAcceptance, TOKEN};
+use ryo_table::{Count, NameText, Offset, Position};
+use ryo_tree::{
+    ChildOrdinal, Diagnostic, DiagnosticMetadata, DiagnosticPhase, Extent, Flags, KindBits,
+    SyntaxAcceptance, TOKEN, TreeImpact,
+};
 
 impl<'a> Children<'a> {
     /// Constructs a direct-child iterator over `[next, last]` in `elements`.
@@ -137,11 +140,51 @@ impl ElementReads for ElementReadsService {
     }
 
     fn diagnostic_count(&self, elements: &Elements) -> Count {
-        elements.inner().engine.diagnostics.count()
+        Count::from(elements.inner().engine.diagnostics.from.len())
     }
 
     fn diagnostics<'e>(&self, elements: &'e Elements) -> impl Iterator<Item = Diagnostic<'e>> + 'e {
-        elements.inner().engine.diagnostics.listed()
+        let diagnostics = &elements.inner().engine.diagnostics;
+        diagnostics
+            .from
+            .iter()
+            .zip(&diagnostics.to)
+            .enumerate()
+            .map(move |(number, (from, to))| {
+                let from_index = usize::try_from(u32::from(*from)).unwrap_or(usize::MAX);
+                let to_index = usize::try_from(u32::from(*to)).unwrap_or(usize::MAX);
+                let message = diagnostics.text.0.get(from_index..to_index).unwrap_or("");
+                Diagnostic {
+                    start: diagnostics
+                        .start
+                        .get(number)
+                        .copied()
+                        .unwrap_or(Offset::from(0_u32)),
+                    end: diagnostics
+                        .end
+                        .get(number)
+                        .copied()
+                        .unwrap_or(Offset::from(0_u32)),
+                    message: NameText::from(message),
+                    metadata: DiagnosticMetadata {
+                        phase: diagnostics
+                            .phase
+                            .get(number)
+                            .copied()
+                            .unwrap_or(DiagnosticPhase::Parse),
+                        impact: diagnostics
+                            .impact
+                            .get(number)
+                            .copied()
+                            .unwrap_or(TreeImpact::Incomplete),
+                        code: diagnostics
+                            .code
+                            .get(number)
+                            .copied()
+                            .unwrap_or(UNSPECIFIED_CODE),
+                    },
+                }
+            })
     }
 
     fn end_at(&self, elements: &Elements, position: Position) -> Offset {
@@ -227,7 +270,32 @@ pub(crate) fn real_count(elements: &Elements) -> Count {
 /// Whether any recorded diagnostic marks syntax as incomplete.
 #[must_use = "discarding completeness drops the syntax diagnostic verdict"]
 pub(crate) fn has_incomplete_syntax(elements: &Elements) -> SyntaxCompleteness {
-    elements.inner().engine.diagnostics.incomplete_syntax()
+    let diagnostics = &elements.inner().engine.diagnostics;
+    if diagnostics.from.iter().enumerate().any(|(index, _)| {
+        diagnostics
+            .impact
+            .get(index)
+            .is_none_or(|impact| *impact != TreeImpact::Preserved)
+    }) {
+        SyntaxCompleteness::Incomplete
+    } else {
+        SyntaxCompleteness::Complete
+    }
+}
+
+/// Maximum diagnostic entry capacity retained between files.
+const SOFT_CAP_DIAGNOSTICS: usize = 256;
+
+/// Maximum diagnostic message text byte capacity retained between files (`4 KiB`).
+const SOFT_CAP_DIAGNOSTIC_TEXT_BYTES: usize = 4 * 1024;
+
+/// Clears `vec` and shrinks it back to `SOFT_CAP_DIAGNOSTICS` when oversized.
+#[inline]
+fn shrink_diag_vec<T>(vec: &mut Vec<T>) {
+    vec.clear();
+    if vec.capacity() > SOFT_CAP_DIAGNOSTICS {
+        vec.shrink_to(SOFT_CAP_DIAGNOSTICS);
+    }
 }
 
 /// Element capacity above which `Elements` columns shrink back to `RETAIN_ELEMENTS` (hysteresis).
@@ -305,7 +373,19 @@ pub(crate) fn clear_elements(elements: &mut Elements) {
     );
     clear_and_shrink_vec(&mut inner.engine.open, trigger_sparse, retain_sparse);
     clear_and_shrink_vec(inner.engine.notes.as_mut_vec(), trigger_bytes, retain_bytes);
-    inner.engine.diagnostics.clear();
+    let diagnostics = &mut inner.engine.diagnostics;
+    diagnostics.text.0.clear();
+    if diagnostics.text.0.capacity() > SOFT_CAP_DIAGNOSTIC_TEXT_BYTES {
+        diagnostics.text.0.shrink_to(SOFT_CAP_DIAGNOSTIC_TEXT_BYTES);
+    }
+    shrink_diag_vec(&mut diagnostics.from);
+    shrink_diag_vec(&mut diagnostics.to);
+    shrink_diag_vec(&mut diagnostics.start);
+    shrink_diag_vec(&mut diagnostics.end);
+    shrink_diag_vec(&mut diagnostics.code);
+    shrink_diag_vec(&mut diagnostics.phase);
+    shrink_diag_vec(&mut diagnostics.impact);
+
     inner.engine.expanded_from = None;
     inner.engine.syntax_acceptance = SyntaxAcceptance::Undetermined;
 }

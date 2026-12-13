@@ -9,10 +9,10 @@ use instrumentation::{Instruments, Off};
 use ryo_language::RegisteredWalk as _;
 use ryo_language::{
     ByteSlice, Catalog as _, ColumnNumber, ColumnSet, Demand, FactAnswer, FactSource, FieldRequest,
-    FileCompleteness, FileId, FileTree, LanguageNaming, NO_SYMBOL, NoteRequest, NumberedConsumer,
-    NumberedFile, NumberedWalk, Position, Relation, SourcePath, Symbol, Symbols,
-    SyntaxCompleteness, TreeRead as _, TypedReader as _, VisitRequest, WalkEngine as _, WalkError,
-    WalkRequest, WordRequest,
+    FileCompleteness, FileId, LanguageNaming, NO_SYMBOL, NoteRequest, NumberedConsumer,
+    NumberedFile, NumberedWalk, Position, Relation, SourcePath, Symbols, SyntaxCompleteness,
+    TreeRead as _, TypedReader as _, VisitRequest, WalkEngine as _, WalkError, WalkRequest,
+    WordRequest,
 };
 use ryo_language::{Column, Count, DictionaryFactory, FillDispatch as _, FillService};
 use ryo_language::{FileTreeFactory, FileTrees as _};
@@ -38,14 +38,14 @@ fn check_fixture_reset_guard() -> Result<(), ReplayError> {
 
 /// Builds the 5-column shape matching `TokenLinkRow`.
 fn token_link_shape() -> Shape {
-    let cols: Vec<ryo_table::ShapeColumn> = ryo_language::CatalogService
+    let cols: Vec<ryo_table::ShapeColumn> = CatalogService
         .columns(Relation::TokenLink)
         .iter()
         .map(|&column| ryo_table::ShapeColumn {
-            name: <&str>::from(ryo_language::CatalogService.column_name(column))
+            name: <&str>::from(CatalogService.column_name(column))
                 .to_owned()
                 .into(),
-            kind: ryo_language::CatalogService.kind(column),
+            kind: CatalogService.kind(column),
         })
         .collect();
     Shape::from(cols)
@@ -161,7 +161,7 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
         let walk = NumberedWalk::from_walk(
             BatchWalk {
                 files: files_map,
-                fills: FillService::new(ryo_language::CatalogService, kit.clone()),
+                fills: FillService::new(CatalogService, kit.clone()),
             },
             DictionaryFactory::new(kit.clone()),
             kit.clone(),
@@ -313,7 +313,7 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
     let Ok(walk) = NumberedWalk::from_walk(
         BatchWalk {
             files: files_map,
-            fills: FillService::new(ryo_language::CatalogService, Off),
+            fills: FillService::new(CatalogService, Off),
         },
         DictionaryFactory::new(Off),
         Off,
@@ -399,46 +399,7 @@ use ryo_language::author::concepts::token_words::{
 use ryo_language::{SymbolTable as _, SymbolTableService, SymbolText};
 use ryo_replay::{ComponentKit, RecordingKit};
 
-/// Owned observation buffers reserved before the numbered reader runs.
-#[derive(Default)]
-struct NumberedObservation {
-    /// One entry per tree element, including the no-symbol slots.
-    words: Vec<Symbol>,
-    /// The requested per-file project notes.
-    notes: Vec<u8>,
-    /// Completion status for each consumer visit.
-    visits: Vec<FileCompleteness>,
-}
-
-impl NumberedConsumer for NumberedObservation {
-    type Instruments = ComponentKit;
-    fn consume<F>(&mut self, file: NumberedFile<'_, ComponentKit, F>, _symbols: &mut Symbols)
-    where
-        F: FactSource<Instruments = ComponentKit>,
-    {
-        self.words.extend_from_slice(file.words);
-        self.notes
-            .extend_from_slice(<&[u8]>::from(file.notes.as_slice()));
-        self.visits.push(file.completeness);
-    }
-}
-
-/// Own the source and the reader's output so all spelling lookups happen after timing.
-pub(crate) struct SingleVisit {
-    /// Worker-bound numbered walker.
-    walk: NumberedWalk<BatchWalk<ComponentKit>, ComponentKit, DictionaryFactory<ComponentKit>>,
-    /// Path supplied to the walk.
-    path: String,
-    /// File bytes that token extents address.
-    source: Vec<u8>,
-    /// Tree receiving the captured event stream.
-    tree: FileTree<ComponentKit>,
-    /// File-local symbol table for resolving observed spellings.
-    symbols: Symbols,
-    /// Outputs captured by the consumer.
-    observed: NumberedObservation,
-}
-
+use crate::walk_requests::SingleVisit;
 /// Replay the first file's complete numbered tree and word sequence.
 pub(crate) struct NumberedReplay;
 impl ReplayCase<RecordingKit> for NumberedReplay {
@@ -532,61 +493,6 @@ impl ReplayCase<RecordingKit> for NumberedReplay {
                 }),
             );
         }
-    }
-}
-
-impl SingleVisit {
-    /// Prepare the first file with a selected worker clock.
-    fn prepare(
-        operation: OperationId,
-        capture: &Capture,
-        kit: &RecordingKit,
-    ) -> Result<Preparation<Self, (String, Vec<String>)>, ReplayError> {
-        check_operation_count(capture, operation, 1)?;
-        let record = decode_capture(capture)?
-            .files
-            .into_iter()
-            .next()
-            .ok_or_else(|| ReplayError::new("missing first file"))?;
-        let path = record.path.clone();
-        let source = record.source.clone();
-        let mut reference = str::from_utf8(capture.file("first-walk.capture")?)
-            .map_err(|error| ReplayError::new(error.to_string()))?
-            .lines();
-        let notes = reference
-            .next()
-            .ok_or_else(|| ReplayError::new("missing expected notes"))?
-            .to_owned();
-        let elements = reference.map(str::to_owned).collect::<Vec<_>>();
-        if elements.is_empty() {
-            return Err(ReplayError::new("missing first file elements"));
-        }
-        let kit = kit.at_point(operation.into());
-        let walk = NumberedWalk::from_walk(
-            BatchWalk {
-                files: HashMap::from([(0_u32, record)]),
-                fills: FillService::new(ryo_language::CatalogService, kit.clone()),
-            },
-            DictionaryFactory::new(kit.clone()),
-            kit.clone(),
-        )
-        .map_err(|error| ReplayError::new(error.to_string()))?;
-        let observed = NumberedObservation {
-            words: Vec::with_capacity(elements.len()),
-            notes: Vec::with_capacity(notes.len()),
-            visits: Vec::with_capacity(1),
-        };
-        Ok(Preparation {
-            prepared: SingleVisit {
-                walk,
-                path,
-                source,
-                tree: FileTreeFactory::new(kit.clone()).empty(),
-                symbols: Symbols::default(),
-                observed,
-            },
-            expected: (notes, elements),
-        })
     }
 }
 
@@ -688,7 +594,7 @@ impl ReplayCase<RecordingKit> for VocabularyReplay {
         let walk = NumberedWalk::from_walk(
             BatchWalk {
                 files: std::mem::take(files),
-                fills: FillService::new(ryo_language::CatalogService, kit.clone()),
+                fills: FillService::new(CatalogService, kit.clone()),
             },
             DictionaryFactory::new(kit.clone()),
             kit.clone(),
@@ -758,9 +664,112 @@ impl ryo_replay::Counterexample<WalkReplay> for WalkObserved {
 impl crate::walk_requests::KeyReplay {
     /// Select a declared key on the worker prepared from the capture.
     pub(crate) fn select(
-        selector: &FillService<ComponentKit, ryo_language::CatalogService, [Column; 2]>,
+        selector: &FillService<ComponentKit, CatalogService, [Column; 2]>,
         requested: Column,
     ) -> Count {
         selector.key_ordinal(selector.readers(), requested)
+    }
+}
+
+use crate::connection_fake::ConnProject;
+use ryo_language::{
+    BrokenManifestProbe, CatalogService, HeapBytes, ParseMemory as _, ParseMemoryMetrics as _,
+    ParseMemoryReport, ParseMemorySample, ParseMemoryService, PerFileSupport, RenderSupport,
+    ScratchShrinkSample,
+};
+impl crate::walk_requests::ParseMemoryReplay {
+    /// Verify the registered provider against the input before collecting heap readings.
+    pub(crate) fn validate_provider(file: &FixtureFile) -> Result<(), ReplayError> {
+        // Supply all four route IDs, even the one the detector must refuse.
+        // Keep the timed one-file map and its recorder independent of these visits.
+        let walk = BatchWalk {
+            files: (0_u32..4_u32)
+                .map(|number| (number, file.clone()))
+                .collect(),
+            fills: FillService::new(CatalogService, Off),
+        };
+        let linked = ryo_language::link!(
+            "bench-lang",
+            walk: walk,
+            project: ConnProject,
+            dictionaries: DictionaryFactory::new(Off),
+            instruments: Off,
+        )
+        .map_err(|err| ReplayError::new(err.to_string()))?;
+        let checker = ParseMemoryService::new(&linked, FileTreeFactory::new(Off), &Off);
+        let path = SourcePath::from(file.path.as_str());
+        let input = ByteSlice::from(file.source.as_slice());
+        checker
+            .check_naming_routing(path, SourcePath::from("contract.foreign"), input)
+            .map_err(|err| ReplayError::new(format!("fixture routing failed: {err}")))?;
+        checker
+            .check_render_capability(path, input, RenderSupport::Unsupported)
+            .map_err(|err| ReplayError::new(format!("fixture rendering failed: {err}")))?;
+        checker
+            .check_project_wanted_gate(
+                BrokenManifestProbe::Broken {
+                    path: SourcePath::from("Cargo.toml"),
+                    text: ByteSlice::from(b"[package".as_slice()),
+                },
+                PerFileSupport::Unsupported,
+            )
+            .map_err(|err| ReplayError::new(format!("fixture project gate failed: {err}")))
+    }
+
+    /// Check both derived values alongside the raw observations in the captured answer.
+    pub(crate) fn format_report(report: &ParseMemoryReport, calls: usize) -> String {
+        format!(
+            "{} {} {} {} {} {} {calls}",
+            usize::from(report.source_bytes),
+            usize::from(report.peak_heap_bytes),
+            usize::from(report.element_count),
+            u32::from(report.max_multiplier),
+            usize::from(report.budget_bytes()),
+            usize::from(report.multiplier_hundredths())
+        )
+    }
+    /// Measure one prepared sample through the production walk service.
+    pub(crate) fn measure(
+        (linked, source, ceiling, peaks, kit): &mut <Self as ReplayCase<RecordingKit>>::Prepared,
+    ) -> <Self as ReplayCase<RecordingKit>>::Output<'_> {
+        let mut calls = 0_usize;
+        let result = ParseMemoryService::new(linked, FileTreeFactory::new(kit.clone()), kit)
+            .check_multiplier(
+                ParseMemorySample {
+                    path: SourcePath::from("contract.fixture"),
+                    source: ByteSlice::from(source.as_slice()),
+                    max_multiplier: *ceiling,
+                },
+                || {
+                    let bytes = peaks.get(calls).copied().unwrap_or(usize::MAX);
+                    calls += 1;
+                    HeapBytes::from(bytes)
+                },
+            );
+        (result, calls)
+    }
+}
+
+impl crate::walk_requests::ScratchReplay {
+    /// Measure one prepared sample through the production walk service.
+    pub(crate) fn measure(
+        (linked, large, tiny, limit, live, kit): &mut <Self as ReplayCase<RecordingKit>>::Prepared,
+    ) -> <Self as ReplayCase<RecordingKit>>::Output<'_> {
+        let mut calls = 0_usize;
+        let result = ParseMemoryService::new(linked, FileTreeFactory::new(kit.clone()), kit)
+            .check_scratch_high_water_shrink(
+                ScratchShrinkSample {
+                    path: SourcePath::from("contract.fixture"),
+                    large_source: ByteSlice::from(large.as_slice()),
+                    tiny_source: ByteSlice::from(tiny.as_slice()),
+                    max_retained_bytes: *limit,
+                },
+                || {
+                    let bytes = live.get(calls).copied().unwrap_or(usize::MAX);
+                    calls += 1;
+                    HeapBytes::from(bytes)
+                },
+            );
+        (result, calls)
     }
 }
