@@ -243,7 +243,7 @@ invalid_html_tags = "deny"
 redundant_explicit_links = "deny"
 unescaped_backticks = "deny"
 
-# Build with the Ryo 0.2.1 compatibility revision used for the published dependencies.
+# Build against the Ryo 0.2.1 maintenance commit while the registry release is pending.
 [patch.crates-io]
 idiomatic-sh-ryo-core = { git = "https://github.com/idiomatic-sh/idiomatic", rev = "cde2c42b08de60d2200f96cd0fb8e188ca972c06" }
 idiomatic-sh-ryo-css = { git = "https://github.com/idiomatic-sh/idiomatic", rev = "cde2c42b08de60d2200f96cd0fb8e188ca972c06" }
