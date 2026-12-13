@@ -1,20 +1,22 @@
 # Ryo service migration findings
 
-## First dependency inversion scan
+## Dependency inversion scan
 
-Applying the #778 TM assets at `c8c8cd55b` to the unchanged #761 crates retained every original fingerprint. The new scan found **5,620 findings across 680 files**. Multiple rules can report the same operation.
+Applying the #778 TM assets at `fd4f56a79` to the unchanged #761 crates retained every original fingerprint. The new scan found **5,625 findings across 680 files**. Multiple rules can report the same operation.
 
 | Check | Additional findings | What changed |
 |---|---:|---|
 | `no-collaborator-params` | 255 | Check stored collaborators passed to trait methods and their implementations. Exclude bounds used only inside ordinary data. |
-| `role-construction-at-root` | 207 | Match concrete implementations in consumer fields, parameter types, aliases, defaults, results and construction sites. |
+| `role-construction-at-root` | 212 | Match concrete implementations in consumer fields, parameter types, aliases, defaults, results and construction sites. |
 | `constructor-uses-inputs` | 0 | Check for discarded inputs regardless of name. A read alone cannot prove the correct child receives the value. |
+
+The initial rules at `c8c8cd55b` reported 5,620 findings. Recognizing receiverless constructors that return `Self` added five scheduler selections in the SDK’s `pool.rs`. These need review against the edge’s assembly responsibilities. The stack including #776 returned **5,623** findings. The only two differences from the frozen scan are the Quiet and Markdown renderer fixes.
 
 In temporary fixtures at each of the 461 service paths, the four original controls and the new `constructor-uses-inputs` check each reported one finding. The fifth control adds an inherent constructor with a named, unused generic argument. These checks produced 2,305 findings with no missing or duplicate paths per rule.
 
 The new cases use unrelated names for contracts and implementations. The rules work from written Rust syntax, role placements and trait bounds. Names shared by unrelated types can collide. Macro expansion, substitution and the identity of the selected implementation still require compiled and runtime checks.
 
-To repeat the comparison, use a disposable checkout of `d97f3ed5d`. Restore only `tastemaker/`, `projects/ryo/tastemaker/` and `projects/ryo/tastemaker.lock` from `c8c8cd55b`. Verify `git diff --exit-code 95f05bd6a -- projects/ryo/crates`, then run `tm --root projects/ryo validate` and `tm --root projects/ryo --json check`. Compare the multiset of rule, path and fingerprint with the original scan.
+To repeat the comparison, use a disposable checkout of `d97f3ed5d`. Restore only `tastemaker/`, `projects/ryo/tastemaker/` and `projects/ryo/tastemaker.lock` from `fd4f56a79`. Verify `git diff --exit-code 95f05bd6a -- projects/ryo/crates`, then run `tm --root projects/ryo validate` and `tm --root projects/ryo --json check`. Compare the multiset of rule, path and fingerprint with the original scan.
 
 ## Original scan before migration
 
