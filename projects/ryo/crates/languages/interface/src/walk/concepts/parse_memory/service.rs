@@ -233,69 +233,78 @@ impl<I: Instruments, T: FileTrees<Instruments = I>> ParseMemory<I>
     where
         L: FnMut() -> HeapBytes,
     {
-        let large_bytes = <&[u8]>::from(sample.large_source).len();
-        if large_bytes < MIN_PARSE_MEMORY_SAMPLE_BYTES {
-            return Err(ScratchShrinkError::SampleTooSmall {
-                source_bytes: Count::from(large_bytes),
-                min_bytes: Count::from(MIN_PARSE_MEMORY_SAMPLE_BYTES),
-            });
-        }
-        if <&[u8]>::from(sample.tiny_source).is_empty() {
-            return Err(ScratchShrinkError::EmptyTinySample);
-        }
+        self.instruments.measure_leaf(
+            instrumentation::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ParseMemoryService.check_scratch_high_water_shrink)
+            )),
+            || {
+                let large_bytes = <&[u8]>::from(sample.large_source).len();
+                if large_bytes < MIN_PARSE_MEMORY_SAMPLE_BYTES {
+                    return Err(ScratchShrinkError::SampleTooSmall {
+                        source_bytes: Count::from(large_bytes),
+                        min_bytes: Count::from(MIN_PARSE_MEMORY_SAMPLE_BYTES),
+                    });
+                }
+                if <&[u8]>::from(sample.tiny_source).is_empty() {
+                    return Err(ScratchShrinkError::EmptyTinySample);
+                }
 
-        let mut reader = linked.walk().open();
-        let _warmup = run_shrink_visit(
-            reader.as_mut(),
-            self.trees.empty(),
-            sample.path,
-            FileId::from(0_u32),
-            sample.tiny_source,
-        )?;
-        let baseline = usize::from(live_heap_bytes());
+                let mut reader = linked.walk().open();
+                let _warmup = run_shrink_visit(
+                    reader.as_mut(),
+                    self.trees.empty(),
+                    sample.path,
+                    FileId::from(0_u32),
+                    sample.tiny_source,
+                )?;
+                let baseline = usize::from(live_heap_bytes());
 
-        let large_elements = run_shrink_visit(
-            reader.as_mut(),
-            self.trees.empty(),
-            sample.path,
-            FileId::from(1_u32),
-            sample.large_source,
-        )?;
-        let retained_after_large =
-            HeapBytes::from(usize::from(live_heap_bytes()).saturating_sub(baseline));
+                let large_elements = run_shrink_visit(
+                    reader.as_mut(),
+                    self.trees.empty(),
+                    sample.path,
+                    FileId::from(1_u32),
+                    sample.large_source,
+                )?;
+                let retained_after_large =
+                    HeapBytes::from(usize::from(live_heap_bytes()).saturating_sub(baseline));
 
-        let _tiny = run_shrink_visit(
-            reader.as_mut(),
-            self.trees.empty(),
-            sample.path,
-            FileId::from(2_u32),
-            sample.tiny_source,
-        )?;
-        let retained_after_tiny =
-            HeapBytes::from(usize::from(live_heap_bytes()).saturating_sub(baseline));
+                let _tiny = run_shrink_visit(
+                    reader.as_mut(),
+                    self.trees.empty(),
+                    sample.path,
+                    FileId::from(2_u32),
+                    sample.tiny_source,
+                )?;
+                let retained_after_tiny =
+                    HeapBytes::from(usize::from(live_heap_bytes()).saturating_sub(baseline));
 
-        let peak_retained = if retained_after_large > retained_after_tiny {
-            retained_after_large
-        } else {
-            retained_after_tiny
-        };
-        if peak_retained > sample.max_retained_bytes {
-            return Err(ScratchShrinkError::RetainedExceeded {
-                large_source_bytes: Count::from(large_bytes),
-                retained_after_large,
-                retained_after_tiny,
-                max_retained_bytes: sample.max_retained_bytes,
-                retained_bytes: peak_retained,
-            });
-        }
+                let peak_retained = if retained_after_large > retained_after_tiny {
+                    retained_after_large
+                } else {
+                    retained_after_tiny
+                };
+                if peak_retained > sample.max_retained_bytes {
+                    return Err(ScratchShrinkError::RetainedExceeded {
+                        large_source_bytes: Count::from(large_bytes),
+                        retained_after_large,
+                        retained_after_tiny,
+                        max_retained_bytes: sample.max_retained_bytes,
+                        retained_bytes: peak_retained,
+                    });
+                }
 
-        Ok(ScratchShrinkReport {
-            large_source_bytes: Count::from(large_bytes),
-            large_elements,
-            retained_after_large,
-            retained_after_tiny,
-            max_retained_bytes: sample.max_retained_bytes,
-        })
+                Ok(ScratchShrinkReport {
+                    large_source_bytes: Count::from(large_bytes),
+                    large_elements,
+                    retained_after_large,
+                    retained_after_tiny,
+                    max_retained_bytes: sample.max_retained_bytes,
+                })
+            },
+        )
     }
 }
 
