@@ -843,6 +843,14 @@ fn assert_single_snapshot(recorder: &Recorder, lookups: u64) {
         calls("ryo_programs::load::concepts::snapshot::service::snapshot_programs"),
         1
     );
+    for restore in [
+        "ryo_programs::load::concepts::snapshot::service::restore_programs",
+        "ryo_operators::prepare::concepts::snapshot::service::restore_prepared",
+        "ryo_operators::prepare::concepts::step_snapshot::service::restore_nodes",
+        "ryo_operators::prepare::concepts::prefix_snapshot::service::restore_prefix",
+    ] {
+        assert_eq!(calls(restore), lookups - 1, "{restore}");
+    }
 }
 
 /// One good hit and a corrupt frame must be distinguishable in the same recording.
