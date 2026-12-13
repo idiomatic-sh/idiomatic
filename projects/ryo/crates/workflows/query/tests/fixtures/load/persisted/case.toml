@@ -121,12 +121,14 @@ operation = "query.load.miss"
 point = "ryo_query::outbound::load::adapters::programs::concepts::program_codec::service::encode_programs_payload"
 calls = 1
 counts = {}
+outcomes = { Succeeded = 1 }
 
 [[points]]
 operation = "query.load.miss"
 point = "ryo_query::outbound::load::adapters::programs::concepts::prepared_codec::service::enc_prepared"
 calls = 1
 counts = {}
+outcomes = { Succeeded = 1 }
 
 [[points]]
 operation = "query.load.miss"
@@ -241,12 +243,14 @@ operation = "query.pack.payload"
 point = "ryo_query::outbound::load::adapters::programs::concepts::program_codec::service::encode_programs_payload"
 calls = 1
 counts = {}
+outcomes = { Succeeded = 1 }
 
 [[points]]
 operation = "query.pack.plan"
 point = "ryo_query::outbound::load::adapters::programs::concepts::prepared_codec::service::enc_prepared"
 calls = 1
 counts = {}
+outcomes = { Succeeded = 1 }
 
 [[points]]
 operation = "query.pack.pool"

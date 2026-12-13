@@ -678,12 +678,31 @@ fn numbering_and_each_codec_version_partition_even_an_empty_group() {
     }
 }
 
-/// An out-of-range ordinal must fail the frame, leave compilation intact, and never create a cache file.
-fn check_ordinal_failure(group: LoadGroup<'_>, build: &PackBuildIdentity) {
+/// The tree and child relations collide at the child's valid ordinal.
+#[derive(Clone, Copy)]
+struct CollidingRelations;
+impl PackRelations for CollidingRelations {
+    fn ordinal(&self, relation: Relation) -> Count {
+        if relation == Relation::SyntaxTree {
+            CatalogService.ordinal(Relation::SyntaxChild)
+        } else {
+            CatalogService.ordinal(relation)
+        }
+    }
+    fn relation_at(&self, ordinal: Count) -> Option<Relation> {
+        CatalogService.relation_at(ordinal)
+    }
+}
+
+/// An invalid ordinal must fail every active encoder without discarding the compilation.
+fn check_ordinal_failure<C>(catalog: C, group: LoadGroup<'_>, build: &PackBuildIdentity)
+where
+    C: PackRelations + Copy + Send + Sync,
+{
     let dir = tempdir().expect("invalid ordinal cache");
     let (loader, calls) = CountingRealLoad::new();
     let recorder = Recorder::default();
-    let adapter = PackFormat::new(OffsetRelations::<65536>, recorder.clone()).cached(
+    let adapter = PackFormat::new(catalog, recorder.clone()).cached(
         loader,
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: PackCacheDirectory::from(dir.path().to_path_buf()),
@@ -695,9 +714,18 @@ fn check_ordinal_failure(group: LoadGroup<'_>, build: &PackBuildIdentity) {
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert!(read_dir(dir.path()).expect("cache").next().is_none());
     let snapshot = recorder.snapshot().expect("completed failed encode");
-    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_query::outbound::load::adapters::programs::concepts::frame_codec::service::encode_pack"];
-    assert_eq!(point.outcomes.get("Failed"), Some(&1));
-    let invalid = PackFormat::new(OffsetRelations::<65536>, Off).program_codec();
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    for label in [
+        "ryo_query::outbound::load::adapters::programs::concepts::frame_codec::service::encode_pack",
+        "ryo_query::outbound::load::adapters::programs::concepts::program_codec::service::encode_programs_payload",
+        "ryo_query::outbound::load::adapters::programs::concepts::prepared_codec::service::enc_prepared",
+    ] {
+        let point = &points[label];
+        assert_eq!(point.calls, 1, "{label}");
+        assert_eq!(point.outcomes.get("Failed"), Some(&1), "{label}");
+        assert_eq!(point.outcomes.get("Succeeded"), None, "{label}");
+    }
+    let invalid = PackFormat::new(catalog, Off).program_codec();
     assert_eq!(
         invalid.encode_programs_payload(&result[0].programs),
         Err(PackFrameFault::InvalidOrdinal)
@@ -823,7 +851,8 @@ fn miss_writes_pack_and_hit_restores_without_recompiling() {
     };
 
     check_catalog_wiring(group, &build);
-    check_ordinal_failure(group, &build);
+    check_ordinal_failure(OffsetRelations::<65536>, group, &build);
+    check_ordinal_failure(CollidingRelations, group, &build);
     let first = adapter.load(LoadGroups { groups: &[group] });
     assert_eq!(calls.load(Ordering::SeqCst), 1_usize);
     assert_eq!(group_outcome_count(&recorder, LoadOutcome::Miss), 1_u64);

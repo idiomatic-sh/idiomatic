@@ -1,4 +1,11 @@
 //! Constructor-injection factory for `load` port adapters.
+//!
+//! Alternate roots must pass the complete v1 relation order to the key service.
+//! Catalog clones must agree for the cache lifetime. Incompatible frames or payloads
+//! require distinct version labels. If a restorer changes which snapshots are valid
+//! or how they are interpreted, use a distinct build identity or frame version.
+//! The frame-read measurement covers validation, payload decoding and domain
+//! restoration, excluding disk I/O.
 
 use super::adapters::programs::adapter::LoadProgramsAdapter;
 use super::adapters::programs::concepts::operator_codec::service::PackRelations;
@@ -49,11 +56,6 @@ where
     PackFormat::new(catalog, kit).cached(loader, cache)
 }
 
-/// Every alternate root must keep the v1 reference ordering when constructing keys
-/// and use new version labels for incompatible frames or payloads. Catalog clones
-/// must agree throughout the cache lifetime. The frame-read measurement covers
-/// validation, payload decoding and domain restoration, excluding disk I/O.
-///
 /// Catalog and recorder that determine the cache's binary representation.
 pub(super) struct PackFormat<C, I> {
     /// Shared numbering policy.

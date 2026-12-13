@@ -577,7 +577,7 @@ impl<
         writer: &mut WireWriter,
         snap: &PreparedSnapshot,
     ) -> Result<(), PackFrameFault> {
-        self.instruments.measure(
+        self.instruments.measure_result(
             concat!(module_path!(), stringify!(::enc_prepared)).into(),
             || {
                 self.operators.enc_shapes(writer, &snap.shapes);

@@ -338,8 +338,10 @@ impl<W: PackWire<Instruments = I>, C: PackRelations + Send + Sync, I: instrument
 
     fn dec_relation(&self, reader: &mut WireReader<'_>) -> Result<Relation, PackDecodeFault> {
         let idx = self.wire.read_u16(reader)?.0;
+        let ordinal = Count::from(usize::from(idx));
         self.catalog
-            .relation_at(Count::from(usize::from(idx)))
+            .relation_at(ordinal)
+            .filter(|relation| self.catalog.ordinal(*relation) == ordinal)
             .ok_or(PackDecodeFault::InvalidDomain)
     }
 

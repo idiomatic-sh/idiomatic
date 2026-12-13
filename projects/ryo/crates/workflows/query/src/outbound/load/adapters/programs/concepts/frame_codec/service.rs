@@ -15,7 +15,8 @@ const fn map_decode_fault(fault: PackDecodeFault) -> PackFrameFault {
     }
 }
 
-/// Domain restoration selected by the cache factory.
+/// Domain restoration selected by the cache factory. Restorers sharing a build
+/// and format must accept the same snapshots and produce equivalent programs.
 pub(in crate::outbound::load) trait RestorePrograms: Send + Sync {
     /// Validate and restore the decoded snapshot.
     fn restore(&self, snapshot: ProgramsSnapshot) -> Result<Programs, ProgramsRestoreFault>;

@@ -626,7 +626,7 @@ impl<
             .snapshots
             .snapshot_programs(programs)
             .map_err(|_err| PackFrameFault::SnapshotRefused)?;
-        self.instruments.measure(
+        self.instruments.measure_result(
             concat!(module_path!(), stringify!(::encode_programs_payload)).into(),
             || {
                 let mut writer = self

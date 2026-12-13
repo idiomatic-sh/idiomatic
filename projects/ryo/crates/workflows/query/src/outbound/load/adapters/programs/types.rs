@@ -96,7 +96,7 @@ pub(in crate::outbound::load) struct CodecPrimitives<W, O> {
 /// choose a distinct label so its files never evict another format at the same key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::outbound::load) struct PackVersion {
-    /// Outer envelope and restoration contract.
+    /// Outer envelope layout. The build identity scopes domain semantics.
     pub frame: [u8; 5],
     /// Encoded snapshot layout.
     pub payload: [u8; 5],
