@@ -50,7 +50,6 @@ fn subject(token: Input) -> &'static str {
 #[test]
 fn succeeds() {
     shared_format();
-    partial_fields();
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
@@ -117,6 +116,7 @@ impl ryo_language::Rows<ryo_language::RawFormatFieldRow> for Output {
 }
 
 /// An unavailable segment drops its entire literal. An incomplete file drops all literals.
+#[test]
 fn partial_fields() {
     use super::interface::WriteRawFields as _;
     use super::types::{RawFieldWriter, RawSegments};
@@ -159,14 +159,15 @@ fn partial_fields() {
         let [decimal, string, integer, float, hex] = tokens.as_slice() else {
             panic!("expected five tokens")
         };
-        for source in [Complete, Incomplete] {
+        for (source, answer) in [
+            (Complete, Some(FormatParseResult::Unavailable)),
+            (Complete, None),
+            (Incomplete, parse("%f")),
+            (Incomplete, Some(FormatParseResult::Unavailable)),
+            (Incomplete, None),
+        ] {
             let mut syntax = *file;
             syntax.completeness.syntax = source;
-            let answer = if source == Complete {
-                Some(FormatParseResult::Unavailable)
-            } else {
-                parse("%f")
-            };
             let literals = [
                 RawSegments {
                     id: *first,

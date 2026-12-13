@@ -435,6 +435,13 @@ fn annotation_cells() {
         let before = file.built;
         // The native annotation comprises the string, its literal part and its physical token.
         let positions = [3_u32, 4, 8].map(Position::from);
+        let carriers = (0..u32::from(segment.root))
+            .map(Position::from)
+            .filter(|&id| file.table.span_of(id) == file.table.span_of(segment.host));
+        assert!(
+            carriers.eq(positions),
+            "only the three native rows share the host span"
+        );
         assert_eq!(
             positions.map(|id| crate::domain::syntax::service::kind_of(file.table.kind_of(id))),
             [
