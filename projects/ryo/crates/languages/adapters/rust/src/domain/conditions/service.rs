@@ -34,14 +34,13 @@ impl<I: ryo_language::Instruments, P: crate::domain::paths::interface::Paths>
         if pending.wanted.is_empty() {
             return;
         }
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
+        self.instruments.measure(
+            ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(PlatformBatch.resolve)
-            )));
-        self.paths.fulfil(pending, show);
-        self.instruments.leave(mark, &[]);
+            )),
+            || self.paths.fulfil(pending, show),
+        );
     }
 }

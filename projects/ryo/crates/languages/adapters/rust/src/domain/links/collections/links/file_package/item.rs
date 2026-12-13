@@ -19,7 +19,8 @@ ryo_language::reads! {
             partial PackagesService.refusal_cause(refused).to_string() => ryo_language::Missing::Any;
         }
         each (&input.derived.placement) as placed {
-            given package = located.listed.get(&placed.package).copied()?;
+            given listed = located.listed.as_ref()?;
+            given package = listed.get(&placed.package).copied()?;
             row {
                 path: value(LinksService.file_id(placed.place)),
                 package: value(package),

@@ -151,7 +151,8 @@ pub(crate) trait ProjectPorts: Send + Sync {
 pub(crate) struct ProjectContract<E, L> {
     /// Injected collaborator environment.
     env: E,
-    /// Assign stable manifest numbers for this project.
+    /// Number the resolved package model independently of how the environment reads it.
+    /// This worker consumes the gathered paths without retaining the repository ports.
     listing: L,
 }
 
@@ -567,12 +568,17 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectContract<E, L> {
                 derived.placement = self.env.merger().packaged_in(request.files, index);
             }
         }
-        let unlisted = self
-            .env
-            .package_reader()
-            .unlisted_among(request.files, &packages)
-            .into_iter()
-            .map(|manifest| FilePath::from(manifest.0.into_string()))
+        let names = self.env.package_reader().named_manifests(&packages);
+        // Keep the suffix in path order, matching the numbers assigned by the listing worker.
+        let unlisted = names
+            .iter()
+            .filter(|manifest| {
+                request
+                    .files
+                    .binary_search_by(|file| file.as_ref().cmp(&*manifest.0))
+                    .is_err()
+            })
+            .map(|manifest| FilePath::from(manifest.0.to_string()))
             .collect();
         derived.located = Some(
             if place
@@ -584,12 +590,11 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectContract<E, L> {
                     )
                 })
             {
-                let names = self.env.package_reader().named_manifests(&packages);
                 self.listing.located_of(request.files, names, packages)
             } else {
                 crate::domain::packages::types::Located {
                     packages,
-                    listed: BTreeMap::new(),
+                    listed: None,
                 }
             },
         );

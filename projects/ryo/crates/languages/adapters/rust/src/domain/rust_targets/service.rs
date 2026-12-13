@@ -193,7 +193,7 @@ impl<P: Paths> super::interface::DiscoverTargets for TargetDiscovery<P> {
     }
 }
 
-/// Stateless service implementing `Targets`.
+/// Cargo crate naming and target discovery for `RustTargets`.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct RustTargetsService;
 

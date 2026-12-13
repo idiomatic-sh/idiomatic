@@ -22,18 +22,19 @@ ryo_language::reads! {
             partial PackagesService.refusal_cause(refused).to_string() => ryo_language::Missing::Any;
         }
         each (&located.packages.dependencies) as dependency {
+            given listed = located.listed.as_ref()?;
             when identity(PackagesService.is_unanalyzed(&located.packages, dependency)) {
                 // The rows missing are the ones the package depended on would write, about its own manifest.
                 Analysis::Unanalyzed => {
                     given target = dependency.target.as_ref()?;
-                    given unread = located.listed.get(target).copied()?;
+                    given unread = listed.get(target).copied()?;
                     partial_at unread, PackagesService.unanalyzed_cause(&dependency.source,target).to_string() => ryo_language::Missing::Any;
                 }
                 Analysis::Analyzed => {}
             }
-            given source = located.listed.get(&dependency.source).copied()?;
+            given source = listed.get(&dependency.source).copied()?;
             given target = (match &dependency.target {
-                Some(target) => located.listed.get(target).copied(),
+                Some(target) => listed.get(target).copied(),
                 None => Some(ryo_language::NO_FILE),
             })?;
             row {

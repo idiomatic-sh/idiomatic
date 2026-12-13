@@ -71,6 +71,7 @@ fn listed() -> String {
         "{:?}",
         located
             .listed
+            .expect("requested manifest numbering")
             .values()
             .map(|each| u32::from(*each))
             .collect::<Vec<_>>()
@@ -87,6 +88,7 @@ fn unlisted() -> String {
         "{:?}",
         located
             .listed
+            .expect("requested manifest numbering")
             .get(&RepoPath("b/Cargo.toml".into()))
             .map(|each| u32::from(*each))
     )

@@ -84,13 +84,6 @@ pub(crate) trait ReadPackages {
         &self,
         packages: &super::types::Packages,
     ) -> std::collections::BTreeSet<RepoPath>;
-    /// The manifests the packages name that are not among the `files` the run lists.
-    fn unlisted_among(
-        &self,
-        files: &[ryo_language::FilePath],
-        packages: &super::types::Packages,
-    ) -> Vec<RepoPath>;
-
     /// Select supplied Cargo manifests in the caller's order.
     fn candidates(&self, supplied: &[ryo_language::ManifestFile]) -> Vec<RepoPath>;
 

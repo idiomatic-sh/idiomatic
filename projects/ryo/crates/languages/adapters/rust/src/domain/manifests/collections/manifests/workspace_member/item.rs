@@ -24,8 +24,9 @@ ryo_language::reads! {
             }
         }
         each (&located.packages.members) as member {
-            given workspace = located.listed.get(&member.workspace).copied()?;
-            given package = located.listed.get(&member.package).copied()?;
+            given listed = located.listed.as_ref()?;
+            given workspace = listed.get(&member.workspace).copied()?;
+            given package = listed.get(&member.package).copied()?;
             row {
                 workspace: value(workspace),
                 package: value(package),
