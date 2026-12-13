@@ -14,21 +14,40 @@ The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks an
 
 ### Current verified integration
 
-The workspace scan at [`65f51e531`](https://github.com/idiomatic-sh/idiomatic/commit/65f51e531) has **1,796 findings across 16 crates**. Compared with `5319b9842`, 144 findings cleared and none were added. The original baseline had 5,158. The full architecture check remains red. A concurrent scan returned an older result that still reported removed code. The recorded counts come from a new checkout of the integrated commit without the local Tastemaker cache.
+The workspace scan at [`ff539c450`](https://github.com/idiomatic-sh/idiomatic/commit/ff539c450) has **1,661 findings across 14 crates**. Against `65f51e531`, 135 findings cleared and no new findings appeared. The baseline had 5,158 findings. The zero-finding gate remains closed.
 
 | Rule | Net removed this batch | Net removed since baseline | Remaining |
 |---|---:|---:|---:|
-| service-operations-on-traits | 116 | 670 | 1,303 |
-| component-construction-at-root | 0 | 1,702 | 133 |
-| concrete-service-implementation | 22 | 71 | 183 |
-| no-collaborator-params | 0 | 221 | 4 |
-| service-constructor-kit | 6 | 135 | 39 |
-| no-operation-dependency-params | 0 | 186 | 5 |
-| role-construction-at-root | 0 | 125 | 61 |
-| no-ignored-port-params | 0 | 3 | 60 |
+| service-operations-on-traits | 60 | 730 | 1,243 |
+| component-construction-at-root | 30 | 1,732 | 103 |
+| concrete-service-implementation | 14 | 85 | 169 |
+| no-collaborator-params | 4 | 225 | 0 |
+| service-constructor-kit | 13 | 148 | 26 |
+| no-operation-dependency-params | 5 | 191 | 0 |
+| role-construction-at-root | 2 | 127 | 59 |
+| no-ignored-port-params | 7 | 10 | 53 |
 | provider-fill-receivers | 0 | 25 | 0 |
 | no-unwrap-or-default | 0 | 1 | 8 |
 | contract-operation-receiver | 0 | 18 | 0 |
+
+### Provider wiring and exact screen decisions at `ff539c450`
+
+| Changed crate | Before | After | Removed |
+|---|---:|---:|---:|
+| engine | 405 | 380 | 25 |
+| languages/adapters/python | 83 | 17 | 66 |
+| languages/adapters/rust | 36 | 0 | 36 |
+| languages/adapters/typescript | 8 | 0 | 8 |
+
+- The language contract has two distinct responsibilities. `WalkUseCase` handles a file. `ProjectUseCase` handles project facts. Both standalone linking and registry registration must call the shared `build_walk` and `build_project` builders and pass the chosen pair to `link!`. Tastemaker checks these bindings. A direct delegation experiment failed that check and stayed out of integration. The CLI test uses the same generated list to compare provider order, selected walk metadata and project manifest names with recording off. Equal metadata alone cannot prove identical behavior.
+- The owner invokes the selected walk's cleanup on return, failure and unwinding. Each implementation declares its policy. Manifest dispatch binds readers once and passes derived facts separately. Python exercises alternate node traversal in host and embedded syntax. Rust and TypeScript exercise their provider-selected project readers. Rust preserves historical point IDs while adding nested observations for token decoding, package naming, dependency parsing and syntax traversal. Timing effects remain unverified.
+- Exact analysis can withhold a proven certificate. A test changes the same file and binding from an exact candidate to normal evaluation. Recorded and disabled execution share the same two passes. An untimed replay check verifies the two root certificates and projected nodes on a three-token fixture. A regression test protects mask alignment when an earlier root has no certificate.
+- Published separately, [#805](https://github.com/idiomatic-sh/idiomatic/pull/805) cleared 53 engine findings against #804. [#806](https://github.com/idiomatic-sh/idiomatic/pull/806) checks provider entry points. Both received Opus review. A disposable checkout swapping the first two standalone results failed with Go in the CSS slot. The integration branch contains additional changes pending focused PRs. The 19 scenarios in the provider composition rule passed validation in a clean checkout without cached proofs.
+- Integrated checks passed formatting, strict all-target Clippy, 2,542 workspace library tests, 30 compile cases, 17 language contracts and 1,799 replay captures with wrong-answer controls. The previous stack's 1,791 expected-output contracts remain covered. Separate checks passed 24 engine contracts, 45 selected engine operations, 35 language operations and four language workflows. This is local evidence.
+- The first clean snapshot `761281436` removed 135 findings and introduced 14. At `3bb58455f` the original 14 were gone but the scan exposed 14 other findings, including type aliases, project reader accessors outside interfaces and a case-table violation. At `62f1ca111` only a new TypeScript test namespace error remained. The case table now uses the required `Input` alias. The final scan compares exact findings with the last verified baseline. No lint exemptions or thresholds changed to clear them.
+- Opus reviewed the integration batches and requested follow-up. The new Rust fixtures compare both routes on both file inventories. Python checks a valid key column on a decoded relation and TypeScript requires the registrar to return the provider identity. The TypeScript combiner now reports actual paths and member counts. Opus passed that fix. The wider adapter changes still need focused PR review of crate-level access to provider ports and measurement names before publication. The named link resolver measurement is pinned by the entry-point test, and the numbered reader owns cleanup through `WalkCleanup::drop`.
+- Remote checks at 2026-12-13 12:13 UTC across 72 linked heads show 33 successful, 37 failed and 2 pending. The [#803 run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49099447602) flagged Django query timings. The [#804 run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49102428990) flagged operator graph preparation, scalar comparisons and TypeScript visibility and expression-shape timings. Keep those gates active. The two pending checks belong to [#805](https://github.com/idiomatic-sh/idiomatic/actions/runs/49105492154) and [#806](https://github.com/idiomatic-sh/idiomatic/actions/runs/49107180895).
+- Next clear the 17 remaining Python findings, starting with five in node handling and four in percent-format syntax. The largest remaining groups are operators (419), engine (380), plan (233) and the language interface (217). Verify the remote timing failures before making any performance claim.
 
 ### Language grammar selection and checker replay at `65f51e531`
 
