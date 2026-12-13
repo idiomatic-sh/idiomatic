@@ -3,9 +3,10 @@
 use super::types::Declaring;
 use crate::domain::declarations::interface::Declarations as _;
 use crate::domain::declarations::service::DeclarationsService;
-use crate::domain::file_view::interface::ReadFile as _;
+use crate::domain::file_view::interface::ReadFile;
+use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileParts, VisitScope};
-use ryo_language::{ByteSpan, Cells as _, CellsService, ElementReads as _, VisibilityRow};
+use ryo_language::{ByteSpan, Cells as _, CellsService, VisibilityRow};
 
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{child, end, kind, kind_bits, parent, stage_collapsed, start};
@@ -62,21 +63,9 @@ fn declares(tree: &Tree<'_>, at: ryo_language::Position) -> Declaring {
     }
 }
 
-/// Reads visibility rows for one requested file.
-#[derive(Debug)]
-pub(crate) struct VisibilitiesService<'i, I> {
-    /// Kit selected when linking the provider.
-    instruments: &'i I,
-}
-
-impl<'i, I> VisibilitiesService<'i, I> {
-    /// Borrow the worker kit for a requested file batch.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
-    }
-}
-
-impl<I: ryo_language::Instruments> super::interface::Visibilities for VisibilitiesService<'_, I> {
+impl<I: ryo_language::Instruments, V: ReadFile> super::interface::Visibilities
+    for FileViewService<I, V>
+{
     fn visibility_rows(
         &self,
         file: FileParts<'_>,
@@ -91,10 +80,10 @@ impl<I: ryo_language::Instruments> super::interface::Visibilities for Visibiliti
                 stringify!(VisibilitiesService.visibility_rows)
             )));
         let FileParts { tree, symbols, .. } = file;
-        let names = NameCompletionService::new(self.instruments);
+        let names = NameCompletionService::new(&self.instruments);
         let vis_kind = kind_bits(Kind::Node(Node::Visibility));
-        for at in ryo_language::ElementReadsService.visited(tree.elements, VisitScope::OwnOnly) {
-            if ryo_language::ElementReadsService.kind_at(tree.elements, at) != vis_kind {
+        for at in self.visited(tree.elements, VisitScope::OwnOnly) {
+            if self.element_kind(tree.elements, at) != vis_kind {
                 continue;
             }
             for declaration in self.visible(&tree, at) {
@@ -103,7 +92,7 @@ impl<I: ryo_language::Instruments> super::interface::Visibilities for Visibiliti
                 rows.write(VisibilityRow {
                     occurrence: CellsService.node_id(tree.file, at),
                     declaration: CellsService.node_id(tree.file, declaration),
-                    text: ryo_language::ElementReadsService.cell(text, symbols, tree.source, words),
+                    text: self.cell(text, symbols, tree.source, words),
                     file: tree.file,
                     span: ByteSpan {
                         start: start(&tree, at),

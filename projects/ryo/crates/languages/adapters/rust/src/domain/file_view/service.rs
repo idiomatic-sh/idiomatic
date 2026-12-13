@@ -25,6 +25,18 @@ impl<E: ryo_language::ElementReads> ReadFile for E {
         }
     }
 
+    fn element_kind(&self, elements: &Elements, at: Position) -> ryo_language::KindBits {
+        self.kind_at(elements, at)
+    }
+
+    fn child_positions<'e>(
+        &self,
+        elements: &'e Elements,
+        at: Position,
+    ) -> impl Iterator<Item = Position> + 'e {
+        self.children(elements, at)
+    }
+
     fn visited(&self, elements: &Elements, scope: VisitScope) -> impl Iterator<Item = Position> {
         let own = u32::try_from(self.positions(elements).count()).unwrap_or(u32::MAX);
         let end = match scope {
@@ -52,14 +64,17 @@ pub(crate) struct FileViewService<I, V> {
     /// Recorder selected with the walk.
     pub(crate) instruments: I,
     /// Reader selected at the same composition root.
-    pub(crate) view: V,
+    pub(crate) reader: V,
 }
 
 impl<I: ryo_language::Instruments, V> FileViewService<I, V> {
     /// Bind the view and recorder once for this walk.
     #[must_use = "retain the dispatcher on the walk"]
-    pub(crate) const fn new(view: V, instruments: I) -> Self {
-        Self { instruments, view }
+    pub(crate) const fn new(reader: V, instruments: I) -> Self {
+        Self {
+            instruments,
+            reader,
+        }
     }
 }
 
@@ -68,11 +83,23 @@ impl<I: ryo_language::Instruments, V: ReadFile> ReadFile for FileViewService<I, 
         &self,
         file: &'a mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
     ) -> FileParts<'a> {
-        self.view.split(file)
+        self.reader.split(file)
+    }
+
+    fn element_kind(&self, elements: &Elements, at: Position) -> ryo_language::KindBits {
+        self.reader.element_kind(elements, at)
+    }
+
+    fn child_positions<'e>(
+        &self,
+        elements: &'e Elements,
+        at: Position,
+    ) -> impl Iterator<Item = Position> + 'e {
+        self.reader.child_positions(elements, at)
     }
 
     fn visited(&self, elements: &Elements, scope: VisitScope) -> impl Iterator<Item = Position> {
-        self.view.visited(elements, scope)
+        self.reader.visited(elements, scope)
     }
     fn cell<T>(
         &self,
@@ -84,7 +111,7 @@ impl<I: ryo_language::Instruments, V: ReadFile> ReadFile for FileViewService<I, 
     where
         T: FileCell,
     {
-        self.view.cell(value, symbols, source, words)
+        self.reader.cell(value, symbols, source, words)
     }
 }
 impl<I: ryo_language::Instruments, V: ReadFile> FileView for FileViewService<I, V> {

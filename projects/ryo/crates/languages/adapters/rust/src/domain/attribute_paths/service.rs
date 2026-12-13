@@ -1,8 +1,9 @@
 //! Stream attribute paths in the order in which they are written.
 
-use crate::domain::file_view::interface::ReadFile as _;
+use crate::domain::file_view::interface::ReadFile;
+use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileParts, VisitScope};
-use ryo_language::{AttributePathRow, ByteSpan, Cells as _, CellsService, ElementReads as _};
+use ryo_language::{AttributePathRow, ByteSpan, Cells as _, CellsService};
 use ryo_language::{Position, Tree};
 
 use super::types::{PathExtent, Segmenthood, Significance};
@@ -156,22 +157,8 @@ fn segmenthood(tree: &Tree<'_>, at: Position) -> Segmenthood {
     }
 }
 
-/// Reads attribute path rows for one requested file.
-#[derive(Debug)]
-pub(crate) struct AttributePathsService<'i, I> {
-    /// Kit selected when linking the provider.
-    instruments: &'i I,
-}
-
-impl<'i, I> AttributePathsService<'i, I> {
-    /// Borrow the worker kit for a requested file batch.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
-    }
-}
-
-impl<I: ryo_language::Instruments> super::interface::AttributePaths
-    for AttributePathsService<'_, I>
+impl<I: ryo_language::Instruments, V: ReadFile> super::interface::AttributePaths
+    for FileViewService<I, V>
 {
     fn attribute_path_rows(
         &self,
@@ -191,15 +178,15 @@ impl<I: ryo_language::Instruments> super::interface::AttributePaths
             kind_bits(Kind::Node(Node::Path)),
             kind_bits(Kind::Node(Node::TokenTree)),
         ];
-        for at in ryo_language::ElementReadsService.visited(tree.elements, VisitScope::OwnOnly) {
-            if !wanted.contains(&ryo_language::ElementReadsService.kind_at(tree.elements, at)) {
+        for at in self.visited(tree.elements, VisitScope::OwnOnly) {
+            if !wanted.contains(&self.element_kind(tree.elements, at)) {
                 continue;
             }
             for path in self.written_paths(&tree, at) {
                 let name = self.path_name(&tree, symbols, path);
                 rows.write(AttributePathRow {
                     id: CellsService.node_id(tree.file, path.first),
-                    name: ryo_language::ElementReadsService.cell(name, symbols, tree.source, words),
+                    name: self.cell(name, symbols, tree.source, words),
                     file: tree.file,
                     span: ByteSpan {
                         start: start(&tree, path.first),

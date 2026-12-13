@@ -1,15 +1,15 @@
 //! Unit tests for the `visibilities` domain service.
 
 use super::interface::Visibilities as _;
-use super::service::VisibilitiesService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::file_view::service::FileViewService;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind;
 use crate::domain::syntax::types::Kind;
 use crate::outbound::syntax::fixtures::script::table_of;
 use ryo_language::{ByteSlice, ElementReads as _, ElementReadsService, FileId, Tree};
 
-/// Scenarios exercising `VisibilitiesService`.
+/// Scenarios exercising `Visibilities`.
 #[derive(Clone, Copy)]
 enum Scenario {
     /// Finds the function declaration owning a `pub` visibility node.
@@ -57,7 +57,7 @@ fn subject(scenario: Input) -> Value {
                 .positions(&elements)
                 .find(|at| kind(&tree, *at) == Kind::Node(Node::Visibility))
                 .and_then(|at| {
-                    VisibilitiesService::new(&crate::fixtures::contract::QuietKit)
+                    FileViewService::new(ElementReadsService, crate::fixtures::contract::QuietKit)
                         .visible(&tree, at)
                         .next()
                 })

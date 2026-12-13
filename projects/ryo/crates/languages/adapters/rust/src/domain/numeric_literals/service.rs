@@ -5,10 +5,10 @@ use super::constants::{
 };
 use super::interface::NumericLiterals;
 use super::types::{
-    DecimalEnd, DecodedNumber, DigitsEnd, IntegerValue, LiteralNumber, Notation, NumberValue,
-    NumberWriter, Radix,
+    DecimalEnd, DecodedNumber, DigitsEnd, IntegerValue, LiteralNumber, Notation, NumberValue, Radix,
 };
-use crate::domain::file_view::interface::ReadFile as _;
+use crate::domain::file_view::interface::ReadFile;
+use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{NUMBER_UNREAD, NUMERIC_KIND, NUMERIC_VALUE};
@@ -16,8 +16,8 @@ use crate::domain::syntax::service::{child, end, kind_bits, start};
 use crate::domain::syntax::types::{Kind, LexemeText};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
-    ByteSpan, Cells as _, CellsService, ElementReads as _, Missing, NumericLiteralRow, ReportText,
-    SymbolTable as _, SymbolTableService,
+    ByteSpan, Cells as _, CellsService, Missing, NumericLiteralRow, ReportText, SymbolTable as _,
+    SymbolTableService,
 };
 use ryo_language::{
     Decoded as _, DecodedService, DecodedText, Flag, FloatBits, NameText, Position, Tree,
@@ -28,7 +28,9 @@ use std::borrow::Cow;
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct NumericLiteralsService;
 
-impl<I: ryo_language::Instruments> super::interface::WriteNumbers for NumberWriter<'_, I> {
+impl<I: ryo_language::Instruments, V: ReadFile> crate::domain::file_view::interface::WriteNumbers
+    for FileViewService<I, V>
+{
     fn numeric_literal_rows(
         &self,
         file: FileParts<'_>,
@@ -44,10 +46,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteNumbers for NumberWrit
             )));
         let FileParts { tree, symbols, .. } = file;
         let literal_kind = kind_bits(Kind::Node(Node::Literal));
-        for at in
-            ryo_language::ElementReadsService.visited(tree.elements, VisitScope::WithExpansions)
-        {
-            if ryo_language::ElementReadsService.kind_at(tree.elements, at) != literal_kind {
+        for at in self.visited(tree.elements, VisitScope::WithExpansions) {
+            if self.element_kind(tree.elements, at) != literal_kind {
                 continue;
             }
             match NumericLiteralsService.stored(&tree, at) {
@@ -60,18 +60,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteNumbers for NumberWrit
                     let value_sym = SymbolTableService.intern_derived(symbols, tree.source, value);
                     rows.write(NumericLiteralRow {
                         id: CellsService.node_id(tree.file, at),
-                        kind: ryo_language::ElementReadsService.cell(
-                            kind_sym,
-                            symbols,
-                            tree.source,
-                            words,
-                        ),
-                        value: ryo_language::ElementReadsService.cell(
-                            value_sym,
-                            symbols,
-                            tree.source,
-                            words,
-                        ),
+                        kind: self.cell(kind_sym, symbols, tree.source, words),
+                        value: self.cell(value_sym, symbols, tree.source, words),
                         exact_digits: exact,
                         file: tree.file,
                         span: ByteSpan {
@@ -87,14 +77,6 @@ impl<I: ryo_language::Instruments> super::interface::WriteNumbers for NumberWrit
 }
 
 impl NumericLiterals for NumericLiteralsService {
-    type Writer<'i, I: ryo_language::Instruments + 'i> = NumberWriter<'i, I>;
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        NumberWriter { instruments }
-    }
-
     fn stored<'a>(&self, tree: &Tree<'a>, at: Position) -> LiteralNumber<'a> {
         let number = [Token::IntNumber, Token::FloatNumber]
             .into_iter()

@@ -1,14 +1,14 @@
 //! The filler of `source-location`: where every element of a walked file is, by its lines, its columns and its bytes. A line ends at
 //! `\n`, at `\r` and at `\r\n`; a column is the bytes from the start of its line; a line is numbered from one.
 
-use crate::domain::file_view::interface::{ReadFile, RustFill, RustFillRows};
+use crate::domain::file_view::interface::{ReadFile as _, RustFill, RustFillRows};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
 use crate::domain::model::interface::{Model as _, ReadLines as _};
 use crate::domain::model::service::ModelService;
 use ryo_language::{
-    ByteSpan, Cells as _, CellsService, Dictionary, ElementReads as _, ElementReadsService,
-    Integer, Offset, RelationsItem, Rows, SourceLocation,
+    ByteSpan, Cells as _, CellsService, Dictionary, Integer, Offset, RelationsItem, Rows,
+    SourceLocation,
 };
 
 /// Fills the `source-location` rows of one Rust file from its elements.
@@ -43,7 +43,7 @@ impl RustFill for SourceLocationItem {
     type Relation = SourceLocation;
 }
 
-impl<I: ryo_language::Instruments, V: ReadFile> RustFillRows<SourceLocationItem>
+impl<I: ryo_language::Instruments, V: ryo_language::ElementReads> RustFillRows<SourceLocationItem>
     for FileViewService<I, V>
 {
     ryo_language::fills! {
@@ -62,8 +62,8 @@ impl<I: ryo_language::Instruments, V: ReadFile> RustFillRows<SourceLocationItem>
             let source_bytes: &[u8] = tree.source.into();
             let starts = ModelService.lines(kit).line_starts(tree.source, model);
             for position in view.visited(tree.elements, VisitScope::WithExpansions) {
-                let start = ElementReadsService.start_at(tree.elements, position);
-                let end = ElementReadsService.end_at(tree.elements, position);
+                let start = view.reader.start_at(tree.elements, position);
+                let end = view.reader.end_at(tree.elements, position);
                 let span = ByteSpan { start, end };
                 if span.start > span.end
                     || usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX) > source_bytes.len()

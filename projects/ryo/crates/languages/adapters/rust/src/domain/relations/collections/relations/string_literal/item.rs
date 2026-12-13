@@ -6,7 +6,6 @@ use crate::domain::file_view::interface::{ReadFile, RustFill, RustFillRows};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::RustFile;
 use crate::domain::string_literals::interface::StringLiterals as _;
-use crate::domain::string_literals::service::StringLiteralsService;
 use ryo_language::{Dictionary, Rows, StringLiteral, StringLiteralRow};
 
 /// The reader implementing the `string_literal` relation's rows.
@@ -20,13 +19,13 @@ impl<I: ryo_language::Instruments, V: ReadFile> RustFillRows<StringLiteralItem>
     for FileViewService<I, V>
 {
     ryo_language::fills! {
-        method StringLiteralItem, kit => view;
+        method StringLiteralItem => view;
         fn fill(
             file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
             words: &mut Dictionary<impl ryo_language::Instruments>,
             rows: &mut impl Rows<StringLiteralRow>,
         ) {
-            StringLiteralsService::new(kit).string_literal_rows(view.split(file), words, rows);
+            view.string_literal_rows(view.split(file), words, rows);
         }
     }
 }

@@ -3,12 +3,12 @@
 use super::constants::NONE;
 use super::constants::SELF_VALUE;
 use super::interface::Bindings;
-use super::types::BindingWriter;
 use super::types::{
     Annotated, Binding, BindingSpread, Constness, LetPattern, Patternness, PossibleConstant,
     Preludeness,
 };
-use crate::domain::file_view::interface::ReadFile as _;
+use crate::domain::file_view::interface::ReadFile;
+use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::refinements::constants::{POSITIONAL, RECEIVER, VARIADIC};
@@ -22,8 +22,7 @@ use crate::domain::syntax::service::{
 use crate::domain::syntax::types::{Kind, Rootness};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
-    AnnotatesRow, AssignsRow, Cells as _, Dictionary, ElementReads as _, Integer, NameText,
-    ParameterRow, Rows, Tree,
+    AnnotatesRow, AssignsRow, Cells as _, Dictionary, Integer, NameText, ParameterRow, Rows, Tree,
 };
 
 /// The `NAME` node a `let` or a parameter at `owner` binds: its pattern is one name, and not a
@@ -246,15 +245,6 @@ fn annotations<'a>(
 pub(crate) struct BindingsService;
 
 impl Bindings for BindingsService {
-    type Writer<'i, I: ryo_language::Instruments + 'i> = BindingWriter<'i, I>;
-
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        BindingWriter { instruments }
-    }
-
     fn bound_name(
         &self,
         tree: &Tree<'_>,
@@ -312,7 +302,9 @@ impl Bindings for BindingsService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::WriteBindings for BindingWriter<'_, I> {
+impl<I: ryo_language::Instruments, V: ReadFile> crate::domain::file_view::interface::WriteBindings
+    for FileViewService<I, V>
+{
     fn parameter_rows(
         &self,
         file: FileParts<'_>,
@@ -331,8 +323,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteBindings for BindingWr
             kind_bits(Kind::Node(Node::Fn)),
             kind_bits(Kind::Node(Node::ClosureExpr)),
         ];
-        for at in ryo_language::ElementReadsService.visited(tree.elements, VisitScope::OwnOnly) {
-            if !wanted.contains(&ryo_language::ElementReadsService.kind_at(tree.elements, at)) {
+        for at in self.visited(tree.elements, VisitScope::OwnOnly) {
+            if !wanted.contains(&self.element_kind(tree.elements, at)) {
                 continue;
             }
             if ScopesService.is_nameless_function(&tree, at) != Namelessness::Named {
@@ -350,18 +342,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteBindings for BindingWr
                     rows.write(ParameterRow {
                         id: ryo_language::CellsService.node_id(tree.file, parameter),
                         kind: param_kind,
-                        refinement: ryo_language::ElementReadsService.cell(
-                            refinement,
-                            symbols,
-                            tree.source,
-                            words,
-                        ),
-                        name: ryo_language::ElementReadsService.cell(
-                            name,
-                            symbols,
-                            tree.source,
-                            words,
-                        ),
+                        refinement: self.cell(refinement, symbols, tree.source, words),
+                        name: self.cell(name, symbols, tree.source, words),
                         ordinal,
                         owner: ryo_language::CellsService.node_id(tree.file, at),
                         file: tree.file,
@@ -381,18 +363,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteBindings for BindingWr
                     rows.write(ParameterRow {
                         id: ryo_language::CellsService.node_id(tree.file, bound.id),
                         kind: param_kind,
-                        refinement: ryo_language::ElementReadsService.cell(
-                            refinement,
-                            symbols,
-                            tree.source,
-                            words,
-                        ),
-                        name: ryo_language::ElementReadsService.cell(
-                            bound.name,
-                            symbols,
-                            tree.source,
-                            words,
-                        ),
+                        refinement: self.cell(refinement, symbols, tree.source, words),
+                        name: self.cell(bound.name, symbols, tree.source, words),
                         ordinal,
                         owner: ryo_language::CellsService.node_id(tree.file, at),
                         file: tree.file,
@@ -427,8 +399,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteBindings for BindingWr
             kind_bits(Kind::Node(Node::Const)),
             kind_bits(Kind::Node(Node::Static)),
         ];
-        for at in ryo_language::ElementReadsService.visited(tree.elements, VisitScope::OwnOnly) {
-            if !wanted.contains(&ryo_language::ElementReadsService.kind_at(tree.elements, at)) {
+        for at in self.visited(tree.elements, VisitScope::OwnOnly) {
+            if !wanted.contains(&self.element_kind(tree.elements, at)) {
                 continue;
             }
             for annotated in BindingsService.annotations(&tree, at) {
@@ -441,12 +413,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteBindings for BindingWr
                 rows.write(AnnotatesRow {
                     occurrence: ryo_language::CellsService.node_id(tree.file, annotated.annotation),
                     owner: ryo_language::CellsService.node_id(tree.file, annotated.owner),
-                    annotation: ryo_language::ElementReadsService.cell(
-                        text,
-                        symbols,
-                        tree.source,
-                        words,
-                    ),
+                    annotation: self.cell(text, symbols, tree.source, words),
                     file: tree.file,
                     span: ryo_language::ByteSpan {
                         start: start(&tree, annotated.annotation),
@@ -472,8 +439,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteBindings for BindingWr
             )));
         let FileParts { tree, symbols, .. } = file;
         let let_kind = kind_bits(Kind::Node(Node::LetStmt));
-        for at in ryo_language::ElementReadsService.visited(tree.elements, VisitScope::OwnOnly) {
-            if ryo_language::ElementReadsService.kind_at(tree.elements, at) != let_kind {
+        for at in self.visited(tree.elements, VisitScope::OwnOnly) {
+            if self.element_kind(tree.elements, at) != let_kind {
                 continue;
             }
             let Some(name) = BindingsService.bound_name(&tree, at) else {
@@ -486,12 +453,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteBindings for BindingWr
                 occurrence: ryo_language::CellsService.node_id(tree.file, literal),
                 binding: ryo_language::CellsService.node_id(tree.file, name),
                 value: ryo_language::CellsService.node_id(tree.file, literal),
-                owner: ryo_language::ElementReadsService.cell(
-                    ScopesService.owner(&tree, at),
-                    symbols,
-                    tree.source,
-                    words,
-                ),
+                owner: self.cell(ScopesService.owner(&tree, at), symbols, tree.source, words),
                 file: tree.file,
                 span: ryo_language::ByteSpan {
                     start: start(&tree, literal),

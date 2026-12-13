@@ -2,12 +2,13 @@
 
 use crate::domain::declarations::interface::Declarations as _;
 use crate::domain::declarations::service::DeclarationsService;
-use crate::domain::file_view::interface::ReadFile as _;
+use crate::domain::file_view::interface::ReadFile;
+use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::references::interface::References as _;
 use crate::domain::references::service::ReferencesService;
-use ryo_language::{ByteSpan, Cells as _, ElementReads as _, ResolvesRow};
+use ryo_language::{ByteSpan, Cells as _, ResolvesRow};
 
 use crate::domain::syntax::service::{
     ancestors, child, end, kind, kind_bits, last_descendant, name_text, start,
@@ -120,21 +121,9 @@ fn holder(tree: &Tree<'_>, at: ryo_language::Position) -> ryo_language::NodeId {
     )
 }
 
-/// Reads resolves rows for one requested file.
-#[derive(Debug)]
-pub(crate) struct ResolutionsService<'i, I> {
-    /// Kit selected when linking the provider.
-    instruments: &'i I,
-}
-
-impl<'i, I> ResolutionsService<'i, I> {
-    /// Borrow the worker kit for a requested file batch.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
-    }
-}
-
-impl<I: ryo_language::Instruments> super::interface::Resolutions for ResolutionsService<'_, I> {
+impl<I: ryo_language::Instruments, V: ReadFile> super::interface::Resolutions
+    for FileViewService<I, V>
+{
     fn resolves_rows(
         &self,
         file: FileParts<'_>,
@@ -150,8 +139,8 @@ impl<I: ryo_language::Instruments> super::interface::Resolutions for Resolutions
             )));
         let FileParts { tree, symbols, .. } = file;
         let path_type_kind = kind_bits(Kind::Node(Node::PathType));
-        for at in ryo_language::ElementReadsService.visited(tree.elements, VisitScope::OwnOnly) {
-            if ryo_language::ElementReadsService.kind_at(tree.elements, at) != path_type_kind {
+        for at in self.visited(tree.elements, VisitScope::OwnOnly) {
+            if self.element_kind(tree.elements, at) != path_type_kind {
                 continue;
             }
             let Some(name) = self.plain_type_name(&tree, at) else {
@@ -163,8 +152,8 @@ impl<I: ryo_language::Instruments> super::interface::Resolutions for Resolutions
             let owner = self.holder(&tree, at);
             rows.write(ResolvesRow {
                 occurrence: ryo_language::CellsService.node_id(tree.file, at),
-                owner: ryo_language::ElementReadsService.cell(owner, symbols, tree.source, words),
-                name: ryo_language::ElementReadsService.cell(name, symbols, tree.source, words),
+                owner: self.cell(owner, symbols, tree.source, words),
+                name: self.cell(name, symbols, tree.source, words),
                 definition: ryo_language::CellsService.node_id(tree.file, definition),
                 file: tree.file,
                 span: ByteSpan {

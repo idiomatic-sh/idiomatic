@@ -68,10 +68,3 @@ pub(crate) struct DecimalEnd {
     /// Whether they are an integer's or a float's.
     pub notation: Notation,
 }
-
-/// Writer for numbers that the parser has already decoded.
-#[derive(Debug)]
-pub(crate) struct NumberWriter<'i, I> {
-    /// Kit selected when linking the provider.
-    pub(crate) instruments: &'i I,
-}

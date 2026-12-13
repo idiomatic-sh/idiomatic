@@ -1,7 +1,7 @@
 //! The `expression_shape` relation of the language: each node under the file's root and the class of nodes structurally equal to
 //! it, from the file's shapes. The root is the file, which no other node equals.
 
-use crate::domain::file_view::interface::{ReadFile, RustFill, RustFillRows};
+use crate::domain::file_view::interface::{ReadFile as _, RustFill, RustFillRows};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
 use crate::domain::nodes::types::Node;
@@ -10,9 +10,8 @@ use crate::domain::syntax::constants::SHAPES_INCOMPLETE;
 use crate::domain::syntax::service::{end, is_token, kind_bits, start};
 use crate::domain::syntax::types::{Kind, Leaf};
 use ryo_language::{
-    ByteSpan, Cells as _, CellsService, Dictionary, ElementReads as _, ElementReadsService,
-    ExpressionShape, ExpressionShapeRow, Missing, ReportText, Rows, ShapeClass, Shapes as _,
-    ShapesService as KernelShapesService,
+    ByteSpan, Cells as _, CellsService, Dictionary, ExpressionShape, ExpressionShapeRow, Missing,
+    ReportText, Rows, ShapeClass, Shapes as _, ShapesService as KernelShapesService,
 };
 
 /// The reader implementing the `expression_shape` relation's rows; a tree the parser could not read completely gives none.
@@ -22,7 +21,7 @@ impl RustFill for ExpressionShapeItem {
     type Relation = ExpressionShape;
 }
 
-impl<I: ryo_language::Instruments, V: ReadFile> RustFillRows<ExpressionShapeItem>
+impl<I: ryo_language::Instruments, V: ryo_language::ElementReads> RustFillRows<ExpressionShapeItem>
     for FileViewService<I, V>
 {
     ryo_language::fills! {
@@ -40,12 +39,12 @@ impl<I: ryo_language::Instruments, V: ReadFile> RustFillRows<ExpressionShapeItem
             } = view.split(file);
             let root_kind = kind_bits(Kind::Node(Node::SourceFile));
             for at in view.visited(tree.elements, VisitScope::OwnOnly) {
-                if ElementReadsService.kind_at(tree.elements, at) != root_kind {
+                if view.element_kind(tree.elements, at) != root_kind {
                     continue;
                 }
                 match shapes.prepare(&tree, model, symbols) {
                     Some(index) => {
-                        for expression in ElementReadsService.positions(tree.elements) {
+                        for expression in view.reader.positions(tree.elements) {
                             if is_token(&tree, expression) != Leaf::Node || expression == at {
                                 continue;
                             }

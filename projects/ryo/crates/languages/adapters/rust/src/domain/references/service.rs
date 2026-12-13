@@ -3,8 +3,9 @@
 
 use super::constants::{CFG, CFG_ATTR, CLOSERS, NO_ARGUMENTS, OPENERS, SEPARATOR};
 use super::interface::References;
-use super::types::{Called, ReferenceWriter, Singleness, Usage};
-use crate::domain::file_view::interface::ReadFile as _;
+use super::types::{Called, Singleness, Usage};
+use crate::domain::file_view::interface::ReadFile;
+use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::Scopes as _;
@@ -17,8 +18,8 @@ use crate::domain::syntax::service::{
 use crate::domain::syntax::types::{Containment, Kind, Leaf};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
-    ByteSpan, CallArgumentRow, Cells as _, CellsService, DecoratesRow, Dictionary,
-    ElementReads as _, Integer, ReferenceRow, Rows, StaticCallRow, Tree,
+    ByteSpan, CallArgumentRow, Cells as _, CellsService, DecoratesRow, Dictionary, Integer,
+    ReferenceRow, Rows, StaticCallRow, Tree,
 };
 
 /// Gives `each` the text of every segment of the path at `path`, in source order: the qualifier's
@@ -273,15 +274,6 @@ fn passed(tree: &Tree<'_>, argument: ryo_language::Position) -> ryo_language::Sy
 pub(crate) struct ReferencesService;
 
 impl References for ReferencesService {
-    type Writer<'i, I: ryo_language::Instruments + 'i> = ReferenceWriter<'i, I>;
-
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        ReferenceWriter { instruments }
-    }
-
     fn segments(
         &self,
         tree: &Tree<'_>,
@@ -357,7 +349,9 @@ impl References for ReferencesService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::WriteReferences for ReferenceWriter<'_, I> {
+impl<I: ryo_language::Instruments, V: ReadFile> crate::domain::file_view::interface::WriteReferences
+    for FileViewService<I, V>
+{
     fn reference_rows(
         &self,
         file: FileParts<'_>,
@@ -373,10 +367,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteReferences for Referen
             )));
         let FileParts { tree, symbols, .. } = file;
         let path_kind = kind_bits(Kind::Node(Node::Path));
-        for at in
-            ryo_language::ElementReadsService.visited(tree.elements, VisitScope::WithExpansions)
-        {
-            if ryo_language::ElementReadsService.kind_at(tree.elements, at) != path_kind {
+        for at in self.visited(tree.elements, VisitScope::WithExpansions) {
+            if self.element_kind(tree.elements, at) != path_kind {
                 continue;
             }
             if ReferencesService.is_written_use(&tree, at) != Usage::Written {
@@ -388,8 +380,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteReferences for Referen
             let owner = ScopesService.owner(&tree, at);
             rows.write(ReferenceRow {
                 occurrence: CellsService.node_id(tree.file, at),
-                owner: ryo_language::ElementReadsService.cell(owner, symbols, tree.source, words),
-                target: ryo_language::ElementReadsService.cell(target, symbols, tree.source, words),
+                owner: self.cell(owner, symbols, tree.source, words),
+                target: self.cell(target, symbols, tree.source, words),
                 file: tree.file,
                 span: ByteSpan {
                     start: start(&tree, at),
@@ -417,8 +409,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteReferences for Referen
             kind_bits(Kind::Node(Node::CallExpr)),
             kind_bits(Kind::Node(Node::MethodCallExpr)),
         ];
-        for at in ryo_language::ElementReadsService.visited(tree.elements, VisitScope::OwnOnly) {
-            if !wanted.contains(&ryo_language::ElementReadsService.kind_at(tree.elements, at)) {
+        for at in self.visited(tree.elements, VisitScope::OwnOnly) {
+            if !wanted.contains(&self.element_kind(tree.elements, at)) {
                 continue;
             }
             let Some(call) = ReferencesService.called(&tree, symbols, at) else {
@@ -427,13 +419,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteReferences for Referen
             let owner = ScopesService.owner(&tree, at);
             rows.write(StaticCallRow {
                 occurrence: CellsService.node_id(tree.file, call.callee),
-                owner: ryo_language::ElementReadsService.cell(owner, symbols, tree.source, words),
-                target: ryo_language::ElementReadsService.cell(
-                    call.target,
-                    symbols,
-                    tree.source,
-                    words,
-                ),
+                owner: self.cell(owner, symbols, tree.source, words),
+                target: self.cell(call.target, symbols, tree.source, words),
                 file: tree.file,
                 span: ByteSpan {
                     start: start(&tree, call.callee),
@@ -461,8 +448,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteReferences for Referen
             kind_bits(Kind::Node(Node::CallExpr)),
             kind_bits(Kind::Node(Node::MethodCallExpr)),
         ];
-        for at in ryo_language::ElementReadsService.visited(tree.elements, VisitScope::OwnOnly) {
-            if !wanted.contains(&ryo_language::ElementReadsService.kind_at(tree.elements, at)) {
+        for at in self.visited(tree.elements, VisitScope::OwnOnly) {
+            if !wanted.contains(&self.element_kind(tree.elements, at)) {
                 continue;
             }
             let Some(call) = ReferencesService.called(&tree, symbols, at) else {
@@ -475,12 +462,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteReferences for Referen
                     call: CellsService.node_id(tree.file, call.callee),
                     position,
                     expression: CellsService.node_id(tree.file, argument),
-                    passes: ryo_language::ElementReadsService.cell(
-                        passed,
-                        symbols,
-                        tree.source,
-                        words,
-                    ),
+                    passes: self.cell(passed, symbols, tree.source, words),
                     file: tree.file,
                     span: ByteSpan {
                         start: start(&tree, argument),
@@ -506,8 +488,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteReferences for Referen
             )));
         let FileParts { tree, symbols, .. } = file;
         let attr_kind = kind_bits(Kind::Node(Node::Attr));
-        for at in ryo_language::ElementReadsService.visited(tree.elements, VisitScope::OwnOnly) {
-            if ryo_language::ElementReadsService.kind_at(tree.elements, at) != attr_kind {
+        for at in self.visited(tree.elements, VisitScope::OwnOnly) {
+            if self.element_kind(tree.elements, at) != attr_kind {
                 continue;
             }
             let declaration = parent(&tree, at);
@@ -527,13 +509,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteReferences for Referen
                 occurrence: CellsService.node_id(tree.file, at),
                 declaration: CellsService.node_id(tree.file, declaration),
                 ordinal,
-                target: ryo_language::ElementReadsService.cell(target, symbols, tree.source, words),
-                arguments: ryo_language::ElementReadsService.cell(
-                    arguments,
-                    symbols,
-                    tree.source,
-                    words,
-                ),
+                target: self.cell(target, symbols, tree.source, words),
+                arguments: self.cell(arguments, symbols, tree.source, words),
                 file: tree.file,
                 span: ByteSpan {
                     start: start(&tree, at),

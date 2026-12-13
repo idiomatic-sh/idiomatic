@@ -2,13 +2,13 @@
 
 use super::interface::Scopes;
 use super::types::Namelessness;
-use super::types::ScopeWriter;
-use crate::domain::file_view::interface::ReadFile as _;
+use crate::domain::file_view::interface::ReadFile;
+use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{ancestors, child, end, kind, kind_bits, start};
 use crate::domain::syntax::types::Kind;
-use ryo_language::{Cells as _, Dictionary, ElementReads as _, FunctionRow, Rows, ScopeRow, Tree};
+use ryo_language::{Cells as _, Dictionary, FunctionRow, Rows, ScopeRow, Tree};
 
 use super::constants::FILE_OWNER;
 
@@ -60,15 +60,6 @@ fn is_nameless_function(tree: &Tree<'_>, at: ryo_language::Position) -> Nameless
 pub(crate) struct ScopesService;
 
 impl Scopes for ScopesService {
-    type Writer<'i, I: ryo_language::Instruments + 'i> = ScopeWriter<'i, I>;
-
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        ScopeWriter { instruments }
-    }
-
     #[cfg(test)]
     fn enclosing_function(
         &self,
@@ -95,7 +86,9 @@ impl Scopes for ScopesService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::WriteScopes for ScopeWriter<'_, I> {
+impl<I: ryo_language::Instruments, V: ReadFile> crate::domain::file_view::interface::WriteScopes
+    for FileViewService<I, V>
+{
     fn scope_rows(&self, file: FileParts<'_>, rows: &mut impl Rows<ScopeRow>) {
         let start_point = self
             .instruments
@@ -112,8 +105,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteScopes for ScopeWriter
             kind_bits(Kind::Node(Node::Trait)),
             kind_bits(Kind::Node(Node::Fn)),
         ];
-        for at in ryo_language::ElementReadsService.visited(tree.elements, VisitScope::OwnOnly) {
-            if !wanted.contains(&ryo_language::ElementReadsService.kind_at(tree.elements, at)) {
+        for at in self.visited(tree.elements, VisitScope::OwnOnly) {
+            if !wanted.contains(&self.element_kind(tree.elements, at)) {
                 continue;
             }
             if ScopesService.is_nameless_function(&tree, at) != Namelessness::Named {
@@ -147,11 +140,11 @@ impl<I: ryo_language::Instruments> super::interface::WriteScopes for ScopeWriter
             )));
         let FileParts { tree, symbols, .. } = file;
         let tokens = ryo_language::author::concepts::element_reads::service::FirstTokenService::new(
-            self.instruments,
+            &self.instruments,
         );
         let fn_kind = kind_bits(Kind::Node(Node::Fn));
-        for at in ryo_language::ElementReadsService.visited(tree.elements, VisitScope::OwnOnly) {
-            if ryo_language::ElementReadsService.kind_at(tree.elements, at) != fn_kind {
+        for at in self.visited(tree.elements, VisitScope::OwnOnly) {
+            if self.element_kind(tree.elements, at) != fn_kind {
                 continue;
             }
             let Some(node) = child(&tree, at, Kind::Node(Node::Name)) else {
@@ -163,7 +156,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteScopes for ScopeWriter
             };
             rows.write(FunctionRow {
                 id: ryo_language::CellsService.node_id(tree.file, at),
-                name: ryo_language::ElementReadsService.cell(name, symbols, tree.source, words),
+                name: self.cell(name, symbols, tree.source, words),
                 file: tree.file,
                 span: ryo_language::ByteSpan {
                     start: start(&tree, at),

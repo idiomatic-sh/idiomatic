@@ -1,8 +1,8 @@
 //! Unit tests for the `string_literals` domain service.
 
 use super::interface::StringLiterals as _;
-use super::service::StringLiteralsService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::file_view::service::FileViewService;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind;
 use crate::domain::syntax::types::Kind;
@@ -10,7 +10,7 @@ use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::fixtures::script::table_of;
 use ryo_language::{ByteSlice, ElementReads as _, ElementReadsService, FileId, Tree};
 
-/// Scenarios exercising `StringLiteralsService`.
+/// Scenarios exercising `StringLiterals`.
 #[derive(Clone, Copy)]
 enum Scenario {
     /// Locates the `Token::String` child inside a `Node::Literal`.
@@ -49,7 +49,7 @@ fn subject(scenario: Scenario) -> &'static str {
                 .positions(&elements)
                 .find(|at| kind(&tree, *at) == Kind::Node(Node::Literal))
                 .and_then(|at| {
-                    StringLiteralsService::new(&crate::fixtures::contract::QuietKit)
+                    FileViewService::new(ElementReadsService, crate::fixtures::contract::QuietKit)
                         .string_token(&tree, at)
                 })
                 .is_some_and(|tok| kind(&tree, tok) == Kind::Token(Token::String));

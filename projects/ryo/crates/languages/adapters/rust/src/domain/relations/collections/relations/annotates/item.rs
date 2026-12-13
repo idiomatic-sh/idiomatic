@@ -1,7 +1,6 @@
 //! The `annotates` relation of the language: the type each named parameter, function result and single-name `let`, `const` and `static` is annotated with, as written.
 
-use crate::domain::bindings::interface::{Bindings as _, WriteBindings as _};
-use crate::domain::bindings::service::BindingsService;
+use crate::domain::file_view::interface::WriteBindings as _;
 use crate::domain::file_view::interface::{ReadFile, RustFill, RustFillRows};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::RustFile;
@@ -18,9 +17,9 @@ impl<I: ryo_language::Instruments, V: ReadFile> RustFillRows<AnnotatesItem>
     for FileViewService<I, V>
 {
     ryo_language::fills! {
-        method AnnotatesItem, kit => view;
+        method AnnotatesItem => view;
         fn fill(file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>, words: &mut Dictionary<impl ryo_language::Instruments>, rows: &mut impl Rows<AnnotatesRow>) {
-            BindingsService.writer(kit).annotates_rows(view.split(file), words, rows);
+            view.annotates_rows(view.split(file), words, rows);
         }
     }
 }

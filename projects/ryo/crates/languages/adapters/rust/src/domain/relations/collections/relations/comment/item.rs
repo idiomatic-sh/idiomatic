@@ -6,10 +6,7 @@ use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
 use crate::domain::syntax::service::{comment_text, documentation, end, kind_bits, start};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{
-    ByteSpan, Cells as _, CellsService, Comment, CommentRow, Dictionary, ElementReads as _,
-    ElementReadsService, Rows,
-};
+use ryo_language::{ByteSpan, Cells as _, CellsService, Comment, CommentRow, Dictionary, Rows};
 
 /// The reader implementing the `comment` relation's rows.
 pub(crate) struct CommentItem;
@@ -27,7 +24,7 @@ impl<I: ryo_language::Instruments, V: ReadFile> RustFillRows<CommentItem>
             let FileParts { tree, symbols, .. } = view.split(file);
             let comment_kind = kind_bits(Kind::Token(Token::Comment));
             for at in view.visited(tree.elements, VisitScope::OwnOnly) {
-                if ElementReadsService.kind_at(tree.elements, at) != comment_kind {
+                if view.element_kind(tree.elements, at) != comment_kind {
                     continue;
                 }
                 let text = comment_text(&tree, symbols, at);

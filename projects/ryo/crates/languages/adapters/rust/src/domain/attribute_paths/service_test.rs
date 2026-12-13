@@ -1,15 +1,15 @@
 //! Unit tests for the `attribute_paths` domain service.
 
 use super::interface::AttributePaths as _;
-use super::service::AttributePathsService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::file_view::service::FileViewService;
 use crate::scripted_tree;
 use ryo_language::{
     ByteSlice, ElementReads as _, ElementReadsService, FileId, SymbolTable as _,
     SymbolTableService, SymbolText, Tree,
 };
 
-/// Scenarios exercising `AttributePathsService`.
+/// Scenarios exercising `AttributePaths`.
 #[derive(Clone, Copy)]
 enum Scenario {
     /// Reads written attribute paths from a scripted tree with an attribute.
@@ -33,7 +33,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 /// Extracts attribute meta path names from `tree`.
 fn collect_attr_names(tree: &Tree<'_>, symbols: &mut ryo_language::Symbols) -> Vec<String> {
-    let paths = AttributePathsService::new(&crate::fixtures::contract::QuietKit);
+    let paths = FileViewService::new(ElementReadsService, crate::fixtures::contract::QuietKit);
     let mut names = Vec::new();
     for pos in ElementReadsService.positions(tree.elements) {
         for path in paths.written_paths(tree, pos) {

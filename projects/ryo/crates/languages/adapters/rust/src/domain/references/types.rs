@@ -26,10 +26,3 @@ pub(crate) enum Usage {
     /// Part of a longer path, or the path of a `use`.
     Skipped,
 }
-
-/// Streams one requested relation using the worker's instrumentation.
-#[derive(Debug)]
-pub(crate) struct ReferenceWriter<'i, I> {
-    /// Kit selected at the composition root.
-    pub(crate) instruments: &'i I,
-}

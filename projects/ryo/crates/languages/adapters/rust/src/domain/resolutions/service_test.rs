@@ -1,15 +1,15 @@
 //! Unit tests for the `resolutions` domain service.
 
 use super::interface::Resolutions as _;
-use super::service::ResolutionsService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::file_view::service::FileViewService;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind;
 use crate::domain::syntax::types::Kind;
 use crate::outbound::syntax::fixtures::script::table_of;
 use ryo_language::{ByteSlice, ElementReads as _, ElementReadsService, FileId, Tree};
 
-/// Scenarios exercising `ResolutionsService`.
+/// Scenarios exercising `Resolutions`.
 #[derive(Clone, Copy)]
 enum Scenario {
     /// Resolves a plain type reference to a struct declared in the same file.
@@ -60,7 +60,8 @@ fn subject(scenario: Input) -> Value {
                 source: ByteSlice::from(text.as_bytes()),
                 file: FileId::from(0_u32),
             };
-            let resolutions = ResolutionsService::new(&crate::fixtures::contract::QuietKit);
+            let resolutions =
+                FileViewService::new(ElementReadsService, crate::fixtures::contract::QuietKit);
             let resolved = ElementReadsService
                 .positions(&elements)
                 .find(|at| kind(&tree, *at) == Kind::Node(Node::PathType))

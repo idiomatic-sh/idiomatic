@@ -2,7 +2,8 @@
 
 use super::interface::StringLiterals;
 use crate::domain::fact_extraction::constants::PATH_ATTRIBUTE;
-use crate::domain::file_view::interface::ReadFile as _;
+use crate::domain::file_view::interface::ReadFile;
+use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::Scopes as _;
@@ -12,25 +13,11 @@ use crate::domain::syntax::types::{Containment, Kind};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
     ByteSpan, Cells as _, CellsService, Decoded as _, DecodedService, DecodedText,
-    ElementReads as _, StringLiteralRow, SymbolTable as _, SymbolTableService,
+    StringLiteralRow, SymbolTable as _, SymbolTableService,
 };
 use ryo_language::{Position, Tree};
 
-/// Reads string literal rows for one requested file.
-#[derive(Debug)]
-pub(crate) struct StringLiteralsService<'i, I> {
-    /// Kit selected when linking the provider.
-    instruments: &'i I,
-}
-
-impl<'i, I> StringLiteralsService<'i, I> {
-    /// Borrow the worker kit for a requested file batch.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
-    }
-}
-
-impl<I: ryo_language::Instruments> StringLiterals for StringLiteralsService<'_, I> {
+impl<I: ryo_language::Instruments, V: ReadFile> StringLiterals for FileViewService<I, V> {
     fn string_literal_rows(
         &self,
         file: FileParts<'_>,
@@ -49,10 +36,8 @@ impl<I: ryo_language::Instruments> StringLiterals for StringLiteralsService<'_, 
             kind_bits(Kind::Node(Node::Literal)),
             kind_bits(Kind::Token(Token::String)),
         ];
-        for at in
-            ryo_language::ElementReadsService.visited(tree.elements, VisitScope::WithExpansions)
-        {
-            if !wanted.contains(&ryo_language::ElementReadsService.kind_at(tree.elements, at)) {
+        for at in self.visited(tree.elements, VisitScope::WithExpansions) {
+            if !wanted.contains(&self.element_kind(tree.elements, at)) {
                 continue;
             }
             let Some(string) = self.string_token(&tree, at) else {
@@ -66,8 +51,8 @@ impl<I: ryo_language::Instruments> StringLiterals for StringLiteralsService<'_, 
             let owner = ScopesService.owner(&tree, at);
             rows.write(StringLiteralRow {
                 occurrence: CellsService.node_id(tree.file, at),
-                owner: ryo_language::ElementReadsService.cell(owner, symbols, tree.source, words),
-                value: ryo_language::ElementReadsService.cell(value, symbols, tree.source, words),
+                owner: self.cell(owner, symbols, tree.source, words),
+                value: self.cell(value, symbols, tree.source, words),
                 file: tree.file,
                 span: ByteSpan {
                     start: start(&tree, at),

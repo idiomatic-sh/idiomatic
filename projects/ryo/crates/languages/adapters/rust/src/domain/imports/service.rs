@@ -2,7 +2,8 @@
 
 use super::constants::{GLOB, ROOT, SELF_SEGMENT, UNDERSCORE};
 use super::types::{Ending, Import, Imported, Rooting};
-use crate::domain::file_view::interface::ReadFile as _;
+use crate::domain::file_view::interface::ReadFile;
+use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::references::constants::SEPARATOR;
@@ -10,7 +11,7 @@ use crate::domain::references::interface::References as _;
 use crate::domain::references::service::ReferencesService;
 use crate::domain::scopes::interface::Scopes as _;
 use crate::domain::scopes::service::ScopesService;
-use ryo_language::{ByteSpan, Cells as _, CellsService, ElementReads as _, StaticImportRow};
+use ryo_language::{ByteSpan, Cells as _, CellsService, StaticImportRow};
 
 use crate::domain::syntax::service::{
     child, end, kind, kind_bits, last_descendant, name_text, parent, start,
@@ -230,21 +231,9 @@ fn import_of(
     })
 }
 
-/// Reads static import rows for one requested file.
-#[derive(Debug)]
-pub(crate) struct ImportsService<'i, I> {
-    /// Kit selected when linking the provider.
-    instruments: &'i I,
-}
-
-impl<'i, I> ImportsService<'i, I> {
-    /// Borrow the worker kit for a requested file batch.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
-    }
-}
-
-impl<I: ryo_language::Instruments> super::interface::Imports for ImportsService<'_, I> {
+impl<I: ryo_language::Instruments, V: ReadFile> super::interface::Imports
+    for FileViewService<I, V>
+{
     fn static_import_rows(
         &self,
         file: FileParts<'_>,
@@ -260,8 +249,8 @@ impl<I: ryo_language::Instruments> super::interface::Imports for ImportsService<
             )));
         let FileParts { tree, symbols, .. } = file;
         let use_kind = kind_bits(Kind::Node(Node::Use));
-        for at in ryo_language::ElementReadsService.visited(tree.elements, VisitScope::OwnOnly) {
-            if ryo_language::ElementReadsService.kind_at(tree.elements, at) != use_kind {
+        for at in self.visited(tree.elements, VisitScope::OwnOnly) {
+            if self.element_kind(tree.elements, at) != use_kind {
                 continue;
             }
             let Some(use_tree) = child(&tree, at, Kind::Node(Node::UseTree)) else {
@@ -274,24 +263,9 @@ impl<I: ryo_language::Instruments> super::interface::Imports for ImportsService<
                 let owner = ScopesService.owner(&tree, at);
                 rows.write(StaticImportRow {
                     occurrence: CellsService.node_id(tree.file, leaf),
-                    owner: ryo_language::ElementReadsService.cell(
-                        owner,
-                        symbols,
-                        tree.source,
-                        words,
-                    ),
-                    binding: ryo_language::ElementReadsService.cell(
-                        import.binding,
-                        symbols,
-                        tree.source,
-                        words,
-                    ),
-                    target: ryo_language::ElementReadsService.cell(
-                        import.target,
-                        symbols,
-                        tree.source,
-                        words,
-                    ),
+                    owner: self.cell(owner, symbols, tree.source, words),
+                    binding: self.cell(import.binding, symbols, tree.source, words),
+                    target: self.cell(import.target, symbols, tree.source, words),
                     file: tree.file,
                     span: ByteSpan {
                         start: start(&tree, leaf),

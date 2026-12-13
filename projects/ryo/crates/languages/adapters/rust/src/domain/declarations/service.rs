@@ -2,11 +2,11 @@
 
 use super::constants::{NAME_LIKE_CONSTANT, VARIABLE};
 use super::interface::Declarations;
-use super::types::DeclarationWriter;
 use crate::domain::bindings::interface::Bindings as _;
 use crate::domain::bindings::service::BindingsService;
 use crate::domain::bindings::types::PossibleConstant;
-use crate::domain::file_view::interface::ReadFile as _;
+use crate::domain::file_view::interface::ReadFile;
+use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::implementations::interface::{Implementations as _, Index as _};
 use crate::domain::implementations::service::ImplementationsService;
@@ -34,8 +34,7 @@ use crate::domain::syntax::service::{
 use crate::domain::syntax::service::{first_node, interned, is_type};
 use crate::domain::syntax::types::{Kind, Leaf, Typeness};
 use ryo_language::{
-    Cells as _, DefinesRow, Dictionary, ElementReads as _, InheritsRow, Missing, ReportText, Rows,
-    Tree,
+    Cells as _, DefinesRow, Dictionary, InheritsRow, Missing, ReportText, Rows, Tree,
 };
 
 /// What a declaration is under the shared closed set of kinds every language answers in.
@@ -337,15 +336,6 @@ fn supertrait(
 pub(crate) struct DeclarationsService;
 
 impl Declarations for DeclarationsService {
-    type Writer<'i, I: ryo_language::Instruments + 'i> = DeclarationWriter<'i, I>;
-
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        DeclarationWriter { instruments }
-    }
-
     fn declaration_kind(&self, declared: Declared) -> ryo_language::DeclarationKind {
         declaration_kind(declared)
     }
@@ -397,8 +387,8 @@ impl Declarations for DeclarationsService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::WriteDeclarations
-    for DeclarationWriter<'_, I>
+impl<I: ryo_language::Instruments, V: ReadFile>
+    crate::domain::file_view::interface::WriteDeclarations for FileViewService<I, V>
 {
     /// The trait the `impl` at `at` implements, written before its `for`: what inherits it is the declaration of the type it is
     /// implemented for when that is a plain name the file declares once, otherwise (a type of another file or crate, a generic parameter, a
@@ -410,20 +400,14 @@ impl<I: ryo_language::Instruments> super::interface::WriteDeclarations
         at: ryo_language::Position,
     ) -> Option<Implementation> {
         let written_for = child(tree, at, Kind::Token(Token::ForKw))?;
-        let before = ryo_language::ElementReads::children(
-            &ryo_language::ElementReadsService,
-            tree.elements,
-            at,
-        )
-        .take_while(|each| *each != written_for)
-        .find(|each| is_type(tree, *each) == Typeness::Type)?;
-        let after = ryo_language::ElementReads::children(
-            &ryo_language::ElementReadsService,
-            tree.elements,
-            at,
-        )
-        .skip_while(|each| *each != written_for)
-        .find(|each| is_type(tree, *each) == Typeness::Type)?;
+        let before = self
+            .child_positions(tree.elements, at)
+            .take_while(|each| *each != written_for)
+            .find(|each| is_type(tree, *each) == Typeness::Type)?;
+        let after = self
+            .child_positions(tree.elements, at)
+            .skip_while(|each| *each != written_for)
+            .find(|each| is_type(tree, *each) == Typeness::Type)?;
         let target = named(tree, symbols, before)?;
         let mut only = ryo_language::NO_SYMBOL;
         if let Some(path) = path_of(tree, after)
@@ -435,7 +419,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteDeclarations
             contract: before,
             target,
             declaration: ImplementationsService
-                .index(self.instruments)
+                .index(&self.instruments)
                 .declared_once(tree, symbols, only)
                 .unwrap_or(at),
         })
@@ -455,7 +439,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteDeclarations
                 stringify!(DeclarationWriter.defines_rows)
             )));
         let FileParts { tree, symbols, .. } = file;
-        let refinements = RefinementsService::new(self.instruments);
+        let refinements = RefinementsService::new(&self.instruments);
         let wanted = [
             kind_bits(Kind::Node(Node::Struct)),
             kind_bits(Kind::Node(Node::Enum)),
@@ -481,8 +465,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteDeclarations
             kind_bits(Kind::Node(Node::Impl)),
             kind_bits(Kind::Node(Node::Label)),
         ];
-        for at in ryo_language::ElementReadsService.visited(tree.elements, VisitScope::OwnOnly) {
-            if !wanted.contains(&ryo_language::ElementReadsService.kind_at(tree.elements, at)) {
+        for at in self.visited(tree.elements, VisitScope::OwnOnly) {
+            if !wanted.contains(&self.element_kind(tree.elements, at)) {
                 continue;
             }
             match DeclarationsService.declaration(&tree, symbols, at) {
@@ -497,24 +481,9 @@ impl<I: ryo_language::Instruments> super::interface::WriteDeclarations
                         id: ryo_language::CellsService
                             .node_id(tree.file, DeclarationsService.identity(&declared, at)),
                         kind: DeclarationsService.declaration_kind(declared.declared),
-                        refinement: ryo_language::ElementReadsService.cell(
-                            refinement,
-                            symbols,
-                            tree.source,
-                            words,
-                        ),
-                        name: ryo_language::ElementReadsService.cell(
-                            declared.name,
-                            symbols,
-                            tree.source,
-                            words,
-                        ),
-                        owner: ryo_language::ElementReadsService.cell(
-                            owner,
-                            symbols,
-                            tree.source,
-                            words,
-                        ),
+                        refinement: self.cell(refinement, symbols, tree.source, words),
+                        name: self.cell(declared.name, symbols, tree.source, words),
+                        owner: self.cell(owner, symbols, tree.source, words),
                         file: tree.file,
                         span: DeclarationsService.declaration_span(&declared),
                     });
@@ -551,8 +520,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteDeclarations
             kind_bits(Kind::Node(Node::Trait)),
             kind_bits(Kind::Node(Node::Impl)),
         ];
-        for at in ryo_language::ElementReadsService.visited(tree.elements, VisitScope::OwnOnly) {
-            if !wanted.contains(&ryo_language::ElementReadsService.kind_at(tree.elements, at)) {
+        for at in self.visited(tree.elements, VisitScope::OwnOnly) {
+            if !wanted.contains(&self.element_kind(tree.elements, at)) {
                 continue;
             }
             if kind(&tree, at) == Kind::Node(Node::Trait) {
@@ -567,12 +536,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteDeclarations
                     rows.write(InheritsRow {
                         occurrence: ryo_language::CellsService.node_id(tree.file, bound.contract),
                         declaration: ryo_language::CellsService.node_id(tree.file, at),
-                        target: ryo_language::ElementReadsService.cell(
-                            bound.target,
-                            symbols,
-                            tree.source,
-                            words,
-                        ),
+                        target: self.cell(bound.target, symbols, tree.source, words),
                         file: tree.file,
                         span: ryo_language::ByteSpan {
                             start: start(&tree, bound.contract),
@@ -588,12 +552,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteDeclarations
                     occurrence: ryo_language::CellsService.node_id(tree.file, implemented.contract),
                     declaration: ryo_language::CellsService
                         .node_id(tree.file, implemented.declaration),
-                    target: ryo_language::ElementReadsService.cell(
-                        implemented.target,
-                        symbols,
-                        tree.source,
-                        words,
-                    ),
+                    target: self.cell(implemented.target, symbols, tree.source, words),
                     file: tree.file,
                     span: ryo_language::ByteSpan {
                         start: start(&tree, implemented.contract),

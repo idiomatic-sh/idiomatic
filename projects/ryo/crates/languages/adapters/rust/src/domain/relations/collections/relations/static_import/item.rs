@@ -4,7 +4,6 @@ use crate::domain::file_view::interface::{ReadFile, RustFill, RustFillRows};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::RustFile;
 use crate::domain::imports::interface::Imports as _;
-use crate::domain::imports::service::ImportsService;
 use ryo_language::{Dictionary, Rows, StaticImport, StaticImportRow};
 
 /// The reader implementing the `static_import` relation's rows.
@@ -18,13 +17,13 @@ impl<I: ryo_language::Instruments, V: ReadFile> RustFillRows<StaticImportItem>
     for FileViewService<I, V>
 {
     ryo_language::fills! {
-        method StaticImportItem, kit => view;
+        method StaticImportItem => view;
         fn fill(
             file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
             words: &mut Dictionary<impl ryo_language::Instruments>,
             rows: &mut impl Rows<StaticImportRow>,
         ) {
-            ImportsService::new(kit).static_import_rows(view.split(file), words, rows);
+            view.static_import_rows(view.split(file), words, rows);
         }
     }
 }
