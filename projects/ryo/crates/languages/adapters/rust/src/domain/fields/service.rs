@@ -1,8 +1,9 @@
 //! Implementation of `Fields`: says the grammar role of an element under its parent.
 
-use super::interface::{FieldTree, Fields};
-use super::types::{TokenBitWord, WrittenFieldTree};
-use crate::domain::labels::interface::Labels;
+use super::interface::{ClassifyFields, FieldTree, Fields};
+use super::types::{FieldClassifier, TokenBitWord, WrittenFieldTree};
+use crate::domain::labels::interface::Labels as _;
+use crate::domain::labels::service::LabelsService;
 use crate::domain::labels::types::{Category, Closing, Field, Following, Precedence};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{is_token, kind, kind_of, parent};
@@ -13,24 +14,9 @@ use ryo_language::{
     TreeRead as _, field_code_from_le_bytes,
 };
 
-/// Assigns roles to the written tree using the provider's grammar vocabulary.
-#[derive(Debug)]
-pub(crate) struct FieldsService<I, L> {
-    /// Labels for tokens and grammar categories.
-    labels: L,
-    /// Worker measurements for whole-file classification.
-    instruments: I,
-}
-
-impl<I: ryo_language::Instruments, L: Labels> FieldsService<I, L> {
-    /// Select the vocabulary once for the walk.
-    pub(crate) const fn new(labels: L, instruments: I) -> Self {
-        Self {
-            labels,
-            instruments,
-        }
-    }
-}
+/// Stateless service implementing `Fields`.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct FieldsService;
 
 impl FieldTree for Tree<'_> {
     fn parent(&self, at: Position) -> Position {
@@ -129,7 +115,16 @@ field_codes! {
     Keyword = 64_u16,
 }
 
-impl<I: ryo_language::Instruments, L: Labels> Fields for FieldsService<I, L> {
+impl Fields for FieldsService {
+    type Classifier<I: ryo_language::Instruments> = FieldClassifier<I>;
+
+    fn classifier<I>(&self, instruments: I) -> Self::Classifier<I>
+    where
+        I: ryo_language::Instruments,
+    {
+        FieldClassifier { instruments }
+    }
+
     fn leaf_at(&self, token_bits: &[TokenBitWord], at: Position) -> Leaf {
         is_token_bit(token_bits, at)
     }
@@ -144,44 +139,14 @@ impl<I: ryo_language::Instruments, L: Labels> Fields for FieldsService<I, L> {
         }
         let (parent_kind, element) = (tree.kind(tree.parent(at)), tree.kind(at));
         if tree.leaf(at) == Leaf::Token {
-            return self.labels.token_role(parent_kind, element);
+            return LabelsService.token_role(parent_kind, element);
         }
-        let role = positional_role(
-            tree,
-            at,
-            parent_kind,
-            element,
-            self.labels.category(element),
-        );
+        let role = positional_role(tree, at, parent_kind, element);
         if matches!(role, Field::None) {
-            self.labels.kind_role(element)
+            LabelsService.kind_role(element)
         } else {
             role
         }
-    }
-
-    fn classify(
-        &self,
-        tree: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
-        token_bits: &[TokenBitWord],
-    ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(FieldClassifier.classify)
-            )));
-        ryo_language::classify_written_fields(tree, |table, at| {
-            self.field_bits(self.field_of(
-                &WrittenFieldTree {
-                    tree: table,
-                    token_bits,
-                },
-                at,
-            ))
-        });
-        self.instruments.leave(start, &[]);
     }
 }
 
@@ -241,13 +206,8 @@ fn nodes_before_of_kind(tree: &impl FieldTree, at: Position, wanted: Kind) -> Pr
 }
 
 /// The role of a node distinguished by position or category under its parent.
-fn positional_role(
-    tree: &impl FieldTree,
-    at: Position,
-    parent_kind: Kind,
-    element: Kind,
-    what: Category,
-) -> Field {
+fn positional_role(tree: &impl FieldTree, at: Position, parent_kind: Kind, element: Kind) -> Field {
+    let what = LabelsService.category(element);
     let Kind::Node(parent_node) = parent_kind else {
         return Field::None;
     };
@@ -598,5 +558,31 @@ impl<I: ryo_language::Instruments> FieldTree for WrittenFieldTree<'_, I> {
 
     fn children(&self, at: Position) -> impl Iterator<Item = Position> + '_ {
         self.tree.children_of(at).iter().copied()
+    }
+}
+
+impl<I: ryo_language::Instruments> ClassifyFields for FieldClassifier<I> {
+    fn classify(
+        &self,
+        tree: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
+        token_bits: &[TokenBitWord],
+    ) {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(FieldClassifier.classify)
+            )));
+        ryo_language::classify_written_fields(tree, |table, at| {
+            FieldsService.field_bits(FieldsService.field_of(
+                &WrittenFieldTree {
+                    tree: table,
+                    token_bits,
+                },
+                at,
+            ))
+        });
+        self.instruments.leave(start, &[]);
     }
 }

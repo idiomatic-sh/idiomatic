@@ -74,8 +74,8 @@ macro_rules! absent {
     };
 }
 
-impl<S, N, I, F, H, M, B, X, R, V, C, D, L> Fillers
-    for RustWalk<WalkPorts<S, N, I, F, H, M, B, X, R, V, C, D, L>>
+impl<S, N, I, F, H, M, B, X, R, V, C, D, L, A> Fillers
+    for RustWalk<WalkPorts<S, N, I, F, H, M, B, X, R, V, C, D, L, A>>
 where
     B: ryo_language::Builders + Send + Sync + 'static,
     X: ryo_language::ExpansionMarks + Send + Sync + 'static,
@@ -84,6 +84,7 @@ where
     C: ryo_language::Connection + Send + Sync + 'static,
     D: crate::domain::model::interface::Model + Send + Sync + 'static,
     L: crate::domain::language::interface::Language + Send + Sync + 'static,
+    A: crate::domain::fields::interface::ClassifyFields + Send + Sync + 'static,
     F: crate::domain::fact_extraction::interface::ExtractNote + Send + Sync + 'static,
     H: crate::domain::rust_shapes::interface::RustShapes + Send + Sync + 'static,
     M: crate::domain::mention::interface::Mention + Send + Sync + 'static,
@@ -93,7 +94,7 @@ where
 {
     type Instruments = I;
     type File<'f>
-        = WalkFile<'f, WalkPorts<S, N, I, F, H, M, B, X, R, V, C, D, L>, I, H>
+        = WalkFile<'f, WalkPorts<S, N, I, F, H, M, B, X, R, V, C, D, L, A>, I, H>
     where
         Self: 'f;
 
