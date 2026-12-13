@@ -96,12 +96,16 @@ fn subject(line: Input) -> Result<Value, Failure> {
         quiet,
         kit.clone(),
     );
-    let answer = build(&edge).answer(parsed.arguments);
-    if !matches!(answer, Err(Outcome::Failure)) {
-        let snapshot = kit.snapshot().expect("balanced validation");
-        let worker = &snapshot.threads[&std::thread::current().id()];
-        assert_eq!(worker.points["validate.declarations"].calls, 1);
-    }
+    let command = build(&edge);
+    let expected = u64::from(!parsed.arguments.text.trim().is_empty());
+    let answer = command.answer(parsed.arguments);
+    let snapshot = kit.snapshot().expect("balanced validation");
+    let declarations = snapshot
+        .threads
+        .get(&std::thread::current().id())
+        .and_then(|worker| worker.points.get("validate.declarations"))
+        .map_or(0, |point| point.calls);
+    assert_eq!(declarations, expected);
     answer.map(|verdict| verdict.to_string().lines().count())
 }
 
