@@ -29,7 +29,12 @@ pub(crate) struct ResolutionModel {
 
 /// The whole-file resolution pass selected at link time.
 #[derive(Clone, Debug)]
-pub(crate) struct ResolutionBuilder<I> {
+pub(crate) struct ResolutionBuilder<I, L, R> {
+    /// Lexical for the linked worker.
+    pub(crate) lexical: L,
+    /// Resolution for the linked worker.
+    pub(crate) resolution: R,
+
     /// Kit selected by the provider.
     pub(crate) instruments: I,
 }

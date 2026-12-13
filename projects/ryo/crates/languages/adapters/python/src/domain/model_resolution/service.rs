@@ -1,4 +1,4 @@
-//! The `resolution` service of the model: free functions named by verb, with no IO and no ports.
+//! The `resolution` service of the model: bound whole-file pass and read operations.
 //!
 //! `resolved_at` and what reads it (the `resolves` and `qualified-name` relations) give each name that is read ONE definition,
 //! by a static rule: the last definition of the name before the read in source order, in the nearest namespace the read can
@@ -7,13 +7,13 @@
 //! import alone. The reaching definitions are the flow part's (`binding-read`, `binding-use`). The two relations keep this
 //! meaning; whether they become the reaching set, with the selection in the rule pack, is the product owner's open decision.
 
-use super::interface::ModelResolution;
+use super::interface::{ModelResolution, ResolveName};
 use super::types::{Bound, OriginProof, ResolutionModel};
 use crate::domain::model_declarations::interface::ModelDeclarations as _;
 use crate::domain::model_declarations::service::ModelDeclarationsService;
 use crate::domain::model_definitions::interface::ModelDefinitions as _;
 use crate::domain::model_definitions::service::ModelDefinitionsService;
-use crate::domain::model_lexical::interface::ModelLexical as _;
+use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
@@ -68,15 +68,115 @@ fn bound(
 pub(crate) struct ModelResolutionService;
 
 impl ModelResolution for ModelResolutionService {
-    type Builder<I: ryo_language::Instruments> = super::types::ResolutionBuilder<I>;
+    type Builder<I: ryo_language::Instruments, L: ModelLexical, R: ResolveName> =
+        super::types::ResolutionBuilder<I, L, R>;
 
-    fn builder<I>(&self, instruments: I) -> Self::Builder<I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::ResolutionBuilder { instruments }
+    fn resolved_at(&self, model: &ResolutionModel, at: Position) -> Option<Position> {
+        model
+            .resolved
+            .get(usize::from(ModelLexicalService.index_of(at)))
+            .copied()
+            .filter(|found| *found != NO_NODE)
     }
 
+    fn proof_of(
+        &self,
+        model: &DefinitionModel,
+        lexical: &LexicalModel,
+        names: &NameTable,
+        at: Position,
+        name: NameCode,
+        binding: Option<Position>,
+    ) -> OriginProof {
+        if lexical.hazards.is_empty() {
+            return OriginProof::Proven;
+        }
+        let owner = binding.and_then(|found| {
+            ModelDefinitionsService
+                .definition_of(model, found)
+                .map(|definition| definition.owner)
+        });
+        let builtin = ModelNamesService.builtin_of(names, name).is_some();
+        let initial = ModelLexicalService.scope_at(lexical, at);
+        let mut scope = initial;
+        let mut deferred = false;
+        loop {
+            let form =
+                ModelLexicalService.scope_form(ModelLexicalService.entry(&lexical.class, scope));
+            if scope == initial || form != Some(ScopeForm::Class) {
+                for hazard in &lexical.hazards {
+                    if hazard.scope != scope || !(deferred || hazard.at < at) {
+                        continue;
+                    }
+                    let unproven = if hazard.name == NO_NAME {
+                        binding.is_none() && !builtin
+                    } else {
+                        hazard.name == name && binding.is_none_or(|found| hazard.at > found)
+                    };
+                    if unproven {
+                        return OriginProof::Unproven;
+                    }
+                }
+            }
+            if owner == Some(scope) || scope == MODULE {
+                return OriginProof::Proven;
+            }
+            if matches!(
+                form,
+                Some(ScopeForm::Function | ScopeForm::Lambda | ScopeForm::Generator)
+            ) {
+                deferred = true;
+            }
+            scope = ModelLexicalService.scope_at(lexical, scope);
+        }
+    }
+}
+
+impl<I: ryo_language::Instruments, L: ModelLexical, R: ResolveName>
+    super::interface::BuildResolution for super::types::ResolutionBuilder<I, L, R>
+{
+    fn build(
+        &self,
+        model: &mut ResolutionModel,
+        definitions: &DefinitionModel,
+        lexical: &LexicalModel,
+        tree: TypedTree<'_, '_>,
+    ) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ResolutionBuilder.build)
+            )));
+        model.resolved.clear();
+        let count = lexical.class.len();
+        model.resolved.resize(count, NO_NODE);
+        for number in 0..u32::try_from(count).unwrap_or(u32::MAX) {
+            let at = Position::from(number);
+            if self.lexical.entry(&lexical.class, at) == NodeClass::Name
+                && self.lexical.entry(&lexical.usage, at) == NameUse::Load
+            {
+                let found = self.resolution.resolve(
+                    definitions,
+                    lexical,
+                    tree,
+                    at,
+                    self.lexical.name_of(lexical, at),
+                );
+                if let Some(slot) = model
+                    .resolved
+                    .get_mut(usize::from(self.lexical.index_of(at)))
+                {
+                    *slot = found.unwrap_or(NO_NODE);
+                }
+            }
+        }
+        self.instruments.leave(mark, &[]);
+    }
+}
+
+impl ResolveName for ModelResolutionService {
     fn resolve(
         &self,
         model: &DefinitionModel,
@@ -142,109 +242,5 @@ impl ModelResolution for ModelResolutionService {
             }
             scope = ModelLexicalService.scope_at(lexical, scope);
         }
-    }
-
-    fn resolved_at(&self, model: &ResolutionModel, at: Position) -> Option<Position> {
-        model
-            .resolved
-            .get(usize::from(ModelLexicalService.index_of(at)))
-            .copied()
-            .filter(|found| *found != NO_NODE)
-    }
-
-    fn proof_of(
-        &self,
-        model: &DefinitionModel,
-        lexical: &LexicalModel,
-        names: &NameTable,
-        at: Position,
-        name: NameCode,
-        binding: Option<Position>,
-    ) -> OriginProof {
-        if lexical.hazards.is_empty() {
-            return OriginProof::Proven;
-        }
-        let owner = binding.and_then(|found| {
-            ModelDefinitionsService
-                .definition_of(model, found)
-                .map(|definition| definition.owner)
-        });
-        let builtin = ModelNamesService.builtin_of(names, name).is_some();
-        let initial = ModelLexicalService.scope_at(lexical, at);
-        let mut scope = initial;
-        let mut deferred = false;
-        loop {
-            let form =
-                ModelLexicalService.scope_form(ModelLexicalService.entry(&lexical.class, scope));
-            if scope == initial || form != Some(ScopeForm::Class) {
-                for hazard in &lexical.hazards {
-                    if hazard.scope != scope || !(deferred || hazard.at < at) {
-                        continue;
-                    }
-                    let unproven = if hazard.name == NO_NAME {
-                        binding.is_none() && !builtin
-                    } else {
-                        hazard.name == name && binding.is_none_or(|found| hazard.at > found)
-                    };
-                    if unproven {
-                        return OriginProof::Unproven;
-                    }
-                }
-            }
-            if owner == Some(scope) || scope == MODULE {
-                return OriginProof::Proven;
-            }
-            if matches!(
-                form,
-                Some(ScopeForm::Function | ScopeForm::Lambda | ScopeForm::Generator)
-            ) {
-                deferred = true;
-            }
-            scope = ModelLexicalService.scope_at(lexical, scope);
-        }
-    }
-}
-
-impl<I: ryo_language::Instruments> super::interface::BuildResolution
-    for super::types::ResolutionBuilder<I>
-{
-    fn build(
-        &self,
-        model: &mut ResolutionModel,
-        definitions: &DefinitionModel,
-        lexical: &LexicalModel,
-        tree: TypedTree<'_, '_>,
-    ) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(ResolutionBuilder.build)
-            )));
-        model.resolved.clear();
-        let count = lexical.class.len();
-        model.resolved.resize(count, NO_NODE);
-        for number in 0..u32::try_from(count).unwrap_or(u32::MAX) {
-            let at = Position::from(number);
-            if ModelLexicalService.entry(&lexical.class, at) == NodeClass::Name
-                && ModelLexicalService.entry(&lexical.usage, at) == NameUse::Load
-            {
-                let found = ModelResolutionService.resolve(
-                    definitions,
-                    lexical,
-                    tree,
-                    at,
-                    ModelLexicalService.name_of(lexical, at),
-                );
-                if let Some(slot) = model
-                    .resolved
-                    .get_mut(usize::from(ModelLexicalService.index_of(at)))
-                {
-                    *slot = found.unwrap_or(NO_NODE);
-                }
-            }
-        }
-        self.instruments.leave(mark, &[]);
     }
 }

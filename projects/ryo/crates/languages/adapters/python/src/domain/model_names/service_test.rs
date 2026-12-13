@@ -1,6 +1,6 @@
 //! The `names` service's cases, on values alone.
 
-use super::interface::ModelNames as _;
+use super::interface::{FindName as _, InternNames as _, ModelNames as _};
 use super::service::ModelNamesService;
 use super::types::{NameCode, NameTable};
 use crate::cases::{Case, CaseName, Expect, Word, run};

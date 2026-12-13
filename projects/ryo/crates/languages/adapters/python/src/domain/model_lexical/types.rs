@@ -263,7 +263,11 @@ pub(crate) struct LexicalModel {
 
 /// The whole-file lexical pass selected at link time.
 #[derive(Clone, Debug)]
-pub(crate) struct LexicalBuilder<I> {
+pub(crate) struct LexicalBuilder<I, L, N> {
+    /// Maps parser nodes into scopes, names and lexical context.
+    pub(crate) lexical: L,
+    /// Interns names in the file's table.
+    pub(crate) names: N,
     /// Kit selected by the provider.
     pub(crate) instruments: I,
 }

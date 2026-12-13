@@ -1,19 +1,26 @@
 //! The `model_definitions` concept's interface.
 
-use super::types::{DefinitionCode, DefinitionModel, NameDefinition, Routing};
+use super::types::{
+    DefinitionCode, DefinitionModel, DefinitionWord, NameDefinition, PlacedParameter, Routing,
+};
+use crate::domain::model_declarations::interface::BindingScopes;
+use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_lexical::types::{LexicalModel, TypedTree};
+use crate::domain::model_names::interface::FindName;
 use crate::domain::model_names::types::{NameCode, NameTable};
+use ruff_python_ast::{AnyNodeRef, Identifier};
+use ryo_language::DeclarationKind;
 use ryo_language::Position;
 
 /// The `model_definitions` concept interface.
 pub(crate) trait ModelDefinitions {
-    /// Bound whole-file operations.
-    type Builder<I: ryo_language::Instruments>: BuildDefinitions;
-
-    /// Bind the provider's measuring kit at link time.
-    fn builder<I>(&self, instruments: I) -> Self::Builder<I>
-    where
-        I: ryo_language::Instruments;
+    /// Whole-file binder indexing. Subsequent nonlocal routing still uses the standard lookup rules.
+    type Builder<
+        I: ryo_language::Instruments,
+        L: ModelLexical,
+        D: BindingScopes,
+        N: FindName,
+    >: BuildDefinitions + DefinitionRules;
 
     /// The definition of the node `at`, when it defines a name.
     #[must_use = "returns a value that should be used by the caller"]
@@ -56,4 +63,59 @@ pub(crate) trait BuildDefinitions {
         names: &NameTable,
         tree: TypedTree<'_, '_>,
     );
+}
+
+/// Definition forms recognized when indexing the file's binders.
+pub(crate) trait DefinitionRules {
+    /// A definition named by the identifier `identifier`, owned by the namespace the node `at` binds in.
+    fn named(
+        &self,
+        lexical: &LexicalModel,
+        tree: TypedTree<'_, '_>,
+        at: Position,
+        identifier: &Identifier,
+        kind: DeclarationKind,
+        word: DefinitionWord,
+    ) -> NameDefinition;
+    /// How the parameter `at` takes its argument, and the callable it belongs to.
+    fn placed(
+        &self,
+        lexical: &LexicalModel,
+        tree: TypedTree<'_, '_>,
+        at: Position,
+    ) -> Option<PlacedParameter>;
+    /// The definition a type parameter makes: its owner is the definition the parameters belong to.
+    fn type_parameter(
+        &self,
+        lexical: &LexicalModel,
+        tree: TypedTree<'_, '_>,
+        at: Position,
+        identifier: &Identifier,
+        word: DefinitionWord,
+    ) -> NameDefinition;
+    /// The definition an imported name makes: `import a.b` binds `a`, an `as` binds its name, `*` binds names unknown here.
+    fn imported(
+        &self,
+        lexical: &LexicalModel,
+        names: &NameTable,
+        tree: TypedTree<'_, '_>,
+        at: Position,
+        alias: &ruff_python_ast::Alias,
+    ) -> Option<NameDefinition>;
+    /// The definition made by a pattern capture or PEP 695 type parameter node, when `node` is one.
+    fn pattern_or_type_param_definition(
+        &self,
+        lexical: &LexicalModel,
+        tree: TypedTree<'_, '_>,
+        at: Position,
+        node: AnyNodeRef<'_>,
+    ) -> Option<NameDefinition>;
+    /// The definition the node `at` makes, when it makes one.
+    fn definition(
+        &self,
+        lexical: &LexicalModel,
+        names: &NameTable,
+        tree: TypedTree<'_, '_>,
+        at: Position,
+    ) -> Option<NameDefinition>;
 }
