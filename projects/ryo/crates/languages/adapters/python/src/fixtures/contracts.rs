@@ -18,8 +18,14 @@ pub(crate) fn walk() -> crate::ProviderWalk<
     impl BraceFormatPort,
     impl FormatSyntaxPort,
     impl LiteralExpressionPort,
+    impl crate::domain::keyed_rows::interface::KeyedRows + Send + Sync,
+    impl crate::domain::string_annotations::interface::StringAnnotations + Send + Sync,
 > {
-    crate::build_walk(PythonParserSettings::default(), QuietKit)
+    crate::build_walk(
+        PythonParserSettings::default(),
+        QuietKit,
+        crate::domain::model_names::service::ModelNamesService,
+    )
 }
 
 /// Resolve projects with the five registered manifest adapters.

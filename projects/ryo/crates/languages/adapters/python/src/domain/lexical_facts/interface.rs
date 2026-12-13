@@ -1,6 +1,6 @@
 //! The `lexical_facts` concept's interface.
 
-use super::types::{NameProvenance, ProvenanceWords};
+use super::types::NameProvenance;
 use crate::domain::model_names::types::{FactWords, NameCode};
 use crate::domain::model_view::interface::SemanticsAccess;
 use crate::domain::model_view::types::QualifiedPath;
@@ -12,14 +12,7 @@ use ryo_language::{
 };
 
 /// The `lexical_facts` concept interface.
-pub(crate) trait LexicalFacts {
-    /// A file writer constructed by the linked provider.
-    type Writer<I: ryo_language::Instruments>: WriteLexicalFacts;
-    /// Bind once for all files handled by this provider.
-    fn writer<I>(&self, instruments: I) -> Self::Writer<I>
-    where
-        I: ryo_language::Instruments;
-
+pub(crate) trait LexicalFacts: WriteLexicalFacts {
     /// The bytes of the node `at`.
     fn span_at(
         &self,
@@ -106,17 +99,6 @@ pub(crate) trait WriteLexicalFacts {
         rows: &mut impl Rows<ResolvesRow>,
     ) where
         V: SemanticsAccess;
-
-    /// The row of the name or attribute expression `at`, when it is read: where it comes from, and its qualified name when it has
-    /// one.
-    fn qualified_name_row(
-        &self,
-        read: ModelRead<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
-        labels: ProvenanceWords,
-        path: &mut QualifiedPath,
-        at: Position,
-    ) -> Option<QualifiedNameRow>;
 
     /// Writes one row per name or attribute expression that is read.
     fn qualified_name_rows<V>(

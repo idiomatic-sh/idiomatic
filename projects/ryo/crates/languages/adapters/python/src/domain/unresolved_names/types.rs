@@ -34,8 +34,10 @@ pub(crate) enum Dottedness {
 }
 
 /// Unknown names emitted during qualification on the linked worker.
-#[derive(Debug)]
-pub(crate) struct OriginSymbols<'i, I> {
+#[derive(Clone, Debug)]
+pub(crate) struct OriginSymbols<S, I> {
+    /// Source selected by the provider.
+    pub(crate) origins: S,
     /// Worker of the requesting lexical pass.
-    pub(crate) instruments: &'i I,
+    pub(crate) instruments: I,
 }

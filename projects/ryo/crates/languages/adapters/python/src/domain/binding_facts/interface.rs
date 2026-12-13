@@ -11,14 +11,7 @@ use ryo_language::{
 };
 
 /// The `binding_facts` concept interface.
-pub(crate) trait BindingFacts {
-    /// A file writer constructed by the linked provider.
-    type Writer<I: ryo_language::Instruments>: WriteBindingFacts;
-    /// Bind once for all files handled by this provider.
-    fn writer<I>(&self, instruments: I) -> Self::Writer<I>
-    where
-        I: ryo_language::Instruments;
-
+pub(crate) trait BindingFacts: WriteBindingFacts {
     /// The word of an event's kind.
     fn event_word(&self, kind: FlowEventKind) -> NameText<'static>;
 

@@ -2,11 +2,9 @@
 
 use super::constants::{BIND, READ, UNIQUE_DECLARATION};
 use super::interface::BindingFacts as _;
-use super::service::BindingFactsService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::lookup_path::constants::VALUE;
 use crate::domain::lookup_path::interface::LookupPath as _;
-use crate::domain::lookup_path::service::LookupPathService;
 use crate::domain::model_flow::types::{FlowContext, FlowEventKind};
 use crate::domain::model_reaching::types::FlowReadState;
 
@@ -55,10 +53,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Looks up the canonical fixed word for each binding classification.
 fn subject(ask: Input) -> &'static str {
+    let kit = crate::fixtures::contract::QuietKit;
+    let facts = crate::lexical_facts(kit);
+    let paths = crate::lookup_paths(facts.clone(), kit);
+    let bindings = crate::binding_facts(facts, paths.clone(), kit);
     let text = match ask {
-        Ask::Event(kind) => BindingFactsService.event_word(kind),
-        Ask::Context(context) => LookupPathService.context_word(context),
-        Ask::State(state) => BindingFactsService.state_word(state),
+        Ask::Event(kind) => bindings.event_word(kind),
+        Ask::Context(context) => paths.context_word(context),
+        Ask::State(state) => bindings.state_word(state),
     };
     <&str>::from(text)
 }

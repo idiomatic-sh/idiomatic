@@ -8,8 +8,10 @@ mod domain;
 pub mod settings;
 mod types;
 
-use domain::binding_facts::interface::BindingFacts as _;
-use domain::lexical_facts::interface::LexicalFacts as _;
+use domain::binding_facts::interface::BindingFacts;
+use domain::keyed_rows::interface::KeyedRows;
+use domain::lexical_facts::interface::LexicalFacts;
+use domain::lookup_path::interface::LookupPath;
 use domain::model_declarations::interface::ModelDeclarations;
 use domain::model_declarations::service::ModelDeclarationsService;
 use domain::model_declarations::types::DeclarationsBuilder;
@@ -21,6 +23,7 @@ use domain::model_frames::service::ModelFramesService;
 use domain::model_lexical::interface::ModelLexical;
 use domain::model_lexical::service::ModelLexicalService;
 use domain::model_lexical::types::LexicalBuilder;
+use domain::model_names::interface::{FindName, ModelNames as _};
 use domain::model_names::service::ModelNamesService;
 use domain::model_reaching::service::ModelReachingService;
 use domain::model_resolution::interface::ModelResolution;
@@ -28,6 +31,9 @@ use domain::model_resolution::service::ModelResolutionService;
 use domain::model_resolution::types::ResolutionBuilder;
 use domain::model_schedule::service::ModelScheduleService;
 use domain::model_view::types::ModelBuilder;
+use domain::qualification::interface::Qualification as _;
+use domain::string_annotations::interface::StringAnnotations;
+use domain::unresolved_names::interface::UnresolvedNames as _;
 pub use types::PythonPoint;
 use types::{PythonSemantics, SemanticProvider};
 
@@ -125,8 +131,92 @@ where
     )
 }
 
+/// Share the lexical policies across whole fills, keyed lookups and annotations.
+fn lexical_facts<I>(instruments: I) -> impl LexicalFacts + Clone + Send + Sync
+where
+    I: Instruments,
+{
+    let names = ModelNamesService;
+    let symbols = domain::lexical_facts::types::LexicalSymbols {
+        labels: names.batch(instruments.clone()),
+        builtins: domain::qualification::service::QualificationService.writer(instruments.clone()),
+        origins: domain::unresolved_names::service::UnresolvedNamesService
+            .origins(instruments.clone()),
+    };
+    domain::lexical_facts::service::LexicalFactsService::new(
+        ModelLexicalService,
+        names,
+        ModelResolutionService,
+        domain::node::service::NodeService,
+        ryo_language::CellsService,
+        symbols,
+        instruments,
+    )
+}
+
+/// Select the namespace traversal for whole and keyed lookup rows.
+fn lookup_paths<I>(
+    facts: impl LexicalFacts + Clone + Send + Sync,
+    instruments: I,
+) -> impl LookupPath + Clone + Send + Sync
+where
+    I: Instruments,
+{
+    domain::lookup_path::service::LookupPathService::new(
+        facts,
+        ModelNamesService,
+        ModelLexicalService,
+        ModelDeclarationsService,
+        ModelDefinitionsService,
+        instruments,
+    )
+}
+
+/// Use the same lexical and lookup policies for all flow facts.
+fn binding_facts<I>(
+    facts: impl LexicalFacts + Send + Sync,
+    paths: impl LookupPath + Send + Sync,
+    instruments: I,
+) -> impl BindingFacts + Send + Sync
+where
+    I: Instruments,
+{
+    domain::binding_facts::service::BindingFactsService::new(
+        facts,
+        ModelNamesService,
+        ModelLexicalService,
+        paths,
+        instruments,
+    )
+}
+
+/// Bind both demand modes to the same lexical and flow policies.
+fn semantic_rows<I>(
+    lexical: impl LexicalFacts + Clone + Send + Sync,
+    names: impl FindName + Send + Sync,
+    instruments: I,
+) -> impl KeyedRows + Send + Sync
+where
+    I: Instruments,
+{
+    let paths = lookup_paths(lexical.clone(), instruments.clone());
+    let bindings = binding_facts(lexical.clone(), paths.clone(), instruments.clone());
+    domain::keyed_rows::service::KeyedRowsService::new(
+        domain::keyed_rows::types::SemanticWriters {
+            lexical,
+            bindings,
+            paths,
+        },
+        names,
+        ModelResolutionService,
+        domain::node::service::NodeService,
+        domain::model_view::service::ModelViewService,
+        instruments,
+    )
+}
+
 /// Concrete worker graph selected for Python at the provider root.
-type ProviderWalk<I, S, N, B, F, L> = PythonWalk<
+type ProviderWalk<I, S, N, B, F, L, R, A> = PythonWalk<
     WalkPorts<
         S,
         N,
@@ -135,7 +225,8 @@ type ProviderWalk<I, S, N, B, F, L> = PythonWalk<
         F,
         L,
         <PythonSemantics as SemanticProvider<I>>::Builder,
-        ryo_language::FillService<I, ryo_language::CatalogService>,
+        ryo_language::FillService<I, ryo_language::CatalogService, R>,
+        A,
     >,
 >;
 
@@ -143,6 +234,7 @@ type ProviderWalk<I, S, N, B, F, L> = PythonWalk<
 fn build_walk<I>(
     settings: PythonParserSettings,
     instruments: I,
+    names: impl FindName + Send + Sync + 'static,
 ) -> ProviderWalk<
     I,
     impl outbound::syntax::interface::SyntaxPort<I>,
@@ -150,22 +242,22 @@ fn build_walk<I>(
     impl outbound::brace_format::interface::BraceFormatPort,
     impl outbound::format_syntax::interface::FormatSyntaxPort,
     impl outbound::literal_expression::interface::LiteralExpressionPort,
+    impl KeyedRows + Send + Sync,
+    impl StringAnnotations + Send + Sync,
 >
 where
     I: Instruments,
 {
     let builder = model_builder(instruments.clone());
+    let lexical = lexical_facts(instruments.clone());
+    let readers = semantic_rows(lexical.clone(), names, instruments.clone());
     PythonWalk {
         ports: WalkPorts {
-            fills: ryo_language::FillService::new(
+            fills: ryo_language::FillService::with_readers(
                 ryo_language::CatalogService,
                 instruments.clone(),
+                readers,
             ),
-            bindings: domain::binding_facts::service::BindingFactsService
-                .writer(instruments.clone()),
-            keyed: domain::keyed_rows::service::KeyedRowsService::new(instruments.clone()),
-            lexical: domain::lexical_facts::service::LexicalFactsService
-                .writer(instruments.clone()),
             evaluations: domain::annotation_evaluation::service::AnnotationEvaluationService::new(
                 instruments.clone(),
             ),
@@ -183,6 +275,7 @@ where
             ),
             annotations: domain::string_annotations::service::StringAnnotationsService::new(
                 builder.clone(),
+                lexical,
                 instruments.clone(),
             ),
             builder,
@@ -258,7 +351,7 @@ pub fn linked_with_settings<I>(
 where
     I: Instruments,
 {
-    let walk = build_walk(settings, instruments.clone());
+    let walk = build_walk(settings, instruments.clone(), ModelNamesService);
     let project = build_project(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,
@@ -307,7 +400,7 @@ where
     I: Instruments,
     R: LanguageRegistration<I>,
 {
-    let walk = build_walk(settings, instruments.clone());
+    let walk = build_walk(settings, instruments.clone(), ModelNamesService);
     let project = build_project(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,

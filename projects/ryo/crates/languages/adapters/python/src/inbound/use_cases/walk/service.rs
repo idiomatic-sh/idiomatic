@@ -73,9 +73,6 @@ fn with_python_file<N, I, M, R>(
             usize::try_from(u32::from(segment.first)).unwrap_or(usize::MAX)
         });
     let mut view = PythonFile {
-        bindings: walk_file.bindings,
-        lexical: walk_file.lexical,
-        keyed: walk_file.keyed,
         builder: walk_file.builder,
         evaluations: walk_file.evaluations,
         terminals: walk_file.terminals,
@@ -406,11 +403,12 @@ fn vocabulary_of(
     }
 }
 
-impl<S, N, I, B, F, L, M, D>
-    ryo_language::SyntaxRenderer<PythonWalk<WalkPorts<S, N, I, B, F, L, M, D>>>
-    for PythonWalk<WalkPorts<S, N, I, B, F, L, M, D>>
+impl<S, N, I, B, F, L, M, D, A>
+    ryo_language::SyntaxRenderer<PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A>>>
+    for PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A>>
 where
     D: ProviderRelations<I> + Send + Sync + 'static,
+    A: crate::domain::string_annotations::interface::StringAnnotations + Send + Sync + 'static,
     S: SyntaxPort<I> + 'static,
     N: NotesPort + 'static,
     I: Instruments,
@@ -436,9 +434,10 @@ where
     }
 }
 
-impl<S, N, I, B, F, L, M, D> Fillers for PythonWalk<WalkPorts<S, N, I, B, F, L, M, D>>
+impl<S, N, I, B, F, L, M, D, A> Fillers for PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A>>
 where
     D: ProviderRelations<I> + Send + Sync + 'static,
+    A: crate::domain::string_annotations::interface::StringAnnotations + Send + Sync + 'static,
     S: SyntaxPort<I> + 'static,
     N: NotesPort + 'static,
     I: Instruments,

@@ -7,8 +7,7 @@
 use super::constants::{GENERIC_BUILTINS, GENERIC_MODULES, TYPING_MODULES};
 use super::interface::StringAnnotations;
 use super::types::{FormImports, FormNaming, FormSource, FormUse};
-use crate::domain::lexical_facts::interface::LexicalFacts as _;
-use crate::domain::lexical_facts::service::LexicalFactsService;
+use crate::domain::lexical_facts::interface::LexicalFacts;
 use crate::domain::model_lexical::interface::ModelLexical as _;
 use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::model_view::interface::BuildModel;
@@ -184,19 +183,24 @@ fn callee(tree: TypedTree<'_, '_>, arguments: Position) -> Option<Position> {
 
 /// The `string_annotations` concept's implementation.
 #[derive(Debug)]
-pub(crate) struct StringAnnotationsService<I, M> {
+pub(crate) struct StringAnnotationsService<I, M, F> {
     /// Bound resolver used only for potential typing forms.
     builder: M,
+    /// Names shared with the lexical relation readers.
+    facts: F,
     /// Measuring kit supplied by the composition root.
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments, M: BuildModel> StringAnnotationsService<I, M> {
+impl<I: ryo_language::Instruments, M: BuildModel, F: LexicalFacts>
+    StringAnnotationsService<I, M, F>
+{
     /// Bind the provider's kit to whole-batch string classification.
     #[must_use = "returns the bound annotation reader"]
-    pub(crate) const fn new(builder: M, instruments: I) -> Self {
+    pub(crate) const fn new(builder: M, facts: F, instruments: I) -> Self {
         Self {
             builder,
+            facts,
             instruments,
         }
     }
@@ -217,7 +221,7 @@ impl<I: ryo_language::Instruments, M: BuildModel> StringAnnotationsService<I, M>
         }
         self.builder
             .built(source.model, source.built, ModelPart::Resolution, tree);
-        match LexicalFactsService.qualify(source.model, expression, source.path) {
+        match self.facts.qualify(source.model, expression, source.path) {
             NameProvenance::Import | NameProvenance::Builtin(_) => {
                 SemanticSyntaxService.typing_form(NameText::from(source.path.0.as_ref()))
             }
@@ -228,8 +232,8 @@ impl<I: ryo_language::Instruments, M: BuildModel> StringAnnotationsService<I, M>
     }
 }
 
-impl<I: ryo_language::Instruments, M: BuildModel> StringAnnotations
-    for StringAnnotationsService<I, M>
+impl<I: ryo_language::Instruments, M: BuildModel, F: LexicalFacts> StringAnnotations
+    for StringAnnotationsService<I, M, F>
 {
     fn form_imports(
         &self,

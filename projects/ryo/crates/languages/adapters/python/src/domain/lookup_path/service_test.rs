@@ -1,7 +1,6 @@
 //! The clauses of the lookup path, each from a source and the rows of one reference, rendered by source line: the rows (`paths`) and from the semantic model (`stepped`).
 
 use super::interface::LookupPath as _;
-use super::service::LookupPathService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model_lexical::interface::ModelLexical as _;
 use crate::domain::model_lexical::service::ModelLexicalService;
@@ -149,6 +148,8 @@ fn modelled_node(
 
 /// The same rows from the semantic model: the path of the read at the line and text, each step as the parse side shows it.
 fn subject((source, line, text): Input) -> &'static str {
+    let kit = crate::fixtures::contract::QuietKit;
+    let paths = crate::lookup_paths(crate::lexical_facts(kit), kit);
     let wanted = format!("{line}:{text}");
     let mut rows: Vec<String> = Vec::new();
     viewed(
@@ -168,7 +169,7 @@ fn subject((source, line, text): Input) -> &'static str {
                     FlowContext::Type => "type",
                     FlowContext::Deletion => "deletion",
                 };
-                LookupPathService.stepped(read, each, &mut |scope, depth| {
+                paths.stepped(read, each, &mut |scope, depth| {
                     rows.push(format!(
                         "d{} {context} scope=[{}]",
                         i64::from(depth),

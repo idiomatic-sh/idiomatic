@@ -102,12 +102,15 @@ fn grow(table: &mut NameTable) {
 pub(crate) struct ModelNamesService;
 
 impl ModelNames for ModelNamesService {
-    type Batch<'i, I: ryo_language::Instruments + 'i> = super::types::NameBatch<'i, I>;
-    fn batch<'i, I>(&self, instruments: &'i I) -> Self::Batch<'i, I>
+    type Batch<I: ryo_language::Instruments> = super::types::NameBatch<Self, I>;
+    fn batch<I>(&self, instruments: I) -> Self::Batch<I>
     where
         I: ryo_language::Instruments,
     {
-        super::types::NameBatch { instruments }
+        super::types::NameBatch {
+            names: *self,
+            instruments,
+        }
     }
 
     fn text_of<'a>(&self, table: &'a NameTable, code: NameCode) -> Option<NameText<'a>> {
@@ -141,7 +144,7 @@ impl ModelNames for ModelNamesService {
         known: &mut NameWords,
         code: NameCode,
     ) -> Symbol {
-        let Some(text) = ModelNamesService.text_of(names, code) else {
+        let Some(text) = self.text_of(names, code) else {
             return UnresolvedNamesService.unknown(Unresolved::WildcardImport);
         };
         if let Some(Some(found)) = known.0.get(usize::from(code))
@@ -150,7 +153,7 @@ impl ModelNames for ModelNamesService {
         {
             return *found;
         }
-        let found = ModelNamesService.word(words, text);
+        let found = self.word(words, text);
         if known.0.len() < names.entries.len() {
             known.0.resize(names.entries.len(), None);
         }
@@ -188,9 +191,9 @@ impl ModelNames for ModelNamesService {
                 if <&[u8]>::from(words.text(candidate)) == raw.as_bytes() {
                     return Symbol::from(u32::from(candidate));
                 }
-                ModelNamesService.word(words, text)
+                self.word(words, text)
             }
-            None => ModelNamesService.word(words, text),
+            None => self.word(words, text),
         }
     }
 
@@ -223,7 +226,9 @@ impl Hasher for KeyHasher {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::BatchNames for super::types::NameBatch<'_, I> {
+impl<S: ModelNames, I: ryo_language::Instruments> super::interface::BatchNames
+    for super::types::NameBatch<S, I>
+{
     fn fixed_words<const N: usize>(
         &self,
         words: &mut Dictionary<impl ryo_language::Instruments>,
@@ -237,7 +242,8 @@ impl<I: ryo_language::Instruments> super::interface::BatchNames for super::types
                 stringify!(::),
                 stringify!(NameBatch.fixed_words)
             )));
-        let symbols = names.map(|name| ModelNamesService.fixed_word(words, known, name));
+        let dictionary = &self.names;
+        let symbols = names.map(|name| dictionary.fixed_word(words, known, name));
         self.instruments.leave(mark, &[]);
         symbols
     }

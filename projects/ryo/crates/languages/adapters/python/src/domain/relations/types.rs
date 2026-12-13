@@ -1,7 +1,5 @@
 //! Concrete file views of the Python relation catalog.
 
-use crate::domain::binding_facts::types::BindingWriter;
-use crate::domain::lexical_facts::types::LexicalWriter;
 use crate::domain::model_view::types::{Analysed, Built, FillBuffers, SemanticModel};
 use crate::domain::node::types::{SyntaxFile, TypedIndex, WalkedAst};
 use crate::domain::standard_library::types::TargetVersion;
@@ -15,13 +13,6 @@ pub(crate) struct PythonFile<
     I,
     M = <crate::types::PythonSemantics as crate::types::SemanticProvider<I>>::Builder,
 > {
-    /// File-wide binding rows.
-    pub(crate) bindings: &'f BindingWriter<I>,
-    /// File-wide lexical rows.
-    pub(crate) lexical: &'f LexicalWriter<I>,
-    /// Keyed semantic rows bound to the walk.
-    pub(crate) keyed: &'f crate::domain::keyed_rows::service::KeyedRowsService<I>,
-
     /// Lazy semantic builder lent by the linked walk.
     pub(crate) builder: &'f M,
     /// File-level evaluations writer.
@@ -54,13 +45,6 @@ pub(crate) struct PythonFile<
 /// One walked file paired with the walk's borrowed ports (composed once at link time).
 #[derive(Debug)]
 pub(crate) struct PythonWalkFile<'f, N, I, M> {
-    /// File-wide binding rows.
-    pub(crate) bindings: &'f BindingWriter<I>,
-    /// File-wide lexical rows.
-    pub(crate) lexical: &'f LexicalWriter<I>,
-    /// Keyed semantic rows bound to the walk.
-    pub(crate) keyed: &'f crate::domain::keyed_rows::service::KeyedRowsService<I>,
-
     /// Lazy semantic builder lent by the linked walk.
     pub(crate) builder: &'f M,
     /// Named regions lent by the linked walk.

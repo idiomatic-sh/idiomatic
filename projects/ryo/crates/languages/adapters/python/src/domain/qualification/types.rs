@@ -18,8 +18,10 @@ pub(crate) struct Builtin {
 }
 
 /// Writes one batch with the worker's instruments.
-#[derive(Debug)]
-pub(crate) struct BuiltinWriter<'i, I> {
+#[derive(Clone, Debug)]
+pub(crate) struct BuiltinWriter<S, I> {
+    /// Source selected by the provider.
+    pub(crate) qualification: S,
     /// Kit selected when linking the provider.
-    pub(crate) instruments: &'i I,
+    pub(crate) instruments: I,
 }

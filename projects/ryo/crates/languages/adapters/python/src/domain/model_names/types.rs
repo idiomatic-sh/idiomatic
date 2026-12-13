@@ -90,8 +90,10 @@ pub(crate) struct FactWords {
 pub(crate) struct KeyHasher(pub u64);
 
 /// Resolves a fixed vocabulary against the current file's dictionary.
-#[derive(Debug)]
-pub(crate) struct NameBatch<'i, I> {
+#[derive(Clone, Debug)]
+pub(crate) struct NameBatch<S, I> {
+    /// Source selected by the provider.
+    pub(crate) names: S,
     /// Instruments selected by the linked worker.
-    pub(crate) instruments: &'i I,
+    pub(crate) instruments: I,
 }

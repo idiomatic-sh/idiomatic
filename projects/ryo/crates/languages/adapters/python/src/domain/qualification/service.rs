@@ -22,13 +22,16 @@ fn is_builtin(name: NameText<'_>) -> ryo_language::Flag {
 pub(crate) struct QualificationService;
 
 impl Qualification for QualificationService {
-    type Writer<'i, I: ryo_language::Instruments + 'i> = super::types::BuiltinWriter<'i, I>;
+    type Writer<I: ryo_language::Instruments> = super::types::BuiltinWriter<Self, I>;
 
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
+    fn writer<I>(&self, instruments: I) -> Self::Writer<I>
     where
         I: ryo_language::Instruments,
     {
-        super::types::BuiltinWriter { instruments }
+        super::types::BuiltinWriter {
+            qualification: *self,
+            instruments,
+        }
     }
 
     fn builtin_named(&self, name: NameText<'_>) -> Option<Version> {
@@ -43,8 +46,8 @@ impl Qualification for QualificationService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::WriteQualification
-    for super::types::BuiltinWriter<'_, I>
+impl<S: Qualification, I: ryo_language::Instruments> super::interface::WriteQualification
+    for super::types::BuiltinWriter<S, I>
 {
     fn builtin_rows(&self, rows: &mut impl BuiltinRows) {
         let mark = self
@@ -55,7 +58,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteQualification
                 stringify!(BuiltinWriter.builtin_rows)
             )));
         for name in BUILTIN_NAMES {
-            if let Some(since) = QualificationService.builtin_named(*name) {
+            if let Some(since) = self.qualification.builtin_named(*name) {
                 rows.write(Builtin { name: *name, since });
             }
         }

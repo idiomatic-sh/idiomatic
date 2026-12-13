@@ -44,15 +44,21 @@ pub(crate) struct CatalogName {
     pub minor: ryo_language::Integer,
 }
 
-/// Whole-file lexical relations selected at link time.
-#[derive(Debug)]
-pub(crate) struct LexicalWriter<I> {
-    /// Measuring kit supplied by the provider.
-    pub(crate) instruments: I,
+/// Operations bound to the worker for the lexical symbol catalog.
+#[derive(Clone, Debug)]
+pub(crate) struct LexicalSymbols<B, Q, U> {
+    /// Interning of fixed provenance labels.
+    pub(crate) labels: B,
+    /// Catalog of versioned Python builtins.
+    pub(crate) builtins: Q,
+    /// Unknown values for unresolved qualified names.
+    pub(crate) origins: U,
 }
 
 /// Project the versioned catalog into implicit symbols for one module.
-pub(crate) struct ImplicitBuiltins<'a, R, I> {
+pub(crate) struct ImplicitBuiltins<'a, R, I, N> {
+    /// Intern names using the same dictionary as the remaining entries.
+    pub(crate) names: &'a N,
     /// The file's top-level scope.
     pub(crate) scope: ryo_language::NodeId,
     /// File requesting the inventory.

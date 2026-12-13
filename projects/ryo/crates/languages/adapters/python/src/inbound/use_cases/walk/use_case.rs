@@ -20,8 +20,6 @@ use crate::domain::qualification::constants::{
 };
 use crate::domain::relations::types::PythonWalkFile;
 use crate::domain::standard_library::types::TargetVersion;
-use crate::domain::string_annotations::interface::StringAnnotations as _;
-use crate::domain::string_annotations::service::StringAnnotationsService;
 
 use crate::domain::string_annotations::types::{FormImports, FormSource};
 use crate::domain::tokens::types::Token;
@@ -102,15 +100,9 @@ pub(crate) struct WalkNotes<N, I> {
 }
 
 /// The ports the walk calls, which the edge injects.
-pub(crate) struct WalkPorts<S, N, I, B, F, L, M, D> {
+pub(crate) struct WalkPorts<S, N, I, B, F, L, M, D, A> {
     /// Catalog dispatch bound to the worker's recording kit.
     pub(crate) fills: D,
-    /// Binding writer for unkeyed demands.
-    pub(crate) bindings: crate::domain::binding_facts::types::BindingWriter<I>,
-    /// Lexical writer for unkeyed demands.
-    pub(crate) lexical: crate::domain::lexical_facts::types::LexicalWriter<I>,
-    /// Keyed semantic rows bound to the walk.
-    pub(crate) keyed: crate::domain::keyed_rows::service::KeyedRowsService<I>,
     /// Lazy semantic stages selected by the provider.
     pub(crate) builder: M,
     /// File-level evaluations writer.
@@ -133,7 +125,7 @@ pub(crate) struct WalkPorts<S, N, I, B, F, L, M, D> {
     /// Native file recognition, bound at provider construction.
     pub(crate) language: LanguageService<I>,
     /// Classifies type expressions for each batch of string hosts.
-    pub(crate) annotations: StringAnnotationsService<I, M>,
+    pub(crate) annotations: A,
     /// The settings the files are read under.
     pub(crate) settings: PythonParserSettings,
     /// The parser adapter.
@@ -266,8 +258,9 @@ impl WalkScratch for PythonWalkScratch {
     }
 }
 
-impl<S, N, I, B, F, L, M, D> WalkUseCase for PythonWalk<WalkPorts<S, N, I, B, F, L, M, D>>
+impl<S, N, I, B, F, L, M, D, A> WalkUseCase for PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A>>
 where
+    A: crate::domain::string_annotations::interface::StringAnnotations + Send + Sync + 'static,
     S: SyntaxPort<I> + 'static,
     N: NotesPort + 'static,
     I: Instruments,
@@ -453,9 +446,6 @@ where
                     analysed: Analysed::default(),
                     buffers: &mut scratch.file.buffers,
                     typed: std::cell::OnceCell::new(),
-                    bindings: &self.ports.bindings,
-                    lexical: &self.ports.lexical,
-                    keyed: &self.ports.keyed,
                     builder: &self.ports.builder,
                     evaluations: &self.ports.evaluations,
                     terminals: &self.ports.terminals,
@@ -545,8 +535,9 @@ pub(crate) fn fixed_names() -> FixedNames {
     )
 }
 
-impl<S, N, I, B, F, L, M, D> PythonWalk<WalkPorts<S, N, I, B, F, L, M, D>>
+impl<S, N, I, B, F, L, M, D, A> PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A>>
 where
+    A: crate::domain::string_annotations::interface::StringAnnotations,
     S: SyntaxPort<I>,
     N: NotesPort,
     I: Instruments,

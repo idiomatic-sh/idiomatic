@@ -6,10 +6,10 @@ use ryo_language::NameText;
 /// The `qualification` concept interface.
 pub(crate) trait Qualification {
     /// Batch writer bound to the requesting worker.
-    type Writer<'i, I: ryo_language::Instruments + 'i>: WriteQualification;
+    type Writer<I: ryo_language::Instruments>: WriteQualification;
 
-    /// Borrow the kit once for a complete file request.
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
+    /// Bind the kit once for the worker.
+    fn writer<I>(&self, instruments: I) -> Self::Writer<I>
     where
         I: ryo_language::Instruments;
 

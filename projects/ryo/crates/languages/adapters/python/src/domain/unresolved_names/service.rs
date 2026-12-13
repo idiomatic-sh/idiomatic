@@ -25,12 +25,15 @@ const fn reason_code(reason: Unresolved) -> UnknownReason {
 pub(crate) struct UnresolvedNamesService;
 
 impl UnresolvedNames for UnresolvedNamesService {
-    type Origins<'i, I: ryo_language::Instruments + 'i> = super::types::OriginSymbols<'i, I>;
-    fn origins<'i, I>(&self, instruments: &'i I) -> Self::Origins<'i, I>
+    type Origins<I: ryo_language::Instruments> = super::types::OriginSymbols<Self, I>;
+    fn origins<I>(&self, instruments: I) -> Self::Origins<I>
     where
         I: ryo_language::Instruments,
     {
-        super::types::OriginSymbols { instruments }
+        super::types::OriginSymbols {
+            origins: *self,
+            instruments,
+        }
     }
 
     fn unknown(&self, reason: Unresolved) -> Symbol {
@@ -38,17 +41,18 @@ impl UnresolvedNames for UnresolvedNamesService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::UnresolvedOrigins
-    for super::types::OriginSymbols<'_, I>
+impl<S: UnresolvedNames, I: ryo_language::Instruments> super::interface::UnresolvedOrigins
+    for super::types::OriginSymbols<S, I>
 {
     fn unknown_path(&self) -> Symbol {
+        let origins = &self.origins;
         self.instruments.measure_leaf(
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(OriginSymbols.unknown_path)
             )),
-            || UnresolvedNamesService.unknown(Unresolved::QualifiedOrigin),
+            || origins.unknown(Unresolved::QualifiedOrigin),
         )
     }
 }

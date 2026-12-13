@@ -7,10 +7,10 @@ use ryo_language::Symbol;
 /// The `unresolved_names` concept interface.
 pub(crate) trait UnresolvedNames {
     /// Unknown qualified paths reported by this worker.
-    type Origins<'i, I: ryo_language::Instruments + 'i>: UnresolvedOrigins;
+    type Origins<I: ryo_language::Instruments>: UnresolvedOrigins;
 
     /// Bind the worker that reports unresolved qualified names.
-    fn origins<'i, I>(&self, instruments: &'i I) -> Self::Origins<'i, I>
+    fn origins<I>(&self, instruments: I) -> Self::Origins<I>
     where
         I: ryo_language::Instruments;
 
