@@ -347,11 +347,7 @@ fn resources_resolves_paths_and_refuses_render_without_numbered_file() {
     assert!(matches!(res, Err(OperatorFault::RenderRefused { .. })));
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "Single test exercises all four FactAnswer modes (Refused, Partial, NotYetRead, malformed Fill) over one fixture."
-)]
-fn assert_wrong_file(outcome: Result<(), FileRefusal>) {
+fn assert_wrong_file(outcome: &Result<(), FileRefusal>) {
     assert!(matches!(
         outcome,
         Err(FileRefusal::Provider {
@@ -361,6 +357,10 @@ fn assert_wrong_file(outcome: Result<(), FileRefusal>) {
     ));
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Single test exercises all four FactAnswer modes (Refused, Partial, NotYetRead, malformed Fill) over one fixture."
+)]
 #[test]
 fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure() {
     let factory = Store::default();
@@ -461,7 +461,7 @@ fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure()
                 }
             }
             5 => {
-                assert_wrong_file(outcome);
+                assert_wrong_file(&outcome);
                 assert_eq!(cache.lazy_state(), LazyFillState::Failed);
                 assert_eq!(usize::from(cache.partials_len()), 0_usize);
                 assert!(matches!(
