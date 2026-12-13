@@ -392,6 +392,14 @@ fn recognition_still_records_once_with_a_substitute_host_reader() {
         EmptyEmbeddedReaders,
     );
     for path in ["first.ts", "second.js"] {
+        assert_eq!(
+            scripts.recognizes(SourcePath::from(path)),
+            ryo_language::Recognition::Reads
+        );
+        assert_eq!(
+            scripts.recognizes(SourcePath::from("empty.host")),
+            ryo_language::Recognition::Declines
+        );
         let selected = scripts
             .select(SourcePath::from(path), ByteSlice::from(b"x;".as_slice()))
             .expect("native script");
@@ -408,4 +416,45 @@ fn recognition_still_records_once_with_a_substitute_host_reader() {
             ]
         );
     }
+}
+
+/// A host that claims an embedded document containing no supported script.
+struct EmptyHost;
+
+impl crate::inbound::use_cases::walk::use_case::EmbeddedReaders for EmptyHost {
+    fn claims(&self, _: SourcePath<'_>) -> ryo_language::Recognition {
+        ryo_language::Recognition::Reads
+    }
+    fn stretches<'a>(
+        &self,
+        _: SourcePath<'_>,
+        _: ryo_language::ByteSlice<'a>,
+    ) -> Option<Vec<crate::domain::syntax::types::Stretch<'a>>> {
+        Some(Vec::new())
+    }
+}
+
+#[test]
+fn only_the_host_recognizes_a_document_without_a_supported_script() {
+    use crate::inbound::use_cases::walk::use_case::ScriptSelection as _;
+    use ryo_language::{ByteSlice, Recognition, SourcePath, WalkError};
+    let trace = WorkerTrace::default();
+    let scripts = crate::ScriptSelectionService::new(
+        trace.clone(),
+        crate::domain::language::service::LanguageService::new(trace.clone()),
+        EmptyHost,
+    );
+    let path = SourcePath::from("empty.host");
+    assert_eq!(scripts.recognizes(path), Recognition::Reads);
+    assert!(matches!(
+        scripts.select(path, ByteSlice::from(b"<p/>".as_slice())),
+        Err(WalkError::Unsupported)
+    ));
+    assert_eq!(
+        *trace.0.lock().expect("trace lock"),
+        [
+            ("typescript.walk.recognize", true),
+            ("typescript.walk.recognize", false)
+        ]
+    );
 }

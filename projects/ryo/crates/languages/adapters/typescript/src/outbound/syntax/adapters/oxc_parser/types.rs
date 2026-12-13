@@ -417,3 +417,12 @@ pub(crate) enum FlowProjection {
         expected: Count,
     },
 }
+
+/// Earlier siblings come first, followed by shorter spans at the same start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct OxcSiblingOrder {
+    /// First source byte.
+    pub start: Offset,
+    /// Prefer an enclosing sibling when starts coincide.
+    pub end: std::cmp::Reverse<Offset>,
+}

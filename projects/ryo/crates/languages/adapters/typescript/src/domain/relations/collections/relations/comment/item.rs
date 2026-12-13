@@ -5,7 +5,7 @@ use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::interface::NameFacts as _;
 use crate::domain::relations::interface::CommentReaders;
-use crate::domain::syntax::interface::Syntax as _;
+use crate::domain::syntax::interface::SyntaxFlags as _;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 

@@ -7,7 +7,7 @@ use crate::domain::language::constants::TYPESCRIPT_SYNTAX;
 use crate::domain::nodes::types::Node;
 use crate::domain::relations::interface::FeatureReaders;
 use crate::domain::syntax::constants::TYPESCRIPT_SYNTAX_FLAG;
-use crate::domain::syntax::interface::Syntax as _;
+use crate::domain::syntax::interface::SyntaxFlags as _;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReading as _;
 use ryo_language::NameText;

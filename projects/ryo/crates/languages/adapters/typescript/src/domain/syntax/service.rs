@@ -1,7 +1,7 @@
 //! The vocabulary and syntax flags of the provider's selected TypeScript grammar.
 
 use super::constants::{DOC_OPEN, EMPTY_BLOCK};
-use super::interface::Syntax;
+use super::interface::{Syntax, SyntaxFlags};
 use super::types::{Kind, PatternNode};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
@@ -34,6 +34,9 @@ impl<I: ryo_language::Instruments> Syntax for SyntaxService<I> {
             Kind::Node(_) | Kind::Pattern(_) => TextCarriage::Omitted,
         }
     }
+}
+
+impl<I: ryo_language::Instruments> SyntaxFlags for SyntaxService<I> {
     fn documentation_of(&self, raw: NameText<'_>) -> Flag {
         let raw = <&str>::from(raw);
         if raw.starts_with(DOC_OPEN) && raw != EMPTY_BLOCK {

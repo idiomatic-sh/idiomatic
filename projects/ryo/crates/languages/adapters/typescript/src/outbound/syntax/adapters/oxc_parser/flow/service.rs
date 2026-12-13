@@ -341,12 +341,8 @@ where
     }
 }
 
-impl<
-    I: ryo_language::Instruments,
-    T: ryo_language::Trees,
-    A: FlowArena,
-    S: std::ops::Deref<Target: FlowBindings>,
-> OxcFlowService<I, T, A, S>
+impl<I: ryo_language::Instruments, T: ryo_language::Trees, A: FlowArena, S: FlowBindings>
+    OxcFlowService<I, T, A, S>
 {
     /// Project a completed control-flow graph into blocks and edges.
     fn project_graph(&self, semantic: &Semantic<'_>, out: &mut FlowFacts) {
@@ -421,12 +417,8 @@ pub(crate) trait OxcGraphCollection {
     ) -> FlowProjection;
 }
 
-impl<
-    I: ryo_language::Instruments,
-    T: ryo_language::Trees,
-    A: FlowArena,
-    S: std::ops::Deref<Target: FlowBindings>,
-> OxcGraphCollection for OxcFlowService<I, T, A, S>
+impl<I: ryo_language::Instruments, T: ryo_language::Trees, A: FlowArena, S: FlowBindings>
+    OxcGraphCollection for OxcFlowService<I, T, A, S>
 {
     /// Lazily computes `oxc_semantic` CFG facts at `input.scope` (`GraphOnly` skips the second `FlatArena`).
     fn collect_flow(

@@ -1,6 +1,6 @@
 //! The `syntax` service's cases.
 
-use super::interface::Syntax as _;
+use super::interface::SyntaxFlags as _;
 use super::service::{kind_bits, kind_name, kind_of, kinds};
 use super::types::Kind;
 use crate::cases::{Case, CaseName, Expect, Word, run};

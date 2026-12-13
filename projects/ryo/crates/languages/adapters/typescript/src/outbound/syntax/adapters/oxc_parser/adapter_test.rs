@@ -5,16 +5,17 @@ use crate::domain::extras::types::Extra;
 use crate::domain::fields::types::{ChildFamily, ChildIndex, Field};
 use crate::domain::file_view::types::{FlowFacts, SemanticFacts};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind_name;
+use crate::domain::syntax::service::{kind_bits, kind_name, kind_of};
 use crate::domain::syntax::types::{Dialect, Kind, PatternNode};
 use crate::domain::tokens::types::Token;
+use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::composition::build_oxc_parser;
 use crate::outbound::syntax::fixtures::contract::{check, elements_of};
-use crate::outbound::syntax::interface::SyntaxPort as _;
+use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::{FlowInput, FlowScope, SyntaxSource, WalkBuffers};
 use ryo_language::{
-    Count, FileTree, Instruments, MeasurementCount, OutcomeName, PointName, TreeText as _,
-    finished, writer,
+    Count, FileTree, Instruments, MeasurementCount, OutcomeName, PointName, TreeRead as _,
+    TreeText as _, finished, writer,
 };
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -140,7 +141,7 @@ fn diff_root(actual_root: &str, dump: &str) -> Option<String> {
 }
 
 /// Compose the parser with the same grammar passes as a linked walk.
-fn parser<I>(instruments: I) -> impl crate::outbound::syntax::interface::SyntaxPort<I>
+fn parser<I>(instruments: I) -> impl SyntaxPort<I>
 where
     I: Instruments,
 {
@@ -156,10 +157,10 @@ where
 
 /// Evaluates one `Ask` case against `SyntaxOxcParserAdapter`.
 fn subject(ask: Input) -> Value {
-    let adapter = parser(crate::fixtures::contract::QuietKit);
+    let adapter = parser(QuietKit);
     let standard = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/standard");
     match ask {
-        Ask::LinkedPlacement => placement::check_placement(),
+        Ask::LinkedPlacement => check_placement(),
         Ask::RootPrefixReader => check_root_prefix().err().unwrap_or_default(),
         Ask::InvalidTail => check_invalid_tail(),
         Ask::LinkedPrefixReader => check_linked_prefix(),
@@ -200,9 +201,8 @@ fn subject(ask: Input) -> Value {
             }
         }
         Ask::SemanticEarlyErrorDeferredToLazyPass => {
-            let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-                crate::fixtures::contract::QuietKit,
-            ));
+            let mut tree =
+                ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
             let kind_count =
                 Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
             let mut file_writer = writer(&mut tree, kind_count);
@@ -381,7 +381,7 @@ fn check_flow_passes<S>(
     standalone: &SemanticFacts,
 ) -> Result<(), String>
 where
-    S: crate::outbound::syntax::interface::SyntaxPort<OxcPassLog>,
+    S: SyntaxPort<OxcPassLog>,
 {
     let pass = PointName::from(
         "ryo_typescript::outbound::syntax::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter.read_flow",
@@ -450,7 +450,7 @@ where
 
 #[test]
 fn succeeds() {
-    let adapter = parser(crate::fixtures::contract::QuietKit);
+    let adapter = parser(QuietKit);
     check(&adapter);
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
@@ -474,7 +474,6 @@ impl crate::domain::field_holding::interface::FieldHolding for RecordingHolder<'
 
 /// Check injection through real file projection.
 fn check_linked_classifier() -> String {
-    use crate::fixtures::contract::QuietKit;
     let seen = Mutex::new(Vec::new());
     let roles = crate::domain::numbered_fields::service::NumberedFieldsService::new(
         QuietKit,
@@ -504,7 +503,7 @@ fn check_linked_classifier() -> String {
 fn check_linked_prefix() -> String {
     let eager = OxcPassLog::default();
     let lazy = OxcPassLog::default();
-    let log = crate::fixtures::contract::QuietKit;
+    let log = QuietKit;
     let adapter = build_oxc_parser(
         log,
         crate::domain::fields::service::FieldsService::new(log),
@@ -575,7 +574,6 @@ fn check_linked_prefix() -> String {
 
 /// Compare full translated CFG facts, including membership and step positions.
 fn check_invalid_tail() -> String {
-    use crate::fixtures::contract::QuietKit;
     let adapter = parser(QuietKit);
     let flow = |bytes: &[u8]| {
         let source = SyntaxSource(bytes);
@@ -737,4 +735,280 @@ fn check_root_prefix() -> Result<(), String> {
     Ok(())
 }
 
-mod placement;
+/// Attach every leaf to the program, even punctuation nested in a statement.
+struct FlatPlacement<'a>(&'a Mutex<Vec<Kind>>);
+
+impl super::arena::service::LeafPlacement for FlatPlacement<'_> {
+    fn insert_leaf(
+        &self,
+        target: &mut super::arena::service::LeafTarget<'_>,
+        raw: super::types::RawLeaf,
+    ) {
+        use super::arena::service::LeafOutput as _;
+        target.append(target.root(), raw);
+        self.0.lock().unwrap().push(raw.kind);
+    }
+}
+
+/// Exercise an alternative leaf placement policy through the production parser.
+fn check_placement() -> String {
+    use super::{
+        arena::service::ArenaService, flow::service::OxcFlowService,
+        patterns::service::OxcPatternsService, projection::service::ProjectionService,
+        semantics::service::SemanticsService, types::ParserPasses,
+        writer::service::OxcWriterService,
+    };
+    let seen = Mutex::new(Vec::new());
+    let arena = ArenaService::new(QuietKit);
+    let lazy = Arc::new(ryo_language::TreesService);
+    let semantics = SemanticsService::new(QuietKit, Arc::clone(&lazy));
+    let calls = Mutex::new(Vec::new());
+    let writer_log = OxcPassLog::default();
+    let mapped = std::sync::atomic::AtomicUsize::new(0);
+    let passes = ParserPasses {
+        arena: arena.clone(),
+        flow: OxcFlowService::new(
+            QuietKit,
+            Arc::clone(&lazy),
+            CommentFlowArena(&mapped),
+            CommentBindings(&calls),
+        ),
+        patterns: OxcPatternsService::new(QuietKit, lazy),
+        projection: ProjectionService::new(QuietKit, FlatPlacement(&seen)),
+        semantics,
+        writer: OxcWriterService::new(
+            writer_log.clone(),
+            crate::domain::fields::service::FieldsService::new(QuietKit),
+            crate::numbered_fields(QuietKit),
+            ryo_language::DecodedService,
+            arena,
+        ),
+    };
+    let adapter =
+        crate::outbound::syntax::factory::oxc_parser(QuietKit, ryo_language::TreesService, passes);
+    for comment in ["/* one */", "/* two */"] {
+        let source = format!("{comment} ;");
+        let elements = elements_of(&adapter, &source);
+        let points = writer_log.completed();
+        if points
+            != [PointName::from(
+                "ryo_typescript::outbound::syntax::adapters::oxc_parser::writer::service::OxcPasses.write_tree",
+            )]
+        {
+            return format!("expected one selected tree writer call, got {points:?}");
+        }
+        let placed = std::mem::take(&mut *seen.lock().expect("placement log"));
+        if placed
+            != [
+                Kind::Token(Token::Block),
+                Kind::Extra(Extra::Whitespace),
+                Kind::Token(Token::Punctuator),
+            ]
+        {
+            return format!("unexpected leaf placement order for {source}: {placed:?}");
+        }
+        let leaves = elements
+            .into_iter()
+            .filter(|(kind, _)| !matches!(kind, Kind::Node(_)))
+            .collect::<Vec<_>>();
+        if leaves
+            != [
+                (Kind::Token(Token::Block), comment.to_owned()),
+                (Kind::Extra(Extra::Whitespace), " ".to_owned()),
+                (Kind::Token(Token::Punctuator), ";".to_owned()),
+            ]
+        {
+            return format!("unexpected rendered leaves for {source}: {leaves:?}");
+        }
+    }
+    check_semantic_recovery(&adapter, &calls, &mapped)
+        .err()
+        .unwrap_or_default()
+}
+
+/// Verify the selected bindings reader handles piggybacked and fallback reads.
+fn check_semantic_recovery(
+    adapter: &impl SyntaxPort<QuietKit>,
+    calls: &Mutex<Vec<BindingPass>>,
+    mapped: &std::sync::atomic::AtomicUsize,
+) -> Result<(), String> {
+    let source = SyntaxSource(b"/* flow */");
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut output = writer(
+        &mut tree,
+        Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT),
+    );
+    let mut scratch = Default::default();
+    let mut buffers = WalkBuffers::default();
+    let dialect = Dialect::TypeScript;
+    adapter
+        .read(source, dialect, &mut output, &mut buffers, &mut scratch)
+        .expect("read comment");
+    adapter.read_semantics(
+        source,
+        dialect,
+        finished(&mut output),
+        &mut scratch,
+        &mut buffers.semantics,
+    );
+    assert_eq!(*calls.lock().unwrap(), []);
+    adapter.read_flow(
+        FlowInput {
+            text: source,
+            dialect,
+            scope: FlowScope::Full,
+        },
+        finished(&mut output),
+        &mut scratch,
+        &mut buffers.flow,
+        Some(&mut buffers.semantics),
+    );
+    assert_eq!(mapped.load(std::sync::atomic::Ordering::Relaxed), 1);
+    assert_eq!(buffers.flow.blocks.len(), 2);
+    assert_eq!(*calls.lock().unwrap(), [BindingPass::Draft]);
+    // A tree from another input has an extra statement. Verify semantic recovery
+    // before the debug invariant reports the mismatch.
+    let mut other = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut mismatch = writer(
+        &mut other,
+        Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT),
+    );
+    adapter
+        .read(
+            SyntaxSource(b";"),
+            dialect,
+            &mut mismatch,
+            &mut buffers,
+            &mut scratch,
+        )
+        .expect("read statement");
+    let table = finished(&mut mismatch);
+    let [semi] = table.ids_of_kind(kind_bits(Kind::Token(Token::Punctuator))) else {
+        return Err("expected exactly one semicolon in the placement fixture".to_owned());
+    };
+    let parent = kind_of(table.kind_of(table.parent_of(*semi)));
+    if parent != Kind::Node(Node::Program) {
+        return Err(format!(
+            "selected flat placement should put the semicolon under Program, got {parent:?}"
+        ));
+    }
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        adapter.read_flow(
+            FlowInput {
+                text: source,
+                dialect,
+                scope: FlowScope::Full,
+            },
+            table,
+            &mut scratch,
+            &mut buffers.flow,
+            Some(&mut buffers.semantics),
+        );
+    }));
+    match result {
+        Err(payload) if cfg!(debug_assertions) => {
+            let message = payload
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| payload.downcast_ref::<&str>().copied())
+                .unwrap_or("");
+            if !message.contains("lazy CFG projection node count diverged from FileTree node_count")
+            {
+                return Err(format!("unexpected mismatch panic: {message}"));
+            }
+        }
+        Err(payload) => std::panic::resume_unwind(payload),
+        Ok(()) if cfg!(debug_assertions) => {
+            return Err("missing projection mismatch assertion".to_owned());
+        }
+        Ok(()) => {}
+    }
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [BindingPass::Draft, BindingPass::Draft, BindingPass::Recover]
+    );
+    assert_eq!(mapped.load(std::sync::atomic::Ordering::Relaxed), 2);
+    assert_eq!(buffers.flow.blocks, []);
+    assert_eq!(buffers.flow.edges, []);
+    Ok(())
+}
+
+/// The only syntax node in a comment-only file is its program.
+/// Translate the single semantic identifier directly without an AST walk.
+struct CommentFlowArena<'a>(&'a std::sync::atomic::AtomicUsize);
+
+impl super::arena::service::FlowArena for CommentFlowArena<'_> {
+    fn project_flow_root(
+        &self,
+        program: &oxc_ast::ast::Program<'_>,
+        node_count: Count,
+        scratch: &mut super::types::OxcWalkScratch,
+    ) -> super::types::NodeIndex {
+        assert!(program.body.is_empty());
+        assert_eq!(usize::from(node_count), 1);
+        assert!(scratch.arena.nodes.is_empty());
+        super::types::NodeIndex(0_u32)
+    }
+    fn assign_positions(
+        &self,
+        scratch: &mut super::types::OxcWalkScratch,
+        root: super::types::NodeIndex,
+        node_count: Count,
+    ) -> ryo_language::Position {
+        assert_eq!(root.0, 0);
+        assert_eq!(usize::from(node_count), 1);
+        scratch.flow_positions.0.clear();
+        scratch
+            .flow_positions
+            .0
+            .push(super::types::WrittenNodePosition(0));
+        let _previous = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        ryo_language::Position::from(1_u32)
+    }
+}
+
+/// Binding callbacks observed during a full graph read.
+#[derive(Debug, PartialEq, Eq)]
+enum BindingPass {
+    Draft,
+    Recover,
+}
+
+/// The fixture contains no references, so each pass only has to record its invocation.
+struct CommentBindings<'a>(&'a Mutex<Vec<BindingPass>>);
+
+impl super::semantics::service::FlowBindings for CommentBindings<'_> {
+    fn draft_semantics_from_nodes(
+        &self,
+        _readable: ryo_language::NameText<'_>,
+        _semantic: &oxc_semantic::SemanticBuilderReturn<'_>,
+        _draft: &mut super::types::FlowDraft,
+        _out: &mut SemanticFacts,
+    ) {
+        self.0.lock().unwrap().push(BindingPass::Draft);
+    }
+
+    fn populate_semantics_from_return(
+        &self,
+        _readable: ryo_language::NameText<'_>,
+        _program: &oxc_ast::ast::Program<'_>,
+        _semantic: &oxc_semantic::SemanticBuilderReturn<'_>,
+        _tree: &FileTree<impl Instruments>,
+        _sorted_idents: &mut Vec<super::types::IdentPlace>,
+        _out: &mut SemanticFacts,
+    ) {
+        panic!("full graph fixture should use draft bindings");
+    }
+
+    fn collect_semantics(
+        &self,
+        _readable: ryo_language::NameText<'_>,
+        _dialect: Dialect,
+        _tree: &FileTree<impl Instruments>,
+        _allocator: &oxc_allocator::Allocator,
+        _sorted_idents: &mut Vec<super::types::IdentPlace>,
+        _out: &mut SemanticFacts,
+    ) {
+        self.0.lock().unwrap().push(BindingPass::Recover);
+    }
+}

@@ -12,7 +12,7 @@ use crate::domain::patterns::interface::Patterns;
 use crate::domain::prologues::interface::Prologues;
 use crate::domain::resolutions::interface::Resolutions;
 use crate::domain::scopes::interface::Scopes;
-use crate::domain::syntax::interface::Syntax;
+use crate::domain::syntax::interface::SyntaxFlags;
 use crate::domain::syntax_reading::interface::{SyntaxReading, WriteNumbers};
 use crate::domain::visibilities::interface::Visibilities;
 use ryo_language::Flow;
@@ -54,7 +54,7 @@ macro_rules! readers {
 readers! {
     ReadNames => names: NameFacts,
     ReadViews => views: FileView,
-    ReadSyntaxFlags => flags: Syntax,
+    ReadSyntaxFlags => flags: SyntaxFlags,
     ReadSyntax => syntax: SyntaxReading,
     ReadScopes => scopes: Scopes,
     ReadBindings => bindings: Bindings,

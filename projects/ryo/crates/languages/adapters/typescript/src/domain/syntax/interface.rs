@@ -8,6 +8,10 @@ pub(crate) trait Syntax {
     fn names(&self) -> WalkKinds;
     /// Whether this kind carries text.
     fn spells(&self, kind: KindBits) -> TextCarriage;
+}
+
+/// Comment and feature predicates used by relation readers.
+pub(crate) trait SyntaxFlags {
     /// Whether a raw comment is documentation.
     #[must_use = "returns whether the comment is documentation"]
     fn documentation_of(&self, raw: NameText<'_>) -> Flag;

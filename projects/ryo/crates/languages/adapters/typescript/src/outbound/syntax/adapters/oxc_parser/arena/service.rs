@@ -5,9 +5,9 @@ mod visitor;
 use super::super::constants::{LEAF_TAG, NO_INDEX};
 use super::super::types::{
     ArenaCapacity, ChildRange, ChildSpan, CollectDecoded, DecodedIndex, FlatArena, FlatLeaf,
-    FlatNode, FlatProp, LeafIndex, LiteralMatch, NodeIndex, OxcDecoded, OxcWalkScratch,
-    PieceHandle, PieceRef, PropIndex, PropValue, RawLeaf, ScratchHandles, SemanticNodeIndex,
-    TextPool, TextRange, TrackNodes, VisitorStack, WrittenNodePosition,
+    FlatNode, FlatProp, LeafIndex, LiteralMatch, NodeIndex, OxcDecoded, OxcSiblingOrder,
+    OxcWalkScratch, PieceHandle, PieceRef, PropIndex, PropValue, RawLeaf, ScratchHandles,
+    SemanticNodeIndex, TextPool, TextRange, TrackNodes, VisitorStack, WrittenNodePosition,
 };
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
@@ -175,9 +175,12 @@ fn span_of(arena: &FlatArena, handle: PieceHandle) -> Span {
 }
 
 /// Compare projected siblings by start, preferring the enclosing span at a tie.
-fn source_order(arena: &FlatArena, handle: PieceHandle) -> (u32, std::cmp::Reverse<u32>) {
+fn source_order(arena: &FlatArena, handle: PieceHandle) -> OxcSiblingOrder {
     let span = span_of(arena, handle);
-    (span.start, std::cmp::Reverse(span.end))
+    OxcSiblingOrder {
+        start: Offset::from(span.start),
+        end: std::cmp::Reverse(Offset::from(span.end)),
+    }
 }
 
 /// Copies `text` into `arena.text_pool` and returns its `TextRange`.
@@ -393,7 +396,8 @@ fn has_literal_child(arena: &FlatArena, node: NodeIndex, span: Span) -> LiteralM
     LiteralMatch::Absent
 }
 
-/// A placement operation may append fresh leaves without editing existing links.
+/// Placement can append leaves to the selected parent. The arena also tracks insertion
+/// cursors and extends template element spans as it receives the corresponding tokens.
 pub(crate) struct LeafTarget<'a> {
     /// Storage owned by the current projection.
     arena: &'a mut FlatArena,
