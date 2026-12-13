@@ -85,7 +85,7 @@ where
             cache,
             PackKeyService::new(self.catalog.clone(), kit.clone()),
             FrameCodecService::new(
-                super::adapters::programs::schemas::FrameSchema,
+                super::adapters::programs::types::PostcardEnvelope,
                 self.program_codec(),
                 ryo_programs::restore_programs,
                 kit.clone(),

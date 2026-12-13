@@ -3,7 +3,7 @@ use super::super::pack_wire::types::{WireBytes, WireOwnedBytes};
 /// Envelope validation is paired with its cache identity.
 pub(in crate::outbound::load) trait FrameEnvelope: Send + Sync {
     /// Marker used by both the on-disk header and the cache key.
-    const HEADER: [u8; super::super::super::constants::VERSION_BYTES];
+    const HEADER: VersionLabel;
     /// Add the header and checksum.
     fn frame_payload(
         &self,
@@ -123,7 +123,7 @@ impl<
 {
     type Instruments = I;
     const VERSION: PackVersion = PackVersion {
-        frame: VersionLabel(E::HEADER),
+        frame: E::HEADER,
         payload: VersionLabel(P::PAYLOAD_VERSION),
     };
 
