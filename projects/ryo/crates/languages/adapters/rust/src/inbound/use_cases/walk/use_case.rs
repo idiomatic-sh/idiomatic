@@ -109,7 +109,7 @@ impl WalkScratch for RustScratch {
 }
 
 /// Walked file lent to `Fillers`, pairing the finished `FileTree` with lazily hydrated `RustFile`
-/// buffers and the injected notes codec.
+/// buffers and the worker collaborators used during deferred hydration.
 #[derive(Debug)]
 pub(crate) struct WalkFile<'f, P, I, H> {
     /// Worker collaborators available to deferred hydration and relation fills.

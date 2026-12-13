@@ -248,14 +248,6 @@ pub(crate) struct PathsService;
 
 impl super::interface::Paths for PathsService {
     type Selector<I: ryo_language::Instruments> = ProjectSelector<I>;
-
-    fn selector<I>(&self, instruments: I) -> Self::Selector<I>
-    where
-        I: ryo_language::Instruments,
-    {
-        ProjectSelector { instruments }
-    }
-
     fn present<T>(&self, section: Section<T>) -> Option<T> {
         present(section)
     }
@@ -333,6 +325,10 @@ impl super::interface::Paths for PathsService {
 }
 
 impl<I: ryo_language::Instruments> super::interface::SelectProject for ProjectSelector<I> {
+    type Instruments = I;
+    fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
     fn supply_of(&self, manifests: &[ryo_language::ManifestFile]) -> ManifestSupply {
         let start = self
             .instruments

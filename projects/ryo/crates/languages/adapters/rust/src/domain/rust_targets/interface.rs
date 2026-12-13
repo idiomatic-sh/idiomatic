@@ -12,11 +12,7 @@ pub(crate) trait RustTargets {
     /// The discovery bound to the collaborators chosen for this provider.
     type Discovery<P: Paths>: DiscoverTargets;
     /// The batch operation bound to one worker.
-    type Batch<'i, I: ryo_language::Instruments + 'i>: Batch;
-    /// Bind the project operation to the requesting worker.
-    fn batch<'i, I>(&self, instruments: &'i I) -> Self::Batch<'i, I>
-    where
-        I: ryo_language::Instruments;
+    type Batch<I: ryo_language::Instruments, P: Paths>: Batch;
 
     /// The name a crate's code writes for the package `name`, or for a dependency a manifest binds to `name`: its `-` written `_`, as
     /// Cargo passes it to the compiler.
@@ -25,6 +21,12 @@ pub(crate) trait RustTargets {
 
 /// Visit target roots across a retained project.
 pub(crate) trait Batch {
+    /// Repository path semantics.
+    type Paths;
+    /// Worker instrumentation.
+    type Instruments;
+    /// Bind the provider's collaborators once for all projects.
+    fn new(paths: Self::Paths, instruments: Self::Instruments) -> Self;
     /// Visit each manifest directory and its present target roots, including the caller's extent updates.
     fn visit_roots(
         &self,

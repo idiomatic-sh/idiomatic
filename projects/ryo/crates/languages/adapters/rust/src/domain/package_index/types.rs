@@ -45,13 +45,6 @@ pub(crate) enum ExtentReach {
     Own,
 }
 
-/// Builds a repository's package index with the kit selected by the provider.
-#[derive(Debug)]
-pub(crate) struct PackageIndexBuilder<I> {
-    /// Measuring kit supplied by the composition root.
-    pub(crate) instruments: I,
-}
-
 /// Files kept for linking and the package ownership derived from them.
 #[derive(Debug)]
 pub(crate) struct IndexedProject {

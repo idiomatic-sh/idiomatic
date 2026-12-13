@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::conditions::types::PlatformCondition;
+use crate::domain::packages::interface::ReadPackages as _;
 use crate::domain::packages::types::{Packages, WorkspacePackageMembership};
 use crate::domain::paths::types::RepoPath;
 use crate::domain::rust_targets::types::BindingName;
@@ -58,9 +59,13 @@ fn files() -> Vec<FilePath> {
         .collect()
 }
 
+fn numbers(files: &[FilePath]) -> std::collections::BTreeMap<RepoPath, ryo_language::FileId> {
+    crate::package_reader(crate::fixtures::contract::QuietKit).numbered(files, &declared())
+}
+
 fn listed() -> String {
     let located = LinkStateService::new(&crate::fixtures::contract::QuietKit)
-        .located_of(&files(), &declared());
+        .located_of(&numbers(&files()), &declared());
     format!(
         "{:?}",
         located
@@ -73,7 +78,7 @@ fn listed() -> String {
 
 fn packages_declared() -> String {
     (LinkStateService::new(&crate::fixtures::contract::QuietKit)
-        .located_of(&files(), &declared())
+        .located_of(&numbers(&files()), &declared())
         .packages
         == declared())
     .to_string()
@@ -81,7 +86,7 @@ fn packages_declared() -> String {
 
 fn unlisted() -> String {
     let located = LinkStateService::new(&crate::fixtures::contract::QuietKit)
-        .located_of(&files()[..2], &declared());
+        .located_of(&numbers(&files()[..2]), &declared());
     format!(
         "{:?}",
         located

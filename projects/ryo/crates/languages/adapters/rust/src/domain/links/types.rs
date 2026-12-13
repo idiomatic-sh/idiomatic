@@ -46,6 +46,8 @@ pub(crate) struct Linked {
     pub gap_files: Vec<ryo_language::FileId>,
     /// What the manifests declared, when the project has a manifest of the language: read once when the project was resolved.
     pub packages: Option<crate::domain::packages::types::Packages>,
+    /// Manifest numbers and the requested file placements for static relation readers.
+    pub placement: Packaged,
 }
 
 /// A file and the package it belongs to.

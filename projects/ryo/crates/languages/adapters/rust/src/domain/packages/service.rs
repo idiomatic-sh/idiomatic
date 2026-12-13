@@ -2,8 +2,6 @@
 //! each package, the source file of each target, the dependencies between packages by path, and where the outputs go.
 
 use crate::domain::dependencies::types::Dependency;
-use crate::domain::paths::interface::Paths as _;
-use crate::domain::paths::service::PathsService;
 use crate::domain::rust_targets::types::Library;
 use crate::domain::workspaces::types::Exclusion;
 use std::collections::{BTreeMap, BTreeSet};
@@ -105,63 +103,6 @@ fn is_unanalyzed(packages: &Packages, dependency: &Dependency) -> Analysis {
     }
 }
 
-/// The manifests the packages name: the workspaces and their members, the packages that depend and those depended on, and the
-/// package of each directory.
-#[must_use = "discarding the returned value drops computed data"]
-fn named_manifests(packages: &Packages) -> BTreeSet<RepoPath> {
-    let members = packages
-        .members
-        .iter()
-        .flat_map(|member| [member.workspace.clone(), member.package.clone()]);
-    let dependencies = packages.dependencies.iter().flat_map(|dependency| {
-        std::iter::once(dependency.source.clone()).chain(dependency.target.clone())
-    });
-    let directories = packages
-        .roots
-        .keys()
-        .map(|directory| PathsService.manifest_in(directory));
-    members.chain(dependencies).chain(directories).collect()
-}
-
-/// The manifests the packages name that are not among the `files` the run lists, which are in the order of their paths: in the
-/// order of their paths, they are numbered after the last of the files.
-#[must_use = "discarding the returned value drops computed data"]
-fn unlisted_among(files: &[ryo_language::FilePath], packages: &Packages) -> Vec<RepoPath> {
-    named_manifests(packages)
-        .into_iter()
-        .filter(|manifest| {
-            files
-                .binary_search_by(|each| each.as_ref().cmp(&*manifest.0))
-                .is_err()
-        })
-        .collect()
-}
-
-/// The number of each manifest the packages name: its place among the `files` the run lists, which are in the order of their paths,
-/// or, for a manifest the run does not list, the place it has after them.
-#[must_use = "discarding the returned value drops computed data"]
-fn numbered(
-    files: &[ryo_language::FilePath],
-    packages: &Packages,
-) -> BTreeMap<RepoPath, ryo_language::FileId> {
-    let number =
-        |at: ListIndex| ryo_language::FileId::from(u32::try_from(at.0).unwrap_or(u32::MAX));
-    let listed = named_manifests(packages)
-        .into_iter()
-        .filter_map(|manifest| {
-            match files.binary_search_by(|each| each.as_ref().cmp(&*manifest.0)) {
-                Ok(at) => Some((manifest, number(ListIndex(at)))),
-                // The search answers where the manifest would go: the run does not list it.
-                Err(_) => None,
-            }
-        });
-    let unlisted = unlisted_among(files, packages)
-        .into_iter()
-        .enumerate()
-        .map(|(after, manifest)| (manifest, number(ListIndex(files.len() + after))));
-    listed.chain(unlisted).collect()
-}
-
 /// Stateless service implementing `Packages`.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct PackagesService;
@@ -200,22 +141,6 @@ impl super::interface::Packages for PackagesService {
 
     fn is_unanalyzed(&self, packages: &Packages, dependency: &Dependency) -> Analysis {
         is_unanalyzed(packages, dependency)
-    }
-
-    fn unlisted_among(
-        &self,
-        files: &[ryo_language::FilePath],
-        packages: &Packages,
-    ) -> Vec<RepoPath> {
-        unlisted_among(files, packages)
-    }
-
-    fn numbered(
-        &self,
-        files: &[ryo_language::FilePath],
-        packages: &Packages,
-    ) -> BTreeMap<RepoPath, ryo_language::FileId> {
-        numbered(files, packages)
     }
 
     fn unanalyzed_cause(&self, depender: &RepoPath, target: &RepoPath) -> Cause {
@@ -284,6 +209,67 @@ impl<
             return Err(PackagesError::NoWorkspaceToInheritFrom);
         }
         Ok(root)
+    }
+
+    /// The manifests the packages name: the workspaces and their members, the packages that depend and those depended on, and the
+    /// package of each directory.
+    fn named_manifests(&self, packages: &Packages) -> BTreeSet<RepoPath> {
+        let members = packages
+            .members
+            .iter()
+            .flat_map(|member| [member.workspace.clone(), member.package.clone()]);
+        let dependencies = packages.dependencies.iter().flat_map(|dependency| {
+            std::iter::once(dependency.source.clone()).chain(dependency.target.clone())
+        });
+        let directories = packages
+            .roots
+            .keys()
+            .map(|directory| self.paths.manifest_in(directory));
+        members.chain(dependencies).chain(directories).collect()
+    }
+
+    /// The manifests the packages name that are not among the `files` the run lists, which are in the order of their paths: in the
+    /// order of their paths, they are numbered after the last of the files.
+    fn unlisted_among(
+        &self,
+        files: &[ryo_language::FilePath],
+        packages: &Packages,
+    ) -> Vec<RepoPath> {
+        self.named_manifests(packages)
+            .into_iter()
+            .filter(|manifest| {
+                files
+                    .binary_search_by(|each| each.as_ref().cmp(&*manifest.0))
+                    .is_err()
+            })
+            .collect()
+    }
+
+    /// The number of each manifest the packages name: its place among the `files` the run lists, which are in the order of their paths,
+    /// or, for a manifest the run does not list, the place it has after them.
+    fn numbered(
+        &self,
+        files: &[ryo_language::FilePath],
+        packages: &Packages,
+    ) -> BTreeMap<RepoPath, ryo_language::FileId> {
+        let number =
+            |at: ListIndex| ryo_language::FileId::from(u32::try_from(at.0).unwrap_or(u32::MAX));
+        let listed = self
+            .named_manifests(packages)
+            .into_iter()
+            .filter_map(|manifest| {
+                match files.binary_search_by(|each| each.as_ref().cmp(&*manifest.0)) {
+                    Ok(at) => Some((manifest, number(ListIndex(at)))),
+                    // The search answers where the manifest would go: the run does not list it.
+                    Err(_) => None,
+                }
+            });
+        let unlisted = self
+            .unlisted_among(files, packages)
+            .into_iter()
+            .enumerate()
+            .map(|(after, manifest)| (manifest, number(ListIndex(files.len() + after))));
+        listed.chain(unlisted).collect()
     }
 
     fn candidates(&self, supplied: &[ryo_language::ManifestFile]) -> Vec<RepoPath> {

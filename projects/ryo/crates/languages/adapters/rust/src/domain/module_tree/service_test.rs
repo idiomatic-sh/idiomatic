@@ -15,7 +15,7 @@ use crate::domain::rust_targets::types::WrittenPath;
 use ryo_language::Offset;
 
 /// A scenario: a repository of files with their facts, and the crate to draw the tree of.
-type Input = fn() -> Repository;
+type Fixture = fn() -> Repository;
 /// The modules of the tree as `module=files`, then the gaps.
 type Value = &'static str;
 type Failure = ();
@@ -168,23 +168,41 @@ fn a_module_loaded_in_a_cycle() -> Repository {
 }
 
 /// The rows of this part's cases.
+/// The production worker and its substitution control.
+#[derive(Clone, Copy)]
+enum Scenario {
+    /// Original project fixtures.
+    Original(Fixture),
+    /// Swap one project collaborator and compare outcomes.
+    Injected,
+}
+
+/// Case input for the worker fixtures and substitution control.
+type Input = Scenario;
+
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("directory_lookup_uses_the_module_workers_paths"),
+        word: Word::Succeeds,
+        input: || Scenario::Injected,
+        expect: Expect::Value("selected"),
+    },
     Case {
         name: CaseName("a_module_file_owns_its_directory"),
         word: Word::Succeeds,
-        input: || a_module_file_owns_its_directory,
+        input: || Scenario::Original(a_module_file_owns_its_directory),
         expect: Expect::Value("crate=p/src/lib.rs net=p/src/net/mod.rs net::tcp=p/src/net/tcp.rs"),
     },
     Case {
         name: CaseName("a_path_attribute_names_the_file_of_the_module"),
         word: Word::Succeeds,
-        input: || a_path_attribute_names_the_file,
+        input: || Scenario::Original(a_path_attribute_names_the_file),
         expect: Expect::Value("crate=p/src/lib.rs elsewhere=p/shared/x.rs"),
     },
     Case {
         name: CaseName("an_inline_block_has_its_children_in_a_directory_of_its_name"),
         word: Word::Succeeds,
-        input: || an_inline_block_has_its_children_in_a_directory_of_its_name,
+        input: || Scenario::Original(an_inline_block_has_its_children_in_a_directory_of_its_name),
         expect: Expect::Value(
             "crate=p/src/lib.rs outer=p/src/lib.rs outer::leaf=p/src/outer/leaf.rs",
         ),
@@ -192,7 +210,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_module_with_no_file_is_a_gap_in_the_tree"),
         word: Word::Succeeds,
-        input: || a_module_with_no_file,
+        input: || Scenario::Original(a_module_with_no_file),
         expect: Expect::Value(
             "crate=p/src/lib.rs | p/src/lib.rs declares module `b` with no source files",
         ),
@@ -200,7 +218,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_module_with_two_files_is_a_gap_in_the_tree"),
         word: Word::Succeeds,
-        input: || a_module_with_two_files,
+        input: || Scenario::Original(a_module_with_two_files),
         expect: Expect::Value(
             "crate=p/src/lib.rs | p/src/lib.rs declares module `b` with two source files",
         ),
@@ -208,14 +226,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_module_loaded_in_a_cycle_is_a_gap_in_the_tree"),
         word: Word::Succeeds,
-        input: || a_module_loaded_in_a_cycle,
+        input: || Scenario::Original(a_module_loaded_in_a_cycle),
         expect: Expect::Value(
             "crate=p/src/lib.rs again=p/src/lib.rs | p/src/lib.rs declares module `again` as p/src/lib.rs, which is already being loaded",
         ),
     },
 ];
 
-fn subject(made: Input) -> Value {
+fn subject(made: Fixture) -> Value {
     let made = made();
     let files: BTreeSet<RepoPath> = made
         .files
@@ -266,5 +284,113 @@ fn subject(made: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    run(CASES, Word::Succeeds, |input| {
+        Ok(match input {
+            Scenario::Original(fixture) => subject(fixture),
+            Scenario::Injected => directory_lookup_uses_the_module_workers_paths(),
+        })
+    });
+}
+
+/// Retain the repository layout but deny resolution of relative module paths.
+struct NoModules(crate::domain::paths::service::PathsService);
+
+use crate::domain::paths::types::{
+    Asked, Entry, EntryName, Height, Lying, Ownership, Relative, Settlement,
+};
+impl crate::domain::paths::interface::Paths for NoModules {
+    type Selector<I: ryo_language::Instruments> = crate::domain::paths::types::ProjectSelector<I>;
+    fn present<T>(&self, section: Section<T>) -> Option<T> {
+        self.0.present(section)
+    }
+
+    fn directory_of(&self, path: &RepoPath) -> RepoPath {
+        self.0.directory_of(path)
+    }
+
+    fn name_of(&self, path: &RepoPath) -> EntryName {
+        self.0.name_of(path)
+    }
+
+    fn join(&self, directory: &RepoPath, relative: &Relative) -> Option<RepoPath> {
+        self.0.join(directory, relative)
+    }
+
+    fn written(&self, directory: &RepoPath, relative: &Relative) -> RepoPath {
+        self.0.written(directory, relative)
+    }
+
+    fn manifest_in(&self, directory: &RepoPath) -> RepoPath {
+        self.0.manifest_in(directory)
+    }
+
+    fn within(&self, path: &RepoPath, directory: &RepoPath) -> Lying {
+        self.0.within(path, directory)
+    }
+
+    fn stem(&self, file: &RepoPath) -> EntryName {
+        self.0.stem(file)
+    }
+
+    fn owns_directory(&self, file: &RepoPath) -> Ownership {
+        self.0.owns_directory(file)
+    }
+
+    fn lexical_join(&self, _: &RepoPath, _: &Relative) -> Option<RepoPath> {
+        None
+    }
+
+    fn found_above(&self, directory: &RepoPath, height: Height, name: &EntryName) -> RepoPath {
+        self.0.found_above(directory, height, name)
+    }
+
+    fn told<K, V>(&self, asked: &mut Asked<K, V>, key: &K, pending: impl FnOnce() -> V) -> V
+    where
+        K: Ord + Clone,
+        V: Clone,
+    {
+        self.0.told(asked, key, pending)
+    }
+
+    fn settlement_of<K, V>(&self, asked: &Asked<K, V>) -> Settlement
+    where
+        K: Ord,
+    {
+        self.0.settlement_of(asked)
+    }
+
+    fn entries_among(
+        &self,
+        files: &[ryo_language::FilePath],
+        supplied: &[ryo_language::ManifestFile],
+        directory: &RepoPath,
+    ) -> Vec<Entry> {
+        self.0.entries_among(files, supplied, directory)
+    }
+
+    fn fulfil<K, V>(&self, asked: &mut Asked<K, V>, answer: impl FnMut(&K) -> V)
+    where
+        K: Ord,
+    {
+        self.0.fulfil(asked, answer);
+    }
+}
+
+fn directory_lookup_uses_the_module_workers_paths() -> Value {
+    use crate::fixtures::contract::QuietKit;
+    let ordinary = crate::domain::paths::service::PathsService;
+    let root = RepoPath("p/src/lib.rs".into());
+    let child = RepoPath("p/src/leaf.rs".into());
+    let files = BTreeSet::from([root.clone(), child.clone()]);
+    let package = RepoPath("p".into());
+    let known = facts(declares(&["leaf"]), Vec::new());
+    let lookup = |file: &RepoPath| (file == &root).then_some(&known);
+    let complete =
+        ModuleTreeService::new(ordinary, QuietKit).tree(&files, &package, &root, &lookup);
+    let missing = ModuleTreeService::new(NoModules(ordinary), QuietKit)
+        .tree(&files, &package, &root, &lookup);
+    assert!(complete.files.contains_key(&child));
+    assert!(!missing.files.contains_key(&child));
+    assert_eq!(missing.gaps.len(), 1);
+    "selected"
 }

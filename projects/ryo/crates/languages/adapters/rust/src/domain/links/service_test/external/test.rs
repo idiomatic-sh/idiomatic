@@ -92,7 +92,7 @@ fn a_path_through_a_private_module_of_a_library() -> Repository {
 }
 
 /// What a row is given: the parent table's input.
-type Input = super::super::Input;
+type Input = super::super::Fixture;
 /// What a row expects: the parent table's value.
 type Value = super::super::Value;
 /// What a refused row expects: the parent table's failure.

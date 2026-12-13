@@ -135,6 +135,7 @@ impl<I: ryo_language::Instruments, P: Paths> super::interface::ModuleTree
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
+                // Stable measurement name retained across the provider migration.
                 stringify!(TreeBuilder.tree)
             )));
         let mut drawn = ModuleTree {

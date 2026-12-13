@@ -151,3 +151,39 @@ fn decode_symbol(
         Cell::Name(String::new())
     }
 }
+
+/// Token decoder for observing the effect of a substituted syntax reader.
+pub(crate) struct RewrittenText<'a>(pub(crate) &'a std::sync::atomic::AtomicUsize);
+
+impl ryo_language::Decoded for RewrittenText<'_> {
+    fn decoded_at<'e>(
+        &self,
+        _: &'e ryo_language::Elements,
+        _: ryo_language::Position,
+    ) -> ryo_language::DecodedText<'e> {
+        let _previous = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        ryo_language::DecodedText::Text("selected.rs".into())
+    }
+    fn binary64_text<'b>(
+        &self,
+        bits: ryo_language::FloatBits,
+        buffer: &'b mut ryo_language::FloatBuffer,
+    ) -> ryo_language::NameText<'b> {
+        ryo_language::DecodedService.binary64_text(bits, buffer)
+    }
+    fn exact_digits(
+        &self,
+        written: ryo_language::NameText<'_>,
+        bits: ryo_language::FloatBits,
+    ) -> Flag {
+        ryo_language::DecodedService.exact_digits(written, bits)
+    }
+    fn property_at<'e>(
+        &self,
+        elements: &'e ryo_language::Elements,
+        at: ryo_language::Position,
+        property: ryo_language::PropertyId,
+    ) -> ryo_language::DecodedText<'e> {
+        ryo_language::DecodedService.property_at(elements, at, property)
+    }
+}

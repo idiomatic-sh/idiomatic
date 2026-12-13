@@ -8,6 +8,8 @@ use ryo_language::{ByteSlice, FileId, Tree};
 /// Scenarios exercising `FactExtractionService`.
 #[derive(Clone, Copy)]
 enum Scenario {
+    /// Compare the selected syntax reader with the production worker.
+    Injected,
     /// Extracts project notes from a module declaration tree.
     ModuleNote,
 }
@@ -20,16 +22,25 @@ type Value = &'static str;
 /// Case failure type.
 type Failure = ();
 
-const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("extracts_declared_module_into_project_note"),
-    word: Word::Succeeds,
-    input: || Scenario::ModuleNote,
-    expect: Expect::Value("clean,1"),
-}];
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("module_path_uses_the_injected_decoder"),
+        word: Word::Succeeds,
+        input: || Scenario::Injected,
+        expect: Expect::Value("selected"),
+    },
+    Case {
+        name: CaseName("extracts_declared_module_into_project_note"),
+        word: Word::Succeeds,
+        input: || Scenario::ModuleNote,
+        expect: Expect::Value("clean,1"),
+    },
+];
 
 /// Runs one `fact_extraction` test scenario.
 fn subject(scenario: Scenario) -> &'static str {
     match scenario {
+        Scenario::Injected => module_path_uses_the_injected_decoder(),
         Scenario::ModuleNote => {
             let piece = crate::scripted_tree!(SourceFile {
                 Module {
@@ -55,4 +66,37 @@ fn subject(scenario: Scenario) -> &'static str {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+fn module_path_uses_the_injected_decoder() -> Value {
+    use crate::fixtures::{contract::QuietKit, decode::RewrittenText};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let piece = crate::scripted_tree!(SourceFile {
+        Module {
+            Attr { Pound("#"), LBrack("["), KeyValueMeta { Path { Ident("path") }, Eq("="), Literal { String("\"original.rs\"") } }, RBrack("]") },
+            ModKw("mod"), Whitespace(" "),Name{Ident("a")},Semicolon(";")
+        }
+    });
+    let (elements, _symbols, text) = table_of(&piece);
+    let tree = Tree {
+        elements: &elements,
+        source: ByteSlice::from(text.as_bytes()),
+        file: FileId::from(0_u32),
+    };
+    let count = AtomicUsize::new(0);
+    let swapped = super::service::FactExtractionService::new(
+        ryo_language::ElementReadsService,
+        RewrittenText(&count),
+        QuietKit,
+    );
+    let note = swapped.note_of(&tree);
+    assert_eq!(count.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        note.declared
+            .first()
+            .and_then(|item| item.path.as_ref())
+            .map(|path| path.0.as_str()),
+        Some("selected.rs")
+    );
+    "selected"
 }

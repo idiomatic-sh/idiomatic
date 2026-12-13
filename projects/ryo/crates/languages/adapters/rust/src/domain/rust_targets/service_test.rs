@@ -5,8 +5,6 @@ use crate::domain::paths::service::PathsService;
 use crate::domain::paths::types::RepoPath;
 use crate::domain::paths::types::Section;
 use crate::domain::rust_targets::interface::DiscoverTargets as _;
-use crate::domain::rust_targets::interface::RustTargets as _;
-use crate::domain::rust_targets::service::RustTargetsService;
 use crate::domain::rust_targets::types::Build;
 use crate::domain::rust_targets::types::Discovery;
 use crate::domain::rust_targets::types::LibrarySection;
@@ -249,15 +247,17 @@ fn retained() -> Value {
         ),
     ]);
     let mut actual = Vec::new();
-    RustTargetsService
-        .batch(&crate::fixtures::contract::QuietKit)
-        .visit_roots(&files, &roots, |directory, roots| {
+    crate::target_batch(crate::fixtures::contract::QuietKit).visit_roots(
+        &files,
+        &roots,
+        |directory, roots| {
             let names = roots
                 .into_iter()
                 .map(|root| root.0)
                 .collect::<Vec<_>>()
                 .join(",");
             actual.push(format!("{}={names}", directory.0));
-        });
+        },
+    );
     Box::leak(actual.join(";").into_boxed_str())
 }

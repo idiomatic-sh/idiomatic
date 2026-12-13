@@ -349,11 +349,13 @@ pub(crate) struct Library {
     pub name: TargetName,
 }
 
-/// A project operation borrowing the requesting worker's kit.
+/// Project target enumeration bound to the provider's worker.
 #[derive(Debug)]
-pub(crate) struct TargetBatch<'i, I> {
+pub(crate) struct TargetBatch<I, P> {
+    /// Repository path semantics.
+    pub(crate) paths: P,
     /// Instruments selected by the provider.
-    pub(crate) instruments: &'i I,
+    pub(crate) instruments: I,
 }
 
 /// Resolve a package's declared and implicit source locations.
