@@ -61,6 +61,12 @@ where
 {
     RustWalk {
         ports: WalkPorts {
+            builders: ryo_language::BuildersService,
+            expansion_marks: ryo_language::ExpansionMarksService,
+            roles: FieldsService,
+            files: crate::domain::file_view::service::FileViewService,
+            connection: ryo_language::ConnectionService,
+            model: crate::domain::model::service::ModelService,
             fields: FieldsService.classifier(instruments.clone()),
             mentions: crate::mentions(instruments.clone()),
             shapes: crate::rust_shapes(instruments.clone()),
@@ -94,6 +100,12 @@ pub(crate) fn failing_walk()
 -> RustWalk<crate::RustWalkPorts<FailingSyntax, impl NotesPort, QuietKit>> {
     RustWalk {
         ports: WalkPorts {
+            builders: ryo_language::BuildersService,
+            expansion_marks: ryo_language::ExpansionMarksService,
+            roles: FieldsService,
+            files: crate::domain::file_view::service::FileViewService,
+            connection: ryo_language::ConnectionService,
+            model: crate::domain::model::service::ModelService,
             fields: FieldsService.classifier(QuietKit),
             mentions: crate::mentions(QuietKit),
             shapes: crate::rust_shapes(QuietKit),

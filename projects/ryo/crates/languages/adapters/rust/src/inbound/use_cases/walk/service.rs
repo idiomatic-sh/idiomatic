@@ -3,9 +3,8 @@
 //! and the vocabulary Rust states for the whole run.
 
 use super::readers::source_location::composition::SourceLocationItem;
-use super::use_case::{WalkFile, WalkNotes, WalkPorts};
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use super::use_case::{WalkFile, WalkPorts};
+
 use crate::domain::file_view::types::{FileParts, RustWalk};
 use crate::domain::labels::interface::{Labels as _, Vocabulary as _};
 use crate::domain::labels::service::LabelsService;
@@ -46,7 +45,7 @@ macro_rules! written {
                     module_path!(), stringify!(::), stringify!($module)
                 )));
                 file.ensure_elements();
-                FileViewService.fill_relation::<$item>(instruments, &mut file.view, words, rows);
+                file.ports.files.fill_relation::<$item>(instruments, &mut file.view, words, rows);
                 let answer = Fill::Written(match demand {
                     Demand::Columns(_) | Demand::Exists => FillExtent::Asked,
                     Demand::Key { .. } => FillExtent::Whole,
@@ -75,8 +74,17 @@ macro_rules! absent {
     };
 }
 
-impl<S, N, I, F, H, M> Fillers for RustWalk<WalkPorts<S, N, I, F, H, M>>
+impl<S, N, I, F, H, M, B, X, R, V, C, D, L, A> Fillers
+    for RustWalk<WalkPorts<S, N, I, F, H, M, B, X, R, V, C, D, L, A>>
 where
+    B: ryo_language::Builders + Send + Sync + 'static,
+    X: ryo_language::ExpansionMarks + Send + Sync + 'static,
+    R: crate::domain::fields::interface::Fields + Send + Sync + 'static,
+    V: crate::domain::file_view::interface::FileView + Send + Sync + 'static,
+    C: ryo_language::Connection + Send + Sync + 'static,
+    D: crate::domain::model::interface::Model + Send + Sync + 'static,
+    L: crate::domain::language::interface::Language + Send + Sync + 'static,
+    A: crate::domain::fields::interface::ClassifyFields + Send + Sync + 'static,
     F: crate::domain::fact_extraction::interface::ExtractNote + Send + Sync + 'static,
     H: crate::domain::rust_shapes::interface::RustShapes + Send + Sync + 'static,
     M: crate::domain::mention::interface::Mention + Send + Sync + 'static,
@@ -86,7 +94,7 @@ where
 {
     type Instruments = I;
     type File<'f>
-        = WalkFile<'f, WalkNotes<N, F>, I, H, M>
+        = WalkFile<'f, WalkPorts<S, N, I, F, H, M, B, X, R, V, C, D, L, A>, I, H>
     where
         Self: 'f;
 
@@ -301,7 +309,10 @@ where
                     };
                     if relation.name == MENTION.name && relation.columns == MENTION.columns {
                         file.ensure_elements();
-                        Ok(file.mentions.fill(&mut file.view, request.words, *sink))
+                        Ok(file
+                            .ports
+                            .mentions
+                            .fill(&mut file.view, request.words, *sink))
                     } else {
                         Err(WalkError::Unsupported)
                     }
@@ -313,8 +324,8 @@ where
     fn notes() -> ryo_language::FileNotes<Self> {
         ryo_language::FileNotes::FromFile(|file, out| {
             file.ensure_elements();
-            let notes = file.notes;
-            let FileParts { tree, .. } = FileViewService.split(&mut file.view);
+            let notes = &file.ports.notes;
+            let FileParts { tree, .. } = file.ports.files.split(&mut file.view);
             notes.codec.write(&notes.facts.note_of(&tree), out);
         })
     }

@@ -50,8 +50,22 @@ use ryo_language::{
 };
 
 /// Walk collaborators selected by the Rust provider.
-type RustWalkPorts<S, N, I> =
-    WalkPorts<S, N, I, RustExtractor<I>, RustShapeReader<I>, RustMentions<I>>;
+type RustWalkPorts<S, N, I> = WalkPorts<
+    S,
+    N,
+    I,
+    RustExtractor<I>,
+    RustShapeReader<I>,
+    RustMentions<I>,
+    ryo_language::BuildersService,
+    ryo_language::ExpansionMarksService,
+    FieldsService,
+    domain::file_view::service::FileViewService,
+    ryo_language::ConnectionService,
+    domain::model::service::ModelService,
+    domain::language::service::LanguageService<I>,
+    domain::fields::types::FieldClassifier<I>,
+>;
 /// Macro mention readers for one worker.
 type RustMentions<I> = domain::mention::service::MentionService<
     I,
@@ -318,6 +332,12 @@ where
 {
     RustWalk {
         ports: WalkPorts {
+            builders: ryo_language::BuildersService,
+            expansion_marks: ryo_language::ExpansionMarksService,
+            roles: FieldsService,
+            files: domain::file_view::service::FileViewService,
+            connection: ryo_language::ConnectionService,
+            model: domain::model::service::ModelService,
             fields: FieldsService.classifier(instruments.clone()),
             mentions: mentions(instruments.clone()),
             shapes: rust_shapes(instruments.clone()),
