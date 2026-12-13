@@ -12,6 +12,18 @@ use ryo_ryoql::{
 struct Environment;
 
 impl SyntaxEnv for Environment {
+    type Documents = ryo_ryoql::ProgramTextService<
+        ryo_ryoql::ProgramLineService<
+            ryo_ryoql::QuerySyntaxService<
+                ryo_ryoql::QueryTokensService<Self::Instruments>,
+                Self::Instruments,
+            >,
+            ryo_ryoql::QueryTokensService<Self::Instruments>,
+            Self::Instruments,
+        >,
+        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        Self::Instruments,
+    >;
     type Instruments = Off;
 }
 impl CheckEnv for Environment {
@@ -41,7 +53,21 @@ fn input(world: &mut Behavior, name: String) -> Result<(), String> {
 #[when("typecheck runs")]
 fn run(world: &mut Behavior) -> Result<(), ryo_ryoql::QueryBundleError> {
     let checker = CheckService::<Environment>::new(
-        SyntaxService::new(Off),
+        SyntaxService::new(
+            ryo_ryoql::ProgramTextService::new(
+                ryo_ryoql::ProgramLineService::new(
+                    ryo_ryoql::QuerySyntaxService::new(
+                        ryo_ryoql::QueryTokensService::new(Off),
+                        Off,
+                    ),
+                    ryo_ryoql::QueryTokensService::new(Off),
+                    Off,
+                ),
+                ryo_ryoql::ProgramIdentityService::new(Off),
+                Off,
+            ),
+            Off,
+        ),
         CatalogService,
         OperatorCatalogService::new(Off),
         Off,

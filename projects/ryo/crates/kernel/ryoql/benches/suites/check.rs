@@ -16,6 +16,18 @@ use std::marker::PhantomData;
 /// Concrete service types selected for this measured workload.
 pub(crate) struct Environment<I>(PhantomData<I>);
 impl<I: Instruments> SyntaxEnv for Environment<I> {
+    type Documents = ryo_ryoql::ProgramTextService<
+        ryo_ryoql::ProgramLineService<
+            ryo_ryoql::QuerySyntaxService<
+                ryo_ryoql::QueryTokensService<Self::Instruments>,
+                Self::Instruments,
+            >,
+            ryo_ryoql::QueryTokensService<Self::Instruments>,
+            Self::Instruments,
+        >,
+        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        Self::Instruments,
+    >;
     type Instruments = I;
 }
 impl<I: Instruments> CheckEnv for Environment<I> {
@@ -30,7 +42,7 @@ where
     I: Instruments,
 {
     CheckService::new(
-        SyntaxService::new(kit.clone()),
+        SyntaxService::new(grammar(kit.clone()), kit.clone()),
         CatalogService,
         OperatorCatalogService::new(kit.clone()),
         kit,
@@ -364,7 +376,7 @@ pub(crate) fn check_summary(
 pub(crate) const BASE_INPUTS: u16 = 12;
 /// Compose the product parser with the zero-observation adapter.
 pub(crate) fn syntax() -> SyntaxService<Environment<Off>> {
-    SyntaxService::new(Off)
+    SyntaxService::new(grammar(Off), Off)
 }
 
 /// Checked primary query and checker with an isolated summary clock.
@@ -481,4 +493,23 @@ fn phase_rows(capture: &Capture, label: &str) -> Result<Vec<String>, ReplayError
         )));
     }
     Ok(expected)
+}
+
+/// Bind every grammar stage to the recorder used by this fixture.
+pub(crate) fn grammar<I>(kit: I) -> <Environment<I> as SyntaxEnv>::Documents
+where
+    I: Instruments,
+{
+    ryo_ryoql::ProgramTextService::new(
+        ryo_ryoql::ProgramLineService::new(
+            ryo_ryoql::QuerySyntaxService::new(
+                ryo_ryoql::QueryTokensService::new(kit.clone()),
+                kit.clone(),
+            ),
+            ryo_ryoql::QueryTokensService::new(kit.clone()),
+            kit.clone(),
+        ),
+        ryo_ryoql::ProgramIdentityService::new(kit.clone()),
+        kit,
+    )
 }

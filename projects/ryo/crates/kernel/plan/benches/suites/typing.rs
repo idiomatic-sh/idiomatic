@@ -27,7 +27,7 @@ impl CheckEnv for PrepCheckEnv {
 /// Front-check a single request outside the timed measurement region.
 pub(crate) fn check_one(request: QueryRequest) -> Result<CheckedQuery, ReplayError> {
     let checker = CheckService::<PrepCheckEnv>::new(
-        SyntaxService::new(Off),
+        SyntaxService::new(super::kind_check::grammar(), Off),
         CatalogService,
         OperatorCatalogService::new(Off),
         Off,

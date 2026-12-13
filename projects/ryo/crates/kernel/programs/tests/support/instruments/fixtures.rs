@@ -28,6 +28,18 @@ use std::collections::{BTreeMap, HashMap};
 struct ContractSyntaxEnv;
 
 impl SyntaxEnv for ContractSyntaxEnv {
+    type Documents = ryo_ryoql::ProgramTextService<
+        ryo_ryoql::ProgramLineService<
+            ryo_ryoql::QuerySyntaxService<
+                ryo_ryoql::QueryTokensService<Self::Instruments>,
+                Self::Instruments,
+            >,
+            ryo_ryoql::QueryTokensService<Self::Instruments>,
+            Self::Instruments,
+        >,
+        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        Self::Instruments,
+    >;
     type Instruments = instrumentation::Off;
 }
 
@@ -42,7 +54,21 @@ impl Parse for ContractParse {
 
     fn rules(&self, rules: &[&RuleText]) -> Vec<RuleProgram> {
         let parser = ParseService::new(
-            SyntaxService::<ContractSyntaxEnv>::new(instrumentation::Off),
+            SyntaxService::<ContractSyntaxEnv>::new(
+                ryo_ryoql::ProgramTextService::new(
+                    ryo_ryoql::ProgramLineService::new(
+                        ryo_ryoql::QuerySyntaxService::new(
+                            ryo_ryoql::QueryTokensService::new(instrumentation::Off),
+                            instrumentation::Off,
+                        ),
+                        ryo_ryoql::QueryTokensService::new(instrumentation::Off),
+                        instrumentation::Off,
+                    ),
+                    ryo_ryoql::ProgramIdentityService::new(instrumentation::Off),
+                    instrumentation::Off,
+                ),
+                instrumentation::Off,
+            ),
             instrumentation::Off,
         );
         parser.rules(rules)

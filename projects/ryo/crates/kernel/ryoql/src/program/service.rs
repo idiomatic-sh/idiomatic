@@ -1,10 +1,28 @@
 //! Step identity and source document checks.
+use super::interface::StepIdentities;
+use crate::check::errors::CheckError;
+use crate::check::types::{
+    ObservationBindingName, ObservationName, RefusalMessage, RefusedKind, RefusedQuery,
+};
+use crate::program::types::{
+    CatalogDigestState, DigestBlock, DigestBuffered, DigestLength, DigestWords,
+};
 use crate::program::types::{LetStep, WrittenObservation};
 use crate::query_syntax::types::{Expression, Joining, QuerySource, SourceReference};
+use crate::query_tokens::types::QueryTraceSite;
+use crate::query_tokens::types::{Attribution, OwnedSpelling, QuerySpan};
 use crate::query_tokens::types::{QuerySourceId, QueryView, StepIdentity};
+use crate::query_tokens::types::{QueryTrace, SourceBytes, TraceSites};
 use crate::query_tokens::types::{StepIdentified, StepName};
 use crate::syntax::errors::QueryBundleError;
+use crate::syntax::types::{
+    CatalogDigest, CatalogIdentity, IdentityIndex, ModuleIndex, QueryDocuments, QueryModuleCatalog,
+    QueryModuleSource, RyoQlQuery, SourceDocument,
+};
 use instrumentation::Instruments;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
 /// The identity linking assigned to a step name, when it has one.
 #[must_use = "use the returned source information in the calling operation"]
 pub(crate) fn identity_of(identified: StepIdentified) -> Option<StepIdentity> {
@@ -46,18 +64,6 @@ where
 {
     T::from(OwnedSpelling(bytes))
 }
-
-use crate::program::types::{
-    CatalogDigestState, DigestBlock, DigestBuffered, DigestLength, DigestWords,
-};
-use crate::query_tokens::types::QueryTraceSite;
-use crate::query_tokens::types::{QueryTrace, SourceBytes, TraceSites};
-use crate::syntax::types::{
-    CatalogDigest, CatalogIdentity, IdentityIndex, ModuleIndex, QueryDocuments, QueryModuleCatalog,
-    QueryModuleSource, RyoQlQuery, SourceDocument,
-};
-use std::collections::BTreeMap;
-use std::sync::Arc;
 
 impl From<Vec<QueryTraceSite>> for QueryTrace {
     fn from(sites: Vec<QueryTraceSite>) -> Self {
@@ -445,12 +451,6 @@ pub(crate) fn bundle_modules(value: &RyoQlQuery) -> &QueryModuleCatalog {
     &value.as_ref().modules
 }
 
-use crate::check::errors::CheckError;
-use crate::check::types::{
-    ObservationBindingName, ObservationName, RefusalMessage, RefusedKind, RefusedQuery,
-};
-use crate::query_tokens::types::{Attribution, OwnedSpelling, QuerySpan};
-
 impl std::fmt::Display for RefusalMessage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.as_ref().0)
@@ -532,41 +532,9 @@ impl std::fmt::Display for RefusedQuery {
     }
 }
 
-/// Bind root definitions and outputs to source-local step identities.
-pub(crate) struct ProgramIds<'i, I> {
-    /// Instruments supplied by the syntax reader.
-    instruments: &'i I,
-}
-impl<'i, I: Instruments> ProgramIds<'i, I> {
-    /// Borrow the reader's instruments for one assignment pass.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
-    }
-    /// Resolve the emit and every observation after assigning local step identities.
-    pub(crate) fn assign_root(
-        &self,
-        steps: &mut [LetStep],
-        emit: &mut StepName,
-        observations: &mut [WrittenObservation],
-    ) {
-        let point = concat!(module_path!(), stringify!(::assign_root)).into();
-        self.instruments.measure(point, || {
-            assign_step_identities(steps, emit);
-            for output in observations {
-                output.step.1 = identified(
-                    steps
-                        .iter()
-                        .rev()
-                        .find(|step| step.name.0 == output.step.0)
-                        .and_then(|step| identity_of(step.name.1)),
-                );
-            }
-        });
-    }
-}
 /// Gives each definition a source-local identity and binds preceding-step references to that
 /// identity. Unknown and forward references remain unresolved for validation.
-pub(crate) fn assign_step_identities(steps: &mut [LetStep], result: &mut StepName) {
+fn assign_step_identities(steps: &mut [LetStep], result: &mut StepName) {
     for (place, step) in steps.iter_mut().enumerate() {
         step.name.1 = identified(Some(StepIdentity::from(
             u64::try_from(place).unwrap_or(u64::MAX),
@@ -605,5 +573,44 @@ fn resolve_source_step(source: &mut QuerySource, preceding: &[LetStep]) {
                 .find(|candidate| candidate.name.0 == reference.0)
                 .and_then(|candidate| identity_of(candidate.name.1)),
         );
+    }
+}
+
+/// Bind references to local step identities.
+#[derive(Debug)]
+pub struct ProgramIdentityService<I> {
+    /// Root-selected instrumentation.
+    instruments: I,
+}
+impl<I: Instruments> ProgramIdentityService<I> {
+    /// Bind identity assignment to the selected recorder.
+    #[must_use = "use this binder to assign program step identities"]
+    pub const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+impl<I: Instruments> StepIdentities for ProgramIdentityService<I> {
+    fn assign_root(
+        &self,
+        steps: &mut [LetStep],
+        emit: &mut StepName,
+        observations: &mut [WrittenObservation],
+    ) {
+        let point = concat!(module_path!(), stringify!(::assign_root)).into();
+        self.instruments.measure(point, || {
+            assign_step_identities(steps, emit);
+            for output in observations {
+                output.step.1 = identified(
+                    steps
+                        .iter()
+                        .rev()
+                        .find(|step| step.name.0 == output.step.0)
+                        .and_then(|step| identity_of(step.name.1)),
+                );
+            }
+        });
+    }
+    fn assign_fragment(&self, steps: &mut [LetStep], result: &mut StepName) {
+        assign_step_identities(steps, result);
     }
 }

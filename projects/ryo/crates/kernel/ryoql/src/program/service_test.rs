@@ -3,7 +3,11 @@ use crate::{Expression, SourceReference, Syntax as _};
 #[test]
 fn source_names_keep_written_spelling_separate_from_definition_identity() {
     let kit = instrumentation::recording::Recorder::default();
-    let parsed = crate::SyntaxService::<crate::cases::Environment<_>>::new(kit.clone())
+    let reader = crate::SyntaxService::<crate::cases::Environment<_>>::new(
+        crate::cases::grammar(kit.clone()),
+        kit.clone(),
+    );
+    let parsed = reader
         .read(crate::QueryView::from(
             "let rows = select * from \"function\"; let copy = select * from rows; emit copy subject file key(span);",
         ))

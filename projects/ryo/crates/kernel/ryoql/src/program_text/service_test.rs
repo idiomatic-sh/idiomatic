@@ -1,4 +1,5 @@
 //! Whole-document refusals and fragment source ranges.
+use super::interface::ProgramGrammar as _;
 use crate::{Syntax as _, SyntaxError, cases::parser};
 use winnow::Parser as _;
 const FRAGMENT_DOCUMENT: &str = "import nested from \"shared/predicate\";\ninput candidates: relation<id: node, file: file, span: span, line: number>;\nparam inline-pattern: string;\nparam range-pattern: string;\noutput relation<id: node, file: file, span: span>;\nlet violations = select id, file, span from candidates;\nreturn violations;";
@@ -57,8 +58,7 @@ fn fragment_document_reads_typed_signature_nested_import_and_return() {
     use winnow::stream::LocatingSlice;
 
     let parsed = (|cursor: &mut LocatingSlice<&str>| {
-        crate::program_text::service::ProgramReader::new(&instrumentation::Off)
-            .fragment_program(cursor)
+        crate::cases::grammar(instrumentation::Off).fragment_program(cursor)
     })
     .parse(LocatingSlice::new(FRAGMENT_DOCUMENT))
     .expect("fragment has a signature and result");
@@ -451,7 +451,7 @@ fn repeated_syntax_path_preserves_handwritten_projections_and_join_keys() {
 #[test]
 fn root_program_balances_a_complete_read_and_a_missing_emit() {
     let kit = instrumentation::recording::Recorder::default();
-    let reader = super::service::ProgramReader::new(&kit);
+    let reader = crate::cases::grammar(kit.clone());
     let program = reader
         .program(&mut winnow::stream::LocatingSlice::new(crate::cases::ROOT))
         .expect("complete root");
@@ -466,4 +466,151 @@ fn root_program_balances_a_complete_read_and_a_missing_emit() {
     let thread = &snapshot.threads[&std::thread::current().id()];
     let point = &thread.points["ryo_ryoql::program_text::service::program"];
     assert_eq!(point.calls, 2);
+}
+
+/// Distinguish original assignment from rebinding after syntax path expansion.
+struct MarkBindings;
+impl crate::program::interface::StepIdentities for MarkBindings {
+    fn assign_root(
+        &self,
+        steps: &mut [crate::LetStep],
+        emit: &mut crate::StepName,
+        observations: &mut [crate::WrittenObservation],
+    ) {
+        assert_eq!(observations, []);
+        let base = if steps.len() == 1 {
+            100_u64
+        } else {
+            assert_eq!(emit.1, crate::StepIdentified::Assigned(100_u64.into()));
+            200_u64
+        };
+        emit.1 = crate::StepIdentified::Assigned(base.into());
+    }
+    fn assign_fragment(&self, steps: &mut [crate::LetStep], result: &mut crate::StepName) {
+        let base = if steps.len() == 1 {
+            300_u64
+        } else {
+            assert_eq!(result.1, crate::StepIdentified::Assigned(300_u64.into()));
+            400_u64
+        };
+        result.1 = crate::StepIdentified::Assigned(base.into());
+    }
+}
+
+#[test]
+fn selected_binder_receives_both_original_and_desugared_steps() {
+    use crate::{ReadDocuments as _, StepIdentified};
+    use instrumentation::Off;
+    let reader = crate::ProgramTextService::new(
+        crate::ProgramLineService::new(
+            crate::QuerySyntaxService::new(crate::QueryTokensService::new(Off), Off),
+            crate::QueryTokensService::new(Off),
+            Off,
+        ),
+        MarkBindings,
+        Off,
+    );
+    let root = reader
+        .read_program(crate::cases::ROOT.into())
+        .expect("single declaration");
+    let fragment = reader
+        .read_module(crate::cases::FRAGMENT.into())
+        .expect("single declaration");
+    assert_eq!(root.emit.step.1, StepIdentified::Assigned(100_u64.into()));
+    assert_eq!(
+        fragment.result.step.1,
+        StepIdentified::Assigned(300_u64.into())
+    );
+
+    let root_text = r#"let out = syntax_path(from="syntax-tree", kinds=["fn"]); emit out subject file key(span);"#;
+    let fragment_text = concat!(
+        "output relation<id: node>; ",
+        r#"let out = syntax_path(from="syntax-tree", kinds=["fn"]); return out;"#,
+    );
+    let expanded_root = reader
+        .read_program(root_text.into())
+        .expect("expanded root");
+    let expanded_fragment = reader
+        .read_module(fragment_text.into())
+        .expect("expanded fragment");
+    assert_eq!(expanded_root.steps.len(), 3);
+    assert_eq!(expanded_fragment.steps.len(), 3);
+    assert_eq!(
+        expanded_root.emit.step.1,
+        StepIdentified::Assigned(200_u64.into())
+    );
+    assert_eq!(
+        expanded_fragment.result.step.1,
+        StepIdentified::Assigned(400_u64.into())
+    );
+}
+
+/// Assemble previously parsed statements from single-character document markers.
+struct StatementMarkers {
+    root: crate::WrittenProgram,
+    module: crate::FragmentProgram,
+}
+impl
+    crate::program_line::interface::ProgramLines<
+        winnow::stream::LocatingSlice<&str>,
+        winnow::error::ErrMode<winnow::error::ContextError>,
+    > for StatementMarkers
+{
+    fn line(
+        &self,
+        input: &mut winnow::stream::LocatingSlice<&str>,
+    ) -> winnow::ModalResult<crate::program_line::types::ProgramLine> {
+        use crate::program_line::types::ProgramLine;
+        use winnow::stream::Stream as _;
+        Ok(match input.next_token() {
+            Some('s') => ProgramLine::Step(self.root.steps[0].clone()),
+            Some('e') => ProgramLine::Emit(self.root.emit.clone()),
+            other => panic!("unexpected root marker {other:?}"),
+        })
+    }
+    fn fragment_line(
+        &self,
+        input: &mut winnow::stream::LocatingSlice<&str>,
+    ) -> winnow::ModalResult<crate::program_line::types::FragmentLine> {
+        use crate::program_line::types::FragmentLine;
+        use winnow::stream::Stream as _;
+        Ok(match input.next_token() {
+            Some('o') => FragmentLine::Output {
+                signature: self.module.output.clone(),
+                span: self.module.output_span,
+            },
+            Some('s') => FragmentLine::Step(self.module.steps[0].clone()),
+            Some('r') => FragmentLine::Return(self.module.result.clone()),
+            other => panic!("unexpected module marker {other:?}"),
+        })
+    }
+}
+
+#[test]
+fn document_assembly_uses_the_selected_statement_reader() {
+    use crate::ReadDocuments as _;
+    use instrumentation::Off;
+    let standard = crate::cases::grammar(Off);
+    let root = standard
+        .read_program(crate::cases::ROOT.into())
+        .expect("fixture root");
+    let module = standard
+        .read_module(crate::cases::FRAGMENT.into())
+        .expect("fixture fragment");
+    let reader = crate::ProgramTextService::new(
+        StatementMarkers {
+            root: root.clone(),
+            module: module.clone(),
+        },
+        crate::ProgramIdentityService::new(Off),
+        Off,
+    );
+    assert_eq!(
+        reader.read_program("s e".into()).expect("marker root"),
+        root
+    );
+    assert_eq!(
+        reader.read_module("o s r".into()).expect("marker fragment"),
+        module
+    );
 }

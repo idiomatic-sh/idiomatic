@@ -1,4 +1,5 @@
 //! A generic written call preserves the order of its key list.
+use super::interface::DeclarationGrammar as _;
 use crate::{ArgumentValue as Argument, Expression, Syntax as _};
 
 #[test]
@@ -23,7 +24,15 @@ fn step_line_reports_the_original_span_and_emits_the_written_name() {
     use winnow::{Parser as _, stream::LocatingSlice};
     let text = "let rows=project(from=items);";
     let row = (|cursor: &mut LocatingSlice<&str>| {
-        super::service::LineReader::new(&instrumentation::Off).step_line(cursor)
+        crate::ProgramLineService::new(
+            crate::QuerySyntaxService::new(
+                crate::QueryTokensService::new(instrumentation::Off),
+                instrumentation::Off,
+            ),
+            crate::QueryTokensService::new(instrumentation::Off),
+            instrumentation::Off,
+        )
+        .step_line(cursor)
     })
     .parse(LocatingSlice::new(text))
     .expect("valid step");
@@ -35,7 +44,11 @@ fn step_line_reports_the_original_span_and_emits_the_written_name() {
 fn emit_requires_a_key_and_preserves_column_order() {
     use winnow::stream::LocatingSlice;
     let kit = instrumentation::recording::Recorder::default();
-    let reader = super::service::LineReader::new(&kit);
+    let reader = crate::ProgramLineService::new(
+        crate::QuerySyntaxService::new(crate::QueryTokensService::new(kit.clone()), kit.clone()),
+        crate::QueryTokensService::new(kit.clone()),
+        kit.clone(),
+    );
     let emit = reader
         .emit_line(&mut LocatingSlice::new(
             "emit hits subject file key(path, span);",
@@ -55,4 +68,41 @@ fn emit_requires_a_key_and_preserves_column_order() {
         points["ryo_ryoql::program_line::service::emit_line"].calls,
         2
     );
+}
+
+/// Interpret a marker as the fixture expression, independent of the normal call syntax.
+struct Marker(Expression);
+impl
+    crate::query_syntax::interface::QueryExpressions<
+        winnow::stream::LocatingSlice<&str>,
+        winnow::error::ErrMode<winnow::error::ContextError>,
+    > for Marker
+{
+    fn expression(
+        &self,
+        input: &mut winnow::stream::LocatingSlice<&str>,
+    ) -> winnow::ModalResult<Expression> {
+        use winnow::Parser as _;
+        '?'.void().parse_next(input)?;
+        Ok(self.0.clone())
+    }
+}
+
+#[test]
+fn line_reader_uses_the_selected_expression_grammar() {
+    use instrumentation::Off;
+    use winnow::stream::LocatingSlice;
+    let fixture = crate::cases::parser()
+        .read(crate::cases::ROOT.into())
+        .expect("fixture");
+    let expected = &fixture.steps[0].expression;
+    let reader = crate::ProgramLineService::new(
+        Marker(expected.clone()),
+        crate::QueryTokensService::new(Off),
+        Off,
+    );
+    let mut cursor = LocatingSlice::new("let replacement=?; next");
+    let step = reader.step_line(&mut cursor).expect("marker accepted");
+    assert_eq!(&step.expression, expected);
+    assert_eq!(cursor.as_ref(), &" next");
 }

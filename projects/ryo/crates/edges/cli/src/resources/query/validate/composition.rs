@@ -23,9 +23,21 @@ use super::command::ValidateCommand;
 
 /// Static [`SyntaxEnv`] binding the CLI's injected measuring kit `I`.
 #[derive(Debug)]
-struct ValidateSyntax<I>(PhantomData<fn() -> I>);
+pub(super) struct ValidateSyntax<I>(PhantomData<fn() -> I>);
 
 impl<I: Instruments> SyntaxEnv for ValidateSyntax<I> {
+    type Documents = ryo_ryoql::ProgramTextService<
+        ryo_ryoql::ProgramLineService<
+            ryo_ryoql::QuerySyntaxService<
+                ryo_ryoql::QueryTokensService<Self::Instruments>,
+                Self::Instruments,
+            >,
+            ryo_ryoql::QueryTokensService<Self::Instruments>,
+            Self::Instruments,
+        >,
+        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        Self::Instruments,
+    >;
     type Instruments = I;
 }
 
@@ -60,6 +72,28 @@ impl<I: Instruments> LowerEnv for ValidateLower<I> {
     type Instruments = I;
 }
 
+/// Bind the validation command's document reader to its recorder.
+pub(super) fn build_syntax<I>(kit: I) -> SyntaxService<ValidateSyntax<I>>
+where
+    I: Instruments,
+{
+    SyntaxService::<ValidateSyntax<I>>::new(
+        ryo_ryoql::ProgramTextService::new(
+            ryo_ryoql::ProgramLineService::new(
+                ryo_ryoql::QuerySyntaxService::new(
+                    ryo_ryoql::QueryTokensService::new(kit.clone()),
+                    kit.clone(),
+                ),
+                ryo_ryoql::QueryTokensService::new(kit.clone()),
+                kit.clone(),
+            ),
+            ryo_ryoql::ProgramIdentityService::new(kit.clone()),
+            kit.clone(),
+        ),
+        kit,
+    )
+}
+
 /// Builds a composed [`ValidateCommand`] over the edge's registered languages, render, and kit.
 #[must_use = "invoke run() or answer() on the returned ValidateCommand"]
 pub(crate) fn build<I>(
@@ -69,7 +103,7 @@ where
     I: Instruments,
 {
     let kit = edge.kit.clone();
-    let syntax = SyntaxService::<ValidateSyntax<I>>::new(kit.clone());
+    let syntax = build_syntax(kit.clone());
     let operators = OperatorCatalogService::new(kit.clone());
     let check = CheckService::<ValidateCheck<I>>::new(
         syntax,

@@ -3,7 +3,8 @@
 
 use super::types::{MeasuredValidation, Validator};
 use crate::domain::language::types::LanguageRegistrations;
-use crate::domain::wiring::types::{SdkCheckEnv, SdkLowerEnv, SdkSyntaxEnv, SharedSyntax};
+use crate::domain::wiring::types::{SdkLowerEnv, SharedSyntax};
+use core::marker::PhantomData;
 use instrumentation::{Instruments, Off as InstrumentsOff};
 use ryo_language::{LanguagePortService, Languages};
 use ryo_operators::{
@@ -17,11 +18,64 @@ use ryo_relations::catalog::service::CatalogReader;
 use ryo_relations::description::service::DescriptionReader;
 use ryo_relations::terms::service::VocabularyReader;
 use ryo_relations::{CatalogService, DescriptionService};
-use ryo_ryoql::{CheckService, SyntaxService};
+use ryo_ryoql::{CheckEnv, CheckService, SyntaxEnv, SyntaxService};
 use ryo_validate::domain::validation_languages::interface::ValidationLanguages;
 use ryo_validate::inbound::use_cases::validate::service::ValidationLanguagesService;
 use ryo_validate::{CheckPort, JudgePort};
 use std::sync::Arc;
+
+/// Static [`SyntaxEnv`] binding the SDK's injected measuring kit `I`.
+#[derive(Debug)]
+pub(super) struct ValidateSyntax<I>(PhantomData<fn() -> I>);
+
+impl<I: Instruments> SyntaxEnv for ValidateSyntax<I> {
+    type Documents = ryo_ryoql::ProgramTextService<
+        ryo_ryoql::ProgramLineService<
+            ryo_ryoql::QuerySyntaxService<
+                ryo_ryoql::QueryTokensService<Self::Instruments>,
+                Self::Instruments,
+            >,
+            ryo_ryoql::QueryTokensService<Self::Instruments>,
+            Self::Instruments,
+        >,
+        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        Self::Instruments,
+    >;
+    type Instruments = I;
+}
+
+/// Static [`CheckEnv`] binding syntax, relation catalog, operator catalog, and kit `I`.
+#[derive(Debug)]
+struct ValidateCheck<I>(PhantomData<fn() -> I>);
+
+impl<I: Instruments> CheckEnv for ValidateCheck<I> {
+    type Syntax = SharedSyntax<SyntaxService<ValidateSyntax<I>>>;
+    type Catalog = CatalogService;
+    type Operators = OperatorCatalogService<I>;
+    type Instruments = I;
+}
+
+/// Bind the validation command's document reader to its recorder.
+pub(super) fn build_syntax<I>(kit: I) -> SyntaxService<ValidateSyntax<I>>
+where
+    I: Instruments,
+{
+    SyntaxService::<ValidateSyntax<I>>::new(
+        ryo_ryoql::ProgramTextService::new(
+            ryo_ryoql::ProgramLineService::new(
+                ryo_ryoql::QuerySyntaxService::new(
+                    ryo_ryoql::QueryTokensService::new(kit.clone()),
+                    kit.clone(),
+                ),
+                ryo_ryoql::QueryTokensService::new(kit.clone()),
+                kit.clone(),
+            ),
+            ryo_ryoql::ProgramIdentityService::new(kit.clone()),
+            kit.clone(),
+        ),
+        kit,
+    )
+}
 
 /// Supplied collaborator parts wired by [`compose`].
 pub(crate) struct QueryValidateParts<C, J, L, K> {
@@ -63,10 +117,14 @@ where
     I: Instruments,
 {
     let kit = languages.kit;
-    let syntax = SharedSyntax(Arc::new(SyntaxService::<SdkSyntaxEnv<I>>::new(kit.clone())));
+    let syntax = SharedSyntax(Arc::new(build_syntax(kit.clone())));
     let operators = OperatorCatalogService::new(kit.clone());
-    let check =
-        CheckService::<SdkCheckEnv<I>>::new(syntax, CatalogService, operators.clone(), kit.clone());
+    let check = CheckService::<ValidateCheck<I>>::new(
+        syntax,
+        CatalogService,
+        operators.clone(),
+        kit.clone(),
+    );
     let lower = LowerService::<SdkLowerEnv<I>>::new(LowerParts {
         catalog: CatalogService,
         operators: operators.clone(),

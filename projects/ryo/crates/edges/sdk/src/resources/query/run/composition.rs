@@ -997,9 +997,7 @@ impl<K: Instruments> RunComposer<K> {
 
     /// Builds every kernel service once for `self.kit`.
     fn build_kernel_services(&self) -> KernelServices<K> {
-        let syntax = SharedSyntax(Arc::new(SyntaxService::<SdkSyntaxEnv<K>>::new(
-            self.kit.clone(),
-        )));
+        let syntax = SharedSyntax(Arc::new(build_syntax(self.kit.clone())));
         let compare = CompareService::new(self.kit.clone());
         let operators = OperatorCatalogService::new(self.kit.clone());
         let kernels = KernelsService::new(compare.clone(), self.kit.clone());
@@ -1552,5 +1550,43 @@ where
         languages,
         pool,
         memory_port,
+    )
+}
+
+impl<K: Instruments> ryo_ryoql::SyntaxEnv for SdkSyntaxEnv<K> {
+    type Documents = ryo_ryoql::ProgramTextService<
+        ryo_ryoql::ProgramLineService<
+            ryo_ryoql::QuerySyntaxService<
+                ryo_ryoql::QueryTokensService<Self::Instruments>,
+                Self::Instruments,
+            >,
+            ryo_ryoql::QueryTokensService<Self::Instruments>,
+            Self::Instruments,
+        >,
+        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        Self::Instruments,
+    >;
+    type Instruments = K;
+}
+
+/// Bind the run command's document reader to its recorder.
+pub(super) fn build_syntax<I>(kit: I) -> SyntaxService<SdkSyntaxEnv<I>>
+where
+    I: Instruments,
+{
+    SyntaxService::<SdkSyntaxEnv<I>>::new(
+        ryo_ryoql::ProgramTextService::new(
+            ryo_ryoql::ProgramLineService::new(
+                ryo_ryoql::QuerySyntaxService::new(
+                    ryo_ryoql::QueryTokensService::new(kit.clone()),
+                    kit.clone(),
+                ),
+                ryo_ryoql::QueryTokensService::new(kit.clone()),
+                kit.clone(),
+            ),
+            ryo_ryoql::ProgramIdentityService::new(kit.clone()),
+            kit.clone(),
+        ),
+        kit,
     )
 }

@@ -145,6 +145,18 @@ where
 pub(crate) struct CliSyntax<I>(PhantomData<fn() -> I>);
 
 impl<I: Instruments> SyntaxEnv for CliSyntax<I> {
+    type Documents = ryo_ryoql::ProgramTextService<
+        ryo_ryoql::ProgramLineService<
+            ryo_ryoql::QuerySyntaxService<
+                ryo_ryoql::QueryTokensService<Self::Instruments>,
+                Self::Instruments,
+            >,
+            ryo_ryoql::QueryTokensService<Self::Instruments>,
+            Self::Instruments,
+        >,
+        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        Self::Instruments,
+    >;
     type Instruments = I;
 }
 
@@ -480,12 +492,34 @@ where
     prepare: CliPrepare<I>,
 }
 
+/// Bind the run command's document reader to its recorder.
+pub(super) fn build_syntax<I>(kit: I) -> SyntaxService<CliSyntax<I>>
+where
+    I: Instruments,
+{
+    SyntaxService::<CliSyntax<I>>::new(
+        ryo_ryoql::ProgramTextService::new(
+            ryo_ryoql::ProgramLineService::new(
+                ryo_ryoql::QuerySyntaxService::new(
+                    ryo_ryoql::QueryTokensService::new(kit.clone()),
+                    kit.clone(),
+                ),
+                ryo_ryoql::QueryTokensService::new(kit.clone()),
+                kit.clone(),
+            ),
+            ryo_ryoql::ProgramIdentityService::new(kit.clone()),
+            kit.clone(),
+        ),
+        kit,
+    )
+}
+
 /// Composes the shared RyoQL/plan/operator tools once per run.
 fn build_query_tools<I>(kit: &I) -> QueryTools<I>
 where
     I: Instruments,
 {
-    let syntax = SharedSyntax(Arc::new(SyntaxService::<CliSyntax<I>>::new(kit.clone())));
+    let syntax = SharedSyntax(Arc::new(build_syntax(kit.clone())));
     let compare = CompareService::new(kit.clone());
     let operators = OperatorCatalogService::new(kit.clone());
     let kernels = KernelsService::new(compare.clone(), kit.clone());

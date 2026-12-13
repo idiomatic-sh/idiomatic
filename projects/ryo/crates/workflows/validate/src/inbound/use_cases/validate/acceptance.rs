@@ -71,6 +71,18 @@ impl Instruments for BddInstruments {
 /// Syntax environment for building real `CheckedQuery` values in BDD steps.
 struct BddSyntaxEnv;
 impl SyntaxEnv for BddSyntaxEnv {
+    type Documents = ryo_ryoql::ProgramTextService<
+        ryo_ryoql::ProgramLineService<
+            ryo_ryoql::QuerySyntaxService<
+                ryo_ryoql::QueryTokensService<Self::Instruments>,
+                Self::Instruments,
+            >,
+            ryo_ryoql::QueryTokensService<Self::Instruments>,
+            Self::Instruments,
+        >,
+        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        Self::Instruments,
+    >;
     type Instruments = BddInstruments;
 }
 
@@ -105,7 +117,21 @@ impl LowerEnv for BddLowerEnv {
 /// Builds a real `CheckService` for BDD fixture preparation and `locate` verification.
 fn bdd_check_service() -> CheckService<BddCheckEnv> {
     CheckService::new(
-        SyntaxService::new(BddInstruments),
+        SyntaxService::new(
+            ryo_ryoql::ProgramTextService::new(
+                ryo_ryoql::ProgramLineService::new(
+                    ryo_ryoql::QuerySyntaxService::new(
+                        ryo_ryoql::QueryTokensService::new(BddInstruments),
+                        BddInstruments,
+                    ),
+                    ryo_ryoql::QueryTokensService::new(BddInstruments),
+                    BddInstruments,
+                ),
+                ryo_ryoql::ProgramIdentityService::new(BddInstruments),
+                BddInstruments,
+            ),
+            BddInstruments,
+        ),
         CatalogService,
         OperatorCatalogService::new(BddInstruments),
         BddInstruments,

@@ -108,6 +108,18 @@ impl Instruments for InnerOff {
 struct PointSyntaxEnv;
 
 impl SyntaxEnv for PointSyntaxEnv {
+    type Documents = ryo_ryoql::ProgramTextService<
+        ryo_ryoql::ProgramLineService<
+            ryo_ryoql::QuerySyntaxService<
+                ryo_ryoql::QueryTokensService<Self::Instruments>,
+                Self::Instruments,
+            >,
+            ryo_ryoql::QueryTokensService<Self::Instruments>,
+            Self::Instruments,
+        >,
+        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        Self::Instruments,
+    >;
     type Instruments = InnerOff;
 }
 
@@ -274,7 +286,21 @@ fn assert_balanced(events: &[RecordedEvent]) {
 /// Build the production checker with internal clocks disabled for point isolation.
 fn point_checker() -> CheckService<PointCheckEnv> {
     CheckService::<PointCheckEnv>::new(
-        SyntaxService::new(InnerOff),
+        SyntaxService::new(
+            ryo_ryoql::ProgramTextService::new(
+                ryo_ryoql::ProgramLineService::new(
+                    ryo_ryoql::QuerySyntaxService::new(
+                        ryo_ryoql::QueryTokensService::new(InnerOff),
+                        InnerOff,
+                    ),
+                    ryo_ryoql::QueryTokensService::new(InnerOff),
+                    InnerOff,
+                ),
+                ryo_ryoql::ProgramIdentityService::new(InnerOff),
+                InnerOff,
+            ),
+            InnerOff,
+        ),
         CatalogService,
         OperatorCatalogService::new(InnerOff),
         InnerOff,

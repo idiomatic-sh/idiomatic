@@ -11,7 +11,10 @@ use instrumentation::{Off, recording::Recorder};
 fn check_parsed_equals_check_and_reads_only_the_root() {
     let kit = Recorder::default();
     let parser = ParseService::new(
-        SyntaxService::<Environment<Recorder>>::new(kit.clone()),
+        SyntaxService::<Environment<Recorder>>::new(
+            crate::cases::grammar(kit.clone()),
+            kit.clone(),
+        ),
         kit.clone(),
     );
     let check = checker(kit.clone());

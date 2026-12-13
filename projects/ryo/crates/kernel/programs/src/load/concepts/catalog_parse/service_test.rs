@@ -42,7 +42,7 @@ fn rule_src<'a>(rule: &'a RuleId, text: &'a RuleText, ordinal: RuleOrdinal) -> R
 /// Parse [`SAMPLE_QUERY`] into a [`SharedProgram`] for mock responses.
 fn sample_program() -> SharedProgram {
     SharedProgram::from(
-        SyntaxService::<TestEnv>::new(Off)
+        SyntaxService::<TestEnv>::new(crate::cases::grammar(), Off)
             .read(QueryView::from(SAMPLE_QUERY))
             .unwrap_or_else(|err| panic!("{err}")),
     )
@@ -421,10 +421,13 @@ fn closure_runs_every_partition_and_empty_input_through_the_owner() {
     assert_eq!(parse.module_calls.load(Ordering::Relaxed), 0);
 
     let bad_cat = single_module_catalog("broken-frag", "not valid syntax");
-    let unread = ParseService::new(SyntaxService::<TestEnv>::new(Off), Off)
-        .modules(&bad_cat)
-        .err()
-        .unwrap_or_else(|| panic!("expected unread fragment"));
+    let unread = ParseService::new(
+        SyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
+        Off,
+    )
+    .modules(&bad_cat)
+    .err()
+    .unwrap_or_else(|| panic!("expected unread fragment"));
     *lock(&parse.module_error) = Some(unread.clone());
     let id = rule_id("mod-rule");
     let text = RuleText::Written("emit rows;".to_owned().into());

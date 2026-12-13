@@ -38,6 +38,8 @@ impl Instruments for ValidateKit {
 /// Input for one `validate` unit test row.
 #[derive(Clone, Copy, Debug)]
 enum ValidateInput {
+    /// Recorder coverage of the selected root and module grammars.
+    Grammar,
     /// Validate a query string against an uninstrumented bundle.
     Query(&'static str),
     /// Validate a query string against an instrumented `LanguageRegistrations<ValidateKit>` via
@@ -52,6 +54,8 @@ enum ValidateInput {
 /// Summary verdict compared in `CASES`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum ValidateVerdict {
+    /// Recorder coverage of the selected root and module grammars.
+    Grammar,
     /// Accepted with exact step count.
     Valid {
         /// Exact reported step count.
@@ -86,6 +90,12 @@ type Failure = ValidateFailure;
 
 /// Rows proving `query::validate`, `query::validate_with`, and `query::operator_word`.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("the_command_recorder_reaches_root_and_module_grammar_stages"),
+        word: Word::Succeeds,
+        input: || ValidateInput::Grammar,
+        expect: Expect::Value(ValidateVerdict::Grammar),
+    },
     Case {
         name: CaseName(
             "validates a query bundled via query_module_source_try_new and with_modules",
@@ -145,6 +155,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Runs one validation or operator-word case.
 fn subject(input: ValidateInput) -> Result<ValidateVerdict, ValidateFailure> {
     match input {
+        ValidateInput::Grammar => {
+            crate::cases::check_grammar(super::composition::build_syntax);
+            Ok(ValidateVerdict::Grammar)
+        }
         ValidateInput::OperatorWord => {
             let word = operator_word(OperatorName::Select);
             Ok(ValidateVerdict::WordMatches(<&str>::from(word)))

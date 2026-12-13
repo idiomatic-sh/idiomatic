@@ -48,15 +48,18 @@ fn checker_accepts_its_collaborators_in_a_const_constructor() {
     use crate::{CheckService, SyntaxService, cases::Environment};
     use instrumentation::Off;
     use ryo_operators::operator_catalog::service::OperatorCatalogService;
-    const fn bind(operators: OperatorCatalogService<Off>) -> CheckService<Environment<Off>> {
+    const fn bind(
+        grammar: <Environment<Off> as crate::SyntaxEnv>::Documents,
+        operators: OperatorCatalogService<Off>,
+    ) -> CheckService<Environment<Off>> {
         CheckService::new(
-            SyntaxService::new(Off),
+            SyntaxService::new(grammar, Off),
             ryo_relations::CatalogService,
             operators,
             Off,
         )
     }
-    let check = bind(OperatorCatalogService::new(Off));
+    let check = bind(crate::cases::grammar(Off), OperatorCatalogService::new(Off));
     let query = check
         .check(request(crate::cases::ROOT, &catalog(&[])))
         .expect("plain root");

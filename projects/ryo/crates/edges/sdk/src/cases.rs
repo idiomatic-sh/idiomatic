@@ -103,3 +103,44 @@ where
         failed.concat()
     );
 }
+
+/// Check that a command's chosen grammar reports both paths to its supplied recorder.
+pub(crate) fn check_grammar<S>(build: impl FnOnce(instrumentation::recording::Recorder) -> S)
+where
+    S: ryo_ryoql::Syntax,
+{
+    use ryo_ryoql::{QuerySourceId, QueryView};
+    let kit = instrumentation::recording::Recorder::default();
+    let reader = build(kit.clone());
+    let _program = reader
+        .read("let hits = source(); emit hits subject file key(file);".into())
+        .expect("root with a call");
+    let _module = reader
+        .read_fragment(
+            &QuerySourceId::from(QueryView::from("lib.ryoql")),
+            r#"output relation<file:file>; let hits=select file from "function"; return hits;"#
+                .into(),
+        )
+        .expect("named fragment with a select");
+    let snapshot = kit.snapshot().expect("balanced document reads");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    for point in [
+        "ryoql.syntax.read",
+        "ryoql.syntax.fragment",
+        "ryo_ryoql::program_text::service::program",
+        "ryo_ryoql::program_text::service::fragment_program",
+        "ryo_ryoql::program_line::service::emit_line",
+        "ryo_ryoql::query_tokens::service::call",
+        "ryo_ryoql::program::service::assign_root",
+    ] {
+        assert_eq!(
+            points.get(point).map(|sample| sample.calls),
+            Some(1),
+            "{point}"
+        );
+    }
+    assert_eq!(
+        points["ryo_ryoql::query_syntax::service::expression"].calls,
+        2
+    );
+}

@@ -15,7 +15,6 @@ use ryo_relations::{CatalogService, DescriptionService, KindVocabularies};
 use ryo_ryoql::check::service::CheckEnv;
 use ryo_ryoql::syntax::errors::SyntaxError;
 use ryo_ryoql::syntax::interface::Syntax;
-use ryo_ryoql::syntax::service::SyntaxEnv;
 use ryo_ryoql::syntax::types::{
     FragmentProgram, ParsedQueryBundle, QuerySourceId, QueryView, RyoQlQuery, WrittenProgram,
 };
@@ -125,13 +124,9 @@ impl<T: Lower> Lower for SharedLower<T> {
     }
 }
 
-/// Static [`SyntaxEnv`] binding the SDK's injected measurement kit `K`.
+/// The SDK run composition module selects this grammar for program loading and checking.
 #[derive(Debug)]
 pub(crate) struct SdkSyntaxEnv<K>(PhantomData<K>);
-
-impl<K: Instruments> SyntaxEnv for SdkSyntaxEnv<K> {
-    type Instruments = K;
-}
 
 /// Static [`CheckEnv`] binding shared syntax, relation catalog, operator catalog, and kit `K`.
 #[derive(Debug)]

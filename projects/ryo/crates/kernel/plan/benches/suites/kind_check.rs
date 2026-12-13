@@ -76,6 +76,18 @@ where
 pub(crate) struct PrepSyntaxEnv;
 
 impl SyntaxEnv for PrepSyntaxEnv {
+    type Documents = ryo_ryoql::ProgramTextService<
+        ryo_ryoql::ProgramLineService<
+            ryo_ryoql::QuerySyntaxService<
+                ryo_ryoql::QueryTokensService<Self::Instruments>,
+                Self::Instruments,
+            >,
+            ryo_ryoql::QueryTokensService<Self::Instruments>,
+            Self::Instruments,
+        >,
+        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        Self::Instruments,
+    >;
     type Instruments = Off;
 }
 
@@ -213,7 +225,7 @@ pub(crate) fn load_inputs(capture: &Capture) -> Result<CorpusInputs, ReplayError
             .ok_or_else(|| ReplayError::new("missing root fragment list"))?;
         roots.push((id.to_owned(), file.to_owned(), frags.to_owned()));
     }
-    let parser = ParseService::new(SyntaxService::<PrepSyntaxEnv>::new(Off), Off);
+    let parser = ParseService::new(SyntaxService::<PrepSyntaxEnv>::new(grammar(), Off), Off);
     let shared_catalog = catalog_from(capture, "fragments.list")?;
     let parsed_modules = parser
         .modules(&shared_catalog)
@@ -437,7 +449,7 @@ pub(crate) fn control_pack(capture: &Capture, paths: &[&str]) -> Result<CorpusIn
             "control pack exceeds the captured root count",
         ));
     }
-    let parser = ParseService::new(SyntaxService::<PrepSyntaxEnv>::new(Off), Off);
+    let parser = ParseService::new(SyntaxService::<PrepSyntaxEnv>::new(grammar(), Off), Off);
     let roots = paths
         .iter()
         .map(|path| {
@@ -456,10 +468,23 @@ pub(crate) fn control_pack(capture: &Capture, paths: &[&str]) -> Result<CorpusIn
 /// Load the control module in isolation so the root has a single fragment instance.
 pub(crate) fn fragment_inputs(capture: &Capture) -> Result<CorpusInputs, ReplayError> {
     let mut inputs = control_inputs(capture, "controls/invoke.ryoql")?;
-    let parser = ParseService::new(SyntaxService::<PrepSyntaxEnv>::new(Off), Off);
+    let parser = ParseService::new(SyntaxService::<PrepSyntaxEnv>::new(grammar(), Off), Off);
     let catalog = catalog_from(capture, "controls/module.list")?;
     inputs.pack.fragments = parser
         .modules(&catalog)
         .map_err(|error| ReplayError::new(error.to_string()))?;
     Ok(inputs)
+}
+
+/// Wire the grammar for this fixture.
+pub(crate) const fn grammar() -> <PrepSyntaxEnv as SyntaxEnv>::Documents {
+    ryo_ryoql::ProgramTextService::new(
+        ryo_ryoql::ProgramLineService::new(
+            ryo_ryoql::QuerySyntaxService::new(ryo_ryoql::QueryTokensService::new(Off), Off),
+            ryo_ryoql::QueryTokensService::new(Off),
+            Off,
+        ),
+        ryo_ryoql::ProgramIdentityService::new(Off),
+        Off,
+    )
 }

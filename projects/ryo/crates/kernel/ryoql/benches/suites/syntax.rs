@@ -37,7 +37,7 @@ pub(crate) fn expected(capture: &Capture, prefix: &str) -> Result<Vec<String>, R
 impl<I: Instruments> ReplayCase<I> for SyntaxReplay<I> {
     const OPERATION: OperationId = OperationId::new("ryoql.syntax.root");
     type Prepared = Roots<I>;
-    type Expected = (Vec<String>, Vec<String>);
+    type Expected = RootRows;
     type Output<'a>
         = Vec<(
         &'a ryo_ryoql::QuerySourceId,
@@ -51,7 +51,7 @@ impl<I: Instruments> ReplayCase<I> for SyntaxReplay<I> {
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         Ok(Preparation {
             prepared: Roots {
-                parser: SyntaxService::new(kit),
+                parser: SyntaxService::new(super::check::grammar(kit.clone()), kit),
                 requests: documents(capture)?,
             },
             expected: (expected(capture, "ROOT\t")?, expected(capture, "STEP\t")?),
@@ -193,24 +193,21 @@ impl<I: Instruments> ReplayCase<I> for ReadReplay<I> {
         &'a ryo_ryoql::QuerySourceId,
         Result<WrittenProgram, ryo_ryoql::SyntaxError>,
     );
-    type Expected = (Vec<String>, Vec<String>);
+    type Expected = RootRows;
     fn prepare(
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let request = documents(capture)?
-            .into_iter()
-            .next()
-            .ok_or_else(|| ReplayError::new("missing primary root"))?;
-        let id = root_id(&request.text);
-        let roots = expected(capture, &format!("ROOT\t{id}\t"))?;
-        let steps = expected(capture, &format!("STEP\t{id}\t"))?;
+        let Preparation {
+            prepared: request,
+            expected,
+        } = primary(capture)?;
         Ok(Preparation {
             prepared: ReadInput {
-                parser: SyntaxService::new(kit),
+                parser: SyntaxService::new(super::check::grammar(kit.clone()), kit),
                 request,
             },
-            expected: (roots, steps),
+            expected,
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -240,9 +237,29 @@ pub(crate) fn written_call(
     }
     Ok(Preparation {
         prepared: ReadInput {
-            parser: SyntaxService::new(kit),
+            parser: SyntaxService::new(super::check::grammar(kit.clone()), kit),
             request: crate::fixtures::invocation(capture)?,
         },
         expected,
+    })
+}
+
+/// Root and ordered step rows from the independent capture.
+type RootRows = (Vec<String>, Vec<String>);
+
+/// Restore the same primary root and independent oracle for both reader layers.
+pub(crate) fn primary(
+    capture: &Capture,
+) -> Result<Preparation<QueryRequest, RootRows>, ReplayError> {
+    let request = documents(capture)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| ReplayError::new("missing primary root"))?;
+    let id = root_id(&request.text);
+    let roots = expected(capture, &format!("ROOT\t{id}\t"))?;
+    let steps = expected(capture, &format!("STEP\t{id}\t"))?;
+    Ok(Preparation {
+        prepared: request,
+        expected: (roots, steps),
     })
 }

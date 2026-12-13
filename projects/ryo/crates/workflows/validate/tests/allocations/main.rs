@@ -69,6 +69,18 @@ impl Instruments for AllocOff {
 struct AllocSyntaxEnv;
 
 impl SyntaxEnv for AllocSyntaxEnv {
+    type Documents = ryo_ryoql::ProgramTextService<
+        ryo_ryoql::ProgramLineService<
+            ryo_ryoql::QuerySyntaxService<
+                ryo_ryoql::QueryTokensService<Self::Instruments>,
+                Self::Instruments,
+            >,
+            ryo_ryoql::QueryTokensService<Self::Instruments>,
+            Self::Instruments,
+        >,
+        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        Self::Instruments,
+    >;
     type Instruments = AllocOff;
 }
 
@@ -252,7 +264,7 @@ fn validate_allocations_scale_linearly_n_vs_4n() {
     let _profiler = dhat::Profiler::builder().testing().build();
 
     let check_svc = CheckService::<AllocCheckEnv>::new(
-        SyntaxService::new(AllocOff),
+        build_alloc_syntax(),
         CatalogService,
         OperatorCatalogService::new(AllocOff),
         AllocOff,
@@ -339,4 +351,23 @@ fn validate_allocations_scale_linearly_n_vs_4n() {
         small.blocks,
         quad.blocks
     );
+}
+
+/// Assemble the syntax grammar for the allocation fixture.
+const fn build_alloc_syntax() -> SyntaxService<AllocSyntaxEnv> {
+    SyntaxService::new(
+        ryo_ryoql::ProgramTextService::new(
+            ryo_ryoql::ProgramLineService::new(
+                ryo_ryoql::QuerySyntaxService::new(
+                    ryo_ryoql::QueryTokensService::new(AllocOff),
+                    AllocOff,
+                ),
+                ryo_ryoql::QueryTokensService::new(AllocOff),
+                AllocOff,
+            ),
+            ryo_ryoql::ProgramIdentityService::new(AllocOff),
+            AllocOff,
+        ),
+        AllocOff,
+    )
 }

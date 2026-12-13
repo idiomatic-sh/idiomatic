@@ -1,9 +1,10 @@
 //! Replay a truncated assignment refusal and compare checked syntax paths with pinned linked plans.
-use super::check::{Environment, checker};
+use super::check::{Environment, checker, grammar};
 use crate::fixtures::text;
 use instrumentation::Instruments;
 use ryo_operators::SourceAlias;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use ryo_ryoql::syntax::service::{modules, root, root_id, sources};
 use ryo_ryoql::syntax::service::{type_name_text, written_literal_text, written_relation_text};
 use ryo_ryoql::{
     Check as _, CheckError, CheckService, CheckedQuery, QueryRequest, Syntax as _, SyntaxError,
@@ -13,6 +14,7 @@ use ryo_ryoql::{
     ColumnReference, Columns, Condition, Expression, Joining, Linking, QuerySource, Renaming,
     SelectedValue, SourceReference, StepIdentified, StepName, WrittenOperand, WrittenTest,
 };
+use ryo_ryoql::{FragmentProgram, QuerySourceId, ReadDocuments as _, SyntaxEnv};
 use std::marker::PhantomData;
 /// Truncated root and parser with instrumentation retained before timing.
 pub(crate) struct Truncated<I: Instruments> {
@@ -36,8 +38,8 @@ impl<I: Instruments> ReplayCase<I> for ProgramTextReplay<I> {
         let control = requests
             .pop()
             .ok_or_else(|| ReplayError::new("missing control captured root"))?;
-        let control_id = ryo_ryoql::syntax::service::root_id(&control.text).to_string();
-        let whole = <&str>::from(ryo_ryoql::syntax::service::root(&control.text));
+        let control_id = root_id(&control.text).to_string();
+        let whole = <&str>::from(root(&control.text));
         let (start, _) = whole
             .split_once('=')
             .ok_or_else(|| ReplayError::new("missing first control assignment"))?;
@@ -49,7 +51,7 @@ impl<I: Instruments> ReplayCase<I> for ProgramTextReplay<I> {
             .to_owned();
         Ok(Preparation {
             prepared: Truncated {
-                parser: SyntaxService::new(kit),
+                parser: SyntaxService::new(grammar(kit.clone()), kit),
                 source: format!("{start}="),
             },
             expected,
@@ -301,28 +303,155 @@ impl<I: Instruments> ReplayCase<I> for SyntaxPathReplay<I> {
 pub(crate) struct ProgramReplay;
 impl ReplayCase<ryo_replay::RecordingKit> for ProgramReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.root-program");
-    type Prepared = super::syntax::ReadInput<ryo_replay::ComponentKit>;
+    type Prepared = RootInput;
     type Expected = (Vec<String>, Vec<String>);
-    type Output<'a> = (
-        &'a ryo_ryoql::QuerySourceId,
-        Result<WrittenProgram, SyntaxError>,
-    );
+    type Output<'a> = (&'a QuerySourceId, Result<WrittenProgram, SyntaxError>);
     fn prepare(
         capture: &Capture,
         kit: ryo_replay::RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        super::syntax::ReadReplay::prepare(
-            capture,
-            kit.at_point("ryo_ryoql::program_text::service::program"),
-        )
+        let data = super::syntax::primary(capture)?;
+        Ok(Preparation {
+            prepared: RootInput {
+                request: data.prepared,
+                reader: grammar(kit.at_point("ryo_ryoql::program_text::service::program")),
+            },
+            expected: data.expected,
+        })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        super::syntax::ReadReplay::<ryo_replay::ComponentKit>::run(state)
+        let doc = &state.request.text;
+        (root_id(doc), state.reader.read_program(root(doc)))
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
         super::syntax::ReadReplay::<ryo_replay::ComponentKit>::verify(expected, actual, checks);
+    }
+}
+
+/// Read the same primary document through the inner grammar.
+pub(crate) struct RootInput {
+    /// Original source bundle.
+    request: QueryRequest,
+    /// Root-selected document reader.
+    reader: <Environment<ryo_replay::ComponentKit> as SyntaxEnv>::Documents,
+}
+
+/// Read the first named module before the syntax layer attaches its source ID.
+pub(crate) struct ModuleReplay;
+/// Restored module and its dedicated recorder.
+pub(crate) struct ModuleInput {
+    /// Name in the original catalog.
+    id: QuerySourceId,
+    /// Original UTF-8 bytes.
+    source: String,
+    /// Reader selecting just the fragment entry clock.
+    reader: <Environment<ryo_replay::ComponentKit> as SyntaxEnv>::Documents,
+}
+impl ReplayCase<ryo_replay::RecordingKit> for ModuleReplay {
+    const OPERATION: OperationId = OperationId::new("ryoql.module-program");
+    type Prepared = ModuleInput;
+    type Expected = (String, String);
+    type Output<'a> = (&'a QuerySourceId, Result<FragmentProgram, SyntaxError>);
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let request = crate::fixtures::documents(capture)?
+            .into_iter()
+            .next()
+            .ok_or_else(|| ReplayError::new("missing primary root"))?;
+        let source = sources(modules(&request.text))
+            .next()
+            .ok_or_else(|| ReplayError::new("missing primary fragment"))?;
+        let prefix = format!("FRAGMENT\t{}\t", source.name);
+        let mut signatures = text(capture, "expected.capture")?
+            .lines()
+            .filter(|row| row.starts_with(&prefix));
+        let expected = signatures
+            .next()
+            .ok_or_else(|| ReplayError::new("missing captured module signature"))?
+            .to_owned();
+        if signatures.any(|row| row != expected) {
+            return Err(ReplayError::new(
+                "conflicting captured signatures for the same module",
+            ));
+        }
+        let column_prefix = format!("checking\t{}\t{}\t", root_id(&request.text), source.name);
+        let mut outputs = text(capture, "front.capture")?
+            .lines()
+            .filter_map(|line| line.strip_prefix(&column_prefix));
+        let columns = outputs
+            .next()
+            .ok_or_else(|| ReplayError::new("missing captured module output columns"))?
+            .to_owned();
+        if outputs.any(|row| row != columns) {
+            return Err(ReplayError::new(
+                "conflicting captured output columns for the same module",
+            ));
+        }
+        Ok(Preparation {
+            prepared: ModuleInput {
+                id: source.name.clone(),
+                source: <&str>::from(source.text).to_owned(),
+                reader: grammar(kit.at_point("ryo_ryoql::program_text::service::fragment_program")),
+            },
+            expected: (expected, columns),
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        (
+            &state.id,
+            state.reader.read_module(state.source.as_str().into()),
+        )
+    }
+    fn verify<'a>(
+        expected: &Self::Expected,
+        (id, actual): Self::Output<'a>,
+        checks: &mut OracleChecks,
+    ) where
+        Self::Prepared: 'a,
+    {
+        let (row, columns) = actual.map_or_else(
+            |error| (error.to_string(), error.to_string()),
+            |module| {
+                let row = format!(
+                    "FRAGMENT\t{id}\t{}\t{}\t{}\t{}\t{}",
+                    module.imports.len(),
+                    module.inputs.len(),
+                    module.parameters.len(),
+                    module.steps.len(),
+                    module.result.step.0
+                );
+                let columns = module
+                    .output
+                    .columns
+                    .iter()
+                    .map(|column| {
+                        format!(
+                            "{}={}",
+                            column.name.as_ref(),
+                            <&str>::from(type_name_text(&column.kind))
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",");
+                (row, columns)
+            },
+        );
+        super::check::matches_rows(
+            checks,
+            "written-module-signature",
+            std::slice::from_ref(&expected.0),
+            &[row],
+        );
+        super::check::matches_rows(
+            checks,
+            "written-module-output-columns",
+            std::slice::from_ref(&expected.1),
+            &[columns],
+        );
     }
 }

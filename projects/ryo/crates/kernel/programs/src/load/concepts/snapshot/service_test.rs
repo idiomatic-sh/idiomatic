@@ -55,7 +55,7 @@ impl BindEnv for RealBindEnv {
 
 /// Construct a real [`LoadService`] and [`BindService`] backed by all kernel services.
 fn real_services() -> (LoadService<RealLoadEnv>, BindService<RealBindEnv>) {
-    let syntax = SyntaxService::<TestEnv>::new(Off);
+    let syntax = SyntaxService::<TestEnv>::new(crate::cases::grammar(), Off);
     let parse = ParseService::new(syntax, Off);
     let compare = CompareService::new(Off);
     let operators = OperatorCatalogService::new(Off);

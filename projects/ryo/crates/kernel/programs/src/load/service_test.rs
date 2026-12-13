@@ -86,7 +86,10 @@ impl BindEnv for RecordingEnv {
 
 /// Construct a [`LoadService`] wired to `TestEnv` with explicit `lower` and `prepare`.
 fn load_svc(lower: MockLower, prepare: MockPrepare) -> LoadService<TestEnv> {
-    let parse = ryo_ryoql::ParseService::new(ryo_ryoql::SyntaxService::<TestEnv>::new(Off), Off);
+    let parse = ryo_ryoql::ParseService::new(
+        ryo_ryoql::SyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
+        Off,
+    );
     LoadService::new(
         parse,
         lower,
@@ -285,7 +288,10 @@ fn load_enters_its_points() {
     ]);
     let dictionaries = DictionaryFactory::new(kit.clone());
     let svc = LoadService::<RecordingEnv>::new(
-        ryo_ryoql::ParseService::new(ryo_ryoql::SyntaxService::<TestEnv>::new(Off), Off),
+        ryo_ryoql::ParseService::new(
+            ryo_ryoql::SyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
+            Off,
+        ),
         lower.clone(),
         prepare.clone(),
         TermsService,
@@ -508,7 +514,10 @@ fn real_lower() -> LowerService<TestEnv> {
 /// Build a real [`LoadService`] whose `PrepareService` records events into `kit`.
 fn real_load_svc(kit: EventKit) -> LoadService<RealPrepareEnv> {
     LoadService::new(
-        ryo_ryoql::ParseService::new(ryo_ryoql::SyntaxService::<TestEnv>::new(Off), Off),
+        ryo_ryoql::ParseService::new(
+            ryo_ryoql::SyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
+            Off,
+        ),
         real_lower(),
         PrepareService::new(KernelsService::new(CompareService::new(Off), Off), kit),
         TermsService,

@@ -17,6 +17,18 @@ pub(crate) const PARAMETERIZED_FILTER: &str = "param wanted: string; output rela
 pub(crate) const FRAGMENT: &str = "output relation<file:file>; let hits=select file from \"function\" where kind=\"node\"; return hits;";
 pub(crate) struct Environment<I>(PhantomData<I>);
 impl<I: Instruments> SyntaxEnv for Environment<I> {
+    type Documents = crate::ProgramTextService<
+        crate::ProgramLineService<
+            crate::QuerySyntaxService<
+                crate::QueryTokensService<Self::Instruments>,
+                Self::Instruments,
+            >,
+            crate::QueryTokensService<Self::Instruments>,
+            Self::Instruments,
+        >,
+        crate::ProgramIdentityService<Self::Instruments>,
+        Self::Instruments,
+    >;
     type Instruments = I;
 }
 impl<I: Instruments> CheckEnv for Environment<I> {
@@ -30,7 +42,7 @@ where
     I: Instruments,
 {
     CheckService::new(
-        SyntaxService::new(kit.clone()),
+        SyntaxService::new(grammar(kit.clone()), kit.clone()),
         CatalogService,
         OperatorCatalogService::new(kit.clone()),
         kit,
@@ -58,10 +70,29 @@ pub(crate) fn span(start: usize, end: usize) -> QuerySpan {
 }
 
 pub(crate) fn parser() -> SyntaxService<Environment<instrumentation::Off>> {
-    SyntaxService::new(instrumentation::Off)
+    SyntaxService::new(grammar(instrumentation::Off), instrumentation::Off)
 }
 
 /// Compare the full half-open byte span produced by the front end with its independent oracle.
 pub(crate) fn check_span(actual: QuerySpan, expected: QuerySpan, case: &str) {
     assert_eq!(actual, expected, "{case}");
+}
+
+/// Bind every grammar stage to the recorder used by this fixture.
+pub(crate) fn grammar<I>(kit: I) -> <Environment<I> as SyntaxEnv>::Documents
+where
+    I: Instruments,
+{
+    crate::ProgramTextService::new(
+        crate::ProgramLineService::new(
+            crate::QuerySyntaxService::new(
+                crate::QueryTokensService::new(kit.clone()),
+                kit.clone(),
+            ),
+            crate::QueryTokensService::new(kit.clone()),
+            kit.clone(),
+        ),
+        crate::ProgramIdentityService::new(kit.clone()),
+        kit,
+    )
 }

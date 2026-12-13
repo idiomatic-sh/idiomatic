@@ -33,6 +33,18 @@ impl Instruments for NoopInstruments {
 pub(crate) struct ContractSyntaxEnv;
 
 impl SyntaxEnv for ContractSyntaxEnv {
+    type Documents = ryo_ryoql::ProgramTextService<
+        ryo_ryoql::ProgramLineService<
+            ryo_ryoql::QuerySyntaxService<
+                ryo_ryoql::QueryTokensService<Self::Instruments>,
+                Self::Instruments,
+            >,
+            ryo_ryoql::QueryTokensService<Self::Instruments>,
+            Self::Instruments,
+        >,
+        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        Self::Instruments,
+    >;
     type Instruments = NoopInstruments;
 }
 
@@ -49,7 +61,21 @@ impl CheckEnv for ContractCheckEnv {
 /// Builds a real RyoQL front-check service for adapter tests and fixture construction.
 pub(crate) fn real_check_service() -> CheckService<ContractCheckEnv> {
     CheckService::new(
-        SyntaxService::new(NoopInstruments),
+        SyntaxService::new(
+            ryo_ryoql::ProgramTextService::new(
+                ryo_ryoql::ProgramLineService::new(
+                    ryo_ryoql::QuerySyntaxService::new(
+                        ryo_ryoql::QueryTokensService::new(NoopInstruments),
+                        NoopInstruments,
+                    ),
+                    ryo_ryoql::QueryTokensService::new(NoopInstruments),
+                    NoopInstruments,
+                ),
+                ryo_ryoql::ProgramIdentityService::new(NoopInstruments),
+                NoopInstruments,
+            ),
+            NoopInstruments,
+        ),
         CatalogService,
         OperatorCatalogService::new(NoopInstruments),
         NoopInstruments,

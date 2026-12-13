@@ -339,7 +339,10 @@ fn load_programs_with_sliced_rule() -> crate::load::types::Programs {
     };
 
     let load_svc = LoadService::<CountingBindEnv>::new(
-        ParseService::new(SyntaxService::<TestEnv>::new(Off), Off),
+        ParseService::new(
+            SyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
+            Off,
+        ),
         real_lower_for_test(),
         ryo_operators::PrepareService::new(
             ryo_operators::KernelsService::new(ryo_operators::CompareService::new(Off), Off),

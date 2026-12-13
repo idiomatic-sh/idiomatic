@@ -10,7 +10,7 @@ use crate::domain::capacity::types::Workers;
 use crate::domain::language::errors::RegistrationError;
 use crate::domain::language::types::LanguageRegistrations;
 use crate::domain::wiring::types::{
-    SdkCheckEnv, SdkLowerEnv, SdkSyntaxEnv, SharedCheck, SharedLower, SharedSyntax,
+    SdkCheckEnv, SdkLowerEnv, SharedCheck, SharedLower, SharedSyntax,
 };
 use core::num::NonZeroUsize;
 use instrumentation::{
@@ -52,7 +52,6 @@ use ryo_relations::{
 use ryo_ryoql::{
     Attribution, ByteOffset, CheckService, QueryOrigin, QuerySourceId, QuerySpan, QueryText,
     QueryTrace, QueryTraceSite, QueryView, RefusalMessage, RefusedKind, RefusedQuery, RyoQlQuery,
-    SyntaxService,
 };
 use ryo_table::{CellKind, Count};
 use ryo_tree::FieldCode;
@@ -249,6 +248,8 @@ impl MemoryPort for ScriptedMemoryPort {
 /// Scenario exercised by one `CASES` row.
 #[derive(Clone, Copy, Debug)]
 enum RunCase {
+    /// Recorder coverage of the selected root and module grammars.
+    Grammar,
     /// `Linter` and `WorkerPool` are `Send + Sync`, `try_default` uses host parallelism,
     /// `From<Workers>` clamps to host CPU count, and empty `lint` returns empty without entering
     /// `sdk.linter.lint`.
@@ -285,6 +286,8 @@ enum RunCase {
 /// Structured observation returned by each succeeding scenario (never a bare `bool`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum RunVerdict {
+    /// Recorder coverage of the selected root and module grammars.
+    Grammar,
     /// Pool sizing, clamping, and empty-batch measurement check.
     PoolAndEmpty {
         /// `try_default` worker count matches `host_parallelism()`.
@@ -400,6 +403,12 @@ type Failure = RunCaseError;
 /// Rows proving `query::run`, `Linter`, `WorkerPool`, `Measured`, `SdkRefusal`, `SdkHeadings`,
 /// single memory probe, and `LanguageRegistrations`.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("the_command_recorder_reaches_root_and_module_grammar_stages"),
+        word: Word::Succeeds,
+        input: || RunCase::Grammar,
+        expect: Expect::Value(RunVerdict::Grammar),
+    },
     Case {
         name: CaseName(
             "Linter/WorkerPool Send+Sync, try_default host sizing, From<Workers> clamp, empty lint",
@@ -891,9 +900,7 @@ fn check_refusal_mapping_spec_parity() -> RunVerdict {
 /// Checks `SdkHeadings` judges with an empty kind vocabulary and refuses conflicting named schemas.
 fn check_headings_spec_parity() -> RunVerdict {
     let kit = InstrumentsOff;
-    let syntax = SharedSyntax(Arc::new(
-        SyntaxService::<SdkSyntaxEnv<InstrumentsOff>>::new(kit),
-    ));
+    let syntax = SharedSyntax(Arc::new(super::composition::build_syntax(kit)));
     let operators = OperatorCatalogService::new(kit);
     let check = SharedCheck(Arc::new(CheckService::<SdkCheckEnv<InstrumentsOff>>::new(
         syntax,
@@ -1592,6 +1599,10 @@ fn check_registration_rejections() -> Result<RunVerdict, RunCaseError> {
 /// Runs one test scenario.
 fn subject(case: RunCase) -> Result<RunVerdict, RunCaseError> {
     match case {
+        RunCase::Grammar => {
+            crate::cases::check_grammar(super::composition::build_syntax);
+            Ok(RunVerdict::Grammar)
+        }
         RunCase::SendSyncPoolSizingAndEmptyLint => Ok(check_send_sync_pool_sizing_and_empty_lint()),
         RunCase::InstrumentedRebindsWorkersPool => Ok(check_instrumented_rebinds_workers_pool()),
         RunCase::MeasuredForwardingAndPanicGuard => Ok(check_measured_forwarding_and_panic_guard()),

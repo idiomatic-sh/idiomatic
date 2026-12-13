@@ -28,8 +28,9 @@ use ryo_ryoql::syntax::service::{
     query_module_catalog_try_new, query_module_source_try_new, with_modules,
 };
 use ryo_ryoql::{
-    CheckEnv, CheckService, NamedRelationSchema, QueryModuleCatalog, QueryRequest, QueryView,
-    RyoQlQuery, SyntaxEnv, SyntaxService,
+    CheckEnv, CheckService, NamedRelationSchema, ProgramIdentityService, ProgramLineService,
+    ProgramTextService, QueryModuleCatalog, QueryRequest, QuerySyntaxService, QueryTokensService,
+    QueryView, RyoQlQuery, SyntaxEnv, SyntaxService,
 };
 use ryo_table::{CellKind, Count, ShapeColumn};
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
@@ -101,7 +102,13 @@ pub(crate) fn matches_rows(
 /// Zero-cost syntax environment for inner `CheckService`.
 pub(crate) struct BenchSyntaxEnv;
 
+/// Expression grammar used by the validation fixture.
+type BenchExpressions = QuerySyntaxService<QueryTokensService<Off>, Off>;
+/// Statement grammar used by the validation fixture.
+type BenchLines = ProgramLineService<BenchExpressions, QueryTokensService<Off>, Off>;
+
 impl SyntaxEnv for BenchSyntaxEnv {
+    type Documents = ProgramTextService<BenchLines, ProgramIdentityService<Off>, Off>;
     type Instruments = Off;
 }
 
@@ -131,8 +138,11 @@ impl LowerEnv for BenchLowerEnv {
 
 /// Build an uninstrumented production [`CheckService`].
 pub(crate) fn check_service() -> CheckService<BenchCheckEnv> {
+    let expressions = QuerySyntaxService::new(QueryTokensService::new(Off), Off);
+    let lines = ProgramLineService::new(expressions, QueryTokensService::new(Off), Off);
+    let documents = ProgramTextService::new(lines, ProgramIdentityService::new(Off), Off);
     CheckService::new(
-        SyntaxService::new(Off),
+        SyntaxService::new(documents, Off),
         CatalogService,
         OperatorCatalogService::new(Off),
         Off,

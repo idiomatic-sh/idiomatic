@@ -111,6 +111,16 @@ struct Line {
 /// The rows of this command's cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
+        name: CaseName("the_command_recorder_reaches_root_and_module_grammar_stages"),
+        word: Word::Succeeds,
+        input: || {
+            Input::Proof(|| {
+                crate::cases::check_grammar(super::composition::build_syntax);
+            })
+        },
+        expect: Expect::Value((0_usize, 0_usize)),
+    },
+    Case {
         name: CaseName("prints_rows"),
         word: Word::Succeeds,
         input: || Input::Line(vec!["--root", SAMPLE, "--text", FUNCTIONS]),

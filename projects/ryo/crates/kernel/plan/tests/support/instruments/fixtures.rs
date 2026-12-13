@@ -42,6 +42,18 @@ impl LowerEnv for PlanEnv {
 struct RyoqlSyntaxEnv;
 
 impl SyntaxEnv for RyoqlSyntaxEnv {
+    type Documents = ryo_ryoql::ProgramTextService<
+        ryo_ryoql::ProgramLineService<
+            ryo_ryoql::QuerySyntaxService<
+                ryo_ryoql::QueryTokensService<Self::Instruments>,
+                Self::Instruments,
+            >,
+            ryo_ryoql::QueryTokensService<Self::Instruments>,
+            Self::Instruments,
+        >,
+        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        Self::Instruments,
+    >;
     type Instruments = Off;
 }
 
@@ -106,7 +118,7 @@ return hits;
     )
     .expect("filter module");
     let catalog = query_module_catalog_try_new([fragment]).expect("filter catalog");
-    let modules = ParseService::new(SyntaxService::<RyoqlSyntaxEnv>::new(Off), Off)
+    let modules = ParseService::new(SyntaxService::<RyoqlSyntaxEnv>::new(grammar(), Off), Off)
         .modules(&catalog)
         .expect("parsed filter module");
     PackPrograms {
@@ -154,7 +166,7 @@ pub(crate) fn first_binding_and_step() -> (BindingNumber, StepNumber) {
 
 /// Parse one rule string through `ryo_ryoql::ParseService`.
 fn parse_rule(source: &str) -> RuleProgram {
-    let parser = ParseService::new(SyntaxService::<RyoqlSyntaxEnv>::new(Off), Off);
+    let parser = ParseService::new(SyntaxService::<RyoqlSyntaxEnv>::new(grammar(), Off), Off);
     let rule_text = RuleText::Written(QueryText::from(source.to_owned()));
     parser
         .rules(&[&rule_text])
@@ -166,7 +178,7 @@ fn parse_rule(source: &str) -> RuleProgram {
 /// Front-end check one query string through `ryo_ryoql::CheckService`.
 pub(crate) fn check_query(source: &str) -> CheckedQuery {
     let checker = CheckService::<RyoqlCheckEnv>::new(
-        SyntaxService::<RyoqlSyntaxEnv>::new(Off),
+        SyntaxService::<RyoqlSyntaxEnv>::new(grammar(), Off),
         CatalogService,
         OperatorCatalogService::new(Off),
         Off,
@@ -180,4 +192,17 @@ pub(crate) fn check_query(source: &str) -> CheckedQuery {
             observations: Vec::new(),
         })
         .expect("contract query checks")
+}
+
+/// Wire the grammar for this fixture.
+const fn grammar() -> <RyoqlSyntaxEnv as SyntaxEnv>::Documents {
+    ryo_ryoql::ProgramTextService::new(
+        ryo_ryoql::ProgramLineService::new(
+            ryo_ryoql::QuerySyntaxService::new(ryo_ryoql::QueryTokensService::new(Off), Off),
+            ryo_ryoql::QueryTokensService::new(Off),
+            Off,
+        ),
+        ryo_ryoql::ProgramIdentityService::new(Off),
+        Off,
+    )
 }

@@ -68,6 +68,18 @@ impl LowerEnv for RecordingEnv {
 pub(crate) struct TestSyntaxEnv;
 
 impl SyntaxEnv for TestSyntaxEnv {
+    type Documents = ryo_ryoql::ProgramTextService<
+        ryo_ryoql::ProgramLineService<
+            ryo_ryoql::QuerySyntaxService<
+                ryo_ryoql::QueryTokensService<Self::Instruments>,
+                Self::Instruments,
+            >,
+            ryo_ryoql::QueryTokensService<Self::Instruments>,
+            Self::Instruments,
+        >,
+        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        Self::Instruments,
+    >;
     type Instruments = Off;
 }
 
@@ -316,7 +328,7 @@ pub(crate) fn typing_state(query: &CheckedQuery) -> TypingState<'_> {
 
 /// Parse one RyoQL rule document.
 pub(crate) fn parse_rule(source: &str) -> RuleProgram {
-    let parser = ParseService::new(SyntaxService::<TestSyntaxEnv>::new(Off), Off);
+    let parser = ParseService::new(SyntaxService::<TestSyntaxEnv>::new(grammar(), Off), Off);
     let rule_text = RuleText::Written(QueryText::from(source.to_owned()));
     parser
         .rules(&[&rule_text])
@@ -327,7 +339,7 @@ pub(crate) fn parse_rule(source: &str) -> RuleProgram {
 
 /// Parse a slice of `(module_id, source)` fragment documents.
 pub(crate) fn parse_modules(modules: &[(&str, &str)]) -> ParsedModules {
-    let parser = ParseService::new(SyntaxService::<TestSyntaxEnv>::new(Off), Off);
+    let parser = ParseService::new(SyntaxService::<TestSyntaxEnv>::new(grammar(), Off), Off);
     let catalog = query_module_catalog_try_new(modules.iter().map(|&(id, src)| {
         query_module_source_try_new(id.into(), src.into()).expect("valid fixture module")
     }))
@@ -364,7 +376,7 @@ pub(crate) fn check_query_with(
     observations: Vec<BoundObservationInput>,
 ) -> CheckedQuery {
     let checker = CheckService::<TestCheckEnv>::new(
-        SyntaxService::<TestSyntaxEnv>::new(Off),
+        SyntaxService::<TestSyntaxEnv>::new(grammar(), Off),
         CatalogService,
         OperatorCatalogService::new(Off),
         Off,
@@ -472,4 +484,17 @@ pub(crate) fn sample_kinds() -> KindVocabularies {
             fixed: Vec::new(),
         },
     ])
+}
+
+/// Wire the grammar for this fixture.
+pub(crate) const fn grammar() -> <TestSyntaxEnv as SyntaxEnv>::Documents {
+    ryo_ryoql::ProgramTextService::new(
+        ryo_ryoql::ProgramLineService::new(
+            ryo_ryoql::QuerySyntaxService::new(ryo_ryoql::QueryTokensService::new(Off), Off),
+            ryo_ryoql::QueryTokensService::new(Off),
+            Off,
+        ),
+        ryo_ryoql::ProgramIdentityService::new(Off),
+        Off,
+    )
 }

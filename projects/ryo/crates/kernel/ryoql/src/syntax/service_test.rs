@@ -293,7 +293,10 @@ fn read_records_one_entry_for_each_complete_root_and_refusal() {
     };
     use instrumentation::recording::Recorder;
     let kit = Recorder::default();
-    let reader = SyntaxService::<Environment<Recorder>>::new(kit.clone());
+    let reader = SyntaxService::<Environment<Recorder>>::new(
+        crate::cases::grammar(kit.clone()),
+        kit.clone(),
+    );
     let program = reader.read(ROOT.into()).expect("valid root");
     assert_eq!(program.steps.len(), 1);
     assert_eq!(program.emit.step.0.to_string(), "hits");
@@ -310,7 +313,7 @@ fn read_records_one_entry_for_each_complete_root_and_refusal() {
 fn truncated_step_preserves_the_captured_refusal_and_offset() {
     use crate::{Syntax as _, SyntaxService, cases::Environment};
     use instrumentation::Off;
-    let reader = SyntaxService::<Environment<Off>>::new(Off);
+    let reader = SyntaxService::<Environment<Off>>::new(crate::cases::grammar(Off), Off);
     let refusal = reader
         .read("let nope = ;".into())
         .expect_err("missing right-hand side");
@@ -318,4 +321,59 @@ fn truncated_step_preserves_the_captured_refusal_and_offset() {
         refusal.to_string(),
         "expected an `import`, `param`, `let`, `observe` or `emit` line at byte 0"
     );
+}
+
+use crate::{FragmentProgram, ReadDocuments, SyntaxEnv, SyntaxError, WrittenProgram};
+
+struct Selected;
+struct Grammar(WrittenProgram, FragmentProgram);
+impl SyntaxEnv for Selected {
+    type Instruments = instrumentation::recording::Recorder;
+    type Documents = Grammar;
+}
+impl ReadDocuments for Grammar {
+    fn read_program(&self, text: QueryView<'_>) -> Result<WrittenProgram, SyntaxError> {
+        assert_eq!(<&str>::from(text), "root placeholder");
+        Ok(self.0.clone())
+    }
+    fn read_module(&self, text: QueryView<'_>) -> Result<FragmentProgram, SyntaxError> {
+        assert_eq!(<&str>::from(text), "module placeholder");
+        Ok(self.1.clone())
+    }
+}
+#[test]
+fn bundle_uses_the_selected_grammar_for_root_and_fragment() {
+    use crate::{Syntax as _, SyntaxService, cases};
+    let kit = instrumentation::recording::Recorder::default();
+    let root = cases::parser()
+        .read(cases::ROOT.into())
+        .expect("fixture root");
+    let request = cases::request(
+        "root placeholder",
+        &cases::catalog(&[("chosen", "module placeholder")]),
+    );
+    let id = super::service::sources(super::service::modules(&request.text))
+        .next()
+        .expect("named document")
+        .id;
+    let module = cases::parser()
+        .read_fragment(id, cases::FRAGMENT.into())
+        .expect("fixture fragment");
+    let parser = SyntaxService::<Selected>::new(Grammar(root.clone(), module.clone()), kit.clone());
+    let actual = parser.read_bundle(&request.text).expect("selected grammar");
+    assert_eq!(actual.root, root);
+    assert_eq!(
+        actual.fragments,
+        std::collections::BTreeMap::from([(id.clone(), module)])
+    );
+    let recording = kit.snapshot().expect("replacement balances syntax clocks");
+    let points = &recording.threads[&std::thread::current().id()].points;
+    for point in [
+        "ryoql.syntax.bundle",
+        "ryoql.syntax.root",
+        "ryoql.syntax.read",
+        "ryoql.syntax.fragment",
+    ] {
+        assert_eq!(points[point].calls, 1, "{point}");
+    }
 }

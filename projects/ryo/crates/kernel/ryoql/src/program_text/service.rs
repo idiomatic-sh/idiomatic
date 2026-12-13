@@ -1,7 +1,11 @@
 //! Read complete root and fragment documents with their written steps and identities.
-use crate::program::service::{ProgramIds, assign_step_identities, owned, spelling};
+use super::interface::ProgramGrammar;
+use super::interface::ReadDocuments;
+use crate::program::interface::StepIdentities;
+use crate::program::service::{owned, spelling};
 use crate::program::types::{FragmentProgram, ImportDeclaration, LetStep, WrittenProgram};
-use crate::program_line::service::{FragmentLine, LineReader, ProgramLine};
+use crate::program_line::interface::ProgramLines;
+use crate::program_line::types::{FragmentLine, ProgramLine};
 use crate::query_syntax::types::{
     ArgumentValue, Call, ColumnReference, Columns, Condition, Expression, Filter, Join, JoinKey,
     Joining, QuerySource, Renaming, Select, SelectColumn, SelectedValue, SourceReference,
@@ -13,17 +17,20 @@ use crate::query_tokens::types::{
 };
 use crate::syntax::constants::expectation;
 use crate::syntax::errors::SyntaxError;
+use crate::syntax::types::QueryView;
 use instrumentation::Instruments;
 use ryo_operators::{AliasName, SourceAlias};
 use ryo_table::ColumnName;
 use std::collections::{BTreeMap, BTreeSet};
 use winnow::ascii::multispace0;
 use winnow::combinator::{eof, opt};
+use winnow::error::{ContextError, ErrMode};
 use winnow::prelude::*;
 use winnow::stream::LocatingSlice;
+
 /// Converts a parser failure into a source span and user-facing message.
-pub(crate) fn unreadable(
-    error: &winnow::error::ParseError<LocatingSlice<&'_ str>, winnow::error::ContextError>,
+fn unreadable(
+    error: &winnow::error::ParseError<LocatingSlice<&'_ str>, ContextError>,
 ) -> SyntaxError {
     let said = error.inner().to_string();
     SyntaxError::Unreadable {
@@ -36,134 +43,6 @@ pub(crate) fn unreadable(
         } else {
             said.into()
         },
-    }
-}
-
-/// Parse one root document into a written program.
-pub(crate) struct ProgramReader<'i, I> {
-    /// Instruments supplied by the syntax reader.
-    instruments: &'i I,
-}
-impl<'i, I: Instruments> ProgramReader<'i, I> {
-    /// Borrow the syntax reader's instruments for this document.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
-    }
-    /// The whole text: lines until the end, put together as parameters, steps and the one `emit`.
-    pub(crate) fn program(
-        &self,
-        input: &mut LocatingSlice<&'_ str>,
-    ) -> ModalResult<WrittenProgram> {
-        let point = concat!(module_path!(), stringify!(::program)).into();
-        self.instruments.measure(point, || {
-            let mut parameters = Vec::new();
-            let mut imports = Vec::new();
-            let mut steps = Vec::new();
-            let mut emit = None;
-            let mut observations = Vec::new();
-            loop {
-                multispace0.void().parse_next(input)?;
-                if opt(eof).parse_next(input)?.is_some() {
-                    break;
-                }
-                match LineReader::new(self.instruments).line(input)? {
-                    ProgramLine::Import(import) => imports.push(import),
-                    ProgramLine::Parameter(parameter) => parameters.push(parameter),
-                    ProgramLine::Step(step) => steps.push(step),
-                    ProgramLine::Observe(output) => observations.push(output),
-                    ProgramLine::Emit(found) => {
-                        if emit.replace(found).is_some() {
-                            return Err(winnow::error::ErrMode::Cut(
-                                winnow::error::ContextError::new(),
-                            ));
-                        }
-                    }
-                }
-            }
-            match emit {
-                Some(mut emit) => {
-                    ProgramIds::new(self.instruments).assign_root(
-                        &mut steps,
-                        &mut emit.step,
-                        &mut observations,
-                    );
-                    Ok(WrittenProgram {
-                        linked: Linking::Unlinked,
-                        imports,
-                        origins: Vec::new(),
-                        fragment_contracts: Vec::new(),
-                        step_origins: BTreeMap::new(),
-                        observations,
-                        emit_origin: Attribution::Unlocated,
-                        parameters,
-                        steps,
-                        emit,
-                    })
-                }
-                None => Err(winnow::error::ErrMode::Cut(
-                    winnow::error::ContextError::new(),
-                )),
-            }
-        })
-    }
-    /// A fragment module document: signature, steps and the one returned step.
-    pub(crate) fn fragment_program(
-        &self,
-        input: &mut LocatingSlice<&'_ str>,
-    ) -> ModalResult<FragmentProgram> {
-        let mut imports = Vec::new();
-        let mut inputs = Vec::new();
-        let mut parameters = Vec::new();
-        let mut output = None;
-        let mut output_span = None;
-        let mut steps = Vec::new();
-        let mut result = None;
-        loop {
-            multispace0.void().parse_next(input)?;
-            if opt(eof).parse_next(input)?.is_some() {
-                break;
-            }
-            match LineReader::new(self.instruments).fragment_line(input)? {
-                FragmentLine::Import(value) => imports.push(value),
-                FragmentLine::Input(value) => inputs.push(value),
-                FragmentLine::Parameter(value) => parameters.push(value),
-                FragmentLine::Output {
-                    signature: value,
-                    span,
-                } => {
-                    if output.replace(value).is_some() || output_span.replace(span).is_some() {
-                        return Err(winnow::error::ErrMode::Cut(
-                            winnow::error::ContextError::new(),
-                        ));
-                    }
-                }
-                FragmentLine::Step(value) => steps.push(value),
-                FragmentLine::Return(value) => {
-                    if result.replace(value).is_some() {
-                        return Err(winnow::error::ErrMode::Cut(
-                            winnow::error::ContextError::new(),
-                        ));
-                    }
-                }
-            }
-        }
-        match (output, output_span, result) {
-            (Some(output), Some(output_span), Some(mut result)) => {
-                assign_step_identities(&mut steps, &mut result.step);
-                Ok(FragmentProgram {
-                    imports,
-                    inputs,
-                    parameters,
-                    output,
-                    output_span,
-                    steps,
-                    result,
-                })
-            }
-            (None, _, _) | (Some(_), None, _) | (Some(_), Some(_), None) => Err(
-                winnow::error::ErrMode::Cut(winnow::error::ContextError::new()),
-            ),
-        }
     }
 }
 
@@ -196,39 +75,6 @@ fn syntax_path_unreadable(error: &crate::syntax::errors::SyntaxPathError) -> Syn
         span: error.span,
         message: error.fault.to_string().into(),
     }
-}
-
-impl<I: Instruments> ProgramReader<'_, I> {
-    /// Desugars any built-in `syntax_path(...)` calls in a root program into standard `select` steps.
-    pub(crate) fn desugar_program(
-        &self,
-        mut program: WrittenProgram,
-    ) -> Result<WrittenProgram, SyntaxError> {
-        if has_syntax_path_call(&program.steps, &program.imports) == SyntaxPathPresence::Absent {
-            return Ok(program);
-        }
-        program.steps = desugar_steps(program.steps, FromParameterMode::Reject)
-            .map_err(|error| syntax_path_unreadable(&error))?;
-        ProgramIds::new(self.instruments).assign_root(
-            &mut program.steps,
-            &mut program.emit.step,
-            &mut program.observations,
-        );
-        Ok(program)
-    }
-}
-
-/// Desugars any built-in `syntax_path(...)` calls in a fragment module into standard `select` steps.
-pub(crate) fn desugar_fragment(
-    mut fragment: FragmentProgram,
-) -> Result<FragmentProgram, SyntaxError> {
-    if has_syntax_path_call(&fragment.steps, &fragment.imports) == SyntaxPathPresence::Absent {
-        return Ok(fragment);
-    }
-    fragment.steps = desugar_steps(fragment.steps, FromParameterMode::Allow)
-        .map_err(|error| syntax_path_unreadable(&error))?;
-    assign_step_identities(&mut fragment.steps, &mut fragment.result.step);
-    Ok(fragment)
 }
 
 /// Whether a document contains at least one unshadowed `syntax_path(...)` call.
@@ -728,5 +574,193 @@ fn build_join_step(
             filters: Vec::new(),
         }),
         span: step_span,
+    }
+}
+
+/// Read written documents and expand syntax paths.
+#[derive(Debug)]
+pub struct ProgramTextService<Lines, Ids, I> {
+    /// Root and fragment statements.
+    lines: Lines,
+    /// Local definition binding.
+    identities: Ids,
+    /// Root-selected instrumentation.
+    instruments: I,
+}
+impl<Lines, Ids, I: Instruments> ProgramTextService<Lines, Ids, I> {
+    /// Retain the line reader and identity binder for every document.
+    #[must_use = "use this reader for syntax operations"]
+    pub const fn new(lines: Lines, identities: Ids, instruments: I) -> Self {
+        Self {
+            lines,
+            identities,
+            instruments,
+        }
+    }
+}
+impl<
+    'i,
+    Lines: for<'source> ProgramLines<LocatingSlice<&'source str>, ErrMode<ContextError>>,
+    Ids: StepIdentities,
+    I: Instruments,
+> ProgramGrammar<LocatingSlice<&'i str>, ErrMode<ContextError>>
+    for ProgramTextService<Lines, Ids, I>
+{
+    fn program(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<WrittenProgram> {
+        let point = concat!(module_path!(), stringify!(::program)).into();
+        self.instruments.measure(point, || {
+            let mut parameters = Vec::new();
+            let mut imports = Vec::new();
+            let mut steps = Vec::new();
+            let mut emit = None;
+            let mut observations = Vec::new();
+            loop {
+                multispace0.void().parse_next(input)?;
+                if opt(eof).parse_next(input)?.is_some() {
+                    break;
+                }
+                match self.lines.line(input)? {
+                    ProgramLine::Import(import) => imports.push(import),
+                    ProgramLine::Parameter(parameter) => parameters.push(parameter),
+                    ProgramLine::Step(step) => steps.push(step),
+                    ProgramLine::Observe(output) => observations.push(output),
+                    ProgramLine::Emit(found) => {
+                        if emit.replace(found).is_some() {
+                            return Err(ErrMode::Cut(ContextError::new()));
+                        }
+                    }
+                }
+            }
+            match emit {
+                Some(mut emit) => {
+                    self.identities
+                        .assign_root(&mut steps, &mut emit.step, &mut observations);
+                    Ok(WrittenProgram {
+                        linked: Linking::Unlinked,
+                        imports,
+                        origins: Vec::new(),
+                        fragment_contracts: Vec::new(),
+                        step_origins: BTreeMap::new(),
+                        observations,
+                        emit_origin: Attribution::Unlocated,
+                        parameters,
+                        steps,
+                        emit,
+                    })
+                }
+                None => Err(ErrMode::Cut(ContextError::new())),
+            }
+        })
+    }
+    fn fragment_program(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<FragmentProgram> {
+        let point = concat!(module_path!(), stringify!(::fragment_program)).into();
+        self.instruments.measure(point, || {
+            let mut imports = Vec::new();
+            let mut inputs = Vec::new();
+            let mut parameters = Vec::new();
+            let mut output = None;
+            let mut output_span = None;
+            let mut steps = Vec::new();
+            let mut result = None;
+            loop {
+                multispace0.void().parse_next(input)?;
+                if opt(eof).parse_next(input)?.is_some() {
+                    break;
+                }
+                match self.lines.fragment_line(input)? {
+                    FragmentLine::Import(value) => imports.push(value),
+                    FragmentLine::Input(value) => inputs.push(value),
+                    FragmentLine::Parameter(value) => parameters.push(value),
+                    FragmentLine::Output {
+                        signature: value,
+                        span,
+                    } => {
+                        if output.replace(value).is_some() || output_span.replace(span).is_some() {
+                            return Err(ErrMode::Cut(ContextError::new()));
+                        }
+                    }
+                    FragmentLine::Step(value) => steps.push(value),
+                    FragmentLine::Return(value) => {
+                        if result.replace(value).is_some() {
+                            return Err(ErrMode::Cut(ContextError::new()));
+                        }
+                    }
+                }
+            }
+            match (output, output_span, result) {
+                (Some(output), Some(output_span), Some(mut result)) => {
+                    self.identities
+                        .assign_fragment(&mut steps, &mut result.step);
+                    Ok(FragmentProgram {
+                        imports,
+                        inputs,
+                        parameters,
+                        output,
+                        output_span,
+                        steps,
+                        result,
+                    })
+                }
+                (None, _, _) | (Some(_), None, _) | (Some(_), Some(_), None) => {
+                    Err(ErrMode::Cut(ContextError::new()))
+                }
+            }
+        })
+    }
+}
+impl<Lines, Ids, I> ProgramTextService<Lines, Ids, I> {
+    /// Expand a root syntax path and rebind any generated steps.
+    fn desugar_program(&self, mut program: WrittenProgram) -> Result<WrittenProgram, SyntaxError>
+    where
+        Ids: StepIdentities,
+    {
+        if has_syntax_path_call(&program.steps, &program.imports) == SyntaxPathPresence::Absent {
+            return Ok(program);
+        }
+        program.steps = desugar_steps(program.steps, FromParameterMode::Reject)
+            .map_err(|error| syntax_path_unreadable(&error))?;
+        self.identities.assign_root(
+            &mut program.steps,
+            &mut program.emit.step,
+            &mut program.observations,
+        );
+        Ok(program)
+    }
+    /// Expand a module syntax path and bind the returned step.
+    fn desugar_fragment(
+        &self,
+        mut fragment: FragmentProgram,
+    ) -> Result<FragmentProgram, SyntaxError>
+    where
+        Ids: StepIdentities,
+    {
+        if has_syntax_path_call(&fragment.steps, &fragment.imports) == SyntaxPathPresence::Absent {
+            return Ok(fragment);
+        }
+        fragment.steps = desugar_steps(fragment.steps, FromParameterMode::Allow)
+            .map_err(|error| syntax_path_unreadable(&error))?;
+        self.identities
+            .assign_fragment(&mut fragment.steps, &mut fragment.result.step);
+        Ok(fragment)
+    }
+}
+
+impl<
+    Lines: for<'source> ProgramLines<LocatingSlice<&'source str>, ErrMode<ContextError>>,
+    Ids: StepIdentities,
+    I: Instruments,
+> ReadDocuments for ProgramTextService<Lines, Ids, I>
+{
+    fn read_program(&self, text: QueryView<'_>) -> Result<WrittenProgram, SyntaxError> {
+        let program = (|input: &mut LocatingSlice<&str>| self.program(input))
+            .parse(LocatingSlice::new(<&str>::from(text)))
+            .map_err(|error| unreadable(&error))?;
+        self.desugar_program(program)
+    }
+    fn read_module(&self, text: QueryView<'_>) -> Result<FragmentProgram, SyntaxError> {
+        let fragment = (|input: &mut LocatingSlice<&str>| self.fragment_program(input))
+            .parse(LocatingSlice::new(<&str>::from(text)))
+            .map_err(|error| unreadable(&error))?;
+        self.desugar_fragment(fragment)
     }
 }

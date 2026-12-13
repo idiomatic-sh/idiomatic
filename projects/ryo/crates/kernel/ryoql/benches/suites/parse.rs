@@ -38,7 +38,10 @@ impl<I: Instruments> ReplayCase<I> for ParseReplay<I> {
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         Ok(Preparation {
             prepared: Catalogs {
-                parser: ParseService::new(SyntaxService::new(kit.clone()), kit),
+                parser: ParseService::new(
+                    SyntaxService::new(super::check::grammar(kit.clone()), kit.clone()),
+                    kit,
+                ),
                 requests: documents(capture)?,
             },
             expected: expected(capture, "FRAGMENT\t")?,
@@ -152,7 +155,10 @@ impl ReplayCase<ryo_replay::RecordingKit> for RulesReplay {
             .map(|request| RuleText::Written(<&str>::from(root(&request.text)).to_owned().into()));
         Ok(Preparation {
             prepared: RulesInput {
-                parser: ParseService::new(SyntaxService::new(kit.clone()), kit),
+                parser: ParseService::new(
+                    SyntaxService::new(super::check::grammar(kit.clone()), kit.clone()),
+                    kit,
+                ),
                 ids,
                 rules,
             },
