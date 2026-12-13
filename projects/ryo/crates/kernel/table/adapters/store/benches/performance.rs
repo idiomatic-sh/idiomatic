@@ -242,12 +242,15 @@ fn main() -> io::Result<()> {
     Ok(())
 }
 
+/// Small arm for the buffer workloads, in columns or keys.
+const BUFFER_SIZE: usize = 64;
+
 /// Move a full batch of warmed buffers back and forth without touching the registry.
-#[divan::bench(name = "column_pool/transfer", args = [SIZE, 4 * SIZE])]
-fn bench_transfer(bencher: Bencher<'_, '_>, count: u32) {
+#[divan::bench(name = "column_pool/transfer", args = [BUFFER_SIZE, 4 * BUFFER_SIZE])]
+fn bench_transfer(bencher: Bencher<'_, '_>, count: usize) {
     use ryo_store::column_pool::interface::{ColumnBatch as _, ColumnPool as _};
     let pool = ColumnPoolService::new(instrumentation::Off);
-    let width = Count::from(usize::try_from(count).unwrap_or(usize::MAX));
+    let width = Count::from(count);
     let rows = RowCount::from(8);
     let mut donor = pool.list(width);
     let mut target = pool.list(width);
@@ -262,8 +265,8 @@ fn bench_transfer(bencher: Bencher<'_, '_>, count: u32) {
 }
 
 /// Reuse nonempty provider buffers across repeated fills on one worker share.
-#[divan::bench(name = "tables/recycle_fill", args = [SIZE, 4 * SIZE])]
-fn bench_recycle_fill(bencher: Bencher<'_, '_>, count: u32) {
+#[divan::bench(name = "tables/recycle_fill", args = [BUFFER_SIZE, 4 * BUFFER_SIZE])]
+fn bench_recycle_fill(bencher: Bencher<'_, '_>, count: usize) {
     use instrumentation::Off;
     use ryo_store::column_pool::interface::ColumnPool as _;
     use ryo_store::tables::concepts::kept_indexes::service::IndexService;
@@ -292,7 +295,7 @@ fn bench_recycle_fill(bencher: Bencher<'_, '_>, count: u32) {
         ColumnService::new(Off),
         population,
     );
-    let width = Count::from(usize::try_from(count).unwrap_or(usize::MAX));
+    let width = Count::from(count);
     bencher.bench_local(|| {
         let mut columns = context.take_fill_columns(width);
         for column in &mut columns {
@@ -302,16 +305,24 @@ fn bench_recycle_fill(bencher: Bencher<'_, '_>, count: u32) {
     });
 }
 
-/// Measure steady reuse of a distinct-key vector after a result iterator is released.
-#[divan::bench(name = "tables/recycle_keys", args = [SIZE, 4 * SIZE])]
-fn bench_recycle_keys(bencher: Bencher<'_, '_>, count: u32) {
+/// Measure a worker room's key-buffer checkout, fill and return cycle.
+#[divan::bench(name = "tables/recycle_keys", args = [BUFFER_SIZE, 4 * BUFFER_SIZE])]
+fn bench_recycle_keys(bencher: Bencher<'_, '_>, count: usize) {
     use ryo_store::tables::concepts::worker_room::{interface::KeyScratch as _, types::WorkerRoom};
     let room = WorkerRoom::default();
-    let size = usize::try_from(count).unwrap_or(usize::MAX);
-    room.return_key_scratch(Vec::with_capacity(size));
+    let buffer = Vec::with_capacity(count);
+    let original = buffer.as_ptr();
+    room.return_key_scratch(buffer);
+    let warmed = room.take_key_scratch();
+    assert_eq!(
+        warmed.as_ptr(),
+        original,
+        "the selected workload must reuse its key buffer"
+    );
+    room.return_key_scratch(warmed);
     bencher.bench_local(|| {
         let mut keys = room.take_key_scratch();
-        keys.extend((0..count).map(|key| CellWord::from(u64::from(key))));
+        keys.resize(count, CellWord::from(1_u64));
         room.return_key_scratch(black_box(keys));
     });
 }

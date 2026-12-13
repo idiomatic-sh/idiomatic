@@ -194,11 +194,11 @@ impl<C, I: Instruments> DistinctService<C, I> {
     {
         let width = Count::from(columns(shape).len());
         let out_rows = RowCount::from(kept.len());
-        let mut out_cols = self.context.pool().list(width).into();
+        let mut out_cols = self.context.pool().list(width);
         if usize::from(width) > 0 {
             self.context.pool().take(out_rows, width, &mut out_cols);
         }
-        let mut dst_cols = out_cols.columns;
+        let mut dst_cols: Vec<Vec<CellWord>> = out_cols.into();
         for (col_idx, dst) in dst_cols
             .iter_mut()
             .enumerate()

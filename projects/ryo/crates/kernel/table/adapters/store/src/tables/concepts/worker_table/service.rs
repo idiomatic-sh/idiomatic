@@ -72,11 +72,11 @@ impl<P: ColumnPool, I, R, X, L, M> FillColumns for TableService<P, I, R, X, L, M
     }
     /// Acquires up to `width` reusable columns from this worker's bounded `ColumnPool` for a fill.
     fn take_fill_columns(&self, width: Count) -> Vec<Vec<CellWord>> {
-        let mut columns = self.pool.list(width).into();
+        let mut columns = self.pool.list(width);
         if usize::from(width) > 0 {
             self.pool.take(RowCount::from(0), width, &mut columns);
         }
-        columns.columns
+        columns.into()
     }
 
     /// Returns released fill columns through this worker's bounded `ColumnPool`, dropping
@@ -89,7 +89,7 @@ impl<P: ColumnPool, I, R, X, L, M> FillColumns for TableService<P, I, R, X, L, M
         if columns.is_empty() {
             return;
         }
-        self.pool.give(PoolColumns::from_vec(columns));
+        self.pool.give(PoolColumns::from(columns));
     }
 }
 

@@ -97,3 +97,42 @@ fn distinct_filled_table_compares_in_place_without_copying_when_already_distinct
         CellWord::from(30_u64)
     );
 }
+
+#[test]
+fn distinct_keys_recycle_the_same_buffer_only_after_the_last_cursor_drops() {
+    use super::types::DistinctKeysStorage;
+    use crate::tables::concepts::worker_room::interface::{KeyScratch as _, WorkerRooms as _};
+    let worker =
+        crate::tables::types_test::worker_builder::stores(ColumnPoolService::new(Off), Off)
+            .worker(WorkerShare(Count::from(1)));
+    let context = &worker.parts.context;
+    let room = context.rooms().share_room();
+    let table = context.wrap_owned(
+        test_shape(&[("k", CellKind::Number)]),
+        RowCount::from(3),
+        vec![vec![3_u64.into(), 1_u64.into(), 3_u64.into()]],
+    );
+    let column = ColumnNumber::from(0);
+    let keys = worker.each_key(&table, column);
+    let original = match &keys.storage {
+        DistinctKeysStorage::Shared(shared) => shared.words.borrow().as_ptr(),
+        DistinctKeysStorage::Inline { .. } | DistinctKeysStorage::Sequence { .. } => {
+            panic!("owned columns require a sorted key buffer")
+        }
+    };
+    let cursor = keys.clone();
+    drop(keys);
+    assert_eq!(room.take_key_scratch().capacity(), 0);
+    assert_eq!(
+        cursor.collect::<Vec<_>>(),
+        [CellWord::from(1_u64), CellWord::from(3_u64)]
+    );
+    let next = worker.each_key(&table, column);
+    assert!(
+        matches!(&next.storage,DistinctKeysStorage::Shared(shared) if shared.words.borrow().as_ptr()==original)
+    );
+    drop(next);
+    let recycled = room.take_key_scratch();
+    assert_eq!(recycled.len(), 0);
+    assert_eq!(recycled.as_ptr(), original);
+}

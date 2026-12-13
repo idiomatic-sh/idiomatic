@@ -120,9 +120,9 @@ impl<C: FillColumns> Drop for WorkerTable<C> {
                     if usize::from(retained) > 0 {
                         context
                             .pool()
-                            .give_retained(retained, PoolColumns::from_vec(columns));
+                            .give_retained(retained, PoolColumns::from(columns));
                     } else if !columns.is_empty() || columns.capacity() > 0 {
-                        context.pool().give(PoolColumns::from_vec(columns));
+                        context.pool().give(PoolColumns::from(columns));
                     } else {
                         // Empty unretained column vector needs no pool return.
                     }

@@ -6,7 +6,7 @@ use ryo_table::{CellWord, Count, RowCount};
 
 #[test]
 fn pool_columns_with_capacity_and_take_from_reuse_donor_buffers() {
-    let mut donor = PoolColumns::from_vec(vec![vec![CellWord::from(7_u64); 16]]);
+    let mut donor = PoolColumns::from(vec![vec![CellWord::from(7_u64); 16]]);
     let donor_ptr = donor.columns[0].as_ptr();
     let mut target = PoolColumns::with_capacity(Count::from(2));
     target.take_from(&mut donor, RowCount::from(8), Count::from(2));

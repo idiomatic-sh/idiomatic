@@ -96,8 +96,8 @@ impl<C: FillColumns> WorkerWriter<C> {
             }
             RetentionMode::Pooled => {
                 if displaced.capacity() > 0 {
-                    let mut returned = self.context.pool().list(Count::from(1)).into();
-                    returned.columns.push(displaced);
+                    let mut returned = self.context.pool().list(Count::from(1));
+                    returned.as_mut().push(displaced);
                     self.context.pool().give(returned);
                 }
             }
@@ -195,13 +195,13 @@ impl<C: TableHandles<Table = WorkerTable<C>, Filled = FilledInner>, I: Instrumen
     /// Opens a pooled `WorkerWriter` for the full width of `prepared`.
     fn open_pooled(&self, prepared: &PreparedShape, room: RowCount) -> WorkerWriter<C> {
         let width = Count::from(columns(prepared.as_ref()).len());
-        let mut cols = self.context.pool().list(width).into();
+        let mut cols = self.context.pool().list(width);
         if usize::from(width) > 0 {
             self.context.pool().take(room, width, &mut cols);
         }
         WorkerWriter::from_parts(
             prepared.as_ref().clone(),
-            cols.columns,
+            cols.into(),
             room,
             Rc::clone(&self.context),
         )
@@ -215,7 +215,7 @@ impl<C: TableHandles<Table = WorkerTable<C>, Filled = FilledInner>, I: Instrumen
         source_rows: RowCount,
     ) -> WorkerWriter<C> {
         let total_width = Count::from(columns(prepared.as_ref()).len());
-        let mut cols = self.context.pool().list(total_width).into();
+        let mut cols = self.context.pool().list(total_width);
         if usize::from(prefix_width) > 0 {
             self.context
                 .pool()
@@ -223,7 +223,7 @@ impl<C: TableHandles<Table = WorkerTable<C>, Filled = FilledInner>, I: Instrumen
         }
         WorkerWriter::from_parts(
             prepared.as_ref().clone(),
-            cols.columns,
+            cols.into(),
             source_rows,
             Rc::clone(&self.context),
         )
@@ -233,7 +233,7 @@ impl<C: TableHandles<Table = WorkerTable<C>, Filled = FilledInner>, I: Instrumen
     /// accounting so retained tables cannot bypass the thread's pool budget.
     fn open_retained(&self, prepared: &PreparedShape, room: RowCount) -> WorkerWriter<C> {
         let width = Count::from(columns(prepared.as_ref()).len());
-        let mut cols = self.context.pool().list(width).into();
+        let mut cols = self.context.pool().list(width);
         let charged = if usize::from(width) > 0 {
             self.context.pool().take_retained(room, width, &mut cols)
         } else {
@@ -241,7 +241,7 @@ impl<C: TableHandles<Table = WorkerTable<C>, Filled = FilledInner>, I: Instrumen
         };
         WorkerWriter::from_parts_with_retained(
             prepared.as_ref().clone(),
-            cols.columns,
+            cols.into(),
             room,
             Rc::clone(&self.context),
             RetentionMode::Retained,
@@ -478,7 +478,7 @@ impl<C: TableHandles> TableFill for WorkerWriter<C> {
             self.context
                 .pool()
                 .take(effective_room, Count::from(1), &mut single);
-            single.columns.pop().unwrap_or_default()
+            single.as_mut().pop().unwrap_or_default()
         };
         self.next_take = Count::from(idx.saturating_add(1));
         self.context.instruments().leave(start, &[]);

@@ -64,11 +64,11 @@ impl<C: FillColumns> Drop for WorkerWriter<C> {
             RetentionMode::Retained => {
                 self.context
                     .pool()
-                    .give_retained(self.retained_cells, PoolColumns::from_vec(columns));
+                    .give_retained(self.retained_cells, PoolColumns::from(columns));
             }
             RetentionMode::Pooled => {
                 if !columns.is_empty() || columns.capacity() > 0 {
-                    self.context.pool().give(PoolColumns::from_vec(columns));
+                    self.context.pool().give(PoolColumns::from(columns));
                 }
             }
         }

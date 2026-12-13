@@ -67,8 +67,6 @@ impl<
     A,
     R,
 > core::fmt::Debug for StoreService<C, I, D, W, B, S, A, R>
-where
-    <C::Pool as ColumnPool>::Share: core::fmt::Debug,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         use super::constants::{
@@ -80,7 +78,7 @@ where
             .field(DEBUG_FIELD_DISTINCT, &self.parts.distinct)
             .field(DEBUG_FIELD_WRITERS, &self.parts.writers)
             .field(DEBUG_FIELD_PACKS, &self.parts.packs)
-            .field(DEBUG_FIELD_SHARE, &self.share)
+            .field(DEBUG_FIELD_SHARE, &core::any::type_name_of_val(&self.share))
             .finish_non_exhaustive()
     }
 }

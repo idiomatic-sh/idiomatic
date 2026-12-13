@@ -19,10 +19,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLockReadGuard, RwLockWrit
 use std::thread::ThreadId;
 
 impl PoolColumns {
-    /// Move owned worker buffers into a pool batch without copying them.
-    pub(crate) fn from_vec(columns: Vec<Vec<CellWord>>) -> Self {
-        Self { columns }
-    }
     /// Reserves only outer capacity for `width` columns.
     #[must_use = "discarding the allocated batch loses its reserved outer capacity"]
     pub fn with_capacity(width: Count) -> Self {
@@ -265,7 +261,6 @@ impl Drop for PoolShare {
 }
 
 impl<I: Instruments> ColumnPool for ColumnPoolService<I> {
-    type Batch = PoolColumns;
     type Share = PoolShare;
 
     fn share(&self, share: WorkerShare) -> Self::Share {
@@ -346,7 +341,7 @@ impl<I: Instruments> ColumnPool for ColumnPoolService<I> {
                 },
             ],
         );
-        PoolColumns::from_vec(list)
+        PoolColumns::from(list)
     }
 
     fn take(&self, room: RowCount, columns: Count, into: &mut PoolColumns) {

@@ -4,11 +4,9 @@ use super::types::PoolColumns;
 use ryo_table::{Count, RowCount, WorkerShare};
 
 /// The column pool contract injected through `Stores::new` so a pool policy can be swapped.
-pub trait ColumnPool: Clone + Send + Sync {
+pub trait ColumnPool<B: ColumnBatch = PoolColumns>: Clone + Send + Sync {
     /// A worker's share guard while held; dropping it restores the share it replaced.
     type Share;
-    /// Reusable column buffers accepted by this pool.
-    type Batch: ColumnBatch;
 
     /// Sets this thread's share of the pool for one worker store; zero workers count as one.
     fn share(&self, share: WorkerShare) -> Self::Share;
@@ -18,15 +16,15 @@ pub trait ColumnPool: Clone + Send + Sync {
     fn for_share(&self, share: &Self::Share) -> Self;
 
     /// Acquires an empty list of columns with outer room for `columns`.
-    fn list(&self, columns: Count) -> Self::Batch;
+    fn list(&self, columns: Count) -> B;
 
     /// Appends `columns` cleared vectors with room for `room` rows in one pool borrow.
-    fn take(&self, room: RowCount, columns: Count, into: &mut PoolColumns);
+    fn take(&self, room: RowCount, columns: Count, into: &mut B);
 
     /// Appends `columns` exact-capacity retained vectors with room for `room` rows, accounting
     /// their capacity against this thread's pool budget without stealing idle pooled buffers, and
     /// returns the exact cell count charged into the active pool slot.
-    fn take_retained(&self, room: RowCount, columns: Count, into: &mut PoolColumns) -> Count;
+    fn take_retained(&self, room: RowCount, columns: Count, into: &mut B) -> Count;
 
     /// Reconciles an existing retained table's budget charge from `previous` to `next` cells
     /// (for example after growth, column installation, or compaction), evicting excess idle pooled
@@ -34,16 +32,16 @@ pub trait ColumnPool: Clone + Send + Sync {
     fn recharge_retained(&self, previous: Count, next: Count) -> Count;
 
     /// Returns a table's columns and outer list back to the pool in one borrow.
-    fn give(&self, columns: PoolColumns);
+    fn give(&self, columns: B);
 
     /// Releases `retained_cells` previously charged by [`Self::take_retained`] or
     /// [`Self::recharge_retained`] and returns eligible columns back to the pool within its active
     /// budget.
-    fn give_retained(&self, retained_cells: Count, columns: PoolColumns);
+    fn give_retained(&self, retained_cells: Count, columns: B);
 }
 
 /// Batches exchanged by the pool and its consumers.
-pub trait ColumnBatch: Into<PoolColumns> {
+pub trait ColumnBatch {
     /// Number of reusable columns.
     #[must_use = "the batch width determines how many buffers can be reused"]
     fn width(&self) -> Count;
