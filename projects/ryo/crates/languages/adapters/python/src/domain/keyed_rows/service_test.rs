@@ -136,10 +136,24 @@ fn check_selected_builtin() {
         assert!(matches!(answer, FactAnswer::Answered(_)));
         let abs = words.intern(TextBytes::from(b"abs".as_slice()));
         let key = CellWord::from(u64::from(u32::from(abs)));
-        let Some(column) = sink.columns.first() else {
-            panic!("missing implicit symbol names");
+        let [symbols, kinds, scopes, major, minor, files] = sink.columns.as_slice() else {
+            panic!("expected six implicit symbol columns");
         };
-        assert_eq!(column.iter().filter(|cell| **cell == key).count(), 1);
+        let mut matches = symbols.iter().enumerate().filter(|(_, cell)| **cell == key);
+        let Some((index, _)) = matches.next() else {
+            panic!("missing abs builtin");
+        };
+        assert_eq!(matches.next(), None, "duplicate abs builtin");
+        let builtin = words.intern(TextBytes::from(b"builtin".as_slice()));
+        let scope = CellsService.node_id(FileId::from(0_u32), Position::from(0_u32));
+        assert_eq!(
+            kinds.get(index),
+            Some(&CellWord::from(u64::from(u32::from(builtin))))
+        );
+        assert_eq!(scopes.get(index), Some(&CellWord::from(u64::from(scope))));
+        assert_eq!(major.get(index), Some(&CellWord::from(3_u64)));
+        assert_eq!(minor.get(index), Some(&CellWord::from(0_u64)));
+        assert_eq!(files.get(index), Some(&CellWord::from(0_u64)));
         assert_eq!(file.built, before);
     });
     assert_eq!(names.abs.load(Ordering::Relaxed), 1);

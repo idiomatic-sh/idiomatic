@@ -207,6 +207,23 @@ impl PointLog {
         })
     }
 
+    /// Check the direct parent on every invocation, including repeated fills of the same file.
+    fn assert_parents(&self, child: &str, parent: &str, expected: usize) {
+        let guard = match self.state.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let actual = guard
+            .parents
+            .iter()
+            .filter(|&&(name, outer)| name == child && outer == Some(parent))
+            .count();
+        assert_eq!(
+            actual, expected,
+            "{child} must run directly inside {parent}"
+        );
+    }
+
     /// Returns total recorded count for `name`.
     fn total_count(&self, name: &str) -> u64 {
         let guard = match self.state.lock() {
@@ -1340,6 +1357,13 @@ fn exercise_batches<const N: usize>(
                         round,
                         "one batch per request for {relation:?}"
                     );
+                    if relation == Relation::ImplicitSymbol {
+                        log.assert_parents(
+                            point,
+                            "ryo_python::domain::lexical_facts::service::LexicalWriter.implicit_symbol_rows",
+                            round,
+                        );
+                    }
                 }
                 assert_eq!(
                     first.columns, second.columns,
