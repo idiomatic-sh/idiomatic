@@ -138,12 +138,21 @@ where
     }
 }
 
+/// Select the same wire format for lexical facts and named columns.
+const fn cells() -> impl ryo_language::Cells + Send + Sync + 'static {
+    ryo_language::CellsService
+}
+
 /// Assemble relation readers for an indexed file.
 pub(crate) fn direct_walk<I>(
     instruments: I,
     nodes: <PythonSemantics as SemanticProvider<I>>::Nodes,
     lexical: Arc<impl LexicalFactsServicePort + Send + Sync + 'static>,
-) -> crate::types::PythonWalk<I, impl FillsServicePort<I>>
+) -> crate::types::PythonWalk<
+    I,
+    impl FillsServicePort<I>,
+    impl crate::domain::indent_region::interface::IndentRegionServicePort + Send + Sync + 'static,
+>
 where
     I: Instruments,
 {
@@ -151,6 +160,16 @@ where
     let readers = relation_readers(instruments.clone(), nodes, literals.clone(), lexical);
     crate::types::PythonWalk {
         nodes,
+        indentation: crate::domain::indent_region::factory::new(
+            nodes,
+            crate::domain::layout_facts::factory::new(
+                nodes,
+                crate::domain::token_links::factory::new(instruments.clone()),
+                instruments.clone(),
+            ),
+            cells(),
+            instruments.clone(),
+        ),
         fills: fills::factory::new(instruments.clone(), readers),
         literals,
         instruments,
@@ -166,7 +185,7 @@ pub(crate) fn lexical_facts(
         ModelLexicalService,
         ModelNamesService,
         nodes,
-        ryo_language::CellsService,
+        cells(),
         ModelResolutionService,
         crate::domain::lexical_facts::interface::LexicalVocabulary {
             batch: crate::domain::model_names::factory::new(ModelNamesService, instruments.clone()),
@@ -234,6 +253,8 @@ where
 {
     let (bindings, keyed) =
         semantic_rows(nodes, Arc::clone(&lexical), ModelNamesService, kit.clone());
+    let links = crate::domain::token_links::factory::new(kit.clone());
+    let layout = || crate::domain::layout_facts::factory::new(nodes, links.clone(), kit.clone());
     let children = || crate::domain::node_categories::factory::new(kit.clone());
     let arguments = || CallArgumentWriter::new(nodes, kit.clone());
     let evaluation = crate::domain::annotation_evaluation::factory::new(nodes, kit.clone());
@@ -263,7 +284,7 @@ where
         ),
         language_target: relations::language_target::factory::new(kit.clone()),
         qualified_name: relations::qualified_name::factory::new(kit.clone(), Arc::clone(&lexical)),
-        source_location: relations::source_location::factory::new(kit.clone(), nodes),
+        source_location: relations::source_location::factory::new(kit.clone(), nodes, layout()),
         syntax_error: relations::syntax_error::factory::new(kit.clone()),
         binding_read: relations::binding_read::factory::new(
             kit.clone(),
@@ -300,14 +321,15 @@ where
             kit.clone(),
             nodes,
             ModelNamesService,
-            crate::domain::token_links::service::TokenLinksService,
+            links.clone(),
+            layout(),
         ),
         annotates: relations::annotates::factory::new(kit.clone(), nodes, children()),
         assigns: relations::assigns::factory::new(kit.clone(), nodes, children()),
         static_call: relations::static_call::factory::new(kit.clone(), nodes, children()),
         bytes_literal: relations::bytes_literal::factory::new(kit.clone(), literals.clone()),
         call_argument: relations::call_argument::factory::new(kit.clone(), arguments()),
-        comment: relations::comment::factory::new(kit.clone(), nodes),
+        comment: relations::comment::factory::new(kit.clone(), nodes, layout()),
         decorates: relations::decorates::factory::new(kit.clone(), nodes, arguments()),
         identifier: relations::identifier::factory::new(kit.clone(), nodes),
         interpolated_string_literal: relations::interpolated_string_literal::factory::new(
@@ -370,6 +392,7 @@ pub(crate) fn worker_ports<I, A, G>(
     impl FormatSyntaxServicePort<Nodes = G> + Send + Sync + 'static,
     impl RawFormatServicePort<Nodes = G> + Send + Sync + 'static,
     impl LiteralExpressionParsingServicePort<Nodes = G> + Send + Sync + 'static,
+    impl crate::domain::indent_region::interface::IndentRegionServicePort + Send + Sync + 'static,
 >
 where
     I: Instruments,
@@ -400,18 +423,6 @@ where
         renderer: crate::domain::rendering::service::RenderingService::new(instruments.clone()),
         types: crate::domain::type_facts::service::TypeFactsService::new(
             nodes,
-            instruments.clone(),
-        ),
-        layout: crate::domain::layout_facts::service::LayoutFactsService::new(
-            nodes,
-            instruments.clone(),
-        ),
-        indentation: crate::domain::indent_region::service::IndentRegionService::new(
-            nodes,
-            crate::domain::layout_facts::service::LayoutFactsService::new(
-                nodes,
-                instruments.clone(),
-            ),
             instruments.clone(),
         ),
         annotations: crate::domain::string_annotations::factory::new(

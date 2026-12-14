@@ -1,19 +1,19 @@
 //! Optional lexical token metadata over the completed native tree only.
 
 use super::constants::TOKEN_LINK_INCOMPLETE;
-use crate::domain::layout_facts::interface::LayoutFacts as _;
+use crate::domain::layout_facts::interface::LayoutFactsServicePort;
 use crate::domain::model_names::interface::ModelNames;
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::model_view::types::PartState;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::SyntaxFile;
-use crate::domain::token_links::interface::TokenLinks;
+use crate::domain::token_links::interface::TokenLinksServicePort;
 use crate::domain::token_links::types::{Pairing, TokenLink};
 use crate::types::IndexedFile;
 use ryo_language::Instruments;
 
 /// Reads the optional lexical links between physical native tokens.
-pub(super) struct TokenLinkItem<I, G, N, L> {
+pub(super) struct TokenLinkItem<I, G, N, L, A> {
     /// Recorder selected by the worker.
     instruments: I,
     /// Token positions and source spans.
@@ -22,16 +22,26 @@ pub(super) struct TokenLinkItem<I, G, N, L> {
     names: N,
     /// Lexical link vocabulary.
     links: L,
+    /// Worker layout projection.
+    layout: A,
 }
 
-impl<I: Instruments, G: NodeServicePort, N: ModelNames, L: TokenLinks> TokenLinkItem<I, G, N, L> {
+impl<
+    I: Instruments,
+    G: NodeServicePort,
+    N: ModelNames,
+    L: TokenLinksServicePort,
+    A: LayoutFactsServicePort,
+> TokenLinkItem<I, G, N, L, A>
+{
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I, nodes: G, names: N, links: L) -> Self {
+    pub(super) const fn new(instruments: I, nodes: G, names: N, links: L, layout: A) -> Self {
         Self {
             instruments,
             nodes,
             names,
             links,
+            layout,
         }
     }
 
@@ -62,7 +72,7 @@ impl<I: Instruments, G: NodeServicePort, N: ModelNames, L: TokenLinks> TokenLink
         key: ryo_language::CellWord,
     ) -> Option<ryo_language::Position> {
         if file.analysed.links == PartState::Pending {
-            file.layout.link_index(
+            self.layout.link_index(
                 &file.syntax,
                 &mut file.buffers.brackets,
                 &mut file.buffers.links,
@@ -73,8 +83,13 @@ impl<I: Instruments, G: NodeServicePort, N: ModelNames, L: TokenLinks> TokenLink
     }
 }
 
-impl<I: Instruments, G: NodeServicePort, N: ModelNames, L: TokenLinks> ryo_language::FillItem
-    for TokenLinkItem<I, G, N, L>
+impl<
+    I: Instruments,
+    G: NodeServicePort,
+    N: ModelNames,
+    L: TokenLinksServicePort,
+    A: LayoutFactsServicePort,
+> ryo_language::FillItem for TokenLinkItem<I, G, N, L, A>
 {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
@@ -89,7 +104,7 @@ impl<I: Instruments, G: NodeServicePort, N: ModelNames, L: TokenLinks> ryo_langu
         ) {
             let syntax = file.syntax;
             let memo = &mut file.model.words.get_mut().fixed;
-            let pairing = file.layout.token_links(&syntax, &mut file.buffers.brackets, &mut |link| {
+            let pairing = self.layout.token_links(&syntax, &mut file.buffers.brackets, &mut |link| {
                 rows.write(self.link_row(&syntax, words, memo, link));
             });
             if pairing == Pairing::Lost {
@@ -99,8 +114,13 @@ impl<I: Instruments, G: NodeServicePort, N: ModelNames, L: TokenLinks> ryo_langu
     }
 }
 
-impl<I: Instruments, G: NodeServicePort, N: ModelNames, L: TokenLinks> ryo_language::KeyedFillItem
-    for TokenLinkItem<I, G, N, L>
+impl<
+    I: Instruments,
+    G: NodeServicePort,
+    N: ModelNames,
+    L: TokenLinksServicePort,
+    A: LayoutFactsServicePort,
+> ryo_language::KeyedFillItem for TokenLinkItem<I, G, N, L, A>
 {
     ryo_language::fills! {
         method TokenLinkItem, self, kit = &self.instruments;
@@ -114,7 +134,9 @@ impl<I: Instruments, G: NodeServicePort, N: ModelNames, L: TokenLinks> ryo_langu
                 return;
             };
             let (syntax, memo) = (file.syntax, &mut file.model.words.get_mut().fixed);
-            file.layout.links_from(&file.buffers.links, id, &mut |link| rows.write(self.link_row(&syntax, words, memo, link)));
+            for link in self.layout.links_from(&file.buffers.links, id) {
+                rows.write(self.link_row(&syntax, words, memo, link));
+            }
         }
         key(ryo_language::Column::TokenLink(ryo_language::TokenLinkColumn::Target)) |file, words, key, rows| {
             let indexed = self.indexed(file, key);
@@ -125,7 +147,9 @@ impl<I: Instruments, G: NodeServicePort, N: ModelNames, L: TokenLinks> ryo_langu
                 return;
             };
             let (syntax, memo) = (file.syntax, &mut file.model.words.get_mut().fixed);
-            file.layout.links_to(&file.buffers.links, id, &mut |link| rows.write(self.link_row(&syntax, words, memo, link)));
+            for link in self.layout.links_to(&file.buffers.links, id) {
+                rows.write(self.link_row(&syntax, words, memo, link));
+            }
         }
     }
 }

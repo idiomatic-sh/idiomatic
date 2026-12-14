@@ -45,7 +45,9 @@ pub(crate) type IndexedFile<'f, I> = crate::domain::relations::types::PythonFile
 >;
 
 /// The worker's readers for indexed files and lazy walk views.
-pub(crate) struct PythonWalk<I: ryo_language::Instruments, R> {
+pub(crate) struct PythonWalk<I: ryo_language::Instruments, R, U> {
+    /// Named indentation reader shared by indexed and lazy views.
+    pub(crate) indentation: U,
     /// Recorder for direct relation calls.
     pub(crate) instruments: I,
     /// Syntax reader shared by relation items and format grammars.

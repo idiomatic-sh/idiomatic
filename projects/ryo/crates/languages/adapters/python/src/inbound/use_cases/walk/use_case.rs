@@ -6,7 +6,7 @@ use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;
 use crate::domain::format_syntax::interface::FormatSyntaxServicePort;
 use crate::domain::indent_region::constants::INDENT_REGION;
-use crate::domain::indent_region::interface::IndentRegion as _;
+use crate::domain::indent_region::interface::IndentRegionServicePort;
 use crate::domain::labels::interface::{Labels as _, OrderedFieldNames as _};
 use crate::domain::labels::service::LabelsService;
 use crate::domain::language::constants::STUB_EXTENSION;
@@ -141,7 +141,7 @@ impl<P> WalkProviderService<P> {
 }
 
 /// The ports the walk calls, which the edge injects.
-pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, A, E, H, R, D, P, T> {
+pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, A, E, H, R, D, P, T, U> {
     /// Worker projection for formats.
     pub(crate) formats: D,
     /// Worker projection for raw fields.
@@ -151,7 +151,7 @@ pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, A, E, H, R, D, P, T> 
     /// Interpolation rows for the standard format grammar.
     pub(crate) fstrings: <PythonSemantics as SemanticProvider<I>>::FStrings,
     /// Readers shared by direct and lazy file views.
-    pub(crate) direct: PythonWalk<I, R>,
+    pub(crate) direct: PythonWalk<I, R, U>,
     /// Lazy semantic stages selected by the provider.
     pub(crate) builder: <PythonSemantics as SemanticProvider<I>>::Builder,
     /// File-level terminals writer.
@@ -168,16 +168,6 @@ pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, A, E, H, R, D, P, T> 
     pub(crate) renderer: crate::domain::rendering::service::RenderingService<I>,
     /// Whole-file expression types.
     pub(crate) types: crate::domain::type_facts::service::TypeFactsService<
-        I,
-        <PythonSemantics as SemanticProvider<I>>::Nodes,
-    >,
-    /// File-level layout analysis.
-    pub(crate) layout: crate::domain::layout_facts::service::LayoutFactsService<
-        I,
-        <PythonSemantics as SemanticProvider<I>>::Nodes,
-    >,
-    /// The reader for the named indentation relation.
-    pub(crate) indentation: crate::domain::indent_region::service::IndentRegionService<
         I,
         <PythonSemantics as SemanticProvider<I>>::Nodes,
     >,
@@ -326,6 +316,7 @@ impl<
     L,
     A,
     E,
+    U: IndentRegionServicePort + Send + Sync + 'static,
     H: StringAnnotationsServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
     D: FormatSyntaxServicePort<Nodes = <PythonSemantics as SemanticProvider<I>>::Nodes>
@@ -340,7 +331,8 @@ impl<
         + Send
         + Sync
         + 'static,
-> WalkProviderServicePort for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T>>
+> WalkProviderServicePort
+    for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T, U>>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
@@ -527,6 +519,7 @@ impl<
     L,
     A,
     E,
+    U: IndentRegionServicePort + Send + Sync + 'static,
     H: StringAnnotationsServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
     D: FormatSyntaxServicePort<Nodes = <PythonSemantics as SemanticProvider<I>>::Nodes>
@@ -546,7 +539,7 @@ impl<
     for WalkUseCaseImpl<
         '_,
         '_,
-        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T>>,
+        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T, U>>,
         V,
     >
 where
@@ -559,7 +552,7 @@ where
     F: FormatSyntaxPort,
     L: LiteralExpressionPort,
     V: ParsedVisitServicePort<
-        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T>>,
+        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T, U>>,
     >,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
@@ -610,8 +603,7 @@ where
                     shapes: &provider.ports.shapes,
                     renderer: &provider.ports.renderer,
                     types: &provider.ports.types,
-                    layout: &provider.ports.layout,
-                    indentation: &provider.ports.indentation,
+                    indentation: &provider.ports.direct.indentation,
                     notes: &provider.ports.notes,
                     brace_format: &provider.ports.brace_format,
                     format_syntax: &provider.ports.format_syntax,
@@ -703,6 +695,7 @@ impl<
     L,
     A,
     E,
+    U: IndentRegionServicePort + Send + Sync + 'static,
     H: StringAnnotationsServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
     D: FormatSyntaxServicePort<Nodes = <PythonSemantics as SemanticProvider<I>>::Nodes>
@@ -717,7 +710,7 @@ impl<
         + Send
         + Sync
         + 'static,
-> WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T>>
+> WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T, U>>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
@@ -829,7 +822,7 @@ impl<I: Instruments> Drop for IndexedGuard<'_, I> {
     }
 }
 
-impl<'a, N, B, F, L, I>
+impl<'a, N, B, F, L, I, U>
     From<
         &'a mut PythonWalkFile<
             '_,
@@ -840,6 +833,7 @@ impl<'a, N, B, F, L, I>
             I,
             <PythonSemantics as SemanticProvider<I>>::Builder,
             <PythonSemantics as SemanticProvider<I>>::Nodes,
+            U,
         >,
     > for IndexedGuard<'a, I>
 where
@@ -855,6 +849,7 @@ where
             I,
             <PythonSemantics as SemanticProvider<I>>::Builder,
             <PythonSemantics as SemanticProvider<I>>::Nodes,
+            U,
         >,
     ) -> Self {
         let index = source
@@ -873,8 +868,6 @@ where
             shapes: source.shapes,
             renderer: source.renderer,
             types: source.types,
-            layout: source.layout,
-            indentation: source.indentation,
             syntax: SyntaxFile {
                 table: source.table,
                 nodes: index.nodes.get(..own).unwrap_or_default(),
@@ -1040,42 +1033,63 @@ fn vocabulary_of(
     }
 }
 
-impl<I: Instruments, R: FillsServicePort<I>> PythonWalk<I, R> {
+/// Indexed data and the worker's named reader for static file callbacks.
+pub(crate) struct DirectFile<'f, I: Instruments, U> {
+    /// Materialized file used by ordinary relation readers.
+    pub(crate) indexed: IndexedFile<'f, I>,
+    /// Worker reader for the named indentation relation.
+    pub(crate) indentation: &'f U,
+}
+
+impl<'a, 'f, I: Instruments, U> From<&'a mut DirectFile<'f, I, U>> for &'a mut IndexedFile<'f, I> {
+    fn from(file: &'a mut DirectFile<'f, I, U>) -> Self {
+        &mut file.indexed
+    }
+}
+
+impl<I: Instruments, R: FillsServicePort<I>, U: IndentRegionServicePort + Send + Sync + 'static>
+    PythonWalk<I, R, U>
+{
     /// Direct readers also serve already indexed views.
     const fn direct(&self) -> &Self {
         self
     }
 }
-impl<S, N, I: Instruments, B, F, L, A, E, H, R, D, P, T>
-    WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T>>
+impl<S, N, I: Instruments, B, F, L, A, E, H, R, D, P, T, U>
+    WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T, U>>
 {
     /// Readers shared by lazy and direct views.
-    const fn direct(&self) -> &PythonWalk<I, R> {
+    const fn direct(&self) -> &PythonWalk<I, R, U> {
         &self.ports.direct
     }
 }
 
-impl<I: Instruments, R: FillsServicePort<I>> ryo_language::SyntaxRenderer<PythonWalk<I, R>>
-    for PythonWalk<I, R>
+impl<I: Instruments, R: FillsServicePort<I>, U: IndentRegionServicePort + Send + Sync + 'static>
+    ryo_language::SyntaxRenderer<PythonWalk<I, R, U>> for PythonWalk<I, R, U>
 {
     const SUPPORT: ryo_language::RenderSupport = ryo_language::RenderSupport::Supported;
 
     fn render(
-        file: &mut IndexedFile<'_, I>,
+        file: &mut DirectFile<'_, I, U>,
         request: RenderRequest<'_>,
         words: &mut Dictionary<I>,
     ) -> Result<RenderOutcome, WalkError> {
-        Ok(file.renderer.render_file(&file.syntax, &request, words))
+        Ok(file
+            .indexed
+            .renderer
+            .render_file(&file.indexed.syntax, &request, words))
     }
 }
 
-impl<I: Instruments, R: FillsServicePort<I>> Fillers for PythonWalk<I, R> {
+impl<I: Instruments, R: FillsServicePort<I>, U: IndentRegionServicePort + Send + Sync + 'static>
+    Fillers for PythonWalk<I, R, U>
+{
     type Instruments = I;
     fn instruments(&self) -> &Self::Instruments {
         &self.instruments
     }
     type File<'f>
-        = IndexedFile<'f, I>
+        = DirectFile<'f, I, U>
     where
         Self: 'f;
 
@@ -1096,7 +1110,7 @@ impl<I: Instruments, R: FillsServicePort<I>> Fillers for PythonWalk<I, R> {
     }
 
     fn completeness(file: &Self::File<'_>) -> FileCompleteness {
-        completeness_of(file.syntax.completeness)
+        completeness_of(file.indexed.syntax.completeness)
     }
 
     fn coverage(&self, relation: Relation) -> Coverage {
@@ -1118,7 +1132,7 @@ impl<I: Instruments, R: FillsServicePort<I>> Fillers for PythonWalk<I, R> {
     }
 
     fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
-        fills_are_complete_of(file.syntax.completeness, file.target)
+        fills_are_complete_of(file.indexed.syntax.completeness, file.indexed.target)
     }
 
     fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
@@ -1131,9 +1145,9 @@ impl<I: Instruments, R: FillsServicePort<I>> Fillers for PythonWalk<I, R> {
                 if **relation == INDENT_REGION {
                     if let Some(sink) = out.get_mut(idx) {
                         results.push(Ok(file.indentation.fill(
-                            &file.syntax,
-                            &mut file.buffers.regions,
-                            &mut file.buffers.open_regions,
+                            &file.indexed.syntax,
+                            &mut file.indexed.buffers.regions,
+                            &mut file.indexed.buffers.open_regions,
                             request.words,
                             *sink,
                         )));
@@ -1173,6 +1187,7 @@ impl<
     L,
     A,
     E,
+    U: IndentRegionServicePort + Send + Sync + 'static,
     H: StringAnnotationsServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
     D: FormatSyntaxServicePort<Nodes = <PythonSemantics as SemanticProvider<I>>::Nodes>
@@ -1189,8 +1204,8 @@ impl<
         + 'static,
 >
     ryo_language::SyntaxRenderer<
-        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T>>,
-    > for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T>>
+        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T, U>>,
+    > for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T, U>>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
@@ -1213,6 +1228,7 @@ where
             I,
             <PythonSemantics as SemanticProvider<I>>::Builder,
             <PythonSemantics as SemanticProvider<I>>::Nodes,
+            U,
         >,
         request: RenderRequest<'_>,
         words: &mut Dictionary<I>,
@@ -1231,6 +1247,7 @@ impl<
     L,
     A,
     E,
+    U: IndentRegionServicePort + Send + Sync + 'static,
     H: StringAnnotationsServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
     D: FormatSyntaxServicePort<Nodes = <PythonSemantics as SemanticProvider<I>>::Nodes>
@@ -1245,7 +1262,7 @@ impl<
         + Send
         + Sync
         + 'static,
-> Fillers for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T>>
+> Fillers for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T, U>>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
@@ -1270,6 +1287,7 @@ where
         I,
         <PythonSemantics as SemanticProvider<I>>::Builder,
         <PythonSemantics as SemanticProvider<I>>::Nodes,
+        U,
     >
     where
         Self: 'f;

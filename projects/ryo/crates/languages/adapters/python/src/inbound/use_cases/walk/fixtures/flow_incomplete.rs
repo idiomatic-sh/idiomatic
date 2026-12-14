@@ -36,40 +36,41 @@ pub(in super::super) fn check_flow_incomplete_partial() -> String {
         ran = true;
         view.model.flow.state = FlowState::Incomplete;
         let target = view.model.target;
-        let mut file = PythonFile {
-            builder: &walk.ports.builder,
-            indentation: &walk.ports.indentation,
-            terminals: &walk.ports.terminals,
-            shapes: &walk.ports.shapes,
-            renderer: &walk.ports.renderer,
-            types: &walk.ports.types,
-            layout: &walk.ports.layout,
-            syntax: SyntaxFile {
-                table: view.table,
-                nodes: view.tree.nodes,
-                tree: view.tree,
-                text: NameText::from(source),
-                file: view.file,
-                completeness: Wholeness {
-                    syntax: SyntaxCompleteness::Complete,
-                    lexical: SyntaxCompleteness::Complete,
+        let mut file = crate::inbound::use_cases::walk::use_case::DirectFile {
+            indentation: &walk.ports.direct.indentation,
+            indexed: PythonFile {
+                builder: &walk.ports.builder,
+                terminals: &walk.ports.terminals,
+                shapes: &walk.ports.shapes,
+                renderer: &walk.ports.renderer,
+                types: &walk.ports.types,
+                syntax: SyntaxFile {
+                    table: view.table,
+                    nodes: view.tree.nodes,
+                    tree: view.tree,
+                    text: NameText::from(source),
+                    file: view.file,
+                    completeness: Wholeness {
+                        syntax: SyntaxCompleteness::Complete,
+                        lexical: SyntaxCompleteness::Complete,
+                    },
                 },
+                target,
+                model: view.model,
+                built: Built {
+                    lexical: PartState::Ready,
+                    resolution: PartState::Ready,
+                    flow: PartState::Ready,
+                    reads_by_name: PartState::Ready,
+                    shadows_by_binding: PartState::Ready,
+                    reads_by_node: PartState::Ready,
+                },
+                analysed: Analysed::default(),
+                buffers: &mut buffers,
             },
-            target,
-            model: view.model,
-            built: Built {
-                lexical: PartState::Ready,
-                resolution: PartState::Ready,
-                flow: PartState::Ready,
-                reads_by_name: PartState::Ready,
-                shadows_by_binding: PartState::Ready,
-                reads_by_node: PartState::Ready,
-            },
-            analysed: Analysed::default(),
-            buffers: &mut buffers,
         };
 
-        if fills_are_complete_of(file.syntax.completeness, file.target)
+        if fills_are_complete_of(file.indexed.syntax.completeness, file.indexed.target)
             != FillCompleteness::Complete
         {
             issues.push("fills_are_complete_of must be strictly flow-independent".to_owned());
@@ -78,12 +79,7 @@ pub(in super::super) fn check_flow_incomplete_partial() -> String {
             &ryo_language::DictionaryFactory::new(QuietKit),
             &FrozenDictionary::default(),
         );
-        let reader = crate::factory::direct_walk(
-            QuietKit,
-            crate::domain::node::service::NodeService,
-            crate::factory::lexical_facts(crate::domain::node::service::NodeService, QuietKit),
-        );
-        let mut fact_source = ryo_language::connection::factory::new(&reader, &mut file);
+        let mut fact_source = ryo_language::connection::factory::new(&walk.ports.direct, &mut file);
         if fact_source.fills_are_complete() != FillCompleteness::Complete {
             issues.push(
                 "FactSource::fills_are_complete must ignore FlowState::Incomplete".to_owned(),

@@ -1049,20 +1049,21 @@ fn projected_demands_and_selected_import_reader() {
             major: PythonMajor(3),
             minor: PythonMinor(11),
         };
-        let mut file = crate::domain::relations::types::PythonFile {
-            renderer: &walk.ports.renderer,
-            builder: &walk.ports.builder,
-            indentation: &walk.ports.indentation,
-            terminals: &walk.ports.terminals,
-            shapes: &walk.ports.shapes,
-            types: &walk.ports.types,
-            layout: &walk.ports.layout,
-            syntax: *syntax,
-            target,
-            model: &mut scratch.file.model,
-            built: Built::default(),
-            analysed: Analysed::default(),
-            buffers: &mut scratch.file.buffers,
+        let mut file = crate::inbound::use_cases::walk::use_case::DirectFile {
+            indentation: &walk.ports.direct.indentation,
+            indexed: crate::domain::relations::types::PythonFile {
+                renderer: &walk.ports.renderer,
+                builder: &walk.ports.builder,
+                terminals: &walk.ports.terminals,
+                shapes: &walk.ports.shapes,
+                types: &walk.ports.types,
+                syntax: *syntax,
+                target,
+                model: &mut scratch.file.model,
+                built: Built::default(),
+                analysed: Analysed::default(),
+                buffers: &mut scratch.file.buffers,
+            },
         };
         let Ok(mut words) = crate::fixtures::walking::walk_words(&walk) else {
             panic!("invalid Python vocabulary")
@@ -1118,7 +1119,7 @@ fn projected_demands_and_selected_import_reader() {
             };
             let selected = factory::new(QuietKit, probe);
             let mut actual = ProjectedRows(Vec::new());
-            selected.fill(&mut file, &mut words, &mut actual);
+            selected.fill(&mut file.indexed, &mut words, &mut actual);
             assert_eq!(observed.get(), Some(&target));
             if minor == 11 {
                 assert_eq!(actual.0, ordinary.0);
@@ -1155,7 +1156,7 @@ fn indexed_views_share_analysis_and_materialize_once() -> Result<Value, Failure>
 
     struct ProjectionProbe(usize);
 
-    impl<W, N, B, F, L> ryo_language::ParsedVisitServicePort<W> for ProjectionProbe
+    impl<W, N, B, F, L, U> ryo_language::ParsedVisitServicePort<W> for ProjectionProbe
     where
         W: for<'f> ryo_language::Fillers<
                 Instruments = QuietKit,
@@ -1168,6 +1169,7 @@ fn indexed_views_share_analysis_and_materialize_once() -> Result<Value, Failure>
                     QuietKit,
                     <PythonSemantics as SemanticProvider<QuietKit>>::Builder,
                     <PythonSemantics as SemanticProvider<QuietKit>>::Nodes,
+                    U,
                 >,
             >,
     {

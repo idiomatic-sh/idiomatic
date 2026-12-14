@@ -1,36 +1,39 @@
 //! Fills Python's named `indent-region` relation into a column sink.
 
-use super::interface::IndentRegion;
+use super::interface::IndentRegionServicePort;
 use crate::domain::indent_region::constants::INCOMPLETE;
-use crate::domain::layout_facts::interface::LayoutFacts as _;
-use crate::domain::layout_facts::service::LayoutFactsService;
+use crate::domain::layout_facts::interface::LayoutFactsServicePort;
 use crate::domain::layout_facts::types::IndentationRegion;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::SyntaxFile;
 
 use ryo_language::{
-    Cells as _, CellsService, Dictionary, FileRows, Integer, SyntaxCompleteness, TableFill,
-    ToolMessage, Value,
+    Cells, Dictionary, FileRows, Integer, SyntaxCompleteness, TableFill, ToolMessage, Value,
 };
 
 /// The named relation reader selected by a linked walk.
 #[derive(Debug)]
-pub(crate) struct IndentRegionService<I, G> {
+pub(super) struct IndentRegionService<I, G, L, C> {
     /// Syntax node access selected by the provider.
     nodes: G,
     /// File-level indentation scan.
-    layout: LayoutFactsService<I, G>,
+    layout: L,
+    /// Encode cells with the worker’s table vocabulary.
+    cells: C,
     /// Kit selected at provider construction.
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments, G: NodeServicePort> IndentRegionService<I, G> {
+impl<I: ryo_language::Instruments, G: NodeServicePort, L: LayoutFactsServicePort, C: Cells>
+    IndentRegionService<I, G, L, C>
+{
     /// Binds the measuring kit once at link time.
     #[must_use = "returns the named relation reader"]
-    pub(crate) const fn new(nodes: G, layout: LayoutFactsService<I, G>, instruments: I) -> Self {
+    pub(super) const fn new(nodes: G, layout: L, cells: C, instruments: I) -> Self {
         Self {
             nodes,
             layout,
+            cells,
             instruments,
         }
     }
@@ -59,21 +62,32 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> IndentRegionService<I, G>
             let indentation =
                 self.nodes
                     .text_between(file, region.span.start, region.indentation_end);
-            id_col.push(CellsService.to_bits(Value::Node(self.nodes.node_cell(file, region.id))));
-            parent_col
-                .push(CellsService.to_bits(Value::Node(self.nodes.node_cell(file, region.parent))));
-            indent_col
-                .push(CellsService.to_bits(Value::Symbol(self.nodes.word(words, indentation))));
-            start_col.push(CellsService.to_bits(Value::Number(Integer::from(i64::from(
-                u32::from(region.span.start),
-            )))));
-            end_col.push(
-                CellsService.to_bits(Value::Number(Integer::from(i64::from(u32::from(
-                    region.span.end,
-                ))))),
+            id_col.push(
+                self.cells
+                    .to_bits(Value::Node(self.nodes.node_cell(file, region.id))),
             );
-            file_col.push(CellsService.to_bits(Value::File(file.file)));
-            span_col.push(CellsService.to_bits(Value::Span(region.span)));
+            parent_col.push(
+                self.cells
+                    .to_bits(Value::Node(self.nodes.node_cell(file, region.parent))),
+            );
+            indent_col.push(
+                self.cells
+                    .to_bits(Value::Symbol(self.nodes.word(words, indentation))),
+            );
+            start_col.push(
+                self.cells
+                    .to_bits(Value::Number(Integer::from(i64::from(u32::from(
+                        region.span.start,
+                    ))))),
+            );
+            end_col.push(
+                self.cells
+                    .to_bits(Value::Number(Integer::from(i64::from(u32::from(
+                        region.span.end,
+                    ))))),
+            );
+            file_col.push(self.cells.to_bits(Value::File(file.file)));
+            span_col.push(self.cells.to_bits(Value::Span(region.span)));
         }
 
         sink.column(id_col);
@@ -88,7 +102,9 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> IndentRegionService<I, G>
     }
 }
 
-impl<I: ryo_language::Instruments, G: NodeServicePort> IndentRegion for IndentRegionService<I, G> {
+impl<I: ryo_language::Instruments, G: NodeServicePort, L: LayoutFactsServicePort, C: Cells>
+    IndentRegionServicePort for IndentRegionService<I, G, L, C>
+{
     fn fill(
         &self,
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,

@@ -7,7 +7,7 @@ use crate::domain::token_links::types::{Opener, Pairing, TokenAt, TokenLink};
 use ryo_language::{Count, Offset, Position, SyntaxCompleteness};
 
 /// The `layout_facts` concept interface.
-pub(crate) trait LayoutFacts {
+pub(crate) trait LayoutFactsServicePort {
     /// The tokens of the file's own tree, in the order of the file: the ids after its nodes. The white space between tokens is no
     /// token of the language's.
     fn tokens<'f, K>(
@@ -38,18 +38,14 @@ pub(crate) trait LayoutFacts {
         index: &mut LinkIndex,
     );
 
-    /// Hands `each` the links whose source is the token `id`, in the order `token_links` hands them: the bracket around it, the
+    /// Returns the links whose source is the token `id`, in the order `token_links` hands them: the bracket around it, the
     /// token after it, and its closing bracket when it opens one. Three reads of the index.
-    fn links_from<F>(&self, index: &LinkIndex, id: Position, each: &mut F)
-    where
-        F: FnMut(TokenLink);
+    fn links_from(&self, index: &LinkIndex, id: Position) -> impl Iterator<Item = TokenLink>;
 
-    /// Hands `each` the links whose target is the token `id`, in the order `token_links` hands them: the token before it, its
+    /// Returns the links whose target is the token `id`, in the order `token_links` hands them: the token before it, its
     /// opening bracket when it closes one, and, when it opens a bracket, each token it is the innermost open bracket around. It
     /// steps over the brackets nested in it, so it reads the tokens directly in it and no other.
-    fn links_to<F>(&self, index: &LinkIndex, id: Position, each: &mut F)
-    where
-        F: FnMut(TokenLink);
+    fn links_to(&self, index: &LinkIndex, id: Position) -> impl Iterator<Item = TokenLink>;
 
     /// Where each line of the file starts, into `lines`.
     fn line_starts(

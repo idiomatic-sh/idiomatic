@@ -183,24 +183,26 @@ use crate::domain::model_view::types::{Analysed, Built, FillBuffers};
 use crate::domain::node::types::{SyntaxFile, Wholeness};
 use crate::domain::relations::types::PythonFile;
 use crate::fixtures::contract::QuietKit;
+use crate::inbound::use_cases::walk::use_case::DirectFile;
 use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
-use crate::types::IndexedFile;
 use ryo_language::{FileId, FrozenDictionary, Missing, NameText, PartialRows, SyntaxCompleteness};
 
 /// Dispatch through the real worker and keep every emitted column, including partial fills.
-fn class_fill(
-    file: &mut IndexedFile<'_, QuietKit>,
+fn class_fill<
+    U: crate::domain::indent_region::interface::IndentRegionServicePort + Send + Sync + 'static,
+>(
+    reader: &crate::types::PythonWalk<
+        QuietKit,
+        impl crate::inbound::use_cases::walk::readers::fills::interface::FillsServicePort<QuietKit>,
+        U,
+    >,
+    file: &mut DirectFile<'_, QuietKit, U>,
     relation: Relation,
     demand: &Demand,
     words: &mut Dictionary<QuietKit>,
 ) -> (FactAnswer, ColumnSink) {
     let mut sink = ColumnSink::default();
-    let reader = crate::factory::direct_walk(
-        QuietKit,
-        crate::domain::node::service::NodeService,
-        crate::factory::lexical_facts(crate::domain::node::service::NodeService, QuietKit),
-    );
-    let answer = ryo_language::connection::factory::new(&reader, file)
+    let answer = ryo_language::connection::factory::new(reader, file)
         .fill(relation, demand, words, &mut sink);
     (answer, sink)
 }
@@ -219,30 +221,31 @@ fn check_class_refusal(relation: Relation, reason: &str) {
         &mut |view| {
             visits = visits.saturating_add(1);
             let target = view.model.target;
-            let mut file = PythonFile {
-                renderer: &walk.ports.renderer,
-                builder: &walk.ports.builder,
-                indentation: &walk.ports.indentation,
-                terminals: &walk.ports.terminals,
-                shapes: &walk.ports.shapes,
-                types: &walk.ports.types,
-                layout: &walk.ports.layout,
-                syntax: SyntaxFile {
-                    table: view.table,
-                    nodes: view.tree.nodes,
-                    tree: view.tree,
-                    text: NameText::from(source),
-                    file: view.file,
-                    completeness: Wholeness {
-                        syntax: SyntaxCompleteness::Complete,
-                        lexical: SyntaxCompleteness::Complete,
+            let mut file = DirectFile {
+                indentation: &walk.ports.direct.indentation,
+                indexed: PythonFile {
+                    renderer: &walk.ports.renderer,
+                    builder: &walk.ports.builder,
+                    terminals: &walk.ports.terminals,
+                    shapes: &walk.ports.shapes,
+                    types: &walk.ports.types,
+                    syntax: SyntaxFile {
+                        table: view.table,
+                        nodes: view.tree.nodes,
+                        tree: view.tree,
+                        text: NameText::from(source),
+                        file: view.file,
+                        completeness: Wholeness {
+                            syntax: SyntaxCompleteness::Complete,
+                            lexical: SyntaxCompleteness::Complete,
+                        },
                     },
+                    target,
+                    model: view.model,
+                    built: Built::default(),
+                    analysed: Analysed::default(),
+                    buffers: &mut buffers,
                 },
-                target,
-                model: view.model,
-                built: Built::default(),
-                analysed: Analysed::default(),
-                buffers: &mut buffers,
             };
 
             let mut words = ryo_language::Dictionaries::layer(
@@ -250,7 +253,8 @@ fn check_class_refusal(relation: Relation, reason: &str) {
                 &FrozenDictionary::default(),
             );
             let whole = whole_demand(relation);
-            let (success, columns) = class_fill(&mut file, relation, &whole, &mut words);
+            let (success, columns) =
+                class_fill(&walk.ports.direct, &mut file, relation, &whole, &mut words);
             assert!(matches!(success, FactAnswer::Answered(_)));
             let keys = declared_keys(relation);
             let [(_, place, _)] = keys.as_slice() else {
@@ -260,7 +264,8 @@ fn check_class_refusal(relation: Relation, reason: &str) {
                 panic!("expected exactly one constant expression for {relation:?}")
             };
             let keyed = key_demand(*place, u64::from(*id));
-            let (key_success, key_columns) = class_fill(&mut file, relation, &keyed, &mut words);
+            let (key_success, key_columns) =
+                class_fill(&walk.ports.direct, &mut file, relation, &keyed, &mut words);
             assert!(matches!(
                 key_success,
                 FactAnswer::Answered(FillExtent::Asked)
@@ -268,13 +273,14 @@ fn check_class_refusal(relation: Relation, reason: &str) {
             assert_eq!(key_columns.columns, columns.columns);
             // Leave the populated slots intact so dropping a partial guard leaks a real row.
             if relation == Relation::ConstantKey {
-                file.buffers.keys.state = KeyTableState::Partial;
+                file.indexed.buffers.keys.state = KeyTableState::Partial;
             } else {
                 assert_eq!(relation, Relation::ExpressionShape);
-                file.buffers.shapes.state = KeyTableState::Partial;
+                file.indexed.buffers.shapes.state = KeyTableState::Partial;
             }
             for demand in [&whole, &keyed] {
-                let (answer, emitted) = class_fill(&mut file, relation, demand, &mut words);
+                let (answer, emitted) =
+                    class_fill(&walk.ports.direct, &mut file, relation, demand, &mut words);
                 assert_eq!(
                     answer,
                     FactAnswer::Partial(PartialRows {
@@ -287,11 +293,12 @@ fn check_class_refusal(relation: Relation, reason: &str) {
                     "{relation:?} exposed stale classes"
                 );
             }
-            ModelService.clear_key_table(&mut file.buffers.keys);
-            ModelService.clear_key_table(&mut file.buffers.shapes);
-            file.analysed = Analysed::default();
+            ModelService.clear_key_table(&mut file.indexed.buffers.keys);
+            ModelService.clear_key_table(&mut file.indexed.buffers.shapes);
+            file.indexed.analysed = Analysed::default();
             for (demand, answer) in [(&whole, success), (&keyed, key_success)] {
-                let (recovered, output) = class_fill(&mut file, relation, demand, &mut words);
+                let (recovered, output) =
+                    class_fill(&walk.ports.direct, &mut file, relation, demand, &mut words);
                 assert_eq!(recovered, answer);
                 assert_eq!(output.columns, columns.columns);
             }

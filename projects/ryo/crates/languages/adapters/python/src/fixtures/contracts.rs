@@ -38,8 +38,8 @@ where
 }
 
 /// Keep the worker's selected ports visible to tests of indexed file views.
-type FixtureWalk<S, N, B, F, L, A, E, H, R, D, P, T> =
-    WalkProviderService<WalkPorts<S, N, QuietKit, B, F, L, A, E, H, R, D, P, T>>;
+type FixtureWalk<S, N, B, F, L, A, E, H, R, D, P, T, U> =
+    WalkProviderService<WalkPorts<S, N, QuietKit, B, F, L, A, E, H, R, D, P, T, U>>;
 
 /// Builds the concrete `WalkProviderServicePort` over Python's default parser settings and quiet instruments.
 #[must_use = "caller walks Python files through this use case"]
@@ -69,6 +69,7 @@ pub(crate) fn walk_with_nodes<G>(
     impl FormatSyntaxServicePort<Nodes = G> + Send + Sync + 'static,
     impl RawFormatServicePort<Nodes = G> + Send + Sync + 'static,
     impl LiteralExpressionParsingServicePort<Nodes = G> + Send + Sync + 'static,
+    impl crate::domain::indent_region::interface::IndentRegionServicePort + Send + Sync + 'static,
 >
 where
     PythonSemantics: SemanticProvider<QuietKit, Nodes = G>,

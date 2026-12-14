@@ -1,15 +1,13 @@
 //! The `layout_facts` service's cases: the links between the tokens of a source, its indentation regions and its lines.
 
-use super::interface::LayoutFacts as _;
-use super::service::LayoutFactsService;
+use super::interface::LayoutFactsServicePort;
 use super::types::FileLines;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
-use crate::domain::token_links::interface::TokenLinks as _;
-use crate::domain::token_links::service::TokenLinksService;
-
-use crate::domain::token_links::types::Pairing;
+use crate::domain::token_links::interface::TokenLinksServicePort;
+use crate::domain::token_links::types::{LinkKind, Opener, Pairing, TokenAt, TokenLink};
+use crate::fixtures::contract::QuietKit;
 use crate::fixtures::syntax_files::with_file;
 use ryo_language::{Offset, SyntaxCompleteness};
 
@@ -48,31 +46,27 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(source: Input) -> &'static str {
+    let links = crate::domain::token_links::factory::new(QuietKit);
+    let layout = super::factory::new(NodeService, links.clone(), QuietKit);
     let mut shown: Vec<String> = Vec::new();
     with_file(source, &mut |file| {
         let mut stack = Vec::new();
-        let pairing = LayoutFactsService::new(NodeService, crate::fixtures::contract::QuietKit)
-            .token_links(file, &mut stack, &mut |link| {
-                let (from, to) = (
-                    <&str>::from(NodeService.written(file, link.source)),
-                    <&str>::from(NodeService.written(file, link.target)),
-                );
-                shown.push(format!(
-                    "{} {from:?}>{to:?}",
-                    <&str>::from(TokenLinksService.link_kind(link.kind))
-                ));
-            });
+        let pairing = layout.token_links(file, &mut stack, &mut |link| {
+            let (from, to) = (
+                <&str>::from(NodeService.written(file, link.source)),
+                <&str>::from(NodeService.written(file, link.target)),
+            );
+            shown.push(format!(
+                "{} {from:?}>{to:?}",
+                <&str>::from(links.link_kind(link.kind))
+            ));
+        });
         if pairing == Pairing::Lost {
             shown.push("pairing lost".to_owned());
         }
         let mut regions = Vec::new();
         let mut open = Vec::new();
-        if LayoutFactsService::new(NodeService, crate::fixtures::contract::QuietKit).indent_regions(
-            file,
-            &mut regions,
-            &mut open,
-        ) == SyntaxCompleteness::Complete
-        {
+        if layout.indent_regions(file, &mut regions, &mut open) == SyntaxCompleteness::Complete {
             shown.extend(regions.iter().map(|region| {
                 format!(
                     "region {}..{}",
@@ -82,13 +76,11 @@ fn subject(source: Input) -> &'static str {
             }));
         }
         let mut lines = FileLines::default();
-        LayoutFactsService::new(NodeService, crate::fixtures::contract::QuietKit)
-            .line_starts(file, &mut lines);
-        let last = LayoutFactsService::new(NodeService, crate::fixtures::contract::QuietKit)
-            .line_place(
-                &lines,
-                Offset::from(u32::try_from(source.len()).unwrap_or(u32::MAX)),
-            );
+        layout.line_starts(file, &mut lines);
+        let last = layout.line_place(
+            &lines,
+            Offset::from(u32::try_from(source.len()).unwrap_or(u32::MAX)),
+        );
         shown.push(format!(
             "ends at {}:{}",
             i64::from(last.line),
@@ -100,5 +92,131 @@ fn subject(source: Input) -> &'static str {
 
 #[test]
 fn succeeds() {
+    check(&super::factory::new(
+        crate::domain::node::factory::new(),
+        crate::domain::token_links::factory::new(QuietKit),
+        QuietKit,
+    ));
+    let scans = std::cell::Cell::new(0);
+    check(&super::factory::new(
+        crate::domain::node::factory::new(),
+        ObservedScanner {
+            inner: crate::domain::token_links::factory::new(QuietKit),
+            scans: &scans,
+        },
+        QuietKit,
+    ));
+    assert_eq!(scans.get(), 2);
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// Observe whole-file and indexed scans without changing their output.
+struct ObservedScanner<'a, S> {
+    inner: S,
+    scans: &'a std::cell::Cell<usize>,
+}
+
+impl<S: TokenLinksServicePort> TokenLinksServicePort for ObservedScanner<'_, S> {
+    fn link_kind(&self, kind: LinkKind) -> ryo_language::NameText<'static> {
+        self.inner.link_kind(kind)
+    }
+
+    fn scan<F: FnMut(TokenLink)>(
+        &self,
+        tokens: impl Iterator<Item = TokenAt>,
+        stack: &mut Vec<Opener>,
+        each: &mut F,
+    ) -> Pairing {
+        self.scans.set(self.scans.get().saturating_add(1));
+        self.inner.scan(tokens, stack, each)
+    }
+}
+
+/// The two tokens after the module and pass statement share a single next edge.
+fn check(service: &impl LayoutFactsServicePort) {
+    use super::types::{IndentationRegion, LinePlace, LinkIndex};
+    use crate::domain::tokens::types::Token;
+    use ryo_language::{ByteSpan, Count, Integer, Position};
+    let source = "pass\n";
+    let parsed = ruff_python_parser::parse_unchecked(
+        source,
+        ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
+    );
+    let fixture = crate::fixtures::syntax_files::SyntaxFixture::new(source, parsed.syntax());
+    let file = fixture.file();
+    let first = Position::from(2);
+    let last = Position::from(3);
+    let expected = [
+        TokenAt {
+            id: first,
+            token: Token::Name,
+        },
+        TokenAt {
+            id: last,
+            token: Token::Newline,
+        },
+    ];
+    assert_eq!(service.tokens(&file).collect::<Vec<_>>(), expected);
+    let mut stack = Vec::new();
+    let mut links = Vec::new();
+    let edge = TokenLink {
+        source: first,
+        target: last,
+        kind: LinkKind::Next,
+    };
+    assert_eq!(
+        service.token_links(&file, &mut stack, &mut |link| links.push(link)),
+        Pairing::Whole
+    );
+    assert_eq!(links, [edge]);
+    let mut index = LinkIndex::default();
+    let absent = Position::from(u32::MAX);
+    let expected_index = LinkIndex {
+        first,
+        next: vec![last, absent],
+        previous: vec![absent, first],
+        pair: vec![absent; 2],
+        around: vec![absent; 2],
+        pairing: Pairing::Whole,
+    };
+    assert_ne!(index, expected_index);
+    service.link_index(&file, &mut stack, &mut index);
+    assert_eq!(index, expected_index);
+    assert_eq!(
+        service.links_from(&index, first).collect::<Vec<_>>(),
+        [edge]
+    );
+    assert_eq!(service.links_to(&index, last).collect::<Vec<_>>(), [edge]);
+    let mut lines = FileLines::default();
+    let expected_lines = FileLines(vec![Offset::from(0), Offset::from(5)]);
+    assert_ne!(lines, expected_lines);
+    service.line_starts(&file, &mut lines);
+    assert_eq!(lines, expected_lines);
+    let place = LinePlace {
+        line: Integer::from(2),
+        column: Integer::from(0),
+    };
+    assert_eq!(
+        service.line_place_near(&lines, Offset::from(5), Count::from(1)),
+        place
+    );
+    assert_eq!(service.line_place(&lines, Offset::from(5)), place);
+    let mut regions = Vec::new();
+    let mut open = Vec::new();
+    assert_eq!(
+        service.indent_regions(&file, &mut regions, &mut open),
+        SyntaxCompleteness::Complete
+    );
+    assert_eq!(
+        regions,
+        [IndentationRegion {
+            id: Position::from(0),
+            parent: Position::from(0),
+            span: ByteSpan {
+                start: Offset::from(0),
+                end: Offset::from(5)
+            },
+            indentation_end: Offset::from(0)
+        }]
+    );
 }

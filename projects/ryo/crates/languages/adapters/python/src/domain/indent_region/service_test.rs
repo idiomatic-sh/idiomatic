@@ -113,20 +113,33 @@ fn subject(input: Input) -> Value {
 
 #[test]
 fn succeeds() {
+    check(&super::factory::new(
+        crate::domain::node::factory::new(),
+        crate::domain::layout_facts::factory::new(
+            crate::domain::node::factory::new(),
+            crate::domain::token_links::factory::new(QuietKit),
+            QuietKit,
+        ),
+        ryo_language::CellsService,
+        QuietKit,
+    ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 /// Run a complete scan followed by a failed scan through the same buffers.
 fn reused() -> Value {
-    use super::interface::IndentRegion as _;
-    use super::service::IndentRegionService;
-    use crate::domain::layout_facts::service::LayoutFactsService;
+    use super::interface::IndentRegionServicePort as _;
     use ryo_language::SyntaxCompleteness;
     let mut result = None;
     crate::fixtures::syntax_files::with_file("if True:\n    pass\n", &mut |syntax| {
-        let reader = IndentRegionService::new(
-            crate::domain::node::service::NodeService,
-            LayoutFactsService::new(crate::domain::node::service::NodeService, QuietKit),
+        let reader = super::factory::new(
+            crate::domain::node::factory::new(),
+            crate::domain::layout_facts::factory::new(
+                crate::domain::node::factory::new(),
+                crate::domain::token_links::factory::new(QuietKit),
+                QuietKit,
+            ),
+            ryo_language::CellsService,
             QuietKit,
         );
         let mut regions = Vec::new();
@@ -152,4 +165,38 @@ fn reused() -> Value {
         ));
     });
     result.expect("the visitor ran")
+}
+
+/// An incomplete stream must never publish the previous module's columns.
+fn check(service: &impl super::interface::IndentRegionServicePort) {
+    use ryo_language::{Cells as _, CellsService, Integer, SyntaxCompleteness, ToolMessage};
+    let source = "if x:\n    pass\n";
+    let parsed = ruff_python_parser::parse_unchecked(
+        source,
+        ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
+    );
+    let fixture = crate::fixtures::syntax_files::SyntaxFixture::new(source, parsed.syntax());
+    let mut file = fixture.file();
+    let mut words = crate::fixtures::contracts::projection_words();
+    let mut sink = ColumnSink::default();
+    let mut regions = Vec::new();
+    let mut open = Vec::new();
+    assert_eq!(
+        service.fill(&file, &mut regions, &mut open, &mut words, &mut sink),
+        FileRows::Complete
+    );
+    let number = |value| CellsService.to_bits(ryo_language::Value::Number(Integer::from(value)));
+    assert_eq!(sink.columns.len(), 7);
+    assert_eq!(sink.columns[3], [number(0_i64), number(6_i64)]);
+    assert_eq!(sink.columns[4], [number(15_i64), number(15_i64)]);
+    sink.recycle();
+    file.completeness.lexical = SyntaxCompleteness::Incomplete;
+    assert_eq!(
+        service.fill(&file, &mut regions, &mut open, &mut words, &mut sink),
+        FileRows::Partial(ToolMessage::from(
+            "indentation regions require a complete balanced lexical stream".to_owned()
+        ))
+    );
+    assert!(sink.columns.is_empty());
+    assert!(regions.is_empty());
 }

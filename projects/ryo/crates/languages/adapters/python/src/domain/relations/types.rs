@@ -11,8 +11,6 @@ use ryo_language::{FileId, FileTree};
 pub(crate) struct PythonFile<'f, I, M, G> {
     /// Lazy semantic builder lent by the linked walk.
     pub(crate) builder: &'f M,
-    /// Named regions lent by the linked walk.
-    pub(crate) indentation: &'f crate::domain::indent_region::service::IndentRegionService<I, G>,
     /// File-level terminals writer.
     pub(crate) terminals: &'f crate::domain::terminal_facts::service::TerminalFactsService<I, G>,
     /// Whole-file expression shapes.
@@ -21,8 +19,6 @@ pub(crate) struct PythonFile<'f, I, M, G> {
     pub(crate) renderer: &'f crate::domain::rendering::service::RenderingService<I>,
     /// Whole-file expression types.
     pub(crate) types: &'f crate::domain::type_facts::service::TypeFactsService<I, G>,
-    /// Token layout lent by the linked walk.
-    pub(crate) layout: &'f crate::domain::layout_facts::service::LayoutFactsService<I, G>,
     /// The file tree, the typed node of each syntax node and the text.
     pub(crate) syntax: SyntaxFile<'f, I>,
     /// The language version the file is read under.
@@ -39,11 +35,11 @@ pub(crate) struct PythonFile<'f, I, M, G> {
 
 /// One walked file paired with the walk's borrowed ports (composed once at link time).
 #[derive(Debug)]
-pub(crate) struct PythonWalkFile<'f, N, B, F, L, I, M, G> {
+pub(crate) struct PythonWalkFile<'f, N, B, F, L, I, M, G, U> {
     /// Lazy semantic builder lent by the linked walk.
     pub(crate) builder: &'f M,
     /// Named regions lent by the linked walk.
-    pub(crate) indentation: &'f crate::domain::indent_region::service::IndentRegionService<I, G>,
+    pub(crate) indentation: &'f U,
     /// File-level terminals writer.
     pub(crate) terminals: &'f crate::domain::terminal_facts::service::TerminalFactsService<I, G>,
     /// Whole-file expression shapes.
@@ -52,8 +48,6 @@ pub(crate) struct PythonWalkFile<'f, N, B, F, L, I, M, G> {
     pub(crate) renderer: &'f crate::domain::rendering::service::RenderingService<I>,
     /// Whole-file expression types.
     pub(crate) types: &'f crate::domain::type_facts::service::TypeFactsService<I, G>,
-    /// Token layout lent by the linked walk.
-    pub(crate) layout: &'f crate::domain::layout_facts::service::LayoutFactsService<I, G>,
     /// Finalized engine node table.
     pub(crate) table: &'f FileTree<I>,
     /// Stripped syntax AST lent for the duration of the visit.

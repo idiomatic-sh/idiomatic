@@ -1,6 +1,6 @@
 //! Linear links over the completed native token prefix, never a second lexer.
 use super::constants;
-use super::interface::TokenLinks;
+use super::interface::TokenLinksServicePort;
 use super::types::{LinkKind, Opener, Pairing, TokenAt, TokenLink};
 use crate::domain::tokens::types::Token;
 use ryo_language::Position;
@@ -8,24 +8,16 @@ use ryo_language::Position;
 use ryo_language::NameText;
 
 /// The `token_links` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct TokenLinksService;
+#[derive(Clone, Debug)]
+pub(super) struct TokenLinksService<I> {
+    /// Recorder shared by all scans on the worker.
+    instruments: I,
+}
 
-impl TokenLinks for TokenLinksService {
-    type Scanner<'i, I: ryo_language::Instruments + 'i> = super::types::TokenScanner<'i, I>;
-    fn scanner<'i, I>(&self, instruments: &'i I) -> Self::Scanner<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::TokenScanner { instruments }
-    }
-
-    fn link_kind(&self, kind: LinkKind) -> NameText<'static> {
-        match kind {
-            LinkKind::Next => NameText::from(constants::NEXT_TOKEN),
-            LinkKind::Matching => NameText::from(constants::MATCHING_DELIMITER),
-            LinkKind::Enclosing => NameText::from(constants::ENCLOSING_DELIMITER),
-        }
+impl<I: ryo_language::Instruments> TokenLinksService<I> {
+    /// Bind the recorder once.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
 }
 
@@ -42,9 +34,15 @@ const fn closing(open: Token) -> Option<Token> {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::ScanLinks
-    for super::types::TokenScanner<'_, I>
-{
+impl<I: ryo_language::Instruments> TokenLinksServicePort for TokenLinksService<I> {
+    fn link_kind(&self, kind: LinkKind) -> NameText<'static> {
+        match kind {
+            LinkKind::Next => NameText::from(constants::NEXT_TOKEN),
+            LinkKind::Matching => NameText::from(constants::MATCHING_DELIMITER),
+            LinkKind::Enclosing => NameText::from(constants::ENCLOSING_DELIMITER),
+        }
+    }
+
     fn scan<F>(
         &self,
         tokens: impl Iterator<Item = TokenAt>,

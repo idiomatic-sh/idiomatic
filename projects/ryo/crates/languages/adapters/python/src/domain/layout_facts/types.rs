@@ -4,7 +4,7 @@ use crate::domain::token_links::types::Pairing;
 use ryo_language::{Offset, Position};
 
 /// Where each line of a file starts, in order: the first line starts at zero, every other after a line feed.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct FileLines(pub Vec<Offset>);
 
 /// A place in a file as an editor shows it.
@@ -19,7 +19,7 @@ pub(crate) struct LinePlace {
 /// What each token of a file is linked to, by the token's place among the ids after the file's nodes: the answer to "the links
 /// of this token" with no scan of the tokens. Made in one pass over the tokens; a place holds the position of no node where a
 /// token has no such link, and where the id is no token.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LinkIndex {
     /// The id of the first place: the file's node count.
     pub first: Position,

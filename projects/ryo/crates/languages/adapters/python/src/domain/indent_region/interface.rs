@@ -6,7 +6,7 @@ use crate::domain::node::types::SyntaxFile;
 use ryo_language::{Dictionary, FileRows, TableFill};
 
 /// The `indent_region` concept interface.
-pub(crate) trait IndentRegion {
+pub(crate) trait IndentRegionServicePort {
     /// Fills `indent-region` rows for `file` directly into `sink`, interning indentation prefixes in `words`.
     fn fill(
         &self,
