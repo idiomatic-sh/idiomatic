@@ -1,5 +1,7 @@
 ## 0.3.11
 
+Require a matching directory for SDK domain concepts. Their module files contain declarations only.
+
 Require a baseline and a replacement case that exercise the real composition path. Use the service implementation name in the entry fixtures.
 
 ## 0.3.10
