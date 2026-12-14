@@ -648,7 +648,25 @@ The [member rule](../../../../projects/ryo/tastemaker/specs/relation-member/0.1.
 
 All 147 readers across nine providers passed the worker check. Swapping the recorders in a disposable checkout made all 147 fail. The [Python fixture](../../../../projects/ryo/crates/languages/adapters/python/src/fixtures/contracts.rs) uses the same provider factory for quiet and measured tests. The fixture chooses ordinary registration. Keyed fills and end-to-end heap attribution need separate evidence. Rust hydration and notes still carry collaborators in file data.
 
-For a keyed reader, also exercise a supported key through the production constructor. Compare exact rows and require the keyed point on the worker recorder alone. The [dispatch tests](../../../../projects/ryo/crates/languages/interface/src/connection/service_test.rs) exercise a keyed read and a whole-table fallback. Those checks establish dispatch behavior. Each keyed reader still needs its own attribution check.
+When a reader implements `KeyedFillItem`, its success cases also call the shared keyed checker. Keep both checks in the same subject, with the same worker, storage and probe. For example, the [token-link test](../../../../projects/ryo/crates/languages/adapters/python/src/domain/relations/collections/relations/token_link/item_test.rs) checks both directions.
+
+```rust
+let reader = probe(point.worker(), point.storage());
+check_keys::<TokenLink>(&source, |path, text, key, slot| {
+    point
+        .verify_keyed_once(slot, || reader.keyed::<TokenLink>(path, text, key))
+        .expect("one worker keyed fill")
+});
+check(source, |path, text| {
+    point
+        .verify_once(|| reader.reading::<TokenLink>(path, text))
+        .expect("one worker fill")
+})
+```
+
+TM looks for an inline callback and a checked operation on the same probe. The [compiled checker](../../../../projects/ryo/crates/languages/adapters/python/src/domain/relations/collections/relations/fixtures/contract.rs) takes the column order from the catalog and the hits from the fixture. The reader reports its own column count and ordinal. For each file and column, request every distinct pinned key and a valid miss. Require the exact answer including partial evidence. Keep duplicate rows. Compare classes across the complete set of hits so a split class cannot pass by comparing one row at a time.
+
+The probe rejects a whole fill during a keyed call, a keyed span on storage, and missing or incorrect counters. The [dispatch tests](../../../../projects/ryo/crates/languages/interface/src/connection/service_test.rs) separately check legitimate fallback for unsupported keys. Keep each keyed replay selectable independently of these unit cases.
 
 ### Target dispatch contract
 
