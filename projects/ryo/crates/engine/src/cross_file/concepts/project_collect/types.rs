@@ -129,3 +129,11 @@ pub(crate) struct InventoryInputs {
     /// Refused files from unread or absent inventory slots.
     pub extra_refused: Vec<Refused>,
 }
+
+/// The provider's answer and the rows staged after its observation receipt matched.
+pub(super) struct ValidatedProject {
+    /// Provider metadata for the checked inventory.
+    pub answer: ryo_language::ProjectAnswer,
+    /// Rows and partial reports in their original emission order.
+    pub collector: ProjectRowCollector,
+}

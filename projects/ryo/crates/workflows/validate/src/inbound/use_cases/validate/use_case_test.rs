@@ -23,9 +23,7 @@ use ryo_operators::{OperatorFault, OperatorName, StepCount, StepNumber, StepScop
 use ryo_plan::{
     JudgedQuery, PackAlias, PlanError, PlanLoweringError, UnknownKind, UnplannedLine, UnplannedPack,
 };
-use ryo_relations::{
-    KindVocabularies, KindVocabulary, KindWord, LanguageName, RelationName, RowWriter,
-};
+use ryo_relations::{KindVocabularies, KindVocabulary, KindWord, LanguageName, RelationName};
 use ryo_ryoql::syntax::service::{
     query_module_catalog_try_new, query_module_source_try_new, with_modules,
 };
@@ -94,7 +92,7 @@ impl LanguagePort for ScriptedLanguage {
         &self,
         _: &ProjectToRead<'_>,
         _: &mut Symbols,
-        _: &mut dyn RowWriter,
+        _: &mut ryo_language::ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         Ok(ProjectAnswer {
             refused: Vec::new(),

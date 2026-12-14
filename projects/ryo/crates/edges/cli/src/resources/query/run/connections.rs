@@ -28,7 +28,7 @@ use ryo_query::{
     CorpusPort, MemoryBytes, MemoryPort, Message, QueryHeadingsError, QueryHeadingsPort, Refusal,
     RefusalPort, SchedulerError, SchedulerPort, SkippedDirectories,
 };
-use ryo_relations::{HostedRelation, KindVocabularies, RowWriter};
+use ryo_relations::{HostedRelation, KindVocabularies};
 use ryo_ryoql::syntax::errors::SyntaxError;
 use ryo_ryoql::syntax::interface::Syntax;
 use ryo_ryoql::syntax::service::{query_source_id_text, root as query_root, sites as trace_sites};
@@ -222,8 +222,7 @@ impl<T: LanguagePort> LanguagePort for SharedLanguage<T> {
         &self,
         project: &ProjectToRead<'_>,
         symbols: &mut Symbols,
-        // ignore: idiomatic.arch/no-dyn-trait - LanguagePort contract boundary
-        rows: &mut dyn RowWriter,
+        rows: &mut ryo_language::ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         self.0.project(project, symbols, rows)
     }

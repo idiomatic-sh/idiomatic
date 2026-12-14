@@ -69,7 +69,7 @@ use ryo_relations::catalog::service::CatalogReader;
 use ryo_relations::description::service::DescriptionReader;
 use ryo_relations::terms::service::VocabularyReader;
 use ryo_relations::{
-    CatalogService, DescriptionService, HostedRelation, KindVocabularies, RowWriter, TermsService,
+    CatalogService, DescriptionService, HostedRelation, KindVocabularies, TermsService,
 };
 use ryo_ryoql::{CheckEnv, CheckService, ParseService, RyoQlQuery, SyntaxService};
 use ryo_store::{ColumnPoolService, PackedTable, Stores};
@@ -523,8 +523,7 @@ impl<T: LanguagePort> LanguagePort for SharedLanguage<T> {
         &self,
         project: &ProjectToRead<'_>,
         symbols: &mut Symbols,
-        // ignore: idiomatic.arch/no-dyn-trait - LanguagePort contract boundary
-        rows: &mut dyn RowWriter,
+        rows: &mut ryo_language::ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         self.0.project(project, symbols, rows)
     }

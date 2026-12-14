@@ -6,11 +6,11 @@ use super::constants::{
     POINT_EVALUATE_BIND_HOSTED, POINT_EVALUATE_FRAME, POINT_EVALUATE_MEMO_HIT,
     POINT_EVALUATE_MEMO_MISS, POINT_EVALUATE_PROGRAM, POINT_EVALUATE_PUBLISH, POINT_EVALUATE_SETUP,
     POINT_JOINED_INPUTS, POINT_JOINED_NUMBER, POINT_LAST_READER_COUNT, POINT_LAST_READER_RELEASE,
-    POINT_LOCATE, POINT_LOCATE_NEXT_FILE, POINT_POPULATION_ENTRIES, POINT_POPULATION_FILE_TABLES,
-    POINT_POPULATION_FILES, POINT_POPULATION_NUMBERS, POINT_POPULATION_OBSERVE,
-    POINT_POPULATION_PROVIDER, POINT_PROJECT_POPULATION, POINT_RECEIVE, POINT_REPEATS_PRIOR,
-    POINT_SHARE, POINT_SPREAD, POINT_SPREAD_JOB, WIRE_OUTCOME_EXCEEDS, WIRE_OUTCOME_FITS,
-    WIRE_OUTCOME_READ_ERROR,
+    POINT_LOCATE, POINT_LOCATE_NEXT_FILE, POINT_POPULATION_COLLECT, POINT_POPULATION_ENTRIES,
+    POINT_POPULATION_FILE_TABLES, POINT_POPULATION_FILES, POINT_POPULATION_NUMBERS,
+    POINT_POPULATION_OBSERVE, POINT_POPULATION_PROVIDER, POINT_PROJECT_POPULATION, POINT_RECEIVE,
+    POINT_REPEATS_PRIOR, POINT_SHARE, POINT_SPREAD, POINT_SPREAD_JOB, WIRE_OUTCOME_EXCEEDS,
+    WIRE_OUTCOME_FITS, WIRE_OUTCOME_READ_ERROR,
 };
 use crate::scan::concepts::answers::types::RowKeeping;
 use crate::scan::concepts::outcomes::types::{BindingPlace, PartialRead, RuleAnswer};
@@ -46,6 +46,8 @@ pub(crate) enum CrossFilePoint {
     PopulationNumbers,
     /// Project population provider reads.
     PopulationProvider,
+    /// Collection of a validated provider batch into engine rows.
+    PopulationCollect,
     /// Per-file project table reads during a file visit.
     PopulationFileTables,
     /// Shard handover suffix finalization.
@@ -102,6 +104,7 @@ impl From<CrossFilePoint> for PointName {
             CrossFilePoint::PopulationProvider => {
                 const { point_literal(POINT_POPULATION_PROVIDER) }
             }
+            CrossFilePoint::PopulationCollect => const { point_literal(POINT_POPULATION_COLLECT) },
             CrossFilePoint::PopulationFileTables => {
                 const { point_literal(POINT_POPULATION_FILE_TABLES) }
             }

@@ -5,8 +5,9 @@ use super::types::{ManifestReading, ProjectAnswer, ProjectToRead};
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{FilePath, ProjectEntries};
 use crate::connection::concepts::language_connection::types::LanguageConnection;
+use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::concepts::vocabulary::types::{LinkedNames, UnknownReasons};
-use ryo_relations::{KindVocabularies, RowWriter};
+use ryo_relations::KindVocabularies;
 
 /// Outbound contract exposing all linked languages to the engine.
 pub trait LanguagePort: Send + Sync {
@@ -22,6 +23,7 @@ pub trait LanguagePort: Send + Sync {
     fn linked(&self) -> LinkedNames;
 
     /// Reads one repository project through every linked language in link order.
+    /// Appends rows and partial reports only after every language succeeds and receipts agree.
     ///
     /// # Errors
     ///
@@ -31,8 +33,7 @@ pub trait LanguagePort: Send + Sync {
         &self,
         project: &ProjectToRead<'_>,
         symbols: &mut Symbols,
-        // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
-        rows: &mut dyn RowWriter,
+        rows: &mut ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError>;
 
     /// Returns deduplicated candidate project entries requested by all linked languages.

@@ -420,7 +420,7 @@ impl<I: Instruments> LanguagePort for CorpusLanguage<I> {
         &self,
         _read: &ProjectToRead<'_>,
         _symbols: &mut Symbols,
-        _writer: &mut dyn RowWriter,
+        _writer: &mut ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         Ok(ProjectAnswer {
             refused: Vec::new(),

@@ -134,14 +134,72 @@ fn validated_delivery_counts_only_nonempty_batches_and_includes_partial_scope() 
         workspace: FileId::from(4),
         package: FileId::from(9),
     });
-    super::service::ProjectDelivery::new(&mut recorded, &probe).deliver(rows);
-    super::service::ProjectDelivery::new(&mut recorded, &probe).deliver(ProjectFileRows::new());
+    let mut destination = ProjectFileRows::new();
+    super::service::ProjectDelivery::new(&mut destination, &probe).deliver(rows);
+    super::service::ProjectDelivery::new(&mut destination, &probe).deliver(ProjectFileRows::new());
+    destination.drain_into(&mut recorded);
     assert_eq!(probe.0.load(std::sync::atomic::Ordering::SeqCst), 1);
     assert_eq!(
         recorded.events,
         [
             "partial_at:SourceDependency:7:gap:Any",
             "row:WorkspaceMember"
+        ]
+    );
+}
+
+#[test]
+fn delivery_moves_the_batch_and_reuses_a_drained_destination() {
+    let row = WorkspaceMemberRow {
+        workspace: FileId::from(1),
+        package: FileId::from(2),
+    };
+    let mut first = ProjectFileRows::new();
+    first.write(row);
+    let storage = first.entries.as_ptr();
+    let mut destination = ProjectFileRows::new();
+    super::service::ProjectDelivery::new(&mut destination, &instrumentation::Off).deliver(first);
+    assert_eq!(destination.entries.as_ptr(), storage);
+
+    destination.drain_into(&mut Recorded::default());
+    let mut next = ProjectFileRows::new();
+    next.write(row);
+    super::service::ProjectDelivery::new(&mut destination, &instrumentation::Off).deliver(next);
+    assert_eq!(destination.entries.as_ptr(), storage);
+    assert_eq!(destination.entries.len(), 1);
+}
+
+#[test]
+fn delivery_counts_each_compact_row_and_keeps_partial_reports_in_order() {
+    let mut batch = ProjectFileRows::new();
+    let row = |package: u32| WorkspaceMemberRow {
+        workspace: FileId::from(1),
+        package: FileId::from(package),
+    };
+    batch.write(row(2));
+    batch.write(row(3));
+    let probe = DeliveryProbe::default();
+    let mut destination = ProjectFileRows::new();
+    destination.write(row(1));
+    super::service::ProjectDelivery::new(&mut destination, &probe).deliver(batch);
+    let mut expected = ProjectFileRows::new();
+    expected.write(row(1));
+    expected.write(row(2));
+    expected.write(row(3));
+    assert_eq!(destination, expected);
+    assert_eq!(probe.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+    Rows::<SourceDependencyRow>::partial(&mut destination, ReportText::from("gap"), Missing::Any);
+    destination.write(row(4));
+    let mut recorded = Recorded::default();
+    destination.drain_into(&mut recorded);
+    assert_eq!(
+        recorded.events,
+        [
+            "row:WorkspaceMember",
+            "row:WorkspaceMember",
+            "row:WorkspaceMember",
+            "partial:SourceDependency:gap:Any",
+            "row:WorkspaceMember",
         ]
     );
 }

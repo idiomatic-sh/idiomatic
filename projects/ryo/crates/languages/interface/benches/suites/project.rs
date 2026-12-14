@@ -615,9 +615,12 @@ impl ReplayCase<RecordingKit> for DeliveryReplay {
         })
     }
     fn run((input, sink, symbols): &mut Self::Prepared) -> Self::Output<'_> {
-        let result = input
-            .port
-            .project(&input.request.as_project(&input.notes), symbols, sink);
+        let mut rows = ProjectFileRows::new();
+        let result =
+            input
+                .port
+                .project(&input.request.as_project(&input.notes), symbols, &mut rows);
+        rows.drain_into(sink);
         (sink, result)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)

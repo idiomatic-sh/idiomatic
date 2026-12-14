@@ -82,7 +82,7 @@ use ryo_programs::{
 };
 use ryo_relations::{
     CatalogService, DescriptionService, HostColumnName, HostKind, HostRelationName, HostedColumn,
-    KindVocabularies, LanguageName, Relation, RelationName, RowWriter, TermsService,
+    KindVocabularies, LanguageName, Relation, RelationName, TermsService,
 };
 use ryo_ryoql::{ObservationName, QueryView, RyoQlQuery};
 use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes, TextId};
@@ -399,7 +399,7 @@ impl LanguagePort for MatrixLanguage {
         &self,
         _p: &ProjectToRead<'_>,
         _s: &mut ryo_language::Symbols,
-        _r: &mut dyn RowWriter,
+        _r: &mut ryo_language::ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         Ok(ProjectAnswer::default())
     }

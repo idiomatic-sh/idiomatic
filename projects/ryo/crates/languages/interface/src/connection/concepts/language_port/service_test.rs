@@ -223,7 +223,9 @@ compact_methods! {
         let port = LanguagePortService::new(Languages(connections), Recorder::default());
         with_req(files, notes, |req| {
             let (mut symbols, mut writer) = (Symbols::default(), CountingWriter::default());
-            let result = port.project(req, &mut symbols, &mut writer);
+            let mut rows = ProjectFileRows::new();
+            let result = port.project(req, &mut symbols, &mut rows);
+            rows.drain_into(&mut writer);
             (result, writer.workspace_rows, writer.partials)
         })
     }
@@ -261,9 +263,11 @@ compact_methods! {
         with_req(&[], &[], |req| {
             assert_eq!(port.project_entries(req).0, vec![file_path("a.cfg"), file_path("b.cfg")], "entries");
             let (mut symbols, mut writer) = (Symbols::default(), CountingWriter::default());
+            let mut rows = ProjectFileRows::new();
             let answer = port
-                .project(req, &mut symbols, &mut writer)
+                .project(req, &mut symbols, &mut rows)
                 .expect("mixed refusal succeeds");
+            rows.drain_into(&mut writer);
             let want = vec![RefusedManifest { language: LanguageName::from("alpha".to_owned()), path: file_path("bad/pkg.cfg"), reason: tool_msg("syntax issue") }];
             assert_eq!(answer.refused, want, "refused manifest tagged");
             assert_eq!(writer.workspace_rows, 2_usize, "rows from both retained");
@@ -414,9 +418,11 @@ fn unrelated_wanted_relations_short_circuit_language_project_and_entries() {
         "unrelated wanted relations must skip project_entries"
     );
     let (mut symbols, mut writer) = (Symbols::default(), CountingWriter::default());
+    let mut rows = ProjectFileRows::new();
     let answer = port
-        .project(&req, &mut symbols, &mut writer)
+        .project(&req, &mut symbols, &mut rows)
         .expect("unrelated wanted relations must short-circuit before failing adapter");
+    rows.drain_into(&mut writer);
     assert_eq!(answer.refused.len(), 0_usize);
     assert_eq!(writer.workspace_rows, 0_usize);
 }
@@ -439,18 +445,53 @@ fn empty_demand_skips_the_same_project_that_answers_requested_entries_and_rows()
         };
         let mut symbols = Symbols::default();
         let mut sink = CountingWriter::default();
+        let mut rows = ProjectFileRows::new();
         assert_eq!(port.project_entries(&empty).0.len(), 0);
         let _skipped = port
-            .project(&empty, &mut symbols, &mut sink)
+            .project(&empty, &mut symbols, &mut rows)
             .expect("no demand");
+        rows.drain_into(&mut sink);
         assert_eq!(sink.workspace_rows, 0);
         assert_eq!(
             port.project_entries(requested).0,
             vec![file_path("pkg.cfg")]
         );
         let _answered = port
-            .project(requested, &mut symbols, &mut sink)
+            .project(requested, &mut symbols, &mut rows)
             .expect("requested");
+        rows.drain_into(&mut sink);
         assert_eq!(sink.workspace_rows, 1);
+    });
+}
+
+#[test]
+fn validated_batches_append_in_order_and_a_failed_read_preserves_prior_rows() {
+    let success = conn("alpha", ok_mode(Vec::new(), Vec::new(), true));
+    let failure = conn("beta", ReplyMode::AlteredReceipt { emit: true });
+    let accepted = LanguagePortService::new(Languages(vec![success]), Recorder::default());
+    let rejected = LanguagePortService::new(Languages(vec![failure]), Recorder::default());
+    let mut rows = ProjectFileRows::new();
+    let mut symbols = Symbols::default();
+    let prior = WorkspaceMemberRow {
+        workspace: FileId::from(3),
+        package: FileId::from(4),
+    };
+    rows.write(prior);
+    let mut expected = ProjectFileRows::new();
+    expected.write(prior);
+    expected.write(WorkspaceMemberRow {
+        workspace: FileId::from(0),
+        package: FileId::from(1),
+    });
+
+    with_req(&[], &[], |request| {
+        let _answer = accepted
+            .project(request, &mut symbols, &mut rows)
+            .expect("valid batch");
+        assert_eq!(rows, expected);
+        let _error = rejected
+            .project(request, &mut symbols, &mut rows)
+            .expect_err("changed receipt");
+        assert_eq!(rows, expected);
     });
 }

@@ -435,6 +435,12 @@ counts = {}
 
 [[points]]
 operation = "engine.cross_file.receive_and_evaluate"
+point = "cross_file.population.collect"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
 point = "cross_file.population.provider"
 calls = 2
 counts = {}

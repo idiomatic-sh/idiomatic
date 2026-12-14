@@ -70,7 +70,7 @@ impl LanguagePort for EmptyLang {
         &self,
         _project: &ProjectToRead<'_>,
         _symbols: &mut Symbols,
-        _rows: &mut dyn RowWriter,
+        _rows: &mut ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         Ok(ProjectAnswer::default())
     }
@@ -671,7 +671,7 @@ impl LanguagePort for SingleConnLang {
         &self,
         _project: &ProjectToRead<'_>,
         _symbols: &mut Symbols,
-        _rows: &mut dyn RowWriter,
+        _rows: &mut ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         Ok(ProjectAnswer::default())
     }

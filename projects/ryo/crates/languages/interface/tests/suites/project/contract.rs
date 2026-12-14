@@ -164,11 +164,13 @@ fn project_refused_and_readable_manifests_across_languages() {
     );
 
     let mut symbols = Symbols::default();
-    let mut sink = ProjectRowSink::default();
+    let mut rows = ryo_language::ProjectFileRows::new();
     let answer = port
-        .project(&to_read, &mut symbols, &mut sink)
+        .project(&to_read, &mut symbols, &mut rows)
         .expect("project succeeds with one refused manifest and two readable manifests");
 
+    let mut sink = ProjectRowSink::default();
+    rows.drain_into(&mut sink);
     assert_mixed_project_outcome(&answer, &sink, &seen_one, &seen_two);
 }
 
@@ -191,7 +193,7 @@ fn project_rejects_conflicting_unlisted_receipts_and_errors() {
         wanted: &[Relation::WorkspaceMember],
     };
     let mut symbols = Symbols::default();
-    let mut sink = ProjectRowSink::default();
+    let mut rows = ryo_language::ProjectFileRows::new();
 
     let lang_a = ryo_language::link!(
         "a",
@@ -212,7 +214,7 @@ fn project_rejects_conflicting_unlisted_receipts_and_errors() {
     )
     .expect("b links");
     let conflict_port = LanguagePortService::new(Languages(vec![lang_a, lang_b]), kit.clone());
-    match conflict_port.project(&to_read, &mut symbols, &mut sink) {
+    match conflict_port.project(&to_read, &mut symbols, &mut rows) {
         Err(LanguageError::Manifest { reason }) => {
             assert_eq!(
                 reason.as_ref(),
@@ -221,6 +223,7 @@ fn project_rejects_conflicting_unlisted_receipts_and_errors() {
         }
         other => panic!("expected conflicting unlisted manifest error, got {other:?}"),
     }
+    assert_eq!(rows, ryo_language::ProjectFileRows::new());
 
     let receipt_lang = ryo_language::link!(
         "tamper",
@@ -232,7 +235,7 @@ fn project_rejects_conflicting_unlisted_receipts_and_errors() {
     )
     .expect("tamper links");
     let receipt_port = LanguagePortService::new(Languages(vec![receipt_lang]), kit.clone());
-    match receipt_port.project(&to_read, &mut symbols, &mut sink) {
+    match receipt_port.project(&to_read, &mut symbols, &mut rows) {
         Err(LanguageError::Manifest { reason }) => {
             assert_eq!(
                 reason.as_ref(),
@@ -241,6 +244,7 @@ fn project_rejects_conflicting_unlisted_receipts_and_errors() {
         }
         other => panic!("expected observation receipt error, got {other:?}"),
     }
+    assert_eq!(rows, ryo_language::ProjectFileRows::new());
 
     let err_lang = ryo_language::link!(
         "failing",
@@ -252,10 +256,11 @@ fn project_rejects_conflicting_unlisted_receipts_and_errors() {
     )
     .expect("failing links");
     let err_port = LanguagePortService::new(Languages(vec![err_lang]), kit);
-    match err_port.project(&to_read, &mut symbols, &mut sink) {
+    match err_port.project(&to_read, &mut symbols, &mut rows) {
         Err(LanguageError::Manifest { reason }) => {
             assert!(reason.as_ref().contains("forced manifest failure"));
         }
         other => panic!("expected manifest error, got {other:?}"),
     }
+    assert_eq!(rows, ryo_language::ProjectFileRows::new());
 }

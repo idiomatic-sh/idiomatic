@@ -37,7 +37,7 @@ use ryo_programs::{
 };
 use ryo_relations::{
     Catalog as _, CatalogService, DescriptionService, FileId, KindVocabularies, Relation,
-    RelationName, RowWriter, TermsService,
+    RelationName, TermsService,
 };
 use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes};
 use ryo_table::{ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
@@ -66,7 +66,7 @@ impl LanguagePort for EmptyLanguage {
         &self,
         _project: &ProjectToRead<'_>,
         _symbols: &mut ryo_language::Symbols,
-        _rows: &mut dyn RowWriter,
+        _rows: &mut ryo_language::ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         Ok(ProjectAnswer::default())
     }

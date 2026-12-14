@@ -58,8 +58,7 @@ use ryo_programs::{
     LoadedRules, RuleCoverage, programs,
 };
 use ryo_relations::{
-    CatalogService, DescriptionService, KindVocabularies, Relation, RelationName, RowWriter,
-    TermsService,
+    CatalogService, DescriptionService, KindVocabularies, Relation, RelationName, TermsService,
 };
 use ryo_ryoql::{
     Attribution, ByteOffset, QuerySpan, QueryView, RefusalMessage, RefusedKind, RefusedQuery,
@@ -339,7 +338,7 @@ impl LanguagePort for RowsFakeLanguage {
         &self,
         _project: &ProjectToRead<'_>,
         _symbols: &mut ryo_language::Symbols,
-        _rows: &mut dyn RowWriter,
+        _rows: &mut ryo_language::ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         Ok(ProjectAnswer::default())
     }

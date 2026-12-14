@@ -45,7 +45,6 @@ use ryo_programs::{
 };
 use ryo_relations::{
     CatalogService, DescriptionService, FileId, KindVocabularies, LanguageName, RelationName,
-    RowWriter,
 };
 use ryo_symbols::DictionaryFactory;
 use ryo_symbols::{Dictionary, FrozenDictionary, TextId};
@@ -93,7 +92,7 @@ impl LanguagePort for TestLang {
         &self,
         project: &ProjectToRead<'_>,
         _: &mut Symbols,
-        _: &mut dyn RowWriter,
+        _: &mut ryo_language::ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         Ok(ProjectAnswer {
             refused: vec![RefusedManifest {
@@ -543,7 +542,7 @@ impl LanguagePort for CountingLang {
         &self,
         project: &ProjectToRead<'_>,
         _: &mut Symbols,
-        _: &mut dyn RowWriter,
+        _: &mut ryo_language::ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         let _prev = self
             .calls

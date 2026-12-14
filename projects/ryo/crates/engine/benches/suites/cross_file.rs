@@ -31,9 +31,7 @@ use ryo_operators::{
 use ryo_plan::BindingSlice;
 use ryo_programs::Programs;
 use ryo_relations::workspace_member::WorkspaceMemberRow;
-use ryo_relations::{
-    CatalogService, DescriptionService, FileId, KindVocabularies, RowWriter, Rows,
-};
+use ryo_relations::{CatalogService, DescriptionService, FileId, KindVocabularies, Rows};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_table::{ColumnNumber, Count, RowNumber, StoredRead as _};
 use ryo_tree::LocateService;
@@ -66,7 +64,7 @@ impl<I: Instruments> LanguagePort for BenchLanguagePort<I> {
         &self,
         project: &ProjectToRead<'_>,
         _: &mut Symbols,
-        rows: &mut dyn RowWriter,
+        rows: &mut ryo_language::ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         let limit = u32::try_from(project.files.len()).unwrap_or(u32::MAX);
         for &(ws, member) in &self.0 {

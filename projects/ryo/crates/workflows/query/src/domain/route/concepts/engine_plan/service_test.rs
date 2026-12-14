@@ -591,7 +591,7 @@ impl LanguagePort for ExtLanguagePort {
         &self,
         _project: &ProjectToRead<'_>,
         _symbols: &mut ryo_language::Symbols,
-        _rows: &mut dyn RowWriter,
+        _rows: &mut ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         Ok(ProjectAnswer::default())
     }

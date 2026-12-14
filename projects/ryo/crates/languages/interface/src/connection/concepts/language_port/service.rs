@@ -20,7 +20,7 @@ use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::concepts::vocabulary::types::{LinkedName, LinkedNames, UnknownReasons};
 use crate::connection::types::Coverage;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
-use ryo_relations::{KindVocabularies, RowWriter, UnknownName};
+use ryo_relations::{KindVocabularies, UnknownName};
 
 /// Four little-endian bytes encoding a 32-bit language index.
 type LeWordBytes = [u8; 4];
@@ -144,7 +144,7 @@ fn run_project(
     languages: &Languages<impl Instruments>,
     project: &ProjectToRead<'_>,
     symbols: &mut Symbols,
-    delivery: ProjectDelivery<'_, impl RowWriter + ?Sized, impl Instruments>,
+    delivery: ProjectDelivery<'_, impl Instruments>,
 ) -> Result<ProjectAnswer, LanguageError> {
     let mut buffered = ProjectFileRows::new();
     let mut verified_receipt = None;
@@ -247,8 +247,7 @@ where
         &self,
         project: &ProjectToRead<'_>,
         symbols: &mut Symbols,
-        // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
-        rows: &mut dyn RowWriter,
+        rows: &mut ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         let start = self
             .instruments
@@ -354,8 +353,7 @@ where
         &self,
         project: &ProjectToRead<'_>,
         symbols: &mut Symbols,
-        // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
-        rows: &mut dyn RowWriter,
+        rows: &mut ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         (**self).project(project, symbols, rows)
     }

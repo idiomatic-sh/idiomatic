@@ -605,6 +605,7 @@ where
             .instruments
             .enter(CrossFilePoint::PopulationObserve.into());
         let observed = observe_sorted_entries(inputs.observe, &mut entries);
+        drop(entries);
         self.instruments.leave(obs_start, &[]);
 
         let read_req = ProjectToRead {
@@ -615,16 +616,27 @@ where
             .instruments
             .enter(CrossFilePoint::PopulationProvider.into());
         let mut symbols = Symbols::default();
-        let mut collector = ProjectRowCollector::default();
-        let answer_res = self
-            .language
-            .project(&read_req, &mut symbols, &mut collector);
+        let mut rows = ProjectFileRows::new();
+        let answer_res = self.language.project(&read_req, &mut symbols, &mut rows);
+        drop(empty_notes);
+        let collected = match answer_res {
+            Ok(answer)
+                if receipt_matches(&observed, &answer.observed_entries)
+                    == ReceiptCheck::Matches
+                    && answer.refused.is_empty() =>
+            {
+                let collect_start = self
+                    .instruments
+                    .enter(CrossFilePoint::PopulationCollect.into());
+                let collector = ProjectRowCollector::from(rows);
+                self.instruments.leave(collect_start, &[]);
+                Some((answer, collector))
+            }
+            Ok(_) | Err(_) => None,
+        };
         self.instruments.leave(prov_start, &[]);
-        let Ok(answer) = answer_res else { return None };
-        if receipt_matches(&observed, &answer.observed_entries) == ReceiptCheck::Mismatched
-            || !answer.refused.is_empty()
-            || !collector.partials.is_empty()
-        {
+        let (answer, collector) = collected?;
+        if !collector.partials.is_empty() {
             return None;
         }
         let mut all_paths = inputs.inventory.to_vec();

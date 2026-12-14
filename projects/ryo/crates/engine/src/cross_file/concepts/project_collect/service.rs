@@ -6,7 +6,7 @@
 use super::types::{
     ClosedCollectRequest, DigestState, DigestTag, InventoryInputs, ObservationFreshness,
     ProjectRowCollector, RawWord, ReceiptCheck, RelationWriter, RowWidth, StagedPartial,
-    StagedRowSpan,
+    StagedRowSpan, ValidatedProject,
 };
 use crate::cross_file::concepts::joined::types::JoinedHandovers;
 use crate::cross_file::concepts::missing::interface::MissingContribution;
@@ -27,9 +27,9 @@ use crate::scan::errors::{FileRefusal, PartialCause, ProjectRefusal};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
 use ryo_language::{
-    ByteSlice, EntryObservation, FileNote, FilePath, FileProject, LanguagePort, ManifestFile,
-    ObservedEntries, ProjectEntries, ProjectToRead, Refused, Repository, SymbolTable, SymbolText,
-    Symbols,
+    ByteSlice, EntryObservation, FileNote, FilePath, FileProject, LanguageError, LanguagePort,
+    ManifestFile, ObservedEntries, ProjectAnswer, ProjectEntries, ProjectFileRows, ProjectToRead,
+    Refused, Repository, SymbolTable, SymbolText, Symbols,
 };
 use ryo_relations::{
     Catalog, FileId, Missing, NO_FILE, NO_SYMBOL, Relation, RelationsItem as _, ReportText, Rows,
@@ -143,6 +143,14 @@ impl DigestState {
 
 use ryo_relations::form::interface::EncodedRows;
 use ryo_relations::row_writer::types::ReportScope;
+
+impl From<ProjectFileRows> for ProjectRowCollector {
+    fn from(mut rows: ProjectFileRows) -> Self {
+        let mut collector = Self::default();
+        rows.drain_into(&mut collector);
+        collector
+    }
+}
 
 impl EncodedRows for ProjectRowCollector {
     #[inline]
@@ -882,6 +890,25 @@ where
         observed
     }
 
+    /// Consume the provider batch only after checking its observation receipt.
+    fn collect_validated(
+        &self,
+        result: Result<ProjectAnswer, LanguageError>,
+        observed: &ObservedEntries,
+        rows: ProjectFileRows,
+    ) -> Result<ValidatedProject, ProjectRefusal> {
+        let answer = result.map_err(|error| ProjectRefusal::from(error.to_string()))?;
+        if receipt_matches(observed, &answer.observed_entries) == ReceiptCheck::Mismatched {
+            return Err(ProjectRefusal::from(MSG_RECEIPT_DIFFERS.to_owned()));
+        }
+        let collect_start = self
+            .instruments
+            .enter(CrossFilePoint::PopulationCollect.into());
+        let collector = ProjectRowCollector::from(rows);
+        self.instruments.leave(collect_start, &[]);
+        Ok(ValidatedProject { answer, collector })
+    }
+
     /// Executes one closed project collection pass over the full inventory.
     fn collect_closed_once<S, O>(
         &self,
@@ -934,10 +961,8 @@ where
             wanted,
         };
         let mut symbols = Symbols::default();
-        let mut collector = ProjectRowCollector::default();
-        let answer = self
-            .language
-            .project(&read_req, &mut symbols, &mut collector);
+        let mut rows = ProjectFileRows::new();
+        let answer_res = self.language.project(&read_req, &mut symbols, &mut rows);
         // Drop cloned notes and manifests immediately after provider resolution finishes so
         // they never coexist with writer draining and table packing.
         let InventoryInputs {
@@ -947,21 +972,12 @@ where
         } = inv_inputs;
         drop(inv_notes);
         drop(inv_manifests);
+        let collected = self.collect_validated(answer_res, &observed, rows);
         self.instruments.leave(provider_start, &[]);
-        let answer = match answer {
-            Ok(answer) => answer,
-            Err(err) => {
-                release_writers(store, &mut writers, wanted);
-                return Err(FileRefusal::Project(ProjectRefusal::from(err.to_string())));
-            }
-        };
-
-        if receipt_matches(&observed, &answer.observed_entries) == ReceiptCheck::Mismatched {
+        let ValidatedProject { answer, collector } = collected.map_err(|reason| {
             release_writers(store, &mut writers, wanted);
-            return Err(FileRefusal::Project(ProjectRefusal::from(
-                MSG_RECEIPT_DIFFERS.to_owned(),
-            )));
-        }
+            FileRefusal::Project(reason)
+        })?;
 
         let mut all_paths = req.inputs.inventory.to_vec();
         all_paths.extend(answer.unlisted);

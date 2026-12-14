@@ -18,9 +18,7 @@ use ryo_operators::{
 };
 use ryo_relations::file_package::FilePackageRow;
 use ryo_relations::module_identity::ModuleIdentityRow;
-use ryo_relations::{
-    CatalogService, DescriptionService, FileId, KindVocabularies, Relation, RowWriter, Rows,
-};
+use ryo_relations::{CatalogService, DescriptionService, FileId, KindVocabularies, Relation, Rows};
 use ryo_table::NameText;
 use ryo_tree::LocateService;
 use std::marker::PhantomData;
@@ -73,7 +71,7 @@ impl<I: Instruments> LanguagePort for DemoWorkerLanguage<I> {
         &self,
         project: &ProjectToRead<'_>,
         symbols: &mut Symbols,
-        rows: &mut dyn RowWriter,
+        rows: &mut ryo_language::ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         let _prev = self.0.calls.fetch_add(1_usize, Ordering::Relaxed);
         let wants_file_package =

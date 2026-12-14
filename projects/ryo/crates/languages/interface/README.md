@@ -1,6 +1,6 @@
 # idiomatic-sh-ryo-language
 
-This crate defines how language providers recognize files and report syntax and project data to Ryo. The walk takes its recognition policy from a provider so each language can decide which paths to read before opening a file. The factory supplies a file classifier and a project context that callers can select independently. The caller selects the registration policy that binds the checked walk to its project engine. The pending registration publishes the pair when the caller invokes `register()`.
+This crate defines how language providers recognize files and report syntax and project data to Ryo. The walk takes its recognition policy from a provider so each language can decide which paths to read before opening a file. The factory supplies a file classifier and a project context that callers can select independently. The caller selects the registration policy that binds the checked walk to its project engine. The pending registration publishes the pair when the caller invokes `register()`. The language port appends validated rows to a `ProjectFileRows` buffer that the caller can drain into its own collector.
 
 ## Usage example
 
@@ -46,6 +46,16 @@ where
         &mut registrar, name, build, walk, project,
     ));
     Ok(pending.register())
+}
+
+fn read_project(
+    port: &impl ryo_language::LanguagePort,
+    request: &ryo_language::ProjectToRead<'_>,
+    symbols: &mut ryo_language::Symbols,
+) -> Result<(ryo_language::ProjectAnswer, ryo_language::ProjectFileRows), ryo_language::LanguageError> {
+    let mut rows = ryo_language::ProjectFileRows::new();
+    let answer = port.project(request, symbols, &mut rows)?;
+    Ok((answer, rows))
 }
 
 struct SourceFiles;

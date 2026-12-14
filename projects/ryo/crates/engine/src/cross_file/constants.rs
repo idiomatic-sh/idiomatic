@@ -22,6 +22,9 @@ pub(crate) const POINT_POPULATION_NUMBERS: &[u8] = b"cross_file.population.numbe
 /// Wire name for project population provider reads.
 pub(crate) const POINT_POPULATION_PROVIDER: &[u8] = b"cross_file.population.provider";
 
+/// Wire name for collecting a validated provider batch into engine rows.
+pub(crate) const POINT_POPULATION_COLLECT: &[u8] = b"cross_file.population.collect";
+
 /// Wire name for per-file project table reads during a file visit.
 pub(crate) const POINT_POPULATION_FILE_TABLES: &[u8] = b"cross_file.population.file_tables";
 

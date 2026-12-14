@@ -26,7 +26,7 @@ use ryo_relations::description::types::{
 };
 use ryo_relations::{
     CatalogService, DescriptionService, KindVocabularies, KindVocabulary, KindWord, LanguageName,
-    RowWriter, TermsService,
+    TermsService,
 };
 use ryo_ryoql::syntax::types::RyoQlQuery;
 use ryo_ryoql::{CheckEnv, CheckService, QueryView, SyntaxEnv, SyntaxService};
@@ -153,7 +153,7 @@ impl LanguagePort for AllocLanguage {
         &self,
         _read: &ProjectToRead<'_>,
         _symbols: &mut Symbols,
-        _writer: &mut dyn RowWriter,
+        _writer: &mut ryo_language::ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         Ok(ProjectAnswer {
             refused: Vec::new(),

@@ -203,7 +203,9 @@ fn exercise_project_points(
     let got_entries = port.project_entries(&to_read);
     assert!(!got_entries.0.is_empty(), "project_entries returned");
     let mut sink = ProjectRowSink::default();
-    let answer = port.project(&to_read, symbols, &mut sink).expect("ok");
+    let mut batch = ProjectFileRows::new();
+    let answer = port.project(&to_read, symbols, &mut batch).expect("ok");
+    batch.drain_into(&mut sink);
     assert!(answer.refused.is_empty(), "no refusals");
     assert_eq!(sink.members().len(), 1_usize, "wrote one member row");
 }

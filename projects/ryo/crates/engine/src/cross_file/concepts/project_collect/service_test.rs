@@ -21,7 +21,7 @@ use ryo_language::{
     ObservedEntryState, ProjectAnswer, ProjectEntries, ProjectSearchScope, ProjectToRead, Refused,
     RootPath, SourcePath, SymbolTableService, Symbols, ToolMessage, UnknownReasons,
 };
-use ryo_relations::{CatalogService, FileId, KindVocabularies, Relation, RowWriter};
+use ryo_relations::{CatalogService, FileId, KindVocabularies, Relation};
 use ryo_symbols::Dictionaries as _;
 use ryo_symbols::DictionaryFactory;
 use ryo_symbols::{FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId};
@@ -173,7 +173,7 @@ impl LanguagePort for MockLang {
         &self,
         project: &ProjectToRead<'_>,
         _symbols: &mut Symbols,
-        _rows: &mut dyn RowWriter,
+        _rows: &mut ryo_language::ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         let _prev = self.calls.fetch_add(1_usize, Ordering::SeqCst);
         let receipt = if self.bad_receipt {
