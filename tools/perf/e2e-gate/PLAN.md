@@ -27,6 +27,16 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Return the validation use case through one factory · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [b9aa377df](https://github.com/idiomatic-sh/idiomatic/commit/b9aa377df) on [#935](https://github.com/idiomatic-sh/idiomatic/pull/935). Both CLI and both SDK compositions pass the checker, judge, declaration resolver and recorder to ryo_validate::factory::new. The SDK entry binds the completed workflow through its own private factory. The same request returns three or seven steps with different injected validators. In both cases the caller sees exactly one SDK dispatch measurement. |
+| Compatibility | Replace ValidateUseCaseImpl::new and its phantom ValidateEnv and ValidatePorts parameters with the public factory. The three contracts are now CheckOutboundPort, JudgeOutboundPort and ValidationLanguagesServicePort. The returned validator retains redacted Debug and const construction. A compile-fail doctest protects the private implementation. |
+| Local | Opus reviewed the change twice. Checked external imports and migrated tests, benchmarks and edge compositions. Strict Clippy passed for all targets and features. All 97 library tests, 13 validation scenarios, allocation and point tests and SDK and validation doctests passed. All 28 validation and four SDK captures passed with wrong-answer controls. The case descriptions changed while the workload and expected bytes were retained. |
+| Workspace | TM found 9,610 violations (37 net cleared since #935, 5,641 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 53 findings and added 16. Suppressions moved from 40 to 40. The SDK cycle changes removed four cycle findings. External Rust callers can import both contracts and get E0603 for both hidden implementations. Remaining work includes four resolver selections, three factory signature ownership findings, two uncovered resolver methods, two shared checks and five SDK placement, import and recorder findings. |
+| Remote | [#935](https://github.com/idiomatic-sh/idiomatic/actions/runs/49358817363) passed the root check and started the Ryo job. Verify this head separately. |
+
 ### Bind Python annotation and key services to the selected reader · 2026-12-14
 
 | Evidence | Result |
