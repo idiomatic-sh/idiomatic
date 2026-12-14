@@ -2,10 +2,10 @@
 
 use super::super::fixtures::contract::{Source, check};
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::{StaticImportExpectedRow, expected_rows};
 use crate::fixtures::contracts::probe;
+use crate::fixtures::relations;
 use ryo_language::{FactAnswer, FillExtent, StaticImport};
-
-include!("../../../../../../tests/fixtures/relations/static_import/expected.rs");
 
 type Input = Source;
 type Value = usize;
@@ -21,7 +21,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                 "input.ts",
                 include_str!("../../../../../../tests/fixtures/relations/static_import/input.ts"),
             )],
-            expected: expected(),
+            expected: relations::named("static_import"),
         },
         expect: Expect::Value(5),
     },

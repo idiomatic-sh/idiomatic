@@ -1,5 +1,25 @@
 //! Local test-support contract types owned by the Python language provider.
 
+pub(crate) use super::reading::{
+    AnnotatesExpectedRow, AnnotationEvaluationExpectedRow, AssignsExpectedRow,
+    BindingEventExpectedRow, BindingReadExpectedRow, BindingResolutionExpectedRow,
+    BindingShadowExpectedRow, BindingUseExpectedRow, BraceFormatFieldExpectedRow,
+    BraceFormatParseExpectedRow, BytesLiteralExpectedRow, CallArgumentExpectedRow,
+    CommentExpectedRow, CompilerFeatureExpectedRow, ConstantKeyExpectedRow, DecoratesExpectedRow,
+    DefinesExpectedRow, EmbeddedExpressionExpectedRow, Expected, ExpressionShapeExpectedRow,
+    ExpressionTypeExpectedRow, FormatFieldExpectedRow, FormatParseExpectedRow,
+    FormatSpecificationExpectedRow, FunctionExpectedRow, FunctionTerminalExpectedRow,
+    IdentifierExpectedRow, ImplicitSymbolExpectedRow, IndentRegionExpectedRow, InheritsExpectedRow,
+    InterpolatedStringLiteralExpectedRow, LanguageTargetExpectedRow,
+    LiteralExpressionParseExpectedRow, LiteralPropertiesExpectedRow, LookupScopeExpectedRow,
+    NumericLiteralExpectedRow, ParameterExpectedRow, QualifiedNameExpectedRow,
+    RawFormatFieldExpectedRow, RawFormatSegmentExpectedRow, ReferenceExpectedRow,
+    ResolvesExpectedRow, ScopeExpectedRow, SemanticChildExpectedRow, SemanticSyntaxExpectedRow,
+    SourceLocationExpectedRow, StandardLibraryImportExpectedRow, StaticCallExpectedRow,
+    StaticImportExpectedRow, StringLiteralExpectedRow, SyntaxChildExpectedRow,
+    SyntaxErrorExpectedRow, SyntaxTreeExpectedRow, TokenLinkExpectedRow, expected_rows, file, name,
+    node, number, span, unknown,
+};
 use super::reading::{Cell, dfs_order_map, reading, remap_nodes};
 use ryo_language::{
     ByteSlice, CatalogMembership, CellWord, Cells, Demand, FactAnswer, FileId, Instruments,
@@ -54,10 +74,6 @@ pub(crate) struct KindSample {
     /// Sample or unreachable reason.
     pub(crate) sample: Sample,
 }
-
-/// Placeholder for expected rows in local fixture wiring.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Expected;
 
 /// Placeholder for expected manifest rows in local fixture wiring.
 #[derive(Clone, Debug, Default)]

@@ -206,12 +206,25 @@ fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() {
                 | crate::fixtures::contract::Sample::Unread(_)
         ));
     }
-    assert!(
-        bundle.relations.len() + bundle.manifests.len() + bundle.unfilled.len() > 0_usize
-            || size_of::<crate::fixtures::contract::Expected>() == 0_usize
-            || size_of::<crate::fixtures::contract::ManifestExpected>() == 0_usize
-            || size_of::<crate::fixtures::contract::Unfilled>() == 0_usize
-    );
+    if cfg!(bless) {
+        assert!(bundle.relations.is_empty());
+    } else {
+        let folders: std::collections::BTreeSet<_> = bundle
+            .relations
+            .iter()
+            .map(|entry| entry.relation)
+            .collect();
+        assert_eq!(
+            folders.len(),
+            bundle.relations.len(),
+            "unique fixture folders"
+        );
+        for folder in ["syntax_tree", "embedded", "invocation"] {
+            assert!(folders.contains(folder));
+            let fixture = crate::fixtures::relations::named(folder);
+            assert!(!fixture.rows.is_empty(), "{folder}");
+        }
+    }
     let walk = crate::fixtures::contracts::walk();
     assert_eq!(walk.uses_project(), ProjectUse::Ignores);
     let sample = "function sample(): number { return 1; }\n";

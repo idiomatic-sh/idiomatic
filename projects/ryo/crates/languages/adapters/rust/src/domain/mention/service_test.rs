@@ -6,9 +6,7 @@
 use super::constants::MENTION;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::service::kinds;
-use crate::fixtures::contract::{
-    ColumnSink, Expected, MentionExpectedRow, decode_columns, expected_rows, file, name, node, span,
-};
+use crate::fixtures::contract::{ColumnSink, decode_columns};
 use crate::fixtures::contracts::walk_with;
 use crate::fixtures::decode::Cell;
 use crate::inbound::use_cases::walk::fixtures::CountingKit;
@@ -21,31 +19,6 @@ use std::sync::atomic::Ordering;
 
 /// Mention input fixture bytes.
 const INPUT: &str = include_str!("../../../tests/fixtures/relations/mention/input.rs");
-
-/// Expected rows for `tests/fixtures/relations/mention/input.rs`.
-const EXPECTED: &[MentionExpectedRow] = &[
-    MentionExpectedRow {
-        occurrence: node(24),
-        owner: node(1),
-        target: name("alpha"),
-        file: file("mention/input.rs"),
-        span: span((2, 14), (2, 19)),
-    },
-    MentionExpectedRow {
-        occurrence: node(27),
-        owner: node(1),
-        target: name("beta"),
-        file: file("mention/input.rs"),
-        span: span((2, 21), (2, 25)),
-    },
-    MentionExpectedRow {
-        occurrence: node(44),
-        owner: node(1),
-        target: name("gamma"),
-        file: file("mention/input.rs"),
-        span: span((3, 20), (3, 25)),
-    },
-];
 
 /// Visitor invoking `FactSource::named` for `&MENTION`.
 struct MentionVisitor<'a, W, D> {
@@ -219,9 +192,7 @@ fn subject(scenario: Input) -> Value {
         Scenario::Injected => detached_identifiers_do_not_produce_mentions(),
         Scenario::Fixture => {
             let (complete, columns, rows) = run_mention("mention/input.rs", INPUT);
-            let Expected {
-                rows: mut expected, ..
-            } = expected_rows(EXPECTED);
+            let mut expected = crate::fixtures::relation_fixture("mention").rows;
             expected.sort();
             if complete && columns == 5 && rows == expected {
                 "complete,5,matched"

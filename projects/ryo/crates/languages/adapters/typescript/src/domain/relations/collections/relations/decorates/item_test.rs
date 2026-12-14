@@ -2,10 +2,10 @@
 
 use super::super::fixtures::contract::{Source, check};
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::{DecoratesExpectedRow, expected_rows};
 use crate::fixtures::contracts::probe;
+use crate::fixtures::relations;
 use ryo_language::{Decorates, FactAnswer, FillExtent};
-
-include!("../../../../../../tests/fixtures/relations/decorates/expected.rs");
 
 type Input = Source;
 type Value = usize;
@@ -21,7 +21,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                 "input.ts",
                 include_str!("../../../../../../tests/fixtures/relations/decorates/input.ts"),
             )],
-            expected: expected(),
+            expected: relations::named("decorates"),
         },
         expect: Expect::Value(10),
     },

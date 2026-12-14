@@ -3,9 +3,8 @@
 use super::super::fixtures::contract::{Source, check};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contracts::probe;
+use crate::fixtures::relations;
 use ryo_language::ImplicitSymbol;
-
-include!("../../../../../../tests/fixtures/relations/implicit_symbol/expected.rs");
 
 type Input = Source;
 type Value = usize;
@@ -23,7 +22,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                         "../../../../../../tests/fixtures/relations/implicit_symbol/input.py"
                     ),
                 )],
-                expected(),
+                relations::named("implicit_symbol"),
             )
         },
         expect: Expect::Value(173),
@@ -31,7 +30,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("binding_does_not_change_potential_names"),
         word: Word::Succeeds,
-        input: || Source::Fixture(&[("input.py", "len = 1")], expected()),
+        input: || {
+            Source::Fixture(
+                &[("input.py", "len = 1")],
+                relations::named("implicit_symbol"),
+            )
+        },
         expect: Expect::Value(173),
     },
 ];

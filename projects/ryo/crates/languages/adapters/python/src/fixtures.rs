@@ -12,8 +12,7 @@ pub(crate) mod manifest;
 pub(crate) mod projects;
 #[cfg(test)]
 pub(crate) mod reading;
-#[cfg(not(bless))]
-mod relations;
+pub(crate) mod relations;
 pub(crate) mod syntax_files;
 pub(crate) mod table_laws;
 pub(crate) mod walking;

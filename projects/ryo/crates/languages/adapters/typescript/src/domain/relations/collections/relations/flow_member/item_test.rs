@@ -2,10 +2,10 @@
 
 use super::super::fixtures::contract::{Source, check};
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::{FlowMemberExpectedRow, expected_rows, file, node, number};
 use crate::fixtures::contracts::probe;
+use crate::fixtures::relations;
 use ryo_language::{FactAnswer, FillExtent, FlowMember};
-
-include!("../../../../../../tests/fixtures/relations/flow_member/expected.rs");
 
 type Input = Source;
 type Value = usize;
@@ -21,7 +21,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                 "input.ts",
                 include_str!("../../../../../../tests/fixtures/relations/flow_member/input.ts"),
             )],
-            expected: expected(),
+            expected: relations::named("flow_member"),
         },
         expect: Expect::Value(61),
     },

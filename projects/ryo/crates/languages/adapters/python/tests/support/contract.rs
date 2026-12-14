@@ -8,22 +8,6 @@ use ryo_python::settings::Settings;
 
 include!("../../src/fixtures/reading.rs");
 
-define_expected_rows! {
-    BraceFormatFieldExpectedRow("brace_format_field") { id: Node, ordinal: Number, context: Symbol, parent_ordinal: Number, selector_kind: Symbol, selector_index: Number, index_overflow: Flag, selector_name: Symbol, file: File, span: Span }
-    BraceFormatParseExpectedRow("brace_format_parse") { id: Node, representation: Symbol, outcome: Symbol, error_category: Symbol, automatic_count: Number, indexed_count: Number, keyword_count: Number, nested_field_count: Number, file: File, span: Span }
-    FormatFieldExpectedRow("format_field") { id: Node, ordinal: Number, argument_kind: Symbol, mapping_key: Symbol, conversion: Symbol, width_mode: Symbol, precision_mode: Symbol, file: File, span: Span }
-    FormatParseExpectedRow("format_parse") { id: Node, dialect: Symbol, representation: Symbol, outcome: Symbol, error_category: Symbol, error_character: Symbol, error_index: Number, positional_consumption: Number, mapping_present: Flag, dynamic_width: Flag, dynamic_precision: Flag, file: File, span: Span }
-    FormatSpecificationExpectedRow("format_specification") { id: Node, ordinal: Number, parent_ordinal: Number, origin: Node, source_kind: Symbol, value: Symbol, outcome: Symbol, invalid_type: Symbol, selector: Symbol, conversion: Symbol, file: File, span: Span }
-    IndentRegionExpectedRow("indent_region") { id: Node, parent: Node, indentation: Symbol, start_byte: Number, end_byte: Number, file: File, span: Span }
-    LiteralExpressionParseExpectedRow("literal_expression_parse") { id: Node, dialect: Symbol, outcome: Symbol, file: File, span: Span }
-    RawFormatFieldExpectedRow("raw_format_field") { id: Node, segment: Node, segment_ordinal: Number, ordinal: Number, segment_field_ordinal: Number, argument_kind: Symbol, mapping_key: Symbol, conversion: Symbol, width_mode: Symbol, precision_mode: Symbol, file: File, span: Span, flags: Symbol }
-    RawFormatSegmentExpectedRow("raw_format_segment") { id: Node, segment: Node, segment_ordinal: Number, dialect: Symbol, outcome: Symbol, error_category: Symbol, error_character: Symbol, error_index: Number, positional_consumption: Number, mapping_present: Flag, dynamic_width: Flag, dynamic_precision: Flag, file: File, span: Span }
-    SemanticChildExpectedRow("semantic_child") { parent: Node, child: Node, ordinal: Number, field: Symbol, file: File }
-    SemanticSyntaxExpectedRow("semantic_syntax") { id: Node, kind: Symbol, text: Symbol, file: File, span: Span }
-    SyntaxChildExpectedRow("syntax_child") { parent: Node, child: Node, ordinal: Number, field: Symbol, file: File }
-    SyntaxTreeExpectedRow("syntax_tree") { id: Node, kind: Symbol, text: Symbol, file: File, span: Span }
-}
-
 /// Borrowed context for projecting the four native tree relations from `FileTree`.
 pub(crate) struct TreeView<'a, I> {
     /// Finished file tree.

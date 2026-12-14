@@ -269,6 +269,8 @@ define_expected_rows! {
     ReferenceExpectedRow("reference") { occurrence: Node, owner: Node, target: Symbol, file: File, span: Span }
     ResolvesExpectedRow("resolves") { occurrence: Node, owner: Node, name: Symbol, definition: Node, file: File, span: Span }
     ScopeExpectedRow("scope") { parent: Node, child: Node, file: File, span: Span }
+    SemanticChildExpectedRow("semantic_child") { parent: Node, child: Node, ordinal: Number, field: Symbol, file: File }
+    SemanticSyntaxExpectedRow("semantic_syntax") { id: Node, kind: Symbol, text: Symbol, file: File, span: Span }
     SourceLocationExpectedRow("source_location") {
         id: Node, file: File, span: Span, start_line: Number, end_line: Number,
         start_byte: Number, end_byte: Number, start_column: Number, end_column: Number
@@ -276,7 +278,9 @@ define_expected_rows! {
     StaticCallExpectedRow("static_call") { occurrence: Node, owner: Node, target: Symbol, file: File, span: Span }
     StaticImportExpectedRow("static_import") { occurrence: Node, owner: Node, binding: Symbol, target: Symbol, file: File, span: Span }
     StringLiteralExpectedRow("string_literal") { occurrence: Node, owner: Node, value: Symbol, file: File, span: Span, import: Flag }
+    SyntaxChildExpectedRow("syntax_child") { parent: Node, child: Node, ordinal: Number, field: Symbol, file: File }
     SyntaxErrorExpectedRow("syntax_error") { id: Node, message: Symbol, phase: Symbol, impact: Symbol, code: Symbol, file: File, span: Span }
+    SyntaxTreeExpectedRow("syntax_tree") { id: Node, kind: Symbol, text: Symbol, file: File, span: Span }
     VisibilityExpectedRow("visibility") { occurrence: Node, declaration: Node, text: Symbol, file: File, span: Span }
 }
 

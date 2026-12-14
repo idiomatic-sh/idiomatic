@@ -43,7 +43,3 @@ pub(crate) mod token_link;
 
 #[cfg(test)]
 pub(crate) mod fixtures;
-
-// Pinned expectations import the same typed columns in unit and conformance tests.
-#[cfg(test)]
-use crate::fixtures::reading as contract;

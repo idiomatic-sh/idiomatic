@@ -3,9 +3,8 @@
 use super::super::fixtures::contract::{Source, check};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contracts::probe;
+use crate::fixtures::relations;
 use ryo_language::StaticCall;
-
-include!("../../../../../../tests/fixtures/relations/static_call/expected.rs");
 
 type Input = Source;
 type Value = usize;
@@ -21,7 +20,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                     "input.py",
                     include_str!("../../../../../../tests/fixtures/relations/static_call/input.py"),
                 )],
-                expected(),
+                relations::named("static_call"),
             )
         },
         expect: Expect::Value(10),

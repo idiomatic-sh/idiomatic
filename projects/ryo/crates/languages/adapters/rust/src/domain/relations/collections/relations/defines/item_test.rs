@@ -21,6 +21,17 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(40),
     },
     Case {
+        name: CaseName("extern_crate_has_the_pinned_import_refinement"),
+        word: Word::Succeeds,
+        input: || {
+            Source::Fixture(
+                "extern_crate",
+                include_str!("../../../../../../tests/fixtures/relations/extern_crate/input.rs"),
+            )
+        },
+        expect: Expect::Value(1),
+    },
+    Case {
         name: CaseName("comment_only_file_has_no_defines_rows"),
         word: Word::Succeeds,
         input: || Source::Sample("// no declarations"),

@@ -8,8 +8,7 @@ pub(crate) mod manifest;
 pub(crate) mod projects;
 #[cfg(test)]
 pub(crate) mod reading;
-#[cfg(not(bless))]
-mod relations;
+pub(crate) mod relations;
 pub(crate) mod workspaces;
 
 use contract::{Expected, Fixtures, Unfilled};

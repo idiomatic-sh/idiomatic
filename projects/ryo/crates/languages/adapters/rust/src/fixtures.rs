@@ -38,15 +38,27 @@ pub(crate) fn expected() -> Fixtures {
     }
 }
 
+/// Select by fixture folder since more than one input can exercise a catalog relation.
+pub(crate) fn relation_fixture(folder: &str) -> Expected {
+    #[cfg(not(bless))]
+    if let Some(reference) = relations::additional(folder) {
+        return reference;
+    }
+    stated_relations()
+        .into_iter()
+        .find(|reference| reference.relation == folder)
+        .expect("typed reference rows for each relation")
+}
+
 /// The rows each relation read from trees is held to.
 #[cfg(not(bless))]
-pub(crate) fn stated_relations() -> Vec<Expected> {
+fn stated_relations() -> Vec<Expected> {
     relations::expected()
 }
 
 /// The rows each relation read from trees is held to: none while they are written (`--bless`).
 #[cfg(bless)]
-pub(crate) fn stated_relations() -> Vec<Expected> {
+fn stated_relations() -> Vec<Expected> {
     Vec::new()
 }
 

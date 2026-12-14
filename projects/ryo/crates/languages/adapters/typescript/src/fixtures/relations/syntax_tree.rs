@@ -1,8 +1,3 @@
-//! Placeholder `syntax_tree` expectation for unit-test fixture wiring.
+//! Typed expectations for the `syntax_tree` relation.
 
-use super::super::contract::Expected;
-
-/// Returns a local `syntax_tree` placeholder; full expected rows run in `tests/conformance.rs`.
-pub(super) fn expected() -> Expected {
-    Expected
-}
+include!("../../../tests/fixtures/relations/syntax_tree/expected.rs");

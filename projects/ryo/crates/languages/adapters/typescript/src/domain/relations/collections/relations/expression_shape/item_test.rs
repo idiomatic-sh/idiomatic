@@ -2,10 +2,10 @@
 
 use super::super::fixtures::contract::{Source, check};
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::{ExpressionShapeExpectedRow, expected_rows};
 use crate::fixtures::contracts::probe;
+use crate::fixtures::relations;
 use ryo_language::{ExpressionShape, FactAnswer, FillExtent};
-
-include!("../../../../../../tests/fixtures/relations/expression_shape/expected.rs");
 
 type Input = Source;
 type Value = usize;
@@ -23,7 +23,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                     "../../../../../../tests/fixtures/relations/expression_shape/input.ts"
                 ),
             )],
-            expected: expected(),
+            expected: relations::named("expression_shape"),
         },
         expect: Expect::Value(12),
     },

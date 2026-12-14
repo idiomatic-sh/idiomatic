@@ -3,9 +3,8 @@
 use super::super::fixtures::contract::{Source, check, check_keys};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contracts::probe;
+use crate::fixtures::relations;
 use ryo_language::LookupScope;
-
-include!("../../../../../../tests/fixtures/relations/lookup_scope/expected.rs");
 
 type Input = Source;
 type Value = usize;
@@ -55,7 +54,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                         ),
                     ),
                 ],
-                expected(),
+                relations::named("lookup_scope"),
             )
         },
         expect: Expect::Value(20),

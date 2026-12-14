@@ -3,9 +3,8 @@
 use super::super::fixtures::contract::{Source, check};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contracts::probe;
+use crate::fixtures::relations;
 use ryo_language::EmbeddedExpression;
-
-include!("../../../../../../tests/fixtures/relations/embedded_expression/expected.rs");
 
 type Input = Source;
 type Value = usize;
@@ -23,7 +22,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                         "../../../../../../tests/fixtures/relations/embedded_expression/input.py"
                     ),
                 )],
-                expected(),
+                relations::named("embedded_expression"),
             )
         },
         expect: Expect::Value(1),

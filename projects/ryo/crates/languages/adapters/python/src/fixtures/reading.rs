@@ -246,6 +246,8 @@ define_expected_rows! {
     BindingResolutionExpectedRow("binding_resolution") { reference: Node, event: Node, kind: Symbol, scope: Node, lexical: Node, depth: Number, ordinal: Number, context: Symbol, file: File, span: Span }
     BindingShadowExpectedRow("binding_shadow") { binding: Node, previous: Node, scope: Node, previous_scope: Node, phase: Node, relationship: Symbol, file: File }
     BindingUseExpectedRow("binding_use") { reference: Node, binding: Node, scope: Node, phase: Node, context: Symbol, certainty: Symbol, file: File, span: Span }
+    BraceFormatFieldExpectedRow("brace_format_field") { id: Node, ordinal: Number, context: Symbol, parent_ordinal: Number, selector_kind: Symbol, selector_index: Number, index_overflow: Flag, selector_name: Symbol, file: File, span: Span }
+    BraceFormatParseExpectedRow("brace_format_parse") { id: Node, representation: Symbol, outcome: Symbol, error_category: Symbol, automatic_count: Number, indexed_count: Number, keyword_count: Number, nested_field_count: Number, file: File, span: Span }
     BytesLiteralExpectedRow("bytes_literal") { occurrence: Node, owner: Node, hex_value: Symbol, file: File, span: Span }
     CallArgumentExpectedRow("call_argument") { call: Node, position: Number, expression: Node, passes: Symbol, file: File, span: Span }
     CommentExpectedRow("comment") { id: Node, text: Symbol, file: File, span: Span, doc: Flag }
@@ -256,28 +258,39 @@ define_expected_rows! {
     EmbeddedExpressionExpectedRow("embedded_expression") { root: Node, host: Node, context: Symbol, mapping: Symbol, file: File, span: Span }
     ExpressionShapeExpectedRow("expression_shape") { id: Node, shape: Node, file: File, span: Span }
     ExpressionTypeExpectedRow("expression_type") { id: Node, resolution: Symbol, type_: Symbol, file: File, span: Span }
+    FormatFieldExpectedRow("format_field") { id: Node, ordinal: Number, argument_kind: Symbol, mapping_key: Symbol, conversion: Symbol, width_mode: Symbol, precision_mode: Symbol, file: File, span: Span }
+    FormatParseExpectedRow("format_parse") { id: Node, dialect: Symbol, representation: Symbol, outcome: Symbol, error_category: Symbol, error_character: Symbol, error_index: Number, positional_consumption: Number, mapping_present: Flag, dynamic_width: Flag, dynamic_precision: Flag, file: File, span: Span }
+    FormatSpecificationExpectedRow("format_specification") { id: Node, ordinal: Number, parent_ordinal: Number, origin: Node, source_kind: Symbol, value: Symbol, outcome: Symbol, invalid_type: Symbol, selector: Symbol, conversion: Symbol, file: File, span: Span }
     FunctionExpectedRow("function") { id: Node, name: Symbol, file: File, span: Span }
     FunctionTerminalExpectedRow("function_terminal") { id: Node, outcome: Symbol, file: File, span: Span }
     IdentifierExpectedRow("identifier") { id: Node, name: Symbol, file: File, span: Span }
     ImplicitSymbolExpectedRow("implicit_symbol") { name: Symbol, kind: Symbol, scope: Node, since_major: Number, since_minor: Number, file: File }
+    IndentRegionExpectedRow("indent_region") { id: Node, parent: Node, indentation: Symbol, start_byte: Number, end_byte: Number, file: File, span: Span }
     InheritsExpectedRow("inherits") { occurrence: Node, declaration: Node, target: Symbol, file: File, span: Span }
     InterpolatedStringLiteralExpectedRow("interpolated_string_literal") { id: Node, owner: Node, value: Symbol, file: File, span: Span }
     LanguageTargetExpectedRow("language_target") { file: File, major: Number, minor: Number }
+    LiteralExpressionParseExpectedRow("literal_expression_parse") { id: Node, dialect: Symbol, outcome: Symbol, file: File, span: Span }
     LiteralPropertiesExpectedRow("literal_properties") { id: Node, kind: Symbol, zero: Flag, empty: Flag, boolean: Flag, file: File, span: Span }
     LookupScopeExpectedRow("lookup_scope") { reference: Node, name: Symbol, scope: Node, depth: Number, context: Symbol, file: File, span: Span }
     NumericLiteralExpectedRow("numeric_literal") { id: Node, kind: Symbol, value: Symbol, exact_digits: Flag, file: File, span: Span }
     ParameterExpectedRow("parameter") { id: Node, kind: Symbol, refinement: Symbol, name: Symbol, ordinal: Number, owner: Node, file: File, span: Span }
     QualifiedNameExpectedRow("qualified_name") { id: Node, path: Symbol, provenance: Symbol, since_major: Number, since_minor: Number, file: File, span: Span }
+    RawFormatFieldExpectedRow("raw_format_field") { id: Node, segment: Node, segment_ordinal: Number, ordinal: Number, segment_field_ordinal: Number, argument_kind: Symbol, mapping_key: Symbol, conversion: Symbol, width_mode: Symbol, precision_mode: Symbol, file: File, span: Span, flags: Symbol }
+    RawFormatSegmentExpectedRow("raw_format_segment") { id: Node, segment: Node, segment_ordinal: Number, dialect: Symbol, outcome: Symbol, error_category: Symbol, error_character: Symbol, error_index: Number, positional_consumption: Number, mapping_present: Flag, dynamic_width: Flag, dynamic_precision: Flag, file: File, span: Span }
     ReferenceExpectedRow("reference") { occurrence: Node, owner: Node, target: Symbol, file: File, span: Span }
     ResolvesExpectedRow("resolves") { occurrence: Node, owner: Node, name: Symbol, definition: Node, file: File, span: Span }
     ScopeExpectedRow("scope") { parent: Node, child: Node, file: File, span: Span }
+    SemanticChildExpectedRow("semantic_child") { parent: Node, child: Node, ordinal: Number, field: Symbol, file: File }
+    SemanticSyntaxExpectedRow("semantic_syntax") { id: Node, kind: Symbol, text: Symbol, file: File, span: Span }
+    SourceLocationExpectedRow("source_location") { id: Node, file: File, span: Span, start_line: Number, end_line: Number, start_byte: Number, end_byte: Number, start_column: Number, end_column: Number }
     StandardLibraryImportExpectedRow("standard_library_import") { occurrence: Node, target: Symbol, file: File }
     StaticCallExpectedRow("static_call") { occurrence: Node, owner: Node, target: Symbol, file: File, span: Span }
     StaticImportExpectedRow("static_import") { occurrence: Node, owner: Node, binding: Symbol, target: Symbol, file: File, span: Span }
     StringLiteralExpectedRow("string_literal") { occurrence: Node, owner: Node, value: Symbol, file: File, span: Span, import: Flag }
-    SourceLocationExpectedRow("source_location") { id: Node, file: File, span: Span, start_line: Number, end_line: Number, start_byte: Number, end_byte: Number, start_column: Number, end_column: Number }
-    TokenLinkExpectedRow("token_link") { source: Node, target: Node, link_kind: Symbol, file: File, span: Span }
+    SyntaxChildExpectedRow("syntax_child") { parent: Node, child: Node, ordinal: Number, field: Symbol, file: File }
     SyntaxErrorExpectedRow("syntax_error") { id: Node, message: Symbol, phase: Symbol, impact: Symbol, code: Symbol, file: File, span: Span }
+    SyntaxTreeExpectedRow("syntax_tree") { id: Node, kind: Symbol, text: Symbol, file: File, span: Span }
+    TokenLinkExpectedRow("token_link") { source: Node, target: Node, link_kind: Symbol, file: File, span: Span }
 }
 
 /// Converts a byte offset into one-based `(line, column)`.

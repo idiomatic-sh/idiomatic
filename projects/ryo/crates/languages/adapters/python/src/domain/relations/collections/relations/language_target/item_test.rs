@@ -3,9 +3,9 @@
 use super::super::fixtures::contract::{Source, check};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contracts::probe;
+use crate::fixtures::reading::{LanguageTargetExpectedRow, expected_rows, file, number};
+use crate::fixtures::relations;
 use ryo_language::LanguageTarget;
-
-include!("../../../../../../tests/fixtures/relations/language_target/expected.rs");
 
 type Input = Source;
 type Value = usize;
@@ -23,7 +23,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                         "../../../../../../tests/fixtures/relations/language_target/input.py"
                     ),
                 )],
-                expected(),
+                relations::named("language_target"),
             )
         },
         expect: Expect::Value(1),

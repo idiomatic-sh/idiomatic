@@ -10,8 +10,10 @@ mod comment;
 mod decorates;
 mod defines;
 mod expression_shape;
+mod extern_crate;
 mod function;
 mod inherits;
+mod mention;
 mod numeric_literal;
 mod parameter;
 mod reference;
@@ -27,6 +29,15 @@ mod syntax_child;
 mod syntax_error;
 mod syntax_tree;
 mod visibility;
+
+/// Additional inputs for a refinement of `defines` and the named `mention` relation.
+pub(super) fn additional(folder: &str) -> Option<Expected> {
+    match folder {
+        "extern_crate" => Some(extern_crate::expected()),
+        "mention" => Some(mention::expected()),
+        _ => None,
+    }
+}
 
 /// The rows of every catalog relation read from syntax trees.
 pub(super) fn expected() -> Vec<Expected> {

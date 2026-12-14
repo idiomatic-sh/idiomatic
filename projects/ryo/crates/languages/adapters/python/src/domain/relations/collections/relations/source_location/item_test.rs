@@ -3,9 +3,11 @@
 use super::super::fixtures::contract::{Source, check};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contracts::probe;
+use crate::fixtures::reading::{
+    SourceLocationExpectedRow, expected_rows, file, node, number, span,
+};
+use crate::fixtures::relations;
 use ryo_language::SourceLocation;
-
-include!("../../../../../../tests/fixtures/relations/source_location/expected.rs");
 
 type Input = Source;
 type Value = usize;
@@ -23,7 +25,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                         "../../../../../../tests/fixtures/relations/source_location/input.py"
                     ),
                 )],
-                expected(),
+                relations::named("source_location"),
             )
         },
         expect: Expect::Value(22),

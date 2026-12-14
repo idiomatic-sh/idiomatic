@@ -1,9 +1,3 @@
-//! Expected `syntax_tree` relation fixture entry for local fixture wiring.
+//! Typed expectations for the `syntax_tree` relation.
 
-use super::super::contract::Expected;
-
-/// Returns the local `syntax_tree` expectation entry.
-#[must_use = "caller gathers relation expectations into the fixture bundle"]
-pub(super) fn expected() -> Expected {
-    Expected
-}
+include!("../../../tests/fixtures/relations/syntax_tree/expected.rs");

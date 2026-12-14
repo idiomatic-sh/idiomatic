@@ -174,12 +174,17 @@ fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() {
                 | crate::fixtures::contract::Sample::Unread(_)
         ));
     }
-    assert!(
-        bundle.relations.len() + bundle.manifests.len() + bundle.unfilled.len() > 0_usize
-            || size_of::<crate::fixtures::contract::Expected>() == 0_usize
-            || size_of::<crate::fixtures::contract::ManifestExpected>() == 0_usize
-            || size_of::<crate::fixtures::contract::Unfilled>() == 0_usize
-    );
+    #[cfg(not(bless))]
+    {
+        assert_ne!(bundle.relations.len(), 0_usize);
+        for table in &bundle.relations {
+            assert_eq!(crate::fixtures::relations::named(table.relation), *table);
+        }
+    }
+    #[cfg(bless)]
+    assert_eq!(bundle.relations.len(), 0_usize);
+    assert!(bundle.manifests.is_empty());
+    assert!(bundle.unfilled.is_empty());
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/semantics/unsupported.py");
     let raw = match std::fs::read(&path) {

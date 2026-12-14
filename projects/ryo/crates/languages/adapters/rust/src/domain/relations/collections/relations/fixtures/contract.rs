@@ -21,10 +21,7 @@ pub(crate) fn check(
 ) -> usize {
     let (path, source, mut expected) = match input {
         Source::Fixture(folder, source) => {
-            let reference = crate::fixtures::stated_relations()
-                .into_iter()
-                .find(|reference| reference.relation == folder)
-                .expect("typed reference rows for each relation");
+            let reference = crate::fixtures::relation_fixture(folder);
             (format!("{folder}/input.rs"), source, reference.rows)
         }
         Source::Sample(source) => (SHOWN.to_owned(), source, Vec::new()),

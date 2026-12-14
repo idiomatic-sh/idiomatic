@@ -72,13 +72,6 @@ impl Cell {
     }
 }
 
-define_expected_rows! {
-    SemanticChildExpectedRow("semantic_child") { parent: Node, child: Node, ordinal: Number, field: Symbol, file: File }
-    SemanticSyntaxExpectedRow("semantic_syntax") { id: Node, kind: Symbol, text: Symbol, file: File, span: Span }
-    SyntaxChildExpectedRow("syntax_child") { parent: Node, child: Node, ordinal: Number, field: Symbol, file: File }
-    SyntaxTreeExpectedRow("syntax_tree") { id: Node, kind: Symbol, text: Symbol, file: File, span: Span }
-}
-
 /// Decodes all collected rows for `relation` from a `Collect` manifest read, using each row's
 /// leading `File` column to resolve `Span` coordinates against that file's source bytes.
 #[must_use = "decodes collected manifest rows into sorted cells"]

@@ -3,9 +3,8 @@
 use super::super::fixtures::contract::{Source, check};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contracts::probe;
+use crate::fixtures::relations;
 use ryo_language::StandardLibraryImport;
-
-include!("../../../../../../tests/fixtures/relations/standard_library_import/expected.rs");
 
 type Input = Source;
 type Value = usize;
@@ -23,7 +22,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                         "../../../../../../tests/fixtures/relations/standard_library_import/input.py"
                     ),
                 )],
-                expected(),
+                relations::named("standard_library_import"),
             )
         },
         expect: Expect::Value(1),

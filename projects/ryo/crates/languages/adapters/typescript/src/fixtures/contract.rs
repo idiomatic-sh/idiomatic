@@ -1,5 +1,18 @@
 //! Local test-support contract types owned by the TypeScript language provider.
 
+pub(crate) use super::reading::{
+    AnnotatesExpectedRow, AssignsExpectedRow, BindingReadExpectedRow, BindingUseExpectedRow,
+    CallArgumentExpectedRow, CommentExpectedRow, CompilerFeatureExpectedRow, DecoratesExpectedRow,
+    DefinesExpectedRow, DirectiveExpectedRow, Expected, ExpressionShapeExpectedRow,
+    FlowBlockExpectedRow, FlowEdgeExpectedRow, FlowMemberExpectedRow, FlowStepExpectedRow,
+    FunctionExpectedRow, InheritsExpectedRow, NumericLiteralExpectedRow, ParameterExpectedRow,
+    PatternChildExpectedRow, PatternParseExpectedRow, PatternSyntaxExpectedRow,
+    ReferenceExpectedRow, ResolvesExpectedRow, ScopeExpectedRow, SemanticChildExpectedRow,
+    SemanticSyntaxExpectedRow, SourceLocationExpectedRow, StaticCallExpectedRow,
+    StaticImportExpectedRow, StringLiteralExpectedRow, SyntaxChildExpectedRow,
+    SyntaxErrorExpectedRow, SyntaxTreeExpectedRow, VisibilityExpectedRow, expected_rows, file,
+    name, node, number, span, unknown,
+};
 use super::reading::{Cell, dfs_order_map, reading, remap_nodes};
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, ColumnNumber, ColumnSet, Demand, Dictionary,
@@ -55,10 +68,6 @@ pub(crate) struct KindSample {
     /// Sample or unreachable reason.
     pub(crate) sample: Sample,
 }
-
-/// Placeholder for expected relation rows in local unit-test fixture wiring.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Expected;
 
 /// Placeholder for expected manifest rows in local unit-test fixture wiring.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
