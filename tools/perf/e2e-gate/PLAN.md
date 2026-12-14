@@ -27,6 +27,20 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Private project inputs across all providers · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | Based on [#907](https://github.com/idiomatic-sh/idiomatic/pull/907). All nine providers, CLI, SDK, the workload runner and generated examples now reach the two project inputs through [one factory](../../../projects/ryo/crates/languages/interface/src/factory.rs). Callers import `ProjectInputsServicePort` to select one dependency. The classifier contract is now `FilesServicePort`. |
+| Scaffolds first | TM 0.1.7 validated 391 definitions. All six crate designs rendered and all 20 edited factories survived regeneration. The starting inventory found ten diagnostics in the two components and 73 caller files. |
+| Construction | A single-use binding moves the caller’s recorder into the selected constructor. A counter test verifies that its sibling stays unbuilt. Callers can substitute either port at registration. The existing registration policy owns the pending publication. The compiler proved that an external caller can substitute a classifier and cannot reach either private factory or the file service directly. |
+| Review | Claude Opus flagged a second public registration path and a redundant service. Both were removed. Follow-up review found that a macro could shadow a caller’s `prepare()`. The focused regression failed with E0061, then passed with the helper scoped to its own initializer. Rustdoc separately compiled and ran the README example. |
+| Measurement | The replay harness selects the component point when one is present. The manifest replay reported the same wall and CPU times as its production point. Candidate normalization now reuses the linked language’s recorder. Four fixture owner paths changed, with the same input and expected values. |
+| Local | All 882 library tests across 12 crates, 45 provider integration targets, 22 SDK integration tests and the language UI, contracts and allocations passed. The workload runner checked offline and locked. Strict Clippy passed for all 12 crates. All 25 focused captures passed 224 checks, and all 25 incorrect answers were rejected. Asymptote passed doctests, formatting, Clippy, component replay, audit, port and collection contracts and allocation gates. All 12 allocation comparisons held. The normalization test now asserts allocation identity through the port. Opus found no further regressions on review of this change and the final macro fix. |
+| Workspace | [Source at 1748c84df](https://github.com/idiomatic-sh/idiomatic/commit/1748c84df) was held fixed for the scan. TM found 12,317 violations, down 8 from 12,325 on #907 and 2,934 from the original 15,251. Matching rule, path, message and multiplicity cleared 12 findings and added 4. 50 suppressions remain. |
+| Remote | At publication the Ryo jobs on [#906](https://github.com/idiomatic-sh/idiomatic/actions/runs/49290822830) and [#907](https://github.com/idiomatic-sh/idiomatic/actions/runs/49297934540) were still running. This branch needs a separate remote result. |
+| Next | Bind the nested input factory directly at the edge. Measure each selection independently and add the corresponding captures. Teach the shared contract rule to follow an opaque returned port while rejecting unrelated transformations and dependent expectations. The existing 25 replays cover the downstream work and registration. They do not measure the selector itself. |
+
 ### Project context at registration · 2026-12-14
 
 | Evidence | Result |
