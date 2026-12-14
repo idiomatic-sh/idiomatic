@@ -1,16 +1,14 @@
 //! One outcome per raw string token, including empty and malformed bodies.
-use crate::cells::types::{FileId, Flag, Integer, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-
-/// The optional `raw-format-segment` relation.
-#[derive(Clone, Copy, Debug)]
-pub struct RawFormatSegment;
 
 /// Typed declaration of the raw format relation.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! raw_format_segment {
+    (@marker) => {
+        /// The optional `raw-format-segment` relation.
+        #[derive(Clone, Copy, Debug)]
+        pub struct RawFormatSegment;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -60,4 +58,3 @@ macro_rules! raw_format_segment {
         }
     };
 }
-raw_format_segment!(row_types);

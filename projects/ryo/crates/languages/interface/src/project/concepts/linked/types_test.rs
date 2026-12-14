@@ -40,7 +40,7 @@ impl ProjectUseCase for EmptyProjectUseCase {
     }
     fn package_dependency<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_relations::package_dependency::PackageDependency, (), Worker>>
+    ) -> Support<ManifestReader<ryo_relations::catalog::types::PackageDependency, (), Worker>>
     where
         Worker: instrumentation::Instruments,
     {
@@ -48,7 +48,7 @@ impl ProjectUseCase for EmptyProjectUseCase {
     }
     fn workspace_member<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_relations::workspace_member::WorkspaceMember, (), Worker>>
+    ) -> Support<ManifestReader<ryo_relations::catalog::types::WorkspaceMember, (), Worker>>
     where
         Worker: instrumentation::Instruments,
     {
@@ -56,7 +56,7 @@ impl ProjectUseCase for EmptyProjectUseCase {
     }
     fn source_dependency<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_relations::source_dependency::SourceDependency, (), Worker>>
+    ) -> Support<ManifestReader<ryo_relations::catalog::types::SourceDependency, (), Worker>>
     where
         Worker: instrumentation::Instruments,
     {
@@ -64,7 +64,7 @@ impl ProjectUseCase for EmptyProjectUseCase {
     }
     fn analyzed_source<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_relations::analyzed_source::AnalyzedSource, (), Worker>>
+    ) -> Support<ManifestReader<ryo_relations::catalog::types::AnalyzedSource, (), Worker>>
     where
         Worker: instrumentation::Instruments,
     {
@@ -72,7 +72,7 @@ impl ProjectUseCase for EmptyProjectUseCase {
     }
     fn file_package<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_relations::file_package::FilePackage, (), Worker>>
+    ) -> Support<ManifestReader<ryo_relations::catalog::types::FilePackage, (), Worker>>
     where
         Worker: instrumentation::Instruments,
     {
@@ -80,7 +80,7 @@ impl ProjectUseCase for EmptyProjectUseCase {
     }
     fn module_identity<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_relations::module_identity::ModuleIdentity, (), Worker>>
+    ) -> Support<ManifestReader<ryo_relations::catalog::types::ModuleIdentity, (), Worker>>
     where
         Worker: instrumentation::Instruments,
     {
@@ -89,11 +89,7 @@ impl ProjectUseCase for EmptyProjectUseCase {
     fn project_namespace_membership<Worker>(
         &self,
     ) -> Support<
-        ManifestReader<
-            ryo_relations::project_namespace_membership::ProjectNamespaceMembership,
-            (),
-            Worker,
-        >,
+        ManifestReader<ryo_relations::catalog::types::ProjectNamespaceMembership, (), Worker>,
     >
     where
         Worker: instrumentation::Instruments,
@@ -102,7 +98,7 @@ impl ProjectUseCase for EmptyProjectUseCase {
     }
     fn manifest_diagnostic<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_relations::manifest_diagnostic::ManifestDiagnostic, (), Worker>>
+    ) -> Support<ManifestReader<ryo_relations::catalog::types::ManifestDiagnostic, (), Worker>>
     where
         Worker: instrumentation::Instruments,
     {

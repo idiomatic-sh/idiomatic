@@ -1,50 +1,49 @@
 //! The edges between the basic blocks of the control flow graphs of a file's functions.
-use crate::cells::types::{FileId, Integer};
-use crate::terms::types::Symbol;
-
-/// `flow-edge`, one item of the `relations` collection: an optional relation, which a language promises or says it does not read.
-///
-/// # Examples
-///
-/// ```
-/// use ryo_relations::{
-///     flow_edge::FlowEdge,
-///     DescriptionService,
-///     RelationsItem,
-///     catalog::types::{OptionalCapability, RelationPromise},
-///     description::interface::Description,
-/// };
-///
-/// assert_eq!(DescriptionService.promise_of(FlowEdge::relation()), RelationPromise::Optional(OptionalCapability::FlowEdge));
-/// ```
-///
-/// ```
-/// use ryo_relations::{
-///     CatalogService,
-///     catalog::interface::Catalog,
-///     catalog::types::{Relation, RelationLookup},
-/// };
-///
-/// assert_eq!(CatalogService.relation_named("flow-edge".into()), RelationLookup::Found(Relation::FlowEdge));
-/// ```
-///
-/// ```
-/// use ryo_relations::{
-///     flow_edge::FlowEdgeColumn,
-///     CatalogService,
-///     catalog::interface::Catalog,
-///     catalog::types::Column,
-/// };
-///
-/// assert_eq!(CatalogService.column_name(Column::FlowEdge(FlowEdgeColumn::EdgeKind)), "edge-kind".into());
-/// ```
-#[derive(Clone, Copy, Debug)]
-pub struct FlowEdge;
 
 /// The declaration of `flow-edge`.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! flow_edge {
+    (@marker) => {
+        /// `flow-edge`, one item of the `relations` collection: an optional relation, which a language promises or says it does not read.
+        ///
+        /// # Examples
+        ///
+        /// ```
+        /// use ryo_relations::{
+        ///     catalog::types::FlowEdge,
+        ///     DescriptionService,
+        ///     catalog::interface::RelationsItem,
+        ///     catalog::types::{OptionalCapability, RelationPromise},
+        ///     description::interface::Description,
+        /// };
+        ///
+        /// assert_eq!(DescriptionService.promise_of(FlowEdge::relation()), RelationPromise::Optional(OptionalCapability::FlowEdge));
+        /// ```
+        ///
+        /// ```
+        /// use ryo_relations::{
+        ///     CatalogService,
+        ///     catalog::interface::Catalog,
+        ///     catalog::types::{Relation, RelationLookup},
+        /// };
+        ///
+        /// assert_eq!(CatalogService.relation_named("flow-edge".into()), RelationLookup::Found(Relation::FlowEdge));
+        /// ```
+        ///
+        /// ```
+        /// use ryo_relations::{
+        ///     catalog::types::FlowEdgeColumn,
+        ///     CatalogService,
+        ///     catalog::interface::Catalog,
+        ///     catalog::types::Column,
+        /// };
+        ///
+        /// assert_eq!(CatalogService.column_name(Column::FlowEdge(FlowEdgeColumn::EdgeKind)), "edge-kind".into());
+        /// ```
+        #[derive(Clone, Copy, Debug)]
+        pub struct FlowEdge;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -76,4 +75,3 @@ macro_rules! flow_edge {
         }
     };
 }
-flow_edge!(row_types);

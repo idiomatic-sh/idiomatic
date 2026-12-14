@@ -1,6 +1,6 @@
 //! Typed item contract for brace-format outcomes.
-use super::super::interface::RelationsItem as _;
-use super::item::{BraceFormatParse, BraceFormatParseRow};
+use crate::catalog::interface::RelationsItem as _;
+use crate::catalog::types::{BraceFormatParse, BraceFormatParseRow};
 use crate::cells::types::{FileId, Integer, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::{ByteSpan, CellWord, Offset};

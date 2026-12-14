@@ -1,14 +1,13 @@
 //! The source-language parser target associated with a file.
 
-use crate::cells::types::{FileId, Integer};
-
-/// `language-target`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct LanguageTarget;
-
 #[macro_export]
 #[doc(hidden)]
 macro_rules! language_target {
+    (@marker) => {
+        /// `language-target`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct LanguageTarget;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -36,5 +35,3 @@ macro_rules! language_target {
         }
     };
 }
-
-language_target!(row_types);

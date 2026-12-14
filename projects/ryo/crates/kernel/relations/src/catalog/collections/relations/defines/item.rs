@@ -1,18 +1,14 @@
 //! The `defines` relation: a name a file declares or brings in, under its shared kind, with the language's own refinement.
 
-use crate::cells::types::{FileId, NodeId};
-use crate::terms::types::DeclarationKind;
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-
-/// `defines`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct Defines;
-
 /// The declaration of `defines`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! defines {
+    (@marker) => {
+        /// `defines`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct Defines;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -54,5 +50,3 @@ macro_rules! defines {
         }
     };
 }
-
-defines!(row_types);

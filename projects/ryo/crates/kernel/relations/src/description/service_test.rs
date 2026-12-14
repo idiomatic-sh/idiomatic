@@ -9,7 +9,7 @@ use crate::{
 
 #[test]
 fn a_column_has_its_vocabulary_and_its_keyness() {
-    use crate::{defines::DefinesColumn, function::FunctionColumn};
+    use crate::catalog::types::{DefinesColumn, FunctionColumn};
     assert_eq!(
         DescriptionService.vocabulary_of(Column::Defines(DefinesColumn::Kind)),
         Vocabulary::Closed(WordBlock::Declaration)

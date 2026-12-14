@@ -1,14 +1,14 @@
 //! Known real declaration candidates for a semantic reference; unresolved references have no fake target edge.
-use crate::cells::types::{FileId, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-/// Known real declaration candidates for a semantic reference; unresolved references have no fake target edge.
-#[derive(Clone, Copy, Debug)]
-pub struct BindingUse;
+
 /// Declare the reusable static binding fact.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! binding_use {
+    (@marker) => {
+        /// Known real declaration candidates for a semantic reference; unresolved references have no fake target edge.
+        #[derive(Clone, Copy, Debug)]
+        pub struct BindingUse;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -46,4 +46,3 @@ macro_rules! binding_use {
         }
     };
 }
-binding_use!(row_types);

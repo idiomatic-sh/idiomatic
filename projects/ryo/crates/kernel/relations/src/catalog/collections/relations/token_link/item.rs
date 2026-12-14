@@ -1,16 +1,14 @@
 //! Optional edges over existing physical native lexer-token identities.
-use crate::cells::types::{FileId, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-
-/// One physical lexical successor, matched delimiter, or enclosing delimiter edge.
-#[derive(Clone, Copy, Debug)]
-pub struct TokenLink;
 
 /// Declare optional token metadata without a second token population.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! token_link {
+    (@marker) => {
+        /// One physical lexical successor, matched delimiter, or enclosing delimiter edge.
+        #[derive(Clone, Copy, Debug)]
+        pub struct TokenLink;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -42,4 +40,3 @@ macro_rules! token_link {
         }
     };
 }
-token_link!(row_types);

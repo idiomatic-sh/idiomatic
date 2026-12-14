@@ -1,7 +1,7 @@
 //! The `document_link` relation's cases.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{DocumentLink, DocumentLinkRow};
+use crate::catalog::interface::RelationsItem as _;
+use crate::catalog::types::{DocumentLink, DocumentLinkRow};
 use crate::{
     cells::types::{FileId, NodeId},
     terms::types::Symbol,

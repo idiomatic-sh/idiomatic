@@ -1,15 +1,13 @@
 //! Basic expression type classifications.
-use crate::cells::types::{FileId, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-
-#[derive(Clone, Copy, Debug)]
-/// Basic parser-derived expression type classifications.
-pub struct ExpressionType;
 
 #[macro_export]
 #[doc(hidden)]
 macro_rules! expression_type {
+    (@marker) => {
+        /// Basic parser-derived expression type classifications.
+        #[derive(Clone, Copy, Debug)]
+        pub struct ExpressionType;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -47,4 +45,3 @@ macro_rules! expression_type {
         }
     };
 }
-expression_type!(row_types);

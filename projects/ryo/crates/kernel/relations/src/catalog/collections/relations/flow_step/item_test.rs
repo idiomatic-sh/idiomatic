@@ -1,6 +1,6 @@
 //! Typed item contract for `flow-step`.
-use super::super::interface::RelationsItem as _;
-use super::item::{FlowStep, FlowStepRow};
+use crate::catalog::interface::RelationsItem as _;
+use crate::catalog::types::{FlowStep, FlowStepRow};
 
 use crate::cells::types::{FileId, Integer, NodeId};
 use crate::terms::types::Symbol;

@@ -1,14 +1,14 @@
 //! Proven lexical origins of expressions, independent of lint policy.
-use crate::cells::types::{FileId, Integer, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-/// The canonical imported or builtin name of an expression.
-#[derive(Clone, Copy, Debug)]
-pub struct QualifiedName;
+
 /// Declare canonical provenance and numeric language-version components.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! qualified_name {
+    (@marker) => {
+        /// The canonical imported or builtin name of an expression.
+        #[derive(Clone, Copy, Debug)]
+        pub struct QualifiedName;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -44,4 +44,3 @@ macro_rules! qualified_name {
         }
     };
 }
-qualified_name!(row_types);

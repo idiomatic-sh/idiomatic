@@ -1,6 +1,6 @@
 //! Distinct values guard the attribute-path row layout.
-use super::super::interface::RelationsItem as _;
-use super::item::{AttributePath, AttributePathRow};
+use crate::catalog::interface::RelationsItem as _;
+use crate::catalog::types::{AttributePath, AttributePathRow};
 use crate::{
     cells::types::{FileId, NodeId},
     terms::types::Symbol,

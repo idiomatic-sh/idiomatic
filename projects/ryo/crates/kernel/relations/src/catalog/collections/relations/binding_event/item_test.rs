@@ -1,6 +1,6 @@
 //! Independent distinct cells guard the public binding fact layout.
-use super::super::interface::RelationsItem as _;
-use super::item::{BindingEvent, BindingEventRow};
+use crate::catalog::interface::RelationsItem as _;
+use crate::catalog::types::{BindingEvent, BindingEventRow};
 use crate::cells::types::{FileId, Integer, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::{ByteSpan, CellWord, Offset};

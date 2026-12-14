@@ -1,17 +1,14 @@
 //! The `impl_block` relation: an inherent or trait implementation block, with its self type and kind (`"inherent"` or `"trait"`).
 
-use crate::cells::types::{FileId, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-
-/// `impl_block`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct ImplBlock;
-
 /// The declaration of `impl_block`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! impl_block {
+    (@marker) => {
+        /// `impl_block`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct ImplBlock;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -49,5 +46,3 @@ macro_rules! impl_block {
         }
     };
 }
-
-impl_block!(row_types, @for ImplBlock;);

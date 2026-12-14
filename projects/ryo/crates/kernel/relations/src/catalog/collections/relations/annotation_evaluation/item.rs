@@ -1,13 +1,14 @@
 //! When a language evaluates the expression of an annotation, computed by a language provider.
-use crate::cells::types::{FileId, NodeId};
-use crate::terms::types::Symbol;
-/// The optional `annotation-evaluation` relation.
-#[derive(Clone, Copy, Debug)]
-pub struct AnnotationEvaluation;
+
 /// Declare the shared row without interpreting the words a language answers with.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! annotation_evaluation {
+    (@marker) => {
+        /// The optional `annotation-evaluation` relation.
+        #[derive(Clone, Copy, Debug)]
+        pub struct AnnotationEvaluation;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -39,4 +40,3 @@ macro_rules! annotation_evaluation {
         }
     };
 }
-annotation_evaluation!(row_types);

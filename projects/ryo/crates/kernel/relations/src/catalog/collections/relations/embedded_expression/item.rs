@@ -1,14 +1,14 @@
 //! Explicit provenance for an embedded expression, independent of macros.
-use crate::cells::types::{FileId, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-/// A parsed expression carried by another source element.
-#[derive(Clone, Copy, Debug)]
-pub struct EmbeddedExpression;
+
 /// Declare embedded-expression provenance and source mapping.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! embedded_expression {
+    (@marker) => {
+        /// A parsed expression carried by another source element.
+        #[derive(Clone, Copy, Debug)]
+        pub struct EmbeddedExpression;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -42,4 +42,3 @@ macro_rules! embedded_expression {
         }
     };
 }
-embedded_expression!(row_types);

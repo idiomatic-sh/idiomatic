@@ -1,3 +1,3 @@
 //! The closed catalog collection.
 
-pub mod relations;
+pub(crate) mod relations;

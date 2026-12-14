@@ -1,6 +1,6 @@
 //! Typed item contract for `flow-block`.
-use super::super::interface::RelationsItem as _;
-use super::item::{FlowBlock, FlowBlockRow};
+use crate::catalog::interface::RelationsItem as _;
+use crate::catalog::types::{FlowBlock, FlowBlockRow};
 
 use crate::cells::types::{FileId, Flag, Integer};
 use ryo_table::CellWord;

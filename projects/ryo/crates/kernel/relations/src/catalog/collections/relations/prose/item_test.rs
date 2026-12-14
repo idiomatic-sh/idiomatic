@@ -1,7 +1,7 @@
 //! The `prose` relation's cases.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{Prose, ProseRow};
+use crate::catalog::interface::RelationsItem as _;
+use crate::catalog::types::{Prose, ProseRow};
 use crate::cells::types::{FileId, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::{ByteSpan, CellWord, Offset};

@@ -16,8 +16,8 @@ use ryo_language::{
 use ryo_operators::{
     CompareService, KernelsService, OperatorCatalogService, RunService, StopsService,
 };
-use ryo_relations::file_package::FilePackageRow;
-use ryo_relations::module_identity::ModuleIdentityRow;
+use ryo_relations::catalog::types::FilePackageRow;
+use ryo_relations::catalog::types::ModuleIdentityRow;
 use ryo_relations::{
     CatalogService, DescriptionService, catalog::types::Relation, cells::types::FileId,
     description::types::KindVocabularies, row_writer::interface::Rows,

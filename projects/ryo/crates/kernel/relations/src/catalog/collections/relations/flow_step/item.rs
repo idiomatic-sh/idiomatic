@@ -1,50 +1,49 @@
 //! The steps of the basic blocks of a file's functions, in order: the statements, exits and tests that pass control.
-use crate::cells::types::{FileId, Integer, NodeId};
-use crate::terms::types::Symbol;
-
-/// `flow-step`, one item of the `relations` collection: an optional relation, which a language promises or says it does not read.
-///
-/// # Examples
-///
-/// ```
-/// use ryo_relations::{
-///     flow_step::FlowStep,
-///     DescriptionService,
-///     RelationsItem,
-///     catalog::types::{OptionalCapability, RelationPromise},
-///     description::interface::Description,
-/// };
-///
-/// assert_eq!(DescriptionService.promise_of(FlowStep::relation()), RelationPromise::Optional(OptionalCapability::FlowStep));
-/// ```
-///
-/// ```
-/// use ryo_relations::{
-///     CatalogService,
-///     catalog::interface::Catalog,
-///     catalog::types::{Relation, RelationLookup},
-/// };
-///
-/// assert_eq!(CatalogService.relation_named("flow-step".into()), RelationLookup::Found(Relation::FlowStep));
-/// ```
-///
-/// ```
-/// use ryo_relations::{
-///     flow_step::FlowStepColumn,
-///     CatalogService,
-///     catalog::interface::Catalog,
-///     catalog::types::Column,
-/// };
-///
-/// assert_eq!(CatalogService.column_name(Column::FlowStep(FlowStepColumn::StepKind)), "step-kind".into());
-/// ```
-#[derive(Clone, Copy, Debug)]
-pub struct FlowStep;
 
 /// The declaration of `flow-step`.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! flow_step {
+    (@marker) => {
+        /// `flow-step`, one item of the `relations` collection: an optional relation, which a language promises or says it does not read.
+        ///
+        /// # Examples
+        ///
+        /// ```
+        /// use ryo_relations::{
+        ///     catalog::types::FlowStep,
+        ///     DescriptionService,
+        ///     catalog::interface::RelationsItem,
+        ///     catalog::types::{OptionalCapability, RelationPromise},
+        ///     description::interface::Description,
+        /// };
+        ///
+        /// assert_eq!(DescriptionService.promise_of(FlowStep::relation()), RelationPromise::Optional(OptionalCapability::FlowStep));
+        /// ```
+        ///
+        /// ```
+        /// use ryo_relations::{
+        ///     CatalogService,
+        ///     catalog::interface::Catalog,
+        ///     catalog::types::{Relation, RelationLookup},
+        /// };
+        ///
+        /// assert_eq!(CatalogService.relation_named("flow-step".into()), RelationLookup::Found(Relation::FlowStep));
+        /// ```
+        ///
+        /// ```
+        /// use ryo_relations::{
+        ///     catalog::types::FlowStepColumn,
+        ///     CatalogService,
+        ///     catalog::interface::Catalog,
+        ///     catalog::types::Column,
+        /// };
+        ///
+        /// assert_eq!(CatalogService.column_name(Column::FlowStep(FlowStepColumn::StepKind)), "step-kind".into());
+        /// ```
+        #[derive(Clone, Copy, Debug)]
+        pub struct FlowStep;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -76,4 +75,3 @@ macro_rules! flow_step {
         }
     };
 }
-flow_step!(row_types);

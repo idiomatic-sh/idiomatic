@@ -1,16 +1,14 @@
 //! Ordered fields from complete raw-token parses; malformed segments contribute no fields.
-use crate::cells::types::{FileId, Integer, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-
-/// The optional `raw-format-field` relation.
-#[derive(Clone, Copy, Debug)]
-pub struct RawFormatField;
 
 /// Typed declaration of the raw format relation.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! raw_format_field {
+    (@marker) => {
+        /// The optional `raw-format-field` relation.
+        #[derive(Clone, Copy, Debug)]
+        pub struct RawFormatField;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -59,4 +57,3 @@ macro_rules! raw_format_field {
         }
     };
 }
-raw_format_field!(row_types);

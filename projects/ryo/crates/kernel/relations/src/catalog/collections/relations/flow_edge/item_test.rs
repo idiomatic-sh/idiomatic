@@ -1,6 +1,6 @@
 //! Typed item contract for `flow-edge`.
-use super::super::interface::RelationsItem as _;
-use super::item::{FlowEdge, FlowEdgeRow};
+use crate::catalog::interface::RelationsItem as _;
+use crate::catalog::types::{FlowEdge, FlowEdgeRow};
 
 use crate::cells::types::{FileId, Integer};
 use crate::terms::types::Symbol;

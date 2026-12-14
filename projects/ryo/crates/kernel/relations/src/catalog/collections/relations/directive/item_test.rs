@@ -1,7 +1,7 @@
 //! The `directive` relation's cases.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{Directive, DirectiveRow};
+use crate::catalog::interface::RelationsItem as _;
+use crate::catalog::types::{Directive, DirectiveRow};
 use crate::cells::types::FileId;
 use crate::terms::types::Symbol;
 use ryo_table::{ByteSpan, CellWord, Offset};

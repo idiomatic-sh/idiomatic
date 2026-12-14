@@ -1,14 +1,14 @@
 //! Diagnostics of manifest syntax and metadata schemas, independent of any lint rule.
-use crate::cells::types::FileId;
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-/// One manifest diagnostic schema.
-#[derive(Clone, Copy, Debug)]
-pub struct ManifestDiagnostic;
+
 /// Typed manifest diagnostic declaration.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! manifest_diagnostic {
+    (@marker) => {
+        /// One manifest diagnostic schema.
+        #[derive(Clone, Copy, Debug)]
+        pub struct ManifestDiagnostic;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -44,4 +44,3 @@ macro_rules! manifest_diagnostic {
         }
     };
 }
-manifest_diagnostic!(row_types);

@@ -1,17 +1,14 @@
 //! The `annotates` relation: the type a parameter, a function result or a single-name `let` is annotated with, as written.
 
-use crate::cells::types::{FileId, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-
-/// `annotates`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct Annotates;
-
 /// The declaration of `annotates`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! annotates {
+    (@marker) => {
+        /// `annotates`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct Annotates;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -49,5 +46,3 @@ macro_rules! annotates {
         }
     };
 }
-
-annotates!(row_types);

@@ -1,16 +1,14 @@
 //! The `semantic_child` relation: an edge of the syntax tree, ordered under its parent.
 
-use crate::cells::types::{FileId, Integer, NodeId};
-use crate::terms::types::Symbol;
-
-/// `semantic_child`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct SemanticChild;
-
 /// The declaration of `semantic_child`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! semantic_child {
+    (@marker) => {
+        /// `semantic_child`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct SemanticChild;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -46,5 +44,3 @@ macro_rules! semantic_child {
         }
     };
 }
-
-semantic_child!(row_types);

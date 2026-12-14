@@ -1,6 +1,6 @@
 //! False is an explicit typed flag, distinct from an absent relation capability.
-use super::super::interface::RelationsItem as _;
-use super::item::{CompilerFeature, CompilerFeatureRow};
+use crate::catalog::interface::RelationsItem as _;
+use crate::catalog::types::{CompilerFeature, CompilerFeatureRow};
 use crate::cells::types::{FileId, Flag};
 use crate::terms::types::Symbol;
 use ryo_table::CellWord;

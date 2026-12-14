@@ -1,17 +1,14 @@
 //! The `filesystem_read_failure` relation: primary inventoried paths the input edge could not read.
 
-use crate::cells::types::FileId;
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-
-/// `filesystem_read_failure`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct FilesystemReadFailure;
-
 /// The declaration of `filesystem_read_failure`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! filesystem_read_failure {
+    (@marker) => {
+        /// `filesystem_read_failure`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct FilesystemReadFailure;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -45,5 +42,3 @@ macro_rules! filesystem_read_failure {
         }
     };
 }
-
-filesystem_read_failure!(row_types);

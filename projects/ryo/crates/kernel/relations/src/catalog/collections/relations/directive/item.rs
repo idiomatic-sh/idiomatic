@@ -1,18 +1,15 @@
 //! The `directive` relation: an instruction to the build tool that is written in a source file, by its kind and its text as the tool
 //! reads it.
 
-use crate::cells::types::FileId;
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-
-/// `directive`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct Directive;
-
 /// The declaration of `directive`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! directive {
+    (@marker) => {
+        /// `directive`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct Directive;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -48,5 +45,3 @@ macro_rules! directive {
         }
     };
 }
-
-directive!(row_types);

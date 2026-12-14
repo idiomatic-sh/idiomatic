@@ -1,7 +1,7 @@
 //! The `type_bound` relation's cases.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{TypeBound, TypeBoundRow};
+use crate::catalog::interface::RelationsItem as _;
+use crate::catalog::types::{TypeBound, TypeBoundRow};
 use crate::{
     cells::types::{FileId, NodeId},
     terms::types::Symbol,

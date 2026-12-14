@@ -34,7 +34,7 @@ use crate::connection::types::{
 };
 use instrumentation::recording::Recorder;
 use ryo_operators::TextCarriage;
-use ryo_relations::workspace_member::WorkspaceMemberRow;
+use ryo_relations::catalog::types::WorkspaceMemberRow;
 use ryo_relations::{
     catalog::types::{Expansions, OptionalCapability, Relation},
     cells::types::FileId,
@@ -185,8 +185,8 @@ struct CountingWriter {
 macro_rules! noop_rows {
     ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
         $( $(
-            impl Rows<::ryo_relations::$module::$row> for CountingWriter {
-                fn write(&mut self, _: ::ryo_relations::$module::$row) {
+            impl Rows<::ryo_relations::catalog::types::$row> for CountingWriter {
+                fn write(&mut self, _: ::ryo_relations::catalog::types::$row) {
                     if Relation::$variant == Relation::WorkspaceMember { self.workspace_rows += 1_usize; }
                 }
                 fn partial(&mut self, _: ReportText<'_>, _: Missing) { self.partials += 1_usize; }

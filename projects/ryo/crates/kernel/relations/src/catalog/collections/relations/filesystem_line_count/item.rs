@@ -1,15 +1,14 @@
 //! The `filesystem_line_count` relation: how many lines each inventoried file holds, whatever kind of file it is.
 
-use crate::cells::types::{FileId, Integer};
-
-/// `filesystem_line_count`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct FilesystemLineCount;
-
 /// The declaration of `filesystem_line_count`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! filesystem_line_count {
+    (@marker) => {
+        /// `filesystem_line_count`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct FilesystemLineCount;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -41,5 +40,3 @@ macro_rules! filesystem_line_count {
         }
     };
 }
-
-filesystem_line_count!(row_types);

@@ -22,7 +22,7 @@ macro_rules! manifest_methods {
     ) => {
         $(
             #[doc = stringify!($module)]
-            fn $module<Worker>(&self) -> Support<ManifestReader<::ryo_relations::$module::$variant, Self::Derived, Worker>> where Worker: instrumentation::Instruments;
+            fn $module<Worker>(&self) -> Support<ManifestReader<::ryo_relations::catalog::types::$variant, Self::Derived, Worker>> where Worker: instrumentation::Instruments;
         )*
     };
 }

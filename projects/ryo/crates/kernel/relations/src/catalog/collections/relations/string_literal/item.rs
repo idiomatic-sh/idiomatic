@@ -1,17 +1,14 @@
 //! The `string_literal` relation: a string literal, decoded.
 
-use crate::cells::types::{FileId, Flag, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-
-/// `string_literal`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct StringLiteral;
-
 /// The declaration of `string_literal`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! string_literal {
+    (@marker) => {
+        /// `string_literal`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct StringLiteral;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -54,5 +51,3 @@ macro_rules! string_literal {
         }
     };
 }
-
-string_literal!(row_types);

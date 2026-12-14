@@ -15,8 +15,8 @@ use ryo_relations::{
 macro_rules! project_rows_impls {
     ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
         $( $(
-            impl Rows<::ryo_relations::$module::$row> for ProjectFileRows {
-                fn write(&mut self, row: ::ryo_relations::$module::$row) {
+            impl Rows<::ryo_relations::catalog::types::$row> for ProjectFileRows {
+                fn write(&mut self, row: ::ryo_relations::catalog::types::$row) {
                     // Keep a homogeneous batch at the relation's native width. Once
                     // mixed, use inline entries so alternating relations never cause
                     // a separate allocation for each run.
@@ -71,7 +71,7 @@ macro_rules! project_rows_impls {
                 ProjectEntry::Row(row) => match row {
                     $( $(
                         ProjectRow::$variant(typed) => {
-                            Rows::<::ryo_relations::$module::$row>::write(out, typed);
+                            Rows::<::ryo_relations::catalog::types::$row>::write(out, typed);
                         }
                     )* )*
                 },
@@ -79,7 +79,7 @@ macro_rules! project_rows_impls {
                     $( $(
                         ProjectRun::$variant(rows) => {
                             for row in rows {
-                                Rows::<::ryo_relations::$module::$row>::write(out, row);
+                                Rows::<::ryo_relations::catalog::types::$row>::write(out, row);
                             }
                         }
                     )* )*
@@ -91,7 +91,7 @@ macro_rules! project_rows_impls {
                 } => match relation {
                     $( $(
                         Relation::$variant => {
-                            Rows::<::ryo_relations::$module::$row>::partial(
+                            Rows::<::ryo_relations::catalog::types::$row>::partial(
                                 out,
                                 ReportText::from(cause.as_ref()),
                                 missing,
@@ -107,7 +107,7 @@ macro_rules! project_rows_impls {
                 } => match relation {
                     $( $(
                         Relation::$variant => {
-                            Rows::<::ryo_relations::$module::$row>::partial_at(
+                            Rows::<::ryo_relations::catalog::types::$row>::partial_at(
                                 out,
                                 file,
                                 ReportText::from(cause.as_ref()),

@@ -8,8 +8,8 @@ use crate::project::interface::ProjectUseCase;
 /// The registered route keeps the SDK's original reader when no item is selected.
 pub trait ManifestRoute<Item, R, D, I>
 where
-    R: ryo_relations::RelationsItem,
-    ryo_relations::CatalogMembership: From<[R; 0]>,
+    R: ryo_relations::catalog::interface::RelationsItem,
+    ryo_relations::catalog::types::CatalogMembership: From<[R; 0]>,
 {
     /// Run the selected reader with the kit supplied by the linked project.
     fn emit<Out, F>(&self, registered: &ManifestReader<R, D, I, Out>, emit: F)
@@ -27,12 +27,12 @@ macro_rules! manifest_routes {
     ) => {
         /// A dispatcher implements every route in the selected project's plan.
         pub trait ManifestRoutes<P: ProjectUseCase, D: ManifestPlan<P>, I>:
-            $( ManifestRoute<D::$variant, ryo_relations::$module::$variant, P::Derived, I> + )* Send + Sync {}
+            $( ManifestRoute<D::$variant, ryo_relations::catalog::types::$variant, P::Derived, I> + )* Send + Sync {}
         impl<P, D, I, T> ManifestRoutes<P, D, I> for T
         where
             P: ProjectUseCase,
             D: ManifestPlan<P>,
-            T: $( ManifestRoute<D::$variant, ryo_relations::$module::$variant, P::Derived, I> + )* Send + Sync,
+            T: $( ManifestRoute<D::$variant, ryo_relations::catalog::types::$variant, P::Derived, I> + )* Send + Sync,
         {}
     }
 }

@@ -1,5 +1,5 @@
 //! Partial and completed rows use the same typed writer.
-use crate::syntax_child::SyntaxChildRow;
+use crate::catalog::types::SyntaxChildRow;
 use crate::{
     cells::types::FileId,
     row_writer::interface::{RowWriter, Rows},
@@ -20,7 +20,7 @@ trait Receive {
 }
 macro_rules! receive {
     (SyntaxChild $m:ident $r:ident) => {
-        impl Receive for crate::$m::$r {
+        impl Receive for crate::catalog::types::$r {
             fn receive(self, sink: &mut Sink) {
                 sink.events
                     .push(Event::Row(self.parent.into(), self.child.into()));
@@ -28,7 +28,7 @@ macro_rules! receive {
         }
     };
     ($i:ident $m:ident $r:ident) => {
-        impl Receive for crate::$m::$r {
+        impl Receive for crate::catalog::types::$r {
             fn receive(self, _sink: &mut Sink) {
                 panic!("unexpected row {}", stringify!($i));
             }

@@ -1,14 +1,14 @@
 //! Decoded byte-string literals, independent of their source spelling.
-use crate::cells::types::{FileId, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-/// Optional decoded byte-string literals.
-#[derive(Clone, Copy, Debug)]
-pub struct BytesLiteral;
+
 /// The declaration of `bytes-literal`.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! bytes_literal {
+    (@marker) => {
+        /// Optional decoded byte-string literals.
+        #[derive(Clone, Copy, Debug)]
+        pub struct BytesLiteral;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -41,4 +41,3 @@ macro_rules! bytes_literal {
         }
     };
 }
-bytes_literal!(row_types);

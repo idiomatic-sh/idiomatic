@@ -121,7 +121,7 @@ fn node_halves_and_reserved_locations_preserve_their_stored_meaning() {
 fn row_encoding_preserves_both_span_halves_and_the_symbol() {
     use super::interface::EncodeRow as _;
     use super::service::RowEncoder;
-    use crate::source_dependency::{SourceDependency, SourceDependencyRow};
+    use crate::catalog::types::{SourceDependency, SourceDependencyRow};
     let kit = instrumentation::recording::Recorder::default();
     let encoder = RowEncoder::new(kit.clone());
     let dependency = SourceDependencyRow {

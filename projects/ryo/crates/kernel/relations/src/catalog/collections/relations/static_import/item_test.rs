@@ -1,7 +1,7 @@
 //! The `static_import` relation's cases.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{StaticImport, StaticImportRow};
+use crate::catalog::interface::RelationsItem as _;
+use crate::catalog::types::{StaticImport, StaticImportRow};
 use crate::cells::types::{FileId, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::{ByteSpan, CellWord, Offset};

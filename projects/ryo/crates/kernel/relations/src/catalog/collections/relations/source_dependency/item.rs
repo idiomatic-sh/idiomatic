@@ -1,18 +1,15 @@
 //! The `source_dependency` relation: a path written in one source file that names what another owns; the
 //! language's `project` use case writes it, because it takes the modules of every file to say it.
 
-use crate::cells::types::FileId;
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-
-/// `source_dependency`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct SourceDependency;
-
 /// The declaration of `source_dependency`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! source_dependency {
+    (@marker) => {
+        /// `source_dependency`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct SourceDependency;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -48,5 +45,3 @@ macro_rules! source_dependency {
         }
     };
 }
-
-source_dependency!(row_types);

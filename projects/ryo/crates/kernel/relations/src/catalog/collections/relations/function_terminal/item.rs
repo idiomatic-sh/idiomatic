@@ -1,15 +1,13 @@
 //! Terminal behavior of function bodies.
-use crate::cells::types::{FileId, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-
-#[derive(Clone, Copy, Debug)]
-/// Basic terminal outcomes of function bodies.
-pub struct FunctionTerminal;
 
 #[macro_export]
 #[doc(hidden)]
 macro_rules! function_terminal {
+    (@marker) => {
+        /// Basic terminal outcomes of function bodies.
+        #[derive(Clone, Copy, Debug)]
+        pub struct FunctionTerminal;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -45,4 +43,3 @@ macro_rules! function_terminal {
         }
     };
 }
-function_terminal!(row_types);

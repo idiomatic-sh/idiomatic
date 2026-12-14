@@ -1,7 +1,7 @@
 //! Rule-language spellings of this relation and its columns.
 
-use super::item::MappingColumn;
 use crate::catalog::constants;
+use crate::catalog::types::MappingColumn;
 use crate::catalog::types::NameRef;
 
 /// The relation spelling accepted in queries and printed in listings.

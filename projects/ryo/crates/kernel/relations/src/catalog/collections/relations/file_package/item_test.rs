@@ -1,7 +1,7 @@
 //! The `file_package` relation's cases.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{FilePackage, FilePackageRow};
+use crate::catalog::interface::RelationsItem as _;
+use crate::catalog::types::{FilePackage, FilePackageRow};
 use crate::cells::types::FileId;
 use ryo_table::CellWord;
 

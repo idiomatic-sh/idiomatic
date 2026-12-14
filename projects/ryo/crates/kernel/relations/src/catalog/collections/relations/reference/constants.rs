@@ -1,8 +1,8 @@
 //! Rule-language spellings of this relation and its columns.
 
-use super::item::ReferenceColumn;
 use crate::catalog::constants;
 use crate::catalog::types::NameRef;
+use crate::catalog::types::ReferenceColumn;
 
 /// The relation spelling accepted in queries and printed in listings.
 pub(crate) const NAME: NameRef<'static> = constants::REFERENCE;

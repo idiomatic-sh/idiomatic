@@ -9,8 +9,9 @@ use super::types::{Diagnostics, SyntaxCompleteness};
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_relations::{
-    CellsService, cells::interface::Cells as _, cells::types::FileId, row_writer::interface::Rows,
-    row_writer::types::ReportText, syntax_error::SyntaxErrorRow, terms::types::Symbol,
+    CellsService, catalog::types::SyntaxErrorRow, cells::interface::Cells as _,
+    cells::types::FileId, row_writer::interface::Rows, row_writer::types::ReportText,
+    terms::types::Symbol,
 };
 use ryo_symbols::{Dictionary, Intern as _, TextBytes};
 use ryo_table::ByteSpan;

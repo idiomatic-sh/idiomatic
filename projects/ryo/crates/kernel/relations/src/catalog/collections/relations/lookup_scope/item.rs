@@ -1,50 +1,50 @@
 //! For each read or deletion of a name, the namespaces in which the name is looked up, nearest first.
-use crate::cells::types::{FileId, Integer, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-/// For each read or deletion of a name, the namespaces in which the name is looked up, nearest first: an optional relation,
-/// which a language promises or says it does not read.
-///
-/// # Examples
-///
-/// ```
-/// use ryo_relations::{
-///     lookup_scope::LookupScope,
-///     DescriptionService,
-///     RelationsItem,
-///     catalog::types::{OptionalCapability, RelationPromise},
-///     description::interface::Description,
-/// };
-///
-/// assert_eq!(DescriptionService.promise_of(LookupScope::relation()), RelationPromise::Optional(OptionalCapability::LookupScope));
-/// ```
-///
-/// ```
-/// use ryo_relations::{
-///     CatalogService,
-///     catalog::interface::Catalog,
-///     catalog::types::{Relation, RelationLookup},
-/// };
-///
-/// assert_eq!(CatalogService.relation_named("lookup-scope".into()), RelationLookup::Found(Relation::LookupScope));
-/// ```
-///
-/// ```
-/// use ryo_relations::{
-///     lookup_scope::LookupScopeColumn,
-///     CatalogService,
-///     catalog::interface::Catalog,
-///     catalog::types::Column,
-/// };
-///
-/// assert_eq!(CatalogService.column_name(Column::LookupScope(LookupScopeColumn::Depth)), "depth".into());
-/// ```
-#[derive(Clone, Copy, Debug)]
-pub struct LookupScope;
+
 /// Declare the reusable static lookup-path fact.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! lookup_scope {
+    (@marker) => {
+        /// For each read or deletion of a name, the namespaces in which the name is looked up, nearest first: an optional relation,
+        /// which a language promises or says it does not read.
+        ///
+        /// # Examples
+        ///
+        /// ```
+        /// use ryo_relations::{
+        ///     catalog::types::LookupScope,
+        ///     DescriptionService,
+        ///     catalog::interface::RelationsItem,
+        ///     catalog::types::{OptionalCapability, RelationPromise},
+        ///     description::interface::Description,
+        /// };
+        ///
+        /// assert_eq!(DescriptionService.promise_of(LookupScope::relation()), RelationPromise::Optional(OptionalCapability::LookupScope));
+        /// ```
+        ///
+        /// ```
+        /// use ryo_relations::{
+        ///     CatalogService,
+        ///     catalog::interface::Catalog,
+        ///     catalog::types::{Relation, RelationLookup},
+        /// };
+        ///
+        /// assert_eq!(CatalogService.relation_named("lookup-scope".into()), RelationLookup::Found(Relation::LookupScope));
+        /// ```
+        ///
+        /// ```
+        /// use ryo_relations::{
+        ///     catalog::types::LookupScopeColumn,
+        ///     CatalogService,
+        ///     catalog::interface::Catalog,
+        ///     catalog::types::Column,
+        /// };
+        ///
+        /// assert_eq!(CatalogService.column_name(Column::LookupScope(LookupScopeColumn::Depth)), "depth".into());
+        /// ```
+        #[derive(Clone, Copy, Debug)]
+        pub struct LookupScope;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -80,4 +80,3 @@ macro_rules! lookup_scope {
         }
     };
 }
-lookup_scope!(row_types);

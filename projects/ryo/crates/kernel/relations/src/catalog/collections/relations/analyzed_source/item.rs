@@ -1,16 +1,15 @@
 //! The `analyzed_source` relation: one row for each source file a language examined in full when it linked the
 //! files to one another; the language's `project` use case writes it.
 
-use crate::cells::types::FileId;
-
-/// `analyzed_source`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct AnalyzedSource;
-
 /// The declaration of `analyzed_source`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! analyzed_source {
+    (@marker) => {
+        /// `analyzed_source`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct AnalyzedSource;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -40,5 +39,3 @@ macro_rules! analyzed_source {
         }
     };
 }
-
-analyzed_source!(row_types);

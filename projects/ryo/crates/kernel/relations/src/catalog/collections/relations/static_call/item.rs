@@ -1,17 +1,14 @@
 //! The `static_call` relation: a call of a path written out, by the path it names.
 
-use crate::cells::types::{FileId, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-
-/// `static_call`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct StaticCall;
-
 /// The declaration of `static_call`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! static_call {
+    (@marker) => {
+        /// `static_call`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct StaticCall;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -49,5 +46,3 @@ macro_rules! static_call {
         }
     };
 }
-
-static_call!(row_types);

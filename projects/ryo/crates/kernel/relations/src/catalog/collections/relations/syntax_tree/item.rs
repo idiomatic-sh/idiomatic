@@ -1,17 +1,14 @@
 //! The `syntax_tree` relation: a node or a token of the syntax tree, whitespace and comments included.
 
-use crate::cells::types::{FileId, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-
-/// `syntax_tree`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct SyntaxTree;
-
 /// The declaration of `syntax_tree`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! syntax_tree {
+    (@marker) => {
+        /// `syntax_tree`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct SyntaxTree;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -47,5 +44,3 @@ macro_rules! syntax_tree {
         }
     };
 }
-
-syntax_tree!(row_types);

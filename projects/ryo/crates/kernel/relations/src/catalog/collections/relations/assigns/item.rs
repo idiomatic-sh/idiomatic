@@ -1,16 +1,14 @@
 //! The `assigns` relation: the string literal a single-name `let` binds, linked to the binding and the literal.
 
-use crate::cells::types::{FileId, NodeId};
-use ryo_table::ByteSpan;
-
-/// `assigns`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct Assigns;
-
 /// The declaration of `assigns`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! assigns {
+    (@marker) => {
+        /// `assigns`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct Assigns;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -50,5 +48,3 @@ macro_rules! assigns {
         }
     };
 }
-
-assigns!(row_types);

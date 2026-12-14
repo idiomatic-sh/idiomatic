@@ -1,15 +1,14 @@
 //! One edge of a parsed regular-expression pattern.
-use crate::cells::types::{FileId, Integer, NodeId};
-use crate::terms::types::Symbol;
-
-/// `pattern-child`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct PatternChild;
 
 /// The declaration of `pattern-child`.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! pattern_child {
+    (@marker) => {
+        /// `pattern-child`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct PatternChild;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -41,4 +40,3 @@ macro_rules! pattern_child {
         }
     };
 }
-pattern_child!(row_types);

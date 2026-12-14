@@ -1,5 +1,12 @@
 //! Catalog data and conversions.
 
+use crate::cells::types::{FileId, Flag, Integer, NodeId};
+use crate::terms::types::{
+    DeclarationKind, DependencyKind, DependencyOrigin, MappingKind, Optionality, ParameterKind,
+    Symbol, ValueKind,
+};
+use ryo_table::ByteSpan;
+
 /// Borrowed spelling at the catalog source boundary.
 pub(super) type NameSpelling<'a> = &'a str;
 /// UTF-8 bytes of a catalog spelling supplied at compile time.
@@ -289,6 +296,20 @@ pub struct TreeColumn<C> {
     pub node: ryo_tree::NodeColumn,
 }
 each_relation!(catalog_types);
+
+/// Membership witness supplied by an admitted item.
+#[derive(Clone, Copy, Debug)]
+pub struct CatalogMembership(());
+
+/// Issue the sealed witness only for the catalog's declared member types.
+macro_rules! admissions {
+    ($( $group:ident { $( $item:ident $module:ident $row:ident $column:ident ; )* } )*) => {
+        $($( impl From<[crate::catalog::types::$item; 0]> for CatalogMembership {
+            fn from(_: [crate::catalog::types::$item; 0]) -> Self { Self(()) }
+        } )*)*
+    };
+}
+each_relation!(admissions);
 
 /// Capabilities that a language may elect to provide.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

@@ -1,19 +1,14 @@
 //! The `package_dependency` relation: one row for each dependency a package declares.
 
-use crate::cells::types::{FileId, Flag};
-use crate::terms::types::DependencyKind;
-use crate::terms::types::DependencyOrigin;
-use crate::terms::types::Optionality;
-use crate::terms::types::Symbol;
-
-/// `package_dependency`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct PackageDependency;
-
 /// The declaration of `package_dependency`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! package_dependency {
+    (@marker) => {
+        /// `package_dependency`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct PackageDependency;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -80,5 +75,3 @@ macro_rules! package_dependency {
         }
     };
 }
-
-package_dependency!(row_types);

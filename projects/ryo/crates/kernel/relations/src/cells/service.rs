@@ -175,8 +175,8 @@ impl<I: instrumentation::Instruments> super::interface::EncodeRow for RowEncoder
     #[inline]
     fn encode_row<R>(&self, row: R::Row) -> R::Words
     where
-        R: crate::catalog::collections::relations::interface::RelationsItem,
-        crate::catalog::collections::relations::interface::CatalogMembership: From<[R; 0]>,
+        R: crate::catalog::interface::RelationsItem,
+        crate::catalog::types::CatalogMembership: From<[R; 0]>,
     {
         self.instruments
             .measure(EncodingPoint::Row.into(), || R::words(row))
@@ -187,8 +187,8 @@ impl<C: Cells> super::interface::EncodeRow for C {
     #[inline]
     fn encode_row<R>(&self, row: R::Row) -> R::Words
     where
-        R: crate::catalog::collections::relations::interface::RelationsItem,
-        crate::catalog::collections::relations::interface::CatalogMembership: From<[R; 0]>,
+        R: crate::catalog::interface::RelationsItem,
+        crate::catalog::types::CatalogMembership: From<[R; 0]>,
     {
         R::words(row)
     }

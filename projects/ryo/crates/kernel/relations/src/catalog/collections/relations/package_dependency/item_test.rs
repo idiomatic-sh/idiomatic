@@ -1,7 +1,7 @@
 //! The `package_dependency` relation's cases.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{PackageDependency, PackageDependencyRow};
+use crate::catalog::interface::RelationsItem as _;
+use crate::catalog::types::{PackageDependency, PackageDependencyRow};
 use crate::terms::types::DependencyKind;
 use crate::terms::types::DependencyOrigin;
 use crate::terms::types::Symbol;

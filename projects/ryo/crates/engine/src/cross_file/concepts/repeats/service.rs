@@ -18,7 +18,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_operators::{FileBuffers, PlanNodeId, PreparedProgram, RuleOrdinal};
 use ryo_programs::{ProgramBase, Programs};
 use ryo_relations::{
-    RelationsItem as _, catalog::interface::Catalog, filesystem_file::FilesystemFile,
+    catalog::interface::Catalog, catalog::interface::RelationsItem as _,
+    catalog::types::FilesystemFile,
 };
 use ryo_table::{Count, PopulationEquality, RowCount, StoredRead as _, Tables};
 use std::sync::Arc;

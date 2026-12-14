@@ -1,18 +1,14 @@
 //! The `parameter` relation: a parameter of a function, method or closure.
 
-use crate::cells::types::{FileId, Integer, NodeId};
-use crate::terms::types::ParameterKind;
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-
-/// `parameter`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct Parameter;
-
 /// The declaration of `parameter`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! parameter {
+    (@marker) => {
+        /// `parameter`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct Parameter;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -56,5 +52,3 @@ macro_rules! parameter {
         }
     };
 }
-
-parameter!(row_types);

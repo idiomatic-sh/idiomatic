@@ -1,49 +1,49 @@
 //! The basic block each element of a file's functions is evaluated in.
-use crate::cells::types::{FileId, Integer, NodeId};
-
-/// `flow-member`, one item of the `relations` collection: an optional relation, which a language promises or says it does not read.
-///
-/// # Examples
-///
-/// ```
-/// use ryo_relations::{
-///     flow_member::FlowMember,
-///     DescriptionService,
-///     RelationsItem,
-///     catalog::types::{OptionalCapability, RelationPromise},
-///     description::interface::Description,
-/// };
-///
-/// assert_eq!(DescriptionService.promise_of(FlowMember::relation()), RelationPromise::Optional(OptionalCapability::FlowMember));
-/// ```
-///
-/// ```
-/// use ryo_relations::{
-///     CatalogService,
-///     catalog::interface::Catalog,
-///     catalog::types::{Relation, RelationLookup},
-/// };
-///
-/// assert_eq!(CatalogService.relation_named("flow-member".into()), RelationLookup::Found(Relation::FlowMember));
-/// ```
-///
-/// ```
-/// use ryo_relations::{
-///     flow_member::FlowMemberColumn,
-///     CatalogService,
-///     catalog::interface::Catalog,
-///     catalog::types::Column,
-/// };
-///
-/// assert_eq!(CatalogService.column_name(Column::FlowMember(FlowMemberColumn::Block)), "block".into());
-/// ```
-#[derive(Clone, Copy, Debug)]
-pub struct FlowMember;
 
 /// The declaration of `flow-member`.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! flow_member {
+    (@marker) => {
+        /// `flow-member`, one item of the `relations` collection: an optional relation, which a language promises or says it does not read.
+        ///
+        /// # Examples
+        ///
+        /// ```
+        /// use ryo_relations::{
+        ///     catalog::types::FlowMember,
+        ///     DescriptionService,
+        ///     catalog::interface::RelationsItem,
+        ///     catalog::types::{OptionalCapability, RelationPromise},
+        ///     description::interface::Description,
+        /// };
+        ///
+        /// assert_eq!(DescriptionService.promise_of(FlowMember::relation()), RelationPromise::Optional(OptionalCapability::FlowMember));
+        /// ```
+        ///
+        /// ```
+        /// use ryo_relations::{
+        ///     CatalogService,
+        ///     catalog::interface::Catalog,
+        ///     catalog::types::{Relation, RelationLookup},
+        /// };
+        ///
+        /// assert_eq!(CatalogService.relation_named("flow-member".into()), RelationLookup::Found(Relation::FlowMember));
+        /// ```
+        ///
+        /// ```
+        /// use ryo_relations::{
+        ///     catalog::types::FlowMemberColumn,
+        ///     CatalogService,
+        ///     catalog::interface::Catalog,
+        ///     catalog::types::Column,
+        /// };
+        ///
+        /// assert_eq!(CatalogService.column_name(Column::FlowMember(FlowMemberColumn::Block)), "block".into());
+        /// ```
+        #[derive(Clone, Copy, Debug)]
+        pub struct FlowMember;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -71,4 +71,3 @@ macro_rules! flow_member {
         }
     };
 }
-flow_member!(row_types);

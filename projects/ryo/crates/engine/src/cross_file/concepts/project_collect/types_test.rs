@@ -2,9 +2,9 @@
 
 use super::types::{ProjectRowCollector, RawWord, RowWidth};
 use ryo_relations::{
+    catalog::types::FilesystemFileRow,
     catalog::types::Relation,
     cells::types::FileId,
-    filesystem_file::FilesystemFileRow,
     row_writer::interface::Rows as _,
     row_writer::types::{Missing, ReportText},
 };
@@ -39,10 +39,10 @@ fn project_row_collector_stages_rows_and_partials() {
 #[test]
 fn draining_typed_project_rows_preserves_words_and_partial_scope() {
     use ryo_language::ProjectFileRows;
+    use ryo_relations::catalog::types::SourceDependencyRow;
     use ryo_relations::cells::service::RowEncoder;
     use ryo_relations::form::interface::ProjectRows as _;
     use ryo_relations::form::service::FormService;
-    use ryo_relations::source_dependency::SourceDependencyRow;
     let kit = instrumentation::recording::Recorder::default();
     let projector = FormService::new(
         RowEncoder::new(kit.clone()),

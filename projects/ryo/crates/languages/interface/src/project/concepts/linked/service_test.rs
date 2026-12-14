@@ -16,7 +16,7 @@ use crate::connection::types::Coverage;
 use crate::project::interface::{PerFileProject, ProjectUseCase};
 use crate::project::service::{absent, reads_manifests};
 use instrumentation::Off;
-use ryo_relations::workspace_member::{WorkspaceMember, WorkspaceMemberRow};
+use ryo_relations::catalog::types::{WorkspaceMember, WorkspaceMemberRow};
 use ryo_relations::{
     catalog::types::Relation,
     cells::types::FileId,
@@ -167,13 +167,13 @@ impl ProjectUseCase for MockProjectUseCase {
         reads_manifests::<MembersReader, _>()
     }
     absent_readers! {
-        package_dependency => ryo_relations::package_dependency::PackageDependency,
-        source_dependency => ryo_relations::source_dependency::SourceDependency,
-        analyzed_source => ryo_relations::analyzed_source::AnalyzedSource,
-        file_package => ryo_relations::file_package::FilePackage,
-        module_identity => ryo_relations::module_identity::ModuleIdentity,
-        project_namespace_membership => ryo_relations::project_namespace_membership::ProjectNamespaceMembership,
-        manifest_diagnostic => ryo_relations::manifest_diagnostic::ManifestDiagnostic,
+        package_dependency => ryo_relations::catalog::types::PackageDependency,
+        source_dependency => ryo_relations::catalog::types::SourceDependency,
+        analyzed_source => ryo_relations::catalog::types::AnalyzedSource,
+        file_package => ryo_relations::catalog::types::FilePackage,
+        module_identity => ryo_relations::catalog::types::ModuleIdentity,
+        project_namespace_membership => ryo_relations::catalog::types::ProjectNamespaceMembership,
+        manifest_diagnostic => ryo_relations::catalog::types::ManifestDiagnostic,
     }
 }
 
@@ -220,13 +220,13 @@ impl ProjectUseCase for PerFileMockProjectUseCase {
         reads_manifests::<MembersReader, _>()
     }
     absent_readers! {
-        package_dependency => ryo_relations::package_dependency::PackageDependency,
-        source_dependency => ryo_relations::source_dependency::SourceDependency,
-        analyzed_source => ryo_relations::analyzed_source::AnalyzedSource,
-        file_package => ryo_relations::file_package::FilePackage,
-        module_identity => ryo_relations::module_identity::ModuleIdentity,
-        project_namespace_membership => ryo_relations::project_namespace_membership::ProjectNamespaceMembership,
-        manifest_diagnostic => ryo_relations::manifest_diagnostic::ManifestDiagnostic,
+        package_dependency => ryo_relations::catalog::types::PackageDependency,
+        source_dependency => ryo_relations::catalog::types::SourceDependency,
+        analyzed_source => ryo_relations::catalog::types::AnalyzedSource,
+        file_package => ryo_relations::catalog::types::FilePackage,
+        module_identity => ryo_relations::catalog::types::ModuleIdentity,
+        project_namespace_membership => ryo_relations::catalog::types::ProjectNamespaceMembership,
+        manifest_diagnostic => ryo_relations::catalog::types::ManifestDiagnostic,
     }
 }
 
@@ -239,8 +239,8 @@ struct Sink {
 macro_rules! sink_row_arm {
     (workspace_member $($rest:tt)*) => {};
     ($module:ident item $item:ident, row { $( #[$doc:meta] )* $row:ident }, $($rest:tt)*) => {
-        impl Rows<::ryo_relations::$module::$row> for Sink {
-            fn write(&mut self, _: ::ryo_relations::$module::$row) {}
+        impl Rows<::ryo_relations::catalog::types::$row> for Sink {
+            fn write(&mut self, _: ::ryo_relations::catalog::types::$row) {}
             fn partial(&mut self, _: ReportText<'_>, _: Missing) {}
             fn partial_at(&mut self, _: FileId, _: ReportText<'_>, _: Missing) {}
         }

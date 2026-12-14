@@ -1,7 +1,7 @@
 //! The `mapping` relation's cases.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{Mapping, MappingRow};
+use crate::catalog::interface::RelationsItem as _;
+use crate::catalog::types::{Mapping, MappingRow};
 use crate::cells::types::{FileId, Integer, NodeId};
 use crate::terms::types::MappingKind;
 use ryo_table::CellWord;

@@ -6,7 +6,8 @@ use crate::connection::types::{FactAnswer, Fill, FillerSentence, PartialRows};
 use core::marker::PhantomData;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_relations::{
-    CatalogMembership, RelationsItem,
+    catalog::interface::RelationsItem,
+    catalog::types::CatalogMembership,
     cells::types::FileId,
     row_writer::interface::Rows,
     row_writer::types::{Missing, ReportText},

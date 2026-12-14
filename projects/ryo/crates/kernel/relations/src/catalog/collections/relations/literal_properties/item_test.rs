@@ -1,7 +1,7 @@
 //! The row keeps three independent predicates and the original source identity.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{LiteralProperties, LiteralPropertiesRow};
+use crate::catalog::interface::RelationsItem as _;
+use crate::catalog::types::{LiteralProperties, LiteralPropertiesRow};
 use crate::cells::types::{FileId, Flag, NodeId};
 use ryo_table::{ByteSpan, CellWord, Offset};
 

@@ -66,8 +66,8 @@ fn relation_row_checks_reject_reordering_extra_cells_and_short_rows() {
 }
 
 use super::service::FormService;
+use crate::catalog::types::FilesystemLineCountRow;
 use crate::cells::service::RowEncoder;
-use crate::filesystem_line_count::FilesystemLineCountRow;
 use crate::form::interface::{EncodedRows, ProjectRows as _, TypedBatch};
 use crate::row_writer::types::ReportScope;
 use crate::{

@@ -1,7 +1,7 @@
 //! Rule-language spellings of this relation and its columns.
 
-use super::item::FormatFieldColumn;
 use crate::catalog::constants;
+use crate::catalog::types::FormatFieldColumn;
 use crate::catalog::types::{NameRef, wrap_name_ref};
 
 /// The relation spelling accepted in queries and printed in listings.

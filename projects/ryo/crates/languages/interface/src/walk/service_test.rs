@@ -38,7 +38,7 @@ use crate::{Dictionaries as _, DictionaryFactory, SymbolTable as _, SymbolTableS
 use crate::{FileTreeFactory, FileTrees as _};
 use instrumentation::{Instruments, Off};
 use ryo_operators::{Demand, TextCarriage};
-use ryo_relations::syntax_error::SyntaxErrorRow;
+use ryo_relations::catalog::types::SyntaxErrorRow;
 use ryo_relations::{
     catalog::types::{Expansions, OptionalCapability, Relation},
     cells::types::FileId,
@@ -279,14 +279,14 @@ impl ProjectUseCase for StubProjectUseCase {
         fn resolve(&self, _: &ProjectRequest<'_>) -> Result<Resolved<()>, ProjectError> { Ok(Resolved::default()) }
     }
     absent_unit_readers! {
-        package_dependency => ryo_relations::package_dependency::PackageDependency,
-        workspace_member => ryo_relations::workspace_member::WorkspaceMember,
-        source_dependency => ryo_relations::source_dependency::SourceDependency,
-        analyzed_source => ryo_relations::analyzed_source::AnalyzedSource,
-        file_package => ryo_relations::file_package::FilePackage,
-        module_identity => ryo_relations::module_identity::ModuleIdentity,
-        project_namespace_membership => ryo_relations::project_namespace_membership::ProjectNamespaceMembership,
-        manifest_diagnostic => ryo_relations::manifest_diagnostic::ManifestDiagnostic,
+        package_dependency => ryo_relations::catalog::types::PackageDependency,
+        workspace_member => ryo_relations::catalog::types::WorkspaceMember,
+        source_dependency => ryo_relations::catalog::types::SourceDependency,
+        analyzed_source => ryo_relations::catalog::types::AnalyzedSource,
+        file_package => ryo_relations::catalog::types::FilePackage,
+        module_identity => ryo_relations::catalog::types::ModuleIdentity,
+        project_namespace_membership => ryo_relations::catalog::types::ProjectNamespaceMembership,
+        manifest_diagnostic => ryo_relations::catalog::types::ManifestDiagnostic,
     }
 }
 
@@ -746,7 +746,7 @@ struct CountingDiagnostics<I> {
 }
 
 crate::fills! {
-    CountingDiagnostics<I> => ryo_relations::syntax_error::SyntaxError, file<'f>(<CountingWalk<Off> as Fillers>::File<'f>) |file,words,rows,kit| {
+    CountingDiagnostics<I> => ryo_relations::catalog::types::SyntaxError, file<'f>(<CountingWalk<Off> as Fillers>::File<'f>) |file,words,rows,kit| {
         use crate::author::concepts::diagnostics::interface::DiagnosticRows as _;
         crate::author::concepts::diagnostics::service::DiagnosticRowsService::new(kit)
             .write_diagnostics(file.tree,file.file,words,rows);

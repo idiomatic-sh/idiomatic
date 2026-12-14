@@ -236,7 +236,7 @@ macro_rules! absent_manifests {
         $(
             fn $module<Worker>(
                 &self,
-            ) -> Support<ManifestReader<::ryo_relations::$module::$variant, Self::Derived, Worker>> where Worker: instrumentation::Instruments {
+            ) -> Support<ManifestReader<::ryo_relations::catalog::types::$variant, Self::Derived, Worker>> where Worker: instrumentation::Instruments {
                 absent(AbsenceCause::NoSuchConstruct)
             }
         )*

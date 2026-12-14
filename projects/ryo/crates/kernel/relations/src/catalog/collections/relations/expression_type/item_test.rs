@@ -1,6 +1,6 @@
 //! Expression classifications preserve resolution and source identity.
-use super::super::interface::RelationsItem as _;
-use super::item::{ExpressionType, ExpressionTypeRow};
+use crate::catalog::interface::RelationsItem as _;
+use crate::catalog::types::{ExpressionType, ExpressionTypeRow};
 use crate::cells::types::{FileId, NodeId};
 use ryo_table::{ByteSpan, CellWord, Offset};
 

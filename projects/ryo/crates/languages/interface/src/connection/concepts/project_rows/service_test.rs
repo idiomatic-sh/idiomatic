@@ -1,8 +1,8 @@
 //! Unit tests for `ProjectFileRows`.
 
 use super::types::ProjectFileRows;
-use ryo_relations::source_dependency::SourceDependencyRow;
-use ryo_relations::workspace_member::WorkspaceMemberRow;
+use ryo_relations::catalog::types::SourceDependencyRow;
+use ryo_relations::catalog::types::WorkspaceMemberRow;
 use ryo_relations::{
     catalog::types::Relation,
     cells::types::FileId,
@@ -18,8 +18,8 @@ struct Recorded {
 macro_rules! recording_rows {
     ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
         $( $(
-            impl Rows<::ryo_relations::$module::$row> for Recorded {
-                fn write(&mut self, _row: ::ryo_relations::$module::$row) {
+            impl Rows<::ryo_relations::catalog::types::$row> for Recorded {
+                fn write(&mut self, _row: ::ryo_relations::catalog::types::$row) {
                     self.events.push(format!("row:{:?}", Relation::$variant));
                 }
 

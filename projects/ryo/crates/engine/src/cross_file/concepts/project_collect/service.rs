@@ -32,8 +32,9 @@ use ryo_language::{
     Refused, Repository, SymbolTable, SymbolText, Symbols,
 };
 use ryo_relations::{
-    NO_FILE, NO_SYMBOL, RelationsItem as _,
+    NO_FILE, NO_SYMBOL,
     catalog::interface::Catalog,
+    catalog::interface::RelationsItem as _,
     catalog::types::Relation,
     cells::types::FileId,
     row_writer::interface::Rows,
@@ -191,9 +192,9 @@ impl EncodedRows for ProjectRowCollector {
 macro_rules! impl_collector_rows {
     ( $( $group:ident { $( $item:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
         $( $(
-            impl Rows<::ryo_relations::$module::$row> for ProjectRowCollector {
-                fn write(&mut self, row: ::ryo_relations::$module::$row) {
-                    let words = ::ryo_relations::$module::$item::words(row);
+            impl Rows<::ryo_relations::catalog::types::$row> for ProjectRowCollector {
+                fn write(&mut self, row: ::ryo_relations::catalog::types::$row) {
+                    let words = ::ryo_relations::catalog::types::$item::words(row);
                     self.words(Relation::$item, words.as_ref());
                 }
 

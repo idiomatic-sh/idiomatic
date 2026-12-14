@@ -1,7 +1,7 @@
 //! A key points to an original occurrence in the same source file.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{ConstantKey, ConstantKeyRow};
+use crate::catalog::interface::RelationsItem as _;
+use crate::catalog::types::{ConstantKey, ConstantKeyRow};
 use crate::cells::types::{FileId, NodeId};
 use ryo_table::{ByteSpan, Offset};
 

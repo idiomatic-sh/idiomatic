@@ -1,16 +1,14 @@
 //! The `mapping` relation: one row for each mapping of a data document.
 
-use crate::cells::types::{FileId, Integer, NodeId};
-use crate::terms::types::MappingKind;
-
-/// `mapping`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct Mapping;
-
 /// The declaration of `mapping`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! mapping {
+    (@marker) => {
+        /// `mapping`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct Mapping;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -48,5 +46,3 @@ macro_rules! mapping {
         }
     };
 }
-
-mapping!(row_types);

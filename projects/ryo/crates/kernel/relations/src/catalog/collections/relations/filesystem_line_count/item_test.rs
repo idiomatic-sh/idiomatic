@@ -1,7 +1,7 @@
 //! The `filesystem_line_count` relation's cases.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{FilesystemLineCount, FilesystemLineCountRow};
+use crate::catalog::interface::RelationsItem as _;
+use crate::catalog::types::{FilesystemLineCount, FilesystemLineCountRow};
 use crate::cells::types::{FileId, Integer};
 use ryo_table::CellWord;
 

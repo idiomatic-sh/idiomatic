@@ -11,7 +11,7 @@ use crate::connection::concepts::manifest::types::{
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::errors::ProjectError;
 use ryo_relations::{
-    CatalogMembership, catalog::types::Relation, cells::types::FileId,
+    catalog::types::CatalogMembership, catalog::types::Relation, cells::types::FileId,
     row_writer::interface::RowWriter, terms::types::AbsenceCause,
 };
 
@@ -97,7 +97,7 @@ where
     I: ManifestItem<Worker>,
     CatalogMembership: From<[I::Relation; 0]>,
     ProjectFileRows: ryo_relations::row_writer::interface::Rows<
-            <I::Relation as ryo_relations::RelationsItem>::Row,
+            <I::Relation as ryo_relations::catalog::interface::RelationsItem>::Row,
         >,
 {
     Support::reads(I::READER)

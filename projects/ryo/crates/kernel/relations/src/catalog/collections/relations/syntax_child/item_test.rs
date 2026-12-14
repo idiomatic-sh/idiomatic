@@ -1,7 +1,7 @@
 //! The `syntax_child` relation's cases.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{SyntaxChild, SyntaxChildRow};
+use crate::catalog::interface::RelationsItem as _;
+use crate::catalog::types::{SyntaxChild, SyntaxChildRow};
 use crate::cells::types::{FileId, Integer, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::CellWord;

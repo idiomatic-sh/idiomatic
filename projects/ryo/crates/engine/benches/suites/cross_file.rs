@@ -30,7 +30,7 @@ use ryo_operators::{
 };
 use ryo_plan::lower::types::BindingSlice;
 use ryo_programs::Programs;
-use ryo_relations::workspace_member::WorkspaceMemberRow;
+use ryo_relations::catalog::types::WorkspaceMemberRow;
 use ryo_relations::{
     CatalogService, DescriptionService, cells::types::FileId, description::types::KindVocabularies,
     row_writer::interface::Rows,

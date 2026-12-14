@@ -1,17 +1,14 @@
 //! The `comment` relation: content without delimiters and the full source span.
 
-use crate::cells::types::{FileId, Flag, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-
-/// `comment`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct Comment;
-
 /// The declaration of `comment`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! comment {
+    (@marker) => {
+        /// `comment`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct Comment;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -51,5 +48,3 @@ macro_rules! comment {
         }
     };
 }
-
-comment!(row_types);

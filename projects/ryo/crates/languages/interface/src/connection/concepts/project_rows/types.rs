@@ -11,7 +11,7 @@ macro_rules! project_row_enum {
         pub(super) enum ProjectRow {
             $( $(
                 #[doc = stringify!($module)]
-                $variant(::ryo_relations::$module::$row),
+                $variant(::ryo_relations::catalog::types::$row),
             )* )*
         }
 
@@ -20,7 +20,7 @@ macro_rules! project_row_enum {
         pub(super) enum ProjectRun {
             $( $(
                 #[doc = stringify!($module)]
-                $variant(Vec<::ryo_relations::$module::$row>),
+                $variant(Vec<::ryo_relations::catalog::types::$row>),
             )* )*
         }
     };

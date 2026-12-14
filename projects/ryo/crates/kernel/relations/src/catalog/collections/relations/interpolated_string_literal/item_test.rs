@@ -1,7 +1,7 @@
 //! Decoded fragments keep their owning string, text, file and source interval in typed columns.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{InterpolatedStringLiteral, InterpolatedStringLiteralRow};
+use crate::catalog::interface::RelationsItem as _;
+use crate::catalog::types::{InterpolatedStringLiteral, InterpolatedStringLiteralRow};
 use crate::cells::types::{FileId, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::{ByteSpan, CellWord, Offset};

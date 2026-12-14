@@ -117,11 +117,8 @@ macro_rules! relation_names {
     };
 }
 
-/// Declare the row record and its column identities in their public item module.
+/// Declare the row and column vocabulary at the catalog boundary.
 macro_rules! row_types {
-    (@for $declared:ident ; $($rest:tt)*) => {
-        row_types!($($rest)*);
-    };
     (item $item:ident, row { $( #[$row_doc:meta] )* $row:ident }, column { $( #[$column_doc:meta] )* $column:ident },
      expected $expected:tt, class $class:ident, scope $scope:ident, notes $notes:ident, form $($tail:tt)*) => {
         row_types!(@form [$(#[$row_doc])*] $row [$(#[$column_doc])*] $column; $($tail)*);
@@ -146,12 +143,16 @@ macro_rules! row_types {
 /// Define the relation and column identities from the admitted catalog.
 macro_rules! catalog_types {
     ($( $group:ident { $( $item:ident $module:ident $row:ident $column:ident ; )* } )*) => {
+        $($(
+            $crate::$module!(@marker);
+            $crate::$module!(row_types);
+        )*)*
         /// The relations in their catalog declaration order.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
         #[repr(u8)]
         pub enum Relation { $( $( #[doc = stringify!($module)] $item, )* )* }
         /// Each relation and its typed column.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-        pub enum Column { $( $( #[doc = stringify!($module)] $item(crate::$module::$column), )* )* }
+        pub enum Column { $( $( #[doc = stringify!($module)] $item(crate::catalog::types::$column), )* )* }
     };
 }

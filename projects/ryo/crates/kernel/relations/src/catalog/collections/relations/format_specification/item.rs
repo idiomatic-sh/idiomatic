@@ -1,14 +1,14 @@
 //! Standard formatting syntax observations, independent of a value's custom __format__.
-use crate::cells::types::{FileId, Integer, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-/// Optional format-specification rows.
-#[derive(Clone, Copy, Debug)]
-pub struct FormatSpecification;
+
 /// The format-specification declaration.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! format_specification {
+    (@marker) => {
+        /// Optional format-specification rows.
+        #[derive(Clone, Copy, Debug)]
+        pub struct FormatSpecification;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -54,4 +54,3 @@ macro_rules! format_specification {
         }
     };
 }
-format_specification!(row_types);

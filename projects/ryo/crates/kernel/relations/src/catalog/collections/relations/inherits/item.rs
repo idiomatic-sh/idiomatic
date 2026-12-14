@@ -1,17 +1,14 @@
 //! The `inherits` relation: a base a type is declared to extend or implement, by the name it gives.
 
-use crate::cells::types::{FileId, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-
-/// `inherits`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct Inherits;
-
 /// The declaration of `inherits`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! inherits {
+    (@marker) => {
+        /// `inherits`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct Inherits;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -49,5 +46,3 @@ macro_rules! inherits {
         }
     };
 }
-
-inherits!(row_types);

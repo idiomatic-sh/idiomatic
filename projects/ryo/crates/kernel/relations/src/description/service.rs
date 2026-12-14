@@ -1,6 +1,6 @@
 //! Relation descriptions and promises.
 
-use crate::catalog::collections::relations::interface::RelationsItem as _;
+use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::{
     Class, Column, Folder, OptionalCapability, Provenance, Relation, RelationNotes, RelationPromise,
 };
@@ -38,10 +38,10 @@ macro_rules! description {
         impl Description for DescriptionService {
             #[inline]
             fn class_of(&self, relation: Relation) -> Class {
-                match relation { $($(Relation::$item => crate::$module::$item::CLASS,)*)* }
+                match relation { $($(Relation::$item => crate::catalog::types::$item::CLASS,)*)* }
             }
             fn needs_notes(&self, relation: Relation) -> RelationNotes {
-                let needs_notes = false $($(|| (matches!(crate::$module::$item::NOTES, RelationNotes::Needed)
+                let needs_notes = false $($(|| (matches!(crate::catalog::types::$item::NOTES, RelationNotes::Needed)
                     && matches!(relation, Relation::$item)))*)*;
                 if needs_notes { RelationNotes::Needed } else { RelationNotes::Unneeded }
             }
@@ -56,12 +56,12 @@ macro_rules! description {
             }
             fn vocabulary_of(&self, column: Column) -> Vocabulary {
                 match column {
-                    Column::Defines(crate::defines::DefinesColumn::Kind) => Vocabulary::Closed(WordBlock::Declaration),
-                    Column::Parameter(crate::parameter::ParameterColumn::Kind) => Vocabulary::Closed(WordBlock::Parameter),
-                    Column::Entry(crate::entry::EntryColumn::Kind) | Column::SequenceElement(crate::sequence_element::SequenceElementColumn::Kind) => Vocabulary::Closed(WordBlock::Value),
-                    Column::Mapping(crate::mapping::MappingColumn::Kind) => Vocabulary::Closed(WordBlock::Mapping),
-                    Column::PackageDependency(crate::package_dependency::PackageDependencyColumn::Kind) => Vocabulary::Closed(WordBlock::Dependency),
-                    Column::PackageDependency(crate::package_dependency::PackageDependencyColumn::Origin) => Vocabulary::Closed(WordBlock::Origin),
+                    Column::Defines(crate::catalog::types::DefinesColumn::Kind) => Vocabulary::Closed(WordBlock::Declaration),
+                    Column::Parameter(crate::catalog::types::ParameterColumn::Kind) => Vocabulary::Closed(WordBlock::Parameter),
+                    Column::Entry(crate::catalog::types::EntryColumn::Kind) | Column::SequenceElement(crate::catalog::types::SequenceElementColumn::Kind) => Vocabulary::Closed(WordBlock::Value),
+                    Column::Mapping(crate::catalog::types::MappingColumn::Kind) => Vocabulary::Closed(WordBlock::Mapping),
+                    Column::PackageDependency(crate::catalog::types::PackageDependencyColumn::Kind) => Vocabulary::Closed(WordBlock::Dependency),
+                    Column::PackageDependency(crate::catalog::types::PackageDependencyColumn::Origin) => Vocabulary::Closed(WordBlock::Origin),
                     _ => Vocabulary::Open,
                 }
             }

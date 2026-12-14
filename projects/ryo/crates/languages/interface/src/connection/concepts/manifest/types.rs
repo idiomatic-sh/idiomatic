@@ -10,8 +10,8 @@ use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use core::fmt;
 use core::marker::PhantomData;
 use ryo_relations::{
-    CatalogMembership, RelationsItem, catalog::types::Relation, row_writer::interface::Rows,
-    terms::types::AbsenceCause,
+    catalog::interface::RelationsItem, catalog::types::CatalogMembership, catalog::types::Relation,
+    row_writer::interface::Rows, terms::types::AbsenceCause,
 };
 
 /// Whether a project request's `wanted` relations intersect this language's supported relations.

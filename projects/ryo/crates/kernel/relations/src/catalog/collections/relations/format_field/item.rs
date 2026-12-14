@@ -1,16 +1,14 @@
 //! One conversion and its argument consumption in a parsed format string.
-use crate::cells::types::{FileId, Integer, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-
-/// `format-field`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct FormatField;
 
 /// The declaration of `format-field`.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! format_field {
+    (@marker) => {
+        /// `format-field`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct FormatField;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -50,4 +48,3 @@ macro_rules! format_field {
         }
     };
 }
-format_field!(row_types);

@@ -5,10 +5,10 @@ use ryo_relations::{
     CatalogService,
     catalog::interface::Catalog as _,
     catalog::types::Relation,
+    catalog::types::{SyntaxChild, SyntaxChildRow},
     cells::types::FileId,
     row_writer::interface::{RowWriter, Rows},
     row_writer::types::{Missing, ReportText, RowKind},
-    syntax_child::{SyntaxChild, SyntaxChildRow},
 };
 use ryo_table::CellWord;
 
@@ -65,7 +65,7 @@ fn a_project_writer_accepts_a_typed_row_and_file_scoped_partial() {
 
 #[test]
 fn catalog_metadata_and_row_encoding_agree_in_external_column_order() {
-    use ryo_relations::RelationsItem as _;
+    use ryo_relations::catalog::interface::RelationsItem as _;
     let catalog = CatalogService;
     let relation = Relation::SyntaxChild;
     let columns = catalog.columns(relation);

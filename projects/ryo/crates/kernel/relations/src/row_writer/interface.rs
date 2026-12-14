@@ -28,8 +28,8 @@ pub trait Rows<Row> {
 macro_rules! writer {
     ($( $group:ident { $( $item:ident $module:ident $row:ident $column:ident ; )* } )*) => {
         /// A language writer that accepts every admitted row type.
-        pub trait RowWriter: $( $( Rows<crate::$module::$row> + )* )* {}
-        impl<W> RowWriter for W where W: $( $( Rows<crate::$module::$row> + )* )* {}
+        pub trait RowWriter: $( $( Rows<crate::catalog::types::$row> + )* )* {}
+        impl<W> RowWriter for W where W: $( $( Rows<crate::catalog::types::$row> + )* )* {}
     };
 }
 each_relation!(writer);

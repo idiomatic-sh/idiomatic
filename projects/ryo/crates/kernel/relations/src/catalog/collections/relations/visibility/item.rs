@@ -1,18 +1,15 @@
 //! The `visibility` relation: the visibility a declaration is written with (`pub`, `pub(crate)`, `export`, `private`), as
 //! written, on the declaration that carries it.
 
-use crate::cells::types::{FileId, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-
-/// `visibility`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct Visibility;
-
 /// The declaration of `visibility`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! visibility {
+    (@marker) => {
+        /// `visibility`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct Visibility;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -50,5 +47,3 @@ macro_rules! visibility {
         }
     };
 }
-
-visibility!(row_types);

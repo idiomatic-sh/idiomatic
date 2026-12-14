@@ -1,6 +1,6 @@
 //! Typed storage for one real import membership row.
-use super::super::interface::RelationsItem as _;
-use super::item::{StandardLibraryImport, StandardLibraryImportRow};
+use crate::catalog::interface::RelationsItem as _;
+use crate::catalog::types::{StandardLibraryImport, StandardLibraryImportRow};
 use crate::cells::types::{FileId, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::CellWord;

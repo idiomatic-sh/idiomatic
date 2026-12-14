@@ -1,16 +1,14 @@
 //! The parse outcome of one regular-expression pattern carried by a source element.
-use crate::cells::types::{FileId, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-
-/// `pattern-parse`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct PatternParse;
 
 /// The declaration of `pattern-parse`.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! pattern_parse {
+    (@marker) => {
+        /// `pattern-parse`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct PatternParse;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -45,4 +43,3 @@ macro_rules! pattern_parse {
         }
     };
 }
-pattern_parse!(row_types);

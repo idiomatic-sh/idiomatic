@@ -627,7 +627,7 @@ impl ProjectEngine for PerFileNamespaceAndWholeAnalyzedProject {
         _symbols: &mut Symbols,
         rows: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
-        use ryo_relations::project_namespace_membership::ProjectNamespaceMembershipRow;
+        use ryo_relations::catalog::types::ProjectNamespaceMembershipRow;
         ryo_relations::row_writer::interface::Rows::<ProjectNamespaceMembershipRow>::partial_at(
             rows,
             file,

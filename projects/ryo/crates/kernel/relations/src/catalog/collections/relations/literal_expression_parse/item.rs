@@ -1,16 +1,14 @@
 //! Typed source-carrier expression parse outcomes.
-use crate::cells::types::{FileId, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-
-/// The optional literal-expression-parse relation.
-#[derive(Clone, Copy, Debug)]
-pub struct LiteralExpressionParse;
 
 /// Declare the source carrier, dialect and syntactic outcome columns.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! literal_expression_parse {
+    (@marker) => {
+        /// The optional literal-expression-parse relation.
+        #[derive(Clone, Copy, Debug)]
+        pub struct LiteralExpressionParse;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -42,4 +40,3 @@ macro_rules! literal_expression_parse {
         }
     };
 }
-literal_expression_parse!(row_types);

@@ -1,17 +1,14 @@
 //! The `reference` relation: a name used where it is not declared.
 
-use crate::cells::types::{FileId, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-
-/// `reference`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct Reference;
-
 /// The declaration of `reference`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! reference {
+    (@marker) => {
+        /// `reference`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct Reference;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -49,5 +46,3 @@ macro_rules! reference {
         }
     };
 }
-
-reference!(row_types);

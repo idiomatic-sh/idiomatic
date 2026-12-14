@@ -4,7 +4,7 @@ use super::service::{ColumnFill, FillRunner};
 use crate::connection::service_test::test_tables::open_worker;
 use crate::connection::types::{FactAnswer, Fill, FillExtent, FillerSentence, PartialRows};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName, point_literal};
-use ryo_relations::syntax_error::{SyntaxError, SyntaxErrorRow};
+use ryo_relations::catalog::types::{SyntaxError, SyntaxErrorRow};
 use ryo_relations::{
     CellsService,
     cells::interface::Cells as _,

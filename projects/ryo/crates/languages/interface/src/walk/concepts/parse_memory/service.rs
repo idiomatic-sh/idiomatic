@@ -441,8 +441,8 @@ struct CountingProjectSink {
 macro_rules! count_all_rows {
     ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
         $( $(
-            impl Rows<::ryo_relations::$module::$row> for CountingProjectSink {
-                fn write(&mut self, _: ::ryo_relations::$module::$row) {
+            impl Rows<::ryo_relations::catalog::types::$row> for CountingProjectSink {
+                fn write(&mut self, _: ::ryo_relations::catalog::types::$row) {
                     self.rows = Count::from(usize::from(self.rows).saturating_add(1_usize));
                 }
                 fn partial(&mut self, _: ReportText<'_>, _: Missing) {

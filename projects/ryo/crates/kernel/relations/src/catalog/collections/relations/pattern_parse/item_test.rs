@@ -1,6 +1,6 @@
 //! Typed item contract for pattern parse outcomes.
-use super::super::interface::RelationsItem as _;
-use super::item::{PatternParse, PatternParseRow};
+use crate::catalog::interface::RelationsItem as _;
+use crate::catalog::types::{PatternParse, PatternParseRow};
 use crate::cells::types::{FileId, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::{ByteSpan, CellWord, Offset};

@@ -11,7 +11,7 @@ use crate::{
     FilePath, ManifestDispatcher, ManifestItem as _, ManifestRoute, ManifestSink, ProjectEntries,
     ProjectEntrySource, ProjectFileRows,
 };
-use ryo_relations::workspace_member::{WorkspaceMember, WorkspaceMemberRow};
+use ryo_relations::catalog::types::{WorkspaceMember, WorkspaceMemberRow};
 use ryo_relations::{
     cells::types::FileId,
     row_writer::interface::Rows,

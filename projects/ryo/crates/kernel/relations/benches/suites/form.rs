@@ -159,6 +159,7 @@ pub(crate) fn form_covers_own_tree_for(bencher: divan::Bencher<'_, '_>, size: u3
     });
 }
 
+use ryo_relations::catalog::types::{SourceDependency, SourceDependencyRow};
 use ryo_relations::cells::interface::EncodeRow as _;
 use ryo_relations::cells::service::RowEncoder;
 use ryo_relations::form::interface::{EncodedRows, ProjectRows as _, TypedBatch};
@@ -166,7 +167,6 @@ use ryo_relations::form::service::FormService;
 use ryo_relations::row_writer::interface::ReportDelivery as _;
 use ryo_relations::row_writer::service::RowWriterService;
 use ryo_relations::row_writer::types::ReportScope;
-use ryo_relations::source_dependency::{SourceDependency, SourceDependencyRow};
 use ryo_relations::{
     cells::types::FileId,
     row_writer::interface::{RowWriter, Rows},
@@ -361,7 +361,7 @@ impl ReplayCase<RecordingKit> for ProjectReplay {
 /// A typed dependency sink for the direct partial-delivery entry.
 impl Rows<SourceDependencyRow> for Sink {
     fn write(&mut self, row: SourceDependencyRow) {
-        use ryo_relations::RelationsItem as _;
+        use ryo_relations::catalog::interface::RelationsItem as _;
         self.words(Relation::SourceDependency, &SourceDependency::words(row));
     }
 

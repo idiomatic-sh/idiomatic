@@ -1,18 +1,14 @@
 //! The `sequence_element` relation: one row for each position of a sequence of a data document.
 
-use crate::cells::types::{FileId, Flag, Integer, NodeId};
-use crate::terms::types::Symbol;
-use crate::terms::types::ValueKind;
-use ryo_table::ByteSpan;
-
-/// `sequence_element`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct SequenceElement;
-
 /// The declaration of `sequence_element`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! sequence_element {
+    (@marker) => {
+        /// `sequence_element`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct SequenceElement;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -66,5 +62,3 @@ macro_rules! sequence_element {
         }
     };
 }
-
-sequence_element!(row_types);

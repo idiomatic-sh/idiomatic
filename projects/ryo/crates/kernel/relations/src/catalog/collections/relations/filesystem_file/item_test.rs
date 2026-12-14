@@ -1,7 +1,7 @@
 //! The `filesystem_file` relation's cases.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{FilesystemFile, FilesystemFileRow};
+use crate::catalog::interface::RelationsItem as _;
+use crate::catalog::types::{FilesystemFile, FilesystemFileRow};
 use crate::cells::types::FileId;
 use ryo_table::CellWord;
 

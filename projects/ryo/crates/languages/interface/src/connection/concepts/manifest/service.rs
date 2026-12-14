@@ -5,7 +5,8 @@ use crate::connection::concepts::points::types::LanguagePoint;
 use crate::connection::types::Coverage;
 use instrumentation::{Instruments, PointName};
 use ryo_relations::{
-    CatalogMembership, RelationsItem,
+    catalog::interface::RelationsItem,
+    catalog::types::CatalogMembership,
     cells::types::FileId,
     row_writer::interface::Rows,
     row_writer::types::{Missing, ReportText},

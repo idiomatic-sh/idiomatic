@@ -19,15 +19,15 @@ use rustc_hash::FxHashMap;
 use ryo_language::{FileRelation, FileRows, NamedRequest};
 use ryo_operators::FileBuffers;
 use ryo_relations::{
-    DIAGNOSTIC_BASE, NO_SPAN, RelationsItem as _,
+    DIAGNOSTIC_BASE, NO_SPAN,
     catalog::interface::Catalog,
-    catalog::types::{Expansions, FactForm, NameRef, NodeExtent, Relation, RowScope, TreeReading},
+    catalog::interface::RelationsItem as _,
+    catalog::types::{
+        Expansions, FactForm, FilesystemExecutable, FilesystemFile, FilesystemLine,
+        FilesystemLineCount, FilesystemReadFailure, NameRef, NodeExtent, Relation, RowScope,
+        TreeReading,
+    },
     description::types::RelationName,
-    filesystem_executable::FilesystemExecutable,
-    filesystem_file::FilesystemFile,
-    filesystem_line::FilesystemLine,
-    filesystem_line_count::FilesystemLineCount,
-    filesystem_read_failure::FilesystemReadFailure,
     row_writer::types::Missing,
 };
 use ryo_symbols::{BodyMatch, Dictionary, Intern as _, Lookup as _, TextBytes, TextId};

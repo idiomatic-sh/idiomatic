@@ -137,8 +137,8 @@ impl<P: ProjectUseCase> ManifestPlan<P> for RegisteredManifest {
 
 impl<R, D, I> ManifestRoute<RegisteredManifest, R, D, I> for ManifestDispatcher<I>
 where
-    R: ryo_relations::RelationsItem,
-    ryo_relations::CatalogMembership: From<[R; 0]>,
+    R: ryo_relations::catalog::interface::RelationsItem,
+    ryo_relations::catalog::types::CatalogMembership: From<[R; 0]>,
 {
     #[inline]
     fn emit<Out, F>(&self, registered: &ManifestReader<R, D, I, Out>, emit: F)

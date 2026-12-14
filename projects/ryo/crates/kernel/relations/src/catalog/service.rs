@@ -1,7 +1,8 @@
 //! Static catalog access.
 
-use crate::catalog::collections::relations::interface::{ErasedColumns as _, RelationsItem};
+use crate::catalog::collections::relations::interface::ErasedColumns as _;
 use crate::catalog::interface::Catalog;
+use crate::catalog::interface::RelationsItem;
 use crate::catalog::types::{
     Column, ColumnKeyness, ColumnLookup, Expansions, FactForm, NameRef, NodeExtent, Relation,
     RelationLookup, RowScope, TreeCoverage, TreeReading,
@@ -49,7 +50,7 @@ macro_rules! catalog {
                     .map_or(RelationLookup::NotARelation, RelationLookup::Found)
             }
             fn columns(&self, relation: Relation) -> &'static [Column] {
-                match relation { $($(Relation::$item => <crate::$module::$item as RelationsItem>::COLUMNS,)*)* }
+                match relation { $($(Relation::$item => <crate::catalog::types::$item as RelationsItem>::COLUMNS,)*)* }
             }
             fn column_name(&self, column: Column) -> NameRef<'static> {
                 match column { $($(Column::$item(column) => relations::$module::constants::column_name(column),)*)* }
@@ -62,34 +63,34 @@ macro_rules! catalog {
                 match column { $($(Column::$item(_) => Relation::$item,)*)* }
             }
             fn kind(&self, column: Column) -> CellKind {
-                match column { $($(Column::$item(column) => crate::$module::$item::kind(column),)*)* }
+                match column { $($(Column::$item(column) => crate::catalog::types::$item::kind(column),)*)* }
             }
             fn kinds(&self, relation: Relation) -> &'static [CellKind] {
-                match relation { $($(Relation::$item => crate::$module::$item::kinds(),)*)* }
+                match relation { $($(Relation::$item => crate::catalog::types::$item::kinds(),)*)* }
             }
             fn host_cell_kind(&self, kind: HostKind) -> CellKind {
                 match kind { HostKind::Text => CellKind::Symbol, HostKind::Number => CellKind::Number, HostKind::File => CellKind::File }
             }
             #[inline]
             fn fact_form(&self, relation: Relation) -> FactForm {
-                match relation { $($(Relation::$item => crate::$module::$item::FORM,)*)* }
+                match relation { $($(Relation::$item => crate::catalog::types::$item::FORM,)*)* }
             }
             #[inline]
             fn scope_of(&self, relation: Relation) -> RowScope {
-                match relation { $($(Relation::$item => crate::$module::$item::SCOPE,)*)* }
+                match relation { $($(Relation::$item => crate::catalog::types::$item::SCOPE,)*)* }
             }
             #[inline]
             fn key_columns(&self, relation: Relation) -> &'static [Column] {
-                match relation { $($(Relation::$item => crate::$module::$item::KEYS,)*)* }
+                match relation { $($(Relation::$item => crate::catalog::types::$item::KEYS,)*)* }
             }
             #[inline]
             fn is_key(&self, column: Column) -> ColumnKeyness {
-                const UNIQUE: &[Option<core::num::NonZeroU32>] = &[$($(crate::$module::$item::UNIQUE_ORDINAL,)*)*];
+                const UNIQUE: &[Option<core::num::NonZeroU32>] = &[$($(crate::catalog::types::$item::UNIQUE_ORDINAL,)*)*];
                 let relation = crate::catalog::interface::Catalog::relation_of(self, column);
                 let index = usize::from(crate::catalog::interface::Catalog::number_of(self, relation));
                 let Some(key) = UNIQUE.get(index).copied().flatten() else { return ColumnKeyness::Plain; };
                 let ordinal = match column {
-                    $($( Column::$item(typed) => crate::$module::$item::ordinal(typed), )*)*
+                    $($( Column::$item(typed) => crate::catalog::types::$item::ordinal(typed), )*)*
                 };
                 let unique = key.get() == u32::from(ordinal) + 1;
                 if unique { ColumnKeyness::Key } else { ColumnKeyness::Plain }
@@ -101,7 +102,7 @@ macro_rules! catalog {
             #[inline]
             fn covers_own_tree_for(&self,relation: Relation,expansions: Expansions) -> TreeCoverage {
                 match relation {
-                    $($(Relation::$item => match crate::$module::$item::FORM {
+                    $($(Relation::$item => match crate::catalog::types::$item::FORM {
                         FactForm::NodeTable(NodeExtent::Own) => TreeCoverage::OwnTree,
                         FactForm::NodeTable(NodeExtent::Embedded) if expansions == Expansions::Excluded => TreeCoverage::OwnTree,
                         FactForm::NodeTable(NodeExtent::Embedded) | FactForm::Filled { .. } => TreeCoverage::NotOwnTree,

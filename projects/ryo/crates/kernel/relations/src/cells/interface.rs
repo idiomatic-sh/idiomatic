@@ -26,6 +26,6 @@ pub trait EncodeRow {
     fn encode_row<R>(&self, row: R::Row) -> R::Words
     where
         Self: Sized,
-        R: crate::catalog::collections::relations::interface::RelationsItem,
-        crate::catalog::collections::relations::interface::CatalogMembership: From<[R; 0]>;
+        R: crate::catalog::interface::RelationsItem,
+        crate::catalog::types::CatalogMembership: From<[R; 0]>;
 }

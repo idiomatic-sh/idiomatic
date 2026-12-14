@@ -1,6 +1,6 @@
 //! Function outcome rows retain the definition node and its source location.
-use super::super::interface::RelationsItem as _;
-use super::item::{FunctionTerminal, FunctionTerminalRow};
+use crate::catalog::interface::RelationsItem as _;
+use crate::catalog::types::{FunctionTerminal, FunctionTerminalRow};
 use crate::cells::types::{FileId, NodeId};
 use ryo_table::{ByteSpan, CellWord, Offset};
 

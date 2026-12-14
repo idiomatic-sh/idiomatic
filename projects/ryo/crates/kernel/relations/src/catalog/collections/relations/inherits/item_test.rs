@@ -1,7 +1,7 @@
 //! The `inherits` relation's cases.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{Inherits, InheritsRow};
+use crate::catalog::interface::RelationsItem as _;
+use crate::catalog::types::{Inherits, InheritsRow};
 use crate::cells::types::{FileId, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::{ByteSpan, CellWord, Offset};

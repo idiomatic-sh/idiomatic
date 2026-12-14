@@ -216,11 +216,11 @@ impl instrumentation::Instruments for BatchProbe {
 }
 
 #[derive(Default)]
-struct Kept(Vec<ryo_relations::syntax_error::SyntaxErrorRow>);
-impl ryo_relations::row_writer::interface::Rows<ryo_relations::syntax_error::SyntaxErrorRow>
+struct Kept(Vec<ryo_relations::catalog::types::SyntaxErrorRow>);
+impl ryo_relations::row_writer::interface::Rows<ryo_relations::catalog::types::SyntaxErrorRow>
     for Kept
 {
-    fn write(&mut self, row: ryo_relations::syntax_error::SyntaxErrorRow) {
+    fn write(&mut self, row: ryo_relations::catalog::types::SyntaxErrorRow) {
         self.0.push(row);
     }
     fn partial(

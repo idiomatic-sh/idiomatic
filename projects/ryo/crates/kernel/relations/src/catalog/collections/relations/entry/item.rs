@@ -1,18 +1,14 @@
 //! The `entry` relation: one row for each key of a data document.
 
-use crate::cells::types::{FileId, Flag, Integer, NodeId};
-use crate::terms::types::Symbol;
-use crate::terms::types::ValueKind;
-use ryo_table::ByteSpan;
-
-/// `entry`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct Entry;
-
 /// The declaration of `entry`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! entry {
+    (@marker) => {
+        /// `entry`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct Entry;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -68,5 +64,3 @@ macro_rules! entry {
         }
     };
 }
-
-entry!(row_types);

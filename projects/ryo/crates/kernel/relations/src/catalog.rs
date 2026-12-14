@@ -2,7 +2,7 @@
 
 #[macro_use]
 pub(crate) mod schema;
-pub mod collections;
+pub(crate) mod collections;
 pub mod constants;
 pub mod interface;
 pub mod service;

@@ -1,7 +1,7 @@
 //! The typed row retains the configured version components.
 
-use super::super::interface::RelationsItem as _;
-use super::item::{LanguageTarget, LanguageTargetRow};
+use crate::catalog::interface::RelationsItem as _;
+use crate::catalog::types::{LanguageTarget, LanguageTargetRow};
 use crate::cells::types::{FileId, Integer};
 use ryo_table::CellWord;
 

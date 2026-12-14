@@ -2,12 +2,13 @@
 use super::catalog::{check_length, edges, lines, verdict};
 use instrumentation::Instruments;
 use ryo_relations::{
-    CellsService, RelationsItem as _,
+    CellsService,
+    catalog::interface::RelationsItem as _,
+    catalog::types::{SyntaxChild, SyntaxChildRow},
     cells::interface::Cells as _,
     cells::types::FileId,
     row_writer::interface::Rows,
     row_writer::types::{Missing, ReportText},
-    syntax_child::{SyntaxChild, SyntaxChildRow},
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 /// Stable row kind used for the independent partial-row check.

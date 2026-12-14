@@ -1,17 +1,14 @@
 //! The `semantic_syntax` relation: a node or a token of the syntax tree, whitespace and comments included.
 
-use crate::cells::types::{FileId, NodeId};
-use crate::terms::types::Symbol;
-use ryo_table::ByteSpan;
-
-/// `semantic_syntax`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct SemanticSyntax;
-
 /// The declaration of `semantic_syntax`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! semantic_syntax {
+    (@marker) => {
+        /// `semantic_syntax`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct SemanticSyntax;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -47,5 +44,3 @@ macro_rules! semantic_syntax {
         }
     };
 }
-
-semantic_syntax!(row_types);

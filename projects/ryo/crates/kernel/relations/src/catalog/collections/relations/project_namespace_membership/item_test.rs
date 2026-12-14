@@ -1,10 +1,8 @@
 //! Typed cases for observed dotted project path membership.
 
-use super::super::interface::RelationsItem as _;
-use super::{
-    constants,
-    item::{ProjectNamespaceMembership, ProjectNamespaceMembershipRow},
-};
+use super::constants;
+use crate::catalog::interface::RelationsItem as _;
+use crate::catalog::types::{ProjectNamespaceMembership, ProjectNamespaceMembershipRow};
 use crate::{
     catalog::types::{Class, Relation},
     cells::types::FileId,

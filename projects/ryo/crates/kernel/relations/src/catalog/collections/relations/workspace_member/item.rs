@@ -1,15 +1,14 @@
 //! The `workspace_member` relation: one row for each package a workspace holds.
 
-use crate::cells::types::FileId;
-
-/// `workspace_member`, one item of the `relations` collection.
-#[derive(Clone, Copy, Debug)]
-pub struct WorkspaceMember;
-
 /// The declaration of `workspace_member`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! workspace_member {
+    (@marker) => {
+        /// `workspace_member`, one item of the `relations` collection.
+        #[derive(Clone, Copy, Debug)]
+        pub struct WorkspaceMember;
+    };
     ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
             $( $($extra)* )?
@@ -41,5 +40,3 @@ macro_rules! workspace_member {
         }
     };
 }
-
-workspace_member!(row_types);

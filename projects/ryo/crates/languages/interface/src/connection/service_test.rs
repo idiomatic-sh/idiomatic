@@ -27,16 +27,15 @@ use ryo_operators::{
     ColumnSet, Demand, RenderContext, RenderOutcome, RenderReason, RenderRequest, TextCarriage,
 };
 use ryo_relations::{
-    CatalogService, CellsService, RelationsItem as _,
+    CatalogService, CellsService,
     catalog::interface::Catalog as _,
-    catalog::types::{Column, Relation},
+    catalog::interface::RelationsItem as _,
+    catalog::types::{Column, Relation, SyntaxErrorRow, TokenLink, TokenLinkColumn, TokenLinkRow},
     cells::interface::Cells as _,
     cells::types::FileId,
     row_writer::interface::Rows,
     row_writer::types::{Missing, ReportText},
-    syntax_error::SyntaxErrorRow,
     terms::types::{AbsenceCause, Symbol},
-    token_link::{TokenLink, TokenLinkColumn, TokenLinkRow},
 };
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId};
 use ryo_table::{
