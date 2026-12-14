@@ -1865,6 +1865,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use instrumentation::recording::ThreadSnapshot;
     use ryo_query::outbound::path_globs::factory::globset as globset_factory;
     use ryo_query::outbound::path_globs::interface::PathGlobsPort;
     use ryo_query::outbound::path_globs::types::{GlobPathOrdinal, SortedPaths};
@@ -2043,6 +2044,61 @@ mod tests {
         (summary, kit)
     }
 
+    // Each scheduled slot opens one scratch space, then takes zero or more shards
+    // from the shared queue. In this fixture each shard contains one JSON file.
+    fn syntax_worker_jobs(worker: &ThreadSnapshot) -> Result<u64, &'static str> {
+        let calls = |name| worker.points.get(name).map_or(0, |point| point.calls);
+        let jobs = calls("scheduler.job");
+        if jobs != calls("execute.open") {
+            return Err("each scheduler job must open scan scratch");
+        }
+        let walks = calls("language.walk");
+        if walks > 0 && jobs == 0 {
+            return Err("walk outside a scheduler job");
+        }
+        if let Some(shards) = worker.points.get("query.query.job")
+            && shards.counts.get("rows_in") != Some(&shards.calls)
+        {
+            return Err("expected one file per shard");
+        }
+        if calls("query.query.job") != walks {
+            return Err("expected one walk per scanned file");
+        }
+        Ok(jobs)
+    }
+
+    #[test]
+    fn one_worker_can_drain_both_shards_while_another_opens_only_scratch() {
+        let mut idle = ThreadSnapshot::default();
+        for name in ["scheduler.job", "execute.open"] {
+            idle.points.entry(name).or_default().calls = 1;
+        }
+        let mut busy = idle.clone();
+        let shards = busy.points.entry("query.query.job").or_default();
+        shards.calls = 2;
+        shards.counts.insert("rows_in", 2);
+        busy.points.entry("language.walk").or_default().calls = 2;
+        assert_eq!(syntax_worker_jobs(&idle), Ok(1));
+        assert_eq!(syntax_worker_jobs(&busy), Ok(1));
+
+        for name in [
+            "scheduler.job",
+            "execute.open",
+            "query.query.job",
+            "language.walk",
+        ] {
+            let mut incomplete = busy.clone();
+            incomplete.points.remove(name);
+            assert!(syntax_worker_jobs(&incomplete).is_err(), "{name}");
+        }
+        busy.points
+            .get_mut("query.query.job")
+            .unwrap()
+            .counts
+            .clear();
+        assert!(syntax_worker_jobs(&busy).is_err());
+    }
+
     #[test]
     fn syntax_workers_report_to_the_supplied_recorder_without_changing_the_answer() {
         use instrumentation::recording::Recorder;
@@ -2097,7 +2153,11 @@ emit s subject "file" key("span");"#;
             let mut bytes = 0;
             let mut walks = 0;
             let mut reads = 0;
-            // The pool may give both files to one worker.
+            let mut jobs = 0;
+            let mut scheduled = 0;
+            let mut routed = 0;
+            // The SDK caps the two requested workers at host parallelism.
+            let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(2) as u64);
             for (thread, worker) in &snapshot.threads {
                 let points = &worker.points;
                 if let Some(cache) = points.get("cache.read") {
@@ -2105,8 +2165,21 @@ emit s subject "file" key("span");"#;
                     reads += cache.outcomes[outcome];
                 }
                 let calls = points.get("language.walk").map_or(0, |walk| walk.calls);
+                let worker_jobs = syntax_worker_jobs(worker)
+                    .unwrap_or_else(|reason| panic!("{phase} {thread:?} {reason}"));
+                if worker_jobs > 0 {
+                    assert_ne!(*thread, caller, "{phase}");
+                }
+                jobs += worker_jobs;
+                if let Some(route) = points.get("query.query.route") {
+                    routed += route.counts["rows_out"];
+                }
+                if let Some(spread) = points.get("scheduler.spread") {
+                    assert_eq!(spread.counts["workers_out"], workers, "{phase}");
+                    assert_eq!(spread.outcomes["ran"], spread.calls, "{phase}");
+                    scheduled += spread.counts["jobs_in"];
+                }
                 for point in [
-                    "scheduler.job",
                     "json.walk.syntax",
                     concat!(
                         "ryo_json::outbound::syntax::adapters::jsonc_parser::adapter::",
@@ -2131,6 +2204,9 @@ emit s subject "file" key("span");"#;
                 bytes += points["language.source.prefix"].counts["bytes"];
             }
             assert_eq!(reads, 1, "{phase}");
+            assert_eq!(jobs, scheduled, "{phase}");
+            assert_eq!(routed, walks, "{phase}");
+            assert_eq!(scheduled, workers.min(routed), "{phase}");
             match phase {
                 "cold" => assert_eq!((walks, bytes), (2, 6)),
                 "warm" => assert_eq!((walks, bytes), (0, 0)),
