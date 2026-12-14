@@ -193,7 +193,6 @@ impl<I: Instruments> RelationProbe<I> {
                 walk.unknown_reasons(),
             );
             assert!(summary.is_none(), "duplicate visit for {path:?}");
-            assert!(summary.is_none(), "one visit per file");
             summary = Some(Reading {
                 answer,
                 columns: sink.columns.len(),

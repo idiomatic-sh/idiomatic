@@ -226,7 +226,7 @@ impl<I: Instruments> RelationProbe<I> {
                     "duplicate visit for {shown}"
                 );
             })
-            .unwrap_or_else(|error| panic!("failed to walk {shown}: {error:?}"));
-        result.unwrap_or_else(|| panic!("no visit for {shown}"))
+            .expect("failed to walk");
+        result.expect("no visit for")
     }
 }

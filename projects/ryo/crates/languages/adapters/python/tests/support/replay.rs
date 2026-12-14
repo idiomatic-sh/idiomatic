@@ -203,7 +203,7 @@ fn read_fill(
                     dfs_map: &dfs,
                 };
                 let mut rows = project_tree_relation(TreeRelation::SyntaxChild, &view);
-                super::conformance::normalize_rows(relation, &mut rows);
+                super::contract::normalize_rows(relation, &mut rows);
                 output = Ok(rows);
                 return;
             }
@@ -271,7 +271,7 @@ fn read_fill(
             } else {
                 remap_nodes(decoded, &dfs)
             };
-            super::conformance::normalize_rows(relation, &mut rows);
+            super::contract::normalize_rows(relation, &mut rows);
             output = Ok(rows);
         })
         .map_err(|err| ReplayError::new(format!("relation walk failed: {err:?}")))?;
@@ -291,42 +291,42 @@ impl RowProvider for Provider {
     fn expected(selection: Relation, file: Option<&str>) -> Result<Vec<Vec<Cell>>, ReplayError> {
         if (selection, file) == (Relation::FormatParse, Some("percent/malformed.py")) {
             let mut rows = super::relations::percent_error_expected().rows;
-            super::conformance::normalize_rows(selection, &mut rows);
+            super::contract::normalize_rows(selection, &mut rows);
             return Ok(rows);
         }
         if (selection, file) == (Relation::FormatField, Some("percent/fields.py")) {
             let mut rows = super::relations::percent_fields_expected().rows;
-            super::conformance::normalize_rows(selection, &mut rows);
+            super::contract::normalize_rows(selection, &mut rows);
             return Ok(rows);
         }
         if (selection, file) == (Relation::ConstantKey, Some("number_keys/input.py")) {
             let mut rows = super::relations::number_keys_expected().rows;
-            super::conformance::normalize_rows(selection, &mut rows);
+            super::contract::normalize_rows(selection, &mut rows);
             return Ok(rows);
         }
         if (selection, file) == (Relation::FunctionTerminal, Some("terminal_branch/input.py")) {
             let mut rows = super::relations::terminal_branch_expected().rows;
-            super::conformance::normalize_rows(selection, &mut rows);
+            super::contract::normalize_rows(selection, &mut rows);
             return Ok(rows);
         }
         if (selection, file) == (Relation::StaticCall, Some("callee_category/input.py")) {
             let mut rows = super::relations::callee_category_expected().rows;
-            super::conformance::normalize_rows(selection, &mut rows);
+            super::contract::normalize_rows(selection, &mut rows);
             return Ok(rows);
         }
         if (selection, file) == (Relation::FormatSpecification, Some("format_specs/input.py")) {
             let mut rows = super::relations::format_specs_expected().rows;
-            super::conformance::normalize_rows(selection, &mut rows);
+            super::contract::normalize_rows(selection, &mut rows);
             return Ok(rows);
         }
         if (selection, file) == (Relation::BindingRead, Some("mutations/input.py")) {
             let mut rows = super::relations::mutations_expected().rows;
-            super::conformance::normalize_rows(selection, &mut rows);
+            super::contract::normalize_rows(selection, &mut rows);
             return Ok(rows);
         }
         if (selection, file) == (Relation::SyntaxError, Some("semantic_diagnostics/input.py")) {
             let mut rows = super::relations::semantic_diagnostics_expected().rows;
-            super::conformance::normalize_rows(selection, &mut rows);
+            super::contract::normalize_rows(selection, &mut rows);
             return Ok(rows);
         }
         let mut rows = catalog_fixtures()
@@ -348,7 +348,7 @@ impl RowProvider for Provider {
                     .any(|cell| matches!(cell, Cell::File(path) if path == file))
             });
         }
-        super::conformance::normalize_rows(selection, &mut rows);
+        super::contract::normalize_rows(selection, &mut rows);
         Ok(rows)
     }
     fn read(

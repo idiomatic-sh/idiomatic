@@ -45,7 +45,7 @@ impl Source {
         let expected = crate::fixtures::stated_relations()
             .into_iter()
             .find(|expected| expected.relation == relation)
-            .unwrap_or_else(|| panic!("missing typed reference for {path}"));
+            .expect("missing typed reference");
         Self {
             path,
             bytes,
@@ -100,12 +100,8 @@ impl Source {
 
     /// Fixture coordinates use one-based lines and byte columns.
     fn point(&self, offset: Offset) -> Point {
-        let end = usize::try_from(u32::from(offset))
-            .unwrap_or_else(|_| panic!("offset exceeds address space"));
-        let prefix = self
-            .bytes
-            .get(..end)
-            .unwrap_or_else(|| panic!("span outside source at {end}"));
+        let end = usize::try_from(u32::from(offset)).expect("offset exceeds address space");
+        let prefix = self.bytes.get(..end).expect("span outside source");
         let line = prefix.split(|byte| *byte == b'\n').count();
         let column = prefix
             .iter()
@@ -129,7 +125,7 @@ fn symbol_cell(symbol: Symbol, lookup: &FrozenDictionary) -> Cell {
     let bytes = <&[u8]>::from(lookup.text(TextId::from(u32::from(symbol))));
     Cell::Name(
         std::str::from_utf8(bytes)
-            .unwrap_or_else(|error| panic!("invalid dictionary text: {error}"))
+            .expect("invalid dictionary text")
             .to_owned(),
     )
 }

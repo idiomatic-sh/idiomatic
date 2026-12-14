@@ -462,7 +462,7 @@ fn check_one_catalog_relation<I>(
     );
 }
 
-pub(crate) use super::contract::normalize_rows;
+use super::contract::normalize_rows;
 
 /// Verifies every catalog relation Python answers cell-for-cell against its `expected.rs`.
 fn check_catalog_relation_fixtures(

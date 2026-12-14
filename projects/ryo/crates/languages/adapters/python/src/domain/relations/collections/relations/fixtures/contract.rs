@@ -25,9 +25,7 @@ pub(crate) fn check(read: impl Fn(&str, &str) -> Reading, source: Source) -> usi
                 assert_eq!(result.answer, complete, "{shown}");
                 result
             });
-            let mut table = visits
-                .next()
-                .unwrap_or_else(|| panic!("missing fixture input"));
+            let mut table = visits.next().expect("missing fixture input");
             for result in visits {
                 assert_eq!(result.relation, table.relation);
                 table.rows.extend(result.rows);

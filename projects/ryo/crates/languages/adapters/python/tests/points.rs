@@ -29,7 +29,7 @@ fn check_item_contracts(
         env!("CARGO_MANIFEST_DIR"),
         |case| {
             let mut rows = case.expected.rows;
-            support::conformance::normalize_rows(case.relation, &mut rows);
+            support::contract::normalize_rows(case.relation, &mut rows);
             (case.expected.relation, case.relation, rows)
         },
         support::replay::Provider::open,
