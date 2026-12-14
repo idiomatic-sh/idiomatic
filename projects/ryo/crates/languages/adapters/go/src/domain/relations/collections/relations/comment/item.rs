@@ -32,7 +32,7 @@ impl<I, V, R> CommentItem<I, V, R> {
 
 impl<
     I: ryo_language::Instruments,
-    V: FileViewServicePort<Instruments = I> + Send + Sync + 'static,
+    V: FileViewServicePort<I> + Send + Sync + 'static,
     R: GoNames + Send + Sync + 'static,
 > FillItem for CommentItem<I, V, R>
 {

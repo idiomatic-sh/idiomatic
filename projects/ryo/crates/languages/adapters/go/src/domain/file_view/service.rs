@@ -29,16 +29,15 @@ impl<I: Instruments, C: Fn(FileId, Position) -> NodeId> FileViewService<I, C> {
     }
 }
 
-impl<I: Instruments, C: Fn(FileId, Position) -> NodeId> FileViewServicePort
+impl<I: Instruments, C: Fn(FileId, Position) -> NodeId> FileViewServicePort<I>
     for FileViewService<I, C>
 {
-    type Instruments = I;
     fn open<'f>(
         &self,
-        tree: WalkedTree<'f, Self::Instruments>,
+        tree: WalkedTree<'f, I>,
         scratch: &'f mut GoFillScratch,
         file_kind: GoFileKind,
-    ) -> GoFile<'f, Self::Instruments> {
+    ) -> GoFile<'f, I> {
         GoFile {
             tree,
             file_kind,
@@ -48,9 +47,9 @@ impl<I: Instruments, C: Fn(FileId, Position) -> NodeId> FileViewServicePort
 
     fn words<'w>(
         &self,
-        dictionary: &'w mut Dictionary<Self::Instruments>,
+        dictionary: &'w mut Dictionary<I>,
         scratch: &'w mut GoFillScratch,
-    ) -> WalkWords<'w, Self::Instruments> {
+    ) -> WalkWords<'w, I> {
         WalkWords {
             dictionary: RefCell::new(dictionary),
             dotted: RefCell::new(&mut scratch.dotted),
@@ -59,7 +58,7 @@ impl<I: Instruments, C: Fn(FileId, Position) -> NodeId> FileViewServicePort
 
     fn source_location_rows<'a>(
         &'a self,
-        tree: &'a WalkedTree<'_, Self::Instruments>,
+        tree: &'a WalkedTree<'_, I>,
         starts: &'a mut Vec<Offset>,
     ) -> impl Iterator<Item = SourceLocationRow> + 'a {
         // Keep the published replay point and include delivery of the last row.

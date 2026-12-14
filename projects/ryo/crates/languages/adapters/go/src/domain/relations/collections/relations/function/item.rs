@@ -28,7 +28,7 @@ impl<I, V, R> FunctionItem<I, V, R> {
 
 impl<
     I: ryo_language::Instruments,
-    V: FileViewServicePort<Instruments = I> + Send + Sync + 'static,
+    V: FileViewServicePort<I> + Send + Sync + 'static,
     R: WriteSignatures + Send + Sync + 'static,
 > FillItem for FunctionItem<I, V, R>
 {

@@ -48,7 +48,7 @@ fn walked_declaration(
 
 impl<
     I: ryo_language::Instruments,
-    V: FileViewServicePort<Instruments = I> + Send + Sync + 'static,
+    V: FileViewServicePort<I> + Send + Sync + 'static,
     R: GoNames + Send + Sync + 'static,
 > FillItem for InheritsItem<I, V, R>
 {

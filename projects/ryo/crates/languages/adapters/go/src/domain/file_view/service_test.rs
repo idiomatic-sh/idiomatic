@@ -55,7 +55,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
     }
 }
 
-fn check<I>(service: &impl FileViewServicePort<Instruments = I>, storage: I)
+fn check<I>(service: &impl FileViewServicePort<I>, storage: I)
 where
     I: ryo_language::Instruments,
 {

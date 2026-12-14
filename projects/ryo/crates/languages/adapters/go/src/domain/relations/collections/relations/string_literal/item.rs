@@ -30,7 +30,7 @@ impl<I, V, R> StringLiteralItem<I, V, R> {
 
 impl<
     I: ryo_language::Instruments,
-    V: FileViewServicePort<Instruments = I> + Send + Sync + 'static,
+    V: FileViewServicePort<I> + Send + Sync + 'static,
     R: WriteNames + Send + Sync + 'static,
 > FillItem for StringLiteralItem<I, V, R>
 {

@@ -7,7 +7,7 @@ use ryo_language::FillItem;
 /// Bind the worker's reader for this relation.
 pub(crate) fn new<I>(
     instruments: I,
-    views: impl FileViewServicePort<Instruments = I> + Send + Sync + 'static,
+    views: impl FileViewServicePort<I> + Send + Sync + 'static,
     reader: impl GoNames + Send + Sync + 'static,
 ) -> impl for<'a> FillItem<Instruments = I, Relation = ryo_language::Inherits, File<'a> = GoFile<'a, I>>
 + Send

@@ -29,7 +29,7 @@ impl<I, V, R> AnnotatesItem<I, V, R> {
 
 impl<
     I: ryo_language::Instruments,
-    V: FileViewServicePort<Instruments = I> + Send + Sync + 'static,
+    V: FileViewServicePort<I> + Send + Sync + 'static,
     R: Definitions + Send + Sync + 'static,
 > FillItem for AnnotatesItem<I, V, R>
 {

@@ -91,7 +91,7 @@ pub(crate) fn relation_readers<I, G, N, T, A, V>(
 where
     I: Instruments,
     T: Fn() -> G,
-    V: FileViewServicePort<Instruments = I> + Clone + Send + Sync + 'static,
+    V: FileViewServicePort<I> + Clone + Send + Sync + 'static,
     A: Fn() -> N,
     G: StringTokenServicePort + Send + Sync + 'static,
     N: crate::domain::go_names::interface::GoNames + Send + Sync + 'static,

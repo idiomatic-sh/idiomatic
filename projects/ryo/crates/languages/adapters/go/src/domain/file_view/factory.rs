@@ -7,7 +7,7 @@ use ryo_language::{FileId, Instruments, NodeId, Position};
 pub(crate) fn new<I>(
     instruments: I,
     node_id: impl Fn(FileId, Position) -> NodeId + Clone + Send + Sync + 'static,
-) -> impl FileViewServicePort<Instruments = I> + Clone + Send + Sync + 'static
+) -> impl FileViewServicePort<I> + Clone + Send + Sync + 'static
 where
     I: Instruments,
 {

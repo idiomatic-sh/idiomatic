@@ -19,8 +19,8 @@ impl<I, V> SourceLocationItem<I, V> {
     }
 }
 
-impl<I: ryo_language::Instruments, V: FileViewServicePort<Instruments = I> + Send + Sync + 'static>
-    FillItem for SourceLocationItem<I, V>
+impl<I: ryo_language::Instruments, V: FileViewServicePort<I> + Send + Sync + 'static> FillItem
+    for SourceLocationItem<I, V>
 {
     type Instruments = I;
     type File<'a> = crate::domain::file_view::types::GoFile<'a, I>;

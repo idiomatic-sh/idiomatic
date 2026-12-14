@@ -38,7 +38,7 @@ impl<I, V, R> EntryItem<I, V, R> {
 
 impl<
     I: ryo_language::Instruments,
-    V: FileViewServicePort<Instruments = I> + Send + Sync + 'static,
+    V: FileViewServicePort<I> + Send + Sync + 'static,
     R: GoNames + Send + Sync + 'static,
 > FillItem for EntryItem<I, V, R>
 {

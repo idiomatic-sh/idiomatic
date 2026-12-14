@@ -31,7 +31,7 @@ impl<I, V, R> ReferenceItem<I, V, R> {
 
 impl<
     I: ryo_language::Instruments,
-    V: FileViewServicePort<Instruments = I> + Send + Sync + 'static,
+    V: FileViewServicePort<I> + Send + Sync + 'static,
     R: Slots + Send + Sync + 'static,
 > FillItem for ReferenceItem<I, V, R>
 {

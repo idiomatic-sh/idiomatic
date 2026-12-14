@@ -18,7 +18,7 @@ where
     S: SyntaxOutboundPort + 'static,
     N: NotesPort + 'static,
     R: FillsServicePort<I>,
-    B: FileViewServicePort<Instruments = I> + Send + Sync + 'static,
+    B: FileViewServicePort<I> + Send + Sync + 'static,
     K: ClassifyRoles + Send + Sync + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
