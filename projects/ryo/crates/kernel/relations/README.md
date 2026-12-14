@@ -2,7 +2,7 @@
 
 Ryo’s relation catalog defines the columns, encodings and scope of built-in facts. The planner uses the scope to decide which facts it can query within one file and which require the whole project.
 
-## Public API
+## Usage example
 
 ```rust
 use ryo_relations::{Catalog, CatalogService, Relation, RowScope};

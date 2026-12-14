@@ -2,7 +2,7 @@
 
 This crate turns checked RyoQL rules into query plans. It maps each rule’s steps to nodes in a shared program so several rules can reuse the same computation.
 
-## Public API
+## Usage example
 
 ```rust
 use ryo_operators::{PlanNodeId, StepNumber};

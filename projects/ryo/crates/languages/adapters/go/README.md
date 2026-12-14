@@ -2,7 +2,7 @@
 
 Ryo’s Go provider reads source files, `go.mod` and `go.work` so queries can examine declarations and calls alongside module dependencies.
 
-## Public API
+## Usage example
 
 ```rust
 use ryo_language::{

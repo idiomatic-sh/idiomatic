@@ -2,7 +2,7 @@
 
 Ryo’s Markdown provider parses CommonMark and GitHub extensions so queries can distinguish code and HTML comments from prose.
 
-## Public API
+## Usage example
 
 ```rust
 use ryo_language::{

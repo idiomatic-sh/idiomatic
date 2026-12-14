@@ -39,9 +39,9 @@ The pinned grammar defines the tree.
 
 The parser keeps the unary plus of a key where the standard folds it into a constant.
 
-## Reference
+## Verification
 
-The pinned grammar defines the tree.
+The suite compares both spellings.
 '''
 
 [[scenarios]]

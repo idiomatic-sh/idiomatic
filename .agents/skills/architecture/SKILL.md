@@ -28,6 +28,8 @@ Before editing assets, follow [Writing Tastemaker specs, templates and rules](..
 
 Keep the product manifest an architectural map. Discover implementations from their canonical placements. Adding a service, adapter, collection item or language must activate its checks without a registration list. Verify a new sibling and a missing obligation. Moving a list into a spec still leaves manual enrollment.
 
+**Show the caller’s view.** In each Ryo crate README, use the Cargo package as the title, explain what the crate does and why in one paragraph, then show one complete Rust example under `## Usage example`. When a public interface changes, update the example in the same PR. TM checks the layout. Run `asymptote check --root projects/ryo --tool test-doc` to test the examples. Keep provider conformance notes in `tests/standard.md`.
+
 Run the [scaffold workflow](../enforce-with-tools/SKILL.md#start-from-tastemaker) before writing code. Use `tm list specs` and `tm explain spec/<name>` to find a new placement. Generate the structure and fill in the behavior. Fix a missing pattern in the shared assets before applying it across instances.
 
 Record TM bugs and improvement ideas in the [shared feedback log](../../../tools/perf/e2e-gate/TASTEMAKER.md). Fix confirmed defects as they surface.

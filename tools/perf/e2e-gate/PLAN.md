@@ -72,6 +72,14 @@ The adapter consumes parser events through a closure. Its writer, independent te
 
 The 18 library tests, all-feature Clippy, Asymptote provider and format checks, 24 selected operations and 24 capture audits with wrong-answer controls passed locally. Opus flagged the malformed suffix and fixture mismatch. Both have regression coverage. CI runs separately.
 
+### Crate README contract
+
+[All 24 examples](https://github.com/idiomatic-sh/idiomatic/pull/835) show the current public API. Each crate has a package title, one paragraph explaining the crate's purpose and one visible Rust example under `## Usage example`. Refresh the call when the crate migrates to its factory. Provider conformance notes and their mandatory check moved together to `tests/standard.md`. The [SDK](specs/sdk.md#current-sdk-recorder-and-provider-registration) and [provider](specs/language.md#migrating-existing-language-providers) migration notes remain available.
+
+The shared rule rejects missing, extra, hidden, ignored and unfilled examples. Cargo metadata determines the title. Authors still have to choose a representative call and explain why it matters. Two fresh crates passed after their prompts were filled. Leaving the scaffold prompt in place failed rustdoc. All 24 examples passed. The pinned nightly also found an old privacy test importing `BoundOperation` from a path that no longer existed. The test now uses the real private path and requires E0603. Both Asymptote documentation checks passed. Opus reviewed the examples and enforcement.
+
+The [TOML change](https://github.com/idiomatic-sh/idiomatic/pull/834) reduced the full local inventory from 13,082 to **13,027 findings and 81 suppressions**. One existing adapter naming finding moved fingerprints. The remaining 84 production dynamic dispatch sites comprise 54 in CLI, 20 in the language interface, eight in SDK and two in the engine. Of these, 45 have ignores that also fail the ban on suppressing enforced rules. The upstream TOML dependency still uses dynamic dispatch inside its parser.
+
 ### Hosted Tastemaker 0.1.6
 
 The [release](https://github.com/idiomatic-sh/idiomatic/releases/tag/idiomatic-sh-tastemaker-v0.1.6) completed. The Linux ARM64 archive matched both the GitHub digest and the published checksums. The installed CLI and all nine tool pins agree. The installer reads the root pin. The [collision reproduction](TASTEMAKER.md#bugs-to-fix-immediately) now rejects both competing writers before creating any files.

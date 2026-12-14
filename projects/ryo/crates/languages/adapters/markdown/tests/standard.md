@@ -1,4 +1,4 @@
-# Markdown conformance
+# markdown conformance
 
 ## Differences from the standard
 

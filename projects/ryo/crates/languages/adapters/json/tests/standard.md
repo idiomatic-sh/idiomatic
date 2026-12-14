@@ -1,4 +1,4 @@
-# JSON conformance
+# json conformance
 
 ## Differences from the standard
 

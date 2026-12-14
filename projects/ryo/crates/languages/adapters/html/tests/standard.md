@@ -1,4 +1,4 @@
-# HTML conformance
+# html conformance
 
 ## Differences from the standard
 

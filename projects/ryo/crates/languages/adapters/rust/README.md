@@ -2,7 +2,7 @@
 
 Ryo’s Rust provider reads source files and Cargo manifests so queries can examine Rust syntax alongside package dependencies and build targets.
 
-## Public API
+## Usage example
 
 ```rust
 use ryo_language::{

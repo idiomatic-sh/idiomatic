@@ -2,7 +2,7 @@
 
 This crate reads RyoQL rules and links them to named fragments. It checks declarations and references before planning so errors can point back to the original source.
 
-## Public API
+## Usage example
 
 ```rust
 use ryo_ryoql::{QueryBundleError, query_module_catalog_try_new, query_module_source_try_new};

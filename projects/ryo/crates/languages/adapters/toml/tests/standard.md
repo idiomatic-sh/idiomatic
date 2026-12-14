@@ -1,4 +1,4 @@
-# TOML conformance
+# toml conformance
 
 ## Differences from the standard
 

@@ -60,7 +60,7 @@ files.'alpha/README.md' = '''
 
 Counts widgets so callers can check a shipment.
 
-## Public API
+## Usage example
 
 ```rust
 use demo_alpha::widget::{interface::WidgetServicePort, types::Widget};

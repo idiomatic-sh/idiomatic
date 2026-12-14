@@ -2,7 +2,7 @@
 
 The `ryo` command lets developers validate RyoQL queries and run them against a repository from a shell. Rust callers can capture the same output and exit status in memory.
 
-## Public API
+## Usage example
 
 ```rust
 use ryo_cli::resources::{CliRunner, CommandLine};

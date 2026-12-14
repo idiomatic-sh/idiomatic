@@ -2,7 +2,7 @@
 
 Ryo’s in-memory engine screens files, scans each candidate and combines results across files. Callers can control memory use by supplying a budget that the engine checks before each cross-file rule.
 
-## Public API
+## Usage example
 
 ```rust
 use ryo_engine::{BudgetCheck, RuleBudget, UnboundedBudget};

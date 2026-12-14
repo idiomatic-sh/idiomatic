@@ -2,7 +2,7 @@
 
 This in-memory implementation of Ryo’s table interfaces stores cells in columns. Each worker reuses column buffers across queries to reduce allocation.
 
-## Public API
+## Usage example
 
 ```rust
 use instrumentation::Off;

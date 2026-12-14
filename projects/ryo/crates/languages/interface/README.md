@@ -2,7 +2,7 @@
 
 This crate defines how language providers recognize files and report syntax and project data to Ryo. It gives provider authors shared tools for tasks such as checking that each name in a language’s fixed vocabulary is unique.
 
-## Public API
+## Usage example
 
 ```rust
 use ryo_language::{CheckedNames, FixedNamesError, NameText};

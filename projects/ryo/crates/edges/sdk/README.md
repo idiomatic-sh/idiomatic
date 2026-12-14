@@ -2,7 +2,7 @@
 
 The Ryo Rust SDK lets applications validate queries, collect findings and retrieve rows. It connects the registered language providers to the query engine so callers can work directly with Rust values.
 
-## Public API
+## Usage example
 
 ```rust
 use ryo::query::{LanguageRegistrations, QueryText, RyoQlQuery, ValidateRequest, Validator};

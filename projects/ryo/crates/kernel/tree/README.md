@@ -2,7 +2,7 @@
 
 This crate stores the syntax tree of a parsed file and indexes its source locations. Workers can traverse the tree and turn byte offsets into line and column numbers for diagnostics.
 
-## Public API
+## Usage example
 
 ```rust
 use ryo_tree::{Locate, LocateService, Place};

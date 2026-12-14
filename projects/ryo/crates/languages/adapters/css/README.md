@@ -2,7 +2,7 @@
 
 Ryo’s CSS provider parses stylesheets so queries can find imported stylesheets and resources referenced by `url()`.
 
-## Public API
+## Usage example
 
 ```rust
 use ryo_language::{

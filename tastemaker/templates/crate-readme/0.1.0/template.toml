@@ -7,7 +7,7 @@ content = '''
 
 <!-- TM: Explain what this crate does and why a caller needs it. -->
 
-## Public API
+## Usage example
 
 ```rust
 compile_error!("TM: demonstrate the public API with a runnable example");
@@ -26,7 +26,7 @@ given.files."maps/README.md" = '''
 
 Maps frost dates to fields so growers can plan their planting.
 
-## Public API
+## Usage example
 
 ```rust
 assert!(frost_map::ready(12));

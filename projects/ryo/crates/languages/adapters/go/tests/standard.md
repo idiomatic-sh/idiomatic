@@ -1,4 +1,4 @@
-# Go conformance
+# go conformance
 
 ## The tree
 

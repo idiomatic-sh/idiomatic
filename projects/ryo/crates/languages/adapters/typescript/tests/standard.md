@@ -1,4 +1,4 @@
-# TypeScript conformance
+# typescript conformance
 
 ## Differences from the standard
 

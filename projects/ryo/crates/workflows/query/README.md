@@ -2,7 +2,7 @@
 
 This workflow selects repository files, runs RyoQL queries over them and turns engine results into findings or table rows. It gives callers a shared way to filter paths and limit the rows they keep.
 
-## Public API
+## Usage example
 
 ```rust
 use ryo_language::FilePath;

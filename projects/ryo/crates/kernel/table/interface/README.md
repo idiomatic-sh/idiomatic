@@ -2,7 +2,7 @@
 
 This crate defines table shapes, row keys and the reader and writer interfaces that let Ryo operators work with different storage implementations.
 
-## Public API
+## Usage example
 
 ```rust
 use ryo_table::{CellWord, row_key::service::from_cells};

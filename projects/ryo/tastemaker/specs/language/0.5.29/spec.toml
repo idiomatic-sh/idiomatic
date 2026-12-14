@@ -357,7 +357,7 @@ files.'demo/README.md' = '''
 
 Ryo reads demo files so queries can inspect their syntax trees and the relationships between source elements.
 
-## Public API
+## Usage example
 
 ```rust
 use ryo_language::Connected as _;
@@ -20422,7 +20422,7 @@ given.files.'demo/README.md' = '''
 
 Ryo reads demo files so queries can inspect their syntax trees and the relationships between source elements.
 
-## Public API
+## Usage example
 
 ```rust
 compile_error!("TM: show how a caller uses this provider");

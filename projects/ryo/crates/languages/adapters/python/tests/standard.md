@@ -1,4 +1,4 @@
-# Python conformance
+# python conformance
 
 ## Differences from the standard
 

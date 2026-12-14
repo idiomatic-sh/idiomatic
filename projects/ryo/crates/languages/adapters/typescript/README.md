@@ -2,7 +2,7 @@
 
 Ryo’s TypeScript provider reads `.ts`, `.mts`, `.cts` and `.tsx` files so queries can trace declarations and imports. It recognizes JSX in `.tsx` files.
 
-## Public API
+## Usage example
 
 ```rust
 use ryo_language::{

@@ -2,7 +2,7 @@
 
 Ryo’s JSON provider reads both standard JSON and JSON with comments so queries can inspect object members and array elements across configuration files.
 
-## Public API
+## Usage example
 
 ```rust
 use ryo_language::{

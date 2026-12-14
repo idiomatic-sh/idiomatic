@@ -2,7 +2,7 @@
 
 Ryo’s TOML provider parses configuration files so queries can find keys and values within their enclosing tables.
 
-## Public API
+## Usage example
 
 ```rust
 use ryo_language::{

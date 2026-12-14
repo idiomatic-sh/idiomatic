@@ -2,7 +2,7 @@
 
 This crate prepares compatible rules together and binds them to each language. Workers inherit the same symbol dictionary so they can interpret values in shared plans consistently.
 
-## Public API
+## Usage example
 
 ```rust
 use ryo_programs::{absent_word, programs, symbols};

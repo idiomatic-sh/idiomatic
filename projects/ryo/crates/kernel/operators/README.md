@@ -2,7 +2,7 @@
 
 Ryo uses this catalog of relational operators to resolve query names, check output schemas and prepare calls that workers can execute.
 
-## Public API
+## Usage example
 
 ```rust
 use ryo_operators::{

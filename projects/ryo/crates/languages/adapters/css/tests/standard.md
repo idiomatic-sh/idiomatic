@@ -1,4 +1,4 @@
-# CSS conformance
+# css conformance
 
 ## Differences from the standard
 

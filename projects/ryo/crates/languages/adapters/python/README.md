@@ -2,7 +2,7 @@
 
 Ryo’s Python provider reads source files and type stubs so queries can trace names to definitions and inspect imports and calls.
 
-## Public API
+## Usage example
 
 ```rust
 use ryo_language::{

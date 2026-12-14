@@ -1,4 +1,4 @@
-# Rust conformance
+# rust conformance
 
 ## Differences from the standard
 

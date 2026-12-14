@@ -2,7 +2,7 @@
 
 This workflow checks a RyoQL query against built-in relations, host schemas and language vocabularies. Callers can catch errors and inspect the relations and operators a query uses before scanning any files.
 
-## Public API
+## Usage example
 
 ```rust
 use ryo_ryoql::RyoQlQuery;

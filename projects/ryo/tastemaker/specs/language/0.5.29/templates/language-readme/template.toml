@@ -5,7 +5,7 @@ content = '''
 
 Ryo reads {{ lang }} files so queries can inspect their syntax trees and the relationships between source elements.
 
-## Public API
+## Usage example
 
 ```rust
 {% if scaffold | default(false) -%}
@@ -41,7 +41,7 @@ given.files.'README.md' = '''
 
 Ryo reads demo files so queries can inspect their syntax trees and the relationships between source elements.
 
-## Public API
+## Usage example
 
 ```rust
 use ryo_language::Connected as _;

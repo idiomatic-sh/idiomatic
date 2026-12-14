@@ -35,7 +35,7 @@ files.'sdk/README.md' = '''
 
 Creates a query that returns the value supplied by a caller.
 
-## Public API
+## Usage example
 
 ```rust
 let query = demo_sdk::factory::new(7);

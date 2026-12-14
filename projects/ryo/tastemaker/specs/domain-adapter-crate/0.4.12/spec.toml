@@ -56,7 +56,7 @@ files.'store/README.md' = '''
 
 Opens a pool in memory so callers can check its capacity.
 
-## Public API
+## Usage example
 
 ```rust
 use engine::pool::{interface::PoolServicePort, types::Pool};

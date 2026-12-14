@@ -2,7 +2,7 @@
 
 Ryo’s HTML provider parses documents so queries can find anchors, links and other URL references in element attributes.
 
-## Public API
+## Usage example
 
 ```rust
 use ryo_language::{

@@ -57,7 +57,7 @@ files.'flow/README.md' = '''
 
 Trims input before counting so surrounding spaces do not affect the result.
 
-## Public API
+## Usage example
 
 ```rust
 use demo_flow::inbound::use_cases::read::{interface::ReadUseCase, types::{ReadInput, ReadReport}};

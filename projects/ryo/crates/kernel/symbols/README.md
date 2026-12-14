@@ -2,7 +2,7 @@
 
 Ryo interns byte strings in layered dictionaries so workers can compare compact IDs and add local spellings while preserving the IDs assigned by the shared dictionary.
 
-## Public API
+## Usage example
 
 ```rust
 use ryo_symbols::{Dictionaries, DictionaryFactory, FrozenDictionary, Intern, Lookup, freeze};
