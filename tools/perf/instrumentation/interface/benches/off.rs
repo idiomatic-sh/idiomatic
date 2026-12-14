@@ -65,6 +65,7 @@ const COUNTED_PROBE: Probe<Counted> = Probe::new(Counted);
 
 #[inline(never)]
 fn off_step(value: u64) -> u64 {
+    let _span = OFF_PROBE.instruments.span(POINT);
     OFF_PROBE
         .instruments
         .measure_result(POINT, || {

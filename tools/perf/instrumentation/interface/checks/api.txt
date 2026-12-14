@@ -72,7 +72,13 @@ impl instrumentation::Instruments for instrumentation::Off
 pub type instrumentation::Off::Start = instrumentation::Unmeasured
 pub fn instrumentation::Off::enter(&self, instrumentation::PointName) -> Self::Start
 pub fn instrumentation::Off::leave(&self, Self::Start, &[instrumentation::MeasurementCount])
+pub fn instrumentation::Off::measure<T>(&self, instrumentation::PointName, impl core::ops::function::FnOnce() -> T) -> T
+pub fn instrumentation::Off::measure_component<T>(&self, instrumentation::PointName, &[instrumentation::MeasurementCount], impl core::ops::function::FnOnce() -> T) -> T
+pub fn instrumentation::Off::measure_leaf<T>(&self, instrumentation::PointName, impl core::ops::function::FnOnce() -> T) -> T
+pub fn instrumentation::Off::measure_result<T, E>(&self, instrumentation::PointName, impl core::ops::function::FnOnce() -> core::result::Result<T, E>) -> core::result::Result<T, E>
+pub fn instrumentation::Off::measure_with_counts<T>(&self, instrumentation::PointName, &[instrumentation::MeasurementCount], impl core::ops::function::FnOnce() -> T) -> T
 pub fn instrumentation::Off::outcome(&self, instrumentation::PointName, instrumentation::OutcomeName)
+pub fn instrumentation::Off::span(&self, instrumentation::PointName) -> impl core::ops::drop::Drop + '_
 impl core::marker::Freeze for instrumentation::Off
 impl core::marker::Send for instrumentation::Off
 impl core::marker::Sync for instrumentation::Off
@@ -145,12 +151,24 @@ pub trait instrumentation::Instruments: core::clone::Clone + core::marker::Send 
 pub type instrumentation::Instruments::Start
 pub fn instrumentation::Instruments::enter(&self, instrumentation::PointName) -> Self::Start
 pub fn instrumentation::Instruments::leave(&self, Self::Start, &[instrumentation::MeasurementCount])
+pub fn instrumentation::Instruments::measure<T>(&self, instrumentation::PointName, impl core::ops::function::FnOnce() -> T) -> T
+pub fn instrumentation::Instruments::measure_component<T>(&self, instrumentation::PointName, &[instrumentation::MeasurementCount], impl core::ops::function::FnOnce() -> T) -> T
+pub fn instrumentation::Instruments::measure_leaf<T>(&self, instrumentation::PointName, impl core::ops::function::FnOnce() -> T) -> T
+pub fn instrumentation::Instruments::measure_result<T, E>(&self, instrumentation::PointName, impl core::ops::function::FnOnce() -> core::result::Result<T, E>) -> core::result::Result<T, E>
+pub fn instrumentation::Instruments::measure_with_counts<T>(&self, instrumentation::PointName, &[instrumentation::MeasurementCount], impl core::ops::function::FnOnce() -> T) -> T
 pub fn instrumentation::Instruments::outcome(&self, instrumentation::PointName, instrumentation::OutcomeName)
+pub fn instrumentation::Instruments::span(&self, instrumentation::PointName) -> impl core::ops::drop::Drop + '_
 impl instrumentation::Instruments for instrumentation::Off
 pub type instrumentation::Off::Start = instrumentation::Unmeasured
 pub fn instrumentation::Off::enter(&self, instrumentation::PointName) -> Self::Start
 pub fn instrumentation::Off::leave(&self, Self::Start, &[instrumentation::MeasurementCount])
+pub fn instrumentation::Off::measure<T>(&self, instrumentation::PointName, impl core::ops::function::FnOnce() -> T) -> T
+pub fn instrumentation::Off::measure_component<T>(&self, instrumentation::PointName, &[instrumentation::MeasurementCount], impl core::ops::function::FnOnce() -> T) -> T
+pub fn instrumentation::Off::measure_leaf<T>(&self, instrumentation::PointName, impl core::ops::function::FnOnce() -> T) -> T
+pub fn instrumentation::Off::measure_result<T, E>(&self, instrumentation::PointName, impl core::ops::function::FnOnce() -> core::result::Result<T, E>) -> core::result::Result<T, E>
+pub fn instrumentation::Off::measure_with_counts<T>(&self, instrumentation::PointName, &[instrumentation::MeasurementCount], impl core::ops::function::FnOnce() -> T) -> T
 pub fn instrumentation::Off::outcome(&self, instrumentation::PointName, instrumentation::OutcomeName)
+pub fn instrumentation::Off::span(&self, instrumentation::PointName) -> impl core::ops::drop::Drop + '_
 pub const fn instrumentation::count_literal(&'static [u8]) -> instrumentation::CountName
 pub const fn instrumentation::outcome_literal(&'static [u8]) -> instrumentation::OutcomeName
 pub const fn instrumentation::point_literal(&'static [u8]) -> instrumentation::PointName

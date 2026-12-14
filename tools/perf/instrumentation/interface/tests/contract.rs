@@ -6,15 +6,22 @@ use instrumentation::{
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Default)]
-struct Witness(Arc<Mutex<Vec<Vec<MeasurementCount>>>>);
+struct Witness {
+    entries: Arc<Mutex<Vec<(PointName, u32)>>>,
+    exits: Arc<Mutex<Vec<Vec<MeasurementCount>>>>,
+}
 
 impl Instruments for Witness {
     type Start = PointName;
     fn enter(&self, point: PointName) -> PointName {
+        self.entries
+            .lock()
+            .unwrap()
+            .push((point, std::panic::Location::caller().line()));
         point
     }
     fn leave(&self, _: PointName, counts: &[MeasurementCount]) {
-        self.0.lock().unwrap().push(counts.to_vec());
+        self.exits.lock().unwrap().push(counts.to_vec());
     }
     fn outcome(&self, _: PointName, _: OutcomeName) {}
 }
@@ -47,7 +54,7 @@ fn caller_owns_names_and_quantities() {
     .join()
     .unwrap();
     tool.leave(tool.enter(POINT), &[]);
-    let observed = tool.0.lock().unwrap();
+    let observed = tool.exits.lock().unwrap();
     assert_eq!(observed[0][0].name, CountName::from("files_scanned"));
     assert_eq!(u64::from(observed[0][0].value), u64::MAX);
     assert_eq!(<&str>::from(observed[0][1].name), "files_skipped");
@@ -81,7 +88,7 @@ fn ordinary_observers_run_a_leaf_once_without_opening_a_span() {
     });
     assert_eq!(answer, Err("missing"));
     assert_eq!(calls, 1);
-    assert!(observer.0.lock().unwrap().is_empty());
+    assert!(observer.exits.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -98,5 +105,33 @@ fn ordinary_observers_record_a_dispatched_component_with_its_counts() {
     });
     assert_eq!(calls, 1);
     assert_eq!(answer, 42);
-    assert_eq!(*observer.0.lock().unwrap(), [counts]);
+    assert_eq!(*observer.exits.lock().unwrap(), [counts]);
+}
+
+#[test]
+fn span_tracks_its_caller_until_a_partial_iterator_drops() {
+    let observer = Witness::default();
+    let point = point_literal(b"scan");
+    let line = line!() + 1;
+    let guard = observer.span(point);
+    let mut items = (0..3).map(move |index| {
+        let _guard = &guard;
+        index + 1
+    });
+    assert_eq!(*observer.entries.lock().unwrap(), [(point, line)]);
+    assert_eq!(items.next(), Some(1));
+    assert!(observer.exits.lock().unwrap().is_empty());
+    drop(items);
+    assert_eq!(*observer.exits.lock().unwrap(), [Vec::new()]);
+}
+
+#[test]
+fn span_closes_once_on_unwind() {
+    let observer = Witness::default();
+    let result = std::panic::catch_unwind(|| {
+        let _guard = observer.span(point_literal(b"scan"));
+        panic!("interrupted scan");
+    });
+    assert!(result.is_err());
+    assert_eq!(*observer.exits.lock().unwrap(), [Vec::new()]);
 }

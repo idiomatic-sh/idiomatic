@@ -1,4 +1,21 @@
 use crate::{MeasurementCount, OutcomeName, PointName};
+use std::marker::PhantomData;
+
+struct Span<'a, I: Instruments> {
+    instruments: &'a I,
+    start: Option<I::Start>,
+    // Even adapters with Send tokens must close on the opening thread.
+    thread_bound: PhantomData<*const ()>,
+}
+
+impl<I: Instruments> Drop for Span<'_, I> {
+    #[inline]
+    fn drop(&mut self) {
+        if let Some(start) = self.start.take() {
+            self.instruments.leave(start, &[]);
+        }
+    }
+}
 
 /// Observes an operation through an adapter selected by its caller.
 pub trait Instruments: Clone + Send + Sync + 'static {
@@ -8,6 +25,25 @@ pub trait Instruments: Clone + Send + Sync + 'static {
     /// Open the named span on the current thread.
     #[track_caller]
     fn enter(&self, point: PointName) -> Self::Start;
+
+    /// Open a span now and close it without counts when the guard drops, even on unwind.
+    /// Keep guards on the opening thread and drop nested guards in reverse order.
+    ///
+    /// ```compile_fail,E0277
+    /// use instrumentation::{Instruments, Off};
+    /// let guard = Off.span("scan".into());
+    /// std::thread::spawn(move || drop(guard));
+    /// ```
+    #[must_use = "keep the guard alive for the duration of the span"]
+    #[track_caller]
+    #[inline]
+    fn span(&self, point: PointName) -> impl Drop + '_ {
+        Span {
+            instruments: self,
+            start: Some(self.enter(point)),
+            thread_bound: PhantomData,
+        }
+    }
 
     /// Measure a synchronous operation with no additional counters at its production call site.
     #[track_caller]
