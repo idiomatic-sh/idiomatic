@@ -7,7 +7,7 @@ use crate::domain::assignments::service::AssignmentsService;
 use crate::domain::definitions::types::DeclarationReaders;
 use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
-use crate::domain::go_names::interface::GoNames;
+use crate::domain::go_names::interface::GoNamesServicePort;
 use crate::domain::go_names::types::{Dottedness, Unresolved};
 use crate::domain::nodes::types::Node;
 use crate::domain::scope_lookup::interface::ScopeLookupServicePort;
@@ -89,7 +89,7 @@ fn longest(
 
 impl<
     I: ryo_language::Instruments,
-    N: GoNames,
+    N: GoNamesServicePort,
     R: FieldsServicePort,
     C: ScopeLookupServicePort,
     H: SignatureLookupServicePort,

@@ -4,7 +4,7 @@
 use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::WalkedTree;
-use crate::domain::go_names::interface::GoNames;
+use crate::domain::go_names::interface::GoNamesServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::signature_lookup::interface::SignatureLookupServicePort;
 use crate::domain::signature_lookup::types::Listing;
@@ -53,7 +53,7 @@ fn walked_declaration(
 impl<
     I: ryo_language::Instruments,
     V: FileViewServicePort<I> + Send + Sync + 'static,
-    R: GoNames + Send + Sync + 'static,
+    R: GoNamesServicePort + Send + Sync + 'static,
     F: FieldsServicePort + Send + Sync + 'static,
     S: SignatureLookupServicePort + Send + Sync + 'static,
 > FillItem for InheritsItem<I, V, R, F, S>

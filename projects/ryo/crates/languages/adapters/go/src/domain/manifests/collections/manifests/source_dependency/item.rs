@@ -1,8 +1,6 @@
 //! The `source_dependency` relation of the language: each package a file imports that is a directory of Go files of its own module,
 //! one row for each file of the package.
 
-use crate::domain::go_names::interface::GoNames as _;
-use crate::domain::go_names::service::GoNamesService;
 use crate::domain::links::interface::Links as _;
 use crate::domain::links::service::LinksService;
 use crate::domain::links::types::Linked;
@@ -22,7 +20,7 @@ ryo_language::reads! {
                 source: value(link.source),
                 target: value(link.target),
                 span: value(LinksService.link_span(link)),
-                written: value(GoNamesService.named_symbol(symbols, NameText::from(link.written.0.as_ref()))),
+                written: value(LinksService.named_symbol(symbols, NameText::from(link.written.0.as_ref()))),
             }
         }
     }

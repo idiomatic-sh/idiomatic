@@ -32,7 +32,7 @@ fn succeeds() {
     check(&super::factory::new(
         QuietKit,
         crate::domain::signature_lookup::factory::new(QuietKit),
-        crate::domain::go_names::service::GoNamesService,
+        crate::fixtures::contracts::names(),
     ));
     run(CASES, Word::Succeeds, |source| Ok(subject(source)));
 }
@@ -41,7 +41,7 @@ fn subject(source: Input) -> Value {
     let service = super::factory::new(
         QuietKit,
         crate::domain::signature_lookup::factory::new(QuietKit),
-        crate::domain::go_names::service::GoNamesService,
+        crate::fixtures::contracts::names(),
     );
     let table = tree_of(source);
     let tree = walked(&table, source);

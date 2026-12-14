@@ -32,7 +32,7 @@ use ryo_language::{Cells as _, Instruments};
 pub(crate) fn build_walk<I, L, N, G>(
     instruments: I,
     language: impl Fn(I) -> L + Send + Sync + 'static,
-    names: impl Fn() -> N + Clone + Send + Sync + 'static,
+    terms: N,
     tokens: impl Fn(I) -> G + Send + Sync + 'static,
 ) -> impl ryo_language::WalkFactoryServicePort<
     Worker: ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>,
@@ -41,7 +41,7 @@ where
     I: Instruments,
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     G: StringTokenServicePort + Clone + Send + Sync + 'static,
-    N: crate::domain::go_names::interface::GoNames + Clone + Send + Sync + 'static,
+    N: ryo_language::Terms + Clone + Send + Sync + 'static,
 {
     move || {
         let traversal = DeclarationReaders {
@@ -54,7 +54,7 @@ where
             instruments.clone(),
             language(instruments.clone()),
             tokens(instruments.clone()),
-            names.clone(),
+            terms.clone(),
             traversal,
             instruments.clone(),
             crate::domain::roles::factory::new(
@@ -70,7 +70,7 @@ pub(crate) fn build_worker<I, G, N, R, C, H, P, K>(
     instruments: I,
     language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     tokens: G,
-    names: impl Fn() -> N,
+    terms: N,
     traversal: DeclarationReaders<R, C, H, P>,
     projection_kit: K,
     classifier: impl RolesServicePort + Send + Sync + 'static,
@@ -83,7 +83,7 @@ where
     R: FieldsServicePort + Clone + Send + Sync + 'static,
     I: Instruments,
     G: StringTokenServicePort + Clone + Send + Sync + 'static,
-    N: crate::domain::go_names::interface::GoNames + Clone + Send + Sync + 'static,
+    N: ryo_language::Terms + Clone + Send + Sync + 'static,
 {
     let views = crate::domain::file_view::factory::new(instruments.clone(), |file, at| {
         ryo_language::CellsService.node_id(file, at)
@@ -92,7 +92,7 @@ where
     let readers = relation_readers(
         &instruments,
         &tokens,
-        names,
+        terms,
         views.clone(),
         traversal,
         projection_kit,
@@ -161,14 +161,14 @@ where
 }
 
 /// Select the catalog readers once for this worker.
-pub(crate) fn relation_readers<I, G, N, A, V, R, C, H, P, K>(
+pub(crate) fn relation_readers<I, G, N, V, R, C, H, P, K>(
     instruments: &I,
     tokens: &G,
-    names: A,
+    terms: N,
     views: V,
     traversal: DeclarationReaders<R, C, H, P>,
     projection_kit: K,
-) -> impl RelationReadersServicePort<I> + use<I, G, N, A, V, R, C, H, P, K>
+) -> impl RelationReadersServicePort<I> + use<I, G, N, V, R, C, H, P, K>
 where
     I: Instruments,
     K: Instruments,
@@ -177,26 +177,35 @@ where
     P: SpecLookupServicePort + Clone + Send + Sync + 'static,
     R: FieldsServicePort + Clone + Send + Sync + 'static,
     V: FileViewServicePort<I> + Clone + Send + Sync + 'static,
-    A: Fn() -> N,
     G: StringTokenServicePort + Clone + Send + Sync + 'static,
-    N: crate::domain::go_names::interface::GoNames + Clone + Send + Sync + 'static,
+    N: ryo_language::Terms + Clone + Send + Sync + 'static,
 {
     use crate::domain::relations::collections::relations::{
         self, annotates, defines, function, parameter, resolves, static_call, static_import,
     };
+    let names = crate::domain::go_names::factory::new(
+        instruments.clone(),
+        terms,
+        tokens.clone(),
+        crate::domain::literals::factory::new(
+            instruments.clone(),
+            crate::domain::literals::service::LiteralsService,
+        ),
+        traversal.scopes.clone(),
+    );
     let scope_rows =
         crate::domain::scopes::factory::new(projection_kit.clone(), traversal.scopes.clone());
     let signature_rows = crate::domain::signatures::factory::new(
         projection_kit.clone(),
         traversal.signatures.clone(),
-        names(),
+        names.clone(),
     );
     let resolutions =
-        crate::domain::specs::factory::new(projection_kit, traversal.specs.clone(), names());
+        crate::domain::specs::factory::new(projection_kit, traversal.specs.clone(), names.clone());
     let definitions = || {
         definitions::factory::new(
             instruments.clone(),
-            names(),
+            names.clone(),
             tokens.clone(),
             assignments::factory::new(
                 instruments.clone(),
@@ -206,31 +215,22 @@ where
             traversal.clone(),
         )
     };
-    let scopes = traversal.scopes.clone();
-    let name_writer = || {
-        crate::domain::go_names::factory::new(
-            instruments.clone(),
-            names(),
-            tokens.clone(),
-            crate::domain::literals::factory::new(
-                instruments.clone(),
-                crate::domain::literals::service::LiteralsService,
-            ),
-            scopes.clone(),
-        )
-    };
     Readers {
         annotates: annotates::factory::new(instruments.clone(), views.clone(), definitions()),
         assigns: relations::assigns::factory::new(instruments.clone(), definitions()),
         call_argument: relations::call_argument::factory::new(
             instruments.clone(),
             views.clone(),
-            name_writer(),
+            names.clone(),
         ),
-        comment: relations::comment::factory::new(instruments.clone(), views.clone(), names()),
+        comment: relations::comment::factory::new(
+            instruments.clone(),
+            views.clone(),
+            names.clone(),
+        ),
         defines: defines::factory::new(instruments.clone(), views.clone(), definitions()),
         directive: relations::directive::factory::new(instruments.clone(), views.clone()),
-        entry: relations::entry::factory::new(instruments.clone(), views.clone(), names()),
+        entry: relations::entry::factory::new(instruments.clone(), views.clone(), names.clone()),
         function: function::factory::new(
             instruments.clone(),
             views.clone(),
@@ -239,7 +239,7 @@ where
         inherits: relations::inherits::factory::new(
             instruments.clone(),
             views.clone(),
-            names(),
+            names.clone(),
             traversal.fields.clone(),
             traversal.signatures.clone(),
         ),
@@ -248,7 +248,7 @@ where
         reference: relations::reference::factory::new(
             instruments.clone(),
             views.clone(),
-            crate::domain::slots::factory::new(instruments.clone(), names(), traversal),
+            crate::domain::slots::factory::new(instruments.clone(), names.clone(), traversal),
         ),
         resolves: resolves::factory::new(instruments.clone(), views.clone(), resolutions),
         scope: relations::scope::factory::new(instruments.clone(), scope_rows),
@@ -256,16 +256,16 @@ where
             instruments.clone(),
             views.clone(),
         ),
-        static_call: static_call::factory::new(instruments.clone(), views.clone(), name_writer()),
+        static_call: static_call::factory::new(instruments.clone(), views.clone(), names.clone()),
         static_import: static_import::factory::new(
             instruments.clone(),
             views.clone(),
-            name_writer(),
+            names.clone(),
         ),
         string_literal: relations::string_literal::factory::new(
             instruments.clone(),
             views,
-            name_writer(),
+            names.clone(),
         ),
         syntax_error: relations::syntax_error::factory::new(instruments.clone()),
     }
@@ -312,7 +312,7 @@ where
     let walk = build_walk(
         instruments.clone(),
         crate::domain::language::factory::new,
-        || crate::domain::go_names::service::GoNamesService,
+        ryo_language::TermsService,
         crate::domain::string_token::factory::new,
     );
     let project = build_project(instruments.clone(), dependencies);

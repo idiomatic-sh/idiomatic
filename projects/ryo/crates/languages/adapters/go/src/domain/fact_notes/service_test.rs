@@ -4,7 +4,6 @@ use super::interface::FactNotesServicePort;
 use super::types::{ImportNote, ImportPath, ImportSpelling, Note};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::WalkedTree;
-use crate::domain::go_names::service::GoNamesService;
 use crate::domain::modfile::types::GoTreeWriter;
 use crate::domain::nodes::types::Node;
 use crate::domain::string_token::interface::StringTokenServicePort;
@@ -112,7 +111,7 @@ fn check_reader_selection() {
     let missing = crate::factory::build_walk(
         QuietKit,
         crate::domain::language::factory::new,
-        || GoNamesService,
+        ryo_language::TermsService,
         |_| MissingToken,
     )
     .worker();

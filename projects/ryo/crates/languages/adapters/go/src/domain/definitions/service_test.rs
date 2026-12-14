@@ -6,7 +6,6 @@ mod worker_uses_selected_tokens_for_assignments_and_literals;
 use super::types::DeclarationShape;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::WalkedTree;
-use crate::domain::go_names::service::GoNamesService;
 use crate::domain::modfile::types::GoTreeWriter;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::interface::Output as _;
@@ -63,7 +62,7 @@ fn definitions(
 ) -> impl super::interface::Definitions {
     super::factory::new(
         QuietKit,
-        GoNamesService,
+        crate::fixtures::contracts::names(),
         crate::domain::string_token::factory::new(QuietKit),
         crate::domain::assignments::factory::new(
             QuietKit,

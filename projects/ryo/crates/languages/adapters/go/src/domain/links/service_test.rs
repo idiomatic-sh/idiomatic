@@ -177,3 +177,19 @@ fn subject((file, path): Input) -> Value {
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
+
+#[test]
+fn named_symbol_interns_consistently() {
+    let mut symbols = ryo_language::Symbols::default();
+    let path = ryo_language::NameText::from("example.com/app");
+    let first = LinksService.named_symbol(&mut symbols, path);
+    let second = LinksService.named_symbol(&mut symbols, path);
+    assert_eq!(first, second);
+    assert_ne!(
+        first,
+        LinksService.named_symbol(
+            &mut symbols,
+            ryo_language::NameText::from("example.com/lib")
+        )
+    );
+}

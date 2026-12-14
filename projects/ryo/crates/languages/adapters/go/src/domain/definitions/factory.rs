@@ -4,7 +4,7 @@ use super::interface::Definitions;
 use crate::domain::assignments::interface::WriteStatements;
 use crate::domain::definitions::types::DeclarationReaders;
 use crate::domain::fields::interface::FieldsServicePort;
-use crate::domain::go_names::interface::GoNames;
+use crate::domain::go_names::interface::GoNamesServicePort;
 use crate::domain::scope_lookup::interface::ScopeLookupServicePort;
 use crate::domain::signature_lookup::interface::SignatureLookupServicePort;
 use crate::domain::spec_lookup::interface::SpecLookupServicePort;
@@ -13,7 +13,7 @@ use crate::domain::string_token::interface::StringTokenServicePort;
 /// Build the reader with the caller's instruments and syntax services.
 pub(crate) fn new(
     instruments: impl ryo_language::Instruments,
-    names: impl GoNames + Send + Sync + 'static,
+    names: impl GoNamesServicePort + Send + Sync + 'static,
     tokens: impl StringTokenServicePort + Send + Sync + 'static,
     statements: impl WriteStatements + Send + Sync + 'static,
     readers: DeclarationReaders<

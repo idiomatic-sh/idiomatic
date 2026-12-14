@@ -145,6 +145,7 @@ impl Literals for LiteralsService {
 }
 
 /// Decodes a file's literals on the worker that requested them.
+#[derive(Clone)]
 pub(super) struct StringDecoder<I, L> {
     /// Recorder selected by the worker.
     instruments: I,
@@ -164,20 +165,17 @@ impl<I: ryo_language::Instruments, L: Literals> super::interface::DecodeStrings
     for StringDecoder<I, L>
 {
     fn decode_strings<'s>(
-        &self,
-        strings: impl Iterator<Item = super::types::StringOccurrence<'s>>,
-        mut emit: impl FnMut(ryo_language::Position, Option<Unquoted<'s>>),
-    ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(StringDecoder.decode_strings)
-            )));
-        for super::types::StringOccurrence { at, literal } in strings {
-            emit(at, self.literals.unquoted(literal));
-        }
-        self.instruments.leave(start, &[]);
+        &'s self,
+        strings: impl Iterator<Item = super::types::StringOccurrence<'s>> + 's,
+    ) -> impl Iterator<Item = (ryo_language::Position, Option<Unquoted<'s>>)> + 's {
+        let measurement = self.instruments.span(ryo_language::PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(StringDecoder.decode_strings)
+        )));
+        strings.map(move |super::types::StringOccurrence { at, literal }| {
+            let _span = &measurement;
+            (at, self.literals.unquoted(literal))
+        })
     }
 }

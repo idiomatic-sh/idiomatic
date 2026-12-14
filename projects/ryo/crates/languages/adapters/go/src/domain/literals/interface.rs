@@ -12,8 +12,7 @@ pub(crate) trait Literals {
 pub(crate) trait DecodeStrings {
     /// Forwards one result per spelling in order, including non-text values.
     fn decode_strings<'s>(
-        &self,
-        strings: impl Iterator<Item = super::types::StringOccurrence<'s>>,
-        emit: impl FnMut(ryo_language::Position, Option<Unquoted<'s>>),
-    );
+        &'s self,
+        strings: impl Iterator<Item = super::types::StringOccurrence<'s>> + 's,
+    ) -> impl Iterator<Item = (ryo_language::Position, Option<Unquoted<'s>>)> + 's;
 }

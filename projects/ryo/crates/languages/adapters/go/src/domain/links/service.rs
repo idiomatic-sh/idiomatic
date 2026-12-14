@@ -50,6 +50,19 @@ fn joined(root: Directory<'_>, rest: Rest<'_>) -> Located {
 }
 
 impl Links for LinksService {
+    fn named_symbol(
+        &self,
+        symbols: &mut ryo_language::Symbols,
+        text: ryo_language::NameText<'_>,
+    ) -> ryo_language::Symbol {
+        use ryo_language::SymbolTable as _;
+        ryo_language::SymbolTableService.intern_derived(
+            symbols,
+            ryo_language::ByteSlice::from(&[][..]),
+            text,
+        )
+    }
+
     type Resolver<I: ryo_language::Instruments> = LinkResolver<I>;
 
     fn resolver<I>(&self, instruments: I) -> Self::Resolver<I>

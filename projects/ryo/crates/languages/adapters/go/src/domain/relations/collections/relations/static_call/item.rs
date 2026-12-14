@@ -3,7 +3,7 @@
 
 use crate::domain::file_view::interface::FileViewServicePort;
 
-use crate::domain::go_names::interface::WriteNames;
+use crate::domain::go_names::interface::GoNamesServicePort;
 use ryo_language::FillItem;
 use ryo_language::StaticCall;
 
@@ -30,7 +30,7 @@ impl<I, V, R> StaticCallItem<I, V, R> {
 impl<
     I: ryo_language::Instruments,
     V: FileViewServicePort<I> + Send + Sync + 'static,
-    R: WriteNames + Send + Sync + 'static,
+    R: GoNamesServicePort + Send + Sync + 'static,
 > FillItem for StaticCallItem<I, V, R>
 {
     type Instruments = I;
@@ -44,7 +44,7 @@ impl<
             rows: &mut impl ryo_language::Rows<ryo_language::StaticCallRow>,
         ) {
             let words = self.views.words(words, file.scratch);
-            self.reader.static_call_rows(&file.tree, &words, rows);
+            for row in self.reader.static_call_rows(&file.tree, &words) { rows.write(row); }
         }
     }
 }

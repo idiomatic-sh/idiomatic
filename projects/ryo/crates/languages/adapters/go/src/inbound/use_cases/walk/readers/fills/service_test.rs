@@ -3,7 +3,6 @@
 use super::interface::FillsServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::definitions::types::DeclarationReaders;
-use crate::domain::go_names::service::GoNamesService;
 use crate::domain::relations::collections::relations::fixtures::contract;
 use crate::fixtures::contract::QuietKit;
 use ryo_language::{AbsenceCause, Cells as _, Comment, Coverage, Relation};
@@ -66,7 +65,7 @@ fn succeeds() {
     let readers = crate::factory::relation_readers(
         &QuietKit,
         &crate::domain::string_token::factory::new(QuietKit),
-        || GoNamesService,
+        ryo_language::TermsService,
         crate::domain::file_view::factory::new(QuietKit, |file, at| {
             ryo_language::CellsService.node_id(file, at)
         }),
@@ -133,7 +132,7 @@ fn measured_rows(input: &str) -> [usize; 4] {
                 QuietKit,
                 crate::domain::language::factory::new(QuietKit),
                 crate::domain::string_token::factory::new(QuietKit),
-                || GoNamesService,
+                ryo_language::TermsService,
                 traversal.clone(),
                 kit,
                 crate::domain::roles::factory::new(

@@ -1,6 +1,5 @@
 //! The contracts of the language over its own ports, for this crate's unit tests.
 
-use crate::domain::go_names::service::GoNamesService;
 use crate::domain::links::types::Linked;
 use crate::fixtures::contract::QuietKit;
 use ryo_language::ProjectInputsServicePort as _;
@@ -41,7 +40,7 @@ where
     crate::factory::build_walk(
         worker,
         crate::domain::language::factory::new,
-        || GoNamesService,
+        ryo_language::TermsService,
         crate::domain::string_token::factory::new,
     )
     .worker()
@@ -79,8 +78,23 @@ pub(crate) fn selected_walk()
     crate::factory::build_walk(
         QuietKit,
         |_| SelectedFile,
-        || GoNamesService,
+        ryo_language::TermsService,
         crate::domain::string_token::factory::new,
     )
     .worker()
+}
+
+/// Bind the production name reader for isolated domain contracts.
+pub(crate) fn names()
+-> impl crate::domain::go_names::interface::GoNamesServicePort + Clone + Send + Sync + 'static {
+    crate::domain::go_names::factory::new(
+        QuietKit,
+        ryo_language::TermsService,
+        crate::domain::string_token::factory::new(QuietKit),
+        crate::domain::literals::factory::new(
+            QuietKit,
+            crate::domain::literals::service::LiteralsService,
+        ),
+        crate::domain::scope_lookup::factory::new(QuietKit),
+    )
 }

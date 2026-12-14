@@ -9,6 +9,13 @@ use ryo_language::{ByteSpan, FileId, FilePath, ManifestInput};
 
 /// Operations for resolving cross-file Go package import links.
 pub(crate) trait Links {
+    /// Intern a spelling in the linked project's symbol table.
+    fn named_symbol(
+        &self,
+        symbols: &mut ryo_language::Symbols,
+        text: ryo_language::NameText<'_>,
+    ) -> ryo_language::Symbol;
+
     /// Resolver constructed at provider link time.
     type Resolver<I: ryo_language::Instruments>: ResolveLinks;
 

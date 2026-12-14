@@ -1,7 +1,7 @@
 //! Implementation of `SpecsServicePort`.
 
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
-use crate::domain::go_names::interface::GoNames;
+use crate::domain::go_names::interface::GoNamesServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::spec_lookup::interface::SpecLookupServicePort;
 use crate::domain::syntax::service::{kind, nodes, parent};
@@ -19,7 +19,9 @@ pub(super) struct SpecsService<I, R, N> {
     /// Name resolution.
     names: N,
 }
-impl<I: ryo_language::Instruments, R: SpecLookupServicePort, N: GoNames> SpecsService<I, R, N> {
+impl<I: ryo_language::Instruments, R: SpecLookupServicePort, N: GoNamesServicePort>
+    SpecsService<I, R, N>
+{
     /// Bind once per worker.
     pub(super) const fn new(instruments: I, specs: R, names: N) -> Self {
         Self {
@@ -91,7 +93,7 @@ impl<I: ryo_language::Instruments, R: SpecLookupServicePort, N: GoNames> SpecsSe
     }
 }
 
-impl<I: ryo_language::Instruments, R: SpecLookupServicePort, N: GoNames>
+impl<I: ryo_language::Instruments, R: SpecLookupServicePort, N: GoNamesServicePort>
     super::interface::SpecsServicePort for SpecsService<I, R, N>
 {
     fn resolves_rows<'a>(

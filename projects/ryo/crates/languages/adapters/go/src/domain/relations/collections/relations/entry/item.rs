@@ -6,7 +6,7 @@
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileViewServicePort;
 
-use crate::domain::go_names::interface::GoNames;
+use crate::domain::go_names::interface::GoNamesServicePort;
 use crate::domain::modules::interface::Modules as _;
 use crate::domain::modules::service::ModulesService;
 use crate::domain::syntax::service::{kind_bits, node_cell, span_of, written};
@@ -39,7 +39,7 @@ impl<I, V, R> EntryItem<I, V, R> {
 impl<
     I: ryo_language::Instruments,
     V: FileViewServicePort<I> + Send + Sync + 'static,
-    R: GoNames + Send + Sync + 'static,
+    R: GoNamesServicePort + Send + Sync + 'static,
 > FillItem for EntryItem<I, V, R>
 {
     type Instruments = I;

@@ -2,7 +2,6 @@
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::WalkedTree;
-use crate::domain::go_names::service::GoNamesService;
 use crate::fixtures::contract::QuietKit;
 use ryo_language::{Count, Position};
 type Input = &'static str;
@@ -58,7 +57,7 @@ fn subject(source: Input) -> Value {
     let raw = crate::factory::build_walk(
         QuietKit,
         crate::domain::language::factory::new,
-        || GoNamesService,
+        ryo_language::TermsService,
         |kit| RawStrings(crate::domain::string_token::factory::new(kit)),
     )
     .worker();

@@ -4,7 +4,6 @@ use super::interface::Slots as _;
 use super::types::{FieldSlot, Referencing};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::WalkedTree;
-use crate::domain::go_names::service::GoNamesService;
 use crate::domain::modfile::types::GoTreeWriter;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::interface::Output as _;
@@ -58,7 +57,7 @@ fn subject(parent_kind: Input) -> Value {
     let ident = Position::from(1_u32);
     let slots = super::factory::new(
         QuietKit,
-        GoNamesService,
+        crate::fixtures::contracts::names(),
         crate::domain::definitions::types::DeclarationReaders {
             fields: crate::domain::fields::factory::new(QuietKit),
             scopes: crate::domain::scope_lookup::factory::new(QuietKit),

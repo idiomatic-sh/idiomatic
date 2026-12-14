@@ -1,7 +1,7 @@
 //! Implementation of `SignaturesServicePort`.
 
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
-use crate::domain::go_names::interface::GoNames;
+use crate::domain::go_names::interface::GoNamesServicePort;
 use crate::domain::go_names::types::Unresolved;
 use crate::domain::nodes::types::Node;
 use crate::domain::signature_lookup::constants::{PARAMETER, RECEIVER, RESULT, VARIADIC};
@@ -45,7 +45,7 @@ pub(super) struct SignaturesService<I, R, N> {
     /// Name resolution.
     names: N,
 }
-impl<I: ryo_language::Instruments, R: SignatureLookupServicePort, N: GoNames>
+impl<I: ryo_language::Instruments, R: SignatureLookupServicePort, N: GoNamesServicePort>
     SignaturesService<I, R, N>
 {
     /// Bind once per worker.
@@ -117,7 +117,7 @@ impl<I: ryo_language::Instruments, R: SignatureLookupServicePort, N: GoNames>
     }
 }
 
-impl<I: ryo_language::Instruments, R: SignatureLookupServicePort, N: GoNames>
+impl<I: ryo_language::Instruments, R: SignatureLookupServicePort, N: GoNamesServicePort>
     super::interface::SignaturesServicePort for SignaturesService<I, R, N>
 {
     fn function_rows<'a>(

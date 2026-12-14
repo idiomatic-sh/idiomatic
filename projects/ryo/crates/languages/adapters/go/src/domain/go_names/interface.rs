@@ -1,13 +1,11 @@
 //! Contract for the `names` domain concept.
 
-use super::types::{Blankness, Callee, Dottedness, Unresolved};
+use super::types::{Blankness, Dottedness, Unresolved};
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
-use ryo_language::{Flag, NameText, Position, Symbol, Symbols};
+use ryo_language::{Flag, NameText, Position, Symbol};
 
 /// Operations for deriving interned names, comments, directives, and unresolved symbols in Go.
-pub(crate) trait GoNames {
-    /// Interns a derived name into a project-level `Symbols` table.
-    fn named_symbol(&self, symbols: &mut Symbols, text: NameText<'_>) -> Symbol;
+pub(crate) trait GoNamesServicePort {
     /// Returns the declared unknown symbol for `reason`.
     fn unknown(&self, reason: Unresolved) -> Symbol;
     /// Classifies whether `at` writes a static dotted name.
@@ -23,18 +21,6 @@ pub(crate) trait GoNames {
         symbols: &WalkWords<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Option<Symbol>;
-    /// Interns a string literal, or returns `Unresolved::NotText`.
-    fn string_or_unknown(
-        &self,
-        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
-        decoded: Option<crate::domain::literals::types::Unquoted<'_>>,
-    ) -> Symbol;
-    /// Returns `Flag::Raised` if the string literal at `at` is an import specifier.
-    fn specifier(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Flag;
     /// Returns the local binding name of an `ImportSpec`.
     fn import_binding(
         &self,
@@ -69,12 +55,6 @@ pub(crate) trait GoNames {
         symbols: &WalkWords<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Option<Symbol>;
-    /// Classifies a call expression's callee.
-    fn callee_of(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        callee: Position,
-    ) -> Callee;
     /// Strips comment delimiters and interns the inner comment text.
     fn comment_text(
         &self,
@@ -94,49 +74,28 @@ pub(crate) trait GoNames {
         symbols: &WalkWords<'_, impl ryo_language::Instruments>,
         text: NameText<'_>,
     ) -> Symbol;
-    /// Iterates the argument expression positions of a call expression.
-    fn arguments_of<'a>(
-        &self,
-        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
-        call: Position,
-    ) -> impl Iterator<Item = Position> + 'a;
-    /// Returns the direct identifier symbol passed by a call argument, or `NO_SYMBOL`.
-    fn passed(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
-        argument: Position,
-    ) -> Symbol;
-}
-
-/// Stream the rows of the requested relation in syntax order.
-pub(crate) trait WriteNames {
     /// Stream static import rows from one Go file.
-    fn static_import_rows(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        words: &WalkWords<'_, impl ryo_language::Instruments>,
-        rows: &mut impl ryo_language::Rows<ryo_language::StaticImportRow>,
-    );
+    fn static_import_rows<'a>(
+        &'a self,
+        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
+        words: &'a WalkWords<'_, impl ryo_language::Instruments>,
+    ) -> impl Iterator<Item = ryo_language::StaticImportRow> + 'a;
     /// Stream static call rows from one Go file.
-    fn static_call_rows(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        words: &WalkWords<'_, impl ryo_language::Instruments>,
-        rows: &mut impl ryo_language::Rows<ryo_language::StaticCallRow>,
-    );
+    fn static_call_rows<'a>(
+        &'a self,
+        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
+        words: &'a WalkWords<'_, impl ryo_language::Instruments>,
+    ) -> impl Iterator<Item = ryo_language::StaticCallRow> + 'a;
     /// Stream call argument rows from one Go file.
-    fn call_argument_rows(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        words: &WalkWords<'_, impl ryo_language::Instruments>,
-        rows: &mut impl ryo_language::Rows<ryo_language::CallArgumentRow>,
-    );
+    fn call_argument_rows<'a>(
+        &'a self,
+        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
+        words: &'a WalkWords<'_, impl ryo_language::Instruments>,
+    ) -> impl Iterator<Item = ryo_language::CallArgumentRow> + 'a;
     /// Stream string literal rows from one Go file.
-    fn string_literal_rows(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        words: &WalkWords<'_, impl ryo_language::Instruments>,
-        rows: &mut impl ryo_language::Rows<ryo_language::StringLiteralRow>,
-    );
+    fn string_literal_rows<'a>(
+        &'a self,
+        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
+        words: &'a WalkWords<'_, impl ryo_language::Instruments>,
+    ) -> impl Iterator<Item = ryo_language::StringLiteralRow> + 'a;
 }

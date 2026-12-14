@@ -3,8 +3,6 @@
 use super::constants::{
     FILE_ORIGIN, INVALID_MODULE, INVALID_WORKSPACE, MODULE_SCHEMA, PARSE, WORKSPACE_SCHEMA,
 };
-use crate::domain::go_names::interface::GoNames as _;
-use crate::domain::go_names::service::GoNamesService;
 use crate::domain::links::interface::Links as _;
 use crate::domain::links::service::LinksService;
 use crate::domain::links::types::Linked;
@@ -24,17 +22,17 @@ ryo_language::reads! {
             row {
                 file: value(diagnosis.file),
                 span: value(ByteSpan { start: Offset::from(0), end: Offset::from(0) }),
-                location_kind: value(GoNamesService.named_symbol(symbols, NameText::from(FILE_ORIGIN))),
-                phase: value(GoNamesService.named_symbol(symbols, NameText::from(PARSE))),
-                schema: value(GoNamesService.named_symbol(symbols, NameText::from(match diagnosis.manifest {
+                location_kind: value(LinksService.named_symbol(symbols, NameText::from(FILE_ORIGIN))),
+                phase: value(LinksService.named_symbol(symbols, NameText::from(PARSE))),
+                schema: value(LinksService.named_symbol(symbols, NameText::from(match diagnosis.manifest {
                     Manifestness::Workspace => WORKSPACE_SCHEMA,
                     Manifestness::Module | Manifestness::Other => MODULE_SCHEMA,
                 }))),
-                code: value(GoNamesService.named_symbol(symbols, NameText::from(match diagnosis.manifest {
+                code: value(LinksService.named_symbol(symbols, NameText::from(match diagnosis.manifest {
                     Manifestness::Workspace => INVALID_WORKSPACE,
                     Manifestness::Module | Manifestness::Other => INVALID_MODULE,
                 }))),
-                message: value(GoNamesService.named_symbol(symbols, NameText::from(diagnosis.reason.0.as_ref()))),
+                message: value(LinksService.named_symbol(symbols, NameText::from(diagnosis.reason.0.as_ref()))),
             }
         }
     }

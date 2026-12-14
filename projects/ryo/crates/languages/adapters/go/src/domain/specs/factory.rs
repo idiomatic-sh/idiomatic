@@ -1,5 +1,5 @@
 //! Bind the resolutions projection.
-use crate::domain::go_names::interface::GoNames;
+use crate::domain::go_names::interface::GoNamesServicePort;
 use crate::domain::spec_lookup::interface::SpecLookupServicePort;
 
 use super::interface::SpecsServicePort;
@@ -7,7 +7,7 @@ use super::interface::SpecsServicePort;
 pub(crate) fn new(
     instruments: impl ryo_language::Instruments,
     reader: impl SpecLookupServicePort + Send + Sync + 'static,
-    names: impl GoNames + Send + Sync + 'static,
+    names: impl GoNamesServicePort + Send + Sync + 'static,
 ) -> impl SpecsServicePort + Send + Sync + 'static {
     super::service::SpecsService::new(instruments, reader, names)
 }

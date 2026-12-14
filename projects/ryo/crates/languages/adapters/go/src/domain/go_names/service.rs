@@ -1,7 +1,7 @@
-//! Implementation of `Names`.
+//! Interpret Go names and project their relation rows.
 
 use super::constants::{BLANK, DOT};
-use super::interface::GoNames;
+use super::interface::GoNamesServicePort;
 use super::types::{Blankness, Callee, Dottedness, NameAdjacency, Placement, Unresolved};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{DottedBuffer, WalkWords, WalkedTree};
@@ -20,14 +20,7 @@ use crate::domain::tokens::constants::{BLOCK_COMMENT_CLOSE, BLOCK_COMMENT_OPEN, 
 use crate::domain::tokens::types::Token;
 use ryo_language::Integer;
 use ryo_language::TreeRead as _;
-use ryo_language::{
-    ByteSlice, Flag, NO_SYMBOL, NameText, Position, Symbol, SymbolTable as _, SymbolTableService,
-    Symbols, Terms as _, TermsService, UnknownReason,
-};
-
-/// Stateless service implementing `GoNames`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct GoNamesService;
+use ryo_language::{Flag, NO_SYMBOL, NameText, Position, Symbol, UnknownReason};
 
 /// The node an expression is a selection or an instantiation of: its operand.
 fn operand(
@@ -132,11 +125,132 @@ fn adjacency(
     }
 }
 
-impl GoNames for GoNamesService {
-    fn named_symbol(&self, symbols: &mut Symbols, text: NameText<'_>) -> Symbol {
-        SymbolTableService.intern_derived(symbols, ByteSlice::from(&[][..]), text)
+/// Worker-bound reader for Go names.
+#[derive(Clone, Debug)]
+pub(super) struct GoNamesService<I, N, T, D, C> {
+    /// Worker-selected enclosing scope reader.
+    scopes: C,
+    /// Recorder selected at worker construction.
+    instruments: I,
+    /// Worker-selected unknown symbol encoding.
+    terms: N,
+    /// Selected string reader shared by imports and literals.
+    tokens: T,
+    /// Decoder bound at worker construction.
+    decoder: D,
+}
+impl<I: ryo_language::Instruments, N, T, D, C> GoNamesService<I, N, T, D, C> {
+    /// Bind this reader once for the worker.
+    pub(super) const fn new(instruments: I, terms: N, tokens: T, decoder: D, scopes: C) -> Self {
+        Self {
+            scopes,
+            instruments,
+            terms,
+            tokens,
+            decoder,
+        }
+    }
+}
+impl<
+    I: ryo_language::Instruments,
+    N: ryo_language::Terms,
+    T: StringTokenServicePort,
+    D: DecodeStrings,
+    C: ScopeLookupServicePort,
+> GoNamesService<I, N, T, D, C>
+{
+    /// Resolve the identifier passed by an argument, peeling parentheses and indirection.
+    fn passed(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
+        argument: Position,
+    ) -> Symbol {
+        let mut current = argument;
+        loop {
+            match kind(tree, current) {
+                Kind::Node(Node::Ident) => {
+                    return self.name_of(tree, symbols, current).unwrap_or(NO_SYMBOL);
+                }
+                Kind::Node(Node::ParenExpr | Node::StarExpr) => {}
+                Kind::Node(Node::UnaryExpr) if token(tree, current, Token::And).is_some() => {}
+                Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => return NO_SYMBOL,
+            }
+            match nodes(tree, current).next() {
+                Some(inner) => current = inner,
+                None => return NO_SYMBOL,
+            }
+        }
+    }
+    /// Intern decoded text or record a non-text literal.
+    fn string_or_unknown(
+        &self,
+        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
+        decoded: Option<crate::domain::literals::types::Unquoted<'_>>,
+    ) -> Symbol {
+        decoded.map_or_else(
+            || self.unknown(Unresolved::NotText),
+            |decoded| word(symbols, NameText::from(decoded.0.as_ref())),
+        )
     }
 
+    /// Identify strings declaring an import path.
+    fn specifier(tree: &WalkedTree<'_, impl ryo_language::Instruments>, at: Position) -> Flag {
+        if kind(tree, parent(tree, at)) == Kind::Node(Node::ImportSpec) {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
+    }
+
+    /// Distinguish conversions from named and dynamic calls.
+    fn callee_of(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        callee: Position,
+    ) -> Callee {
+        if matches!(
+            kind(tree, callee),
+            Kind::Node(
+                Node::ArrayType
+                    | Node::MapType
+                    | Node::ChanType
+                    | Node::FuncType
+                    | Node::StructType
+                    | Node::InterfaceType,
+            )
+        ) {
+            Callee::Conversion
+        } else if self.dottedness(tree, callee) == Dottedness::Dotted {
+            Callee::Named
+        } else {
+            Callee::Dynamic
+        }
+    }
+
+    /// Resolve an import's target through the selected token reader.
+    fn import_target(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Option<Symbol> {
+        let path = nodes(tree, at).last()?;
+        let decoded = self
+            .tokens
+            .string_token(tree, path)
+            .and_then(|tok| decoded_at(tree, tok));
+        Some(self.string_or_unknown(symbols, decoded))
+    }
+}
+impl<
+    I: ryo_language::Instruments,
+    N: ryo_language::Terms,
+    T: StringTokenServicePort,
+    D: DecodeStrings,
+    C: ScopeLookupServicePort,
+> GoNamesServicePort for GoNamesService<I, N, T, D, C>
+{
     fn unknown(&self, reason: Unresolved) -> Symbol {
         let code = match reason {
             Unresolved::DynamicCallee => 32_u8,
@@ -146,7 +260,7 @@ impl GoNames for GoNamesService {
             Unresolved::Unnamed => 36_u8,
             Unresolved::AmbiguousKey => 37_u8,
         };
-        TermsService.unknown_symbol(UnknownReason::from(code))
+        self.terms.unknown_symbol(UnknownReason::from(code))
     }
 
     fn dottedness(
@@ -189,29 +303,6 @@ impl GoNames for GoNamesService {
         name.0.clear();
         push_dotted(tree, &mut name, at);
         Some(word(symbols, NameText::from(name.0.as_str())))
-    }
-
-    fn string_or_unknown(
-        &self,
-        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
-        decoded: Option<crate::domain::literals::types::Unquoted<'_>>,
-    ) -> Symbol {
-        decoded.map_or_else(
-            || self.unknown(Unresolved::NotText),
-            |decoded| word(symbols, NameText::from(decoded.0.as_ref())),
-        )
-    }
-
-    fn specifier(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Flag {
-        if kind(tree, parent(tree, at)) == Kind::Node(Node::ImportSpec) {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        }
     }
 
     fn import_binding(
@@ -283,30 +374,6 @@ impl GoNames for GoNamesService {
         self.dotted(tree, symbols, at)
     }
 
-    fn callee_of(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        callee: Position,
-    ) -> Callee {
-        if matches!(
-            kind(tree, callee),
-            Kind::Node(
-                Node::ArrayType
-                    | Node::MapType
-                    | Node::ChanType
-                    | Node::FuncType
-                    | Node::StructType
-                    | Node::InterfaceType,
-            )
-        ) {
-            Callee::Conversion
-        } else if self.dottedness(tree, callee) == Dottedness::Dotted {
-            Callee::Named
-        } else {
-            Callee::Dynamic
-        }
-    }
-
     fn comment_text(
         &self,
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
@@ -366,229 +433,128 @@ impl GoNames for GoNamesService {
         word(symbols, text)
     }
 
-    fn arguments_of<'a>(
-        &self,
+    fn static_import_rows<'a>(
+        &'a self,
         tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
-        call: Position,
-    ) -> impl Iterator<Item = Position> + 'a {
-        nodes(tree, call).skip(1)
-    }
-
-    fn passed(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
-        argument: Position,
-    ) -> Symbol {
-        let mut current = argument;
-        loop {
-            match kind(tree, current) {
-                Kind::Node(Node::Ident) => {
-                    return self.name_of(tree, symbols, current).unwrap_or(NO_SYMBOL);
-                }
-                Kind::Node(Node::ParenExpr | Node::StarExpr) => {}
-                Kind::Node(Node::UnaryExpr) if token(tree, current, Token::And).is_some() => {}
-                Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => return NO_SYMBOL,
-            }
-            match nodes(tree, current).next() {
-                Some(inner) => current = inner,
-                None => return NO_SYMBOL,
-            }
-        }
-    }
-}
-
-/// Worker-bound reader for Go names.
-#[derive(Debug)]
-pub(super) struct NameWriter<I, N, T, D, C> {
-    /// Worker-selected enclosing scope reader.
-    scopes: C,
-    /// Recorder selected at worker construction.
-    instruments: I,
-    /// Worker-selected names.
-    names: N,
-    /// Selected string reader shared by imports and literals.
-    tokens: T,
-    /// Decoder bound at worker construction.
-    decoder: D,
-}
-impl<I, N, T, D, C> NameWriter<I, N, T, D, C> {
-    /// Bind this reader once for the worker.
-    pub(super) const fn new(instruments: I, names: N, tokens: T, decoder: D, scopes: C) -> Self {
-        Self {
-            scopes,
-            instruments,
-            names,
-            tokens,
-            decoder,
-        }
-    }
-}
-impl<I, N: GoNames, T: StringTokenServicePort, D, C> NameWriter<I, N, T, D, C> {
-    /// Resolve an import's target through the selected token reader.
-    fn import_target(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        symbols: &WalkWords<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Option<Symbol> {
-        let path = nodes(tree, at).last()?;
-        let decoded = self
-            .tokens
-            .string_token(tree, path)
-            .and_then(|tok| decoded_at(tree, tok));
-        Some(self.names.string_or_unknown(symbols, decoded))
-    }
-}
-impl<
-    I: ryo_language::Instruments,
-    N: GoNames,
-    T: StringTokenServicePort,
-    D: DecodeStrings,
-    C: ScopeLookupServicePort,
-> super::interface::WriteNames for NameWriter<I, N, T, D, C>
-{
-    fn static_import_rows(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        words: &WalkWords<'_, impl ryo_language::Instruments>,
-        rows: &mut impl ryo_language::Rows<ryo_language::StaticImportRow>,
-    ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(NameWriter.static_import_rows)
-            )));
-        for &at in tree
-            .table
+        words: &'a WalkWords<'_, impl ryo_language::Instruments>,
+    ) -> impl Iterator<Item = ryo_language::StaticImportRow> + 'a {
+        let measurement = self.instruments.span(ryo_language::PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(NameWriter.static_import_rows)
+        )));
+        tree.table
             .ids_of_kind(kind_bits(Kind::Node(Node::ImportSpec)))
-        {
-            let Some(target) = self.import_target(tree, words, at) else {
-                continue;
-            };
-            rows.write(ryo_language::StaticImportRow {
-                occurrence: node_cell(tree, at),
-                owner: self.scopes.owner(tree, at),
-                binding: self.names.import_binding(tree, words, at),
-                target,
-                file: tree.file,
-                span: span_of(tree, at),
-            });
-        }
-        self.instruments.leave(start, &[]);
-    }
-    fn static_call_rows(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        words: &WalkWords<'_, impl ryo_language::Instruments>,
-        rows: &mut impl ryo_language::Rows<ryo_language::StaticCallRow>,
-    ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(NameWriter.static_call_rows)
-            )));
-        for &at in tree
-            .table
-            .ids_of_kind(kind_bits(Kind::Node(Node::CallExpr)))
-        {
-            let Some(callee) = nodes(tree, at).next() else {
-                continue;
-            };
-            let target = match self.names.callee_of(tree, callee) {
-                Callee::Named => {
-                    let Some(target) = self.names.dotted(tree, words, callee) else {
-                        continue;
-                    };
-                    target
-                }
-                Callee::Dynamic => self.names.unknown(Unresolved::DynamicCallee),
-                Callee::Conversion => continue,
-            };
-            rows.write(ryo_language::StaticCallRow {
-                occurrence: node_cell(tree, at),
-                owner: self.scopes.owner(tree, at),
-                target,
-                file: tree.file,
-                span: span_of(tree, callee),
-            });
-        }
-        self.instruments.leave(start, &[]);
-    }
-    fn call_argument_rows(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        words: &WalkWords<'_, impl ryo_language::Instruments>,
-        rows: &mut impl ryo_language::Rows<ryo_language::CallArgumentRow>,
-    ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(NameWriter.call_argument_rows)
-            )));
-        for &at in tree
-            .table
-            .ids_of_kind(kind_bits(Kind::Node(Node::CallExpr)))
-        {
-            let Some(callee) = nodes(tree, at).next() else {
-                continue;
-            };
-            if self.names.callee_of(tree, callee) == Callee::Conversion {
-                continue;
-            }
-            for (position, argument) in self.names.arguments_of(tree, at).enumerate() {
-                rows.write(ryo_language::CallArgumentRow {
-                    call: node_cell(tree, at),
-                    position: Integer::from(i64::try_from(position).unwrap_or(i64::MAX)),
-                    expression: node_cell(tree, argument),
-                    passes: self.names.passed(tree, words, argument),
+            .iter()
+            .filter_map(move |&at| {
+                let _span = &measurement;
+                let target = self.import_target(tree, words, at)?;
+                Some(ryo_language::StaticImportRow {
+                    occurrence: node_cell(tree, at),
+                    owner: self.scopes.owner(tree, at),
+                    binding: self.import_binding(tree, words, at),
+                    target,
                     file: tree.file,
-                    span: span_of(tree, argument),
-                });
-            }
-        }
-        self.instruments.leave(start, &[]);
+                    span: span_of(tree, at),
+                })
+            })
     }
-    fn string_literal_rows(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        words: &WalkWords<'_, impl ryo_language::Instruments>,
-        rows: &mut impl ryo_language::Rows<ryo_language::StringLiteralRow>,
-    ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(NameWriter.string_literal_rows)
-            )));
+    fn static_call_rows<'a>(
+        &'a self,
+        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
+        words: &'a WalkWords<'_, impl ryo_language::Instruments>,
+    ) -> impl Iterator<Item = ryo_language::StaticCallRow> + 'a {
+        let measurement = self.instruments.span(ryo_language::PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(NameWriter.static_call_rows)
+        )));
+        tree.table
+            .ids_of_kind(kind_bits(Kind::Node(Node::CallExpr)))
+            .iter()
+            .filter_map(move |&at| {
+                let _span = &measurement;
+                let callee = nodes(tree, at).next()?;
+                let target = match self.callee_of(tree, callee) {
+                    Callee::Named => self.dotted(tree, words, callee)?,
+                    Callee::Dynamic => self.unknown(Unresolved::DynamicCallee),
+                    Callee::Conversion => return None,
+                };
+                Some(ryo_language::StaticCallRow {
+                    occurrence: node_cell(tree, at),
+                    owner: self.scopes.owner(tree, at),
+                    target,
+                    file: tree.file,
+                    span: span_of(tree, callee),
+                })
+            })
+    }
+    fn call_argument_rows<'a>(
+        &'a self,
+        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
+        words: &'a WalkWords<'_, impl ryo_language::Instruments>,
+    ) -> impl Iterator<Item = ryo_language::CallArgumentRow> + 'a {
+        let measurement = self.instruments.span(ryo_language::PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(NameWriter.call_argument_rows)
+        )));
+        tree.table
+            .ids_of_kind(kind_bits(Kind::Node(Node::CallExpr)))
+            .iter()
+            .filter(move |&&at| {
+                let _span = &measurement;
+                nodes(tree, at)
+                    .next()
+                    .is_some_and(|callee| self.callee_of(tree, callee) != Callee::Conversion)
+            })
+            .flat_map(move |&at| {
+                nodes(tree, at)
+                    .skip(1)
+                    .enumerate()
+                    .map(move |(position, argument)| ryo_language::CallArgumentRow {
+                        call: node_cell(tree, at),
+                        position: Integer::from(i64::try_from(position).unwrap_or(i64::MAX)),
+                        expression: node_cell(tree, argument),
+                        passes: self.passed(tree, words, argument),
+                        file: tree.file,
+                        span: span_of(tree, argument),
+                    })
+            })
+    }
+    fn string_literal_rows<'a>(
+        &'a self,
+        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
+        words: &'a WalkWords<'_, impl ryo_language::Instruments>,
+    ) -> impl Iterator<Item = ryo_language::StringLiteralRow> + 'a {
+        let measurement = self.instruments.span(ryo_language::PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(NameWriter.string_literal_rows)
+        )));
         let strings = tree
             .table
             .ids_of_kind(kind_bits(Kind::Node(Node::BasicLit)))
             .iter()
-            .filter_map(|&at| {
+            .filter_map(move |&at| {
                 let token = self.tokens.string_token(tree, at)?;
                 Some(StringOccurrence {
                     at,
                     literal: Written(written(tree, token).0),
                 })
             });
-        self.decoder.decode_strings(strings, |at, decoded| {
-            rows.write(ryo_language::StringLiteralRow {
-                occurrence: node_cell(tree, at),
-                owner: self.scopes.owner(tree, at),
-                value: self.names.string_or_unknown(words, decoded),
-                file: tree.file,
-                span: span_of(tree, at),
-                import: self.names.specifier(tree, at),
-            });
-        });
-        self.instruments.leave(start, &[]);
+        self.decoder
+            .decode_strings(strings)
+            .map(move |(at, decoded)| {
+                let _span = &measurement;
+                ryo_language::StringLiteralRow {
+                    occurrence: node_cell(tree, at),
+                    owner: self.scopes.owner(tree, at),
+                    value: self.string_or_unknown(words, decoded),
+                    file: tree.file,
+                    span: span_of(tree, at),
+                    import: Self::specifier(tree, at),
+                }
+            })
     }
 }

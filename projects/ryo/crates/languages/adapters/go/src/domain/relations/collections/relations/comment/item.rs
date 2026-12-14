@@ -3,7 +3,7 @@
 
 use crate::domain::file_view::interface::FileViewServicePort;
 
-use crate::domain::go_names::interface::GoNames;
+use crate::domain::go_names::interface::GoNamesServicePort;
 use crate::domain::syntax::service::{kind_bits, node_cell, span_of};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
@@ -33,7 +33,7 @@ impl<I, V, R> CommentItem<I, V, R> {
 impl<
     I: ryo_language::Instruments,
     V: FileViewServicePort<I> + Send + Sync + 'static,
-    R: GoNames + Send + Sync + 'static,
+    R: GoNamesServicePort + Send + Sync + 'static,
 > FillItem for CommentItem<I, V, R>
 {
     type Instruments = I;
