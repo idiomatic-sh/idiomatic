@@ -17,16 +17,16 @@ use crate::domain::model_names::types::FactWords;
 use crate::domain::model_view::types::ModelRead;
 use ruff_python_ast::{AnyNodeRef, TypeParam};
 use ryo_language::{Dictionary, Integer, LookupScopeRow, NameText, Position, Rows};
+use std::sync::Arc;
 
 /// Worker-bound lookup path.
-#[derive(Clone)]
 pub(super) struct LookupPathService<I, L, N, P, D, A> {
     /// Read syntax positions and lexical scopes.
     lexical: L,
     /// Look up file names and their vocabulary.
     names: N,
     /// Project lexical rows and source positions.
-    facts: P,
+    facts: Arc<P>,
     /// Read global and nonlocal redirections.
     declarations: D,
     /// Match type parameters to their definitions.
@@ -48,7 +48,7 @@ impl<
     pub(super) const fn new(
         lexical: L,
         names: N,
-        facts: P,
+        facts: Arc<P>,
         declarations: D,
         definitions: A,
         instruments: I,

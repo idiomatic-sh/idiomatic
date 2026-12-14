@@ -62,7 +62,7 @@ fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
-/// A builtin and an unresolved expression exercise both vocabulary projections.
+/// The qualified-name writer and its label batch run on the selected worker.
 #[test]
 fn qualified_names_use_the_worker_recorder() {
     use crate::domain::relations::collections::relations::fixtures::contract::{self, Source};
@@ -73,7 +73,6 @@ fn qualified_names_use_the_worker_recorder() {
     for name in [
         "ryo_python::domain::lexical_facts::service::LexicalWriter.qualified_name_rows",
         "ryo_python::domain::model_names::service::NameBatch.fixed_words",
-        "ryo_python::domain::unresolved_names::service::OriginSymbols.unknown_path",
     ] {
         let point = ryo_replay::PointProbe::new(name);
         let reader = probe(point.worker(), point.storage());

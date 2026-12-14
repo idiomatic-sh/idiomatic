@@ -8,12 +8,12 @@ pub(super) struct BindingUseItem<I, W> {
     /// Recorder selected by the worker.
     instruments: I,
     /// Whole-file projection.
-    bindings: W,
+    bindings: std::sync::Arc<W>,
 }
 
 impl<I, W> BindingUseItem<I, W> {
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I, bindings: W) -> Self {
+    pub(super) const fn new(instruments: I, bindings: std::sync::Arc<W>) -> Self {
         Self {
             instruments,
             bindings,

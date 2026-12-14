@@ -31,7 +31,6 @@ impl UnresolvedNames for UnresolvedNamesService {
 }
 
 /// The worker's measured projection of the unresolved names vocabulary.
-#[derive(Clone)]
 pub(super) struct OriginSymbolsService<I, P> {
     /// Recorder selected at worker construction.
     instruments: I,

@@ -4,8 +4,8 @@ use super::interface::{OriginSymbolsServicePort, UnresolvedNames};
 
 /// Retain the worker's vocabulary and recorder across files.
 pub(crate) fn new(
-    vocabulary: impl UnresolvedNames + Clone + Send + Sync + 'static,
+    vocabulary: impl UnresolvedNames + Send + Sync + 'static,
     instruments: impl ryo_language::Instruments,
-) -> impl OriginSymbolsServicePort + Clone + Send + Sync + 'static {
+) -> impl OriginSymbolsServicePort + Send + Sync + 'static {
     super::service::OriginSymbolsService::new(instruments, vocabulary)
 }

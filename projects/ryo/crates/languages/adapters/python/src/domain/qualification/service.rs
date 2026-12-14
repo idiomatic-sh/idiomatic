@@ -35,7 +35,6 @@ impl Qualification for QualificationService {
 }
 
 /// The worker's measured projection of the qualification vocabulary.
-#[derive(Clone)]
 pub(super) struct BuiltinWriterService<I, P> {
     /// Recorder selected at worker construction.
     instruments: I,

@@ -1,6 +1,6 @@
 //! The `unresolved_names` service's cases: the reasons are declared in their order.
 
-use super::interface::UnresolvedNames as _;
+use super::interface::{OriginSymbolsServicePort, UnresolvedNames as _};
 use super::service::UnresolvedNamesService;
 use super::types::Unresolved;
 use crate::cases::{Case, CaseName, Expect, Word, run};
@@ -50,4 +50,27 @@ fn subject((): Input) -> Result<Value, Failure> {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
+}
+
+/// Qualified paths use the reserved origin reason.
+fn check(service: &impl OriginSymbolsServicePort) {
+    let expected = ryo_language::Terms::unknown_symbol(
+        &ryo_language::TermsService,
+        ryo_language::unknown_reason_from_le_bytes([23]),
+    );
+    assert_eq!(service.unknown_path(), expected);
+}
+
+#[test]
+fn qualified_origin() {
+    const POINT: &str = "ryo_python::domain::unresolved_names::service::OriginSymbols.unknown_path";
+    let point = ryo_replay::PointProbe::new(POINT);
+    check(&super::factory::new(
+        UnresolvedNamesService,
+        crate::fixtures::contract::QuietKit,
+    ));
+    let service = super::factory::new(UnresolvedNamesService, point.worker().at_point(POINT));
+    point
+        .verify_once(|| check(&service))
+        .expect("one selected leaf clock");
 }

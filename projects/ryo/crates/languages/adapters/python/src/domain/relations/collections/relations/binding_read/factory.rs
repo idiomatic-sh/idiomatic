@@ -3,8 +3,8 @@
 /// Bind the caller's inputs for the worker's lifetime.
 pub(crate) fn new<I, W, K>(
     instruments: I,
-    bindings: W,
-    keyed: K,
+    bindings: std::sync::Arc<W>,
+    keyed: std::sync::Arc<K>,
 ) -> impl for<'a> ryo_language::KeyedFillItem<
     Instruments = I,
     Relation = ryo_language::BindingRead,

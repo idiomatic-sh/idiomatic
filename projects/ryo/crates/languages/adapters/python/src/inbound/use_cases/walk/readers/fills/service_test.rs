@@ -58,7 +58,12 @@ fn subject(input: Input) -> Value {
 fn succeeds() {
     let nodes = crate::domain::node::service::NodeService;
     let literals = crate::domain::literal_facts::service::LiteralWriter::new(nodes, QuietKit);
-    let readers = crate::factory::relation_readers(QuietKit, nodes, literals);
+    let readers = crate::factory::relation_readers(
+        QuietKit,
+        nodes,
+        literals,
+        crate::factory::lexical_facts(nodes, QuietKit),
+    );
     check(&super::factory::new(QuietKit, readers));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

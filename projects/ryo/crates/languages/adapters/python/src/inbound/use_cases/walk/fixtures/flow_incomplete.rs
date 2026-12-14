@@ -80,8 +80,11 @@ pub(in super::super) fn check_flow_incomplete_partial() -> String {
             &ryo_language::DictionaryFactory::new(QuietKit),
             &FrozenDictionary::default(),
         );
-        let reader =
-            crate::factory::direct_walk(QuietKit, crate::domain::node::service::NodeService);
+        let reader = crate::factory::direct_walk(
+            QuietKit,
+            crate::domain::node::service::NodeService,
+            crate::factory::lexical_facts(crate::domain::node::service::NodeService, QuietKit),
+        );
         let mut fact_source = ryo_language::connection::factory::new(&reader, &mut file);
         if fact_source.fills_are_complete() != FillCompleteness::Complete {
             issues.push(

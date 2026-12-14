@@ -75,7 +75,6 @@ fn refinement(word: DefinitionWord) -> NameText<'static> {
 }
 
 /// Worker-bound lexical facts.
-#[derive(Clone)]
 pub(super) struct LexicalFactsService<I, L, N, G, C, R, W, U, Q> {
     /// Read syntax positions and lexical scopes.
     lexical: L,

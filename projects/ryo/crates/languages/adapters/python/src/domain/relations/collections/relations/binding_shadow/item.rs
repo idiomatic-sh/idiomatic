@@ -9,14 +9,18 @@ pub(super) struct BindingShadowItem<I, W, K> {
     /// Recorder selected by the worker.
     instruments: I,
     /// Whole-file projection.
-    bindings: W,
+    bindings: std::sync::Arc<W>,
     /// Projection for a single key.
-    keyed: K,
+    keyed: std::sync::Arc<K>,
 }
 
 impl<I, W, K> BindingShadowItem<I, W, K> {
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I, bindings: W, keyed: K) -> Self {
+    pub(super) const fn new(
+        instruments: I,
+        bindings: std::sync::Arc<W>,
+        keyed: std::sync::Arc<K>,
+    ) -> Self {
         Self {
             instruments,
             bindings,

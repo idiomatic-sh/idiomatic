@@ -11,6 +11,7 @@ use crate::domain::lexical_facts::interface::LexicalFactsServicePort;
 use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_view::interface::BuildModel;
 use crate::domain::semantic_syntax::interface::SemanticSyntax;
+use std::sync::Arc;
 
 use crate::domain::lexical_facts::types::NameProvenance;
 
@@ -26,14 +27,13 @@ use ruff_python_ast::{AnyNodeRef, ArgOrKeyword, Arguments, Expr, ExprSubscript};
 use ryo_language::{NameText, Position};
 
 /// Worker-bound string annotations.
-#[derive(Clone)]
 pub(super) struct StringAnnotationsService<I, M, L, P, S> {
     /// Request the model parts needed for this operation.
     builder: M,
     /// Read syntax positions and lexical scopes.
     lexical: L,
     /// Project lexical rows and source positions.
-    facts: P,
+    facts: Arc<P>,
     /// Classify typing forms and their operands.
     syntax: S,
     /// Recorder selected by the provider.
@@ -49,7 +49,13 @@ impl<
 > StringAnnotationsService<I, M, L, P, S>
 {
     /// Bind the selected collaborators and recorder for this worker.
-    pub(super) const fn new(builder: M, lexical: L, facts: P, syntax: S, instruments: I) -> Self {
+    pub(super) const fn new(
+        builder: M,
+        lexical: L,
+        facts: Arc<P>,
+        syntax: S,
+        instruments: I,
+    ) -> Self {
         Self {
             builder,
             lexical,

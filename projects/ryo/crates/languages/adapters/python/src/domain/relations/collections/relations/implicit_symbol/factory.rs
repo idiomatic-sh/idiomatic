@@ -3,7 +3,7 @@
 /// Bind the caller's inputs for the worker's lifetime.
 pub(crate) fn new<I, W>(
     instruments: I,
-    lexical: W,
+    lexical: std::sync::Arc<W>,
 ) -> impl for<'a> ryo_language::FillItem<
     Instruments = I,
     Relation = ryo_language::ImplicitSymbol,

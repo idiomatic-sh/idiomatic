@@ -1,5 +1,6 @@
 //! Link or register this provider with caller-supplied dependencies.
 
+use crate::domain::lexical_facts::interface::LexicalFactsServicePort;
 use crate::domain::literal_facts::service::LiteralWriter;
 use crate::domain::model_declarations::interface::ModelDeclarations;
 use crate::domain::model_declarations::service::ModelDeclarationsService;
@@ -23,6 +24,7 @@ use crate::domain::name_facts::service::CallArgumentWriter;
 use crate::domain::numeric_literals::service::NumericLiteralWriter;
 use crate::domain::relations::collections::relations;
 use crate::domain::standard_library::service::StandardImportWriter;
+use std::sync::Arc;
 
 use crate::types::{PythonSemantics, SemanticProvider};
 
@@ -136,12 +138,13 @@ where
 pub(crate) fn direct_walk<I>(
     instruments: I,
     nodes: <PythonSemantics as SemanticProvider<I>>::Nodes,
+    lexical: Arc<impl LexicalFactsServicePort + Send + Sync + 'static>,
 ) -> crate::types::PythonWalk<I, impl FillsServicePort<I>>
 where
     I: Instruments,
 {
     let literals = LiteralWriter::new(nodes, instruments.clone());
-    let readers = relation_readers(instruments.clone(), nodes, literals.clone());
+    let readers = relation_readers(instruments.clone(), nodes, literals.clone(), lexical);
     crate::types::PythonWalk {
         nodes,
         fills: fills::factory::new(instruments.clone(), readers),
@@ -154,9 +157,8 @@ where
 pub(crate) fn lexical_facts(
     nodes: impl crate::domain::node::interface::NodeServicePort + Clone + Send + Sync + 'static,
     instruments: impl Instruments,
-) -> impl crate::domain::lexical_facts::interface::LexicalFactsServicePort + Clone + Send + Sync + 'static
-{
-    crate::domain::lexical_facts::factory::new(
+) -> Arc<impl LexicalFactsServicePort + Send + Sync + 'static> {
+    Arc::new(crate::domain::lexical_facts::factory::new(
         ModelLexicalService,
         ModelNamesService,
         nodes,
@@ -174,52 +176,46 @@ pub(crate) fn lexical_facts(
             ),
         },
         instruments,
-    )
+    ))
 }
 
 /// Share the same lexical and binding choices between whole-file and keyed reads.
-fn semantic_rows(
+pub(crate) fn semantic_rows(
     nodes: impl crate::domain::node::interface::NodeServicePort + Copy + Send + Sync + 'static,
+    lexical: Arc<impl LexicalFactsServicePort + Send + Sync + 'static>,
+    names: impl crate::domain::model_names::interface::FindName + Clone + Send + Sync + 'static,
     instruments: impl Instruments,
 ) -> (
-    impl crate::domain::lexical_facts::interface::LexicalFactsServicePort
-    + Clone
-    + Send
-    + Sync
-    + 'static,
-    impl crate::domain::binding_facts::interface::BindingFactsServicePort
-    + Clone
-    + Send
-    + Sync
-    + 'static,
-    impl crate::domain::keyed_rows::interface::KeyedRowsServicePort + Clone + Send + Sync + 'static,
+    Arc<
+        impl crate::domain::binding_facts::interface::BindingFactsServicePort + Send + Sync + 'static,
+    >,
+    Arc<impl crate::domain::keyed_rows::interface::KeyedRowsServicePort + Send + Sync + 'static>,
 ) {
-    let lexical = lexical_facts(nodes, instruments.clone());
-    let lookup = crate::domain::lookup_path::factory::new(
+    let lookup = Arc::new(crate::domain::lookup_path::factory::new(
         ModelLexicalService,
         ModelNamesService,
-        lexical.clone(),
+        Arc::clone(&lexical),
         ModelDeclarationsService,
         ModelDefinitionsService,
         instruments.clone(),
-    );
-    let bindings = crate::domain::binding_facts::factory::new(
+    ));
+    let bindings = Arc::new(crate::domain::binding_facts::factory::new(
         ModelLexicalService,
         ModelNamesService,
-        lexical.clone(),
-        lookup.clone(),
+        Arc::clone(&lexical),
+        Arc::clone(&lookup),
         instruments.clone(),
-    );
-    let keyed = crate::domain::keyed_rows::factory::new(
+    ));
+    let keyed = Arc::new(crate::domain::keyed_rows::factory::new(
         nodes,
-        lexical.clone(),
-        bindings.clone(),
+        lexical,
+        Arc::clone(&bindings),
         lookup,
-        ModelNamesService,
+        names,
         crate::domain::model_view::service::ModelViewService,
         instruments,
-    );
-    (lexical, bindings, keyed)
+    ));
+    (bindings, keyed)
 }
 
 /// Bind every catalog reader once to the worker's instruments and projections.
@@ -227,46 +223,64 @@ pub(crate) fn relation_readers<I>(
     kit: I,
     nodes: <PythonSemantics as SemanticProvider<I>>::Nodes,
     literals: <PythonSemantics as SemanticProvider<I>>::Literals,
+    lexical: Arc<impl LexicalFactsServicePort + Send + Sync + 'static>,
 ) -> impl RelationReadersServicePort<I>
 where
     I: Instruments,
 {
-    let (lexical, bindings, keyed) = semantic_rows(nodes, kit.clone());
+    let (bindings, keyed) =
+        semantic_rows(nodes, Arc::clone(&lexical), ModelNamesService, kit.clone());
+    let arguments = || CallArgumentWriter::new(nodes, kit.clone());
     Readers {
-        binding_event: relations::binding_event::factory::new(kit.clone(), bindings.clone()),
+        binding_event: relations::binding_event::factory::new(kit.clone(), Arc::clone(&bindings)),
         binding_resolution: relations::binding_resolution::factory::new(
             kit.clone(),
-            bindings.clone(),
+            Arc::clone(&bindings),
         ),
-        binding_use: relations::binding_use::factory::new(kit.clone(), bindings.clone()),
+        binding_use: relations::binding_use::factory::new(kit.clone(), Arc::clone(&bindings)),
         annotation_evaluation: relations::annotation_evaluation::factory::new(kit.clone()),
         compiler_feature: relations::compiler_feature::factory::new(kit.clone()),
-        defines: relations::defines::factory::new(kit.clone(), lexical.clone()),
+        defines: relations::defines::factory::new(kit.clone(), Arc::clone(&lexical)),
         embedded_expression: relations::embedded_expression::factory::new(kit.clone()),
         function_terminal: relations::function_terminal::factory::new(kit.clone()),
-        implicit_symbol: relations::implicit_symbol::factory::new(kit.clone(), lexical.clone()),
+        implicit_symbol: relations::implicit_symbol::factory::new(
+            kit.clone(),
+            Arc::clone(&lexical),
+        ),
         language_target: relations::language_target::factory::new(kit.clone()),
-        qualified_name: relations::qualified_name::factory::new(kit.clone(), lexical.clone()),
+        qualified_name: relations::qualified_name::factory::new(kit.clone(), Arc::clone(&lexical)),
         source_location: relations::source_location::factory::new(kit.clone(), nodes),
         syntax_error: relations::syntax_error::factory::new(kit.clone()),
         binding_read: relations::binding_read::factory::new(
             kit.clone(),
-            bindings.clone(),
-            keyed.clone(),
+            Arc::clone(&bindings),
+            Arc::clone(&keyed),
         ),
         binding_shadow: relations::binding_shadow::factory::new(
             kit.clone(),
-            bindings.clone(),
-            keyed.clone(),
+            Arc::clone(&bindings),
+            Arc::clone(&keyed),
         ),
         constant_key: relations::constant_key::factory::new(kit.clone()),
         expression_shape: relations::expression_shape::factory::new(kit.clone()),
         expression_type: relations::expression_type::factory::new(kit.clone()),
         function: relations::function::factory::new(kit.clone()),
         inherits: relations::inherits::factory::new(kit.clone()),
-        lookup_scope: relations::lookup_scope::factory::new(kit.clone(), bindings, keyed.clone()),
-        reference: relations::reference::factory::new(kit.clone(), lexical.clone(), keyed.clone()),
-        resolves: relations::resolves::factory::new(kit.clone(), lexical.clone(), keyed.clone()),
+        lookup_scope: relations::lookup_scope::factory::new(
+            kit.clone(),
+            bindings,
+            Arc::clone(&keyed),
+        ),
+        reference: relations::reference::factory::new(
+            kit.clone(),
+            Arc::clone(&lexical),
+            Arc::clone(&keyed),
+        ),
+        resolves: relations::resolves::factory::new(
+            kit.clone(),
+            Arc::clone(&lexical),
+            Arc::clone(&keyed),
+        ),
         scope: relations::scope::factory::new(kit.clone(), lexical, keyed),
         token_link: relations::token_link::factory::new(
             kit.clone(),
@@ -278,16 +292,9 @@ where
         assigns: relations::assigns::factory::new(kit.clone(), nodes),
         static_call: relations::static_call::factory::new(kit.clone(), nodes),
         bytes_literal: relations::bytes_literal::factory::new(kit.clone(), literals.clone()),
-        call_argument: relations::call_argument::factory::new(
-            kit.clone(),
-            CallArgumentWriter::new(nodes, kit.clone()),
-        ),
+        call_argument: relations::call_argument::factory::new(kit.clone(), arguments()),
         comment: relations::comment::factory::new(kit.clone(), nodes),
-        decorates: relations::decorates::factory::new(
-            kit.clone(),
-            nodes,
-            CallArgumentWriter::new(nodes, kit.clone()),
-        ),
+        decorates: relations::decorates::factory::new(kit.clone(), nodes, arguments()),
         identifier: relations::identifier::factory::new(kit.clone(), nodes),
         interpolated_string_literal: relations::interpolated_string_literal::factory::new(
             kit.clone(),
@@ -301,24 +308,12 @@ where
             kit.clone(),
             NumericLiteralWriter::new(nodes, kit.clone()),
         ),
-        parameter: relations::parameter::factory::new(
-            kit.clone(),
-            nodes,
-            CallArgumentWriter::new(nodes, kit.clone()),
-        ),
+        parameter: relations::parameter::factory::new(kit.clone(), nodes, arguments()),
         standard_library_import: relations::standard_library_import::factory::new(
             kit.clone(),
-            StandardImportWriter::new(
-                nodes,
-                kit.clone(),
-                CallArgumentWriter::new(nodes, kit.clone()),
-            ),
+            StandardImportWriter::new(nodes, kit.clone(), arguments()),
         ),
-        static_import: relations::static_import::factory::new(
-            kit.clone(),
-            nodes,
-            CallArgumentWriter::new(nodes, kit.clone()),
-        ),
+        static_import: relations::static_import::factory::new(kit.clone(), nodes, arguments()),
         string_literal: relations::string_literal::factory::new(kit, literals),
     }
 }
@@ -349,13 +344,14 @@ where
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
 {
     let builder = model_builder(instruments.clone());
+    let lexical = lexical_facts(nodes, instruments.clone());
     WalkPorts {
         fstrings: crate::domain::standard_format_spec::service::FStringWriter::new(
             nodes,
             crate::domain::spec_facts::service::SpecFactsService::new(nodes, instruments.clone()),
             instruments.clone(),
         ),
-        direct: direct_walk(instruments.clone(), nodes),
+        direct: direct_walk(instruments.clone(), nodes, Arc::clone(&lexical)),
         evaluations:
             crate::domain::annotation_evaluation::service::AnnotationEvaluationService::new(
                 nodes,
@@ -390,7 +386,7 @@ where
         annotations: crate::domain::string_annotations::factory::new(
             builder.clone(),
             ModelLexicalService,
-            lexical_facts(nodes, instruments.clone()),
+            lexical,
             crate::domain::semantic_syntax::service::SemanticSyntaxService,
             instruments.clone(),
         ),

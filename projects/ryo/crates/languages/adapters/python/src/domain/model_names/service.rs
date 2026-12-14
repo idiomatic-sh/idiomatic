@@ -216,7 +216,6 @@ impl Hasher for KeyHasher {
 }
 
 /// The worker's measured projection of the model names vocabulary.
-#[derive(Clone)]
 pub(super) struct NameBatchService<I, P> {
     /// Recorder selected at worker construction.
     instruments: I,

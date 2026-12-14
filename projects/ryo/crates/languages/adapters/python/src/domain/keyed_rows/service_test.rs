@@ -48,16 +48,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 fn reader(
     names: impl FindName + Clone + Send + Sync + 'static,
     instruments: impl ryo_language::Instruments,
-) -> impl KeyedRowsServicePort {
-    super::factory::new(
+) -> Arc<impl KeyedRowsServicePort> {
+    crate::factory::semantic_rows(
         NodeService,
-        crate::factory::lexical_facts(NodeService, QuietKit),
-        crate::fixtures::contracts::bindings(),
-        crate::fixtures::contracts::lookup(),
+        crate::factory::lexical_facts(NodeService, instruments.clone()),
         names,
-        crate::domain::model_view::service::ModelViewService,
         instruments,
     )
+    .1
 }
 
 /// Queries `KeyedRowsService::scope_rows_of` for the module scope key.

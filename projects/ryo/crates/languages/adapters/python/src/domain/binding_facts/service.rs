@@ -10,6 +10,7 @@ use crate::domain::lexical_facts::interface::LexicalFactsServicePort;
 use crate::domain::lookup_path::interface::LookupPathServicePort;
 use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_names::interface::ModelNames;
+use std::sync::Arc;
 
 use crate::domain::model_flow::types::{
     FlowContext, FlowEvent, FlowEventKind, FlowModel, FlowRead, FlowShadow, FlowState, FlowUse,
@@ -30,16 +31,15 @@ use ryo_language::{
 };
 
 /// Worker-bound binding facts.
-#[derive(Clone)]
 pub(super) struct BindingFactsService<I, L, N, P, T> {
     /// Read syntax positions and lexical scopes.
     lexical: L,
     /// Look up file names and their vocabulary.
     names: N,
     /// Project lexical rows and source positions.
-    facts: P,
+    facts: Arc<P>,
     /// Traverse the namespaces visible to each read.
-    lookup: T,
+    lookup: Arc<T>,
     /// Recorder selected by the provider.
     instruments: I,
 }
@@ -53,7 +53,13 @@ impl<
 > BindingFactsService<I, L, N, P, T>
 {
     /// Bind the selected collaborators and recorder for this worker.
-    pub(super) const fn new(lexical: L, names: N, facts: P, lookup: T, instruments: I) -> Self {
+    pub(super) const fn new(
+        lexical: L,
+        names: N,
+        facts: Arc<P>,
+        lookup: Arc<T>,
+        instruments: I,
+    ) -> Self {
         Self {
             lexical,
             names,

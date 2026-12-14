@@ -3,7 +3,7 @@
 /// Bind the caller's inputs for the worker's lifetime.
 pub(crate) fn new<I, W>(
     instruments: I,
-    bindings: W,
+    bindings: std::sync::Arc<W>,
 ) -> impl for<'a> ryo_language::FillItem<
     Instruments = I,
     Relation = ryo_language::BindingResolution,

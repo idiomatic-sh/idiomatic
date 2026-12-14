@@ -11,18 +11,18 @@ use crate::domain::unresolved_names::interface::OriginSymbolsServicePort;
 
 /// Construct the reader once for all files handled by the worker.
 pub(crate) fn new(
-    lexical: impl ModelLexical + Clone + Send + Sync + 'static,
-    names: impl ModelNames + Clone + Send + Sync + 'static,
-    nodes: impl NodeServicePort + Clone + Send + Sync + 'static,
-    cells: impl ryo_language::Cells + Clone + Send + Sync + 'static,
-    resolution: impl ModelResolution + Clone + Send + Sync + 'static,
+    lexical: impl ModelLexical + Send + Sync + 'static,
+    names: impl ModelNames + Send + Sync + 'static,
+    nodes: impl NodeServicePort + Send + Sync + 'static,
+    cells: impl ryo_language::Cells + Send + Sync + 'static,
+    resolution: impl ModelResolution + Send + Sync + 'static,
     vocabulary: Vocabulary<
-        impl NameBatchServicePort + Clone + Send + Sync + 'static,
-        impl OriginSymbolsServicePort + Clone + Send + Sync + 'static,
-        impl BuiltinWriterServicePort + Clone + Send + Sync + 'static,
+        impl NameBatchServicePort + Send + Sync + 'static,
+        impl OriginSymbolsServicePort + Send + Sync + 'static,
+        impl BuiltinWriterServicePort + Send + Sync + 'static,
     >,
     instruments: impl ryo_language::Instruments,
-) -> impl LexicalFactsServicePort + Clone + Send + Sync + 'static {
+) -> impl LexicalFactsServicePort + Send + Sync + 'static {
     super::service::LexicalFactsService::new(
         lexical,
         names,

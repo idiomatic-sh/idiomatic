@@ -11,6 +11,7 @@ use crate::domain::model_flow::interface::FlowIndex as _;
 use crate::domain::model_names::interface::FindName;
 use crate::domain::model_view::interface::ModelView;
 use crate::domain::node::interface::NodeServicePort;
+use std::sync::Arc;
 
 use crate::domain::model_view::types::QualifiedPath;
 
@@ -40,16 +41,15 @@ fn key_text(
 }
 
 /// Worker-bound keyed rows.
-#[derive(Clone)]
 pub(super) struct KeyedRowsService<I, G, P, B, T, F, M> {
     /// Translate parser positions to file positions.
     nodes: G,
     /// Project lexical rows and source positions.
-    facts: P,
+    facts: Arc<P>,
     /// Project binding reads and shadows.
-    bindings: B,
+    bindings: Arc<B>,
     /// Traverse the namespaces visible to each read.
-    lookup: T,
+    lookup: Arc<T>,
     /// Look up file names and their vocabulary.
     names: F,
     /// Request the model parts needed for this operation.
@@ -71,9 +71,9 @@ impl<
     /// Bind the selected collaborators and recorder for this worker.
     pub(super) const fn new(
         nodes: G,
-        facts: P,
-        bindings: B,
-        lookup: T,
+        facts: Arc<P>,
+        bindings: Arc<B>,
+        lookup: Arc<T>,
         names: F,
         view: M,
         instruments: I,

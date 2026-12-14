@@ -113,27 +113,13 @@ where
 
 /// Select the real namespace traversal for semantic row tests.
 pub(crate) fn lookup()
--> impl crate::domain::lookup_path::interface::LookupPathServicePort + Clone + Send + Sync + 'static
-{
+-> impl crate::domain::lookup_path::interface::LookupPathServicePort + Send + Sync + 'static {
     crate::domain::lookup_path::factory::new(
         crate::domain::model_lexical::service::ModelLexicalService,
         crate::domain::model_names::service::ModelNamesService,
         crate::factory::lexical_facts(crate::domain::node::service::NodeService, QuietKit),
         crate::domain::model_declarations::service::ModelDeclarationsService,
         crate::domain::model_definitions::service::ModelDefinitionsService,
-        QuietKit,
-    )
-}
-
-/// Select binding projections for keyed and whole-file cases.
-pub(crate) fn bindings()
--> impl crate::domain::binding_facts::interface::BindingFactsServicePort + Clone + Send + Sync + 'static
-{
-    crate::domain::binding_facts::factory::new(
-        crate::domain::model_lexical::service::ModelLexicalService,
-        crate::domain::model_names::service::ModelNamesService,
-        crate::factory::lexical_facts(crate::domain::node::service::NodeService, QuietKit),
-        lookup(),
         QuietKit,
     )
 }

@@ -195,7 +195,11 @@ fn class_fill(
     words: &mut Dictionary<QuietKit>,
 ) -> (FactAnswer, ColumnSink) {
     let mut sink = ColumnSink::default();
-    let reader = crate::factory::direct_walk(QuietKit, crate::domain::node::service::NodeService);
+    let reader = crate::factory::direct_walk(
+        QuietKit,
+        crate::domain::node::service::NodeService,
+        crate::factory::lexical_facts(crate::domain::node::service::NodeService, QuietKit),
+    );
     let answer = ryo_language::connection::factory::new(&reader, file)
         .fill(relation, demand, words, &mut sink);
     (answer, sink)

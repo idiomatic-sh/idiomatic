@@ -474,7 +474,11 @@ where
         Err(error) => return format!("linked failed: {error}\n"),
     };
     // Only the registered walk has the format reader. The portless filler shares its grammar.
-    let portless = crate::factory::direct_walk(QuietKit, crate::domain::node::service::NodeService);
+    let portless = crate::factory::direct_walk(
+        QuietKit,
+        crate::domain::node::service::NodeService,
+        crate::factory::lexical_facts(crate::domain::node::service::NodeService, QuietKit),
+    );
     assert_eq!(portless.vocabulary(), names);
     for relation in [
         Relation::BraceFormatField,

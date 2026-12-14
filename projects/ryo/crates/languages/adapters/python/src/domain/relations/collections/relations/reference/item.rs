@@ -9,14 +9,18 @@ pub(super) struct ReferenceItem<I, W, K> {
     /// Recorder selected by the worker.
     instruments: I,
     /// Whole-file projection.
-    lexical: W,
+    lexical: std::sync::Arc<W>,
     /// Projection for a single key.
-    keyed: K,
+    keyed: std::sync::Arc<K>,
 }
 
 impl<I, W, K> ReferenceItem<I, W, K> {
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I, lexical: W, keyed: K) -> Self {
+    pub(super) const fn new(
+        instruments: I,
+        lexical: std::sync::Arc<W>,
+        keyed: std::sync::Arc<K>,
+    ) -> Self {
         Self {
             instruments,
             lexical,
