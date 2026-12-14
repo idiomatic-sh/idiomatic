@@ -2,16 +2,13 @@
 
 This example keeps weighing private to Atlas. See [external composition](composition.md) for the verified split that lets the final caller replace the whole weighing service as well as its source.
 
-The workflow crate composes `idiomatic.arch/nu-hex`. From the Ryo workspace root, name the operation, service, port and implementation. The names are independent. Run all four commands on hosted TM 0.1.6. With the current spec drafts the first writes 20 files. The next three bring the total to 47. Fill in the domain behavior, dependencies and independent evidence before running the crate.
+The workflow crate composes `idiomatic.arch/nu-hex`. From the Ryo workspace root, name the operation, service, port and implementation. The names are independent. On TM 0.1.7 a single command generates all 47 files. Fill in the domain behavior, dependencies and independent evidence before running the crate.
 
 ```sh
 tm scaffold idiomatic.ryo/workflow-crate --at crates/workflows/atlas --set use-case=plan --set application=weigh --set port=archive --set implementation=positional
-tm scaffold idiomatic.arch/port --at crates/workflows/atlas/src/outbound/archive --set implementation=positional
-tm scaffold idiomatic.arch/use-case --at crates/workflows/atlas/src/inbound/use_cases/plan
-tm scaffold idiomatic.arch/application-service --at crates/workflows/atlas/src/application/weigh
 ```
 
-The [candidate TM engine](https://github.com/idiomatic-sh/idiomatic/pull/854) wrote all 47 files with only the first command. Compared with the four-command tree, only blank lines differed in two parent modules. With `--set case=walk/input`, the same command wrote 48 files on [the candidate](https://github.com/idiomatic-sh/idiomatic/commit/fb28101d5) and 21 on hosted 0.1.6. [CI passed](https://github.com/idiomatic-sh/idiomatic/actions/runs/49208031519). That change is pending release.
+Add `--set case=walk/input` to the same command for a 48th file, the capture manifest. Fill the capture with the actual input and expected answer. [The child selection fix](https://github.com/idiomatic-sh/idiomatic/pull/854) added the 27 nested files that 0.1.6 missed.
 
 For a port with multiple adapters, add `--set adapter=positional` to request a nested replay for that implementation. A single implementation uses the flat port replay. If ports share ambiguous adapter names, complete the checked slot in the outbound index. A later scaffold preserves an existing index, including any manual edits.
 

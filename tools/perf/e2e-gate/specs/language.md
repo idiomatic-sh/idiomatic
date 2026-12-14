@@ -8,7 +8,7 @@ tm scaffold language-crate --at providers/grove --set library=willow --set relat
 
 Run the check inside a Cargo workspace that lists the generated provider as a member and supplies its inherited package metadata and lints. Without the Cargo workspace, TM cannot establish which Rust modules the crate reaches. Resolve the resulting orphan findings before interpreting fixture diagnostics.
 
-On TM 0.1.6 this command writes 106 files. The tree groups related modules and omits their declaration files. TM leaves the six evidence files listed below for the author to supply.
+On TM 0.1.7 this command writes 106 files. Selecting a new capture adds its manifest as file 107. The tree groups related modules and omits their declaration files. TM leaves the six evidence files listed below for the author to supply.
 
 ```text
 providers/grove/

@@ -12,28 +12,28 @@ let result = plan.plan(request)?;
 
 ## What one command generates
 
-Select the domain parts that exist and scaffold the owning crate. On TM 0.1.6, [workflows need three more commands](workflow.md) to generate the selected children. The spec supplies their modules, factories, tests and workload files. The CLI and SDK generate a benchmark target with a `compile_error!` where the author must connect the dispatcher. A new capture adds a manifest. It does not generate a working replay or its expected output. Supply the real implementations, dependencies, measurement points, fixtures and independent answers. A draft with empty behavior slots must still fail its checks.
+Select the domain parts that exist and scaffold the owning crate. Hosted TM 0.1.7 generates the selected children in the same command, including every selected [workflow component](workflow.md). The spec supplies their modules, factories, tests and workload files. The CLI and SDK generate a benchmark target with a `compile_error!` where the author must connect the dispatcher. A new capture adds a manifest. It does not generate a working replay or its expected output. Supply the real implementations, dependencies, measurement points, fixtures and independent answers. A draft with empty behavior slots must still fail its checks.
 
-These counts come from fresh directories with the same selections on hosted TM 0.1.6 and the [unreleased child selection fix](https://github.com/idiomatic-sh/idiomatic/pull/854). They exclude an optional new capture. Adding `--set case=check/input` wrote one more file at `tests/fixtures/check/input/case.toml` in every row on both versions. Reuse a suitable existing capture when possible. Every component still needs its own runnable selector.
+These counts come from fresh directories with the same selections on hosted TM 0.1.6 and [0.1.7](https://github.com/idiomatic-sh/idiomatic/releases/tag/idiomatic-sh-tastemaker-v0.1.7). They exclude an optional new capture. Adding `--set case=check/input` wrote one more file at `tests/fixtures/check/input/case.toml` in every row on both versions. Reuse a suitable existing capture when possible. Every component still needs its own runnable selector.
 
-| Crate spec | Selected example | TM 0.1.6 | Candidate | Generated structure |
+| Crate spec | Selected example | TM 0.1.6 | TM 0.1.7 | Generated structure |
 |---|---|---:|---:|---|
 | [Domain](domain.md) | Ledger with one operation | 30 | 30 | Service, interface, factories, contract suite, allocation suite and replay |
 | [Domain adapter](domain-adapter.md) | Vault with one operation | 28 | 28 | Implementation, factories, tests against the owner’s interface and replay |
-| [Workflow](workflow.md) | Atlas with one use case, application service, port and adapter | 20 | 47 | On 0.1.6 run the three nested commands to reach 47 |
+| [Workflow](workflow.md) | Atlas with one use case, application service, port and adapter | 20 | 47 | Use case, application service, outbound port and adapter including their tests |
 | [Language](language.md) | Grove with one syntax adapter and one relation | 106 | 106 | Both use cases, adapter and relation factories, proofs and registry |
 | [CLI](cli.md) | One command | 45 | 45 | Command, interface, composition, factory and tests |
 | [SDK](sdk.md) | One entry | 18 | 18 | Entry, interface, composition, factory and tests |
 
-When generating the first package under a completely empty kernel group, 0.1.6 also misses the parent. The [updated candidate](https://github.com/idiomatic-sh/idiomatic/commit/fb28101d595188136d8d196635a169e6a56444b6) generated the same six examples from empty directories.
+On 0.1.7 the same selections work in a fresh workspace with no existing parents. TM creates the first package in the empty kernel group.
 
-The six candidate examples generated 274 files in total. Selecting a new capture in each raised that to 280. We edited all 20 generated `factory.rs` files and repeated the six commands. All 280 file hashes matched the edited tree. To add a new selected component, rerun the scaffold and check existing module declarations. TM preserves existing source.
+The six TM 0.1.7 examples generated 274 files in total. Selecting a new capture in each raised that to 280. We edited all 20 generated `factory.rs` files and repeated the six commands. All 280 file hashes matched the edited tree. To add a new selected component, rerun the scaffold and check existing module declarations. TM preserves existing source.
 
-After the extra workflow commands, both trees had the same paths. Only whitespace differed in two module declarations. These are file counts. For example, the [language design](language.md) leaves two inputs and four frozen reference files to the author.
+File counts describe the scaffold. For example, the [language design](language.md) leaves two inputs and four frozen reference files to the author.
 
 ### What remains after scaffolding
 
-* **Choose the instances.** Supply the operations, adapters, relations and capture paths the domain needs. The spec owns their layout and discovers the resulting directories. The workflow commands above are still required on TM 0.1.6.
+* **Choose the instances.** Supply the operations, adapters, relations and capture paths the domain needs. The spec owns their layout and discovers the resulting directories.
 * **Fill the marked dependencies and behavior.** A generated item includes its constructor, contract implementation and local cases. The generated Ryo CLI [build script](cli.md#ryo-provider-registration) produces `src/languages.rs` from the linked provider crates during the build. In a disposable workspace, the script refused a missing Cargo dependency, generated the registry after the dependency was supplied, reproduced the same bytes and refused to overwrite an authored file.
 * **Supply independent evidence.** The six draft replay manifests produced six missing-output findings and 90 unfilled capture fields. Fill in the input, expected output and measured path. An empty or generated answer cannot establish correctness. The [language example](language.md) checks a nonempty result as well as a boundary case.
 
