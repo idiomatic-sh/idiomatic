@@ -60,14 +60,12 @@ fn check(projection: &impl SpecsServicePort) {
     let tree = walked(&table, source);
     let node = |kind, index| position(&tree, Kind::Node(kind), index);
 
-    let mut dictionary = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(QuietKit),
-        &ryo_language::FrozenDictionary::default(),
-    );
+    let seeded = crate::fixtures::reading::seeded(["T"]);
+    let [name] = seeded.1;
+    let mut dictionary = seeded.0;
     let mut scratch = crate::domain::file_view::types::GoFillScratch::default();
     let words = crate::fixtures::reading::words(&mut dictionary, &mut scratch);
 
-    let [name] = crate::fixtures::reading::symbols(["T"]);
     let occurrence = node(Node::Ident, 3);
     let resolved = ryo_language::ResolvesRow {
         occurrence: node_cell(&tree, occurrence),

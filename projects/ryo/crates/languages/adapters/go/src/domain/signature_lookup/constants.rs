@@ -1,4 +1,4 @@
-//! The words of the `signatures` concept: what a parameter is in Go's own words.
+//! The words of the `signature_lookup` concept: what a parameter is in Go's own words.
 
 use super::types::SignatureRefinement;
 

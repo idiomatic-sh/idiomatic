@@ -98,13 +98,3 @@ pub(crate) struct DeclarationReaders<R, C, H, P> {
     /// Bindings in a declaration specification.
     pub(crate) specs: P,
 }
-
-/// Worker projections that stream scope, signature and name-resolution rows.
-pub(crate) struct TraversalRows<S, F, W> {
-    /// File and function scope rows.
-    pub(crate) scopes: S,
-    /// Function and parameter rows.
-    pub(crate) signatures: F,
-    /// References resolved to their bindings.
-    pub(crate) resolutions: W,
-}

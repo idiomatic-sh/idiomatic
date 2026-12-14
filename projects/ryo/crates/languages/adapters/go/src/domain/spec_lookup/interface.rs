@@ -1,4 +1,4 @@
-//! Contract for the `specs` domain concept.
+//! Contract for the `spec_lookup` domain concept.
 
 use super::types::{Declares, Underlying};
 use crate::domain::file_view::types::WalkedTree;

@@ -1,4 +1,4 @@
-//! Contract for the `signatures` domain concept.
+//! Contract for the `signature_lookup` domain concept.
 
 use super::types::{Callable, Listing, Signature};
 use crate::domain::file_view::types::WalkedTree;

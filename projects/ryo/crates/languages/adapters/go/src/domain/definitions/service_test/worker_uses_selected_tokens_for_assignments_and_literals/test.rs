@@ -1,0 +1,84 @@
+//! Check assignment and literal rows after replacing the string token reader.
+
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::file_view::types::WalkedTree;
+use crate::domain::go_names::service::GoNamesService;
+use crate::fixtures::contract::QuietKit;
+use ryo_language::{Count, Position};
+type Input = &'static str;
+type Value = [(usize, usize); 2];
+type Failure = ();
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("file_assignments"),
+        word: Word::Succeeds,
+        input: || "package p\nvar a, b = `raw`, \"quoted\"\n",
+        expect: Expect::Value([(2, 1); 2]),
+    },
+    Case {
+        name: CaseName("short_declarations"),
+        word: Word::Succeeds,
+        input: || "package p\nfunc f(){ a, b := \"quoted\", `raw` }\n",
+        expect: Expect::Value([(2, 1); 2]),
+    },
+];
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// Only recognize raw string literals, so each source has both accepted and rejected strings.
+#[derive(Clone)]
+struct RawStrings<T>(T);
+
+impl<T: crate::domain::string_token::interface::StringTokenServicePort>
+    crate::domain::string_token::interface::StringTokenServicePort for RawStrings<T>
+{
+    fn string_token(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Option<Position> {
+        self.0.string_token(tree, at).filter(|token| {
+            crate::domain::syntax::service::written(tree, *token)
+                .0
+                .starts_with('`')
+        })
+    }
+}
+
+fn subject(source: Input) -> Value {
+    use crate::inbound::use_cases::walk::fixtures::{Reader, all_columns};
+    use crate::outbound::syntax::types::SyntaxSource;
+    use ryo_language::{
+        Assigns, Relation, RelationsItem as _, SourcePath, StringLiteral,
+        WalkFactoryServicePort as _,
+    };
+    let ordinary = crate::fixtures::contracts::walk();
+    let raw = crate::factory::build_walk(
+        QuietKit,
+        crate::domain::language::factory::new,
+        || GoNamesService,
+        |kit| RawStrings(crate::domain::string_token::factory::new(kit)),
+    )
+    .worker();
+    let ordinary = Reader::new(ordinary, QuietKit);
+    let raw = Reader::new(raw, QuietKit);
+    [
+        (Relation::Assigns, Assigns::columns().len()),
+        (Relation::StringLiteral, StringLiteral::columns().len()),
+    ]
+    .map(|(relation, columns)| {
+        let request = || all_columns(Count::from(columns));
+        let path = SourcePath::from("item.go");
+        let Ok(all) = ordinary.fill(path, SyntaxSource(source.as_bytes()), relation, request())
+        else {
+            panic!("the Go walk must read the source")
+        };
+        let Ok(filtered) = raw.fill(path, SyntaxSource(source.as_bytes()), relation, request())
+        else {
+            panic!("the raw string walk must read the source")
+        };
+        (usize::from(all.rows), usize::from(filtered.rows))
+    })
+}

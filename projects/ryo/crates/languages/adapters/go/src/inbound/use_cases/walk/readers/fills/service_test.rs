@@ -2,7 +2,7 @@
 
 use super::interface::FillsServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::definitions::types::{DeclarationReaders, TraversalRows};
+use crate::domain::definitions::types::DeclarationReaders;
 use crate::domain::go_names::service::GoNamesService;
 use crate::domain::relations::collections::relations::fixtures::contract;
 use crate::fixtures::contract::QuietKit;
@@ -57,27 +57,11 @@ fn subject(input: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    supplied_readers_own_their_clocks();
-    measured_dispatch();
-
     let traversal = DeclarationReaders {
         fields: crate::domain::fields::factory::new(QuietKit),
         scopes: crate::domain::scope_lookup::factory::new(QuietKit),
         signatures: crate::domain::signature_lookup::factory::new(QuietKit),
         specs: crate::domain::spec_lookup::factory::new(QuietKit),
-    };
-    let rows = TraversalRows {
-        scopes: crate::domain::scopes::factory::new(QuietKit, traversal.scopes.clone()),
-        signatures: crate::domain::signatures::factory::new(
-            QuietKit,
-            traversal.signatures.clone(),
-            GoNamesService,
-        ),
-        resolutions: crate::domain::specs::factory::new(
-            QuietKit,
-            traversal.specs.clone(),
-            GoNamesService,
-        ),
     };
     let readers = crate::factory::relation_readers(
         &QuietKit,
@@ -87,12 +71,13 @@ fn succeeds() {
             ryo_language::CellsService.node_id(file, at)
         }),
         traversal,
-        rows,
+        QuietKit,
     );
     check(&super::factory::new(QuietKit, readers));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
+#[test]
 fn measured_dispatch() {
     let point = ryo_replay::PointProbe::new(concat!(
         env!("CARGO_CRATE_NAME"),
@@ -111,7 +96,16 @@ fn measured_dispatch() {
     assert_eq!(usize::from(sample.rows), 3);
 }
 
+#[test]
 fn supplied_readers_own_their_clocks() {
+    assert_eq!(
+        measured_rows("package p\ntype T int\nvar x T\nfunc f(a int) {}\n"),
+        [2, 1, 1, 1]
+    );
+    assert_eq!(measured_rows("package p\n"), [1, 0, 0, 0]);
+}
+
+fn measured_rows(input: &str) -> [usize; 4] {
     use crate::inbound::use_cases::walk::fixtures::Reader;
     use ryo_language::{Function, Parameter, Resolves, Scope};
     let scopes = ryo_replay::PointProbe::new(concat!(
@@ -133,45 +127,35 @@ fn supplied_readers_own_their_clocks() {
         signatures: crate::domain::signature_lookup::factory::new(QuietKit),
         specs: crate::domain::spec_lookup::factory::new(QuietKit),
     };
-    let rows = TraversalRows {
-        scopes: crate::domain::scopes::factory::new(scopes.worker(), traversal.scopes.clone()),
-        signatures: crate::domain::signatures::factory::new(
-            signatures.worker(),
-            traversal.signatures.clone(),
-            GoNamesService,
-        ),
-        resolutions: crate::domain::specs::factory::new(
-            specs.worker(),
-            traversal.specs.clone(),
-            GoNamesService,
-        ),
-    };
-    let worker = crate::factory::build_worker(
-        QuietKit,
-        crate::domain::language::factory::new(QuietKit),
-        crate::domain::string_token::factory::new(QuietKit),
-        || GoNamesService,
-        traversal,
-        rows,
-        crate::domain::roles::factory::new(
+    let reader = |kit| {
+        Reader::new(
+            crate::factory::build_worker(
+                QuietKit,
+                crate::domain::language::factory::new(QuietKit),
+                crate::domain::string_token::factory::new(QuietKit),
+                || GoNamesService,
+                traversal.clone(),
+                kit,
+                crate::domain::roles::factory::new(
+                    QuietKit,
+                    crate::domain::siblings::factory::new(QuietKit),
+                ),
+            ),
             QuietKit,
-            crate::domain::siblings::factory::new(QuietKit),
-        ),
-    );
-    let reader = Reader::new(worker, QuietKit);
-    let input = "package p\ntype T int\nvar x T\nfunc f(a int) {}\n";
+        )
+    };
+    let scope_reader = reader(scopes.worker());
     let scope = scopes
-        .verify_once(|| reader.reading::<Scope>("input.go", input))
+        .verify_once(|| scope_reader.reading::<Scope>("input.go", input))
         .expect("selected scope writer");
+    let function_reader = reader(signatures.worker());
     let function = signatures
-        .verify_once(|| reader.reading::<Function>("input.go", input))
+        .verify_once(|| function_reader.reading::<Function>("input.go", input))
         .expect("selected function writer");
+    let resolution_reader = reader(specs.worker());
     let resolves = specs
-        .verify_once(|| reader.reading::<Resolves>("input.go", input))
+        .verify_once(|| resolution_reader.reading::<Resolves>("input.go", input))
         .expect("selected resolution writer");
-    assert_eq!(usize::from(scope.rows), 2);
-    assert_eq!(usize::from(function.rows), 1);
-    assert_eq!(usize::from(resolves.rows), 1);
     let parameters = ryo_replay::PointProbe::new(concat!(
         env!("CARGO_CRATE_NAME"),
         "::domain::signatures::service::SignatureWriter.parameter_rows"
@@ -180,5 +164,5 @@ fn supplied_readers_own_their_clocks() {
     let parameter = parameters
         .verify_once(|| production.reading::<Parameter>("input.go", input))
         .expect("production parameter writer");
-    assert_eq!(usize::from(parameter.rows), 1);
+    [scope.rows, function.rows, resolves.rows, parameter.rows].map(usize::from)
 }

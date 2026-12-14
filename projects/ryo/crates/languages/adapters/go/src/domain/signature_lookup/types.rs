@@ -1,4 +1,4 @@
-//! The types of the `signatures` concept: plain data, public fields and derives, with no constructor and no inherent impl.
+//! The types of the `signature_lookup` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 
 use ryo_language::Position;
 

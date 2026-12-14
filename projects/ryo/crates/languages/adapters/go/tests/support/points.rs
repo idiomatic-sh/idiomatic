@@ -55,6 +55,10 @@ impl Instruments for PointLog {
     }
 
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
+
+    fn measure_leaf<T>(&self, point: PointName, operation: impl FnOnce() -> T) -> T {
+        self.measure(point, operation)
+    }
 }
 
 /// Verifies strict LIFO nesting and that every Go point was entered and left in pairs.
@@ -337,10 +341,68 @@ fn check_batches<const N: usize>(
         )
         .map_err(|err| format!("file batch walk failed: {err:?}"))?;
     let events = log.snapshot()?;
-    for (_, point, item) in batches {
+    for ((relation, point, item), count) in batches.into_iter().zip(counts) {
         assert_batch_boundaries(&events, point, item);
+        if count > 0 {
+            assert_lookup_boundaries(&events, relation, point);
+        }
     }
     Ok(())
+}
+
+/// An observer that opts into fine-grained lookups sees them within both writer calls.
+fn assert_lookup_boundaries(events: &[Event], relation: ryo_language::Relation, writer: &str) {
+    use ryo_language::Relation;
+    let lookups = [
+        (
+            Relation::Scope,
+            "ryo_go::domain::scope_lookup::service::ScopeLookupService.scope_owner",
+        ),
+        (
+            Relation::Function,
+            "ryo_go::domain::signature_lookup::service::SignatureLookupService.signature",
+        ),
+        (
+            Relation::Resolves,
+            "ryo_go::domain::spec_lookup::service::SpecLookupService.holder",
+        ),
+        (
+            Relation::Reference,
+            "ryo_go::domain::fields::service::FieldsService.field_type",
+        ),
+        (
+            Relation::StringLiteral,
+            "ryo_go::domain::string_token::service::StringTokenService.string_token",
+        ),
+    ];
+    let Some((_, leaf)) = lookups
+        .into_iter()
+        .find(|(observed, _)| *observed == relation)
+    else {
+        return;
+    };
+    let mut stack = Vec::new();
+    let mut calls = 0_usize;
+    for event in events {
+        match *event {
+            Event::Enter(point) => {
+                if point == writer {
+                    calls = 0;
+                }
+                if point == leaf && stack.contains(&writer) {
+                    calls += 1;
+                }
+                stack.push(point);
+            }
+            Event::Leave(point, _) => {
+                assert_eq!(stack.pop(), Some(point), "lookup stack in {writer}");
+                if point == writer {
+                    assert!(calls > 0, "missing {leaf} under {writer}");
+                }
+            }
+        }
+    }
+    assert!(stack.is_empty(), "unclosed clock in {writer}");
 }
 
 /// Both the ordinary request and keyed fallback execute one complete writer.

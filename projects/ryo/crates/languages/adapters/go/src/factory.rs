@@ -7,18 +7,15 @@ use crate::domain::tree_shapes::interface::TreeShapesServicePort;
 use crate::domain::{assignments, definitions};
 use ryo_language::project::interface::ProjectUseCase;
 
-use crate::domain::definitions::types::{DeclarationReaders, TraversalRows};
+use crate::domain::definitions::types::DeclarationReaders;
 use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::links::{interface::Links as _, service::LinksService};
 use crate::domain::modules::{interface::Modules as _, service::ModulesService};
 use crate::domain::roles::interface::RolesServicePort;
 use crate::domain::scope_lookup::interface::ScopeLookupServicePort;
-use crate::domain::scopes::interface::ScopesServicePort;
 use crate::domain::signature_lookup::interface::SignatureLookupServicePort;
-use crate::domain::signatures::interface::SignaturesServicePort;
 use crate::domain::spec_lookup::interface::SpecLookupServicePort;
-use crate::domain::specs::interface::SpecsServicePort;
 use crate::domain::string_token::interface::StringTokenServicePort;
 use crate::inbound::use_cases::walk;
 use crate::inbound::use_cases::walk::readers::fills::{
@@ -53,29 +50,13 @@ where
             signatures: crate::domain::signature_lookup::factory::new(instruments.clone()),
             specs: crate::domain::spec_lookup::factory::new(instruments.clone()),
         };
-        let rows = TraversalRows {
-            scopes: crate::domain::scopes::factory::new(
-                instruments.clone(),
-                traversal.scopes.clone(),
-            ),
-            signatures: crate::domain::signatures::factory::new(
-                instruments.clone(),
-                traversal.signatures.clone(),
-                names(),
-            ),
-            resolutions: crate::domain::specs::factory::new(
-                instruments.clone(),
-                traversal.specs.clone(),
-                names(),
-            ),
-        };
         build_worker(
             instruments.clone(),
             language(instruments.clone()),
             tokens(instruments.clone()),
             names.clone(),
             traversal,
-            rows,
+            instruments.clone(),
             crate::domain::roles::factory::new(
                 instruments.clone(),
                 crate::domain::siblings::factory::new(instruments.clone()),
@@ -85,32 +66,37 @@ where
 }
 
 /// Builds the concrete Go walk wired with its parser, notes codec, and measuring kit.
-pub(crate) fn build_worker<I, G, N, R, C, H, P, S, F, W>(
+pub(crate) fn build_worker<I, G, N, R, C, H, P, K>(
     instruments: I,
     language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     tokens: G,
     names: impl Fn() -> N,
     traversal: DeclarationReaders<R, C, H, P>,
-    rows: TraversalRows<S, F, W>,
-    fields: impl RolesServicePort + Send + Sync + 'static,
+    projection_kit: K,
+    classifier: impl RolesServicePort + Send + Sync + 'static,
 ) -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>
 where
-    S: ScopesServicePort + Send + Sync + 'static,
-    F: SignaturesServicePort + Clone + Send + Sync + 'static,
-    W: SpecsServicePort + Send + Sync + 'static,
+    K: Instruments,
     C: ScopeLookupServicePort + Clone + Send + Sync + 'static,
     H: SignatureLookupServicePort + Clone + Send + Sync + 'static,
     P: SpecLookupServicePort + Clone + Send + Sync + 'static,
     R: FieldsServicePort + Clone + Send + Sync + 'static,
     I: Instruments,
     G: StringTokenServicePort + Clone + Send + Sync + 'static,
-    N: crate::domain::go_names::interface::GoNames + Send + Sync + 'static,
+    N: crate::domain::go_names::interface::GoNames + Clone + Send + Sync + 'static,
 {
     let views = crate::domain::file_view::factory::new(instruments.clone(), |file, at| {
         ryo_language::CellsService.node_id(file, at)
     });
 
-    let readers = relation_readers(&instruments, &tokens, names, views.clone(), traversal, rows);
+    let readers = relation_readers(
+        &instruments,
+        &tokens,
+        names,
+        views.clone(),
+        traversal,
+        projection_kit,
+    );
     let grammar = crate::domain::grammar::factory::new(instruments.clone());
     let (shapes, order) = tree_shapes(
         instruments.clone(),
@@ -118,7 +104,7 @@ where
         crate::domain::pieces::factory::new,
     );
     walk::factory::new(WalkPorts {
-        fields,
+        fields: classifier,
         language,
         modfile: crate::domain::modfile::service::ModfileService::new(instruments.clone()),
         views,
@@ -175,19 +161,17 @@ where
 }
 
 /// Select the catalog readers once for this worker.
-pub(crate) fn relation_readers<I, G, N, A, V, R, C, H, P, S, F, W>(
+pub(crate) fn relation_readers<I, G, N, A, V, R, C, H, P, K>(
     instruments: &I,
     tokens: &G,
     names: A,
     views: V,
     traversal: DeclarationReaders<R, C, H, P>,
-    rows: TraversalRows<S, F, W>,
-) -> impl RelationReadersServicePort<I> + use<I, G, N, A, V, R, C, H, P, S, F, W>
+    projection_kit: K,
+) -> impl RelationReadersServicePort<I> + use<I, G, N, A, V, R, C, H, P, K>
 where
     I: Instruments,
-    S: ScopesServicePort + Send + Sync + 'static,
-    F: SignaturesServicePort + Clone + Send + Sync + 'static,
-    W: SpecsServicePort + Send + Sync + 'static,
+    K: Instruments,
     C: ScopeLookupServicePort + Clone + Send + Sync + 'static,
     H: SignatureLookupServicePort + Clone + Send + Sync + 'static,
     P: SpecLookupServicePort + Clone + Send + Sync + 'static,
@@ -195,9 +179,20 @@ where
     V: FileViewServicePort<I> + Clone + Send + Sync + 'static,
     A: Fn() -> N,
     G: StringTokenServicePort + Clone + Send + Sync + 'static,
-    N: crate::domain::go_names::interface::GoNames + Send + Sync + 'static,
+    N: crate::domain::go_names::interface::GoNames + Clone + Send + Sync + 'static,
 {
-    use crate::domain::relations::collections::relations::{self, annotates, defines};
+    use crate::domain::relations::collections::relations::{
+        self, annotates, defines, function, parameter, resolves, static_call, static_import,
+    };
+    let scope_rows =
+        crate::domain::scopes::factory::new(projection_kit.clone(), traversal.scopes.clone());
+    let signature_rows = crate::domain::signatures::factory::new(
+        projection_kit.clone(),
+        traversal.signatures.clone(),
+        names(),
+    );
+    let resolutions =
+        crate::domain::specs::factory::new(projection_kit, traversal.specs.clone(), names());
     let definitions = || {
         definitions::factory::new(
             instruments.clone(),
@@ -236,10 +231,10 @@ where
         defines: defines::factory::new(instruments.clone(), views.clone(), definitions()),
         directive: relations::directive::factory::new(instruments.clone(), views.clone()),
         entry: relations::entry::factory::new(instruments.clone(), views.clone(), names()),
-        function: relations::function::factory::new(
+        function: function::factory::new(
             instruments.clone(),
             views.clone(),
-            rows.signatures.clone(),
+            signature_rows.clone(),
         ),
         inherits: relations::inherits::factory::new(
             instruments.clone(),
@@ -249,32 +244,20 @@ where
             traversal.signatures.clone(),
         ),
         mapping: relations::mapping::factory::new(instruments.clone()),
-        parameter: relations::parameter::factory::new(
-            instruments.clone(),
-            views.clone(),
-            rows.signatures,
-        ),
+        parameter: parameter::factory::new(instruments.clone(), views.clone(), signature_rows),
         reference: relations::reference::factory::new(
             instruments.clone(),
             views.clone(),
             crate::domain::slots::factory::new(instruments.clone(), names(), traversal),
         ),
-        resolves: relations::resolves::factory::new(
-            instruments.clone(),
-            views.clone(),
-            rows.resolutions,
-        ),
-        scope: relations::scope::factory::new(instruments.clone(), rows.scopes),
+        resolves: resolves::factory::new(instruments.clone(), views.clone(), resolutions),
+        scope: relations::scope::factory::new(instruments.clone(), scope_rows),
         source_location: relations::source_location::factory::new(
             instruments.clone(),
             views.clone(),
         ),
-        static_call: relations::static_call::factory::new(
-            instruments.clone(),
-            views.clone(),
-            name_writer(),
-        ),
-        static_import: relations::static_import::factory::new(
+        static_call: static_call::factory::new(instruments.clone(), views.clone(), name_writer()),
+        static_import: static_import::factory::new(
             instruments.clone(),
             views.clone(),
             name_writer(),

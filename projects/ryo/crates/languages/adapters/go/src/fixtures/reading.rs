@@ -103,16 +103,22 @@ pub(crate) fn words<'a>(
     .words(dictionary, scratch)
 }
 
-/// Intern the expected spellings in a separate dictionary in encounter order.
-pub(crate) fn symbols<const N: usize>(names: [&str; N]) -> [ryo_language::Symbol; N] {
+/// Seed the projection dictionary so expected symbols are independent of lookup order.
+pub(crate) fn seeded<const N: usize>(
+    names: [&str; N],
+) -> (
+    ryo_language::Dictionary<QuietKit>,
+    [ryo_language::Symbol; N],
+) {
     use ryo_language::Intern as _;
     let mut dictionary = ryo_language::Dictionaries::layer(
         &ryo_language::DictionaryFactory::new(QuietKit),
         &ryo_language::FrozenDictionary::default(),
     );
-    names.map(|name| {
+    let symbols = names.map(|name| {
         ryo_language::Symbol::from(u32::from(
             dictionary.intern(ryo_language::TextBytes::from(name.as_bytes())),
         ))
-    })
+    });
+    (dictionary, symbols)
 }

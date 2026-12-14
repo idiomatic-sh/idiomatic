@@ -1,5 +1,4 @@
-//! The go domain's `signatures` concept: the parameters, the receiver and the named results of a function, by where they are in its
-//! declaration.
+//! Read parameters, receivers and results from Go signatures.
 
 pub(crate) mod constants;
 pub(crate) mod factory;

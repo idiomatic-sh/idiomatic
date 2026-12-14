@@ -1,4 +1,4 @@
-//! The types of the `specs` concept: plain data, public fields and derives, with no constructor and no inherent impl.
+//! The types of the `spec_lookup` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 
 /// What a `GenDecl` declares, by the keyword it starts with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

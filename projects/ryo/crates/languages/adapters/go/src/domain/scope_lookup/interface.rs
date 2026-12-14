@@ -1,4 +1,4 @@
-//! Contract for the `scopes` domain concept.
+//! Contract for the `scope_lookup` domain concept.
 
 use super::types::Scopeness;
 use crate::domain::file_view::types::WalkedTree;

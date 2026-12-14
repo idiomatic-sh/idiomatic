@@ -1,4 +1,4 @@
-//! The go domain's `scopes` concept: the function that holds an element, which a row names as its owner.
+//! Locate the scope enclosing a Go declaration.
 
 pub(crate) mod factory;
 pub(crate) mod interface;
