@@ -93,7 +93,7 @@ pub trait WalkProviderServicePort: Fillers + Sized {
 /// The request describes the file. Its caller cannot change the parser, output
 /// destination, measurement policy or visitor through the operation.
 pub trait WalkUseCase {
-    /// Parse the request and lend the resulting file to the bound visitor.
+    /// On success, lend exactly one parsed file to the bound visitor.
     ///
     /// # Errors
     ///

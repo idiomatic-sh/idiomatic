@@ -24,7 +24,8 @@ pub trait NumberedReader {
     ///
     /// # Errors
     ///
-    /// Returns `WalkError::Unsupported` when the language cannot read or parse the file.
+    /// Returns `WalkError::Unsupported` if the language cannot read the file or reports
+    /// success without delivering exactly one model.
     fn visit(
         &mut self,
         visit: VisitRequest<'_>,

@@ -267,33 +267,20 @@ where
         self.instruments.leave(clear_start, &[]);
         self.instruments.leave(read_start, &[]);
 
-        if let Err(walk_err) = visit_res {
-            let counters = match eval_result {
-                Some(res) => res.counters,
-                None => ScanCounters::default(),
-            };
-            return ScanResult {
-                counters,
-                status: Err(ScanError::Walk(walk_err)),
-            };
-        }
-        if delivered != 1_usize {
-            findings.rules.truncate(findings_before);
-            let counters = match eval_result {
-                Some(res) => res.counters,
-                None => ScanCounters::default(),
-            };
-            return ScanResult {
-                counters,
-                status: Err(ScanError::NotDelivered),
-            };
-        }
-        match eval_result {
-            Some(res) => res,
-            None => ScanResult {
-                counters: ScanCounters::default(),
-                status: Err(ScanError::NotDelivered),
-            },
+        let error = match (visit_res, delivered) {
+            (Err(error), _) => ScanError::Walk(error),
+            (Ok(()), 1) => {
+                if let Some(result) = eval_result {
+                    return result;
+                }
+                ScanError::NotDelivered
+            }
+            (Ok(()), _) => ScanError::NotDelivered,
+        };
+        findings.rules.truncate(findings_before);
+        ScanResult {
+            counters: eval_result.map_or_else(ScanCounters::default, |result| result.counters),
+            status: Err(error),
         }
     }
 }

@@ -465,6 +465,13 @@ impl<V: ParsedVisitServicePort<GatedWalk>> WalkUseCase
             request,
             model: &mut state,
         });
+        if <&str>::from(request.path) == "duplicate.demo" {
+            visit.visit(ParsedFile {
+                tree: finished,
+                request,
+                model: &mut state,
+            });
+        }
         Ok(())
     }
 }
@@ -481,6 +488,52 @@ fn test_visit(path: &str, file: u32, naming: LanguageNaming) -> VisitRequest<'_>
         notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     }
+}
+
+#[test]
+fn duplicate_visit_fails_once_and_the_reader_can_be_reused() {
+    let kit = Recorder::default();
+    let resets = Arc::new(AtomicUsize::new(usize::MAX));
+    let seen = Arc::clone(&resets);
+    let walk = NumberedWalk::new(
+        move || GatedWalk {
+            metadata: Metadata::Words,
+            configuration: NO_CONFIGURATION,
+            vocabulary_reads: AtomicUsize::default(),
+            observed_resets_before_walk: Arc::clone(&seen),
+            observed_buf_cap_before_walk: Arc::default(),
+        },
+        DictionaryFactory::new(kit.clone()),
+        kit.clone(),
+    )
+    .expect("register");
+    let mut reader = walk.open();
+    let mut tree = FileTreeFactory::new(kit.clone()).empty();
+    let mut symbols = Symbols::default();
+    for (path, file, expected) in [
+        ("duplicate.demo", 1, Err(WalkError::Unsupported)),
+        ("ok.demo", 2, Ok(())),
+    ] {
+        let mut consumed = 0_usize;
+        let result = reader.visit(
+            test_visit(path, file, LanguageNaming::Detected),
+            &mut tree,
+            &mut symbols,
+            &mut |_, _| consumed += 1,
+        );
+        assert_eq!(result, expected);
+        assert_eq!(consumed, 1, "never publish a second model for one file");
+    }
+    assert_eq!(
+        resets.load(Ordering::SeqCst),
+        1,
+        "reset after the duplicate"
+    );
+    let snapshot = kit.snapshot().expect("both measurements closed");
+    let point = &snapshot.threads[&std::thread::current().id()].points["language.walk"];
+    assert_eq!(point.calls, 2);
+    assert_eq!(point.outcomes["unsupported"], 1);
+    assert_eq!(point.outcomes["walked"], 1);
 }
 
 #[test]

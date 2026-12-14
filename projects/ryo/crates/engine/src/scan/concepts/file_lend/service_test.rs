@@ -10,7 +10,7 @@ use crate::scan::concepts::crossing_origins::types::{
 use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::file_visit::service::FileVisitService;
 use crate::scan::concepts::file_visit::types::{FileDemand, ScanScratch};
-use crate::scan::concepts::outcomes::types::{BindingPlace, FileAnswers};
+use crate::scan::concepts::outcomes::types::{BindingPlace, FileAnswers, RuleAnswer, RuleOutcome};
 use crate::scan::concepts::screening_pass::service::{ScreeningPassEnv, ScreeningPassService};
 use crate::scan::errors::{FileRefusal, ScanError};
 use crate::scan::service_test::RecordingSink;
@@ -488,6 +488,38 @@ fn visit_with_reader_reports_not_delivered_walk_error_and_effective_notes() {
     });
 }
 
+#[test]
+fn walk_error_after_delivery_preserves_prior_findings_and_allows_worker_reuse() {
+    with_visit(|file, scratch, _bindings| {
+        let service = make_test_lend_svc();
+        let mut sink = RecordingSink::default();
+        let prior = BindingPlace(Count::from(1_usize));
+        let mut findings = FileAnswers::default();
+        findings.rules.push(RuleOutcome {
+            binding: prior,
+            answer: RuleAnswer::Empty {
+                partial: Vec::new(),
+            },
+        });
+        let mut read = |mut reader: TestReader, output: &mut FileAnswers<TestStore>| {
+            visit_test_reader(&service, file, scratch, output, &mut sink, &mut reader).status
+        };
+
+        assert!(matches!(
+            read(TestReader::FailAfterDelivery, &mut findings),
+            Err(ScanError::Walk(WalkError::Library))
+        ));
+        assert!(matches!(findings.rules.as_slice(), [kept] if kept.binding == prior));
+
+        read(TestReader::Deliver(1), &mut findings)
+            .expect("the same worker can deliver the next file after a late walk error");
+        assert!(matches!(
+            findings.rules.as_slice(),
+            [kept, next] if kept.binding == prior && next.binding == BindingPlace(Count::from(0_usize))
+        ));
+    });
+}
+
 fn visit_test_reader<R>(
     lend_svc: &FileLendService<
         ScreeningPassService<StubPassEnv>,
@@ -566,6 +598,7 @@ impl ryo_language::FactSource for DummyFacts {
 pub(in crate::scan) enum TestReader {
     Abort,
     Fail,
+    FailAfterDelivery,
     Deliver(usize),
 }
 impl TypedReader for TestReader {
@@ -580,6 +613,7 @@ impl TypedReader for TestReader {
         let deliveries = match self {
             Self::Abort => std::panic::resume_unwind(Box::new(())),
             Self::Fail => return Err(WalkError::Unsupported),
+            Self::FailAfterDelivery => 1_usize,
             Self::Deliver(count) => *count,
         };
         let mut fact_words = ryo_symbols::Dictionaries::layer(
@@ -610,6 +644,9 @@ impl TypedReader for TestReader {
                 },
                 symbols,
             );
+        }
+        if matches!(self, Self::FailAfterDelivery) {
+            return Err(WalkError::Library);
         }
         Ok(())
     }

@@ -329,9 +329,8 @@ where
         W::Worker: 'file,
     {
         self.visits = Count::from(usize::from(self.visits).saturating_add(1_usize));
-        let visit_count = usize::from(self.visits);
-        debug_assert!(visit_count == 1_usize, "walk must call visit at most once");
-        if visit_count > 1_usize {
+        // Reject the walk after the callback returns. Never publish a second model.
+        if usize::from(self.visits) > 1_usize {
             return;
         }
         let ParsedFile {
@@ -471,7 +470,7 @@ where
         );
 
         let checked = match outcome {
-            Ok(()) if usize::from(visits) == 0_usize => Err(WalkError::Unsupported),
+            Ok(()) if usize::from(visits) != 1_usize => Err(WalkError::Unsupported),
             other => other,
         };
         match checked {
