@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "8a6b4d4a5810c2ac91423dfbc832ce87333e1aea5e0a9a92090136a6b6987039"
 
 [components]
+"rows.syntax_error" = "src/domain/syntax_rows/service.rs"
 "fill.syntax_error" = "src/domain/relations/collections/relations/syntax_error/item.rs"
 
 [operations]
+"rows.syntax_error" = 1
 "fill.syntax_error" = 1
 
 [[points]]
@@ -25,10 +27,26 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"rows.syntax_error" = ["decoded-rows"]
 "fill.syntax_error" = ["decoded-rows"]
 
 [[points]]
 operation = "fill.syntax_error"
 point = "symbols.intern"
 calls = 12
+counts = {}
+
+[entry_clocks]
+"rows.syntax_error" = "ryo_rust::domain::syntax_rows::service::SyntaxRowsService.syntax_error_rows"
+
+[[points]]
+operation = "rows.syntax_error"
+point = "ryo_rust::domain::syntax_rows::service::SyntaxRowsService.syntax_error_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.syntax_error"
+point = "ryo_rust::domain::syntax_rows::service::SyntaxRowsService.syntax_error_rows"
+calls = 1
 counts = {}

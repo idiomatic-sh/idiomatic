@@ -113,6 +113,8 @@ where
         cells,
         NumericLiteralsService,
     );
+    let syntax =
+        crate::domain::syntax_rows::factory::new(kit.clone(), view.clone(), elements, cells);
     Readers {
         annotates: relations::annotates::factory::new(kit.clone(), bindings.clone()),
         assigns: relations::assigns::factory::new(kit.clone(), bindings.clone()),
@@ -121,7 +123,7 @@ where
             attribute_paths::factory::new(kit.clone(), view.clone(), elements, cells),
         ),
         call_argument: relations::call_argument::factory::new(kit.clone(), references.clone()),
-        comment: relations::comment::factory::new(kit.clone(), view.clone(), elements, cells),
+        comment: relations::comment::factory::new(kit.clone(), syntax.clone()),
         decorates: relations::decorates::factory::new(kit.clone(), references.clone()),
         defines: relations::defines::factory::new(kit.clone(), declarations.clone()),
         expression_shape: relations::expression_shape::factory::new(
@@ -158,7 +160,7 @@ where
             kit.clone(),
             string_literals::factory::new(kit.clone(), view.clone(), elements, cells, scopes),
         ),
-        syntax_error: relations::syntax_error::factory::new(kit.clone(), view.clone(), elements),
+        syntax_error: relations::syntax_error::factory::new(kit.clone(), syntax),
         visibility: relations::visibility::factory::new(
             kit.clone(),
             visibilities::factory::new(kit, view, elements, cells),

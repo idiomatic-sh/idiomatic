@@ -1,41 +1,28 @@
 //! The `comment` relation of the language: every comment's content without its delimiters, and whether rustdoc reads it.
 
-use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::{FileParts, VisitScope};
-use crate::domain::syntax::service::{comment_text, documentation, end, kind_bits, start};
-use crate::domain::syntax::types::Kind;
-use crate::domain::tokens::types::Token;
-use ryo_language::{
-    ByteSpan, Cells, Comment, CommentRow, Dictionary, ElementReads, FillItem, Rows,
-};
+use crate::domain::file_view::types::FileParts;
+use crate::domain::syntax_rows::interface::SyntaxRowsServicePort;
+use ryo_language::{Comment, CommentRow, Dictionary, FillItem, Rows};
 
 /// The reader implementing the `comment` relation's rows.
-pub(super) struct CommentItem<I, V, E, C> {
+pub(super) struct CommentItem<I, W> {
     /// Recorder selected by the worker.
     instruments: I,
-    /// Traversal and dictionary access for this file.
-    view: V,
-    /// Read syntax elements.
-    elements: E,
-    /// Encode node identifiers.
-    cells: C,
+    /// Writer for this relation.
+    writer: W,
 }
 
-impl<I, V, E, C> CommentItem<I, V, E, C> {
+impl<I, W> CommentItem<I, W> {
     /// Bind the direct inputs for this reader at worker construction.
-    pub(super) const fn new(instruments: I, view: V, elements: E, cells: C) -> Self {
+    pub(super) const fn new(instruments: I, writer: W) -> Self {
         Self {
             instruments,
-            view,
-            elements,
-            cells,
+            writer,
         }
     }
 }
 
-impl<I: ryo_language::Instruments, V: FileViewServicePort, E: ElementReads, C: Cells> FillItem
-    for CommentItem<I, V, E, C>
-{
+impl<I: ryo_language::Instruments, W: SyntaxRowsServicePort> FillItem for CommentItem<I, W> {
     type Instruments = I;
     type File<'a> = FileParts<'a>;
     type Relation = Comment;
@@ -47,24 +34,7 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort, E: ElementReads, C: C
             words: &mut Dictionary<I>,
             rows: &mut impl Rows<CommentRow>,
         ) {
-            let FileParts { tree, symbols, .. } = FileParts::from(file);
-            let comment_kind = kind_bits(Kind::Token(Token::Comment));
-            for at in self.view.visited(tree.elements, VisitScope::OwnOnly) {
-                if self.elements.kind_at(tree.elements, at) != comment_kind {
-                    continue;
-                }
-                let text = comment_text(&tree, symbols, at);
-                rows.write(CommentRow {
-                    id: self.cells.node_id(tree.file, at),
-                    text: self.view.cell(text, symbols, tree.source, words),
-                    file: tree.file,
-                    span: ByteSpan {
-                        start: start(&tree, at),
-                        end: end(&tree, at),
-                    },
-                    doc: documentation(&tree, at),
-                });
-            }
+            for row in self.writer.comment_rows(file.into(), words) { rows.write(row); }
         }
     }
 }

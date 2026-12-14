@@ -378,6 +378,8 @@ struct ObservedView<V> {
     own: Arc<AtomicUsize>,
     /// Visits including adopted expansions.
     expanded: Arc<AtomicUsize>,
+    /// Derived spellings interned by nested readers.
+    derived: Arc<AtomicUsize>,
     /// Conversions of source text into row cells.
     cells: Arc<AtomicUsize>,
 }
@@ -402,6 +404,7 @@ impl<V: FileViewServicePort> FileViewServicePort for ObservedView<V> {
         source: ByteSlice<'_>,
         text: ryo_language::NameText<'_>,
     ) -> Symbol {
+        let _previous = self.derived.fetch_add(1, Ordering::Relaxed);
         self.view.intern_derived(symbols, source, text)
     }
 
@@ -457,7 +460,7 @@ impl crate::domain::scopes::interface::Scopes for WithoutFunctionNames {
     }
 }
 
-/// Exercise a direct reader and two nested writers through the same worker.
+/// Exercise nested writers through the same worker.
 fn probe_selected_view() -> Result<&'static str, WalkError> {
     use crate::fixtures::contract::QuietKit;
     use ryo_language::RelationsItem as _;
@@ -467,6 +470,7 @@ fn probe_selected_view() -> Result<&'static str, WalkError> {
         own: Arc::default(),
         expanded: Arc::default(),
         cells: Arc::default(),
+        derived: Arc::default(),
     };
     let worker = crate::factory::build_worker(
         QuietKit,
@@ -477,12 +481,13 @@ fn probe_selected_view() -> Result<&'static str, WalkError> {
         WithoutFunctionNames,
     );
     let ordinary = walk();
-    for (relation, columns, own, expanded, cells) in [
+    for (relation, columns, own, expanded, cells, derived) in [
         (
             Relation::Comment,
             ryo_language::Comment::columns().len(),
             1,
             0,
+            1,
             1,
         ),
         (
@@ -491,12 +496,14 @@ fn probe_selected_view() -> Result<&'static str, WalkError> {
             1,
             0,
             1,
+            0,
         ),
         (
             Relation::NumericLiteral,
             ryo_language::NumericLiteral::columns().len(),
             0,
             1,
+            2,
             2,
         ),
     ] {
@@ -519,11 +526,22 @@ fn probe_selected_view() -> Result<&'static str, WalkError> {
             assert_eq!(usize::from(answer.rows), 1);
             assert_eq!(usize::from(answer.columns), columns);
         }
+        assert_eq!(selected.derived.swap(0, Ordering::Relaxed), derived);
         assert_eq!(selected.own.swap(0, Ordering::Relaxed), own);
         assert_eq!(selected.expanded.swap(0, Ordering::Relaxed), expanded);
         assert_eq!(selected.cells.swap(0, Ordering::Relaxed), cells);
     }
     let path = SourcePath::from("sample.rs");
+    let invalid = include_str!("../../../../tests/fixtures/relations/syntax_error/input.rs");
+    let shown = "syntax_error/input.rs";
+    let diagnostics = crate::fixtures::relation_fixture("syntax_error").rows;
+    assert_eq!(
+        FillProbe::new(&worker, QuietKit).read::<ryo_language::SyntaxError>(shown, invalid),
+        diagnostics
+    );
+    assert_eq!(selected.own.load(Ordering::Relaxed), 1);
+    assert_eq!(selected.cells.load(Ordering::Relaxed), 12);
+    assert_eq!(selected.derived.load(Ordering::Relaxed), 12);
     let source = SyntaxSource(b"fn sample() {}");
     let columns = Count::from(ryo_language::Scope::columns().len());
     let expected = FillProbe::new(&ordinary, QuietKit).fill(

@@ -6,7 +6,7 @@ use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::rust_shapes::interface::RustShapes;
 use crate::domain::syntax::constants::SHAPES_INCOMPLETE;
-use crate::domain::syntax::service::{end, is_token, kind_bits, start};
+use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::{Kind, Leaf};
 use ryo_language::{
     ByteSpan, Cells, Dictionary, ElementReads, ExpressionShape, ExpressionShapeRow, FillItem,
@@ -83,7 +83,7 @@ impl<
                 match self.shapes.prepare(&tree, model, symbols) {
                     Some(index) => {
                         for expression in self.elements.positions(tree.elements) {
-                            if is_token(&tree, expression) != Leaf::Node || expression == at {
+                            if Leaf::from(self.elements.flags_at(tree.elements, expression)) != Leaf::Node || expression == at {
                                 continue;
                             }
                             let ShapeClass::Class(shape) =
@@ -96,8 +96,8 @@ impl<
                                 shape: self.cells.node_id(tree.file, shape),
                                 file: tree.file,
                                 span: ByteSpan {
-                                    start: start(&tree, expression),
-                                    end: end(&tree, expression),
+                                    start: self.elements.start_at(tree.elements, expression),
+                                    end: self.elements.end_at(tree.elements, expression),
                                 },
                             });
                         }

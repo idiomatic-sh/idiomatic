@@ -1,18 +1,11 @@
-//! The `syntax` service: free functions named by verb over the domain's types, with no IO and no
-//! ports. It maps a kind to the number the element table holds and back, says its name, and moves
-//! about a file's syntax tree: a position is an element of the table; its kind is the language's own.
-
-use super::constants::{
-    BLOCK_CLOSE, BLOCK_OPEN, EMPTY_BLOCK, INNER_BLOCK_DOC, INNER_LINE_DOC, LINE_OPEN,
-    OUTER_BLOCK_DOC, OUTER_LINE_DOC, PLAIN_BLOCK_PREFIX, PLAIN_LINE_PREFIX, SPACE,
-};
+//! Rust syntax vocabulary and tree navigation.
+use super::constants::SPACE;
 use super::types::{Containment, Gap, Kind, Leaf, Offspring, Rootness, Typeness};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::{
-    ByteSpan, Cells as _, CellsService, ChildOrdinal, Diagnostic, ElementReads as _,
-    ElementReadsService, Flag, NameText, Names as _, NamesService, NodeId, Offset, Position,
+    ElementReads as _, ElementReadsService, NameText, Names as _, NamesService, Offset, Position,
     Symbol, SymbolTable as _, SymbolTableService, Symbols, Tree,
 };
 
@@ -44,62 +37,8 @@ pub(crate) fn is_token(tree: &Tree<'_>, at: Position) -> Leaf {
 
 /// The text of the token at `at`, as the name it was interned as.
 #[must_use = "discarding the returned value drops computed data"]
-pub(crate) fn text(tree: &Tree<'_>, at: Position) -> Symbol {
+fn text(tree: &Tree<'_>, at: Position) -> Symbol {
     ElementReadsService.text_at(tree.elements, at)
-}
-
-/// The content of a comment without its line, block or documentation delimiters.
-pub(crate) fn comment_text(tree: &Tree<'_>, symbols: &mut Symbols, at: Position) -> Symbol {
-    let raw_text: &str = comment_source(tree, at).into();
-    let inner = if raw_text.starts_with(PLAIN_LINE_PREFIX) {
-        raw_text.strip_prefix(LINE_OPEN).unwrap_or(raw_text)
-    } else if let Some(rest) = raw_text
-        .strip_prefix(OUTER_LINE_DOC)
-        .or_else(|| raw_text.strip_prefix(INNER_LINE_DOC))
-    {
-        rest
-    } else if let Some(rest) = raw_text.strip_prefix(LINE_OPEN) {
-        rest
-    } else {
-        let rest = if raw_text.starts_with(PLAIN_BLOCK_PREFIX) || raw_text == EMPTY_BLOCK {
-            raw_text.strip_prefix(BLOCK_OPEN)
-        } else {
-            raw_text
-                .strip_prefix(OUTER_BLOCK_DOC)
-                .or_else(|| raw_text.strip_prefix(INNER_BLOCK_DOC))
-                .or_else(|| raw_text.strip_prefix(BLOCK_OPEN))
-        }
-        .unwrap_or(raw_text);
-        rest.strip_suffix(BLOCK_CLOSE).unwrap_or(rest)
-    };
-    interned(tree, symbols, NameText::from(inner))
-}
-
-/// The comment at `at` as the file writes it, delimiters included.
-fn comment_source<'a>(tree: &Tree<'a>, at: Position) -> NameText<'a> {
-    tree.source.row_text(start(tree, at), end(tree, at))
-}
-
-/// Whether the comment at `at` is documentation, as rustdoc reads it.
-#[must_use = "discarding the returned value drops computed data"]
-pub(crate) fn documentation(tree: &Tree<'_>, at: Position) -> Flag {
-    let raw_text: &str = comment_source(tree, at).into();
-    let plain = raw_text.starts_with(PLAIN_LINE_PREFIX)
-        || raw_text.starts_with(PLAIN_BLOCK_PREFIX)
-        || raw_text == EMPTY_BLOCK;
-    let documents = [
-        OUTER_LINE_DOC,
-        INNER_LINE_DOC,
-        OUTER_BLOCK_DOC,
-        INNER_BLOCK_DOC,
-    ]
-    .iter()
-    .any(|prefix| raw_text.starts_with(prefix));
-    if documents && !plain {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
 }
 
 /// The parent of the element at `at`; the root is its own.
@@ -255,30 +194,6 @@ pub(crate) fn has_child(tree: &Tree<'_>, at: Position, wanted: Kind) -> Offsprin
 /// The name `text` as a name made after the file was read.
 pub(crate) fn interned(tree: &Tree<'_>, symbols: &mut Symbols, text: NameText<'_>) -> Symbol {
     SymbolTableService.intern_derived(symbols, tree.source, text)
-}
-
-/// The place of the `number`-th parser diagnostic as a node id of the file.
-#[must_use = "discarding the returned value drops computed data"]
-pub(crate) fn diagnostic_id(tree: &Tree<'_>, number: ChildOrdinal) -> NodeId {
-    CellsService.diagnostic_id(tree.file, number)
-}
-
-/// What the parser said at one place, as a name.
-pub(crate) fn diagnostic_message(
-    tree: &Tree<'_>,
-    symbols: &mut Symbols,
-    diagnostic: &Diagnostic<'_>,
-) -> Symbol {
-    interned(tree, symbols, diagnostic.message)
-}
-
-/// Where the parser said it.
-#[must_use = "discarding the returned value drops computed data"]
-pub(crate) fn diagnostic_span(diagnostic: &Diagnostic<'_>) -> ByteSpan {
-    ByteSpan {
-        start: diagnostic.start,
-        end: diagnostic.end,
-    }
 }
 
 /// Whether the element at `at` is a type.

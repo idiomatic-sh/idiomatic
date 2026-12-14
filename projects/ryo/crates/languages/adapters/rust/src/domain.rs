@@ -34,6 +34,7 @@ pub(crate) mod rust_targets;
 pub(crate) mod scopes;
 pub(crate) mod string_literals;
 pub(crate) mod syntax;
+pub(crate) mod syntax_rows;
 pub(crate) mod tokens;
 pub(crate) mod visibilities;
 pub(crate) mod workspaces;
