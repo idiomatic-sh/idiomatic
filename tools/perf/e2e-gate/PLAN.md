@@ -27,6 +27,16 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Build operator buffers from the worker’s store · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [ff57aa874](https://github.com/idiomatic-sh/idiomatic/commit/ff57aa874) on [#954](https://github.com/idiomatic-sh/idiomatic/pull/954). Engine workers use the store factory already injected at construction. The operators crate accepts the resulting owned store through FileBuffers::from. Both production consumers keep their existing worker share and measurement points. |
+| API | Removed run::service::open and the private worker helper. Callers must open the store on its owning thread. All repository callers migrated. This changes the public Rust API. The number of stores per group is unchanged. |
+| Local | Operators and engine passed 983 tests, strict all-target Clippy and formatting. Two loaded runs exceeded the planning growth wall guard at 8.50× and 8.05×. The unchanged final run passed at 5.08× wall and 3.94× CPU. Keep this variance visible. The conversion test checks empty counters and an absent row before the first write. Opus raised shared fake store semantics. The test StoreFactory::worker ignores its share and returns Self::default() for both counted and uncounted stores. Production still calls the injected factory. |
+| Workspace | TM found 9,063 violations (3 net cleared since #954, 6,188 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 4 findings and added 1. Suppressions moved from 33 to 32. The suppressed StoreFactory parameter is gone. The added message is the same existing run service length warning, updated from 845 to 834 lines. |
+| Remote | [#954 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49389250858) is pending. On [#949](https://github.com/idiomatic-sh/idiomatic/actions/runs/49380950098/job/151979948337), both consumer checks reported 3,351 public contract violations across 24 libraries. Both signature checks failed. Timing logs include CLI Markdown rendering, Python binding resolution and TypeScript syntax. [#950](https://github.com/idiomatic-sh/idiomatic/actions/runs/49382156664/job/151983647135) had the same consumer count, two failed signature checks and two timing regressions in Python qualified-name lookup. These gates remain open alongside #942. Do not add their counts to TM. |
+
 ### Bind code readers to one file · 2026-12-14
 
 | Evidence | Result |
