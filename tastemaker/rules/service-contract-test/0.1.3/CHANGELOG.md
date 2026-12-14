@@ -1,5 +1,9 @@
 # service-contract-test
 
+## 0.1.3
+
+Check projected results, collected iterators and changes to borrowed outputs.
+
 ## 0.1.2
 
 Check consuming service selectors through independently verified operations on the returned port.

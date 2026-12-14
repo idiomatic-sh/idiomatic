@@ -1,3 +1,7 @@
+## 0.4.16
+
+Check projected results, collected iterators and changes to borrowed outputs.
+
 ## 0.4.15
 
 Check consuming service selectors through independently verified operations on the returned port.
@@ -44,29 +48,29 @@ Use the updated contracts for independently scaffolded roles.
 
 ## 0.4.4
 
-Discover the catalog proof at its owning collection without workspace registration.
+Use the updated contracts for independently scaffolded roles.
 
 ## 0.4.3
 
 Use the updated contracts for independently scaffolded roles.
 
-# domain-crate 0.4.2
+# domain-adapter-crate 0.4.2
 
-Inherit public API enforcement from the domain spec.
+Inherit public API enforcement from the domain-adapter spec.
 
-# domain-crate 0.4.1
+# domain-adapter-crate 0.4.1
 
 Use wiring template placements for concrete selection. Treat ordinary factories, connections and entry points as consumers.
 
-# domain-crate 0.4.0
+# domain-adapter-crate 0.4.0
 
-Expose concept contracts, data, errors and construction. Keep services and nested concepts private.
+Expose construction through a contract and keep concrete implementations private.
 
-# domain-crate 0.3.4
+# domain-adapter-crate 0.3.4
 
 Link the flat module and its roles on first writing. Keep benchmark builder captures separate from source and suite names.
 
-# domain-crate 0.3.3
+# domain-adapter-crate 0.3.3
 
 Require service port implementations throughout the crate.
 
@@ -81,14 +85,6 @@ Check for discarded constructor inputs on services, adapters, use cases and exec
 # 0.3.0
 
 Discover services at any nesting depth and apply the same interface and construction checks in all six crate families.
-
-# 0.2.2
-
-Recognize a borrowed instrument parameter when its generic has an Instruments bound on the same implementation.
-
-# 0.2.1
-
-Classify catalog relation descriptors as checked data declarations.
 
 # 0.2.0
 

@@ -1,3 +1,7 @@
+## 0.4.14
+
+Check projected results, collected iterators and changes to borrowed outputs.
+
 ## 0.4.13
 
 Check consuming service selectors through independently verified operations on the returned port.

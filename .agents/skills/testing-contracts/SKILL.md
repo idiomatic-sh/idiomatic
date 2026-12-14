@@ -20,7 +20,11 @@ Write the test strategy in the owning Tastemaker spec when defining a role. Give
 
 **Consuming selectors.** Give `check` a fresh `super::factory::new(...)` for each by-value `impl super::interface::…ServicePort` input. Compare the returned port’s behavior with an independent answer, as in `assert_eq!(first.reader().read(key), expected)`. Use an infallible value operation on a local port. Keep that port’s own contract tests and the selector’s measured replay.
 
-**Commands returning `()`.** Use `check(&mut super::factory::new(&mut Sink(&probe), kit), &probe)`. The first checker parameter takes the service port. The second reads the same probe. Use three consecutive statements with a literal or a named independent answer.
+**Borrowed results.** Compare a meaningful field directly, as in `assert_eq!(service.view(key).header.id, expected)`. Check the other promised fields too. For a returned `impl Iterator`, compare `service.entries().collect::<Vec<_>>()` with the complete ordered answer. A count cannot prove the rows.
+
+**Mutable outputs.** Use a local buffer and an independent expected value. Keep `assert_ne!(out, expected);`, `service.apply(&mut out);` and `assert_eq!(out, expected);` consecutive. Never generate the expected result with the subject.
+
+**Commands through injected collaborators.** Use `check(&mut super::factory::new(&mut Sink(&probe), kit), &probe)`. The first checker parameter takes the service port. The second reads the same probe. Use three consecutive statements with a literal or a named independent answer.
 
 ```rust
 assert_ne!(seen.get(), expected);

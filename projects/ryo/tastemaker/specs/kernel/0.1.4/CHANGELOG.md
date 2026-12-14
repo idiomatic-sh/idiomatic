@@ -1,3 +1,7 @@
+## 0.1.4
+
+Check borrowed service results and outputs in both kernel crate designs.
+
 ## 0.1.3
 
 Require returned-port checks in both kernel crate designs.

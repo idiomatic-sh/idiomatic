@@ -326,7 +326,109 @@ let infallible = select id,file from simple;
 let returns-proven = union(left=both,right=infallible);
 
 let direct-proof = union(left=returns-proven,right=effects);
-let proven = union(left=direct-proof,right=returned-proof);
+let field-dots = select site from tokens where pos=5 and kind="dot";
+let field-one = select f.site as site from field-dots as f join tokens as t on f.site=t.site where t.pos=6 and t.kind="ident";
+let field-two-dot = select f.site as site from field-one as f join tokens as t on f.site=t.site where t.pos=7 and t.kind="dot";
+let field-two = select f.site as site from field-two-dot as f join tokens as t on f.site=t.site where t.pos=8 and t.kind="ident";
+let field-one-end = select f.site as site from field-one as f join tokens as t on f.site=t.site where t.pos=7 and t.kind="comma";
+let field-two-end = select f.site as site from field-two as f join tokens as t on f.site=t.site where t.pos=9 and t.kind="comma";
+let projected = union(left=field-one-end,right=field-two-end);
+let collected-syntax = select site,pos from tokens where pos=5 and kind="dot" or pos=6 and text="collect" or (pos=7 or pos=8) and kind="colon" or (pos=9 or pos=11) and kind="l-angle" or pos=10 and text="Vec" or pos=12 and kind="underscore" or (pos=13 or pos=14) and kind="r-angle" or pos=15 and kind="token-tree" or pos=16 and kind="comma";
+let collection-size = group-count(from=collected-syntax,keys=["site"],count="n",distinct="pos");
+let collection-calls = select a.site as site,t.id as id from collection-size as a join tokens as t on a.site=t.site where a.n=12 and t.pos=15;
+let argument-tokens = select a.site as site,e.child as id from collection-calls as a join "syntax-child" as e on a.id=e.parent;
+let nonempty-calls = select a.site as site from argument-tokens as a join tree as t on a.id=t.id where not glob_any(t.kind,"{l-paren,r-paren,whitespace,comment}");
+let collected = antijoin(left=collection-calls,right=nonempty-calls,left-on=["site"],right-on=["site"]);
+let collection-sites = select site from collected;
+let value-reads = union(left=projected,right=collection-sites);
+let value-assertions = select g.id as site from groups as g join value-reads as r on g.id=r.site;
+let standard-reads = antijoin(left=value-assertions,right=qualified-sites,left-on=["site"],right-on=["site"]);
+let field-invocations = select i.checker as checker,i.site as site,i.operation as operation,i.file as file,i.port as port from invocations as i join generic as g on i.checker=g.id and i.subject=g.subject;
+let direct-reads = select i.checker as checker,i.site as site,i.operation as operation,i.file as file,i.port as port from field-invocations as i join standard-reads as a on i.site=a.site;
+let delimiters = select r.site as site,t.pos as pos from value-reads as r join tokens as t on r.site=t.site where t.kind="comma";
+let rhs-parts = select d.site as site,t.id as id from delimiters as d join tokens as t on d.site=t.site where t.pos>d.pos;
+let rhs-words = axis(from=rhs-parts,relation="syntax-child",direction=descendant,domain=words);
+let rhs-inner = select r.site as site,w.text as text from rhs-words as r join words as w on r.related=w.id;
+let rhs-outer = select r.site as site,w.text as text from rhs-parts as r join words as w on r.id=w.id;
+let rhs-terms = union(left=rhs-inner,right=rhs-outer);
+let read-terms = select i.checker as checker,i.site as site,i.operation as operation,t.text as name from direct-reads as i join rhs-terms as t on i.site=t.site;
+let read-cycles = select site from read-terms where name=operation or glob_any(name,"{check,todo,unimplemented,compile_error}");
+let read-subjects = select t.site as site from read-terms as t join checked-receivers as c on t.checker=c.id and t.name=c.subject;
+let read-aliases = select t.site as site from read-terms as t join aliases as a on t.checker=a.checker and t.name=a.name;
+let dependent-reads = union(left=read-subjects,right=read-aliases);
+let mut-borrows = select e.parent as id from "syntax-child" as e join tree as t on e.child=t.id where t.kind="mut-kw";
+let side-statements = select owner as checker,id from checked where glob_any(kind,"{call-expr,method-call-expr,block-expr,if-expr,while-expr,loop-expr,for-expr,bin-expr}");
+let side-effects = select id from nodes where glob_any(kind,"{method-call-expr,bin-expr,ref-expr}");
+let nested-effects = axis(from=side-statements,relation="syntax-child",direction=descendant,domain=side-effects);
+let indirect-writes = select checker,related as id from nested-effects;
+let potential-writes = union(left=side-statements,right=indirect-writes);
+let initializer-inputs = axis(from=locals,relation="syntax-child",direction=descendant,domain=mut-borrows);
+let initializer-writes = select checker,related as id from initializer-inputs;
+let possible-writes = union(left=potential-writes,right=initializer-writes);
+let touched = select s.checker as checker,r.name as name from possible-writes as s join refs as r on s.id=r.id;
+let touched-inputs = select t.checker as checker,s.stmt as stmt from touched as t join stores as s on t.checker=s.checker and t.name=s.name;
+let touched-deps = select t.checker as checker,i.dst as stmt from touched-inputs as t join indirect as i on t.stmt=i.src;
+let touched-stores = union(left=touched-inputs,right=touched-deps);
+let affected = select t.checker as checker,s.name as name from touched-stores as t join stores as s on t.stmt=s.stmt;
+let prior-writes = select t.site as site from read-terms as t join affected as a on t.checker=a.checker and t.name=a.name;
+let circular-projections = union(left=dependent-reads,right=read-cycles);
+let read-blocked = union(left=circular-projections,right=prior-writes);
+let clean-reads = antijoin(left=direct-reads,right=read-blocked,left-on=["site"],right-on=["site"]);
+let named-reads = antijoin(left=clean-reads,right=shadows,left-on=["checker"],right-on=["checker"]);
+let value-candidates = select i.site as site,e.path as path,e.service as service,i.file as file,i.port as port,i.operation as operation from named-reads as i join exercised as e on i.file=e.file;
+let value-targets = select i.site as site,i.file as file,o.id as id from value-candidates as i join operations as o on i.path=o.path and i.service=o.service and i.port=o.port and i.operation=o.operation;
+let comparable = select t.site as site,t.file as file,t.id as id from value-targets as t join read-ops as r on t.id=r.id;
+let opaque-methods = select id from opaque-returns;
+let plain-data = antijoin(left=comparable,right=opaque-methods,left-on=["id"],right-on=["id"]);
+let field-results = select d.id as id,d.file as file from plain-data as d join projected as p on d.site=p.site;
+let iterators = select b.id as id from port-bounds as b join types as t on b.bound=t.owner where glob_any(t.target,"{Iterator,std::iter::Iterator,core::iter::Iterator}");
+let returned-streams = select a.id as id,a.file as file,a.site as site from comparable as a join iterators as i on a.id=i.id;
+let shadow-types = select id,file from nodes where glob_any(kind,"{trait,type-alias,struct,enum,union,type-param}");
+let shadow-names = select s.file as file,e.id as id from shadow-types as s join edges as e on s.id=e.parent where e.kind="name";
+let shadow-ids = axis(from=shadow-names,relation="syntax-child",direction=descendant,domain=words);
+let type-shadows = select s.file as file from shadow-ids as s join words as w on s.related=w.id where glob_any(w.text,"{Vec,Iterator}");
+let import-shadows = select file from imports where binding="Vec" and not glob_any(target,"{std,alloc}::vec::Vec") or binding="Iterator" and not glob_any(target,"{std,core}::iter::Iterator");
+let shadow-files = union(left=type-shadows,right=import-shadows);
+let shadow-streams = select o.id as id from operations as o join shadow-files as f on o.path=f.file;
+let real-iterators = antijoin(left=returned-streams,right=shadow-streams,left-on=["id"],right-on=["id"]);
+let standard-vectors = antijoin(left=real-iterators,right=shadow-files,left-on=["file"],right-on=["file"]);
+let stream-results = select a.id as id,a.file as file from standard-vectors as a join collected as c on a.site=c.site;
+let views = union(left=field-results,right=stream-results);
+
+let output-lists = select i.checker as checker,i.id as invocation,i.operation as operation,e.id as id from invoked-op as i join edges as e on i.id=e.parent where e.kind="arg-list";
+let output-refs = select l.checker as checker,l.operation as operation,l.invocation as invocation,e.id as id from output-lists as l join edges as e on l.id=e.parent where e.kind="ref-expr";
+let output-locations = select o.checker as checker,o.operation as operation,o.invocation as invocation,o.id as id from output-refs as o join mut-borrows as b on o.id=b.id;
+let output-names = select o.checker as checker,o.operation as operation,o.invocation as invocation,r.name as name from output-locations as o join refs-only as r on o.id=r.id;
+let local-outputs = select o.checker as checker,o.operation as operation,o.invocation as invocation,o.name as name from output-names as o join stores as s on o.checker=s.checker and o.name=s.name;
+let mutations = select o.checker as checker,o.operation as operation,o.name as name,p.pos as pos from local-outputs as o join placed as p on o.invocation=p.id;
+let subjects-read = select owner as checker,site,text as name from tokens where pos=1 and kind="ident";
+let whole-reads = select s.checker as checker,s.site as site,s.name as name from subjects-read as s join tokens as t on s.site=t.site where t.pos=2 and t.kind="comma";
+let expected-state = select s.checker as checker,s.site as site,s.name as name,t.text as answer from whole-reads as s join tokens as t on s.site=t.site where t.pos=3 and glob_any(t.kind,"{ident,int-number,string,true-kw,false-kw}") and s.name!=t.text;
+let plain-state = select s.checker as checker,s.site as site,s.name as name,s.answer as answer from expected-state as s join tokens as t on s.site=t.site where t.pos=4 and glob_any(t.kind,"{comma,r-paren}");
+let stable-state = antijoin(left=plain-state,right=qualified-sites,left-on=["site"],right-on=["site"]);
+let derived-state = select s.site as site from stable-state as s join aliases as a on s.checker=a.checker and s.answer=a.name;
+let output-deps = select u.checker as checker,u.name as name,u.stmt as stmt from uses as u join mutations as m on u.checker=m.checker and u.name=m.name;
+let output-aliases = select d.checker as checker,d.name as name,i.dst as stmt from output-deps as d join indirect as i on d.stmt=i.src;
+let output-uses = union(left=output-deps,right=output-aliases);
+let output-values = select u.checker as checker,u.name as name,s.name as answer from output-uses as u join stores as s on u.checker=s.checker and u.stmt=s.stmt;
+let unmodified-state = antijoin(left=stable-state,right=affected,left-on=["checker","answer"],right-on=["checker","name"]);
+let independent-state = antijoin(left=unmodified-state,right=derived-state,left-on=["site"],right-on=["site"]);
+let distinct-state = antijoin(left=independent-state,right=output-values,left-on=["checker","name","answer"],right-on=["checker","name","answer"]);
+let state-macros = select s.checker as checker,s.site as site,s.name as name,s.answer as answer,e.parent as id from distinct-state as s join "syntax-child" as e on s.site=e.child;
+let state-expressions = select s.checker as checker,s.site as site,s.name as name,s.answer as answer,e.parent as id from state-macros as s join "syntax-child" as e on s.id=e.child;
+let state-lines = select s.checker as checker,s.site as site,s.name as name,s.answer as answer,p.pos as pos from state-expressions as s join placed as p on s.id=p.id;
+let initial-state = select s.checker as checker,s.name as name,s.answer as answer,s.pos as pos from state-lines as s join pre-groups as g on s.site=g.id;
+let final-state = select s.checker as checker,s.name as name,s.answer as answer,s.pos as pos from state-lines as s join groups as g on s.site=g.id;
+let changed = select m.checker as checker,m.operation as operation,m.name as name,m.pos as action,s.pos as start,s.answer as answer from mutations as m join initial-state as s on m.checker=s.checker and m.name=s.name where s.pos<m.pos;
+let surrounded = select c.checker as checker,c.operation as operation,c.action as action,c.start as start,s.pos as endpos from changed as c join final-state as s on c.checker=s.checker and c.name=s.name and c.answer=s.answer where s.pos>c.action;
+let interposed = select s.checker as checker,s.start as start,s.endpos as endpos from surrounded as s join lines as l on s.checker=l.checker where s.start<l.pos and l.pos<s.endpos and l.pos!=s.action;
+let immediate-changes = antijoin(left=surrounded,right=interposed,left-on=["checker","start","endpos"],right-on=["checker","start","endpos"]);
+let output-checks = select i.operation as operation,g.port as port,g.file as file from immediate-changes as i join generic as g on i.checker=g.id;
+let tested-output = select e.path as path,e.service as service,e.file as file,c.port as port,c.operation as operation from output-checks as c join exercised as e on c.file=e.file;
+let written-effects = select c.id as id,t.file as file from commands as c join tested-output as t on c.path=t.path and c.service=t.service and c.port=t.port and c.operation=t.operation;
+let projections = union(left=views,right=written-effects);
+let existing-proof = union(left=direct-proof,right=returned-proof);
+let proven = union(left=existing-proof,right=projections);
 
 let coverage = select o.path as path,o.port as port,o.id as id,p.file as file from operations as o join proven as p on o.id=p.id;
 let needed = group-count(from=operations,keys=["path","port"],count="total",distinct="id");
@@ -347,7 +449,7 @@ proofs = { type = "list<table>", description = "Alternative test locations presc
 [diagnostic]
 primary = "path"
 message = "The shared checker does not prove {service} implements {port}::{operation}."
-help = "In the adjacent test, call check(&super::factory::new(...)) from an active #[test]. In fn check(service: &impl {port}), compare service.method(...) directly with independent expected values using assert_eq!. For a selector returning an opaque service port, supply fresh factory outputs by value and compare one infallible value operation on the returned port directly. For Result, check Ok and Err. For a command returning (), pass the same borrowed observer to the factory and check as its second input. Bracket the command with assert_ne! and assert_eq! on the same observer reading and expected literal or binding."
+help = "In the adjacent test, call check(&super::factory::new(...)) from an active #[test]. In fn check(service: &impl {port}), compare service.method(...) directly with independent expected values using assert_eq!. For data, compare one or two direct fields. Collect the full declared iterator with collect::<Vec<_>>(). For a local mutable output, use assert_ne!(out, expected), service.method(&mut out) and assert_eq!(out, expected) in succession. For a selector returning an opaque service port, supply fresh factory outputs by value and compare one infallible value operation on the returned port directly. For Result, check Ok and Err. For a command writing through an injected observer, pass the same borrowed observer to the factory and check as its second input. Bracket the command with assert_ne! and assert_eq! on the same observer reading and expected literal or binding."
 
 [given]
 files.'src/reader/service.rs' = '''
@@ -1375,3 +1477,462 @@ fn check(reader: &impl ReadServicePort) {
     assert_eq!(reader.read(255), Err(Failure::Overflow));
 }
 '''
+
+[[scenarios]]
+id = "borrowed-field"
+scenario = "Observe a borrowed result without requiring equality for the owner."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn view(&self) -> View<'_> { borrow() } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.view().size, 9);
+}
+'''
+
+[[scenarios]]
+id = "nested-borrowed-field"
+scenario = "A projection can include an earlier local binding with the same field name."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn view(&self) -> View<'_> { borrow() } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let file = service.view(); assert_eq!(service.view().file.number, 9);
+}
+'''
+
+[[scenarios]]
+id = "substituted-view"
+scenario = "A field observation still requires the production constructor."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn view(&self) -> View<'_> { borrow() } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&substitute); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.view().file.number, 9);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "derived-view"
+scenario = "Another read cannot supply the answer."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn view(&self) -> View<'_> { borrow() } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.view().file.number, service.view().file.number);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "aliased-view"
+scenario = "An earlier binding from this service cannot supply the answer."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn view(&self) -> View<'_> { borrow() } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let answer = service.view().size; assert_eq!(service.view().file.number, answer);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "changed-view"
+scenario = "Calling a conversion on a view is not a field projection."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn view(&self) -> View<'_> { borrow() } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.view().file.number(), 9);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "computed-view"
+scenario = "Arithmetic on the field cannot prove the original result."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn view(&self) -> View<'_> { borrow() } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.view().file.number * 0, 9);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "fallible-view"
+scenario = "Projecting a field cannot stand in for both Result outcomes."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn view(&self) -> Result<View<'_>, Failure> { borrow() } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.view().file.number, 9);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "entire-stream"
+scenario = "Check every element in order using the standard vector collector."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn entries(&self) -> impl Iterator<Item = u32> { 1..3 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.entries().collect::<Vec<_>>(), [1, 2]);
+}
+'''
+
+[[scenarios]]
+id = "reordered-stream"
+scenario = "A reordered iterator cannot establish the production order."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn entries(&self) -> impl Iterator<Item = u32> { 1..3 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.entries().rev().collect::<Vec<_>>(), [1, 2]);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "partial-stream"
+scenario = "Counting rows cannot prove their content."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn entries(&self) -> impl Iterator<Item = u32> { 1..3 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.entries().count(), 2);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "other-collector"
+scenario = "Collection is limited to Vec on a declared iterator."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn entries(&self) -> impl Iterator<Item = u32> { 1..3 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.entries().collect::<Other<_>>(), [1, 2]);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "collector-lookalike"
+scenario = "An arbitrary collect method is not an iterator."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn view(&self) -> View<'_> { borrow() } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.view().collect::<Vec<_>>(), [1, 2]);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "circular-collector"
+scenario = "A second collected response is not independent."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn entries(&self) -> impl Iterator<Item = u32> { 1..3 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.entries().collect::<Vec<_>>(), service.entries().collect::<Vec<_>>());
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "borrowed-output"
+scenario = "Observe the same local value before and after the operation borrows it mutably."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn apply(&self, value: &mut State) { value.update(); } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let mut out = empty(); let expected = result(); assert_ne!(out, expected); service.apply(&mut out); assert_eq!(out, expected);
+}
+'''
+
+[[scenarios]]
+id = "unrelated-output"
+scenario = "The observed value must be lent directly to the operation."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn apply(&self, value: &mut State) { value.update(); } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let mut out = empty(); let expected = result(); assert_ne!(out, expected); service.apply(&mut other); assert_eq!(out, expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "immutable-output"
+scenario = "A shared borrow cannot prove the transition of a mutable output."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn apply(&self, value: &mut State) { value.update(); } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let mut out = empty(); let expected = result(); assert_ne!(out, expected); service.apply(&out); assert_eq!(out, expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "post-write"
+scenario = "A later assignment could cause the output change."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn apply(&self, value: &mut State) { value.update(); } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let mut out = empty(); let expected = result(); assert_ne!(out, expected); service.apply(&mut out); out = result(); assert_eq!(out, expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "pre-write"
+scenario = "An earlier assignment could cause the output change."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn apply(&self, value: &mut State) { value.update(); } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let mut out = empty(); let expected = result(); assert_ne!(out, expected); out = result(); service.apply(&mut out); assert_eq!(out, expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "not-a-transition"
+scenario = "Initial equality cannot establish a transition."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn apply(&self, value: &mut State) { value.update(); } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let mut out = empty(); let expected = result(); assert_eq!(out, expected); service.apply(&mut out); assert_eq!(out, expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "different-expectations"
+scenario = "The two observations must use the same independent answer."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn apply(&self, value: &mut State) { value.update(); } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let mut out = empty(); let expected = result(); assert_ne!(out, expected); service.apply(&mut out); assert_eq!(out, other);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "borrowed-alias"
+scenario = "An alias of the observed value cannot supply the expected answer."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn apply(&self, value: &mut State) { value.update(); } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let mut out = empty(); let expected = out.clone(); assert_ne!(out, expected); service.apply(&mut out); assert_eq!(out, expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "borrowed-self"
+scenario = "The measured service cannot supply the reference result."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn apply(&self, value: &mut State) { value.update(); } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let mut out = empty(); let expected = service.answer(); assert_ne!(out, expected); service.apply(&mut out); assert_eq!(out, expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "effect-replacement"
+scenario = "An operation on a replacement cannot prove the injected instance."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn apply(&self, value: &mut State) { value.update(); } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let mut out = empty(); let expected = result(); assert_ne!(out, expected); other.apply(&mut out); assert_eq!(out, expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "mutable-value"
+scenario = "Mutating state does not prove the return value."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn apply(&self, value: &mut State) -> State { value.update(); } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let mut out = empty(); let expected = result(); assert_ne!(out, expected); service.apply(&mut out); assert_eq!(out, expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "mutated-field"
+scenario = "Compound writes to the reference invalidate its independence."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn view(&self) -> View<'_> { borrow() } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let mut expected = 0; expected += service.view().size; assert_eq!(service.view().size, expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "mutated-vector"
+scenario = "An earlier call cannot populate the expected stream."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn entries(&self) -> impl Iterator<Item = u32> { 1..3 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let mut expected = Vec::new(); expected.extend(service.entries()); assert_eq!(service.entries().collect::<Vec<_>>(), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "aliased-vector"
+scenario = "A modified local cannot be copied to make an answer."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn entries(&self) -> impl Iterator<Item = u32> { 1..3 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let mut out = Vec::new(); out.extend(service.entries()); let expected = out; assert_eq!(service.entries().collect::<Vec<_>>(), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "mutated-expected"
+scenario = "The service cannot generate its own expected state."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn apply(&self, value: &mut State) { value.update(); } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let mut out = empty(); let mut expected = empty(); service.apply(&mut expected); assert_ne!(out, expected); service.apply(&mut out); assert_eq!(out, expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "shadow-vector"
+scenario = "A local alias could collect into an unordered set."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn entries(&self) -> impl Iterator<Item = u32> { 1..3 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    type Vec<T> = HashSet<T>; assert_eq!(service.entries().collect::<Vec<_>>(), [1, 2]);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "shadow-iterator"
+scenario = "A local contract is not the standard iterator."
+given.files.'src/read/service.rs' = '''
+trait Iterator {}
+impl ReadServicePort for ReadService { fn entries(&self) -> impl Iterator<Item = u32> { 1..3 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.entries().collect::<Vec<_>>(), [1, 2]);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "nested-write"
+scenario = "The service cannot populate a reference inside a binding initializer."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn apply(&self, value: &mut State) { value.update(); } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let mut out = empty(); let mut expected = empty(); let changed = service.apply(&mut expected); assert_ne!(out, expected); service.apply(&mut out); assert_eq!(out, expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "shadow-local-import"
+scenario = "An imported collection alias cannot pose as Vec."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn entries(&self) -> impl Iterator<Item = u32> { 1..3 } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    use std::collections::HashSet as Vec; assert_eq!(service.entries().collect::<Vec<_>>(), [1, 2]);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
