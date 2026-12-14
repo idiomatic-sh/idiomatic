@@ -364,7 +364,7 @@ where
     I: ryo_language::Instruments,
     S: ryo_language::walk::interface::SyntaxOutboundPort<I>,
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    V: ryo_language::ParsedVisitServicePort<Instruments = I>,
+    V: ryo_language::ParsedVisitServicePort<I, Syntax = S>,
 {
     let ryo_language::WalkWorkerParts { parser, language, visit } = parts;
     let ports = super::use_case::WalkPorts { syntax: parser, instruments, language, visit };
@@ -542,11 +542,11 @@ The syntax adapter owns its writer. Its `read` operation returns `&FileTree<I>`.
 ```rust
 fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
     let syntax = &mut self.ports.syntax;
-    let tree = self.ports.instruments.measure(
+    let file = self.ports.instruments.measure(
         ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
-        move || syntax.read(SyntaxSource(request.source.into())),
-    );
-    self.ports.visit.visit(ParsedFile { request, tree })
+        move || syntax.read(request),
+    )?;
+    self.ports.visit.visit(file)
 }
 ```
 

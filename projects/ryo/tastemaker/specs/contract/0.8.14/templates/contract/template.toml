@@ -1,5 +1,5 @@
 description = "One contract's body: the implementation of the engine's `WalkUseCase` or `ProjectUseCase` trait, imported by its path."
-why = "The provider imports the engine trait and implements it for the owner in use_case.rs. Each provider binds WalkPorts once. The bound visitor owns its fills and scratch. WalkUseCaseImpl lends only the request and parsed tree. Generated fills target the same walk owner. ProjectUseCaseImpl owns the project's dependencies."
+why = "The provider imports the engine trait and implements it for the owner in use_case.rs. Each provider binds WalkPorts once. The bound visitor owns its fills and scratch. WalkUseCaseImpl hands off file data and propagates parser and visitor failures. Generated fills target the same walk owner. ProjectUseCaseImpl owns the project's dependencies."
 content = '''
 {% if scaffold | default(false) -%}
 //! The provider's {{ part }} use case.
@@ -7,8 +7,7 @@ content = '''
 use ryo_language::walk::interface::LanguageServicePort;
 use ryo_language::walk::interface::SyntaxOutboundPort;
 
-use ryo_language::walk::types::SyntaxSource;
-use ryo_language::{ParsedFile, ParsedVisitServicePort};
+use ryo_language::ParsedVisitServicePort;
 
 compile_error!("TM: import WalkUseCase and its request, result and capability types");
 compile_error!("TM: import the measurement contract");
@@ -34,7 +33,7 @@ impl<P> WalkUseCaseImpl<P> {
 impl<S, I, L, V> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L, V>>
 where
     S: SyntaxOutboundPort<I>,
-    V: ParsedVisitServicePort<Instruments = I>,
+    V: ParsedVisitServicePort<I, Syntax = S>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
 {
@@ -83,11 +82,11 @@ where
 
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let syntax = &mut self.ports.syntax;
-        let tree = self.ports.instruments.measure(
+        let file = self.ports.instruments.measure(
             ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
-            move || syntax.read(SyntaxSource(request.source.into())),
-        );
-        self.ports.visit.visit(ParsedFile { request, tree })
+            move || syntax.read(request),
+        )?;
+        self.ports.visit.visit(file)
     }
 }
 {% else %}
@@ -145,10 +144,9 @@ use ryo_language::walk::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::walk::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort,
+    Count, Expansions, FileRelation, Instruments, ParsedVisitServicePort,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
@@ -183,7 +181,7 @@ pub(super) struct WalkPorts<S, I, L, V> {
 impl<S, I, L, V> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L, V>>
 where
     S: SyntaxOutboundPort<I>,
-    V: ParsedVisitServicePort<Instruments = I>,
+    V: ParsedVisitServicePort<I, Syntax = S>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
 {
@@ -233,11 +231,11 @@ where
 
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let syntax = &mut self.ports.syntax;
-        let tree = self.ports.instruments.measure(
+        let file = self.ports.instruments.measure(
             ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
-            move || syntax.read(SyntaxSource(request.source.into())),
-        );
-        self.ports.visit.visit(ParsedFile { request, tree })
+            move || syntax.read(request),
+        )?;
+        self.ports.visit.visit(file)
     }
 }
 {%- else -%}
@@ -348,10 +346,9 @@ use ryo_language::walk::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::walk::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort,
+    Count, Expansions, FileRelation, Instruments, ParsedVisitServicePort,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
@@ -386,7 +383,7 @@ pub(super) struct WalkPorts<S, I, L, V> {
 impl<S, I, L, V> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L, V>>
 where
     S: SyntaxOutboundPort<I>,
-    V: ParsedVisitServicePort<Instruments = I>,
+    V: ParsedVisitServicePort<I, Syntax = S>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
 {
@@ -436,11 +433,11 @@ where
 
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let syntax = &mut self.ports.syntax;
-        let tree = self.ports.instruments.measure(
+        let file = self.ports.instruments.measure(
             ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
-            move || syntax.read(SyntaxSource(request.source.into())),
-        );
-        self.ports.visit.visit(ParsedFile { request, tree })
+            move || syntax.read(request),
+        )?;
+        self.ports.visit.visit(file)
     }
 }
 '''
@@ -458,10 +455,9 @@ use ryo_language::walk::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::walk::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort,
+    Count, Expansions, FileRelation, Instruments, ParsedVisitServicePort,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
@@ -496,7 +492,7 @@ pub(super) struct WalkPorts<S, I, L, V> {
 impl<S, I, L, V> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L, V>>
 where
     S: SyntaxOutboundPort<I>,
-    V: ParsedVisitServicePort<Instruments = I>,
+    V: ParsedVisitServicePort<I, Syntax = S>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
 {
@@ -546,11 +542,11 @@ where
 
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let syntax = &mut self.ports.syntax;
-        let tree = self.ports.instruments.measure(
+        let file = self.ports.instruments.measure(
             ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
-            move || syntax.read(SyntaxSource(request.source.into())),
-        );
-        self.ports.visit.visit(ParsedFile { request, tree })
+            move || syntax.read(request),
+        )?;
+        self.ports.visit.visit(file)
     }
 }
 
@@ -580,10 +576,9 @@ use ryo_language::walk::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::walk::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort,
+    Count, Expansions, FileRelation, Instruments, ParsedVisitServicePort,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
@@ -618,7 +613,7 @@ pub(super) struct WalkPorts<S, I, L, V> {
 impl<S, I, L, V> WalkUseCase for OtherWalk<WalkPorts<S, I, L, V>>
 where
     S: SyntaxOutboundPort<I>,
-    V: ParsedVisitServicePort<Instruments = I>,
+    V: ParsedVisitServicePort<I, Syntax = S>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
 {
@@ -668,11 +663,11 @@ where
 
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let syntax = &mut self.ports.syntax;
-        let tree = self.ports.instruments.measure(
+        let file = self.ports.instruments.measure(
             ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
-            move || syntax.read(SyntaxSource(request.source.into())),
-        );
-        self.ports.visit.visit(ParsedFile { request, tree })
+            move || syntax.read(request),
+        )?;
+        self.ports.visit.visit(file)
     }
 }
 '''
@@ -913,10 +908,9 @@ use ryo_language::walk::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::walk::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort,
+    Count, Expansions, FileRelation, Instruments, ParsedVisitServicePort,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
@@ -951,7 +945,7 @@ pub struct WalkPorts<S, I, L, V> {
 impl<S, I, L, V> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L, V>>
 where
     S: SyntaxOutboundPort<I>,
-    V: ParsedVisitServicePort<Instruments = I>,
+    V: ParsedVisitServicePort<I, Syntax = S>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
 {
@@ -1001,11 +995,11 @@ where
 
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let syntax = &mut self.ports.syntax;
-        let tree = self.ports.instruments.measure(
+        let file = self.ports.instruments.measure(
             ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
-            move || syntax.read(SyntaxSource(request.source.into())),
-        );
-        self.ports.visit.visit(ParsedFile { request, tree })
+            move || syntax.read(request),
+        )?;
+        self.ports.visit.visit(file)
     }
 }
 '''
@@ -1026,10 +1020,9 @@ use ryo_language::walk::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::walk::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort,
+    Count, Expansions, FileRelation, Instruments, ParsedVisitServicePort,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
@@ -1064,7 +1057,7 @@ pub(super) struct WalkPorts<S, I, L, V> {
 impl<S, I, L, V> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L, V>>
 where
     S: SyntaxOutboundPort<I>,
-    V: ParsedVisitServicePort<Instruments = I>,
+    V: ParsedVisitServicePort<I, Syntax = S>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
 {
@@ -1114,11 +1107,11 @@ where
 
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let syntax = &mut self.ports.syntax;
-        let tree = self.ports.instruments.measure(
+        let file = self.ports.instruments.measure(
             ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
-            move || syntax.read(SyntaxSource(request.source.into())),
-        );
-        self.ports.visit.visit(ParsedFile { request, tree })
+            move || syntax.read(request),
+        )?;
+        self.ports.visit.visit(file)
     }
 }
 '''

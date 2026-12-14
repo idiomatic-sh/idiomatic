@@ -309,7 +309,7 @@ where
     I: ryo_language::Instruments,
     S: ryo_language::walk::interface::SyntaxOutboundPort<I>,
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    V: ryo_language::ParsedVisitServicePort<Instruments = I>,
+    V: ryo_language::ParsedVisitServicePort<I, Syntax = S>,
 {
     let ryo_language::WalkWorkerParts { parser, language, visit } = parts;
     let ports = super::use_case::WalkPorts { syntax: parser, instruments, language, visit };
@@ -1505,10 +1505,9 @@ use ryo_language::walk::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::walk::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort,
+    Count, Expansions, FileRelation, Instruments, ParsedVisitServicePort,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
@@ -1543,7 +1542,7 @@ pub(super) struct WalkPorts<S, I, L, V> {
 impl<S, I, L, V> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L, V>>
 where
     S: SyntaxOutboundPort<I>,
-    V: ParsedVisitServicePort<Instruments = I>,
+    V: ParsedVisitServicePort<I, Syntax = S>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
 {
@@ -1593,11 +1592,11 @@ where
 
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let syntax = &mut self.ports.syntax;
-        let tree = self.ports.instruments.measure(
+        let file = self.ports.instruments.measure(
             ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
-            move || syntax.read(SyntaxSource(request.source.into())),
-        );
-        self.ports.visit.visit(ParsedFile { request, tree })
+            move || syntax.read(request),
+        )?;
+        self.ports.visit.visit(file)
     }
 }
 '''
@@ -1828,12 +1827,12 @@ files.'demo/src/outbound/syntax/adapters/demo_parser/adapter.rs' = '''
 //! file is the root node and the text the library read is its token; bytes past the last valid UTF-8 are text it could not read, and
 //! the library's names stop in the schemas: what leaves is the language's own `Kind`.
 
-use ryo_language::{FieldCode, FileTree, NameText, Offset, TreeWriteServicePort};
+use ryo_language::{FieldCode, NameText, Offset, TreeWriteServicePort};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::kind_bits;
 use crate::domain::syntax::types::Kind;
 use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::walk::types::SyntaxSource;
+use ryo_language::{ParsedFile, WalkError, WalkRequest};
 use super::constants::NOT_UTF8;
 use super::schemas::piece_kind;
 use super::types::Piece;
@@ -1857,16 +1856,19 @@ where
     I: ryo_language::Instruments,
     W: TreeWriteServicePort<I>,
 {
-    fn read(&mut self, bytes: SyntaxSource<'_>) -> &FileTree<I> {
+    type Model<'a> = () where Self: 'a;
+
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+        let bytes: &[u8] = request.source.into();
         let builder = &mut self.writer;
         builder.begin();
         let mark = self.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxDemoParserAdapter.read)).into());
-        let readable = match std::str::from_utf8(bytes.0) {
+        let readable = match std::str::from_utf8(bytes) {
             Ok(text) => text.len(),
             Err(error) => error.valid_up_to(),
         };
         let valid = Offset::from(u32::try_from(readable).unwrap_or(u32::MAX));
-        let length = Offset::from(u32::try_from(bytes.0.len()).unwrap_or(u32::MAX));
+        let length = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         let field = FieldCode::from(0_u16);
         builder.enter_node(kind_bits(piece_kind(Piece::File)), field, start);
@@ -1879,7 +1881,7 @@ where
         }
         builder.leave_node(length);
         self.instruments.leave(mark, &[]);
-        builder.finished()
+        Ok(ParsedFile { request, tree: builder.finished(), model: () })
     }
 }
 '''
@@ -2179,7 +2181,7 @@ pub(crate) mod library;
 files.'demo/src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use ryo_language::walk::types::SyntaxSource;
+use ryo_language::{ByteSlice, FieldRequest, FileId, SourcePath, TreeView, WalkError, WalkRequest};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::{Count, FileTree, Position, TreeRead as _, TreeWriteServicePort, writer};
 use crate::domain::extras::types::Extra;
@@ -2191,30 +2193,39 @@ use ryo_language::walk::interface::SyntaxOutboundPort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
 /// What a row of the contract is given: demo text.
-type Input = &'static str;
+type Input = WalkRequest<'static>;
 /// Whether the table is a tree: one root, and every element's subtree inside its parent's.
 type Value = bool;
-/// A syntax port refuses nothing: the parser recovers from what it cannot read.
-type Failure = ();
+/// Hard failures propagate. Recoverable errors stay in the returned tree.
+type Failure = WalkError;
+
+fn request(text: &str) -> WalkRequest<'_> {
+    WalkRequest {
+        path: SourcePath::from("sample.demo"),
+        file: FileId::from(0_u32),
+        source: ByteSlice::from(text.as_bytes()),
+        fields: FieldRequest::Wanted,
+    }
+}
 
 /// The local test rows and their expected results.
 pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_line_gives_a_well_formed_tree"),
         word: Word::Succeeds,
-        input: || "a\n",
+        input: || request("a\n"),
         expect: Expect::Value(true),
     },
     Case {
         name: CaseName("an_empty_file_gives_a_well_formed_tree"),
         word: Word::Succeeds,
-        input: || "",
+        input: || request(""),
         expect: Expect::Value(true),
     },
 ];
 
 /// Check root identity, parent order and subtree containment.
-fn well_formed(tree: &FileTree<QuietKit>) -> bool {
+fn well_formed(tree: TreeView<'_>) -> bool {
     let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
     count > 0 && (0..count).map(Position::from).all(|at| {
         let end = tree.subtree_end_of(at);
@@ -2229,7 +2240,11 @@ fn well_formed(tree: &FileTree<QuietKit>) -> bool {
 
 /// Exercise the same cases for real and fake implementations.
 pub(crate) fn check(adapter: &mut impl SyntaxOutboundPort<QuietKit>) {
-    run(CASES, Word::Succeeds, |text| Ok(well_formed(adapter.read(SyntaxSource(text.as_bytes())))));
+    run(CASES, Word::Succeeds, |request| {
+        let parsed = adapter.read(request)?;
+        assert_eq!(parsed.request, request);
+        Ok(well_formed(parsed.tree))
+    });
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }
 
@@ -2243,7 +2258,7 @@ pub(crate) fn elements_of(
     adapter: &mut impl SyntaxOutboundPort<QuietKit>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let tree = adapter.read(SyntaxSource(source.as_bytes()));
+    let tree = adapter.read(request(source)).expect("parse the syntax fixture").tree;
     let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
     (0..count).map(Position::from).map(|at| {
         let span = tree.span_of(at);
@@ -2257,12 +2272,12 @@ files.'demo/src/outbound/syntax/fixtures/fake.rs' = '''
 //! The fake of the `syntax` port: what the language's tests stand in for it with.
 
 use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::walk::types::SyntaxSource;
+use ryo_language::{ParsedFile, WalkError, WalkRequest};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{FieldCode, FileTree, Offset, TreeWriteServicePort};
+use ryo_language::{FieldCode, Offset, TreeWriteServicePort};
 
 /// What the language's tests stand in for `syntax` with: it reads any text as a file holding one token, the whole text.
 pub(crate) struct SyntaxFake<W> {
@@ -2277,15 +2292,18 @@ impl<W> SyntaxFake<W> {
 }
 
 impl<I: ryo_language::Instruments, W: TreeWriteServicePort<I>> SyntaxOutboundPort<I> for SyntaxFake<W> {
-    fn read(&mut self, text: SyntaxSource<'_>) -> &FileTree<I> {
+    type Model<'a> = () where Self: 'a;
+
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+        let bytes: &[u8] = request.source.into();
         let builder = &mut self.writer;
         builder.begin();
-        let end = Offset::from(u32::try_from(text.0.len()).unwrap_or(u32::MAX));
+        let end = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         builder.enter_node(kind_bits(Kind::Node(Node::SourceFile)), FieldCode::from(0_u16), start);
         builder.token(kind_bits(Kind::Token(Token::Text)), FieldCode::from(0_u16), start, end);
         builder.leave_node(end);
-        builder.finished()
+        Ok(ParsedFile { request, tree: builder.finished(), model: () })
     }
 }
 
@@ -12320,12 +12338,12 @@ given.files.'demo/src/outbound/syntax/adapters/demo_parser/adapter.rs' = '''
 //! file is the root node and the text the library read is its token; bytes past the last valid UTF-8 are text it could not read, and
 //! the library's names stop in the schemas: what leaves is the language's own `Kind`.
 
-use ryo_language::{FieldCode, FileTree, NameText, Offset, TreeWriteServicePort};
+use ryo_language::{FieldCode, NameText, Offset, TreeWriteServicePort};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::kind_bits;
 use crate::domain::syntax::types::Kind;
 use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::walk::types::SyntaxSource;
+use ryo_language::{ParsedFile, WalkError, WalkRequest};
 use super::constants::NOT_UTF8;
 use super::schemas::piece_kind;
 use super::types::Piece;
@@ -12349,16 +12367,19 @@ where
     I: ryo_language::Instruments,
     W: TreeWriteServicePort<I>,
 {
-    fn read(&mut self, bytes: SyntaxSource<'_>) -> &FileTree<I> {
+    type Model<'a> = () where Self: 'a;
+
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+        let bytes: &[u8] = request.source.into();
         let builder = &mut self.writer;
         builder.begin();
         let mark = self.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxDemoParserAdapter.read)).into());
-        let readable = match std::str::from_utf8(bytes.0) {
+        let readable = match std::str::from_utf8(bytes) {
             Ok(text) => text.len(),
             Err(error) => error.valid_up_to(),
         };
         let valid = Offset::from(u32::try_from(readable).unwrap_or(u32::MAX));
-        let length = Offset::from(u32::try_from(bytes.0.len()).unwrap_or(u32::MAX));
+        let length = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         let field = FieldCode::from(0_u16);
         builder.enter_node(kind_bits(piece_kind(Piece::File)), field, start);
@@ -12371,7 +12392,7 @@ where
         }
         builder.leave_node(length);
         self.instruments.leave(mark, &[]);
-        builder.finished()
+        Ok(ParsedFile { request, tree: builder.finished(), model: () })
     }
 }
 
@@ -15415,10 +15436,9 @@ use ryo_language::walk::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::walk::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort,
+    Count, Expansions, FileRelation, Instruments, ParsedVisitServicePort,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
@@ -15453,7 +15473,7 @@ pub(super) struct WalkPorts<S, I, L, V> {
 impl<S, I, L, V> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L, V>>
 where
     S: SyntaxOutboundPort<I>,
-    V: ParsedVisitServicePort<Instruments = I>,
+    V: ParsedVisitServicePort<I, Syntax = S>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
 {
@@ -15503,11 +15523,11 @@ where
 
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let syntax = &mut self.ports.syntax;
-        let tree = self.ports.instruments.measure(
+        let file = self.ports.instruments.measure(
             ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
-            move || syntax.read(SyntaxSource(request.source.into())),
-        );
-        self.ports.visit.visit(ParsedFile { request, tree })
+            move || syntax.read(request),
+        )?;
+        self.ports.visit.visit(file)
     }
 }
 
@@ -15726,12 +15746,12 @@ given.files.'demo/src/outbound/syntax/adapters/demo_parser/adapter.rs' = '''
 //! file is the root node and the text the library read is its token; bytes past the last valid UTF-8 are text it could not read, and
 //! the library's names stop in the schemas: what leaves is the language's own `Kind`.
 
-use ryo_language::{FieldCode, FileTree, NameText, Offset, TreeWriteServicePort};
+use ryo_language::{FieldCode, NameText, Offset, TreeWriteServicePort};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::kind_bits;
 use crate::domain::syntax::types::Kind;
 use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::walk::types::SyntaxSource;
+use ryo_language::{ParsedFile, WalkError, WalkRequest};
 use super::constants::NOT_UTF8;
 use super::schemas::piece_kind;
 use super::types::Piece;
@@ -15755,16 +15775,19 @@ where
     I: ryo_language::Instruments,
     W: TreeWriteServicePort<I>,
 {
-    fn read(&mut self, bytes: SyntaxSource<'_>) -> &FileTree<I> {
+    type Model<'a> = () where Self: 'a;
+
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+        let bytes: &[u8] = request.source.into();
         let builder = &mut self.writer;
         builder.begin();
         let mark = self.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxDemoParserAdapter.read)).into());
-        let readable = match std::str::from_utf8(bytes.0) {
+        let readable = match std::str::from_utf8(bytes) {
             Ok(text) => text.len(),
             Err(error) => error.valid_up_to(),
         };
         let valid = Offset::from(u32::try_from(readable).unwrap_or(u32::MAX));
-        let length = Offset::from(u32::try_from(bytes.0.len()).unwrap_or(u32::MAX));
+        let length = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         let field = FieldCode::from(0_u16);
         builder.enter_node(kind_bits(piece_kind(Piece::File)), field, start);
@@ -15777,7 +15800,7 @@ where
         }
         builder.leave_node(length);
         self.instruments.leave(mark, &[]);
-        builder.finished()
+        Ok(ParsedFile { request, tree: builder.finished(), model: () })
     }
 }
 '''
@@ -15791,7 +15814,7 @@ pub(crate) mod library;
 given.files.'demo/src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use ryo_language::walk::types::SyntaxSource;
+use ryo_language::{ByteSlice, FieldRequest, FileId, SourcePath, TreeView, WalkError, WalkRequest};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::{Count, FileTree, Position, TreeRead as _, TreeWriteServicePort, writer};
 use crate::domain::extras::types::Extra;
@@ -15803,30 +15826,39 @@ use ryo_language::walk::interface::SyntaxOutboundPort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
 /// What a row of the contract is given: demo text.
-type Input = &'static str;
+type Input = WalkRequest<'static>;
 /// Whether the table is a tree: one root, and every element's subtree inside its parent's.
 type Value = bool;
-/// A syntax port refuses nothing: the parser recovers from what it cannot read.
-type Failure = ();
+/// Hard failures propagate. Recoverable errors stay in the returned tree.
+type Failure = WalkError;
+
+fn request(text: &str) -> WalkRequest<'_> {
+    WalkRequest {
+        path: SourcePath::from("sample.demo"),
+        file: FileId::from(0_u32),
+        source: ByteSlice::from(text.as_bytes()),
+        fields: FieldRequest::Wanted,
+    }
+}
 
 /// The local test rows and their expected results.
 pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_line_gives_a_well_formed_tree"),
         word: Word::Succeeds,
-        input: || "a\n",
+        input: || request("a\n"),
         expect: Expect::Value(true),
     },
     Case {
         name: CaseName("an_empty_file_gives_a_well_formed_tree"),
         word: Word::Succeeds,
-        input: || "",
+        input: || request(""),
         expect: Expect::Value(true),
     },
 ];
 
 /// Check root identity, parent order and subtree containment.
-fn well_formed(tree: &FileTree<QuietKit>) -> bool {
+fn well_formed(tree: TreeView<'_>) -> bool {
     let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
     count > 0 && (0..count).map(Position::from).all(|at| {
         let end = tree.subtree_end_of(at);
@@ -15841,7 +15873,11 @@ fn well_formed(tree: &FileTree<QuietKit>) -> bool {
 
 /// Exercise the same cases for real and fake implementations.
 pub(crate) fn check(adapter: &mut impl SyntaxOutboundPort<QuietKit>) {
-    run(CASES, Word::Succeeds, |text| Ok(well_formed(adapter.read(SyntaxSource(text.as_bytes())))));
+    run(CASES, Word::Succeeds, |request| {
+        let parsed = adapter.read(request)?;
+        assert_eq!(parsed.request, request);
+        Ok(well_formed(parsed.tree))
+    });
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }
 
@@ -15855,7 +15891,7 @@ pub(crate) fn elements_of(
     adapter: &mut impl SyntaxOutboundPort<QuietKit>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let tree = adapter.read(SyntaxSource(source.as_bytes()));
+    let tree = adapter.read(request(source)).expect("parse the syntax fixture").tree;
     let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
     (0..count).map(Position::from).map(|at| {
         let span = tree.span_of(at);
@@ -15869,12 +15905,12 @@ given.files.'demo/src/outbound/syntax/fixtures/fake.rs' = '''
 //! The fake of the `syntax` port: what the language's tests stand in for it with.
 
 use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::walk::types::SyntaxSource;
+use ryo_language::{ParsedFile, WalkError, WalkRequest};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{FieldCode, FileTree, Offset, TreeWriteServicePort};
+use ryo_language::{FieldCode, Offset, TreeWriteServicePort};
 
 /// What the language's tests stand in for `syntax` with: it reads any text as a file holding one token, the whole text.
 pub(crate) struct SyntaxFake<W> {
@@ -15889,15 +15925,18 @@ impl<W> SyntaxFake<W> {
 }
 
 impl<I: ryo_language::Instruments, W: TreeWriteServicePort<I>> SyntaxOutboundPort<I> for SyntaxFake<W> {
-    fn read(&mut self, text: SyntaxSource<'_>) -> &FileTree<I> {
+    type Model<'a> = () where Self: 'a;
+
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+        let bytes: &[u8] = request.source.into();
         let builder = &mut self.writer;
         builder.begin();
-        let end = Offset::from(u32::try_from(text.0.len()).unwrap_or(u32::MAX));
+        let end = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         builder.enter_node(kind_bits(Kind::Node(Node::SourceFile)), FieldCode::from(0_u16), start);
         builder.token(kind_bits(Kind::Token(Token::Text)), FieldCode::from(0_u16), start, end);
         builder.leave_node(end);
-        builder.finished()
+        Ok(ParsedFile { request, tree: builder.finished(), model: () })
     }
 }
 
@@ -16026,7 +16065,7 @@ The release or commit of the suite that is pinned here.
 '''
 then.only = ['idiomatic.ryo/language/thiserror-in-errors']
 then.findings = [
-  { rule = 'idiomatic.ryo/language/thiserror-in-errors', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 105 },
+  { rule = 'idiomatic.ryo/language/thiserror-in-errors', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 104 },
 ]
 
 [[scenarios]]
@@ -16178,10 +16217,9 @@ use ryo_language::walk::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::walk::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort,
+    Count, Expansions, FileRelation, Instruments, ParsedVisitServicePort,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
@@ -16216,7 +16254,7 @@ pub(super) struct WalkPorts<S, I, L, V> {
 impl<S, I, L, V> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L, V>>
 where
     S: SyntaxOutboundPort<I>,
-    V: ParsedVisitServicePort<Instruments = I>,
+    V: ParsedVisitServicePort<I, Syntax = S>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
 {
@@ -16266,11 +16304,11 @@ where
 
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let syntax = &mut self.ports.syntax;
-        let tree = self.ports.instruments.measure(
+        let file = self.ports.instruments.measure(
             ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
-            move || syntax.read(SyntaxSource(request.source.into())),
-        );
-        self.ports.visit.visit(ParsedFile { request, tree })
+            move || syntax.read(request),
+        )?;
+        self.ports.visit.visit(file)
     }
 }
 
@@ -16490,12 +16528,12 @@ given.files.'demo/src/outbound/syntax/adapters/demo_parser/adapter.rs' = '''
 //! file is the root node and the text the library read is its token; bytes past the last valid UTF-8 are text it could not read, and
 //! the library's names stop in the schemas: what leaves is the language's own `Kind`.
 
-use ryo_language::{FieldCode, FileTree, NameText, Offset, TreeWriteServicePort};
+use ryo_language::{FieldCode, NameText, Offset, TreeWriteServicePort};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::kind_bits;
 use crate::domain::syntax::types::Kind;
 use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::walk::types::SyntaxSource;
+use ryo_language::{ParsedFile, WalkError, WalkRequest};
 use super::constants::NOT_UTF8;
 use super::schemas::piece_kind;
 use super::types::Piece;
@@ -16519,16 +16557,19 @@ where
     I: ryo_language::Instruments,
     W: TreeWriteServicePort<I>,
 {
-    fn read(&mut self, bytes: SyntaxSource<'_>) -> &FileTree<I> {
+    type Model<'a> = () where Self: 'a;
+
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+        let bytes: &[u8] = request.source.into();
         let builder = &mut self.writer;
         builder.begin();
         let mark = self.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxDemoParserAdapter.read)).into());
-        let readable = match std::str::from_utf8(bytes.0) {
+        let readable = match std::str::from_utf8(bytes) {
             Ok(text) => text.len(),
             Err(error) => error.valid_up_to(),
         };
         let valid = Offset::from(u32::try_from(readable).unwrap_or(u32::MAX));
-        let length = Offset::from(u32::try_from(bytes.0.len()).unwrap_or(u32::MAX));
+        let length = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         let field = FieldCode::from(0_u16);
         builder.enter_node(kind_bits(piece_kind(Piece::File)), field, start);
@@ -16541,7 +16582,7 @@ where
         }
         builder.leave_node(length);
         self.instruments.leave(mark, &[]);
-        builder.finished()
+        Ok(ParsedFile { request, tree: builder.finished(), model: () })
     }
 }
 '''
@@ -16555,7 +16596,7 @@ pub(crate) mod library;
 given.files.'demo/src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use ryo_language::walk::types::SyntaxSource;
+use ryo_language::{ByteSlice, FieldRequest, FileId, SourcePath, TreeView, WalkError, WalkRequest};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::{Count, FileTree, Position, TreeRead as _, TreeWriteServicePort, writer};
 use crate::domain::extras::types::Extra;
@@ -16567,30 +16608,39 @@ use ryo_language::walk::interface::SyntaxOutboundPort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
 /// What a row of the contract is given: demo text.
-type Input = &'static str;
+type Input = WalkRequest<'static>;
 /// Whether the table is a tree: one root, and every element's subtree inside its parent's.
 type Value = bool;
-/// A syntax port refuses nothing: the parser recovers from what it cannot read.
-type Failure = ();
+/// Hard failures propagate. Recoverable errors stay in the returned tree.
+type Failure = WalkError;
+
+fn request(text: &str) -> WalkRequest<'_> {
+    WalkRequest {
+        path: SourcePath::from("sample.demo"),
+        file: FileId::from(0_u32),
+        source: ByteSlice::from(text.as_bytes()),
+        fields: FieldRequest::Wanted,
+    }
+}
 
 /// The local test rows and their expected results.
 pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_line_gives_a_well_formed_tree"),
         word: Word::Succeeds,
-        input: || "a\n",
+        input: || request("a\n"),
         expect: Expect::Value(true),
     },
     Case {
         name: CaseName("an_empty_file_gives_a_well_formed_tree"),
         word: Word::Succeeds,
-        input: || "",
+        input: || request(""),
         expect: Expect::Value(true),
     },
 ];
 
 /// Check root identity, parent order and subtree containment.
-fn well_formed(tree: &FileTree<QuietKit>) -> bool {
+fn well_formed(tree: TreeView<'_>) -> bool {
     let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
     count > 0 && (0..count).map(Position::from).all(|at| {
         let end = tree.subtree_end_of(at);
@@ -16605,7 +16655,11 @@ fn well_formed(tree: &FileTree<QuietKit>) -> bool {
 
 /// Exercise the same cases for real and fake implementations.
 pub(crate) fn check(adapter: &mut impl SyntaxOutboundPort<QuietKit>) {
-    run(CASES, Word::Succeeds, |text| Ok(well_formed(adapter.read(SyntaxSource(text.as_bytes())))));
+    run(CASES, Word::Succeeds, |request| {
+        let parsed = adapter.read(request)?;
+        assert_eq!(parsed.request, request);
+        Ok(well_formed(parsed.tree))
+    });
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }
 
@@ -16619,7 +16673,7 @@ pub(crate) fn elements_of(
     adapter: &mut impl SyntaxOutboundPort<QuietKit>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let tree = adapter.read(SyntaxSource(source.as_bytes()));
+    let tree = adapter.read(request(source)).expect("parse the syntax fixture").tree;
     let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
     (0..count).map(Position::from).map(|at| {
         let span = tree.span_of(at);
@@ -16633,12 +16687,12 @@ given.files.'demo/src/outbound/syntax/fixtures/fake.rs' = '''
 //! The fake of the `syntax` port: what the language's tests stand in for it with.
 
 use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::walk::types::SyntaxSource;
+use ryo_language::{ParsedFile, WalkError, WalkRequest};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{FieldCode, FileTree, Offset, TreeWriteServicePort};
+use ryo_language::{FieldCode, Offset, TreeWriteServicePort};
 
 /// What the language's tests stand in for `syntax` with: it reads any text as a file holding one token, the whole text.
 pub(crate) struct SyntaxFake<W> {
@@ -16653,15 +16707,18 @@ impl<W> SyntaxFake<W> {
 }
 
 impl<I: ryo_language::Instruments, W: TreeWriteServicePort<I>> SyntaxOutboundPort<I> for SyntaxFake<W> {
-    fn read(&mut self, text: SyntaxSource<'_>) -> &FileTree<I> {
+    type Model<'a> = () where Self: 'a;
+
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+        let bytes: &[u8] = request.source.into();
         let builder = &mut self.writer;
         builder.begin();
-        let end = Offset::from(u32::try_from(text.0.len()).unwrap_or(u32::MAX));
+        let end = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         builder.enter_node(kind_bits(Kind::Node(Node::SourceFile)), FieldCode::from(0_u16), start);
         builder.token(kind_bits(Kind::Token(Token::Text)), FieldCode::from(0_u16), start, end);
         builder.leave_node(end);
-        builder.finished()
+        Ok(ParsedFile { request, tree: builder.finished(), model: () })
     }
 }
 
@@ -16790,7 +16847,7 @@ The release or commit of the suite that is pinned here.
 '''
 then.only = ['idiomatic.ryo/language/error-shape']
 then.findings = [
-  { rule = 'idiomatic.ryo/language/error-shape', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 108 },
+  { rule = 'idiomatic.ryo/language/error-shape', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 107 },
 ]
 
 [[scenarios]]
@@ -17148,12 +17205,12 @@ given.files.'demo/src/outbound/syntax/adapters/demo_parser/adapter.rs' = '''
 //! file is the root node and the text the library read is its token; bytes past the last valid UTF-8 are text it could not read, and
 //! the library's names stop in the schemas: what leaves is the language's own `Kind`.
 
-use ryo_language::{FieldCode, FileTree, NameText, Offset, TreeWriteServicePort};
+use ryo_language::{FieldCode, NameText, Offset, TreeWriteServicePort};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::kind_bits;
 use crate::domain::syntax::types::Kind;
 use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::walk::types::SyntaxSource;
+use ryo_language::{ParsedFile, WalkError, WalkRequest};
 use super::constants::NOT_UTF8;
 use super::schemas::piece_kind;
 use super::types::Piece;
@@ -17177,16 +17234,19 @@ where
     I: ryo_language::Instruments,
     W: TreeWriteServicePort<I>,
 {
-    fn read(&mut self, bytes: SyntaxSource<'_>) -> &FileTree<I> {
+    type Model<'a> = () where Self: 'a;
+
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+        let bytes: &[u8] = request.source.into();
         let builder = &mut self.writer;
         builder.begin();
         let mark = self.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxDemoParserAdapter.read)).into());
-        let readable = match std::str::from_utf8(bytes.0) {
+        let readable = match std::str::from_utf8(bytes) {
             Ok(text) => text.len(),
             Err(error) => error.valid_up_to(),
         };
         let valid = Offset::from(u32::try_from(readable).unwrap_or(u32::MAX));
-        let length = Offset::from(u32::try_from(bytes.0.len()).unwrap_or(u32::MAX));
+        let length = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         let field = FieldCode::from(0_u16);
         builder.enter_node(kind_bits(piece_kind(Piece::File)), field, start);
@@ -17199,7 +17259,7 @@ where
         }
         builder.leave_node(length);
         self.instruments.leave(mark, &[]);
-        builder.finished()
+        Ok(ParsedFile { request, tree: builder.finished(), model: () })
     }
 }
 '''
@@ -17213,7 +17273,7 @@ pub(crate) mod library;
 given.files.'demo/src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use ryo_language::walk::types::SyntaxSource;
+use ryo_language::{ByteSlice, FieldRequest, FileId, SourcePath, TreeView, WalkError, WalkRequest};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::{Count, FileTree, Position, TreeRead as _, TreeWriteServicePort, writer};
 use crate::domain::extras::types::Extra;
@@ -17225,30 +17285,39 @@ use ryo_language::walk::interface::SyntaxOutboundPort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
 /// What a row of the contract is given: demo text.
-type Input = &'static str;
+type Input = WalkRequest<'static>;
 /// Whether the table is a tree: one root, and every element's subtree inside its parent's.
 type Value = bool;
-/// A syntax port refuses nothing: the parser recovers from what it cannot read.
-type Failure = ();
+/// Hard failures propagate. Recoverable errors stay in the returned tree.
+type Failure = WalkError;
+
+fn request(text: &str) -> WalkRequest<'_> {
+    WalkRequest {
+        path: SourcePath::from("sample.demo"),
+        file: FileId::from(0_u32),
+        source: ByteSlice::from(text.as_bytes()),
+        fields: FieldRequest::Wanted,
+    }
+}
 
 /// The local test rows and their expected results.
 pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_line_gives_a_well_formed_tree"),
         word: Word::Succeeds,
-        input: || "a\n",
+        input: || request("a\n"),
         expect: Expect::Value(true),
     },
     Case {
         name: CaseName("an_empty_file_gives_a_well_formed_tree"),
         word: Word::Succeeds,
-        input: || "",
+        input: || request(""),
         expect: Expect::Value(true),
     },
 ];
 
 /// Check root identity, parent order and subtree containment.
-fn well_formed(tree: &FileTree<QuietKit>) -> bool {
+fn well_formed(tree: TreeView<'_>) -> bool {
     let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
     count > 0 && (0..count).map(Position::from).all(|at| {
         let end = tree.subtree_end_of(at);
@@ -17263,7 +17332,11 @@ fn well_formed(tree: &FileTree<QuietKit>) -> bool {
 
 /// Exercise the same cases for real and fake implementations.
 pub(crate) fn check(adapter: &mut impl SyntaxOutboundPort<QuietKit>) {
-    run(CASES, Word::Succeeds, |text| Ok(well_formed(adapter.read(SyntaxSource(text.as_bytes())))));
+    run(CASES, Word::Succeeds, |request| {
+        let parsed = adapter.read(request)?;
+        assert_eq!(parsed.request, request);
+        Ok(well_formed(parsed.tree))
+    });
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }
 
@@ -17277,7 +17350,7 @@ pub(crate) fn elements_of(
     adapter: &mut impl SyntaxOutboundPort<QuietKit>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let tree = adapter.read(SyntaxSource(source.as_bytes()));
+    let tree = adapter.read(request(source)).expect("parse the syntax fixture").tree;
     let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
     (0..count).map(Position::from).map(|at| {
         let span = tree.span_of(at);
@@ -17291,12 +17364,12 @@ given.files.'demo/src/outbound/syntax/fixtures/fake.rs' = '''
 //! The fake of the `syntax` port: what the language's tests stand in for it with.
 
 use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::walk::types::SyntaxSource;
+use ryo_language::{ParsedFile, WalkError, WalkRequest};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{FieldCode, FileTree, Offset, TreeWriteServicePort};
+use ryo_language::{FieldCode, Offset, TreeWriteServicePort};
 
 /// What the language's tests stand in for `syntax` with: it reads any text as a file holding one token, the whole text.
 pub(crate) struct SyntaxFake<W> {
@@ -17311,15 +17384,18 @@ impl<W> SyntaxFake<W> {
 }
 
 impl<I: ryo_language::Instruments, W: TreeWriteServicePort<I>> SyntaxOutboundPort<I> for SyntaxFake<W> {
-    fn read(&mut self, text: SyntaxSource<'_>) -> &FileTree<I> {
+    type Model<'a> = () where Self: 'a;
+
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+        let bytes: &[u8] = request.source.into();
         let builder = &mut self.writer;
         builder.begin();
-        let end = Offset::from(u32::try_from(text.0.len()).unwrap_or(u32::MAX));
+        let end = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         builder.enter_node(kind_bits(Kind::Node(Node::SourceFile)), FieldCode::from(0_u16), start);
         builder.token(kind_bits(Kind::Token(Token::Text)), FieldCode::from(0_u16), start, end);
         builder.leave_node(end);
-        builder.finished()
+        Ok(ParsedFile { request, tree: builder.finished(), model: () })
     }
 }
 
@@ -17602,10 +17678,9 @@ use ryo_language::walk::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::walk::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort,
+    Count, Expansions, FileRelation, Instruments, ParsedVisitServicePort,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
@@ -17640,7 +17715,7 @@ pub(super) struct WalkPorts<S, I, L, V> {
 impl<S, I, L, V> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L, V>>
 where
     S: SyntaxOutboundPort<I>,
-    V: ParsedVisitServicePort<Instruments = I>,
+    V: ParsedVisitServicePort<I, Syntax = S>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
 {
@@ -17690,11 +17765,11 @@ where
 
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let syntax = &mut self.ports.syntax;
-        let tree = self.ports.instruments.measure(
+        let file = self.ports.instruments.measure(
             ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
-            move || syntax.read(SyntaxSource(request.source.into())),
-        );
-        self.ports.visit.visit(ParsedFile { request, tree })
+            move || syntax.read(request),
+        )?;
+        self.ports.visit.visit(file)
     }
 }
 
@@ -17911,12 +17986,12 @@ given.files.'demo/src/outbound/syntax/adapters/demo_parser/adapter.rs' = '''
 //! file is the root node and the text the library read is its token; bytes past the last valid UTF-8 are text it could not read, and
 //! the library's names stop in the schemas: what leaves is the language's own `Kind`.
 
-use ryo_language::{FieldCode, FileTree, NameText, Offset, TreeWriteServicePort};
+use ryo_language::{FieldCode, NameText, Offset, TreeWriteServicePort};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::kind_bits;
 use crate::domain::syntax::types::Kind;
 use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::walk::types::SyntaxSource;
+use ryo_language::{ParsedFile, WalkError, WalkRequest};
 use super::constants::NOT_UTF8;
 use super::schemas::piece_kind;
 use super::types::Piece;
@@ -17940,16 +18015,19 @@ where
     I: ryo_language::Instruments,
     W: TreeWriteServicePort<I>,
 {
-    fn read(&mut self, bytes: SyntaxSource<'_>) -> &FileTree<I> {
+    type Model<'a> = () where Self: 'a;
+
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+        let bytes: &[u8] = request.source.into();
         let builder = &mut self.writer;
         builder.begin();
         let mark = self.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxDemoParserAdapter.read)).into());
-        let readable = match std::str::from_utf8(bytes.0) {
+        let readable = match std::str::from_utf8(bytes) {
             Ok(text) => text.len(),
             Err(error) => error.valid_up_to(),
         };
         let valid = Offset::from(u32::try_from(readable).unwrap_or(u32::MAX));
-        let length = Offset::from(u32::try_from(bytes.0.len()).unwrap_or(u32::MAX));
+        let length = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         let field = FieldCode::from(0_u16);
         builder.enter_node(kind_bits(piece_kind(Piece::File)), field, start);
@@ -17962,7 +18040,7 @@ where
         }
         builder.leave_node(length);
         self.instruments.leave(mark, &[]);
-        builder.finished()
+        Ok(ParsedFile { request, tree: builder.finished(), model: () })
     }
 }
 '''
@@ -17976,7 +18054,7 @@ pub(crate) mod library;
 given.files.'demo/src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use ryo_language::walk::types::SyntaxSource;
+use ryo_language::{ByteSlice, FieldRequest, FileId, SourcePath, TreeView, WalkError, WalkRequest};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::{Count, FileTree, Position, TreeRead as _, TreeWriteServicePort, writer};
 use crate::domain::extras::types::Extra;
@@ -17988,30 +18066,39 @@ use ryo_language::walk::interface::SyntaxOutboundPort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
 /// What a row of the contract is given: demo text.
-type Input = &'static str;
+type Input = WalkRequest<'static>;
 /// Whether the table is a tree: one root, and every element's subtree inside its parent's.
 type Value = bool;
-/// A syntax port refuses nothing: the parser recovers from what it cannot read.
-type Failure = ();
+/// Hard failures propagate. Recoverable errors stay in the returned tree.
+type Failure = WalkError;
+
+fn request(text: &str) -> WalkRequest<'_> {
+    WalkRequest {
+        path: SourcePath::from("sample.demo"),
+        file: FileId::from(0_u32),
+        source: ByteSlice::from(text.as_bytes()),
+        fields: FieldRequest::Wanted,
+    }
+}
 
 /// The local test rows and their expected results.
 pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_line_gives_a_well_formed_tree"),
         word: Word::Succeeds,
-        input: || "a\n",
+        input: || request("a\n"),
         expect: Expect::Value(true),
     },
     Case {
         name: CaseName("an_empty_file_gives_a_well_formed_tree"),
         word: Word::Succeeds,
-        input: || "",
+        input: || request(""),
         expect: Expect::Value(true),
     },
 ];
 
 /// Check root identity, parent order and subtree containment.
-fn well_formed(tree: &FileTree<QuietKit>) -> bool {
+fn well_formed(tree: TreeView<'_>) -> bool {
     let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
     count > 0 && (0..count).map(Position::from).all(|at| {
         let end = tree.subtree_end_of(at);
@@ -18026,7 +18113,11 @@ fn well_formed(tree: &FileTree<QuietKit>) -> bool {
 
 /// Exercise the same cases for real and fake implementations.
 pub(crate) fn check(adapter: &mut impl SyntaxOutboundPort<QuietKit>) {
-    run(CASES, Word::Succeeds, |text| Ok(well_formed(adapter.read(SyntaxSource(text.as_bytes())))));
+    run(CASES, Word::Succeeds, |request| {
+        let parsed = adapter.read(request)?;
+        assert_eq!(parsed.request, request);
+        Ok(well_formed(parsed.tree))
+    });
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }
 
@@ -18040,7 +18131,7 @@ pub(crate) fn elements_of(
     adapter: &mut impl SyntaxOutboundPort<QuietKit>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let tree = adapter.read(SyntaxSource(source.as_bytes()));
+    let tree = adapter.read(request(source)).expect("parse the syntax fixture").tree;
     let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
     (0..count).map(Position::from).map(|at| {
         let span = tree.span_of(at);
@@ -18054,12 +18145,12 @@ given.files.'demo/src/outbound/syntax/fixtures/fake.rs' = '''
 //! The fake of the `syntax` port: what the language's tests stand in for it with.
 
 use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::walk::types::SyntaxSource;
+use ryo_language::{ParsedFile, WalkError, WalkRequest};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{FieldCode, FileTree, Offset, TreeWriteServicePort};
+use ryo_language::{FieldCode, Offset, TreeWriteServicePort};
 
 /// What the language's tests stand in for `syntax` with: it reads any text as a file holding one token, the whole text.
 pub(crate) struct SyntaxFake<W> {
@@ -18074,15 +18165,18 @@ impl<W> SyntaxFake<W> {
 }
 
 impl<I: ryo_language::Instruments, W: TreeWriteServicePort<I>> SyntaxOutboundPort<I> for SyntaxFake<W> {
-    fn read(&mut self, text: SyntaxSource<'_>) -> &FileTree<I> {
+    type Model<'a> = () where Self: 'a;
+
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+        let bytes: &[u8] = request.source.into();
         let builder = &mut self.writer;
         builder.begin();
-        let end = Offset::from(u32::try_from(text.0.len()).unwrap_or(u32::MAX));
+        let end = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         builder.enter_node(kind_bits(Kind::Node(Node::SourceFile)), FieldCode::from(0_u16), start);
         builder.token(kind_bits(Kind::Token(Token::Text)), FieldCode::from(0_u16), start, end);
         builder.leave_node(end);
-        builder.finished()
+        Ok(ParsedFile { request, tree: builder.finished(), model: () })
     }
 }
 
@@ -18363,10 +18457,9 @@ use ryo_language::walk::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::walk::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort,
+    Count, Expansions, FileRelation, Instruments, ParsedVisitServicePort,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
@@ -18401,7 +18494,7 @@ pub(super) struct WalkPorts<S, I, L, V> {
 impl<S, I, L, V> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L, V>>
 where
     S: SyntaxOutboundPort<I>,
-    V: ParsedVisitServicePort<Instruments = I>,
+    V: ParsedVisitServicePort<I, Syntax = S>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
 {
@@ -18451,11 +18544,11 @@ where
 
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let syntax = &mut self.ports.syntax;
-        let tree = self.ports.instruments.measure(
+        let file = self.ports.instruments.measure(
             ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
-            move || syntax.read(SyntaxSource(request.source.into())),
-        );
-        self.ports.visit.visit(ParsedFile { request, tree })
+            move || syntax.read(request),
+        )?;
+        self.ports.visit.visit(file)
     }
 }
 
@@ -18674,12 +18767,12 @@ given.files.'demo/src/outbound/syntax/adapters/demo_parser/adapter.rs' = '''
 //! file is the root node and the text the library read is its token; bytes past the last valid UTF-8 are text it could not read, and
 //! the library's names stop in the schemas: what leaves is the language's own `Kind`.
 
-use ryo_language::{FieldCode, FileTree, NameText, Offset, TreeWriteServicePort};
+use ryo_language::{FieldCode, NameText, Offset, TreeWriteServicePort};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::kind_bits;
 use crate::domain::syntax::types::Kind;
 use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::walk::types::SyntaxSource;
+use ryo_language::{ParsedFile, WalkError, WalkRequest};
 use super::constants::NOT_UTF8;
 use super::schemas::piece_kind;
 use super::types::Piece;
@@ -18703,16 +18796,19 @@ where
     I: ryo_language::Instruments,
     W: TreeWriteServicePort<I>,
 {
-    fn read(&mut self, bytes: SyntaxSource<'_>) -> &FileTree<I> {
+    type Model<'a> = () where Self: 'a;
+
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+        let bytes: &[u8] = request.source.into();
         let builder = &mut self.writer;
         builder.begin();
         let mark = self.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxDemoParserAdapter.read)).into());
-        let readable = match std::str::from_utf8(bytes.0) {
+        let readable = match std::str::from_utf8(bytes) {
             Ok(text) => text.len(),
             Err(error) => error.valid_up_to(),
         };
         let valid = Offset::from(u32::try_from(readable).unwrap_or(u32::MAX));
-        let length = Offset::from(u32::try_from(bytes.0.len()).unwrap_or(u32::MAX));
+        let length = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         let field = FieldCode::from(0_u16);
         builder.enter_node(kind_bits(piece_kind(Piece::File)), field, start);
@@ -18725,7 +18821,7 @@ where
         }
         builder.leave_node(length);
         self.instruments.leave(mark, &[]);
-        builder.finished()
+        Ok(ParsedFile { request, tree: builder.finished(), model: () })
     }
 }
 '''
@@ -18739,7 +18835,7 @@ pub(crate) mod library;
 given.files.'demo/src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use ryo_language::walk::types::SyntaxSource;
+use ryo_language::{ByteSlice, FieldRequest, FileId, SourcePath, TreeView, WalkError, WalkRequest};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::{Count, FileTree, Position, TreeRead as _, TreeWriteServicePort, writer};
 use crate::domain::extras::types::Extra;
@@ -18751,30 +18847,39 @@ use ryo_language::walk::interface::SyntaxOutboundPort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
 /// What a row of the contract is given: demo text.
-type Input = &'static str;
+type Input = WalkRequest<'static>;
 /// Whether the table is a tree: one root, and every element's subtree inside its parent's.
 type Value = bool;
-/// A syntax port refuses nothing: the parser recovers from what it cannot read.
-type Failure = ();
+/// Hard failures propagate. Recoverable errors stay in the returned tree.
+type Failure = WalkError;
+
+fn request(text: &str) -> WalkRequest<'_> {
+    WalkRequest {
+        path: SourcePath::from("sample.demo"),
+        file: FileId::from(0_u32),
+        source: ByteSlice::from(text.as_bytes()),
+        fields: FieldRequest::Wanted,
+    }
+}
 
 /// The local test rows and their expected results.
 pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_line_gives_a_well_formed_tree"),
         word: Word::Succeeds,
-        input: || "a\n",
+        input: || request("a\n"),
         expect: Expect::Value(true),
     },
     Case {
         name: CaseName("an_empty_file_gives_a_well_formed_tree"),
         word: Word::Succeeds,
-        input: || "",
+        input: || request(""),
         expect: Expect::Value(true),
     },
 ];
 
 /// Check root identity, parent order and subtree containment.
-fn well_formed(tree: &FileTree<QuietKit>) -> bool {
+fn well_formed(tree: TreeView<'_>) -> bool {
     let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
     count > 0 && (0..count).map(Position::from).all(|at| {
         let end = tree.subtree_end_of(at);
@@ -18789,7 +18894,11 @@ fn well_formed(tree: &FileTree<QuietKit>) -> bool {
 
 /// Exercise the same cases for real and fake implementations.
 pub(crate) fn check(adapter: &mut impl SyntaxOutboundPort<QuietKit>) {
-    run(CASES, Word::Succeeds, |text| Ok(well_formed(adapter.read(SyntaxSource(text.as_bytes())))));
+    run(CASES, Word::Succeeds, |request| {
+        let parsed = adapter.read(request)?;
+        assert_eq!(parsed.request, request);
+        Ok(well_formed(parsed.tree))
+    });
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }
 
@@ -18803,7 +18912,7 @@ pub(crate) fn elements_of(
     adapter: &mut impl SyntaxOutboundPort<QuietKit>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let tree = adapter.read(SyntaxSource(source.as_bytes()));
+    let tree = adapter.read(request(source)).expect("parse the syntax fixture").tree;
     let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
     (0..count).map(Position::from).map(|at| {
         let span = tree.span_of(at);
@@ -18817,12 +18926,12 @@ given.files.'demo/src/outbound/syntax/fixtures/fake.rs' = '''
 //! The fake of the `syntax` port: what the language's tests stand in for it with.
 
 use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::walk::types::SyntaxSource;
+use ryo_language::{ParsedFile, WalkError, WalkRequest};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{FieldCode, FileTree, Offset, TreeWriteServicePort};
+use ryo_language::{FieldCode, Offset, TreeWriteServicePort};
 
 /// What the language's tests stand in for `syntax` with: it reads any text as a file holding one token, the whole text.
 pub(crate) struct SyntaxFake<W> {
@@ -18837,15 +18946,18 @@ impl<W> SyntaxFake<W> {
 }
 
 impl<I: ryo_language::Instruments, W: TreeWriteServicePort<I>> SyntaxOutboundPort<I> for SyntaxFake<W> {
-    fn read(&mut self, text: SyntaxSource<'_>) -> &FileTree<I> {
+    type Model<'a> = () where Self: 'a;
+
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+        let bytes: &[u8] = request.source.into();
         let builder = &mut self.writer;
         builder.begin();
-        let end = Offset::from(u32::try_from(text.0.len()).unwrap_or(u32::MAX));
+        let end = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         builder.enter_node(kind_bits(Kind::Node(Node::SourceFile)), FieldCode::from(0_u16), start);
         builder.token(kind_bits(Kind::Token(Token::Text)), FieldCode::from(0_u16), start, end);
         builder.leave_node(end);
-        builder.finished()
+        Ok(ParsedFile { request, tree: builder.finished(), model: () })
     }
 }
 
@@ -18974,7 +19086,7 @@ The release or commit of the suite that is pinned here.
 '''
 then.only = ['idiomatic.arch/io-at-boundary']
 then.findings = [
-  { rule = 'idiomatic.arch/io-at-boundary', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 106 },
+  { rule = 'idiomatic.arch/io-at-boundary', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 105 },
 ]
 
 [[scenarios]]

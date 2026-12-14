@@ -10,7 +10,7 @@ where
     I: ryo_language::Instruments,
     S: ryo_language::walk::interface::SyntaxOutboundPort<I>,
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    V: ryo_language::ParsedVisitServicePort<Instruments = I>,
+    V: ryo_language::ParsedVisitServicePort<I, Syntax = S>,
 {
     let ryo_language::WalkWorkerParts { parser, language, visit } = parts;
     let ports = super::use_case::WalkPorts { syntax: parser, instruments, language, visit };
@@ -46,7 +46,7 @@ where
     I: ryo_language::Instruments,
     S: ryo_language::walk::interface::SyntaxOutboundPort<I>,
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    V: ryo_language::ParsedVisitServicePort<Instruments = I>,
+    V: ryo_language::ParsedVisitServicePort<I, Syntax = S>,
 {
     let ryo_language::WalkWorkerParts { parser, language, visit } = parts;
     let ports = super::use_case::WalkPorts { syntax: parser, instruments, language, visit };
