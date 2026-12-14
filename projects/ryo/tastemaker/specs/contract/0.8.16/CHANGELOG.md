@@ -1,3 +1,7 @@
+## 0.8.16
+
+Require the walk reader and its fills component even when the walk factory is missing. Reserve the complete fills layout for the walk.
+
 ## 0.8.15
 
 Use the service test scaffold that shows how to verify commands returning unit.

@@ -3,7 +3,7 @@ why = "Ryo defines the inbound traits in `ryo_language`. Each provider implement
 specs = [
   { spec = "idiomatic.arch/subconcept@0.1.6", include = ["concepts/{subconcept}"], count = { min = 0 }, description = "Optional single-level private sub-concepts of this application operation." },
 ]
-conditions = { readers = { description = "Declare all readers including the required walk fills.", rule = { rule = "walk-contract", include = ["factory.rs", "readers.rs", "readers/*.rs"] } }, walk = { description = "The walk passes a fills factory to its caller.", rule = { rule = "walk-contract", include = ["factory.rs"] } } }
+conditions = { readers = { description = "Each walk and any project with additional readers must declare its reader list.", rule = { rule = "walk-contract", include = ["**/*.rs"], params = { trait = { param = "trait" }, role = "list" } } }, walk = { description = "The walk contract owns the fills service independently of its factory.", rule = { rule = "walk-contract", include = ["**/*.rs"], params = { trait = { param = "trait" }, role = "fills" } } } }
 templates = [
   { template = "fills-module", file = "readers/fills.rs", count = { when = { condition = "walk" }, then = 1, else = 0 }, description = "Expose the fills factory and keep its service private." },
   { template = "fills-interface", file = "readers/fills/interface.rs", count = { when = { condition = "walk" }, then = 1, else = 0 }, description = "Bind the provider service to the shared dispatch contract." },
@@ -11,7 +11,7 @@ templates = [
   { template = "fills-service", file = "readers/fills/service.rs", count = { when = { condition = "walk" }, then = 1, else = 0 }, description = "Store the injected instruments, catalog and syntax for relation dispatch." },
   { template = "fills-test", file = "readers/fills/service_test.rs", count = { when = { condition = "walk" }, then = 1, else = 0 }, description = "Exercise the fills service through its factory and contract." },
   { alias = "component-construction", template = "contract-factory", file = "factory.rs", params = { trait = { param = "trait" } }, description = "Return this component through its contract." },
-  { alias = "additional-component-construction", template = "idiomatic.arch/component-constructor@0.1.0", file = "readers/{concept}/factory.rs", count = { min = 0 }, description = "Each additional service owns its constructor." },
+  { alias = "additional-component-construction", template = "idiomatic.arch/component-constructor@0.1.0", file = "readers/{concept}/factory.rs", exclude = ["readers/fills/**"], count = { min = 0 }, description = "Each additional service owns its constructor." },
   { alias = "concepts-module", template = "idiomatic.arch/part-module@0.1.0", file = "concepts.rs", count = { min = 0 }, description = "Declares private sub-concepts of this operation." },
   { alias = "subconcept-module", template = "idiomatic.arch/part-module@0.1.0", file = "concepts/{subconcept:dir}.rs", count = { min = 0 }, description = "Module file of one private sub-concept." },
   { template = "contract", file = "use_case.rs", params = { lang = { param = "lang" }, trait = { param = "trait" } }, description = "The contract's body: the struct that implements the engine's trait, imported by its path." },
@@ -19,21 +19,21 @@ templates = [
   { template = "semantics", file = "semantics.rs", count = { min = 0 }, params = { trait = { param = "trait" } }, description = "The walk use case may supply optional relation implementations in `semantics.rs`." },
   { template = "idiomatic.arch/constants@0.1.0", alias = "contract-constants", file = "constants.rs", count = { min = 0 }, description = "The words the contract's code uses: no literal sits in code." },
   { template = "reader-list", file = "readers.rs", params = { trait = { param = "trait" } }, count = { when = { condition = "readers" }, then = 1, else = 0 }, description = "The list of the contract's reader concepts, one module each, when it has readers." },
-  { template = "reader-module", file = "readers/{concept:dir}.rs", count = { min = 0 }, description = "One reader concept's module file." },
-  { template = "reader-composition", file = "readers/{concept}/composition.rs", count = { min = 0 }, description = "The reader declarations for one concept." },
-  { template = "idiomatic.arch/service-interface@0.1.1", alias = "reader-service-interface", file = "readers/{concept}/interface.rs", count = { min = 0 }, description = "The consumer-owned service port." },
-  { template = "idiomatic.arch/service@0.1.2", alias = "reader-service", file = "readers/{concept}/service.rs", count = { min = 0 }, description = "The reader service implements its service port." },
-  { template = "idiomatic.arch/types@0.1.0", alias = "reader-types", file = "readers/{concept}/types.rs", count = { min = 0 }, params = { kind = "concept" }, description = "The concept's plain types." },
-  { template = "idiomatic.arch/constants@0.1.0", alias = "reader-constants", file = "readers/{concept}/constants.rs", count = { min = 0 }, description = "The words of the concept's readers." },
-  { template = "idiomatic.arch/unit-test@0.1.0", alias = "reader-test", file = "readers/{concept}/composition_test.rs", count = { min = 0 }, params = { kind = "item" }, description = "The proof of the concept's readers, in the one test shape." },
-  { template = "idiomatic.arch/unit-test@0.1.0", alias = "reader-test-group", file = "readers/{concept}/composition_test/{group}_test.rs", count = { min = 0 }, params = { kind = "item" }, description = "A declared group of the proof's cases." },
-  { template = "idiomatic.arch/service-test@0.1.3", alias = "reader-service-test", file = "readers/{concept}/service_test.rs", count = { min = 0 }, params = { kind = "concept", part = { param = "concept" } }, description = "The proof of the concept's helpers, on values alone." },
+  { template = "reader-module", file = "readers/{concept:dir}.rs", exclude = ["readers/fills.rs"], count = { min = 0 }, description = "One reader concept's module file." },
+  { template = "reader-composition", file = "readers/{concept}/composition.rs", exclude = ["readers/fills/**"], count = { min = 0 }, description = "The reader declarations for one concept." },
+  { template = "idiomatic.arch/service-interface@0.1.1", alias = "reader-service-interface", file = "readers/{concept}/interface.rs", exclude = ["readers/fills/**"], count = { min = 0 }, description = "The consumer-owned service port." },
+  { template = "idiomatic.arch/service@0.1.2", alias = "reader-service", file = "readers/{concept}/service.rs", exclude = ["readers/fills/**"], count = { min = 0 }, description = "The reader service implements its service port." },
+  { template = "idiomatic.arch/types@0.1.0", alias = "reader-types", file = "readers/{concept}/types.rs", exclude = ["readers/fills/**"], count = { min = 0 }, params = { kind = "concept" }, description = "The concept's plain types." },
+  { template = "idiomatic.arch/constants@0.1.0", alias = "reader-constants", file = "readers/{concept}/constants.rs", exclude = ["readers/fills/**"], count = { min = 0 }, description = "The words of the concept's readers." },
+  { template = "idiomatic.arch/unit-test@0.1.0", alias = "reader-test", file = "readers/{concept}/composition_test.rs", exclude = ["readers/fills/**"], count = { min = 0 }, params = { kind = "item" }, description = "The proof of the concept's readers, in the one test shape." },
+  { template = "idiomatic.arch/unit-test@0.1.0", alias = "reader-test-group", file = "readers/{concept}/composition_test/{group}_test.rs", exclude = ["readers/fills/**"], count = { min = 0 }, params = { kind = "item" }, description = "A declared group of the proof's cases." },
+  { template = "idiomatic.arch/service-test@0.1.3", alias = "reader-service-test", file = "readers/{concept}/service_test.rs", exclude = ["readers/fills/**"], count = { min = 0 }, params = { kind = "concept", part = { param = "concept" } }, description = "The proof of the concept's helpers, on values alone." },
   { template = "contract-fixtures", file = "fixtures.rs", count = { min = 0 }, description = "The part's own test support, declared under the test gate, when its proof is grouped." },
   { alias = "fixture-group-cases", template = "contract-fixture", file = "fixtures/{group}_test.rs", count = { min = 0 }, description = "One table and its runners per fixture group. This role never has sibling files." },
-  { template = "reader-fixtures", file = "readers/{concept}/fixtures.rs", count = { min = 0 }, description = "The concept's test support, declared under the fixtures gate." },
+  { template = "reader-fixtures", file = "readers/{concept}/fixtures.rs", exclude = ["readers/fills/**"], count = { min = 0 }, description = "The concept's test support, declared under the fixtures gate." },
 ]
 rules = [
-  { alias = "reader-declarations", rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "reader-module" }], params = { case-table = "refused" }, description = "A reader module declares its roles only." },
+  { alias = "reader-declarations", rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "reader-module" }, { placed-by = "fills-module" }], params = { case-table = "refused" }, description = "A reader module declares its roles only." },
   { alias = "fixture-group-rows", rule = "idiomatic.arch/unit-cases@0.2.0", include = [{ placed-by = "fixture-group-cases" }], description = "Require successful examples in every group." },
   { alias = "fixture-group-run", rule = "idiomatic.arch/test-runners-match-rows@0.1.0", include = [{ placed-by = "fixture-group-cases" }], description = "Run each kind of case in the group." },
   { alias = "fixture-group-answers", rule = "idiomatic.arch/case-expectation@0.1.0", include = [{ placed-by = "fixture-group-cases" }], description = "Require an independent expected result in every case." },
@@ -2004,3 +2004,46 @@ given.files.'src/inbound/use_cases/walk/readers/format.rs' = 'mod composition; p
 given.files.'src/inbound/use_cases/walk/readers/format/composition.rs' = 'pub struct Format;'
 then.only = ["idiomatic.arch/test-group-namespace"]
 then.findings = [{ rule = "idiomatic.arch/test-group-namespace", path = "src/inbound/use_cases/walk/readers/format.rs", line = 1 }]
+
+[[scenarios]]
+id = "missing-walk-factory"
+scenario = "The trait assignment alone identifies a walk with a missing factory."
+given.at = "sibling/src/inbound/use_cases/walk"
+given.params = { lang = "sibling", trait = "ryo_language::walk::interface::WalkUseCase" }
+given.files.'sibling/src/inbound/use_cases/walk/use_case.rs' = 'pub(crate) mod supplied;'
+then.only = ["idiomatic.ryo/contract/reader-list#count", "idiomatic.ryo/contract/fills-module#count", "idiomatic.ryo/contract/fills-interface#count", "idiomatic.ryo/contract/fills-factory#count", "idiomatic.ryo/contract/fills-service#count", "idiomatic.ryo/contract/fills-test#count"]
+then.findings = [{ rule = "idiomatic.ryo/contract/reader-list#count", path = "sibling/src/inbound/use_cases/walk" }, { rule = "idiomatic.ryo/contract/fills-module#count", path = "sibling/src/inbound/use_cases/walk" }, { rule = "idiomatic.ryo/contract/fills-interface#count", path = "sibling/src/inbound/use_cases/walk" }, { rule = "idiomatic.ryo/contract/fills-factory#count", path = "sibling/src/inbound/use_cases/walk" }, { rule = "idiomatic.ryo/contract/fills-service#count", path = "sibling/src/inbound/use_cases/walk" }, { rule = "idiomatic.ryo/contract/fills-test#count", path = "sibling/src/inbound/use_cases/walk" }]
+
+[[scenarios]]
+id = "missing-walk-and-use-case"
+scenario = "Removing both the factory and implementation cannot hide the reader obligations."
+given.at = "sibling/src/inbound/use_cases/walk"
+given.params = { lang = "sibling", trait = "ryo_language::walk::interface::WalkUseCase" }
+given.files.'sibling/src/inbound/use_cases/walk/use_case_test.rs' = 'pub(crate) mod supplied;'
+then.only = ["idiomatic.ryo/contract/reader-list#count", "idiomatic.ryo/contract/fills-module#count", "idiomatic.ryo/contract/fills-interface#count", "idiomatic.ryo/contract/fills-factory#count", "idiomatic.ryo/contract/fills-service#count", "idiomatic.ryo/contract/fills-test#count"]
+then.findings = [{ rule = "idiomatic.ryo/contract/reader-list#count", path = "sibling/src/inbound/use_cases/walk" }, { rule = "idiomatic.ryo/contract/fills-module#count", path = "sibling/src/inbound/use_cases/walk" }, { rule = "idiomatic.ryo/contract/fills-interface#count", path = "sibling/src/inbound/use_cases/walk" }, { rule = "idiomatic.ryo/contract/fills-factory#count", path = "sibling/src/inbound/use_cases/walk" }, { rule = "idiomatic.ryo/contract/fills-service#count", path = "sibling/src/inbound/use_cases/walk" }, { rule = "idiomatic.ryo/contract/fills-test#count", path = "sibling/src/inbound/use_cases/walk" }]
+
+[[scenarios]]
+id = "no-project-fills"
+scenario = "A project has no fills service."
+given.at = "sibling/src/inbound/use_cases/project"
+given.params = { lang = "sibling", trait = "ryo_language::project::interface::ProjectUseCase" }
+given.files.'sibling/src/inbound/use_cases/project/use_case.rs' = 'pub(crate) mod supplied;'
+then.only = ["idiomatic.ryo/contract/reader-list#count", "idiomatic.ryo/contract/fills-module#count", "idiomatic.ryo/contract/fills-interface#count", "idiomatic.ryo/contract/fills-factory#count", "idiomatic.ryo/contract/fills-service#count", "idiomatic.ryo/contract/fills-test#count"]
+then.findings = []
+
+[[scenarios]]
+id = "project-with-reader"
+scenario = "An additional project reader requires only the reader list."
+given.at = "sibling/src/inbound/use_cases/project"
+given.params = { lang = "sibling", trait = "ryo_language::project::interface::ProjectUseCase" }
+given.files.'sibling/src/inbound/use_cases/project/readers/format.rs' = 'pub(crate) mod supplied;'
+then.only = ["idiomatic.ryo/contract/reader-list#count", "idiomatic.ryo/contract/fills-module#count", "idiomatic.ryo/contract/fills-interface#count", "idiomatic.ryo/contract/fills-factory#count", "idiomatic.ryo/contract/fills-service#count", "idiomatic.ryo/contract/fills-test#count"]
+then.findings = [{ rule = "idiomatic.ryo/contract/reader-list#count", path = "sibling/src/inbound/use_cases/project" }]
+
+[[scenarios]]
+id = "fixed-fills-layout"
+scenario = "An additional reader template cannot admit an alternative fills composition."
+given.files.'src/inbound/use_cases/walk/readers/fills/composition.rs' = 'pub(crate) struct Other;'
+then.only = ["idiomatic.ryo/contract#closed"]
+then.findings = [{ rule = "idiomatic.ryo/contract#closed", path = "src/inbound/use_cases/walk/readers/fills/composition.rs" }]
