@@ -159,7 +159,6 @@ impl<I: Instruments> ReplayCase<I> for ProjectReplay {
             "bench project engine declares WorkspaceMember per-file"
         );
         let observed_entries = ObservedEntries::default();
-        let mut buffer = ProjectFileRows::new();
         for idx in 0_usize..state.manifest_count {
             let file_id = FileId::from(u32::try_from(idx).unwrap_or(u32::MAX));
             let _outcome = state.engine.file_rows(
@@ -168,9 +167,9 @@ impl<I: Instruments> ReplayCase<I> for ProjectReplay {
                 &empty_bytes,
                 &observed_entries,
                 &mut symbols,
-                &mut buffer,
+                &mut rows,
             );
-            buffer.drain_into(&mut file_sink);
+            rows.drain_into(&mut file_sink);
         }
 
         ProjectObserved {
@@ -283,7 +282,6 @@ pub(crate) fn resolve_manifests(bencher: Bencher<'_, '_>, count: u32) {
         let mut sink = ProjectRowCounter::default();
         rows.drain_into(&mut sink);
         let mut file_sink = ProjectRowCounter::default();
-        let mut buffer = ProjectFileRows::new();
         for idx in 0_u32..count {
             let file_id = FileId::from(idx);
             let _outcome = engine.file_rows(
@@ -292,9 +290,9 @@ pub(crate) fn resolve_manifests(bencher: Bencher<'_, '_>, count: u32) {
                 &empty_bytes,
                 &observed_entries,
                 &mut symbols,
-                &mut buffer,
+                &mut rows,
             );
-            buffer.drain_into(&mut file_sink);
+            rows.drain_into(&mut file_sink);
         }
         let _observed = black_box((
             entries.0.len(),

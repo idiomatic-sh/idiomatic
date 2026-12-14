@@ -762,6 +762,7 @@ fn check_project_selection(request: ProjectRequest<'_>) -> Result<(), String> {
             .to_owned(),
         ),
     }];
+    let mut rows = ryo_language::ProjectFileRows::new();
     for (manifests, wanted, expected, answer) in [
         (
             &conditional[..],
@@ -797,7 +798,6 @@ fn check_project_selection(request: ProjectRequest<'_>) -> Result<(), String> {
             wanted,
             ..request
         };
-        let mut rows = ryo_language::ProjectFileRows::new();
         let mut out = Collect::default();
         let result = linked
             .project()

@@ -163,7 +163,10 @@ impl ProjectEngine for MockProject {
                         ..Resolved::default()
                     })
                 }
-                ReplyMode::FailManifest(text) => Err(ProjectError::Manifest { reason: tool_msg(text) }),
+                ReplyMode::FailManifest(text) => {
+                    emit_sample(out, true);
+                    Err(ProjectError::Manifest { reason: tool_msg(text) })
+                }
             }
         }
     }
@@ -470,6 +473,10 @@ fn validated_batches_append_in_order_and_a_failed_read_preserves_prior_rows() {
     let failure = conn("beta", ReplyMode::AlteredReceipt { emit: true });
     let accepted = LanguagePortService::new(Languages(vec![success]), Recorder::default());
     let rejected = LanguagePortService::new(Languages(vec![failure]), Recorder::default());
+    let failing = LanguagePortService::new(
+        Languages(vec![conn("gamma", ReplyMode::FailManifest("after writing"))]),
+        Recorder::default(),
+    );
     let mut rows = ProjectFileRows::new();
     let mut symbols = Symbols::default();
     let prior = WorkspaceMemberRow {
@@ -492,6 +499,11 @@ fn validated_batches_append_in_order_and_a_failed_read_preserves_prior_rows() {
         let _error = rejected
             .project(request, &mut symbols, &mut rows)
             .expect_err("changed receipt");
+        assert_eq!(rows, expected);
+        let error = failing
+            .project(request, &mut symbols, &mut rows)
+            .expect_err("failed after writing a row and partial reports");
+        assert!(matches!(error, LanguageError::Manifest { .. }));
         assert_eq!(rows, expected);
     });
 }

@@ -564,9 +564,9 @@ where
     P: ryo_language::ProjectEngine,
 {
     let mut rows = ryo_language::ProjectFileRows::new();
-    let resolved = project.project(request, symbols, &mut rows)?;
+    let result = project.project(request, symbols, &mut rows);
     rows.drain_into(out);
-    Ok(resolved)
+    result
 }
 
 /// Simple columnar sink implementing `TableFill` for named/per-file fills.

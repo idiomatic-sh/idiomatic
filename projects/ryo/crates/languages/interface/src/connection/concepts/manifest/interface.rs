@@ -52,7 +52,9 @@ pub trait ProjectEngine: Send + Sync {
     fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole;
 
     /// Resolves manifests and appends requested rows and partial reports to `out` in order.
-    /// Use a fresh batch and drain it after validating the result and its observation receipt.
+    /// This is raw engine output. A provider can emit before failing. The language port
+    /// stages all providers in a private batch and publishes it only after every read
+    /// succeeds and its observation receipt matches the request.
     ///
     /// # Errors
     ///

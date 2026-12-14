@@ -590,6 +590,7 @@ fn check_link_demand(request: &ProjectRequest<'_>) -> Result<(), String> {
         "ryo_typescript::domain::manifests::service::ManifestsService.links_demand",
     );
     let link = PointName::from("ryo_typescript::domain::links::service::LinkResolver.linked");
+    let mut rows = ryo_language::ProjectFileRows::new();
     for (relation, points) in [
         (Relation::FilePackage, &[demand][..]),
         (Relation::SourceDependency, &[demand, link][..]),
@@ -602,7 +603,6 @@ fn check_link_demand(request: &ProjectRequest<'_>) -> Result<(), String> {
             wanted: &[relation],
             ..*request
         };
-        let mut rows = ryo_language::ProjectFileRows::new();
         let mut out = Collect::default();
         let resolved = linked
             .project()

@@ -516,6 +516,7 @@ fn check_link_demand(
         ),
     };
     let slices: Vec<_> = notes.iter().map(ryo_language::Bytes::as_slice).collect();
+    let mut rows = ryo_language::ProjectFileRows::new();
     for (relation, points) in [
         (Relation::FilePackage, &[DEMAND][..]),
         (Relation::SourceDependency, &[DEMAND, LINK][..]),
@@ -534,7 +535,6 @@ fn check_link_demand(
             search_scope: &ryo_language::ProjectSearchScope::default(),
             observed_entries: &ryo_language::ObservedEntries::default(),
         };
-        let mut rows = ryo_language::ProjectFileRows::new();
         let mut out = super::tables_fake::Collect::default();
         let resolved = linked
             .project()
