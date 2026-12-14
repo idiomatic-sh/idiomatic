@@ -1,7 +1,11 @@
 //! Typed source-carrier expression parse outcomes.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) type Schema = crate::catalog::types::LiteralExpressionParse;
+pub(super) struct Declaration;
+
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::LiteralExpressionParse;
+}
 
 /// Declare the source carrier, dialect and syntactic outcome columns.
 #[macro_export]

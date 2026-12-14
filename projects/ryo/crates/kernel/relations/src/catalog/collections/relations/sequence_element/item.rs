@@ -1,7 +1,11 @@
 //! The `sequence_element` relation: one row for each position of a sequence of a data document.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) type Schema = crate::catalog::types::SequenceElement;
+pub(super) struct Declaration;
+
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::SequenceElement;
+}
 
 /// The declaration of `sequence_element`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]

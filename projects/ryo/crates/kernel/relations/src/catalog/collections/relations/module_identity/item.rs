@@ -1,7 +1,11 @@
 //! A source file's language-defined importable module path, established by project context.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) type Schema = crate::catalog::types::ModuleIdentity;
+pub(super) struct Declaration;
+
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::ModuleIdentity;
+}
 
 /// Declare the module identity row and its real source-file key.
 #[macro_export]

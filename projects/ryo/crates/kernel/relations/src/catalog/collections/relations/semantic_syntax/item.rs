@@ -1,7 +1,11 @@
 //! The `semantic_syntax` relation: a node or a token of the syntax tree, whitespace and comments included.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) type Schema = crate::catalog::types::SemanticSyntax;
+pub(super) struct Declaration;
+
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::SemanticSyntax;
+}
 
 /// The declaration of `semantic_syntax`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]

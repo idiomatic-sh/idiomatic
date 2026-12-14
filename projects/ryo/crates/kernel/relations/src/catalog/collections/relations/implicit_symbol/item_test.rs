@@ -1,5 +1,6 @@
 //! Independent distinct values guard the catalog layout without invented source positions.
-use super::item::Schema;
+use super::item::Declaration;
+use crate::catalog::collections::relations::interface::RelationDeclaration;
 use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::ImplicitSymbolRow;
 use crate::cells::types::{FileId, Integer, NodeId};
@@ -16,7 +17,7 @@ fn catalog_name_version_and_file_occupy_distinct_cells() {
         CellWord::from(11_u64),
         CellWord::from(17_u64),
     ];
-    let actual = Schema::words(ImplicitSymbolRow {
+    let actual = <Declaration as RelationDeclaration>::Item::words(ImplicitSymbolRow {
         name: Symbol::from(5_u32),
         kind: Symbol::from(7_u32),
         scope: NodeId::from(13_u64),

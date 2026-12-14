@@ -1,7 +1,11 @@
 //! The `syntax_child` relation: an edge of the syntax tree, ordered under its parent.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) type Schema = crate::catalog::types::SyntaxChild;
+pub(super) struct Declaration;
+
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::SyntaxChild;
+}
 
 /// The declaration of `syntax_child`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]

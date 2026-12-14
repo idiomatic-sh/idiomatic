@@ -1,7 +1,11 @@
 //! One outcome per raw string token, including empty and malformed bodies.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) type Schema = crate::catalog::types::RawFormatSegment;
+pub(super) struct Declaration;
+
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::RawFormatSegment;
+}
 
 /// Typed declaration of the raw format relation.
 #[macro_export]

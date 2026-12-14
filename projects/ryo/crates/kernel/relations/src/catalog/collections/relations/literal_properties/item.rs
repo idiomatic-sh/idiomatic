@@ -1,7 +1,11 @@
 //! Primitive literal categories and limited parser-derived properties.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) type Schema = crate::catalog::types::LiteralProperties;
+pub(super) struct Declaration;
+
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::LiteralProperties;
+}
 
 /// The declaration of `literal-properties`.
 #[macro_export]

@@ -1,7 +1,11 @@
 //! Terminal behavior of function bodies.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) type Schema = crate::catalog::types::FunctionTerminal;
+pub(super) struct Declaration;
+
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::FunctionTerminal;
+}
 
 #[macro_export]
 #[doc(hidden)]

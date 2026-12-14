@@ -2,7 +2,11 @@
 //! files to one another; the language's `project` use case writes it.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) type Schema = crate::catalog::types::AnalyzedSource;
+pub(super) struct Declaration;
+
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::AnalyzedSource;
+}
 
 /// The declaration of `analyzed_source`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]

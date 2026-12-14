@@ -1,7 +1,11 @@
 //! Parser-decoded literal text fragments inside interpolated strings.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) type Schema = crate::catalog::types::InterpolatedStringLiteral;
+pub(super) struct Declaration;
+
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::InterpolatedStringLiteral;
+}
 
 /// The declaration of `interpolated-string-literal`.
 #[macro_export]

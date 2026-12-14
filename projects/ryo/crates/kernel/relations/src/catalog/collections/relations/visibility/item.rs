@@ -2,7 +2,11 @@
 //! written, on the declaration that carries it.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) type Schema = crate::catalog::types::Visibility;
+pub(super) struct Declaration;
+
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::Visibility;
+}
 
 /// The declaration of `visibility`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]

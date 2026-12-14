@@ -1,7 +1,11 @@
 //! The `workspace_member` relation: one row for each package a workspace holds.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) type Schema = crate::catalog::types::WorkspaceMember;
+pub(super) struct Declaration;
+
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::WorkspaceMember;
+}
 
 /// The declaration of `workspace_member`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]

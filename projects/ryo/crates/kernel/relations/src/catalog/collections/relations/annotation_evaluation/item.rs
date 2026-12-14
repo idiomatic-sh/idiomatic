@@ -1,7 +1,11 @@
 //! When a language evaluates the expression of an annotation, computed by a language provider.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) type Schema = crate::catalog::types::AnnotationEvaluation;
+pub(super) struct Declaration;
+
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::AnnotationEvaluation;
+}
 
 /// Declare the shared row without interpreting the words a language answers with.
 #[macro_export]

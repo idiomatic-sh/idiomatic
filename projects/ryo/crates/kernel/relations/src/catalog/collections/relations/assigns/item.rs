@@ -1,7 +1,11 @@
 //! The `assigns` relation: the string literal a single-name `let` binds, linked to the binding and the literal.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) type Schema = crate::catalog::types::Assigns;
+pub(super) struct Declaration;
+
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::Assigns;
+}
 
 /// The declaration of `assigns`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]

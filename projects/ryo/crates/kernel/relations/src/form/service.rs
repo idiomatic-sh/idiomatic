@@ -43,6 +43,7 @@ macro_rules! relation_row {
         columns { $( $( #[$doc:meta] )* $field:ident $variant:ident : $ty:ty => $kind:ident $( ( $convert:path ) )? ; )* }
     ) => {
         impl ErasedColumns for $crate::catalog::types::$item {
+            const ID: $crate::catalog::types::Relation = $crate::catalog::types::Relation::$item;
             const UNIQUE_ORDINAL: Option<core::num::NonZeroU32> = match relation_row!(@unique $module $item $column, $( $unique )*) {
                 Some(column) => core::num::NonZeroU32::new(relation_row!(@ordinal column, $module $column; 1; []; $( $variant, )*)),
                 None => None,
@@ -67,7 +68,7 @@ macro_rules! relation_row {
             const KEYS: &'static [$crate::catalog::types::Column] = &[ $( $keys )* ];
 
             fn relation() -> $crate::catalog::types::Relation {
-                $crate::catalog::types::Relation::$item
+                Self::ID
             }
 
             fn kinds() -> &'static [ryo_table::CellKind] {

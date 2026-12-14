@@ -1,7 +1,11 @@
 //! For each read or deletion of a name, the namespaces in which the name is looked up, nearest first.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) type Schema = crate::catalog::types::LookupScope;
+pub(super) struct Declaration;
+
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::LookupScope;
+}
 
 /// Declare the reusable static lookup-path fact.
 #[macro_export]

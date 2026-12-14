@@ -1,7 +1,11 @@
 //! The basic blocks of the control flow graphs of a file's functions.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) type Schema = crate::catalog::types::FlowBlock;
+pub(super) struct Declaration;
+
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::FlowBlock;
+}
 
 /// The declaration of `flow-block`.
 #[macro_export]

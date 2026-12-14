@@ -1,7 +1,11 @@
 //! Supported parser-derived constant-expression equivalence classes.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) type Schema = crate::catalog::types::ConstantKey;
+pub(super) struct Declaration;
+
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::ConstantKey;
+}
 
 /// The declaration of `constant-key`.
 #[macro_export]

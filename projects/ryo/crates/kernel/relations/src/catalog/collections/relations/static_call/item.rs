@@ -1,7 +1,11 @@
 //! The `static_call` relation: a call of a path written out, by the path it names.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) type Schema = crate::catalog::types::StaticCall;
+pub(super) struct Declaration;
+
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::StaticCall;
+}
 
 /// The declaration of `static_call`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]

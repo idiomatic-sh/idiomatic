@@ -1,7 +1,11 @@
 //! Concrete replacement and lexical-shadow associations between distinct declaration occurrences.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) type Schema = crate::catalog::types::BindingShadow;
+pub(super) struct Declaration;
+
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::BindingShadow;
+}
 
 /// Declare the reusable static binding fact.
 #[macro_export]

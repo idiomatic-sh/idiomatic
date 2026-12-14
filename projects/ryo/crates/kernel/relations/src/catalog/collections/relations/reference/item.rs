@@ -1,7 +1,11 @@
 //! The `reference` relation: a name used where it is not declared.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) type Schema = crate::catalog::types::Reference;
+pub(super) struct Declaration;
+
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::Reference;
+}
 
 /// The declaration of `reference`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]

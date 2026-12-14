@@ -1,7 +1,8 @@
 //! Typed cases for observed dotted project path membership.
 
 use super::constants;
-use super::item::Schema;
+use super::item::Declaration;
+use crate::catalog::collections::relations::interface::RelationDeclaration;
 use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::ProjectNamespaceMembershipRow;
 use crate::{
@@ -52,17 +53,20 @@ fn file_root_path_membership_kind_keep_five_distinct_cells() {
         ],
     };
     let actual = Observed {
-        class: Schema::CLASS,
-        relation: Schema::relation(),
-        columns: Schema::columns()
+        class: <Declaration as RelationDeclaration>::Item::CLASS,
+        relation: <Declaration as RelationDeclaration>::Item::relation(),
+        columns: <Declaration as RelationDeclaration>::Item::columns()
             .iter()
             .copied()
             .map(|column| constants::column_name(column).into())
             .collect::<Vec<_>>()
             .try_into()
             .unwrap_or_default(),
-        kinds: Schema::kinds(),
+        kinds: <Declaration as RelationDeclaration>::Item::kinds(),
     };
-    crate::cases::words(&Schema::words(row()), &expected_words);
+    crate::cases::words(
+        &<Declaration as RelationDeclaration>::Item::words(row()),
+        &expected_words,
+    );
     assert_eq!(actual, expected);
 }

@@ -1,7 +1,11 @@
 //! Ordered fields from complete raw-token parses; malformed segments contribute no fields.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) type Schema = crate::catalog::types::RawFormatField;
+pub(super) struct Declaration;
+
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::RawFormatField;
+}
 
 /// Typed declaration of the raw format relation.
 #[macro_export]

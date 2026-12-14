@@ -1,7 +1,11 @@
 //! The `inherits` relation: a base a type is declared to extend or implement, by the name it gives.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) type Schema = crate::catalog::types::Inherits;
+pub(super) struct Declaration;
+
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::Inherits;
+}
 
 /// The declaration of `inherits`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]

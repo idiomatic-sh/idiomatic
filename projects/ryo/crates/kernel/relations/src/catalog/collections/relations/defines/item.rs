@@ -1,7 +1,11 @@
 //! The `defines` relation: a name a file declares or brings in, under its shared kind, with the language's own refinement.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) type Schema = crate::catalog::types::Defines;
+pub(super) struct Declaration;
+
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::Defines;
+}
 
 /// The declaration of `defines`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]

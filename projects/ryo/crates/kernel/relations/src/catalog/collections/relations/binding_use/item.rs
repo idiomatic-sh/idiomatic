@@ -1,7 +1,11 @@
 //! Known real declaration candidates for a semantic reference; unresolved references have no fake target edge.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) type Schema = crate::catalog::types::BindingUse;
+pub(super) struct Declaration;
+
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::BindingUse;
+}
 
 /// Declare the reusable static binding fact.
 #[macro_export]

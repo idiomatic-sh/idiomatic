@@ -1,7 +1,11 @@
 //! The edges between the basic blocks of the control flow graphs of a file's functions.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) type Schema = crate::catalog::types::FlowEdge;
+pub(super) struct Declaration;
+
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::FlowEdge;
+}
 
 /// The declaration of `flow-edge`.
 #[macro_export]

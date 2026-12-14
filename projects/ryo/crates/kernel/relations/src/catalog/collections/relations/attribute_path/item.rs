@@ -1,7 +1,11 @@
 //! One path an attribute writes, as one name.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) type Schema = crate::catalog::types::AttributePath;
+pub(super) struct Declaration;
+
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::AttributePath;
+}
 
 /// The declaration of `attribute-path`.
 #[macro_export]

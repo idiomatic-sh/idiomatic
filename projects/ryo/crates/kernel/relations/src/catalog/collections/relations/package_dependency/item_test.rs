@@ -1,6 +1,7 @@
 //! The `package_dependency` relation's cases.
 
-use super::item::Schema;
+use super::item::Declaration;
+use crate::catalog::collections::relations::interface::RelationDeclaration;
 use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::PackageDependencyRow;
 use crate::terms::types::DependencyKind;
@@ -53,18 +54,21 @@ fn a_row_is_16_numbers_in_column_order() {
         CellWord::from(41_u64),
         CellWord::from(43_u64),
     ];
-    let actual = Schema::words(row());
+    let actual = <Declaration as RelationDeclaration>::Item::words(row());
     crate::cases::words(&actual, &expected);
 }
 
 #[test]
 fn required_dependency_changes_only_the_optional_flag() {
-    let mut expected = Schema::words(row());
+    let mut expected = <Declaration as RelationDeclaration>::Item::words(row());
     assert_eq!(expected[6], CellWord::from(1_u64));
     expected[6] = CellWord::from(0_u64);
     let required = PackageDependencyRow {
         optional: Optionality::Required,
         ..row()
     };
-    crate::cases::words(&Schema::words(required), &expected);
+    crate::cases::words(
+        &<Declaration as RelationDeclaration>::Item::words(required),
+        &expected,
+    );
 }

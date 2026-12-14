@@ -1,7 +1,11 @@
 //! Basic expression type classifications.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) type Schema = crate::catalog::types::ExpressionType;
+pub(super) struct Declaration;
+
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::ExpressionType;
+}
 
 #[macro_export]
 #[doc(hidden)]

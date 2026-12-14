@@ -1,5 +1,6 @@
 //! Typed item contract for pattern elements.
-use super::item::Schema;
+use super::item::Declaration;
+use crate::catalog::collections::relations::interface::RelationDeclaration;
 use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::PatternSyntaxRow;
 use crate::cells::types::{FileId, Integer, NodeId};
@@ -17,7 +18,7 @@ fn pattern_syntax_preserves_typed_columns() {
         CellWord::from(6_u64),
         CellWord::from((0x7_u64 << 32_u32) | 0x8),
     ];
-    let actual = Schema::words(PatternSyntaxRow {
+    let actual = <Declaration as RelationDeclaration>::Item::words(PatternSyntaxRow {
         id: NodeId::from(1_u64),
         carrier: NodeId::from(2_u64),
         kind: Symbol::from(3_u32),

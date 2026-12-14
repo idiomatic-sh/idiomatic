@@ -1,7 +1,11 @@
 //! Parsed outcome and neutral selector counts for one decoded brace-format string.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) type Schema = crate::catalog::types::BraceFormatParse;
+pub(super) struct Declaration;
+
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::BraceFormatParse;
+}
 
 /// The declaration of `brace-format-parse`.
 #[macro_export]

@@ -1,7 +1,11 @@
 //! One element of a parsed regular-expression pattern.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) type Schema = crate::catalog::types::PatternSyntax;
+pub(super) struct Declaration;
+
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::PatternSyntax;
+}
 
 /// The declaration of `pattern-syntax`.
 #[macro_export]

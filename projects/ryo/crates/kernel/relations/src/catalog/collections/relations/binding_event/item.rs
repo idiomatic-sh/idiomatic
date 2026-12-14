@@ -1,7 +1,11 @@
 //! Ordered static name events within explicit evaluation phases.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) type Schema = crate::catalog::types::BindingEvent;
+pub(super) struct Declaration;
+
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::BindingEvent;
+}
 
 /// Declare the reusable static binding fact.
 #[macro_export]

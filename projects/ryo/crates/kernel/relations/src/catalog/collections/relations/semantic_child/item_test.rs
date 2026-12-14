@@ -1,6 +1,7 @@
 //! The `semantic_child` relation's cases.
 
-use super::item::Schema;
+use super::item::Declaration;
+use crate::catalog::collections::relations::interface::RelationDeclaration;
 use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::SemanticChildRow;
 use crate::cells::types::{FileId, Integer, NodeId};
@@ -26,6 +27,6 @@ fn a_row_is_5_numbers_in_column_order() {
         CellWord::from(11_u64),
         CellWord::from(13_u64),
     ];
-    let actual = Schema::words(row());
+    let actual = <Declaration as RelationDeclaration>::Item::words(row());
     crate::cases::words(&actual, &expected);
 }

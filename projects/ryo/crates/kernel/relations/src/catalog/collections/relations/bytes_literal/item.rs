@@ -1,7 +1,11 @@
 //! Decoded byte-string literals, independent of their source spelling.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) type Schema = crate::catalog::types::BytesLiteral;
+pub(super) struct Declaration;
+
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::BytesLiteral;
+}
 
 /// The declaration of `bytes-literal`.
 #[macro_export]

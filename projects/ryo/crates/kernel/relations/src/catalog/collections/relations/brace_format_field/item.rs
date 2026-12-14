@@ -1,7 +1,11 @@
 //! One parsed brace-format field, preserving order and its format-spec parent.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) type Schema = crate::catalog::types::BraceFormatField;
+pub(super) struct Declaration;
+
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::BraceFormatField;
+}
 
 /// The declaration of `brace-format-field`.
 #[macro_export]

@@ -1,5 +1,6 @@
 //! Every literal parse column has an independently chosen encoding.
-use super::item::Schema;
+use super::item::Declaration;
+use crate::catalog::collections::relations::interface::RelationDeclaration;
 use crate::catalog::interface::RelationsItem as _;
 use crate::catalog::types::LiteralExpressionParseRow;
 use crate::cells::types::{FileId, NodeId};
@@ -16,7 +17,7 @@ fn literal_parse_row_layout() {
         CellWord::from(11_u64),
         CellWord::from(73_014_444_051_u64),
     ];
-    let actual = Schema::words(LiteralExpressionParseRow {
+    let actual = <Declaration as RelationDeclaration>::Item::words(LiteralExpressionParseRow {
         id: NodeId::from(3_u64),
         dialect: Symbol::from(5_u32),
         outcome: Symbol::from(7_u32),
