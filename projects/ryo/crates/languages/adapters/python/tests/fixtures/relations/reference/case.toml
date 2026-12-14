@@ -10,7 +10,7 @@ sha256 = "a1ea82a0f15ae8c90dc8162d04a560e44e77926e25141c5e96d90dcd85c4ed17"
 [[files]]
 path = "expected.rs"
 roles = ["expected"]
-sha256 = "ae3aab0d7c553784cc3f71fc4a350963a48c9aa17ae4498e24f827ae37134052"
+sha256 = "26f58602b711b09d9d45455ce4f17820fcaad8e14a45035c59b4568dede1c6b2"
 
 [[files]]
 path = "occurrence.txt"

@@ -10,7 +10,7 @@ sha256 = "8f63136ed74e91c53e0d86d100cfb7fd359cda8fcea1e72c426f2606544b9d71"
 [[files]]
 path = "expected.rs"
 roles = ["expected"]
-sha256 = "aa0c783a9ce2e2e49ebfa7e5f0b4606c3ea985ff4fbab87dc85fa89a691b41cf"
+sha256 = "aea7ad1351371459b0a90342ff177812c036b75a24d300a96f2e7b84b72e735a"
 
 [components]
 "fill.static_call" = "src/domain/relations/collections/relations/static_call/item.rs"

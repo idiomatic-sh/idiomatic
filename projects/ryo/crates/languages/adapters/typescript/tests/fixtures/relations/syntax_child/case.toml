@@ -10,7 +10,7 @@ sha256 = "258080b973e3b175185ab3a2c805b3d3bea4cbb1d7ee9dbae2198fe4fb5331d6"
 [[files]]
 path = "expected.rs"
 roles = ["expected"]
-sha256 = "82474a5a5663a063acbbb8f6de43e4ab48d8175d02e94061d924c2287a2b158e"
+sha256 = "edb2769b80af5d94bde2c633d3744e3e27176919823530726d0ae5a950788f69"
 
 [components]
 "fields.type_parameter" = "src/domain/field_holding/service.rs"

@@ -10,7 +10,7 @@ sha256 = "6bdfcbf182ae89e3a2aafcb9f9a42345ddea7546a59721770016f8d0b54db51c"
 [[files]]
 path = "expected.rs"
 roles = ["expected"]
-sha256 = "3371e974d0a04fd0fb3f5d6318cee1287b36e61a580e554e28c3485e2d8194dc"
+sha256 = "1423beaa5c7bbebf380d9caef082c997ddc1b9dd2fcfcab829ff49fee09302dd"
 
 [components]
 "rows.resolves" = "src/domain/resolutions/service.rs"

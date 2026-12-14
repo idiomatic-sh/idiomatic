@@ -60,7 +60,7 @@ sha256 = "b57b15abd25d295dd989d02976133cf761c9f7688cf86db6596f1183b74ff01e"
 [[files]]
 path = "expected.rs"
 roles = ["expected"]
-sha256 = "6c5422ff73eb85843feff67206eb78411a177057a0bd15c930d55fa7c9775043"
+sha256 = "3c8d47917e77246e913cad7225943e96e18c3a1afe4f078edcf1d7ece31b4d4c"
 
 [components]
 "model.frames" = "src/domain/model_frames/service.rs"

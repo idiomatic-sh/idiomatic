@@ -10,7 +10,7 @@ sha256 = "dac9868b567b174005c0815c43a87b4ab95d300769f3c501280e65a5e20d2d2f"
 [[files]]
 path = "expected.rs"
 roles = ["expected"]
-sha256 = "a2ec68ac22976e201e9bc4ed469a57b7e880038520707b0e25b4033c3063ae69"
+sha256 = "51e2114785a263e79dca50e56907631a9ddf80f85bf9876c2aba5c7081c353d2"
 
 [components]
 "fill.assigns" = "src/domain/relations/collections/relations/assigns/item.rs"

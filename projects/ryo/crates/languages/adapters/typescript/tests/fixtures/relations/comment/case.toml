@@ -20,7 +20,7 @@ sha256 = "35408a594ee452470f2587c9b09c030f1e984e0480b59583250b2ad4fd6c1cc1"
 [[files]]
 path = "expected.rs"
 roles = ["expected"]
-sha256 = "d56c8263295c3858225c80dc8a7fd302f0e214ecfd9b16cd3fdcff08afcd8341"
+sha256 = "20af86055740d80f5a3a8f9a140193fd0421efe8b579e17ac84c9b9f5471bcaa"
 
 [components]
 "walk.comment" = "src/inbound/use_cases/walk/service.rs"

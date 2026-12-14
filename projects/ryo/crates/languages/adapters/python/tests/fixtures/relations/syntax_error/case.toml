@@ -10,7 +10,7 @@ sha256 = "bcde3edf1316024ad2606f85befbb9f0fe40eff112ebab8cd79dce26c1f7fa7f"
 [[files]]
 path = "expected.rs"
 roles = ["expected"]
-sha256 = "c015db34c3896c059bb101771023c47403ac13ba83dd6a03dfecc3824739380d"
+sha256 = "fbf4c28d6b9704ea6aa3b169f730b1ba5aa816f41855a664ff3bc6f054630326"
 
 [components]
 "ruff.lexical" = "src/outbound/syntax/adapters/ruff_python_parser/lexical/service.rs"

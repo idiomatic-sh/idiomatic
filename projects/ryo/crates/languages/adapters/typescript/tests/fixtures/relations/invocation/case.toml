@@ -11,7 +11,7 @@ sha256 = "19c1041342240f320fe4443a0d765a0cf391a93e514c110b5fc172cf283dcafa"
 [[files]]
 path = "expected.rs"
 roles = ["expected"]
-sha256 = "30f5c79c7d961afe0f5a80d07ba00bbe36e145f6d60ae1f4cb1c7d324f431fcb"
+sha256 = "c9b7ccc41ccb6db2cdc616892f20fd758927c10c0d5399bc53ccd8924682d9bc"
 
 [components]
 "fields.invocation" = "src/domain/numbered_fields/service.rs"

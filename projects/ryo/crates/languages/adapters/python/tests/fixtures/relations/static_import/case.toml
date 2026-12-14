@@ -10,7 +10,7 @@ sha256 = "f586a7f083e918470b5f60e7308713b5c27b20ad10564640b4b3137aca09f069"
 [[files]]
 path = "expected.rs"
 roles = ["expected"]
-sha256 = "48431659e31b0ffae02dc38afd3fa542074b775beea9ce494d2f0972e49c3aeb"
+sha256 = "5c11ff792e9f659110a9a5b6e4960f5fa10670c2a9fc9b9046f3915b2565d296"
 
 # Recorded by the linked provider at 4b79d42a4 before codec instrumentation.
 [[files]]

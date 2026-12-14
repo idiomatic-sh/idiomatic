@@ -10,7 +10,7 @@ sha256 = "eeeb58a989d7a833d4fc029fa12e13deb8b4eda979ad416acf30236315841402"
 [[files]]
 path = "expected.rs"
 roles = ["expected"]
-sha256 = "be267021ac652ba33cc7d78bfd82f0d0b32682658cb1b0fa409add0bb8e15acc"
+sha256 = "8ba548ebf38230730ac96e7b07b66e5a00b0e7752be85294c66e5ec298d1ebe7"
 
 [components]
 "rows.decorates" = "src/domain/decorations/service.rs"

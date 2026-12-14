@@ -10,7 +10,7 @@ sha256 = "048c1181422c96cfcf2bca2b6439b147743a7637d46614a8fed7009399a8ba34"
 [[files]]
 path = "expected.rs"
 roles = ["expected"]
-sha256 = "4597e3d716c52e57fd979f9b84774dc1aa8d094bd919f2fa723912406b2c306e"
+sha256 = "d76fd821418f3127d6164b54c64a055e081d4c4e7c681d021fb7f37eff5b8f0b"
 
 [components]
 "rows.visibility" = "src/domain/visibilities/service.rs"

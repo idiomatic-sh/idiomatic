@@ -10,7 +10,7 @@ sha256 = "10e2be59a310b11f3fea9a55364b591a23b1cd05b97174ef56400725befe204b"
 [[files]]
 path = "expected.rs"
 roles = ["expected"]
-sha256 = "6d4215d4a176196be4a5f66d7805972fe2c07838b0a1102deb8a2b6f0f2e4f4c"
+sha256 = "5ebdee203b3dd6540661d92add5a4ba3daac926b1245d56087124c6c6a3b280d"
 
 [components]
 "rows.annotation_evaluation" = "src/domain/annotation_evaluation/service.rs"

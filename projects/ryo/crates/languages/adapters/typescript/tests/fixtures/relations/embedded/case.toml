@@ -15,7 +15,7 @@ sha256 = "1ec0ec8eaf38d0fc3e298df9dd053c75743aabf34e89cc78e95b3d8624190a64"
 [[files]]
 path = "expected.rs"
 roles = ["expected"]
-sha256 = "28efa5630b836cbbb96fbfb8c427271c0c98057cf1fafa13e938259a1dee4f48"
+sha256 = "b726f9cb726aeea0c34385b1728965ca4d601b742b392f0b37687f9447a4c4ee"
 
 [components]
 "embedded.vue" = "src/outbound/embedded/adapters/vue/adapter.rs"

@@ -10,7 +10,7 @@ sha256 = "130b1fd997b00400d54d5820a7b98b9ffab97f17fccb057eb89d271c261c537a"
 [[files]]
 path = "expected.rs"
 roles = ["expected"]
-sha256 = "9182015d5193f9fb6cdfca0104c8d4dddf0785b0c6b0509d6a45e5f647925c5a"
+sha256 = "5af4575373ab7da3513cc874b2fc62b87324bb85c8602f730aec99263bcd38b2"
 
 [components]
 "literal.annotation" = "src/outbound/literal_expression/adapters/ruff_string_annotation/adapter.rs"

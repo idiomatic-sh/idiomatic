@@ -10,7 +10,7 @@ sha256 = "b8254b9591b6e2098ac322b266e3a2f594c7ef392cb82c615a2ddcaf1e0f00b2"
 [[files]]
 path = "expected.rs"
 roles = ["expected"]
-sha256 = "576eb9496e55f0479fbf3039f80dfc10d498b8d23c3cf5554c8d5ef1f8fc6844"
+sha256 = "8394c312a6b78a8dc05df76ad1a8950ee9618c4f1d4b9e52f83d9ef5cbaa887a"
 
 [components]
 "brace.adapter" = "src/outbound/brace_format/adapters/ruff_literal_braceformat/adapter.rs"

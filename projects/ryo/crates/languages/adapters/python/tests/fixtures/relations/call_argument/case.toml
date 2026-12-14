@@ -10,7 +10,7 @@ sha256 = "8125ceea2bec876609e01a07d3fb1f80e96f95d961940e04b3651d715d190307"
 [[files]]
 path = "expected.rs"
 roles = ["expected"]
-sha256 = "ae5847733f6e85cc161d9b82bee2cacaad57c9b1c895e5a86b3a85fcc11cf2b0"
+sha256 = "0f9d94a86adb06bb669638dfcd4dca6e9f4379b45d89f7c756e87291c73754ac"
 
 [components]
 "rows.call_argument" = "src/domain/name_facts/service.rs"

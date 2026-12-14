@@ -10,7 +10,7 @@ sha256 = "3a05af4ac0a76f55e9414786c28f21d2bb4c45d2e52169259820c11317d0c148"
 [[files]]
 path = "expected.rs"
 roles = ["expected"]
-sha256 = "9d41bf9aa35b9d83cc1a39cbca52815a2277dd3aea8a30d02d8801eab4e23005"
+sha256 = "8f50130cbec04a312c573d285794299689d5c7f6814b4d799f72e9f5f5d0b444"
 
 [components]
 "names.unknown_origin" = "src/domain/unresolved_names/service.rs"

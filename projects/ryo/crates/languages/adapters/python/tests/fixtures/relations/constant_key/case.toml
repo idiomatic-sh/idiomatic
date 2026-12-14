@@ -10,7 +10,7 @@ sha256 = "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
 [[files]]
 path = "expected.rs"
 roles = ["expected"]
-sha256 = "0fd33fb1daea79daf7a775d65b6ea56e4af04f531bfaedb0573d8a8b1741e3b8"
+sha256 = "5e8c9722228866ca934665918cbf9bdf79b1ba922232aa1d714f2f5edc82762b"
 
 [[files]]
 path = "key.id.txt"

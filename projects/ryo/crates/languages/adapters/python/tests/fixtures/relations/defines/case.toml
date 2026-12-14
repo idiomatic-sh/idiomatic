@@ -10,7 +10,7 @@ sha256 = "eb9f037d0fa2ecddff1b805475dfdb56612be80ba3ade74c6303fee37852a87c"
 [[files]]
 path = "expected.rs"
 roles = ["expected"]
-sha256 = "b2c633f1c69a6a3dcf28910baf784435785a7a5451dbd3f1a04e568bcc839e8e"
+sha256 = "1396f7db5619a4cbcd5273624a238e97e5c50a97489f00347b9681924213d41d"
 
 [components]
 "rows.defines" = "src/domain/lexical_facts/service.rs"

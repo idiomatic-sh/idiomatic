@@ -10,7 +10,7 @@ sha256 = "c91eb56057a7393d7154446d5fb459a2093f304610463eccefdd2e5203a36d18"
 [[files]]
 path = "expected.rs"
 roles = ["expected"]
-sha256 = "ae544c097d76d28431de4575bd937bb2624539a46cbabd51d77e8010277467a3"
+sha256 = "d4b63bc3c76d1dd0f2fb7825be1af1e2da92097073ae1b676412ba4b3a4668d1"
 
 [components]
 "oxc.read_flow" = "src/outbound/syntax/adapters/oxc_parser/adapter.rs"

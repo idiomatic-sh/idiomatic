@@ -10,7 +10,7 @@ sha256 = "50d497fb0cb3bdba5dc9c8294fd4718e94405052a63233d1a9c69a99d8b3e0bb"
 [[files]]
 path = "expected.rs"
 roles = ["expected"]
-sha256 = "df9bfd55b0d40a99f50fdfae646126c4c62e91096a79a2b871958cf9f78bcd21"
+sha256 = "25220c2d79f20986c2acf46020520f11c097484c6cb6cfb33caf9649c81c4bba"
 
 [components]
 "oxc.build_arena" = "src/outbound/syntax/adapters/oxc_parser/arena/service.rs"

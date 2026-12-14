@@ -10,7 +10,7 @@ sha256 = "08533da56f4cb5c33b9da5a440e38cd8f2bfa21864adefb1a3797c62ab6bc6c0"
 [[files]]
 path = "expected.rs"
 roles = ["expected"]
-sha256 = "0d4b3a77e09e830ba4bab8481ebf23897c2fab0849e763c61957f6df04d28778"
+sha256 = "9fcf08b7538bf9309a1e597478ed5c939050ca138ed061ea78ab0ac92b182c67"
 
 [components]
 "rows.syntax_error" = "src/domain/file_view/service.rs"

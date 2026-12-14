@@ -10,7 +10,7 @@ sha256 = "a58a2e47d20d66aaf4ab2f8428ab89670741fe6b92d3263faba712559194aa10"
 [[files]]
 path = "expected.rs"
 roles = ["expected"]
-sha256 = "149684f28ef47069ca04aa222dace9ab950d8388545bbf0159d94b6fc71a8ce2"
+sha256 = "89a3fa30a6294aa146f88ddfcb44ce79f9d8eb44e90151dc5498ef11e1037f4d"
 
 [components]
 "rows.builtin_versions" = "src/domain/qualification/service.rs"

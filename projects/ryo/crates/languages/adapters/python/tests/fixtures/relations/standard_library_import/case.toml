@@ -10,7 +10,7 @@ sha256 = "8d441712c8d1deb79acde9c55086744ff78331d50f054d42318a6035af4ba76b"
 [[files]]
 path = "expected.rs"
 roles = ["expected"]
-sha256 = "8809dc15442e8dbdeabd1c732f1a67aa5d53d422bbb73aae70fd8d2c902059c6"
+sha256 = "a5f535d2a01ab1d88e0e6a769d231916cc5ce25016c176b94878abf6b8eda584"
 
 [components]
 "rows.standard_library_import" = "src/domain/standard_library/service.rs"

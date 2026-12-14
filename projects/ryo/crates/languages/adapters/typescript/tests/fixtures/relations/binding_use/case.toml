@@ -10,7 +10,7 @@ sha256 = "de5c77f1e13b15b9225f1f251833b02e8fcd5a9812b0a69a65fa357c2490fff3"
 [[files]]
 path = "expected.rs"
 roles = ["expected"]
-sha256 = "00397861c209e020d0762f58454b344911e575c574a426cbf0240ab5ff716934"
+sha256 = "1a02a07a4996e72aa998c92033d1a1dd6988cc18134942522f19d432072ff3b6"
 
 [components]
 "bindings.indexed" = "src/domain/bindings/service.rs"

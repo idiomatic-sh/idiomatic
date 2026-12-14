@@ -15,7 +15,7 @@ sha256 = "c91eb56057a7393d7154446d5fb459a2093f304610463eccefdd2e5203a36d18"
 [[files]]
 path = "expected.rs"
 roles = ["expected"]
-sha256 = "31d5d5092eb9d9adc967e87d53c3d842ba71bbfada240e1462af537e9eef22c4"
+sha256 = "354fd0b7c03dcdaa8f0a04ec6f248021224d4b16e740d1e17a5d4e588c7871f0"
 
 [components]
 "fill.flow_block.js" = "src/domain/relations/collections/relations/flow_block/item.rs"

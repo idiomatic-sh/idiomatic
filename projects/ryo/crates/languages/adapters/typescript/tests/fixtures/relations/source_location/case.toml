@@ -10,7 +10,7 @@ sha256 = "390ac8dee5054bc32cc8bea25c262a30121cc320882673b7515a12a16dfa783e"
 [[files]]
 path = "expected.rs"
 roles = ["expected"]
-sha256 = "9ab2e62ef5ccabf9b339330a4dd98b57bcd981e3a68fc49d4caad515af6058ef"
+sha256 = "5902173998df3ffd9910a7916f749d9b2b6bd3a5f6a457f0b165fc459904beaf"
 
 [components]
 "model.line_starts" = "src/domain/model/service.rs"
