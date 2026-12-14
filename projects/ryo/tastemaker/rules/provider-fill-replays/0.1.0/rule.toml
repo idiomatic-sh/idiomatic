@@ -1,10 +1,32 @@
 description = "Every provider fill requires its own captured replay, including a second operation for a specialized keyed entry point."
-why = "A fills! invocation or direct trait implementation can provide ordinary and keyed dispatch. A replay of either path only exercises that entry point."
+why = "KeyedFillItem extends FillItem. Both dispatch paths need distinct production replays, whether a macro or a direct implementation provides them. References and standard boxes retain the reader’s point name."
 
 query = '''
 let tree = project(from="syntax-tree", columns=["id","file","kind","text"]);
 let children = project(from="syntax-child", columns=["parent","child","ordinal"]);
-let calls = select id, file from tree where kind = "macro-call";
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join children as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join children as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join children as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=cfg-tests);
+let mandatory-tests = antijoin(left=cfg-tests, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let candidates = select id, file, kind from tree where kind = "impl" or kind = "macro-call";
+let under-test = axis(from=test-only, relation="syntax-child", direction=descendant, domain=candidates);
+let outside-test = antijoin(left=candidates, right=test-only, left-on=["id"], right-on=["id"]);
+let production = antijoin(left=outside-test, right=under-test, left-on=["id"], right-on=["related"]);
+let calls = select id, file from production where kind = "macro-call";
 let parts = select c.id as call, c.file as file, e.child as node from calls as c join children as e on c.id = e.parent;
 let paths = select p.call as call, t.id as node from parts as p join tree as t on p.node = t.id where t.kind = "path";
 let segments = select p.call as call, e.child as node from paths as p join children as e on p.node = e.parent;
@@ -25,27 +47,32 @@ let bodies = select d.call as call, d.pos as pos from delimiters as d join tree 
 let key-words = select call, pos from direct where text = "key";
 let keyed-calls = select k.call as call from key-words as k join bodies as b on k.call = b.call where k.pos > b.pos;
 let macro-keyed = select h.file as file, h.item as item from heads as h join keyed-calls as k on h.call = k.call;
-let implementations = select id, file from tree where kind = "impl";
-let unit-only = select declaration as id from "decorates" where target = "cfg" and matches(arguments, "\A\s*test\s*\z");
-let under-test = axis(from=unit-only, relation="syntax-child", direction=descendant, domain=implementations);
-let outside-test = antijoin(left=implementations, right=unit-only, left-on=["id"], right-on=["id"]);
-let production = antijoin(left=outside-test, right=under-test, left-on=["id"], right-on=["related"]);
-let header = select i.id as id, i.file as file, c.child as node, c.ordinal as pos from production as i join children as c on i.id = c.parent;
+let implementations = select id, file from production where kind = "impl";
+let header = select i.id as id, i.file as file, c.child as node, c.ordinal as pos from implementations as i join children as c on i.id = c.parent;
 let separators = select h.id as id, h.pos as pos from header as h join tree as t on h.node = t.id where t.kind = "for-kw";
-let types = select h.id as id, h.file as file, h.node as node, h.pos as pos from header as h join tree as t on h.node = t.id where t.kind = "path-type";
-let paths-in-types = select t.id as id, t.file as file, t.pos as pos, c.child as node from types as t join children as c on t.node = c.parent;
-let written = select p.id as id, p.file as file, p.pos as pos, r.target as target from paths-in-types as p join "reference" as r on p.node = r.occurrence;
-let imported = select w.id as id, w.file as file, w.pos as pos, i.target as target from written as w join "static-import" as i on w.file = i.file where w.target = i.binding;
-let unbound = antijoin(left=written, right=imported, left-on=["id","pos"], right-on=["id","pos"]);
+let paths-by-type = select id from tree where kind = "path-type";
+let direct-types = select h.id as id, h.file as file, h.node as ty, h.pos as pos from header as h join paths-by-type as t on h.node = t.id;
+let receiver = select h.id as id, h.file as file, h.node as ty, h.pos as pos from header as h join tree as t on h.node = t.id where glob_any(t.kind, "{path-type,ref-type,paren-type}");
+let receiver-roots = select r.ty as id from receiver as r join separators as s on r.id = s.id where r.pos > s.pos;
+let inside = axis(from=receiver-roots, relation="syntax-child", direction=descendant, domain=paths-by-type);
+let nested-types = select r.id as id, r.file as file, i.related as ty, r.pos as pos from receiver as r join inside as i on r.ty = i.id;
+let types = union(left=direct-types, right=nested-types);
+let paths-in-types = select t.id as id, t.file as file, t.pos as pos, t.ty as ty, c.child as node from types as t join children as c on t.ty = c.parent;
+let written = select p.id as id, p.file as file, p.pos as pos, p.ty as ty, r.target as target from paths-in-types as p join "reference" as r on p.node = r.occurrence;
+let imported = select w.id as id, w.file as file, w.pos as pos, w.ty as ty, i.target as target from written as w join "static-import" as i on w.file = i.file where w.target = i.binding;
+let unbound = antijoin(left=written, right=imported, left-on=["ty"], right-on=["ty"]);
 let resolved = union(left=unbound, right=imported);
 let trait-names = select r.id as id, r.target as trait from resolved as r join separators as s on r.id = s.id where r.pos < s.pos;
-let subjects = select r.id as id, r.file as file, r.target as target from resolved as r join separators as s on r.id = s.id where r.pos > s.pos;
+let concrete = select r.id as id, r.file as file, r.ty as ty, r.target as target from resolved as r join separators as s on r.id = s.id where r.pos > s.pos and not glob_any(r.target, "{Box,std::boxed::Box,alloc::boxed::Box}");
+let roots = select ty as id from concrete;
+let arguments = axis(from=roots, relation="syntax-child", direction=descendant, domain=roots);
+let subjects = antijoin(left=concrete, right=arguments, left-on=["ty"], right-on=["related"]);
 let self-types = replace(from=subjects, text="target", pattern="^.*::", replacement="", output="item");
 let ordinary-impls = select s.file as file, s.item as item from self-types as s join trait-names as t on s.id = t.id where glob_any(t.trait, "{FillItem,*::FillItem}");
 let keyed-impls = select s.file as file, s.item as item from self-types as s join trait-names as t on s.id = t.id where glob_any(t.trait, "{KeyedFillItem,*::KeyedFillItem}");
-let required = union(left=macro-items, right=ordinary-impls);
+let direct-items = union(left=ordinary-impls, right=keyed-impls);
 let specialized = union(left=macro-keyed, right=keyed-impls);
-let all-items = union(left=required, right=specialized);
+let required = union(left=macro-items, right=direct-items);
 let files = project(from="filesystem.file", columns=["path"]);
 let cases = capture(from=files, path="path", pattern="{*crate}/tests/fixtures/{*case}/case.toml", captures=["crate","case"]);
 let local = capture(from=files, path="path", pattern="tests/fixtures/{*case}/case.toml", captures=["case"]);
@@ -57,8 +84,8 @@ let sources = select o.file as manifest, e.key as op, e.decoded as source from o
 let ops-tables = select m.id as id from sections as s join "mapping" as m on s.entry = m.owner where s.section = "operations";
 let declared = select e.file as manifest, e.key as op from entries as e join ops-tables as t on e.owner = t.id where e.kind = "integer" and e.text = "1";
 let claims = select c.manifest as manifest, c.op as op, c.source as source from sources as c join declared as d on c.manifest = d.manifest where c.op = d.op;
-let item-paths = capture(from=all-items, path="file", pattern="{*crate}/src/{*role}", captures=["crate","role"]);
-let local-items = capture(from=all-items, path="file", pattern="src/{*role}", captures=["role"]);
+let item-paths = capture(from=required, path="file", pattern="{*crate}/src/{*role}", captures=["crate","role"]);
+let local-items = capture(from=required, path="file", pattern="src/{*role}", captures=["role"]);
 let top-items = extend(from=local-items, values={"crate":"/"});
 let items = union(left=item-paths, right=top-items);
 let member-claims = select c.manifest as manifest, c.op as op, c.source as source, p.crate as crate from claims as c join cases as p on c.manifest = p.path;
@@ -432,5 +459,166 @@ calls = 1
 [[points]]
 operation = "keyed"
 point = "provider::Thing.fill_key"
+calls = 1
+"""
+
+[[scenarios]]
+id = "keyed-inherits-ordinary"
+scenario = "A keyed implementation inherits the ordinary fill contract even if only its keyed point was captured."
+given.files.'demo/src/thing/item.rs' = '''
+impl KeyedFillItem for Thing { fn fill_key(&mut self) {} }
+'''
+given.files.'demo/tests/fixtures/thing/case.toml' = """
+[components]
+capture = "src/thing/item.rs"
+[operations]
+capture = 1
+[[points]]
+operation = "capture"
+point = "provider::Thing.fill_key"
+calls = 1
+"""
+then.findings = [{ path = "demo/src/thing/item.rs" }]
+
+[[scenarios]]
+id = "mandatory-test-guards"
+scenario = "A test prerequisite can gate either the implementation or its enclosing module."
+given.files.'demo/src/thing/item.rs' = '''
+#[cfg(all(test, unix))]
+impl FillItem for Fixture {}
+#[cfg(all(not(any(windows, unix)), test))]
+mod helpers { impl KeyedFillItem for Mock {} }
+#[cfg(any(test))]
+impl FillItem for Unit {}
+'''
+
+[[scenarios]]
+id = "production-choice"
+scenario = "An alternative to test leaves a production implementation reachable."
+given.files.'demo/src/thing/item.rs' = '''
+#[cfg(any(test, feature = "live"))]
+impl FillItem for Thing {}
+'''
+then.findings = [{ path = "demo/src/thing/item.rs" }]
+
+[[scenarios]]
+id = "negated-test"
+scenario = "An implementation disabled in unit tests still needs a production recording."
+given.files.'demo/src/thing/item.rs' = '''
+#[cfg(not(test))]
+impl FillItem for Thing {}
+'''
+then.findings = [{ path = "demo/src/thing/item.rs" }]
+
+[[scenarios]]
+id = "borrowed-missing"
+scenario = "A receiver borrowed through a mutable reference still needs a replay."
+given.files.'demo/src/thing/item.rs' = '''
+impl FillItem for &mut Thing {}
+'''
+then.findings = [{ path = "demo/src/thing/item.rs" }]
+
+[[scenarios]]
+id = "borrowed-identity"
+scenario = "A borrowed reader keeps the point name of the reader itself."
+given.files.'demo/src/thing/item.rs' = '''
+impl<'a, I> FillItem for &'a mut self::Thing<I> {}
+'''
+given.files.'demo/tests/fixtures/thing/case.toml' = """
+[components]
+capture = "src/thing/item.rs"
+[operations]
+capture = 1
+[[points]]
+operation = "capture"
+point = "provider::Thing.fill"
+calls = 1
+"""
+
+[[scenarios]]
+id = "boxed-missing"
+scenario = "A boxed reader still needs a replay."
+given.files.'demo/src/thing/item.rs' = '''
+impl FillItem for Box<Thing> {}
+'''
+then.findings = [{ path = "demo/src/thing/item.rs" }]
+
+[[scenarios]]
+id = "boxed-identity"
+scenario = "A boxed reader records the concrete reader name."
+given.files.'demo/src/thing/item.rs' = '''
+impl<I> FillItem for std::boxed::Box<Thing<I>> {}
+'''
+given.files.'demo/tests/fixtures/thing/case.toml' = """
+[components]
+capture = "src/thing/item.rs"
+[operations]
+capture = 1
+[[points]]
+operation = "capture"
+point = "provider::Thing.fill"
+calls = 1
+"""
+
+[[scenarios]]
+id = "wrong-wrapper"
+scenario = "Different boxed readers cannot share a point named for the pointer."
+given.files.'demo/src/thing/item.rs' = '''
+impl FillItem for Box<Thing> {}
+'''
+given.files.'demo/tests/fixtures/thing/case.toml' = """
+[components]
+capture = "src/thing/item.rs"
+[operations]
+capture = 1
+[[points]]
+operation = "capture"
+point = "provider::Box.fill"
+calls = 1
+"""
+then.findings = [{ path = "demo/src/thing/item.rs" }]
+
+[[scenarios]]
+id = "test-only-macro"
+scenario = "A macro in a test-only module creates no production replay."
+given.files.'demo/src/thing/item.rs' = '''
+#[cfg(all(test, feature = "fixtures"))]
+mod tests { fills! { Thing => Kind, walk(Walk) |file, words, rows| {} } }
+#[cfg(test)]
+fills! { Other => Kind, walk(Walk) |file, words, rows| {} }
+'''
+
+[[scenarios]]
+id = "boxed-alias"
+scenario = "An imported box and a borrow preserve the name of a generic reader."
+given.files.'demo/src/thing/item.rs' = '''
+use std::boxed::Box as Owned;
+impl<I> FillItem for &mut Owned<self::Thing<I>> {}
+'''
+given.files.'demo/tests/fixtures/thing/case.toml' = """
+[components]
+capture = "src/thing/item.rs"
+[operations]
+capture = 1
+[[points]]
+operation = "capture"
+point = "provider::Thing.fill"
+calls = 1
+"""
+
+[[scenarios]]
+id = "owned-wrapper"
+scenario = "A provider's own generic wrapper is the implementing type."
+given.files.'demo/src/thing/item.rs' = '''
+impl FillItem for Reader<Thing> {}
+'''
+given.files.'demo/tests/fixtures/thing/case.toml' = """
+[components]
+capture = "src/thing/item.rs"
+[operations]
+capture = 1
+[[points]]
+operation = "capture"
+point = "provider::Reader.fill"
 calls = 1
 """
