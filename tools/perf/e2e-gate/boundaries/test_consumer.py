@@ -86,6 +86,31 @@ class ConsumerTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     consumer.routes("domain-adapter", self.root)
 
+    def test_opaque_bounds_in_functions_and_trait_signatures(self):
+        for bounds in (
+            "Copy + for<'a> Fn(&'a str)",
+            "Copy + for<'a> Send",
+            "Copy + for<'a> std::marker::Send",
+            "Copy + for<'a> crate::A<'a>",
+            "Copy + for<'a> std::ops::Fn(&'a str)",
+            "Copy + for<'a> A<'a> + for<'b> B<'b>",
+            "Copy + for<'a> A<'a> + Send",
+            "Copy + Send + for<'a> A<'a>",
+        ):
+            with self.subTest(bounds=bounds):
+                code = f"""
+                    pub trait A<'a> {{}}
+                    pub trait B<'a> {{}}
+                    pub trait Read {{ fn read() -> impl {bounds}; }}
+                    pub fn read() -> impl {bounds} {{ |_: &str| {{}} }}
+                    impl<'a, T> A<'a> for T {{}}
+                    impl<'a, T> B<'a> for T {{}}
+                """
+                self.compile(code)
+                routes = consumer.routes("domain-adapter", self.root)
+                self.assertIn("Read", routes)
+                self.assertIn("read", routes)
+
     def test_contracts_in_directory_modules(self):
         self.assertEqual(
             self.publication_gaps(

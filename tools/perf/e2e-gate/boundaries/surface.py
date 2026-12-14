@@ -82,6 +82,25 @@ def items(body):
             attrs = []
 
 
+def opaque_return_error(node):
+    """Recognize an error immediately following an impl Trait return bound."""
+    bound = node.prev_sibling
+    if bound is None:
+        return False
+    result = bound
+    while result.parent is not None and result.parent.type == "bounded_type":
+        result = result.parent
+    function = result.parent
+    while bound.type == "bounded_type":
+        bound = bound.named_children[0]
+    return (
+        bound.type == "abstract_type"
+        and function is not None
+        and function.type in ("function_item", "function_signature_item")
+        and result == function.child_by_field_name("return_type")
+    )
+
+
 def parse_source(path):
     """Keep trait names and byte positions when inventorying opaque returns.
 
@@ -103,21 +122,26 @@ def parse_source(path):
         if not node.is_error:
             pending.extend(child for child in node.children if child.has_error)
             continue
+        children = node.children
         if (
-            node.parent is None
-            or node.parent.type != "function_item"
-            or node.prev_sibling is None
-            or node.prev_sibling.type != "abstract_type"
-            or node.prev_sibling != node.parent.child_by_field_name("return_type")
-            or [child.type for child in node.children]
-            != ["+", "for_lifetimes", "generic_type"]
-            or any(child.has_error for child in node.children)
+            not opaque_return_error(node)
+            or not children
+            or len(children) % 3
+            or any(child.has_error for child in children)
         ):
             raise ValueError(path)
-        binder = node.children[1]
-        adjusted[binder.start_byte : binder.end_byte] = re.sub(
-            rb"[^\r\n]", b" ", binder.text
-        )
+        for index in range(0, len(children), 3):
+            plus, binder, trait = children[index : index + 3]
+            if (
+                plus.type != "+"
+                or binder.type != "for_lifetimes"
+                or trait.type
+                not in ("generic_type", "identifier", "scoped_type_identifier")
+            ):
+                raise ValueError(path)
+            adjusted[binder.start_byte : binder.end_byte] = re.sub(
+                rb"[^\r\n]", b" ", binder.text
+            )
 
     root = PARSER.parse(bytes(adjusted)).root_node
     if root.has_error:
