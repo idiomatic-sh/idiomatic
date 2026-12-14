@@ -3,8 +3,10 @@
 use super::constants::{
     CLOSE, COMMENT_CLOSE, COMMENT_OPEN, EXTENSION, LANG, OPEN, SELF_CLOSE, TAG_END, TSX, TYPESCRIPT,
 };
+use crate::domain::syntax::types::{Stretch, Written};
 use crate::outbound::embedded::interface::EmbeddedOutboundPort;
-use crate::outbound::embedded::types::{Block, BlockLanguage, Blocks, Markup, Start};
+use crate::outbound::embedded::types::Markup;
+use ryo_language::Count;
 use ryo_language::{Recognition, SourcePath};
 
 /// Finds the script blocks of a `.vue` file.
@@ -49,11 +51,11 @@ fn lang_of(attributes: Markup<'_>) -> Option<Markup<'_>> {
 }
 
 /// The dialect a script tag's attributes name: `lang="tsx"` and `lang="ts"`, anything else is script.
-fn dialect(attributes: Markup<'_>) -> BlockLanguage {
+fn dialect(attributes: Markup<'_>) -> Written {
     match lang_of(attributes).map(|lang| lang.0) {
-        Some(TSX) => BlockLanguage::Tsx,
-        Some(TYPESCRIPT) => BlockLanguage::TypeScript,
-        Some(_) | None => BlockLanguage::Script,
+        Some(TSX) => Written::Tsx,
+        Some(TYPESCRIPT) => Written::TypeScript,
+        Some(_) | None => Written::Script,
     }
 }
 
@@ -66,7 +68,7 @@ impl<I: ryo_language::Instruments> EmbeddedOutboundPort for EmbeddedVueAdapter<I
         }
     }
 
-    fn blocks<'a>(&self, text: Markup<'a>) -> Blocks<'a> {
+    fn blocks(&self, text: Markup<'_>, out: &mut Vec<Stretch>) {
         self.instruments.measure(
             ryo_language::PointName::from(concat!(
                 module_path!(),
@@ -75,7 +77,7 @@ impl<I: ryo_language::Instruments> EmbeddedOutboundPort for EmbeddedVueAdapter<I
             )),
             || {
                 let source = text.0;
-                let mut found = Vec::new();
+                out.clear();
                 let mut at = 0;
                 while let Some(offset) = source.get(at..).and_then(|tail| tail.find(OPEN)) {
                     let tag = at + offset;
@@ -105,15 +107,14 @@ impl<I: ryo_language::Instruments> EmbeddedOutboundPort for EmbeddedVueAdapter<I
                     else {
                         break;
                     };
-                    found.push(Block {
-                        text: Markup(script),
-                        start: Start(start),
-                        dialect: dialect(Markup(attributes)),
+                    out.push(Stretch {
+                        start: Count::from(start),
+                        end: Count::from(start + script.len()),
+                        written: dialect(Markup(attributes)),
                     });
                     at = start + script.len() + CLOSE.len();
                 }
-                Blocks(found)
             },
-        )
+        );
     }
 }

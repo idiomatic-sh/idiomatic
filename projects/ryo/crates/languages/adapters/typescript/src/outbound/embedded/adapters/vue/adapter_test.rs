@@ -1,10 +1,11 @@
 //! The vue adapter's cases, and the `embedded` port's contract it runs.
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::syntax::types::Written;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::embedded::fixtures::contract::check;
 use crate::outbound::embedded::interface::EmbeddedOutboundPort as _;
-use crate::outbound::embedded::types::{BlockLanguage, Markup};
+use crate::outbound::embedded::types::Markup;
 
 /// What a row asks of the adapter.
 #[derive(Clone, Copy, Debug)]
@@ -75,21 +76,23 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(ask: Input) -> Value {
+    let (Ask::Found(text) | Ask::Aligned(text)) = ask;
+    let mut blocks = Vec::new();
+    super::factory::new(QuietKit).blocks(Markup(text), &mut blocks);
     match ask {
-        Ask::Found(text) => Box::leak(
-            super::factory::new(QuietKit)
-                .blocks(Markup(text))
-                .0
+        Ask::Found(_) => Box::leak(
+            blocks
                 .iter()
                 .map(|block| {
                     format!(
                         "{}:{}:{}",
-                        block.start.0,
-                        block.text.0,
-                        match block.dialect {
-                            BlockLanguage::Script => "script",
-                            BlockLanguage::TypeScript => "typed",
-                            BlockLanguage::Tsx => "tsx",
+                        usize::from(block.start),
+                        text.get(usize::from(block.start)..usize::from(block.end))
+                            .expect("script range"),
+                        match block.written {
+                            Written::Script => "script",
+                            Written::TypeScript => "typed",
+                            Written::Tsx => "tsx",
                         }
                     )
                 })
@@ -97,15 +100,11 @@ fn subject(ask: Input) -> Value {
                 .join("|")
                 .into_boxed_str(),
         ),
-        Ask::Aligned(text) => {
-            if super::factory::new(QuietKit)
-                .blocks(Markup(text))
-                .0
+        Ask::Aligned(_) => {
+            if blocks
                 .iter()
-                .all(|block| {
-                    text.get(block.start.0..block.start.0 + block.text.0.len())
-                        == Some(block.text.0)
-                })
+                .map(|block| text.get(usize::from(block.start)..usize::from(block.end)))
+                .eq([Some("a"), Some("b")])
             {
                 "aligned"
             } else {

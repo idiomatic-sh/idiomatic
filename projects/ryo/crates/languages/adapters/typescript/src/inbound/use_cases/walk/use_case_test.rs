@@ -29,6 +29,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// Case inputs exercised against the `walk` use case.
 #[derive(Clone, Copy, Debug)]
 enum Given {
+    /// Walk consecutive embedded files with the same engine scratch.
+    WarmHost,
     /// The caller can select a file that the native language would skip.
     SelectedRecognition(&'static str),
     /// Checks `recognizes` on `path`.
@@ -48,6 +50,8 @@ enum Given {
 /// Case outcome on success.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Outcome {
+    /// Number of embedded visits that reached the consumer.
+    Visits(usize),
     /// Native and selected verdicts, followed by whether the selected worker produced binding rows.
     Selected(Recognition, Recognition, bool),
     /// Recognition verdict returned by `recognizes` / `uses_project`.
@@ -90,6 +94,12 @@ type Value = Outcome;
 type Failure = WalkError;
 
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("embedded_walk_reuses_ranges_and_masked_bytes_across_files"),
+        word: Word::Succeeds,
+        input: || Given::WarmHost,
+        expect: Expect::Value(Outcome::Visits(2)),
+    },
     Case {
         name: CaseName("worker_publishes_the_selected_fields_and_every_kind"),
         word: Word::Succeeds,
@@ -388,6 +398,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(given: Input) -> Result<Value, Failure> {
     let walk = fake_walk();
     match given {
+        Given::WarmHost => warm_host(),
         Given::SelectedRecognition(name) => {
             let path = SourcePath::from(name);
             let selected = crate::fixtures::contracts::selected_walk();
@@ -453,6 +464,72 @@ fn subject(given: Input) -> Result<Value, Failure> {
             Ok(Outcome::SourceWordsVerified)
         }
     }
+}
+
+/// Records each host that made it past extraction and parsing.
+#[derive(Default)]
+struct HostVisits(usize);
+
+impl<W: ryo_language::Fillers> ryo_language::ParsedVisitServicePort<W> for HostVisits {
+    fn visit<'file>(
+        &mut self,
+        file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
+    ) where
+        W: 'file,
+    {
+        assert_eq!(file.request.path.as_ref(), "view.component");
+        self.0 += 1;
+    }
+}
+
+/// Exercise the worker scratch used by the real walk, including the unsupported-host path.
+fn warm_host() -> Result<Outcome, WalkError> {
+    use ryo_language::Fillers as _;
+    let walk = fake_walk();
+    let kinds = ryo_language::Count::from(walk.vocabulary().kinds.0.len());
+    let mut scratch = super::use_case::TypeScriptScratch::<()>::default();
+    let mut visits = HostVisits::default();
+    let mut read = |source: &[u8], buffers: &mut super::use_case::TypeScriptScratch<()>| {
+        let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+            super::fixtures::WalkQuietInstruments,
+        ));
+        ryo_language::walk::factory::new(&walk, &mut writer(&mut tree, kinds), buffers, &mut visits)
+            .walk(WalkRequest {
+                path: SourcePath::from("view.component"),
+                file: FileId::from(0_u32),
+                source: ByteSlice::from(source),
+                fields: FieldRequest::Wanted,
+            })
+    };
+    read(b"<script lang=\"ts\">long;\r\n</script>", &mut scratch)?;
+    assert_eq!(scratch.script, b"                  long;\r\n         ");
+    assert_eq!(scratch.blocks.len(), 1);
+    let ranges = scratch.blocks.as_ptr();
+    let bytes = scratch.script.as_ptr();
+    scratch.reset_after_file();
+    assert_eq!(scratch.blocks, []);
+    assert_eq!(scratch.script, b"");
+    read(b"<script>x;</script>", &mut scratch)?;
+    assert_eq!(scratch.script, b"        x;         ");
+    assert_eq!(scratch.blocks.len(), 1);
+    assert_eq!(scratch.blocks.as_ptr(), ranges);
+    assert_eq!(scratch.script.as_ptr(), bytes);
+    scratch.reset_after_file();
+    assert_eq!(
+        read(b"<script>bad</script>\xff", &mut scratch),
+        Err(WalkError::Unsupported)
+    );
+    scratch.reset_after_file();
+    assert_eq!(scratch.blocks, []);
+    assert_eq!(scratch.script, b"");
+    assert_eq!(scratch.blocks.as_ptr(), ranges);
+    assert_eq!(scratch.script.as_ptr(), bytes);
+    scratch.script.reserve(64 * 1024);
+    scratch.blocks.reserve(8192);
+    scratch.reset_after_file();
+    assert!(scratch.script.capacity() <= 16 * 1024);
+    assert!(scratch.blocks.capacity() <= 2048);
+    Ok(Outcome::Visits(visits.0))
 }
 
 /// Counting spy wrapping `SyntaxOxcParserAdapter` to assert exact lazy invocation counts.

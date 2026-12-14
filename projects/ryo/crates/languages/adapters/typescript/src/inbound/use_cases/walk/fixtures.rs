@@ -33,8 +33,10 @@ impl crate::domain::fields::interface::FieldsServicePort for SelectedFields {
 
 /// Builds a worker wired with `SyntaxFake`, `EmbeddedFake`, and `NotesFake`.
 #[must_use = "constructs a fake-backed walk use case for unit tests"]
-pub(crate) fn fake_walk()
--> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = WalkQuietInstruments> {
+pub(crate) fn fake_walk() -> impl ryo_language::walk::interface::WalkProviderServicePort<
+    Instruments = WalkQuietInstruments,
+    Scratch = super::use_case::TypeScriptScratch<()>,
+> {
     let keys = ryo_language::KeysService;
     let indexes = crate::domain::model::factory::new(WalkQuietInstruments, keys);
     super::factory::new(WalkPorts {

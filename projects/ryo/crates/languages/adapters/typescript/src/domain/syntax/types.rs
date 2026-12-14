@@ -10,7 +10,7 @@ use crate::domain::language::constants::{
 use crate::domain::nodes::types::Node;
 use crate::domain::packages::constants::SEPARATOR;
 use crate::domain::tokens::types::Token;
-use ryo_language::{ByteSlice, Bytes, Count, Recognition, SourcePath};
+use ryo_language::{Count, Recognition, SourcePath};
 
 /// What a node or a token of a typescript syntax tree is: a node or a token of the standard, an extra the standard lacks, or an element
 /// of a regular-expression pattern the file carries. The element table holds its number: the nodes first, then the tokens, then the
@@ -75,13 +75,13 @@ pub(crate) enum Written {
     Tsx,
 }
 
-/// A block that a file of another format carries: where its text starts in the file, the text and what it is written in.
+/// A block that a file of another format carries: its byte range and what it is written in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Stretch<'a> {
+pub(crate) struct Stretch {
     /// Where the text starts in the file, in bytes.
     pub start: Count,
-    /// The text of the block.
-    pub text: ByteSlice<'a>,
+    /// Exclusive byte offset after the block.
+    pub end: Count,
     /// What the block is written in.
     pub written: Written,
 }
@@ -92,30 +92,16 @@ pub(crate) enum ScriptSource<'a> {
     /// A native file read in its entirety.
     Native(SourcePath<'a>),
     /// The script spans discovered by a reader for another format.
-    Embedded {
-        /// The complete file before extracting script blocks.
-        bytes: ByteSlice<'a>,
-        /// Script blocks at their original offsets.
-        blocks: &'a [Stretch<'a>],
-    },
+    Embedded(&'a [Stretch]),
 }
 
 impl From<ScriptSource<'_>> for Recognition {
     fn from(source: ScriptSource<'_>) -> Self {
         match source {
-            ScriptSource::Embedded { blocks: [], .. } => Self::Declines,
-            ScriptSource::Native(_) | ScriptSource::Embedded { .. } => Self::Reads,
+            ScriptSource::Embedded([]) => Self::Declines,
+            ScriptSource::Native(_) | ScriptSource::Embedded(_) => Self::Reads,
         }
     }
-}
-
-/// What the text of a file is read as.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Scripting {
-    /// The file as it is, in the dialect its name gives.
-    Own(Dialect),
-    /// The script the blocks of the file make, in the dialect the blocks together call for.
-    Script(Bytes, Dialect),
 }
 
 impl From<SourcePath<'_>> for Dialect {
@@ -164,40 +150,23 @@ impl From<SourcePath<'_>> for Dialect {
     }
 }
 
-impl From<ScriptSource<'_>> for Scripting {
+impl From<ScriptSource<'_>> for Dialect {
     fn from(source: ScriptSource<'_>) -> Self {
-        let (bytes, blocks) = match source {
-            ScriptSource::Native(path) => return Scripting::Own(Dialect::from(path)),
-            ScriptSource::Embedded { bytes, blocks } => (bytes, blocks),
-        };
-        let mut script: Vec<u8> = <&[u8]>::from(bytes)
-            .iter()
-            .map(|byte| {
-                if matches!(byte, b'\n' | b'\r') {
-                    *byte
+        match source {
+            ScriptSource::Native(path) => Self::from(path),
+            ScriptSource::Embedded(blocks) => {
+                if blocks.iter().any(|block| block.written == Written::Tsx) {
+                    Self::Tsx
+                } else if blocks
+                    .iter()
+                    .any(|block| block.written == Written::TypeScript)
+                {
+                    Self::TypeScript
                 } else {
-                    b' '
+                    Self::JavaScript
                 }
-            })
-            .collect();
-        for block in blocks {
-            let start = usize::from(block.start);
-            let slice = <&[u8]>::from(block.text);
-            if let Some(place) = script.get_mut(start..start + slice.len()) {
-                place.copy_from_slice(slice);
             }
         }
-        let read_as = if blocks.iter().any(|block| block.written == Written::Tsx) {
-            Dialect::Tsx
-        } else if blocks
-            .iter()
-            .any(|block| block.written == Written::TypeScript)
-        {
-            Dialect::TypeScript
-        } else {
-            Dialect::JavaScript
-        };
-        Scripting::Script(Bytes::from(script), read_as)
     }
 }
 

@@ -400,27 +400,28 @@ fn an_invalid_host_stays_claimed_but_yields_no_partial_script() -> Answer {
     );
     let mut recognized = 0_usize;
     let malformed = ByteSlice::from(b"<script>let a;</script>\xff".as_slice());
+    let mut blocks = Vec::new();
     for path in ["view.vue", "view.svelte"] {
         let claimed = SourcePath::from(path);
-        let valid = readers
-            .stretches(
+        assert_eq!(
+            readers.stretches(
                 claimed,
                 ByteSlice::from(b"<script>let a;</script>".as_slice()),
-            )
-            .expect("recognized component");
-        assert_eq!(valid.len(), 1);
-        recognized += valid.len();
-        assert_eq!(
-            readers
-                .stretches(claimed, malformed)
-                .map(|blocks| blocks.len()),
-            Some(0)
+                &mut blocks
+            ),
+            ryo_language::Recognition::Reads
         );
+        assert_eq!(blocks.len(), 1);
+        recognized += blocks.len();
+        assert_eq!(
+            readers.stretches(claimed, malformed, &mut blocks),
+            ryo_language::Recognition::Reads
+        );
+        assert_eq!(blocks, []);
     }
-    assert!(
-        readers
-            .stretches(SourcePath::from("file.ts"), malformed)
-            .is_none()
+    assert_eq!(
+        readers.stretches(SourcePath::from("file.ts"), malformed, &mut blocks),
+        ryo_language::Recognition::Declines
     );
     Answer::Count(recognized)
 }

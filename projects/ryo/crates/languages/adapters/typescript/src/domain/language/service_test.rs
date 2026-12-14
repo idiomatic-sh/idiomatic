@@ -1,7 +1,7 @@
 //! The `language` service's cases.
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::syntax::types::{Dialect, ScriptSource, Scripting, Stretch, Written};
+use crate::domain::syntax::types::{Dialect, ScriptSource, Stretch, Written};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::walk::interface::LanguageServicePort;
 
@@ -185,13 +185,12 @@ fn subject(scenario: Input) -> Value {
             Answer::Dialect(Dialect::from(ryo_language::SourcePath::from(path)))
         }
         Scenario::Blocks(path, written) => {
-            let bytes = [b' '; 64];
-            let blocks: Vec<Stretch<'_>> = written
+            let blocks: Vec<Stretch> = written
                 .iter()
                 .enumerate()
                 .map(|(index, written)| Stretch {
                     start: ryo_language::Count::from(index * 8),
-                    text: ryo_language::ByteSlice::from(&b"x;"[..]),
+                    end: ryo_language::Count::from(index * 8 + 2),
                     written: *written,
                 })
                 .collect();
@@ -199,16 +198,10 @@ fn subject(scenario: Input) -> Value {
             let source = if language.recognizes(path) == ryo_language::Recognition::Reads {
                 ScriptSource::Native(path)
             } else {
-                ScriptSource::Embedded {
-                    bytes: ryo_language::ByteSlice::from(&bytes[..]),
-                    blocks: &blocks,
-                }
+                ScriptSource::Embedded(&blocks)
             };
             let reads = ryo_language::Recognition::from(source) == ryo_language::Recognition::Reads;
-            let read_as = match Scripting::from(source) {
-                Scripting::Own(dialect) | Scripting::Script(_, dialect) => dialect,
-            };
-            Answer::Blocks(reads, read_as)
+            Answer::Blocks(reads, Dialect::from(source))
         }
     }
 }

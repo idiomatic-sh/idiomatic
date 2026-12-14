@@ -12,7 +12,10 @@ use ryo_language::walk::interface::{LanguageServicePort, WalkProviderServicePort
 /// Construct the worker with its caller's ports and bound readers.
 pub(crate) fn new<S, E, H, N, I, L, F, R, K, T, M>(
     ports: WalkPorts<S, E, H, N, I, L, F, R, K, T, M>,
-) -> impl WalkProviderServicePort<Instruments = I> + EmbeddedReadersServicePort
+) -> impl WalkProviderServicePort<
+    Instruments = I,
+    Scratch = super::use_case::TypeScriptScratch<S::Scratch>,
+> + EmbeddedReadersServicePort
 where
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,

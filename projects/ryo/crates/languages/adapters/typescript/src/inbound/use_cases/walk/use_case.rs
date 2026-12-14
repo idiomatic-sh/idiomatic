@@ -13,10 +13,10 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::syntax::service::{kind_names, kind_of};
 use crate::domain::syntax::types::Kind;
-use crate::domain::syntax::types::{PatternNode, ScriptSource, Scripting, Stretch, Written};
+use crate::domain::syntax::types::{Dialect, PatternNode, ScriptSource, Stretch};
 use crate::domain::tokens::types::Token;
 use crate::outbound::embedded::interface::EmbeddedOutboundPort;
-use crate::outbound::embedded::types::{BlockLanguage, Markup};
+use crate::outbound::embedded::types::Markup;
 use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::{SyntaxSource, WalkBuffers};
@@ -40,31 +40,37 @@ pub(crate) trait EmbeddedReadersServicePort: Send + Sync + 'static {
     /// Whether any embedded adapter claims `path`.
     fn claims(&self, path: SourcePath<'_>) -> Recognition;
 
-    /// Extracts script stretches from `source` when an embedded adapter claims `path`, returning `None` if unclaimed.
-    fn stretches<'a>(
+    /// Replace the worker's ranges and report whether a host adapter claimed the file.
+    fn stretches(
         &self,
         path: SourcePath<'_>,
-        source: ByteSlice<'a>,
-    ) -> Option<Vec<Stretch<'a>>>;
+        source: ByteSlice<'_>,
+        out: &mut Vec<Stretch>,
+    ) -> Recognition;
 }
 
-/// Converts embedded adapter blocks into domain `Stretch` values.
-fn blocks_to_stretches<'a>(
-    blocks: &crate::outbound::embedded::types::Blocks<'a>,
-) -> Vec<Stretch<'a>> {
-    blocks
-        .0
-        .iter()
-        .map(|block| Stretch {
-            start: Count::from(block.start.0),
-            text: ByteSlice::from(block.text.0.as_bytes()),
-            written: match block.dialect {
-                BlockLanguage::Script => Written::Script,
-                BlockLanguage::TypeScript => Written::TypeScript,
-                BlockLanguage::Tsx => Written::Tsx,
-            },
-        })
-        .collect()
+/// Keep script offsets and line endings aligned with the host, masking all other bytes.
+fn script_bytes<'a>(
+    source: ScriptSource<'_>,
+    bytes: ByteSlice<'a>,
+    script: &'a mut Vec<u8>,
+) -> ByteSlice<'a> {
+    let ScriptSource::Embedded(blocks) = source else {
+        return bytes;
+    };
+    let host = <&[u8]>::from(bytes);
+    script.clear();
+    script.extend(host.iter().map(|&byte| match byte {
+        b'\r' | b'\n' => byte,
+        _ => b' ',
+    }));
+    for block in blocks {
+        let range = usize::from(block.start)..usize::from(block.end);
+        if let (Some(place), Some(body)) = (script.get_mut(range.clone()), host.get(range)) {
+            place.copy_from_slice(body);
+        }
+    }
+    ByteSlice::from(script.as_slice())
 }
 
 /// Accept only complete UTF-8 hosts so extracted spans always refer to the original bytes.
@@ -115,8 +121,8 @@ const SOFT_CAP_WALK_ITEMS: usize = 2_048;
 /// Soft capacity retained in parsed regex pattern carrier lists between files.
 const SOFT_CAP_PATTERNS: usize = 256;
 
-/// Soft byte capacity retained in decoded token text arena between files (`16 KiB`).
-const SOFT_CAP_DECODED_BYTES: usize = 16 * 1024;
+/// Soft byte capacity retained per text buffer between files (`16 KiB`).
+const SOFT_CAP_TEXT_BYTES: usize = 16 * 1024;
 
 /// Shrink an already-cleared `Vec` back to `cap` only when its capacity exceeds `cap`.
 #[inline]
@@ -128,7 +134,7 @@ fn shrink_vec<T>(vec: &mut Vec<T>, cap: Count) {
 }
 
 /// Clears per-file syntax walk buffers and shrinks any buffer that grew past its soft cap.
-pub(crate) fn clear_and_shrink_walk_buffers(buffers: &mut WalkBuffers) {
+fn clear_and_shrink_walk_buffers(buffers: &mut WalkBuffers) {
     let items_cap = Count::from(SOFT_CAP_WALK_ITEMS);
     let patterns_cap = Count::from(SOFT_CAP_PATTERNS);
     buffers.semantics.references.clear();
@@ -150,8 +156,8 @@ pub(crate) fn clear_and_shrink_walk_buffers(buffers: &mut WalkBuffers) {
     buffers.patterns.elements.clear();
     shrink_vec(&mut buffers.patterns.elements, items_cap);
     buffers.decoded.texts.0.clear();
-    if buffers.decoded.texts.0.capacity() > SOFT_CAP_DECODED_BYTES {
-        buffers.decoded.texts.0.shrink_to(SOFT_CAP_DECODED_BYTES);
+    if buffers.decoded.texts.0.capacity() > SOFT_CAP_TEXT_BYTES {
+        buffers.decoded.texts.0.shrink_to(SOFT_CAP_TEXT_BYTES);
     }
     buffers.decoded.places.clear();
     shrink_vec(&mut buffers.decoded.places, items_cap);
@@ -170,6 +176,10 @@ pub(crate) fn clear_and_shrink_walk_buffers(buffers: &mut WalkBuffers) {
 /// Reusable per-worker scratch kept across files so repeated walks do not reallocate buffers.
 #[derive(Debug, Default)]
 pub(crate) struct TypeScriptScratch<P> {
+    /// Host ranges hold offsets only, so the worker never retains borrowed file data.
+    pub(super) blocks: Vec<Stretch>,
+    /// Masked host bytes borrowed by the parser and lazy passes for this walk.
+    pub(super) script: Vec<u8>,
     /// Per-file lazy indexes (bindings, expression shapes, line starts, word assembly buffer).
     pub(crate) model: ReadIndexes,
     /// Per-file syntax-adapter buffers (lazy semantics/flow/patterns, decoded tokens, sibling stacks).
@@ -181,6 +191,10 @@ pub(crate) struct TypeScriptScratch<P> {
 impl<P: WalkScratch> WalkScratch for TypeScriptScratch<P> {
     fn reset_after_file(&mut self) {
         // The walk releases model indexes while it still has the active worker.
+        self.blocks.clear();
+        shrink_vec(&mut self.blocks, Count::from(SOFT_CAP_WALK_ITEMS));
+        self.script.clear();
+        shrink_vec(&mut self.script, Count::from(SOFT_CAP_TEXT_BYTES));
         clear_and_shrink_walk_buffers(&mut self.walk);
         self.syntax.reset_after_file();
     }
@@ -226,24 +240,26 @@ where
         }
     }
 
-    fn stretches<'a>(
+    fn stretches(
         &self,
         path: SourcePath<'_>,
-        source: ByteSlice<'a>,
-    ) -> Option<Vec<Stretch<'a>>> {
+        source: ByteSlice<'_>,
+        out: &mut Vec<Stretch>,
+    ) -> Recognition {
+        out.clear();
         if self.ports.vue.claims(path) == Recognition::Reads {
-            return Some(match markup_of(source) {
-                Ok(markup) => blocks_to_stretches(&self.ports.vue.blocks(markup)),
-                Err(_invalid_utf8) => Vec::new(),
-            });
+            if let Ok(markup) = markup_of(source) {
+                self.ports.vue.blocks(markup, out);
+            }
+            return Recognition::Reads;
         }
         if self.ports.svelte.claims(path) == Recognition::Reads {
-            return Some(match markup_of(source) {
-                Ok(markup) => blocks_to_stretches(&self.ports.svelte.blocks(markup)),
-                Err(_invalid_utf8) => Vec::new(),
-            });
+            if let Ok(markup) = markup_of(source) {
+                self.ports.svelte.blocks(markup, out);
+            }
+            return Recognition::Reads;
         }
-        None
+        Recognition::Declines
     }
 }
 
@@ -454,34 +470,27 @@ where
         let provider = self.provider;
         let tree = &mut *self.tree;
         let scratch = &mut *self.scratch;
-        let stretches = {
+        let host = {
             let mark = provider
                 .ports
                 .instruments
                 .enter(PointName::from(TypescriptPoint::Recognize));
-            let found = provider.stretches(request.path, request.source);
+            let found = provider.stretches(request.path, request.source, &mut scratch.blocks);
             provider.ports.instruments.leave(mark, &[]);
             found
         };
-        let script_source = match stretches.as_deref() {
-            Some(blocks)
-                if provider.ports.language.recognizes(request.path) == Recognition::Declines =>
-            {
-                ScriptSource::Embedded {
-                    bytes: request.source,
-                    blocks,
-                }
-            }
-            _ => ScriptSource::Native(request.path),
+        let script_source = if host == Recognition::Reads
+            && provider.ports.language.recognizes(request.path) == Recognition::Declines
+        {
+            ScriptSource::Embedded(&scratch.blocks)
+        } else {
+            ScriptSource::Native(request.path)
         };
         if Recognition::from(script_source) != Recognition::Reads {
             return Err(WalkError::Unsupported);
         }
-        let scripting = Scripting::from(script_source);
-        let (script_bytes, dialect) = match &scripting {
-            Scripting::Own(dialect) => (request.source, *dialect),
-            Scripting::Script(owned, dialect) => (owned.as_slice(), *dialect),
-        };
+        let dialect = Dialect::from(script_source);
+        let script_bytes = script_bytes(script_source, request.source, &mut scratch.script);
         let syntax_mark = provider
             .ports
             .instruments
