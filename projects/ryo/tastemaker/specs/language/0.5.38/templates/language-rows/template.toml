@@ -10,7 +10,7 @@ pub(super) fn expected() -> Expected {
 {% else -%}
 // The rows the input of `relations/{{ relation }}` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, {{ relation | pascal }}ExpectedRow, expected_rows};
+use super::super::contract::{Expected, {{ relation | pascal }}ExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<{{ relation | pascal }}ExpectedRow>(&[])
@@ -29,7 +29,7 @@ given.count = { min = 1 }
 given.files.'tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])

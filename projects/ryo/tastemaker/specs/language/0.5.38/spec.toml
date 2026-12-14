@@ -133,6 +133,7 @@ templates = [
   { template = "language-relation-input", file = "tests/fixtures/relations/{relation}/input.*", description = "`tests/fixtures/relations/{relation}/input.*` of a language: `input.<extension>`, or `input.<file name>` for a file the language reads only by its whole name (`input.go.mod`)." },
 ]
 rules = [
+  { rule = "external-oracles", include = [{ placed-by = "language-relations" }], description = "Require the unit registry to use the external fixture modules." },
   { rule = "idiomatic.ryo/provider-fixture-owners@0.1.0", include = ["src/fixtures/relations/*.rs", "tests/fixtures/relations/*/expected.rs"], description = "Require each unit relation module to have its own local expected rows." },
   { rule = "idiomatic.ryo/provider-test-targets@0.1.0", include = ["Cargo.toml", "tests/numbered.rs", "tests/points.rs", "tests/growth.rs"], description = "Match the numbered, points and growth proofs with Cargo targets and harness modes." },
   { alias = "root-proof-filled", rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["src/lib_test.rs", "src/types.rs", "src/settings.rs"], description = "Supply the provider points, selected settings and a checked factory example." },
@@ -2507,7 +2508,7 @@ fn real() {}
 files.'demo/tests/fixtures/relations/syntax_tree/expected.rs' = '''
 // The rows `relations/syntax_tree/input.demo` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, SyntaxTreeExpectedRow, expected_rows};
+use super::super::contract::{Expected, SyntaxTreeExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<SyntaxTreeExpectedRow>(&[])
@@ -2974,10 +2975,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -3218,7 +3217,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -3300,10 +3299,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -3544,7 +3541,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -3629,10 +3626,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -3853,7 +3848,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -3939,10 +3934,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -4169,7 +4162,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -4227,10 +4220,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -4474,7 +4465,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -4532,10 +4523,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -4779,7 +4768,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -5186,10 +5175,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -5416,7 +5403,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -5823,10 +5810,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -5899,7 +5884,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -6308,10 +6293,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -6468,7 +6451,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -6892,10 +6875,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -7136,7 +7117,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -7259,10 +7240,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -7503,7 +7482,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -7589,10 +7568,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -7833,7 +7810,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -7916,10 +7893,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -8157,7 +8132,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -8243,10 +8218,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -8476,7 +8449,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -8526,10 +8499,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -8770,7 +8741,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -9085,7 +9056,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -9211,10 +9182,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -9455,7 +9424,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -9547,10 +9516,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -9826,7 +9793,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -9979,10 +9946,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -10657,10 +10622,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -10901,7 +10864,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -11296,10 +11259,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -11540,7 +11501,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -11943,10 +11904,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -12584,10 +12543,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -12828,7 +12785,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -12979,10 +12936,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -13223,7 +13178,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -13309,10 +13264,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -13632,7 +13585,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -13771,10 +13724,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -14015,7 +13966,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -14213,10 +14164,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -14457,7 +14406,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -14544,10 +14493,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -14859,7 +14806,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -14942,10 +14889,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -15229,7 +15174,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -15315,10 +15260,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -15626,7 +15569,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -15712,10 +15655,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -16032,7 +15973,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -16115,10 +16056,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -16407,7 +16346,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -16548,10 +16487,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -17224,7 +17161,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -17365,10 +17302,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -18042,7 +17977,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -18183,10 +18118,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -18702,7 +18635,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -18845,10 +18778,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -19519,7 +19450,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -19660,10 +19591,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -20336,7 +20265,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -20422,10 +20351,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -20666,7 +20593,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -20818,10 +20745,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -21062,7 +20987,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -21212,10 +21137,8 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
-mod syntax_tree {
-    include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
-}
+mod function;
+mod syntax_tree;
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
@@ -21456,7 +21379,7 @@ given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../test
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
-use crate::fixtures::contract::{Expected, FunctionExpectedRow, expected_rows};
+use super::super::contract::{Expected, FunctionExpectedRow, expected_rows};
 
 pub(super) fn expected() -> Expected {
     expected_rows::<FunctionExpectedRow>(&[])
@@ -21796,8 +21719,8 @@ scenario = "The fixture registry names every captured relation, including a seco
 given.files.'demo/tests/fixtures/relations/paths/expected.rs' = 'pub(super) fn expected() -> Expected { rows() }'
 given.files.'demo/tests/fixtures/relations/paths/input.demo' = 'source'
 given.files.'demo/src/fixtures/relations.rs' = '''
-mod syntax_tree { include!("../../tests/fixtures/relations/syntax_tree/expected.rs"); }
-mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
+mod syntax_tree;
+mod function;
 pub(super) fn expected() -> Vec<Expected> { vec![syntax_tree::expected(), function::expected()] }
 '''
 then.only = ['idiomatic.ryo/language/language-relations#template']
@@ -21933,3 +21856,21 @@ scenario = "Additional files below settings do not become public configuration r
 given.files.'demo/src/settings/options.rs' = 'pub enum Mode { Current }'
 then.only = ["idiomatic.ryo/language#closed"]
 then.findings = [{ rule = "idiomatic.ryo/language#closed", path = "demo/src/settings/options.rs" }]
+
+[[scenarios]]
+id = "inline-unit-oracle"
+scenario = "The unit registry cannot bypass the external module by including the same rows inline."
+given.files.'demo/src/fixtures/relations.rs' = '''
+mod syntax_tree { include!("../../tests/fixtures/relations/syntax_tree/expected.rs"); }
+pub(super) fn expected() -> Vec<Expected> { vec![syntax_tree::expected()] }
+'''
+then.only = ["external-oracles"]
+then.findings = [{ rule = "external-oracles", path = "demo/src/fixtures/relations.rs", line = 1 }]
+
+[[scenarios]]
+id = "misdirected-unit-oracle"
+scenario = "A fixture module must include the rows belonging to its own captured relation."
+given.files.'demo/src/fixtures/relations/syntax_tree.rs' = 'include!("../../../tests/fixtures/relations/paths/expected.rs");'
+given.files.'demo/tests/fixtures/relations/paths/expected.rs' = 'pub(super) fn expected() -> Expected { rows() }'
+then.only = ["idiomatic.ryo/provider-fixture-owners"]
+then.findings = [{ rule = "idiomatic.ryo/provider-fixture-owners", path = "demo/src/fixtures/relations/syntax_tree.rs" }]

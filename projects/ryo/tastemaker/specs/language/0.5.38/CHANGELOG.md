@@ -1,3 +1,7 @@
+## 0.5.38
+
+Require external unit fixture modules that share the typed expectations used by integration tests.
+
 ## 0.5.37
 
 Require measured keyed lookups for every relation member that declares the capability.
