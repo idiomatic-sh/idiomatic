@@ -19,7 +19,7 @@ message = "Only the private declaration and column contracts belong in this coll
 help = "Import crate::catalog::interface::RelationsItem, define RelationDeclaration and ErasedColumns in interface.rs and keep constants.rs free of traits."
 
 [given]
-include = ["interface.rs","*/constants.rs"]
+include = ["interface.rs", "*/constants.rs"]
 files.'interface.rs' = 'use crate::catalog::interface::RelationsItem; pub(crate) trait RelationDeclaration { type Item: ErasedColumns; } pub(crate) trait ErasedColumns: RelationsItem { const ID: Relation; }'
 
 [[scenarios]]
