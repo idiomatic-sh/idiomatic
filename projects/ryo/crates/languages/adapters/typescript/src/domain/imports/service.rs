@@ -7,10 +7,10 @@ use crate::domain::scopes::interface::Scopes as _;
 use crate::domain::scopes::service::ScopesService;
 
 use crate::domain::file_view::types::TypeScriptFile;
-use crate::domain::name_facts::constants::REQUIRE;
 use crate::domain::name_facts::interface::NameFacts as _;
 use crate::domain::name_facts::service::NameFactsService;
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::constants::REQUIRE;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReading as _;
 use crate::domain::syntax_reading::service::SyntaxReadingService;

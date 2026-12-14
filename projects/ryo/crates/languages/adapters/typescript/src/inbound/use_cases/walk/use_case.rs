@@ -3,8 +3,6 @@
 //! Embedded readers locate TypeScript regions before parsing.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::fact_notes::interface::FactNotes;
-use crate::domain::fact_notes::service::FactNotesService;
 use crate::domain::file_view::interface::{FileView, OpenFile as _};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{PassState, TypeScriptWalk, TypeScriptWalkFile};
@@ -71,19 +69,16 @@ pub(crate) fn markup_of(source: ByteSlice<'_>) -> Result<Markup<'_>, std::str::U
 
 /// Collaborators lent together when the visitor requests project notes.
 #[derive(Debug)]
-pub(crate) struct WalkNotes<N, I>
-where
-    I: Instruments,
-{
+pub(crate) struct WalkNotes<N, F> {
     /// Extract file facts using the linked provider's instruments.
-    pub(crate) facts: <FactNotesService as FactNotes>::Extractor<I>,
+    pub(crate) facts: F,
     /// Encode the extracted facts.
     pub(crate) codec: N,
 }
 
 /// Collaborators injected into the TypeScript walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, E, N, I, L>
+pub(crate) struct WalkPorts<S, E, N, I, L, F>
 where
     I: Instruments,
 {
@@ -96,7 +91,7 @@ where
     /// The adapters that find TypeScript blocks in files of other formats, such as `.vue` and `.svelte`.
     pub(crate) embedded: E,
     /// The per-file note collaborators, composed once at link time.
-    pub(crate) notes: WalkNotes<N, I>,
+    pub(crate) notes: WalkNotes<N, F>,
     /// Measuring kit injected at link time.
     pub(crate) instruments: I,
 }
@@ -179,12 +174,13 @@ impl<P: WalkScratch> WalkScratch for TypeScriptScratch<P> {
 }
 
 /// Walk provider for TypeScript.
-impl<S, E, N, I, L> WalkProviderServicePort for TypeScriptWalk<WalkPorts<S, E, N, I, L>>
+impl<S, E, N, I, L, F> WalkProviderServicePort for TypeScriptWalk<WalkPorts<S, E, N, I, L, F>>
 where
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,
     E: EmbeddedReaders,
     N: NotesPort + 'static,
+    F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
 {
     type Scratch = TypeScriptScratch<S::Scratch>;
@@ -358,15 +354,16 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, E, N, I, L, V> WalkUseCase
-    for WalkUseCaseImpl<'_, '_, TypeScriptWalk<WalkPorts<S, E, N, I, L>>, V>
+impl<S, E, N, I, L, F, V> WalkUseCase
+    for WalkUseCaseImpl<'_, '_, TypeScriptWalk<WalkPorts<S, E, N, I, L, F>>, V>
 where
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,
     E: EmbeddedReaders,
     N: NotesPort + 'static,
+    F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
-    V: ParsedVisitServicePort<TypeScriptWalk<WalkPorts<S, E, N, I, L>>>,
+    V: ParsedVisitServicePort<TypeScriptWalk<WalkPorts<S, E, N, I, L, F>>>,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;

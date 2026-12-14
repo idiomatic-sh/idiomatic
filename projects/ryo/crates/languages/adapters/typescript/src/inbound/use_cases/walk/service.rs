@@ -4,7 +4,6 @@
 
 use super::readers::source_location::composition::SourceLocationItem;
 use super::use_case::{EmbeddedReaders, WalkNotes, WalkPorts};
-use crate::domain::fact_notes::interface::ExtractNote as _;
 use crate::domain::fields::interface::{Fields as _, OrderedFieldNames as _};
 use crate::domain::fields::service::FieldsService;
 use crate::domain::file_view::types::{
@@ -697,17 +696,18 @@ impl<I: Instruments> Fillers for TypeScriptWalk<I> {
     }
 }
 
-impl<S, E, N, I, L> Fillers for TypeScriptWalk<WalkPorts<S, E, N, I, L>>
+impl<S, E, N, I, L, F> Fillers for TypeScriptWalk<WalkPorts<S, E, N, I, L, F>>
 where
     L: Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,
     E: EmbeddedReaders,
     N: NotesPort + 'static,
+    F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
 {
     type Instruments = I;
     type File<'f>
-        = TypeScriptWalkFile<'f, S, S::Scratch, WalkNotes<N, I>, I>
+        = TypeScriptWalkFile<'f, S, S::Scratch, WalkNotes<N, F>, I>
     where
         Self: 'f;
 

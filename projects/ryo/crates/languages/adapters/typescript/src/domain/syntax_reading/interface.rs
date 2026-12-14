@@ -5,11 +5,12 @@ use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::model::types::WordBuffer;
 use crate::domain::syntax::types::{Kind, Leaf};
 use ryo_language::{
-    ByteSlice, Dictionary, KindBits, NameText, Offset, ParameterKind, Position, PropertyId, Symbol,
+    ByteSlice, Dictionary, Flag, KindBits, NameText, Offset, ParameterKind, Position, PropertyId,
+    Symbol,
 };
 
 /// Operations for reading a walked `TypeScriptFile`'s syntax tree and interning words into `WordSink`.
-pub(crate) trait SyntaxReading {
+pub(crate) trait SyntaxReading: Send + Sync + 'static {
     /// Numeric projection bound to the requesting worker.
     type Numbers<'i, I: ryo_language::Instruments + 'i>: WriteNumbers;
     /// Borrow the worker's kit to read numeric literals.
@@ -57,6 +58,20 @@ pub(crate) trait SyntaxReading {
         file: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a;
+
+    /// Direct AST children without tokens or extra elements.
+    fn nodes<'a>(
+        &'a self,
+        tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> impl Iterator<Item = Position> + 'a;
+
+    /// Whether a string literal is the module specifier of an import, export or require call.
+    fn specifier(
+        &self,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Flag;
 
     /// Where the element at `at` starts.
     fn start_of(

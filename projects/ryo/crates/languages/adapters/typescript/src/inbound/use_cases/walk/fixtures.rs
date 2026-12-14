@@ -1,8 +1,6 @@
 //! Test fixtures for the `walk` use case: fake ports and silent instruments.
 
 use super::use_case::{EmbeddedReaders, WalkPorts};
-use crate::domain::fact_notes::interface::FactNotes as _;
-use crate::domain::fact_notes::service::FactNotesService;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TypeScriptWalk;
@@ -55,6 +53,7 @@ pub(crate) fn fake_walk() -> TypeScriptWalk<
         NotesFake,
         WalkQuietInstruments,
         impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+        impl crate::domain::fact_notes::interface::FactNotesServicePort,
     >,
 > {
     TypeScriptWalk {
@@ -64,7 +63,10 @@ pub(crate) fn fake_walk() -> TypeScriptWalk<
             syntax: SyntaxFake,
             embedded: EmptyEmbeddedReaders,
             notes: WalkNotes {
-                facts: FactNotesService.extractor(WalkQuietInstruments),
+                facts: crate::domain::fact_notes::factory::new(
+                    crate::domain::syntax_reading::service::SyntaxReadingService,
+                    WalkQuietInstruments,
+                ),
                 codec: NotesFake,
             },
             instruments: WalkQuietInstruments,

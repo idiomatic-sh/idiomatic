@@ -6,6 +6,8 @@ use ryo_language::{PropertyId, property_id_from_le_bytes};
 pub(crate) const DOC_OPEN: &str = "/**";
 /// The empty block comment, which opens as a documentation comment does and documents nothing.
 pub(crate) const EMPTY_BLOCK: &str = "/**/";
+/// The name a `CommonJS` import is called by.
+pub(crate) const REQUIRE: &str = "require";
 /// The name of a function's `this` parameter, which types the receiver and is no argument.
 pub(crate) const RECEIVER: &str = "this";
 

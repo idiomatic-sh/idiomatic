@@ -1,11 +1,9 @@
 //! The contracts of the language over its own ports, for this provider's own unit tests.
 
 use super::contract::QuietKit;
-use crate::domain::file_view::types::TypeScriptWalk;
 use crate::domain::links::types::Linked;
-use crate::inbound::use_cases::walk::use_case::WalkPorts;
-use crate::outbound::notes::interface::NotesPort;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
+use crate::domain::syntax_reading::service::SyntaxReadingService;
+use ryo_language::WalkFactoryServicePort as _;
 use ryo_language::project::interface::ProjectUseCase;
 
 /// Use the production factory with quiet instruments for policy and reader checks.
@@ -24,16 +22,12 @@ pub(crate) fn linked()
 
 /// Builds the concrete `WalkProviderServicePort` over TypeScript's real ports and quiet instruments.
 #[must_use = "caller walks TypeScript files through this use case"]
-pub(crate) fn walk() -> TypeScriptWalk<
-    WalkPorts<
-        impl SyntaxOutboundPort<QuietKit>,
-        impl crate::inbound::use_cases::walk::use_case::EmbeddedReaders,
-        impl NotesPort,
-        QuietKit,
-        impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    >,
-> {
-    crate::factory::build_worker(QuietKit, crate::domain::language::factory::new(QuietKit))
+pub(crate) fn walk()
+-> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = QuietKit> {
+    crate::factory::build_walk(QuietKit, crate::domain::language::factory::new, || {
+        SyntaxReadingService
+    })
+    .worker()
 }
 
 /// Builds the concrete `ProjectUseCase` with all four TypeScript manifest adapters.
@@ -61,5 +55,5 @@ impl ryo_language::walk::interface::LanguageServicePort for SelectedFile {
 /// Keep the production walk's parser, file views and instruments while replacing recognition.
 pub(crate) fn selected_walk()
 -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = QuietKit> {
-    crate::factory::build_worker(QuietKit, SelectedFile)
+    crate::factory::build_walk(QuietKit, |_| SelectedFile, || SyntaxReadingService).worker()
 }

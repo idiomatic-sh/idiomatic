@@ -104,7 +104,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         Provider,
         "input.ts",
         "notes.extract",
-        "ryo_typescript::domain::fact_notes::service::NoteExtractor.noted"
+        "ryo_typescript::domain::fact_notes::service::FactNotesService.noted"
     );
     register_oxc(&mut suite, &root)?;
     ryo_replay::row_cases!(suite, root, Provider, Relation;

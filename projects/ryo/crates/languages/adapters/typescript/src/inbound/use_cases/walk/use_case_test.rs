@@ -3,8 +3,6 @@
 use super::fixtures::fake_walk;
 use super::use_case::{EmbeddedReaders, TypeScriptScratch, WalkPorts};
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::fact_notes::interface::FactNotes as _;
-use crate::domain::fact_notes::service::FactNotesService;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{
@@ -595,7 +593,10 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
             syntax,
             embedded: NoEmbedded,
             notes: WalkNotes {
-                facts: FactNotesService.extractor(QuietKit),
+                facts: crate::domain::fact_notes::factory::new(
+                    crate::domain::syntax_reading::service::SyntaxReadingService,
+                    QuietKit,
+                ),
                 codec: NotesFake,
             },
             instruments: QuietKit,

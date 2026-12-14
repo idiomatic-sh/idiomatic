@@ -56,9 +56,7 @@ impl NameFacts for NameFactsService {
         tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
-        SyntaxReadingService
-            .children(tree, at)
-            .filter(|child| matches!(SyntaxReadingService.kind(tree, *child), Kind::Node(_)))
+        SyntaxReadingService.nodes(tree, at)
     }
 
     fn text<'a>(

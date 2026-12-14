@@ -1,6 +1,4 @@
 //! TypeScript source delimiters and declaration keywords.
-/// The name a `CommonJS` import is called by.
-pub(crate) const REQUIRE: &str = "require";
 /// What opens a line comment.
 pub(crate) const LINE_COMMENT: &str = "//";
 /// What opens a hashbang line, a comment of the file (Node.js docs, "Shebang"; ECMAScript, Hashbang Comments).

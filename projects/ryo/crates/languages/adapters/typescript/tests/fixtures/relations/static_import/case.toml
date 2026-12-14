@@ -45,7 +45,7 @@ counts = {}
 
 [entry_clocks]
 "rows.static_import" = "ryo_typescript::domain::imports::service::ImportsService.static_import_rows"
-"notes.extract" = "ryo_typescript::domain::fact_notes::service::NoteExtractor.noted"
+"notes.extract" = "ryo_typescript::domain::fact_notes::service::FactNotesService.noted"
 "notes.read" = "ryo_typescript::outbound::notes::adapters::postcard::adapter::NotesPostcardAdapter.note_in"
 "notes.write" = "ryo_typescript::outbound::notes::adapters::postcard::adapter::NotesPostcardAdapter.write"
 
@@ -63,7 +63,7 @@ counts = {}
 
 [[points]]
 operation = "notes.extract"
-point = "ryo_typescript::domain::fact_notes::service::NoteExtractor.noted"
+point = "ryo_typescript::domain::fact_notes::service::FactNotesService.noted"
 calls = 1
 counts = {}
 

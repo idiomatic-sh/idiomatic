@@ -1,8 +1,6 @@
 //! TypeScript `string_literal` rows from its standard syntax tree: string literals, and template literals with no substitution,
 //! each with the value the parser decoded (a template's cooked value).
 
-use crate::domain::fact_notes::interface::FactNotes as _;
-use crate::domain::fact_notes::service::FactNotesService;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TypeScriptWalk;
@@ -25,6 +23,7 @@ ryo_language::fills! {
         type Row = <ryo_language::StringLiteral as ryo_language::RelationsItem>::Row;
         let file = &*file;
         let mut word_buf = file.model.word_buf.borrow_mut();
+        // FillItem has no worker receiver. Keep its static reader explicit until that contract changes.
         let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
         for at in FileViewService.of_kinds(
             file,
@@ -42,7 +41,7 @@ ryo_language::fills! {
                 value,
                 file: file.file,
                 span: FileViewService.span_at(file, at),
-                import: FactNotesService.specifier(file, at),
+                import: SyntaxReadingService.specifier(file, at),
             });
         }
     }

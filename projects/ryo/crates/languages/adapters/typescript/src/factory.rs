@@ -5,8 +5,6 @@ use crate::domain::catalogs::{
     service::CatalogsService,
     types::{CatalogResolver, RequirementReader},
 };
-use crate::domain::fact_notes::interface::FactNotes as _;
-use crate::domain::fact_notes::service::FactNotesService;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TypeScriptWalk;
@@ -166,32 +164,33 @@ where
 }
 
 /// Bind the selected inputs once and construct a walk for each reader.
-fn build_walk<I, L>(
+pub(crate) fn build_walk<I, L, S>(
     instruments: I,
     language: impl Fn(I) -> L + Send + Sync + 'static,
+    reading: impl Fn() -> S + Send + Sync + 'static,
 ) -> impl ryo_language::WalkFactoryServicePort<
     Worker: ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>,
 >
 where
     I: Instruments,
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+    S: crate::domain::syntax_reading::interface::SyntaxReading,
 {
-    move || build_worker(instruments.clone(), language(instruments.clone()))
+    move || {
+        build_worker(
+            instruments.clone(),
+            language(instruments.clone()),
+            reading(),
+        )
+    }
 }
 
 /// Builds the concrete TypeScript walk wired with Oxc, embedded adapters, notes codec, and kit.
-pub(crate) fn build_worker<I>(
+fn build_worker<I>(
     instruments: I,
     language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-) -> TypeScriptWalk<
-    WalkPorts<
-        impl crate::outbound::syntax::interface::SyntaxOutboundPort<I>,
-        impl EmbeddedReaders,
-        impl crate::outbound::notes::interface::NotesPort,
-        I,
-        impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    >,
->
+    reading: impl crate::domain::syntax_reading::interface::SyntaxReading,
+) -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>
 where
     I: Instruments,
 {
@@ -210,7 +209,7 @@ where
                 svelte: svelte(instruments.clone()),
             },
             notes: WalkNotes {
-                facts: FactNotesService.extractor(instruments.clone()),
+                facts: crate::domain::fact_notes::factory::new(reading, instruments.clone()),
                 codec: postcard(instruments.clone()),
             },
             instruments,
@@ -298,7 +297,11 @@ where
     D: ryo_language::Files + Send + Sync + 'static,
     R: ryo_language::LanguageRegistration<I>,
 {
-    let walk = build_walk(instruments.clone(), crate::domain::language::factory::new);
+    let walk = build_walk(
+        instruments.clone(),
+        crate::domain::language::factory::new,
+        || crate::domain::syntax_reading::service::SyntaxReadingService,
+    );
     let project = build_project(instruments.clone(), dependencies);
     ryo_language::link!(
         NAME,
