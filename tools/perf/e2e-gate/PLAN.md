@@ -27,6 +27,18 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Worker-owned syntax and declaration readers · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [04b235e90](https://github.com/idiomatic-sh/idiomatic/commit/04b235e90) on [#916](https://github.com/idiomatic-sh/idiomatic/pull/916). The worker selects the Go grammar and result spans, Python lexical and binding services, Rust declaration spellings and TypeScript syntax and file views. Existing capture names and expected rows are unchanged. |
+| Review | Opus reviewed the four provider diffs and follow-ups. Replaced a duplicate Go node index with the assembly order. The injected Go writer now changes the expected result spans on two files. Rust verifies leaf calls inside each declaration batch. Python shares its four projections through worker-owned handles. TypeScript ties the reader recorder types to the worker. Its fixture exercises a second read of the published table. |
+| Failure and fix | The first combined run expected a Python leaf event without selecting that leaf. The test now selects the point explicitly and checks the unknown origin on its own input. The rerun passed. |
+| Local | Strict Clippy, 898 library tests, 45 provider suite invocations, 22 SDK tests and the runner build passed. Asymptote 0.2.4 passed formatting, PR Clippy, component replays, wrong-answer audits, port and collection contracts, and memory allocation. All 12 allocation comparisons held. |
+| Workspace | TM found 10,903 violations (797 net cleared since #916, 4,348 since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 939 findings and added 142. All 50 suppressions remain. All changes were in these four providers. Of the additions, 49 concern construction, 40 concern test runners and five concern shared contract checks. Some construction findings appeared at unchanged references that share implementation names across providers. |
+| Remaining | TM still reports three TypeScript word assembly methods checked by a separate helper and two Python methods checked through callbacks or output rows. Keep the findings. Separate word assembly from reading, then make the two Python results independently observable to the shared checker. See the [TM ledger](TASTEMAKER.md) for the grouped test and passive item issues. |
+| Remote | [#916](https://github.com/idiomatic-sh/idiomatic/actions/runs/49319900902) passed root and started Ryo. [#910](https://github.com/idiomatic-sh/idiomatic/actions/runs/49309002294) failed four SDK validation timing comparisons, both boundary signature checks and both consumer scans. The older consumer scans stopped on the numbered factory addressed in #916. Verify the timing issue separately and check this PR on GitHub. Public contracts, suppressions and workspace compliance remain open. Performance tuning is still gated. |
+
 ### Public API inventory for higher-ranked returns · 2026-12-14
 
 | Evidence | Result |
