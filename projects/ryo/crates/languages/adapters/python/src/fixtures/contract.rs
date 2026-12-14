@@ -30,6 +30,11 @@ pub(crate) fn packages()
     crate::domain::packages::factory::new(crate::domain::patterns::factory::new(QuietKit), QuietKit)
 }
 
+/// The vocabulary selected for a direct reference without a package name.
+pub(crate) fn unnamed_requirement() -> ryo_language::Symbol {
+    UnresolvedNamesService.unknown(Unresolved::UnnamedRequirement)
+}
+
 /// Assemble the production dependency policy for provider tests.
 pub(crate) fn dependencies()
 -> impl crate::domain::dependencies::interface::DependenciesServicePort + Clone + Send + Sync {
@@ -45,7 +50,7 @@ pub(crate) fn requirement_ports() -> crate::outbound::manifest_reading::types::R
     crate::outbound::manifest_reading::types::RequirementPorts {
         dependencies: crate::domain::dependencies::factory::new(
             packages.clone(),
-            UnresolvedNamesService.unknown(Unresolved::UnnamedRequirement),
+            unnamed_requirement(),
             QuietKit,
         ),
         packages,

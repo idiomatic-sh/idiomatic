@@ -3,7 +3,7 @@
 //! URL or a path alone) has the unknown value of an unnamed requirement for its binding and its package.
 
 use crate::domain::links::types::Linked;
-use crate::domain::packages::types::{Wired, Wiring};
+use crate::domain::packages::types::{DependencyName, Wired, Wiring};
 
 /// Answers the `package-dependency` rows of the repository's Python manifests and files.
 pub(crate) struct PackageDependencyItem;
@@ -16,11 +16,18 @@ ryo_language::reads! {
             partial refused.0 => ryo_language::Missing::Any;
         }
         each (&wired.rows) as wiring {
+            given names = match &wiring.dependency.name {
+                DependencyName::Named { binding, package } => (
+                    symbols.intern_manifest(ryo_language::NameText::from(binding.0.as_ref())),
+                    symbols.intern_manifest(ryo_language::NameText::from(package.0.as_ref())),
+                ),
+                DependencyName::Unnamed(term) => (*term, *term),
+            };
             row {
                 source: value(wiring.source),
                 target: value(wiring.target),
-                binding: value(wiring.dependency.binding.as_ref().map_or(wiring.unnamed, |binding| symbols.intern_manifest(ryo_language::NameText::from(binding.0.as_ref())))),
-                package: value(wiring.dependency.package.as_ref().map_or(wiring.unnamed, |package| symbols.intern_manifest(ryo_language::NameText::from(package.0.as_ref())))),
+                binding: value(names.0),
+                package: value(names.1),
                 kind: value(wiring.dependency.kind),
                 condition: value(symbols.intern_manifest(ryo_language::NameText::from(wiring.dependency.condition.0.as_ref()))),
                 optional: value(wiring.dependency.optional),

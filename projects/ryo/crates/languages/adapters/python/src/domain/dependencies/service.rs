@@ -12,8 +12,8 @@ use crate::domain::patterns::types::PackageMembership;
 use crate::domain::patterns::types::PatternPart;
 
 use crate::domain::packages::types::{
-    Checkout, Declared, Dependency, ManifestPath, Marker, Naming, Normalized, Package,
-    PackageLocation, PackageSet, PackageTarget, Parsed, Redirect, Reference, Replacement,
+    Checkout, Declared, Dependency, DependencyName, ManifestPath, Marker, Naming, Normalized,
+    Package, PackageLocation, PackageSet, PackageTarget, Parsed, Redirect, Reference, Replacement,
     Requirement, Revision, Wired, Wiring, Written,
 };
 
@@ -229,7 +229,7 @@ impl<P: PackagesServicePort, I: ryo_language::Instruments> DependenciesServicePo
                 let read = self.packages.parsed(&requirement.written);
                 let replacement = self.replacement_of(packages, &members, package, &read.name);
                 for target in self.targets_of(packages, package, requirement, &read) {
-                    let (binding, name) = match (
+                    let name = match (
                         &requirement.reference,
                         target.package.map(|each| &each.declared.name),
                     ) {
@@ -237,17 +237,22 @@ impl<P: PackagesServicePort, I: ryo_language::Instruments> DependenciesServicePo
                         (Reference::Located(_), Some(Naming::Named(named)))
                             if read.name != self.packages.normalized(named) =>
                         {
-                            (Some(named.clone()), Some(self.packages.normalized(named)))
+                            DependencyName::Named {
+                                binding: named.clone(),
+                                package: self.packages.normalized(named),
+                            }
                         }
                         // A requirement that writes no name, and no package of the repository names, has no name to give.
-                        _ if read.written.0.is_empty() => (None, None),
-                        _ => (Some(read.written.clone()), Some(read.name.clone())),
+                        _ if read.written.0.is_empty() => DependencyName::Unnamed(self.unnamed),
+                        _ => DependencyName::Named {
+                            binding: read.written.clone(),
+                            package: read.name.clone(),
+                        },
                     };
                     let dependency = Dependency {
                         source: package.manifest.clone(),
                         target: target.package.map(|each| each.manifest.clone()),
-                        binding,
-                        package: name,
+                        name,
                         origin: target.origin,
                         kind: requirement.kind,
                         condition: conditioned(&read.marker, target.condition),
@@ -281,7 +286,6 @@ impl<P: PackagesServicePort, I: ryo_language::Instruments> DependenciesServicePo
             .into_iter()
             .filter_map(|dependency| {
                 Some(Wiring {
-                    unnamed: self.unnamed,
                     source: self.packages.file_of(files, &dependency.source)?,
                     target: match &dependency.target {
                         Some(target) => self.packages.file_of(files, target)?,
