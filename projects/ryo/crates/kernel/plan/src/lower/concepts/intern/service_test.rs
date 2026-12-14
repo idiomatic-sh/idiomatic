@@ -5,8 +5,8 @@ use crate::expansion::types::ExpandedFailure;
 use crate::lower::concepts::intern::service::{
     StepInterner, failure_to_plan_error, placeholder_value,
 };
-use crate::lower::concepts::intern::types::SharedPlanData;
 use crate::lower::errors::PlanError;
+use crate::lower::types::SharedPlanData;
 use crate::lower::types::{PlanLoweringError, WrittenText};
 use ryo_operators::{
     CaptureArguments, CaptureSeparator, OperatorCall, PlanConstant, PlanNumber, StepNumber,
@@ -53,7 +53,7 @@ fn intern_steps_fills_default_capture_separator_and_placeholders() {
 
 #[test]
 fn interning_uses_the_injected_normalizer_and_its_recorder() {
-    use crate::lower::concepts::canonical::interface::SelectNormalizationServicePort;
+    use crate::lower::interface::SelectNormalizationServicePort;
     use ryo_operators::{
         CountMark, ProbeMark, RowCondition, SelectArguments, SelectSource, SelectedColumns,
         SourceAlias,

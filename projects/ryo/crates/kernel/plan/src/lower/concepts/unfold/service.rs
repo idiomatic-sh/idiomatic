@@ -1,8 +1,8 @@
 //! Unfolding of 1-to-1 unfiltered `Select(Base, ..., Every)` projections directly onto `Base`.
 
 use crate::expansion::types::Steps;
-use crate::lower::concepts::canonical::interface::ProjectionColumnsServicePort;
 use crate::lower::concepts::unfold::types::BaseProj;
+use crate::lower::interface::ProjectionColumnsServicePort;
 use crate::lower::types::PlanRelation;
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -98,7 +98,7 @@ fn collect_base_projections(
             StepNumber::from(step_idx),
             BaseProj {
                 base_step: src.step,
-                col_map,
+                col_map: crate::lower::types::ProjectedColumns(col_map),
                 mid_width: Count::from(items.len()),
                 full_width,
                 unique_key,
@@ -176,7 +176,7 @@ impl<'i, I: Instruments, N: ProjectionColumnsServicePort> BaseProjections<'i, I,
                             &item.value,
                             PlanExpression::Column(col)
                                 if proj
-                                    .col_map
+                                    .col_map.0
                                     .get(&col.column)
                                     .is_some_and(|base_col| base_col.as_ref() == key_str)
                         )

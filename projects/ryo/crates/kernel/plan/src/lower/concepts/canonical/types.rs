@@ -61,3 +61,11 @@ pub(super) enum ColumnRewrite<'a> {
     /// Rename distinct explicit sources in a join.
     Join(&'a rustc_hash::FxHashMap<ryo_operators::AliasName, SourceAlias>),
 }
+
+/// Relative ordering of constant variants in canonical predicates.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct ConstantRank(pub u8);
+
+/// Relative ordering of expression variants in canonical predicates.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct ExpressionRank(pub u8);

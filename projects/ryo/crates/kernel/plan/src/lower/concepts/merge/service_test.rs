@@ -1,14 +1,14 @@
 //! Unit tests for worker logical graph merging and node deduplication.
 
-use super::interface::MergeServicePort;
 use crate::cases::{
     ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves, recording_lower_service,
     sample_kinds, single_pack, worker_rule,
 };
 use crate::expansion::interface::{Expand as _, ExpandRequest};
-use crate::lower::concepts::intern::types::SharedPlanData;
 use crate::lower::interface::Lower as _;
+use crate::lower::interface::MergeServicePort;
 use crate::lower::service::node;
+use crate::lower::types::SharedPlanData;
 use crate::lower::types::{BindingNumber, BindingSlice, LowerRequest};
 use crate::lower::types::{Plan, PlannedRule, RuleEmit};
 use crate::partition::types::{RuleCut, RuleSlice};
@@ -105,7 +105,7 @@ fn check(service: &impl MergeServicePort) {
     };
     let authored = expanded.steps.as_ref().calls.clone();
     let mut shared = SharedPlanData::default();
-    let keys = [Some(ryo_table::NameText::from("id"))];
+    let keys = crate::lower::types::MergeKeys(vec![Some(ryo_table::NameText::from("id"))]);
     assert_eq!(
         service.normalize_pack(&mut expanded.steps, &plan, &mut shared),
         keys

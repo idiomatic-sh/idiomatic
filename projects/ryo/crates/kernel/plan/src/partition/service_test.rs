@@ -47,8 +47,6 @@ struct AlwaysFileLocalEnv {
 }
 
 impl LowerEnv for AlwaysFileLocalEnv {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Off>;
     type Expand = <crate::cases::TestEnv as LowerEnv>::Expand;
     type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, Off>;
     type Typing = crate::TypingService<
@@ -60,7 +58,9 @@ impl LowerEnv for AlwaysFileLocalEnv {
     type Passes = PassesService<Off>;
     type Partition = AlwaysFileLocal;
     type Instruments = Off;
+}
 
+impl crate::lower::interface::MergeSessionsServicePort for AlwaysFileLocalEnv {
     fn merge(&self) -> impl crate::lower::interface::MergeServicePort {
         let normalization = crate::factory::new(&self.instruments).canonical();
         crate::factory::new((
@@ -84,8 +84,6 @@ struct RecordingPartitionEnv {
 }
 
 impl LowerEnv for RecordingPartitionEnv {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Off>;
     type Expand = <crate::cases::TestEnv as LowerEnv>::Expand;
     type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, Off>;
     type Typing = crate::TypingService<
@@ -97,7 +95,9 @@ impl LowerEnv for RecordingPartitionEnv {
     type Passes = PassesService<Off>;
     type Partition = PartitionService<TestEventLog>;
     type Instruments = Off;
+}
 
+impl crate::lower::interface::MergeSessionsServicePort for RecordingPartitionEnv {
     fn merge(&self) -> impl crate::lower::interface::MergeServicePort {
         let normalization = crate::factory::new(&self.instruments).canonical();
         crate::factory::new((
@@ -442,8 +442,6 @@ struct ProvenanceEnv {
 }
 
 impl LowerEnv for ProvenanceEnv {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Off>;
     type Expand = <crate::cases::TestEnv as LowerEnv>::Expand;
     type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, Off>;
     type Typing = crate::TypingService<
@@ -455,7 +453,9 @@ impl LowerEnv for ProvenanceEnv {
     type Passes = PassesService<Off>;
     type Partition = ProvenanceCheck;
     type Instruments = Off;
+}
 
+impl crate::lower::interface::MergeSessionsServicePort for ProvenanceEnv {
     fn merge(&self) -> impl crate::lower::interface::MergeServicePort {
         let normalization = crate::factory::new(&self.instruments).canonical();
         crate::factory::new((

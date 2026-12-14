@@ -1,6 +1,5 @@
 //! Merge worker rules into one logical graph, interning nodes and recording emits.
 
-use super::interface::MergeServicePort;
 use crate::expansion::concepts::state::service::remap_call;
 use crate::expansion::types::Steps;
 use crate::lower::concepts::bases::service::BaseInputs;
@@ -8,17 +7,20 @@ use crate::lower::concepts::bases::types::{
     LogicalEmitRecord, LogicalSubjectRecord, MergedNode, NodeCall, OwnedDeclaration, OwnedInput,
     ResolvedWorkerBase,
 };
-use crate::lower::concepts::canonical::interface::CanonicalServicePort;
 use crate::lower::concepts::cse::service::{ScanWidening, build_wrapper_projection};
 use crate::lower::concepts::cse::types::{
     RuleIndex, RuleStepKey, WidenPlan, WidenReuse, WidenedRuleMeta,
 };
 use crate::lower::concepts::intern::service::StepInterner;
-use crate::lower::concepts::intern::types::SharedPlanData;
-use crate::lower::concepts::merge::types::{LogicalBuilder, MergedNodeKey, PreparedLogical};
+use crate::lower::concepts::merge::types::{LogicalBuilder, MergedNodeKey};
 use crate::lower::concepts::split::service::split_rule_steps;
-use crate::lower::concepts::split::types::SplitRuleSteps;
 use crate::lower::concepts::unfold::service::BaseProjections;
+use crate::lower::interface::CanonicalServicePort;
+use crate::lower::interface::MergeServicePort;
+use crate::lower::types::MergeKeys;
+use crate::lower::types::PreparedLogical;
+use crate::lower::types::SharedPlanData;
+use crate::lower::types::SplitRuleSteps;
 use crate::lower::types::{BindingSlice, Plan, PlannedRule, RuleEmit, WorkerRule};
 use crate::partition::types::{RuleCut, RuleSlice};
 use instrumentation::Instruments;
@@ -435,22 +437,22 @@ where
         steps: &mut Steps,
         plan: &Plan,
         shared: &mut SharedPlanData,
-    ) -> Vec<Option<NameText<'static>>> {
+    ) -> MergeKeys {
         let keys = self.bases.collect_unique_keys(&plan.relations);
         self.normalize_steps(steps, plan, &keys, shared);
-        keys
+        MergeKeys(keys)
     }
 
     fn normalize_rewritten_rule(
         &self,
         steps: &mut Steps,
         plan: &Plan,
-        keys: &[Option<NameText<'static>>],
+        keys: &MergeKeys,
         shared: &mut SharedPlanData,
         ordinal: RuleOrdinal,
         emit: &RuleEmit,
     ) -> SplitRuleSteps {
-        self.normalize_steps(steps, plan, keys, shared);
+        self.normalize_steps(steps, plan, &keys.0, shared);
         split_rule_steps(steps, ordinal, emit)
     }
 

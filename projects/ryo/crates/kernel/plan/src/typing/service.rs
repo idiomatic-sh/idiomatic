@@ -91,8 +91,14 @@ impl From<LocatedFault> for CheckError {
 /// Concrete [`Typing`] service backed by injected collaborators and `Instruments`.
 #[derive(Debug)]
 pub struct TypingService<C, D, T, S> {
-    /// The catalog, column descriptions, closed vocabulary terms and statement sessions.
-    binding: crate::factory::Planner<(C, D, T, S)>,
+    /// Built-in relation catalog.
+    catalog: C,
+    /// Column descriptions for vocabulary lookup.
+    description: D,
+    /// Closed vocabulary terms for `UnknownWord`.
+    terms: T,
+    /// Bind statement checks for the current query.
+    sessions: S,
 }
 
 impl<C, D, T, S> TypingService<C, D, T, S>
@@ -104,13 +110,17 @@ where
 {
     /// Construct the typing service with its collaborators and measuring adapter.
     #[must_use = "Constructing TypingService has no effect unless the service is used."]
-    pub(crate) const fn new(binding: crate::factory::Planner<(C, D, T, S)>) -> Self {
-        Self { binding }
+    pub(crate) const fn new(catalog: C, description: D, terms: T, sessions: S) -> Self {
+        Self {
+            catalog,
+            description,
+            terms,
+            sessions,
+        }
     }
 
     /// Resolve all catalog relations, hosted shapes, and closed vocabularies needed for `query`.
     fn prepare_query<'q>(&self, query: &'q CheckedQuery) -> PreparedTyping<'q> {
-        let (catalog, ..) = &self.binding.inputs;
         let mut steps = Vec::with_capacity(query.hosted.len() + query.linked.steps.len());
         for host in &query.hosted {
             let fields = host
@@ -118,7 +128,7 @@ where
                 .iter()
                 .map(|col| ColumnDescription {
                     name: ColumnName::from(col.name.as_ref().to_owned()),
-                    kind: catalog.host_kind(col.kind),
+                    kind: self.catalog.host_kind(col.kind),
                     words: Vocabulary::Open,
                 })
                 .collect();
@@ -153,21 +163,20 @@ where
         if catalog_steps.contains_key(&key) {
             return;
         }
-        let (catalog, description, terms, _) = &self.binding.inputs;
-        let SourceLookup::Found(shape) = catalog.resolve(name) else {
+        let SourceLookup::Found(shape) = self.catalog.resolve(name) else {
             return;
         };
-        let fields = description.describe(
-            catalog
+        let fields = self.description.describe(
+            self.catalog
                 .declared_fields(shape.relation)
                 .iter()
-                .map(|&column| catalog.field(column)),
+                .map(|&column| self.catalog.field(column)),
         );
         for field in &fields {
             if let Vocabulary::Closed(block) = field.words {
                 let _entry = closed_words.entry(block).or_insert_with(|| ClosedWordSet {
-                    owner: terms.owner_of(block),
-                    words: terms.words_of(block),
+                    owner: self.terms.owner_of(block),
+                    words: self.terms.words_of(block),
                 });
             }
         }
@@ -302,11 +311,10 @@ where
     S: TypingSessionsServicePort,
 {
     fn check(&self, query: &CheckedQuery) -> Result<TypedQuery, Box<LocatedFault>> {
-        let (.., sessions) = &self.binding.inputs;
-        let instruments = sessions.instruments();
+        let instruments = self.sessions.instruments();
         let start = instruments.enter(PlanPoint::Typing.into());
         let prepared = self.prepare_query(query);
-        let result = sessions.session().run_typing(prepared);
+        let result = self.sessions.session().run_typing(prepared);
         let typed_steps = match &result {
             Ok(typed) => typed.steps,
             Err(refusal) => refusal.steps,

@@ -1,10 +1,10 @@
 //! Predicate canonicalization and source-alias alpha-normalization for cross-rule CSE.
 
-use super::interface::{
+use super::types::{ColTextDisjunct, ColTextGroup, ColumnRewrite, ColumnScope, UnwrittenMode};
+use crate::lower::interface::{
     CanonicalServicePort, MergeKeyServicePort, ProjectionColumnsServicePort,
     ScanConditionServicePort, SelectNormalizationServicePort,
 };
-use super::types::{ColTextDisjunct, ColTextGroup, ColumnRewrite, ColumnScope, UnwrittenMode};
 use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
 use ryo_operators::compare::service::expression;
@@ -116,14 +116,14 @@ fn cmp_const_entry(left: &ConstantEntry, right: &ConstantEntry) -> Ordering {
 }
 
 /// Stable ordering of constant variants in canonical predicates.
-fn constant_rank(constant: &PlanConstant) -> u8 {
-    match constant {
+fn constant_rank(constant: &PlanConstant) -> super::types::ConstantRank {
+    super::types::ConstantRank(match constant {
         PlanConstant::Absent => 0_u8,
         PlanConstant::Number(_) => 1_u8,
         PlanConstant::Text(_) => 2_u8,
         PlanConstant::List(_) => 3_u8,
         PlanConstant::Map(_) => 4_u8,
-    }
+    })
 }
 
 /// Deterministic total ordering over [`PlanConstant`].
@@ -159,8 +159,8 @@ fn cmp_exprs(left: &[PlanExpression], right: &[PlanExpression]) -> Ordering {
 }
 
 /// Stable ordering of expression variants in canonical predicates.
-fn expression_rank(expr: &PlanExpression) -> u8 {
-    match expr {
+fn expression_rank(expr: &PlanExpression) -> super::types::ExpressionRank {
+    super::types::ExpressionRank(match expr {
         PlanExpression::Column(_) => 0_u8,
         PlanExpression::Literal(_) => 1_u8,
         PlanExpression::Number(_) => 2_u8,
@@ -172,7 +172,7 @@ fn expression_rank(expr: &PlanExpression) -> u8 {
         PlanExpression::Not(_) => 8_u8,
         PlanExpression::And(_) => 9_u8,
         PlanExpression::Or(_) => 10_u8,
-    }
+    })
 }
 
 /// Deterministic total ordering over [`PlanExpression`].
@@ -757,20 +757,20 @@ impl<I: Instruments> ProjectionColumnsServicePort for CanonicalService<'_, I> {
     fn projected_columns(
         &self,
         select: &SelectArguments,
-        columns: &FxHashMap<ColumnName, ColumnName>,
+        columns: &crate::lower::types::ProjectedColumns,
     ) -> Presence {
         let [source] = select.sources.as_slice() else {
             return Presence::Absent;
         };
-        all_select_columns(select, &ColumnScope::Projection(&source.alias, columns))
+        all_select_columns(select, &ColumnScope::Projection(&source.alias, &columns.0))
     }
 
     fn rewrite_expr_columns(
         &self,
         expr: &PlanExpression,
-        columns: &FxHashMap<ColumnName, ColumnName>,
+        columns: &crate::lower::types::ProjectedColumns,
     ) -> PlanExpression {
-        map_expr_columns(expr, &ColumnRewrite::Names(columns))
+        map_expr_columns(expr, &ColumnRewrite::Names(&columns.0))
     }
 }
 

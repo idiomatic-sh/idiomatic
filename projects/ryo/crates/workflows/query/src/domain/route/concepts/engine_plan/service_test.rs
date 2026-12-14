@@ -638,11 +638,9 @@ pub(crate) struct FullLowerEnv {
 }
 
 impl LowerEnv for FullLowerEnv {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Off>;
     type Expand = ryo_plan::ExpansionService<
-        Self::Catalog,
-        Self::Operators,
+        CatalogService,
+        OperatorCatalogService<Off>,
         ArgumentsService<Off>,
         OperatorsService<
             ArgumentsService<Off>,
@@ -662,7 +660,9 @@ impl LowerEnv for FullLowerEnv {
     type Passes = PassesService<Off>;
     type Partition = PartitionService<Off>;
     type Instruments = Off;
+}
 
+impl ryo_plan::lower::interface::MergeSessionsServicePort for FullLowerEnv {
     fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
         ryo_plan::factory::new((

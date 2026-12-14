@@ -475,16 +475,22 @@ type Calls =
     OperatorsService<Arguments, Parsers, TextOpsService<Arguments, Parsers, InnerOff>, InnerOff>;
 
 impl LowerEnv for ReplayLowerEnv {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<InnerOff>;
-    type Expand = ExpansionService<Self::Catalog, Self::Operators, Arguments, Calls, InnerOff>;
+    type Expand = ExpansionService<
+        CatalogService,
+        OperatorCatalogService<InnerOff>,
+        Arguments,
+        Calls,
+        InnerOff,
+    >;
     type KindCheck = KindCheckService<CatalogService, CompareService<InnerOff>, InnerOff>;
     type Typing =
-        TypingService<Self::Catalog, DescriptionService, TermsService, QuerySessions<InnerOff>>;
+        TypingService<CatalogService, DescriptionService, TermsService, QuerySessions<InnerOff>>;
     type Passes = PassesService<InnerOff>;
     type Partition = PartitionService<InnerOff>;
     type Instruments = InnerOff;
+}
 
+impl ryo_plan::lower::interface::MergeSessionsServicePort for ReplayLowerEnv {
     fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
         ryo_plan::factory::new((

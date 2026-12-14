@@ -38,8 +38,6 @@ struct NoopPassesEnv {
 }
 
 impl LowerEnv for NoopPassesEnv {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Off>;
     type Expand = <crate::cases::TestEnv as LowerEnv>::Expand;
     type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, Off>;
     type Typing = crate::TypingService<
@@ -51,7 +49,9 @@ impl LowerEnv for NoopPassesEnv {
     type Passes = NoopPasses;
     type Partition = PartitionService<Off>;
     type Instruments = Off;
+}
 
+impl crate::lower::interface::MergeSessionsServicePort for NoopPassesEnv {
     fn merge(&self) -> impl crate::lower::interface::MergeServicePort {
         let normalization = crate::factory::new(&self.instruments).canonical();
         crate::factory::new((
@@ -108,8 +108,6 @@ struct InspectingEnv {
 }
 
 impl LowerEnv for InspectingEnv {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Off>;
     type Expand = <crate::cases::TestEnv as LowerEnv>::Expand;
     type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, Off>;
     type Typing = crate::TypingService<
@@ -121,7 +119,9 @@ impl LowerEnv for InspectingEnv {
     type Passes = InspectingPasses;
     type Partition = PartitionService<Off>;
     type Instruments = Off;
+}
 
+impl crate::lower::interface::MergeSessionsServicePort for InspectingEnv {
     fn merge(&self) -> impl crate::lower::interface::MergeServicePort {
         let normalization = crate::factory::new(&self.instruments).canonical();
         crate::factory::new((

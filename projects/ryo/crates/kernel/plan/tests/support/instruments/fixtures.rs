@@ -47,8 +47,6 @@ pub(crate) struct StandardMerge<M, N> {
 }
 
 impl<S: MergeSessions> LowerEnv for PlanEnv<S> {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Off>;
     type Expand = FixtureExpansion<EventLog>;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, EventLog>;
     type Typing = ryo_plan::TypingService<
@@ -60,7 +58,9 @@ impl<S: MergeSessions> LowerEnv for PlanEnv<S> {
     type Passes = PassesService<EventLog>;
     type Partition = PartitionService<EventLog>;
     type Instruments = EventLog;
+}
 
+impl<S: MergeSessions> ryo_plan::lower::interface::MergeSessionsServicePort for PlanEnv<S> {
     fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
         self.0.session()
     }

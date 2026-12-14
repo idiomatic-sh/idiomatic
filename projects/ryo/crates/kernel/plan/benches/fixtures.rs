@@ -106,8 +106,6 @@ impl<I> LowerEnv for Environment<I>
 where
     I: Instruments,
 {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Off>;
     type Expand = FixtureExpansion<I>;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, I>;
     type Typing = ryo_plan::TypingService<
@@ -119,7 +117,12 @@ where
     type Passes = PassesService<I>;
     type Partition = PartitionService<I>;
     type Instruments = I;
+}
 
+impl<I> ryo_plan::lower::interface::MergeSessionsServicePort for Environment<I>
+where
+    I: Instruments,
+{
     fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
         ryo_plan::factory::new((

@@ -190,11 +190,9 @@ pub(crate) struct CliLower<I> {
 }
 
 impl<I: Instruments> LowerEnv for CliLower<I> {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<I>;
     type Expand = ryo_plan::ExpansionService<
-        Self::Catalog,
-        Self::Operators,
+        CatalogService,
+        OperatorCatalogService<I>,
         ArgumentsService<I>,
         OperatorsService<
             ArgumentsService<I>,
@@ -214,7 +212,9 @@ impl<I: Instruments> LowerEnv for CliLower<I> {
     type Passes = PassesService<I>;
     type Partition = PartitionService<I>;
     type Instruments = I;
+}
 
+impl<I: Instruments> ryo_plan::lower::interface::MergeSessionsServicePort for CliLower<I> {
     fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
         ryo_plan::factory::new((

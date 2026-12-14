@@ -60,15 +60,15 @@ struct UnpackEnv {
 }
 
 impl LowerEnv for UnpackEnv {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Off>;
     type Expand = <crate::fixtures::Environment<Off> as LowerEnv>::Expand;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
     type Typing = <crate::fixtures::Environment<Off> as LowerEnv>::Typing;
     type Passes = PassesService<Off>;
     type Partition = ReplayPartition;
     type Instruments = Off;
+}
 
+impl ryo_plan::lower::interface::MergeSessionsServicePort for UnpackEnv {
     fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
         ryo_plan::factory::new((

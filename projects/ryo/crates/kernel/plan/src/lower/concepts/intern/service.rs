@@ -1,12 +1,13 @@
 //! Load-wide literal interning, relation remapping, and refusal formatting helpers.
 
 use crate::expansion::types::{ExpandedFailure, ExpandedPack};
-use crate::lower::concepts::canonical::interface::SelectNormalizationServicePort;
-use crate::lower::concepts::intern::types::{RelationKey, SharedPlanData};
+use crate::lower::concepts::intern::types::RelationKey;
 use crate::lower::constants::{
     CAPTURE_SEPARATOR, PLACEHOLDER_TRUE, PRODUCER_ALIAS_PREFIX, QUERY_PACK_ALIAS,
 };
 use crate::lower::errors::PlanError;
+use crate::lower::interface::SelectNormalizationServicePort;
+use crate::lower::types::SharedPlanData;
 use crate::lower::types::{
     PackAlias, PackPrograms, Plan, PlanLoweringError, PlanRelation, RuleRole, UnplannedLine,
     UnplannedPack, UnplannedRule, WrittenText,

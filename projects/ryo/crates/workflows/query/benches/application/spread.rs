@@ -60,11 +60,9 @@ struct SpreadLowerEnv {
     instruments: InnerOff,
 }
 impl LowerEnv for SpreadLowerEnv {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<InnerOff>;
     type Expand = ryo_plan::ExpansionService<
-        Self::Catalog,
-        Self::Operators,
+        CatalogService,
+        OperatorCatalogService<InnerOff>,
         ArgumentsService<InnerOff>,
         OperatorsService<
             ArgumentsService<InnerOff>,
@@ -88,7 +86,9 @@ impl LowerEnv for SpreadLowerEnv {
     type Passes = PassesService<InnerOff>;
     type Partition = PartitionService<InnerOff>;
     type Instruments = InnerOff;
+}
 
+impl ryo_plan::lower::interface::MergeSessionsServicePort for SpreadLowerEnv {
     fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
         ryo_plan::factory::new((

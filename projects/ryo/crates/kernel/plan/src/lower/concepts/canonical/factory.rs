@@ -1,6 +1,6 @@
 //! Construct the component behind its contract.
 
-use super::interface::CanonicalServicePort;
+use crate::lower::interface::CanonicalServicePort;
 use instrumentation::Instruments;
 
 /// Bind all normalization operations to the lowering session's recorder.

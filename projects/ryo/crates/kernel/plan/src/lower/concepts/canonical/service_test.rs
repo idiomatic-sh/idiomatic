@@ -1,10 +1,10 @@
 //! Unit tests for predicate canonicalization and alpha-equivalence.
 
-use super::interface::{
+use crate::cases::{TestEventLog, count_enters, count_leaves};
+use crate::lower::interface::{
     MergeKeyServicePort, ProjectionColumnsServicePort, ScanConditionServicePort,
     SelectNormalizationServicePort,
 };
-use crate::cases::{TestEventLog, count_enters, count_leaves};
 use ryo_operators::{
     AliasName, Comparator, CountMark, ExpressionColumn, ExpressionPair, LiteralText, PlanConstant,
     PlanExpression, ProbeMark, RowComparison, RowCondition, SelectArguments, SelectItem,
@@ -269,6 +269,11 @@ fn check(
     let named = select(alias.clone(), alias.clone());
     let mut projection = rustc_hash::FxHashMap::default();
     let _previous = projection.insert(kind.clone(), ColumnName::from("category".to_owned()));
+    let projection = crate::lower::types::ProjectedColumns(projection);
+    assert_eq!(
+        projection.iter().collect::<Vec<_>>(),
+        [(&kind, &ColumnName::from("category".to_owned()))]
+    );
     assert_eq!(
         service.projected_columns(&named, &projection),
         Presence::Present
@@ -319,6 +324,7 @@ fn helper_projection_requires_one_matching_source_in_every_reference() {
         ColumnName::from("kind".to_owned()),
         ColumnName::from("category".to_owned()),
     );
+    let columns = crate::lower::types::ProjectedColumns(columns);
     let predicate = eq_text(SourceAlias::Unwritten, "kind", "root");
     let mut select = SelectArguments {
         sources: vec![SelectSource {

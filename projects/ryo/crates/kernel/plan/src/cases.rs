@@ -55,8 +55,6 @@ pub(crate) struct TestEnv {
 }
 
 impl LowerEnv for TestEnv {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Off>;
     type Expand = FixtureExpansion<Off>;
     type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, Off>;
     type Typing = crate::TypingService<
@@ -68,7 +66,9 @@ impl LowerEnv for TestEnv {
     type Passes = PassesService<Off>;
     type Partition = PartitionService<Off>;
     type Instruments = Off;
+}
 
+impl crate::lower::interface::MergeSessionsServicePort for TestEnv {
     fn merge(&self) -> impl crate::lower::interface::MergeServicePort {
         let normalization = crate::factory::new(&self.instruments).canonical();
         crate::factory::new((
@@ -92,8 +92,6 @@ pub(crate) struct RecordingEnv {
 }
 
 impl LowerEnv for RecordingEnv {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Off>;
     type Expand = FixtureExpansion<TestEventLog>;
     type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, TestEventLog>;
     type Typing = crate::TypingService<
@@ -105,7 +103,9 @@ impl LowerEnv for RecordingEnv {
     type Passes = PassesService<TestEventLog>;
     type Partition = PartitionService<TestEventLog>;
     type Instruments = TestEventLog;
+}
 
+impl crate::lower::interface::MergeSessionsServicePort for RecordingEnv {
     fn merge(&self) -> impl crate::lower::interface::MergeServicePort {
         let normalization = crate::factory::new(&self.instruments).canonical();
         crate::factory::new((

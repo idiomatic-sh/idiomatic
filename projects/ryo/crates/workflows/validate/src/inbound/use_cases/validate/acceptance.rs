@@ -111,11 +111,9 @@ struct BddLowerEnv {
     instruments: BddInstruments,
 }
 impl LowerEnv for BddLowerEnv {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<BddInstruments>;
     type Expand = ryo_plan::ExpansionService<
-        Self::Catalog,
-        Self::Operators,
+        CatalogService,
+        OperatorCatalogService<BddInstruments>,
         ArgumentsService<BddInstruments>,
         OperatorsService<
             ArgumentsService<BddInstruments>,
@@ -140,7 +138,9 @@ impl LowerEnv for BddLowerEnv {
     type Passes = PassesService<BddInstruments>;
     type Partition = PartitionService<BddInstruments>;
     type Instruments = BddInstruments;
+}
 
+impl ryo_plan::lower::interface::MergeSessionsServicePort for BddLowerEnv {
     fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
         ryo_plan::factory::new((
