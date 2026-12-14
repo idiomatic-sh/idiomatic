@@ -27,6 +27,30 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Typed provider benchmarks · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | Based on [#903](https://github.com/idiomatic-sh/idiomatic/pull/903). [Provider implementation](https://github.com/idiomatic-sh/idiomatic/commit/53025eff1). [Contract and scaffold](specs/language.md). The nine Divan targets bind the typed reader at registration and pin supported non-tree relations. They keep the workload names, sizes, real input order and output assertions. Historical timings include the erased reader. Establish fresh baselines before comparing optimizations. |
+| TM | Declaration changes raised the original 297 template findings to 324 on unchanged provider source, 36 per language. On the final revision all 324 cleared with zero new findings. **12,611 findings, 50 suppressions and zero undecided** remain. The first scan found one Python corpus access hidden inside a vector macro. Moving the real file read outside the macro made it visible. |
+| Local checks | All nine provider benchmark smoke tests and strict benchmark Clippy passed. Asymptote reported zero new benchmark Clippy findings against #903. A shared Cargo target produced a missing-file error in the collection-contract documentation build. With a clean isolated target, the five selected checks passed, including both contract checks. |
+| Review | Claude Opus identified growth-state reuse and a possible stale TypeScript row count. Preserve independent workers for seven providers, fresh per-size storage on Python and the existing shared TypeScript worker. Clear TypeScript rows before each visit. The sampler starts wall time after reading thread CPU and stops it before the second CPU reading. |
+| Remote | [#902](https://github.com/idiomatic-sh/idiomatic/actions/runs/49279653276) and [#903](https://github.com/idiomatic-sh/idiomatic/actions/runs/49280437630) have CI runs. Check this benchmark PR independently, including the newly selected Clippy job. |
+
+#### Growth findings
+
+The gate compares the fastest of five reads for 2,500 and 10,000 generated items against a fivefold limit. Invoking the binaries with `--bench` and a filter selecting no Divan samples runs their mandatory growth checks. These local diagnostic runs shared the machine with other work. They do not establish a quiet baseline.
+
+| Provider | Parent test build | Typed test build | Typed Cargo bench profile |
+|---|---:|---:|---:|
+| Rust | 28.78× | 26.60× | 34.58× |
+| Go | 9.00× | 8.59× | 9.15× |
+| TypeScript | 7.30× | 7.05× | 7.59× |
+| JSON | Unchecked | Passed | 5.15× once, then five passes |
+| CSS, HTML, Markdown, Python, TOML | Unchecked | Passed | Passed |
+
+Both test builds used optimization level 2 with debug assertions. Investigate the three repeated failures separately. Start by counting visits to sibling nodes for Go’s [documentation lookup](../../../projects/ryo/crates/languages/adapters/go/src/domain/go_names/service.rs). For TypeScript compare parser and flow passes, including the decoded-name fallback. Profile Rust first by relation. Keep the threshold, investigate JSON variability and repeat on an idle machine. The full cold, warm and incremental comparisons remain pending.
+
 ### PR Clippy coverage for provider benchmarks · 2026-12-14
 
 | Evidence | Result |
