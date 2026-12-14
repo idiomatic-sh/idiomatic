@@ -5,8 +5,8 @@ content = '''
 //! Read syntax with the selected {{ library }} adapter.
 
 use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::walk::types::SyntaxSource;
-compile_error!("TM: import the tree writer and result contracts from the shared language interface");
+use ryo_language::{ParsedFile, WalkError, WalkRequest};
+use ryo_language::{Instruments, TreeWriteServicePort};
 compile_error!("TM: bind the parser API for {{ library }}");
 
 #[derive(Debug)]
@@ -22,9 +22,15 @@ impl<I, W> Syntax{{ library | pascal }}Adapter<I, W> {
 }
 
 impl<I: Instruments, W: TreeWriteServicePort<I>> SyntaxOutboundPort<I> for Syntax{{ library | pascal }}Adapter<I, W> {
-    fn read(&mut self, bytes: SyntaxSource<'_>) -> &FileTree<I> {
-        compile_error!("TM: parse bytes with {{ library }} under the injected instruments");
-        compile_error!("TM: map parser events and recovery diagnostics into the worker's writer")
+    type Model<'a> = compile_error!("TM: choose (), owned file data or borrowed file data without dependencies") where Self: 'a;
+
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+        self.writer.begin();
+        let result: Result<Self::Model<'a>, WalkError> = compile_error!(
+            "TM: parse request.source with {{ library }} under the injected instruments, respecting request.path and request.fields. Write events and recoverable diagnostics to self.writer"
+        );
+        let model = result?;
+        Ok(ParsedFile { request, tree: self.writer.finished(), model })
     }
 }
 {% else -%}
@@ -32,12 +38,12 @@ impl<I: Instruments, W: TreeWriteServicePort<I>> SyntaxOutboundPort<I> for Synta
 //! file is the root node and the text the library read is its token; bytes past the last valid UTF-8 are text it could not read, and
 //! the library's names stop in the schemas: what leaves is the language's own `Kind`.
 
-use ryo_language::{FieldCode, FileTree, NameText, Offset, TreeWriteServicePort};
+use ryo_language::{FieldCode, NameText, Offset, TreeWriteServicePort};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::kind_bits;
 use crate::domain::syntax::types::Kind;
 use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::walk::types::SyntaxSource;
+use ryo_language::{ParsedFile, WalkError, WalkRequest};
 use super::constants::NOT_UTF8;
 use super::schemas::piece_kind;
 use super::types::Piece;
@@ -61,16 +67,19 @@ where
     I: ryo_language::Instruments,
     W: TreeWriteServicePort<I>,
 {
-    fn read(&mut self, bytes: SyntaxSource<'_>) -> &FileTree<I> {
+    type Model<'a> = () where Self: 'a;
+
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+        let bytes: &[u8] = request.source.into();
         let builder = &mut self.writer;
         builder.begin();
         let mark = self.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(Syntax{{ library | pascal }}Adapter.read)).into());
-        let readable = match std::str::from_utf8(bytes.0) {
+        let readable = match std::str::from_utf8(bytes) {
             Ok(text) => text.len(),
             Err(error) => error.valid_up_to(),
         };
         let valid = Offset::from(u32::try_from(readable).unwrap_or(u32::MAX));
-        let length = Offset::from(u32::try_from(bytes.0.len()).unwrap_or(u32::MAX));
+        let length = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         let field = FieldCode::from(0_u16);
         builder.enter_node(kind_bits(piece_kind(Piece::File)), field, start);
@@ -83,7 +92,7 @@ where
         }
         builder.leave_node(length);
         self.instruments.leave(mark, &[]);
-        builder.finished()
+        Ok(ParsedFile { request, tree: builder.finished(), model: () })
     }
 }
 {% endif -%}
@@ -100,12 +109,12 @@ given.files.'src/outbound/syntax/adapters/demo_parser/adapter.rs' = '''
 //! file is the root node and the text the library read is its token; bytes past the last valid UTF-8 are text it could not read, and
 //! the library's names stop in the schemas: what leaves is the language's own `Kind`.
 
-use ryo_language::{FieldCode, FileTree, NameText, Offset, TreeWriteServicePort};
+use ryo_language::{FieldCode, NameText, Offset, TreeWriteServicePort};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::kind_bits;
 use crate::domain::syntax::types::Kind;
 use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::walk::types::SyntaxSource;
+use ryo_language::{ParsedFile, WalkError, WalkRequest};
 use super::constants::NOT_UTF8;
 use super::schemas::piece_kind;
 use super::types::Piece;
@@ -129,16 +138,19 @@ where
     I: ryo_language::Instruments,
     W: TreeWriteServicePort<I>,
 {
-    fn read(&mut self, bytes: SyntaxSource<'_>) -> &FileTree<I> {
+    type Model<'a> = () where Self: 'a;
+
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+        let bytes: &[u8] = request.source.into();
         let builder = &mut self.writer;
         builder.begin();
         let mark = self.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxDemoParserAdapter.read)).into());
-        let readable = match std::str::from_utf8(bytes.0) {
+        let readable = match std::str::from_utf8(bytes) {
             Ok(text) => text.len(),
             Err(error) => error.valid_up_to(),
         };
         let valid = Offset::from(u32::try_from(readable).unwrap_or(u32::MAX));
-        let length = Offset::from(u32::try_from(bytes.0.len()).unwrap_or(u32::MAX));
+        let length = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         let field = FieldCode::from(0_u16);
         builder.enter_node(kind_bits(piece_kind(Piece::File)), field, start);
@@ -151,25 +163,25 @@ where
         }
         builder.leave_node(length);
         self.instruments.leave(mark, &[]);
-        builder.finished()
+        Ok(ParsedFile { request, tree: builder.finished(), model: () })
     }
 }
 '''
 
 [[scenarios]]
-id = 'extra-content'
-scenario = 'A file may carry more than its template.'
+id = 'borrowed-model'
+scenario = 'A syntax model may borrow file data.'
 given.files.'src/outbound/syntax/adapters/demo_parser/adapter.rs' = '''
 //! The syntax port, implemented with `demo_parser`: the library's reading of a file is written straight into the element table. The
 //! file is the root node and the text the library read is its token; bytes past the last valid UTF-8 are text it could not read, and
 //! the library's names stop in the schemas: what leaves is the language's own `Kind`.
 
-use ryo_language::{FieldCode, FileTree, NameText, Offset, TreeWriteServicePort};
+use ryo_language::{FieldCode, NameText, Offset, TreeWriteServicePort};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::kind_bits;
 use crate::domain::syntax::types::Kind;
 use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::walk::types::SyntaxSource;
+use ryo_language::{ParsedFile, WalkError, WalkRequest};
 use super::constants::NOT_UTF8;
 use super::schemas::piece_kind;
 use super::types::Piece;
@@ -193,16 +205,19 @@ where
     I: ryo_language::Instruments,
     W: TreeWriteServicePort<I>,
 {
-    fn read(&mut self, bytes: SyntaxSource<'_>) -> &FileTree<I> {
+    type Model<'a> = &'a [u8] where Self: 'a;
+
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+        let bytes: &[u8] = request.source.into();
         let builder = &mut self.writer;
         builder.begin();
         let mark = self.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxDemoParserAdapter.read)).into());
-        let readable = match std::str::from_utf8(bytes.0) {
+        let readable = match std::str::from_utf8(bytes) {
             Ok(text) => text.len(),
             Err(error) => error.valid_up_to(),
         };
         let valid = Offset::from(u32::try_from(readable).unwrap_or(u32::MAX));
-        let length = Offset::from(u32::try_from(bytes.0.len()).unwrap_or(u32::MAX));
+        let length = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         let field = FieldCode::from(0_u16);
         builder.enter_node(kind_bits(piece_kind(Piece::File)), field, start);
@@ -215,7 +230,7 @@ where
         }
         builder.leave_node(length);
         self.instruments.leave(mark, &[]);
-        builder.finished()
+        Ok(ParsedFile { request, tree: builder.finished(), model: bytes })
     }
 }
 
@@ -227,4 +242,90 @@ id = 'file-missing'
 scenario = 'The file is missing.'
 then.findings = [
   { rule = 'language-outbound-syntax-adapters-library-adapter#count', path = '.' },
+]
+
+[[scenarios]]
+id = 'missing-read'
+scenario = 'A syntax adapter must implement read.'
+given.files.'src/outbound/syntax/adapters/demo_parser/adapter.rs' = '''
+//! The syntax port, implemented with `demo_parser`: the library's reading of a file is written straight into the element table. The
+//! file is the root node and the text the library read is its token; bytes past the last valid UTF-8 are text it could not read, and
+//! the library's names stop in the schemas: what leaves is the language's own `Kind`.
+
+use ryo_language::{FieldCode, NameText, Offset, TreeWriteServicePort};
+use crate::domain::extras::types::Extra;
+use crate::domain::syntax::kind_bits;
+use crate::domain::syntax::types::Kind;
+use ryo_language::walk::interface::SyntaxOutboundPort;
+use ryo_language::{ParsedFile, WalkError, WalkRequest};
+use super::constants::NOT_UTF8;
+use super::schemas::piece_kind;
+use super::types::Piece;
+
+/// The `demo_parser` syntax adapter.
+#[derive(Debug)]
+pub(super) struct SyntaxDemoParserAdapter<I, W> {
+    instruments: I,
+    writer: W,
+}
+
+impl<I, W> SyntaxDemoParserAdapter<I, W> {
+    pub(super) const fn new(instruments: I, writer: W) -> Self {
+        Self { instruments, writer }
+    }
+}
+
+impl<I, W> SyntaxOutboundPort<I> for SyntaxDemoParserAdapter<I, W>
+where
+    I: ryo_language::Instruments,
+    W: TreeWriteServicePort<I>,
+{
+    type Model<'a> = () where Self: 'a;
+}
+'''
+then.findings = [
+  { rule = 'language-outbound-syntax-adapters-library-adapter#template', path = 'src/outbound/syntax/adapters/demo_parser/adapter.rs' },
+]
+
+[[scenarios]]
+id = 'missing-model'
+scenario = 'Parsing without a declared file model leaves the syntax contract incomplete.'
+given.files.'src/outbound/syntax/adapters/demo_parser/adapter.rs' = '''
+//! The syntax port, implemented with `demo_parser`: the library's reading of a file is written straight into the element table. The
+//! file is the root node and the text the library read is its token; bytes past the last valid UTF-8 are text it could not read, and
+//! the library's names stop in the schemas: what leaves is the language's own `Kind`.
+
+use ryo_language::{FieldCode, NameText, Offset, TreeWriteServicePort};
+use crate::domain::extras::types::Extra;
+use crate::domain::syntax::kind_bits;
+use crate::domain::syntax::types::Kind;
+use ryo_language::walk::interface::SyntaxOutboundPort;
+use ryo_language::{ParsedFile, WalkError, WalkRequest};
+use super::constants::NOT_UTF8;
+use super::schemas::piece_kind;
+use super::types::Piece;
+
+/// The `demo_parser` syntax adapter.
+#[derive(Debug)]
+pub(super) struct SyntaxDemoParserAdapter<I, W> {
+    instruments: I,
+    writer: W,
+}
+
+impl<I, W> SyntaxDemoParserAdapter<I, W> {
+    pub(super) const fn new(instruments: I, writer: W) -> Self {
+        Self { instruments, writer }
+    }
+}
+
+impl<I, W> SyntaxOutboundPort<I> for SyntaxDemoParserAdapter<I, W>
+where
+    I: ryo_language::Instruments,
+    W: TreeWriteServicePort<I>,
+{
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> { todo!() }
+}
+'''
+then.findings = [
+  { rule = 'language-outbound-syntax-adapters-library-adapter#template', path = 'src/outbound/syntax/adapters/demo_parser/adapter.rs' },
 ]

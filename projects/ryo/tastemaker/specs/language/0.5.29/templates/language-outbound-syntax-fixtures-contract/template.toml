@@ -6,69 +6,83 @@ content = '''
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::walk::types::SyntaxSource;
+use ryo_language::{WalkError, WalkRequest};
 
-type Input = &'static str;
+type Input = WalkRequest<'static>;
 type Value = compile_error!("TM: specify the syntax observations to compare");
-type Failure = ();
+type Failure = WalkError;
 
 pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName(compile_error!("TM: name a representative parse")),
         word: Word::Succeeds,
-        input: compile_error!("TM: provide valid source text"),
+        input: compile_error!("TM: provide a request for valid source"),
         expect: Expect::Value(compile_error!("TM: specify the exact tree and spans independently")),
     },
     Case {
         name: CaseName(compile_error!("TM: name a recovery case")),
         word: Word::Succeeds,
-        input: compile_error!("TM: provide incomplete source text"),
+        input: compile_error!("TM: provide a request for incomplete source"),
         expect: Expect::Value(compile_error!("TM: specify the recovered tree and diagnostics independently")),
     },
 ];
 
 pub(crate) fn check(adapter: &mut impl SyntaxOutboundPort<QuietKit>) {
-    run(CASES, Word::Succeeds, |text| {
-        let tree = adapter.read(SyntaxSource(text.as_bytes()));
-        Ok(compile_error!("TM: collect the declared observations from the returned tree"))
+    run(CASES, Word::Succeeds, |request| {
+        let parsed = adapter.read(request)?;
+        assert_eq!(parsed.request, request);
+        Ok(compile_error!("TM: collect the declared observations from parsed.tree and parsed.model"))
     });
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }
 {% else -%}
 //! What every `syntax` adapter must pass.
 
-use ryo_language::walk::types::SyntaxSource;
+use ryo_language::{ByteSlice, FieldRequest, FileId, SourcePath, TreeView, WalkError, WalkRequest};
 use crate::fixtures::contract::QuietKit;
 
 use ryo_language::walk::interface::SyntaxOutboundPort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
 /// What a row of the contract is given: {{ lang }} text.
-type Input = &'static str;
+type Input = WalkRequest<'static>;
 /// Whether the table is a tree: one root, and every element's subtree inside its parent's.
 type Value = bool;
-/// A syntax port refuses nothing: the parser recovers from what it cannot read.
-type Failure = ();
+/// Hard failures propagate. Recoverable errors stay in the returned tree.
+type Failure = WalkError;
+
+fn request(text: &str) -> WalkRequest<'_> {
+    WalkRequest {
+        path: SourcePath::from("sample.{{ lang }}"),
+        file: FileId::from(0_u32),
+        source: ByteSlice::from(text.as_bytes()),
+        fields: FieldRequest::Wanted,
+    }
+}
 
 /// The local test rows and their expected results.
 pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_line_gives_a_well_formed_tree"),
         word: Word::Succeeds,
-        input: || "a\n",
+        input: || request("a\n"),
         expect: Expect::Value(true),
     },
     Case {
         name: CaseName("an_empty_file_gives_a_well_formed_tree"),
         word: Word::Succeeds,
-        input: || "",
+        input: || request(""),
         expect: Expect::Value(true),
     },
 ];
 
 /// Exercise the same cases for real and fake implementations.
 pub(crate) fn check(adapter: &mut impl SyntaxOutboundPort<QuietKit>) {
-    run(CASES, Word::Succeeds, |text| Ok(well_formed(adapter.read(SyntaxSource(text.as_bytes())))));
+    run(CASES, Word::Succeeds, |request| {
+        let parsed = adapter.read(request)?;
+        assert_eq!(parsed.request, request);
+        Ok(well_formed(parsed.tree))
+    });
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }
 {% endif -%}
@@ -87,7 +101,7 @@ scenario = 'The rendered template passes.'
 given.files.'src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use ryo_language::walk::types::SyntaxSource;
+use ryo_language::{ByteSlice, FieldRequest, FileId, SourcePath, TreeView, WalkError, WalkRequest};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::{Count, FileTree, Position, TreeRead as _, TreeWriteServicePort, writer};
 use crate::domain::extras::types::Extra;
@@ -99,30 +113,39 @@ use ryo_language::walk::interface::SyntaxOutboundPort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
 /// What a row of the contract is given: demo text.
-type Input = &'static str;
+type Input = WalkRequest<'static>;
 /// Whether the table is a tree: one root, and every element's subtree inside its parent's.
 type Value = bool;
-/// A syntax port refuses nothing: the parser recovers from what it cannot read.
-type Failure = ();
+/// Hard failures propagate. Recoverable errors stay in the returned tree.
+type Failure = WalkError;
+
+fn request(text: &str) -> WalkRequest<'_> {
+    WalkRequest {
+        path: SourcePath::from("sample.demo"),
+        file: FileId::from(0_u32),
+        source: ByteSlice::from(text.as_bytes()),
+        fields: FieldRequest::Wanted,
+    }
+}
 
 /// The local test rows and their expected results.
 pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_line_gives_a_well_formed_tree"),
         word: Word::Succeeds,
-        input: || "a\n",
+        input: || request("a\n"),
         expect: Expect::Value(true),
     },
     Case {
         name: CaseName("an_empty_file_gives_a_well_formed_tree"),
         word: Word::Succeeds,
-        input: || "",
+        input: || request(""),
         expect: Expect::Value(true),
     },
 ];
 
 /// Check root identity, parent order and subtree containment.
-fn well_formed(tree: &FileTree<QuietKit>) -> bool {
+fn well_formed(tree: TreeView<'_>) -> bool {
     let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
     count > 0 && (0..count).map(Position::from).all(|at| {
         let end = tree.subtree_end_of(at);
@@ -137,7 +160,11 @@ fn well_formed(tree: &FileTree<QuietKit>) -> bool {
 
 /// Exercise the same cases for real and fake implementations.
 pub(crate) fn check(adapter: &mut impl SyntaxOutboundPort<QuietKit>) {
-    run(CASES, Word::Succeeds, |text| Ok(well_formed(adapter.read(SyntaxSource(text.as_bytes())))));
+    run(CASES, Word::Succeeds, |request| {
+        let parsed = adapter.read(request)?;
+        assert_eq!(parsed.request, request);
+        Ok(well_formed(parsed.tree))
+    });
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }
 
@@ -151,7 +178,7 @@ pub(crate) fn elements_of(
     adapter: &mut impl SyntaxOutboundPort<QuietKit>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let tree = adapter.read(SyntaxSource(source.as_bytes()));
+    let tree = adapter.read(request(source)).expect("parse the syntax fixture").tree;
     let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
     (0..count).map(Position::from).map(|at| {
         let span = tree.span_of(at);
@@ -168,7 +195,7 @@ scenario = 'A file may carry more than its template.'
 given.files.'src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use ryo_language::walk::types::SyntaxSource;
+use ryo_language::{ByteSlice, FieldRequest, FileId, SourcePath, TreeView, WalkError, WalkRequest};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::{Count, FileTree, Position, TreeRead as _, TreeWriteServicePort, writer};
 use crate::domain::extras::types::Extra;
@@ -180,30 +207,39 @@ use ryo_language::walk::interface::SyntaxOutboundPort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
 /// What a row of the contract is given: demo text.
-type Input = &'static str;
+type Input = WalkRequest<'static>;
 /// Whether the table is a tree: one root, and every element's subtree inside its parent's.
 type Value = bool;
-/// A syntax port refuses nothing: the parser recovers from what it cannot read.
-type Failure = ();
+/// Hard failures propagate. Recoverable errors stay in the returned tree.
+type Failure = WalkError;
+
+fn request(text: &str) -> WalkRequest<'_> {
+    WalkRequest {
+        path: SourcePath::from("sample.demo"),
+        file: FileId::from(0_u32),
+        source: ByteSlice::from(text.as_bytes()),
+        fields: FieldRequest::Wanted,
+    }
+}
 
 /// The local test rows and their expected results.
 pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_line_gives_a_well_formed_tree"),
         word: Word::Succeeds,
-        input: || "a\n",
+        input: || request("a\n"),
         expect: Expect::Value(true),
     },
     Case {
         name: CaseName("an_empty_file_gives_a_well_formed_tree"),
         word: Word::Succeeds,
-        input: || "",
+        input: || request(""),
         expect: Expect::Value(true),
     },
 ];
 
 /// Check root identity, parent order and subtree containment.
-fn well_formed(tree: &FileTree<QuietKit>) -> bool {
+fn well_formed(tree: TreeView<'_>) -> bool {
     let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
     count > 0 && (0..count).map(Position::from).all(|at| {
         let end = tree.subtree_end_of(at);
@@ -218,7 +254,11 @@ fn well_formed(tree: &FileTree<QuietKit>) -> bool {
 
 /// Exercise the same cases for real and fake implementations.
 pub(crate) fn check(adapter: &mut impl SyntaxOutboundPort<QuietKit>) {
-    run(CASES, Word::Succeeds, |text| Ok(well_formed(adapter.read(SyntaxSource(text.as_bytes())))));
+    run(CASES, Word::Succeeds, |request| {
+        let parsed = adapter.read(request)?;
+        assert_eq!(parsed.request, request);
+        Ok(well_formed(parsed.tree))
+    });
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }
 
@@ -232,7 +272,7 @@ pub(crate) fn elements_of(
     adapter: &mut impl SyntaxOutboundPort<QuietKit>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let tree = adapter.read(SyntaxSource(source.as_bytes()));
+    let tree = adapter.read(request(source)).expect("parse the syntax fixture").tree;
     let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
     (0..count).map(Position::from).map(|at| {
         let span = tree.span_of(at);
