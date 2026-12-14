@@ -1,0 +1,343 @@
+//! Link or register this provider with caller-supplied dependencies.
+
+use crate::domain::binding_facts::interface::BindingFacts as _;
+use crate::domain::lexical_facts::interface::LexicalFacts as _;
+use crate::domain::model_declarations::interface::ModelDeclarations;
+use crate::domain::model_declarations::service::ModelDeclarationsService;
+use crate::domain::model_declarations::types::DeclarationsBuilder;
+use crate::domain::model_definitions::interface::ModelDefinitions;
+use crate::domain::model_definitions::service::ModelDefinitionsService;
+use crate::domain::model_definitions::types::DefinitionsBuilder;
+use crate::domain::model_flow::service::ModelFlowService;
+use crate::domain::model_frames::service::ModelFramesService;
+use crate::domain::model_lexical::interface::ModelLexical;
+use crate::domain::model_lexical::service::ModelLexicalService;
+use crate::domain::model_lexical::types::LexicalBuilder;
+use crate::domain::model_names::service::ModelNamesService;
+use crate::domain::model_reaching::service::ModelReachingService;
+use crate::domain::model_resolution::interface::ModelResolution;
+use crate::domain::model_resolution::service::ModelResolutionService;
+use crate::domain::model_resolution::types::ResolutionBuilder;
+use crate::domain::model_schedule::service::ModelScheduleService;
+use crate::domain::model_view::types::ModelBuilder;
+
+use crate::types::{PythonSemantics, SemanticProvider};
+
+use crate::domain::fact_notes::service::FactNotesService;
+use crate::domain::links::{interface::Links as _, service::LinksService};
+use crate::domain::model_view::types::PythonWalk;
+use crate::domain::packages::types::MetadataDemand;
+use crate::inbound::use_cases::project::service::{ProjectPorts, ReaderFactory};
+use crate::inbound::use_cases::project::use_case::ProjectContract;
+use crate::inbound::use_cases::walk::use_case::WalkNotes;
+use crate::inbound::use_cases::walk::use_case::WalkPorts;
+use crate::outbound::brace_format::factory::ruff_literal_braceformat;
+use crate::outbound::format_syntax::factory::ruff_literal_cformat;
+use crate::outbound::literal_expression::factory::ruff_string_annotation;
+use crate::outbound::manifest_reading::factory::{pep621, pip, pipenv, poetry, uv};
+use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
+use crate::outbound::manifest_reading::types::{AvailableManifests, Claim, ManifestRead};
+use crate::outbound::module_context::factory::filesystem;
+use crate::outbound::notes::factory::postcard;
+use crate::outbound::syntax::factory::ruff_python_parser;
+use crate::settings::parser_settings::value::PythonParserSettings;
+use ryo_language::{Instruments, ManifestFile, ManifestName};
+
+use crate::domain::language::constants::PYTHON_MANIFESTS;
+
+/// Factory building the five Python manifest readers for each project request.
+#[derive(Clone, Copy, Debug, Default)]
+struct PythonReaderFactory<I> {
+    /// Measuring kit supplied by the linked provider.
+    instruments: I,
+}
+
+impl<I: Instruments> ReaderFactory for PythonReaderFactory<I> {
+    fn manifests(&self) -> &'static [ManifestName] {
+        PYTHON_MANIFESTS
+    }
+
+    fn read_all(
+        &self,
+        available: &[ManifestFile],
+        demand_of: &mut impl FnMut(&ManifestFile) -> Option<MetadataDemand>,
+        on_reading: &mut impl FnMut(&ManifestFile, ManifestRead),
+    ) {
+        let pep621_reader = pep621(self.instruments.clone());
+        let uv_reader = uv(self.instruments.clone());
+        let poetry_reader = poetry(self.instruments.clone());
+        let pip_reader = pip(
+            self.instruments.clone(),
+            AvailableManifests(available.to_vec()),
+        );
+        let pipenv_reader = pipenv(self.instruments.clone());
+        for manifest in available {
+            let Some(demand) = demand_of(manifest) else {
+                continue;
+            };
+            if pep621_reader.claims(&manifest.path) == Claim::Reads {
+                on_reading(manifest, pep621_reader.read(manifest, demand));
+            }
+            if uv_reader.claims(&manifest.path) == Claim::Reads {
+                on_reading(manifest, uv_reader.read(manifest, demand));
+            }
+            if poetry_reader.claims(&manifest.path) == Claim::Reads {
+                on_reading(manifest, poetry_reader.read(manifest, demand));
+            }
+            if pip_reader.claims(&manifest.path) == Claim::Reads {
+                on_reading(manifest, pip_reader.read(manifest, demand));
+            }
+            if pipenv_reader.claims(&manifest.path) == Claim::Reads {
+                on_reading(manifest, pipenv_reader.read(manifest, demand));
+            }
+        }
+    }
+}
+
+/// Compose field projections shared by the module and embedded annotation walkers.
+pub(crate) fn node_fields<I>(
+    instruments: I,
+) -> impl crate::domain::node_fields::interface::NodeFields + Send + Sync
+where
+    I: Instruments,
+{
+    crate::domain::node_fields::service::NodeFieldsService::new(
+        instruments.clone(),
+        crate::domain::expression_fields::service::ExpressionFieldsService::new(instruments),
+    )
+}
+
+/// Bind the syntax worker and its semantic passes for both entry points.
+pub(crate) fn build_walk<I, A>(
+    settings: PythonParserSettings,
+    instruments: I,
+    language: A,
+) -> PythonWalk<
+    WalkPorts<
+        impl crate::outbound::syntax::interface::SyntaxPort<I>,
+        impl crate::outbound::notes::interface::NotesPort,
+        I,
+        impl crate::outbound::brace_format::interface::BraceFormatPort,
+        impl crate::outbound::format_syntax::interface::FormatSyntaxPort,
+        impl crate::outbound::literal_expression::interface::LiteralExpressionPort,
+        <PythonSemantics as SemanticProvider<I>>::Builder,
+        A,
+    >,
+>
+where
+    I: Instruments,
+    A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+{
+    let builder = model_builder(instruments.clone());
+    PythonWalk {
+        ports: WalkPorts {
+            bindings: crate::domain::binding_facts::service::BindingFactsService
+                .writer(instruments.clone()),
+            keyed: crate::domain::keyed_rows::service::KeyedRowsService::new(instruments.clone()),
+            lexical: crate::domain::lexical_facts::service::LexicalFactsService
+                .writer(instruments.clone()),
+            evaluations:
+                crate::domain::annotation_evaluation::service::AnnotationEvaluationService::new(
+                    instruments.clone(),
+                ),
+            terminals: crate::domain::terminal_facts::service::TerminalFactsService::new(
+                instruments.clone(),
+            ),
+            shapes: crate::domain::shape_facts::service::ShapeFactsService::new(
+                instruments.clone(),
+            ),
+            keys: crate::domain::key_facts::service::KeyFactsService::new(instruments.clone()),
+            renderer: crate::domain::rendering::service::RenderingService::new(instruments.clone()),
+            types: crate::domain::type_facts::service::TypeFactsService::new(instruments.clone()),
+            layout: crate::domain::layout_facts::service::LayoutFactsService::new(
+                instruments.clone(),
+            ),
+            indentation: crate::domain::indent_region::service::IndentRegionService::new(
+                crate::domain::layout_facts::service::LayoutFactsService::new(instruments.clone()),
+                instruments.clone(),
+            ),
+            annotations: crate::domain::string_annotations::service::StringAnnotationsService::new(
+                builder.clone(),
+                instruments.clone(),
+            ),
+            builder,
+            language,
+            settings,
+            syntax: ruff_python_parser(
+                settings,
+                instruments.clone(),
+                node_fields(instruments.clone()),
+            ),
+            notes: WalkNotes {
+                facts: FactNotesService::new(instruments.clone()),
+                codec: postcard(instruments.clone()),
+            },
+            instruments: instruments.clone(),
+            brace_format: ruff_literal_braceformat(instruments.clone()),
+            format_syntax: ruff_literal_cformat(instruments.clone()),
+            literal_expression: ruff_string_annotation(instruments),
+        },
+    }
+}
+
+/// Bind project discovery, manifest readers and note decoding for both entry points.
+pub(crate) fn build_project<I>(
+    instruments: I,
+    files: impl ryo_language::Files + Send + Sync + 'static,
+) -> ProjectContract<
+    impl ReaderFactory,
+    impl crate::outbound::module_context::interface::ModuleContextPort,
+    impl crate::outbound::notes::interface::NotesPort,
+    I,
+    impl ryo_language::Files + Send + Sync + 'static,
+>
+where
+    I: Instruments,
+{
+    ProjectContract::new(ProjectPorts {
+        manifests: crate::domain::manifests::service::ManifestsService::new(instruments.clone()),
+        links: LinksService.resolver(instruments.clone()),
+        namespace: crate::domain::project_namespace::service::ProjectNamespaceService::new(
+            instruments.clone(),
+        ),
+        merging: crate::domain::merging::service::MergingService::new(instruments.clone()),
+        files,
+        readers: PythonReaderFactory {
+            instruments: instruments.clone(),
+        },
+        module_context: filesystem(instruments.clone()),
+        notes: postcard(instruments.clone()),
+        instruments,
+    })
+}
+
+impl<I: Instruments> SemanticProvider<I> for PythonSemantics {
+    type Builder = ModelBuilder<
+        I,
+        <ModelLexicalService as ModelLexical>::Builder<I, ModelLexicalService, ModelNamesService>,
+        <ModelDeclarationsService as ModelDeclarations>::Builder<
+            I,
+            ModelLexicalService,
+            ModelDeclarationsService,
+        >,
+        <ModelDefinitionsService as ModelDefinitions>::Builder<
+            I,
+            ModelLexicalService,
+            ModelDeclarationsService,
+            ModelNamesService,
+        >,
+        <ModelResolutionService as ModelResolution>::Builder<
+            I,
+            ModelLexicalService,
+            ModelResolutionService,
+        >,
+        ModelScheduleService<I, ModelLexicalService, ModelDefinitionsService>,
+        ModelFlowService<
+            I,
+            ModelLexicalService,
+            ModelDefinitionsService,
+            ModelDeclarationsService,
+            ModelFramesService<I>,
+            ModelReachingService<
+                I,
+                ModelLexicalService,
+                ModelDefinitionsService,
+                ModelDeclarationsService,
+                ModelFramesService<I>,
+                ModelNamesService,
+            >,
+        >,
+        ModelNamesService,
+        ModelDefinitionsService,
+    >;
+}
+
+/// Bind all semantic stages once when linking a Python provider.
+pub(crate) fn model_builder<I>(instruments: I) -> <PythonSemantics as SemanticProvider<I>>::Builder
+where
+    I: Instruments,
+{
+    let resolution = ModelResolutionService;
+    let lexical = ModelLexicalService;
+    let declarations = ModelDeclarationsService;
+    let definitions = ModelDefinitionsService;
+    let names = ModelNamesService;
+    let frames = ModelFramesService::new(instruments.clone());
+    let lexical_pass = LexicalBuilder {
+        lexical,
+        names,
+        instruments: instruments.clone(),
+    };
+    let declarations_pass = DeclarationsBuilder {
+        lexical,
+        declarations,
+        instruments: instruments.clone(),
+    };
+    let definitions_pass = DefinitionsBuilder {
+        lexical,
+        declarations,
+        names,
+        instruments: instruments.clone(),
+    };
+    let resolution_pass = ResolutionBuilder {
+        lexical,
+        resolution,
+        instruments: instruments.clone(),
+    };
+    ModelBuilder {
+        lexical: lexical_pass,
+        declarations: declarations_pass,
+        definitions: definitions_pass,
+        resolution: resolution_pass,
+        schedule: ModelScheduleService::new(lexical, definitions, instruments.clone()),
+        flow: ModelFlowService::new(
+            lexical,
+            definitions,
+            declarations,
+            frames.clone(),
+            ModelReachingService::new(
+                lexical,
+                definitions,
+                declarations,
+                frames,
+                names,
+                instruments.clone(),
+            ),
+            instruments.clone(),
+        ),
+        names,
+        routing: definitions,
+        instruments,
+    }
+}
+
+/// Registers Python's concrete walk and project reader with `registrar`.
+///
+/// # Errors
+///
+/// Returns `FixedNamesError` if Python's fixed vocabulary contains an empty or duplicate entry.
+pub fn new<I, D, R>(
+    instruments: I,
+    dependencies: (PythonParserSettings, D),
+    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+    registrar: &mut R,
+) -> Result<R::Registered, ryo_language::FixedNamesError>
+where
+    I: Instruments,
+    D: ryo_language::Files + Send + Sync + 'static,
+    R: ryo_language::LanguageRegistration<I>,
+{
+    let (settings, files) = dependencies;
+    let language = crate::domain::language::factory::new(instruments.clone());
+    let walk = build_walk(settings, instruments.clone(), language);
+    let project = build_project(instruments.clone(), files);
+    ryo_language::link!(
+        crate::domain::language::constants::NAME,
+        walk: walk,
+        project: project,
+        manifests: crate::inbound::use_cases::project::use_case::PythonManifests,
+        dictionaries: dictionaries,
+        instruments: instruments,
+        register: registrar,
+    )
+}
