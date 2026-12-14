@@ -639,3 +639,70 @@ pub fn verify_snapshot(
         .point_checks(capture, operation)
         .finish()
 }
+
+/// Check which injected recorder receives a provider point during a test.
+#[derive(Debug)]
+pub struct PointProbe {
+    /// Full production point name.
+    name: RecordedName,
+    /// Recorder injected into the worker under test.
+    worker: RecordingKit,
+    /// Independent recorder injected into its storage.
+    storage: RecordingKit,
+}
+
+impl PointProbe {
+    /// Select the full point name expected on the worker.
+    #[must_use]
+    pub fn new(name: &'static str) -> Self {
+        Self {
+            name: RecordedName(name.into()),
+            worker: RecordingKit::default(),
+            storage: RecordingKit::default(),
+        }
+    }
+
+    /// Share the worker recorder with the implementation under test.
+    #[must_use]
+    pub fn worker(&self) -> RecordingKit {
+        self.worker.clone()
+    }
+
+    /// Share the independent storage recorder with the backing store.
+    #[must_use]
+    pub fn storage(&self) -> RecordingKit {
+        self.storage.clone()
+    }
+
+    /// Start fresh recordings for one operation and return its output unchanged.
+    /// Run successive checks on the same probe sequentially.
+    ///
+    /// # Errors
+    ///
+    /// Both recordings must be complete. The selected point must run once on
+    /// the worker and never on storage. Other completed points are allowed.
+    pub fn verify_once<T>(&self, operation: impl FnOnce() -> T) -> Result<T, ReplayError> {
+        self.worker.begin_sample();
+        self.storage.begin_sample();
+        let output = operation();
+        let calls = |kit: &RecordingKit, role: &str| {
+            kit.observations()
+                .map(|observed| {
+                    observed
+                        .points
+                        .get(&self.name)
+                        .map_or(0, |point| point.counts.calls.0)
+                })
+                .map_err(|error| ReplayError::new(format!("{} on {role}: {error}", self.name)))
+        };
+        let worker = calls(&self.worker, "worker")?;
+        let storage = calls(&self.storage, "storage")?;
+        if worker != 1 || storage != 0 {
+            return Err(ReplayError::new(format!(
+                "{} expected worker=1 storage=0 calls, observed worker={worker} storage={storage}",
+                self.name
+            )));
+        }
+        Ok(output)
+    }
+}

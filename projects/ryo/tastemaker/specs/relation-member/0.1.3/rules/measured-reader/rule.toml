@@ -1,0 +1,247 @@
+description = "Measure the relation reader in its local success cases."
+why = "The worker and storage must report to the same probe that checks the reader call. A probe in an unused helper leaves the tested reader unmeasured."
+query = '''
+let files = select path as file from "filesystem.file";
+let nodes = select id, kind from "syntax-tree" where text = "";
+let edges = select e.parent as parent, n.id as id, n.kind as kind from "syntax-child" as e join nodes as n on e.child = n.id;
+let roots = select id from nodes where kind = "source-file";
+let top = select e.id as id from roots as r join edges as e on r.id = e.parent where e.kind = "fn";
+let functions = select f.id as id, f.file as file, f.name as name from "function" as f join top as e on f.id = e.id;
+let disabled = select declaration as id from "decorates" where glob_any(target, "{ignore,cfg,cfg_attr,should_panic}");
+let active = antijoin(left=functions, right=disabled, left-on=["id"], right-on=["id"]);
+let tests = select f.id as id, f.file as file from active as f join "decorates" as d on f.id = d.declaration where f.name = "succeeds" and d.target = "test";
+let calls = select id from nodes where kind = "call-expr";
+let all-functions = select id from nodes where kind = "fn";
+let subject-paths = select occurrence as id from "reference" where target = "subject";
+let expressions = select e.parent as id from subject-paths as p join edges as e on p.id = e.id;
+let parents = select e.parent as id from expressions as p join edges as e on p.id = e.id;
+let mentions = select p.id as id from parents as p join nodes as n on p.id = n.id where glob_any(n.kind, "{arg-list,call-expr}");
+let references = axis(from=tests, relation="syntax-child", direction=descendant, domain=mentions);
+let subjects = select f.id as id, f.file as file from active as f join references as r on f.file = r.file where f.name = "subject";
+let proofs = union(left=tests, right=subjects);
+
+let constructors = select occurrence as id, owner from "static-call" where glob_any(target, "{PointProbe::new,ryo_replay::PointProbe::new}");
+let values = axis(from=constructors, relation="syntax-child", direction=nearest-ancestor, domain=calls);
+let bindings = select v.owner as owner, e.parent as id from values as v join edges as e on v.related = e.id;
+let patterns = select b.owner as owner, e.id as id from bindings as b join edges as e on b.id = e.parent where e.kind = "ident-pat";
+let identifiers = select id, text from "syntax-tree" where kind = "ident";
+let labels = axis(from=patterns, relation="syntax-child", direction=descendant, domain=identifiers);
+let probes = select l.owner as owner, i.text as name from labels as l join identifiers as i on l.related = i.id;
+
+let methods = select id from nodes where kind = "method-call-expr";
+let owners = axis(from=methods, relation="syntax-child", direction=nearest-ancestor, domain=all-functions);
+let receivers = select o.related as owner, o.id as call, e.id as id from owners as o join edges as e on o.id = e.parent where e.kind = "path-expr";
+let paths = select r.owner as owner, r.call as call, e.id as id from receivers as r join edges as e on r.id = e.parent where e.kind = "path";
+let targets = select p.owner as owner, p.call as call, r.target as name from paths as p join "reference" as r on p.id = r.occurrence;
+let bound = select t.owner as owner, t.call as call, t.name as name from targets as t join probes as p on t.owner = p.owner and t.name = p.name;
+let fields = select b.owner as owner, b.call as call, b.name as name, e.id as id from bound as b join edges as e on b.call = e.parent where e.kind = "name-ref";
+let tokens = axis(from=fields, relation="syntax-child", direction=descendant, domain=identifiers);
+let used = select t.owner as owner, t.call as call, t.name as name, i.text as method from tokens as t join identifiers as i on t.related = i.id;
+let instruments = select owner, name, method from used where glob_any(method, "{worker,storage}");
+let supplied = group-count(from=instruments, keys=["owner","name"], count="total", distinct="method");
+let checks = select u.owner as owner, u.call as call from used as u join supplied as s on u.owner = s.owner and u.name = s.name where u.method = "verify_once" and s.total = 2;
+let results = select c.call as call, e.parent as id from checks as c join edges as e on c.call = e.id;
+let propagated = select r.call as call from results as r join nodes as n on r.id = n.id where n.kind = "try-expr";
+let handlers = select r.call as call, e.id as id from results as r join edges as e on r.id = e.parent where e.kind = "name-ref";
+let handler-names = axis(from=handlers, relation="syntax-child", direction=descendant, domain=identifiers);
+let asserted = select h.call as call from handler-names as h join identifiers as i on h.related = i.id where glob_any(i.text, "{expect,unwrap}");
+let handled = union(left=asserted, right=propagated);
+let verified = select c.owner as owner, c.call as call from checks as c join handled as h on c.call = h.call;
+let arguments = select c.owner as owner, e.id as id from verified as c join edges as e on c.call = e.parent where e.kind = "arg-list";
+let closures = select a.owner as owner, e.id as id from arguments as a join edges as e on a.id = e.parent where e.kind = "closure-expr";
+let operations = union(left=calls, right=methods);
+let measured = axis(from=closures, relation="syntax-child", direction=descendant, domain=operations);
+let covered = select p.file as file from proofs as p join measured as m on p.id = m.owner;
+let missing = antijoin(left=files, right=covered, left-on=["file"], right-on=["file"]);
+emit missing subject file key(file);
+'''
+
+[diagnostic]
+primary = "file"
+message = "The relation success cases lack a measured reader call."
+help = "Create a PointProbe in succeeds or its subject. Bind its worker() and storage() to the reader and check the call with verify_once(|| ...)."
+
+[given]
+include = ["item_test.rs"]
+
+[[scenarios]]
+id = "subject"
+scenario = "A case runs the measured subject with both instruments."
+given.files.'item_test.rs' = '''
+fn subject(source: Input) -> Value {
+    let trace = ryo_replay::PointProbe::new(concat!("reader", ".fill"));
+    let reader = probe(trace.worker(), trace.storage());
+    check(source, |p,s| trace.verify_once(|| reader.reading::<Function>(p,s)).expect("ok"))
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, |src| Ok(subject(src))); }
+'''
+
+[[scenarios]]
+id = "direct"
+scenario = "A test binds the item and measures each read directly."
+given.files.'item_test.rs' = '''
+use ryo_replay::PointProbe;
+#[test] fn succeeds() {
+    let meter = PointProbe::new(POINT);
+    let mut item = super::factory::new(meter.worker());
+    let storage = meter.storage();
+    check(&mut item, storage);
+    run(CASES, Word::Succeeds, |src| Ok(meter.verify_once(|| reading(&mut item, src)).expect("reader")));
+}
+'''
+
+[[scenarios]]
+id = "unmeasured"
+scenario = "An ordinary read alone cannot establish attribution."
+given.files.'item_test.rs' = '#[test] fn succeeds() { read(); }'
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "callback"
+scenario = "The case runner accepts a measured subject as its callback."
+given.files.'item_test.rs' = '''
+fn subject(input: Input) -> Result<Value, Failure> {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    Ok(p.verify_once(|| reader.read(input)).expect("read"))
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+
+[[scenarios]]
+id = "ignored"
+scenario = "A skipped test proves no measurement."
+given.files.'item_test.rs' = '''
+#[test] #[ignore] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| reader.read()).expect("read");
+}
+'''
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "unused-subject"
+scenario = "A disconnected subject cannot supply the measurement."
+given.files.'item_test.rs' = '''
+fn subject() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| reader.read()).expect("read");
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, other); }
+'''
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "nested-helper"
+scenario = "An unused nested function cannot measure the enclosing test."
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    fn helper() {
+        let p = PointProbe::new(POINT);
+        let reader = build(p.worker(), p.storage());
+        p.verify_once(|| reader.read()).expect("read");
+    }
+    read();
+}
+'''
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "wrong-constructor"
+scenario = "A different recorder with the same methods cannot supply attribution."
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = Fake::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| reader.read()).expect("read");
+}
+'''
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "missing-worker"
+scenario = "A quiet worker loses the reader point."
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(QuietKit, p.storage());
+    p.verify_once(|| reader.read()).expect("read");
+}
+'''
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "missing-storage"
+scenario = "Quiet storage loses attribution for the reader's dependencies."
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), QuietKit);
+    p.verify_once(|| reader.read()).expect("read");
+}
+'''
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "split-probes"
+scenario = "Worker and storage must belong to one probe."
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let q = PointProbe::new(POINT);
+    let reader = build(p.worker(), q.storage());
+    p.verify_once(|| reader.read()).expect("read");
+}
+'''
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "unchecked"
+scenario = "Instrumented construction alone leaves the call count unchecked."
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    reader.read();
+}
+'''
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "outside-closure"
+scenario = "Returning a previous result cannot measure the original read."
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let result = build(p.worker(), p.storage()).read();
+    p.verify_once(|| result).expect("read");
+}
+'''
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "discarded"
+scenario = "Dropping the probe result would hide a failed attribution check."
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    let _ = p.verify_once(|| reader.read());
+}
+'''
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "unused-reference"
+scenario = "A bare function reference does not run the subject."
+given.files.'item_test.rs' = '''
+fn subject() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| reader.read()).expect("read");
+}
+#[test] fn succeeds() { let _ = subject; read(); }
+'''
+then.findings = [{ path = "item_test.rs" }]

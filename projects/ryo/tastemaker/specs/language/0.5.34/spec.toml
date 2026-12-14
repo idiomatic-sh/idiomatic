@@ -4,7 +4,7 @@ conditions = { growth-proof = { description = "The provider runs a separate grow
 specs = [
   { spec = "idiomatic.ryo/provider-port@0.1.0", include = ["src/outbound/{port}"], exclude = ["src/outbound/syntax"], count = { min = 0 }, description = "A parser-only language needs no extra ports. Each additional port owns an interface, registry and shared proof." },
   { spec = "idiomatic.ryo/provider-implementation@0.1.0", include = ["src/outbound/{port}/adapters/{implementation}"], exclude = ["src/outbound/syntax/adapters/*", "src/outbound/manifest_reading/adapters/*", "src/outbound/embedded/adapters/*"], count = { min = 0 }, description = "Require the implementation and proof of each adapter without a specialized parser, manifest reader or embedding scaffold." },
-  { alias = "relation-member", spec = "idiomatic.ryo/relation-member@0.1.2", include = ["src/domain/relations/collections/relations/{relation}"], exclude = ["src/domain/relations/collections/relations/fixtures"], description = "Every relation owns a private implementation, an injected factory and the collection proof." },
+  { alias = "relation-member", spec = "idiomatic.ryo/relation-member@0.1.3", include = ["src/domain/relations/collections/relations/{relation}"], exclude = ["src/domain/relations/collections/relations/fixtures"], description = "Every relation owns a private implementation, an injected factory and the collection proof." },
   { spec = "idiomatic.ryo/file-recognition@0.1.5", include = ["src/domain/language"], params = { lang = { param = "lang" } }, description = "Native path classification with the shared domain concept checks." },
   { spec = "idiomatic.ryo/provider-adapter@0.1.2", include = ["src/outbound/{port}/adapters/{implementation}"], count = { min = 0 }, description = "Discover each adapter and apply the same shared contract proof to every port." },
   { alias = "domain-concept", spec = "idiomatic.arch/concept@0.2.10", include = ["src/domain/{concept}"], exclude = ["src/domain/extras", "src/domain/language", "src/domain/nodes", "src/domain/relations", "src/domain/syntax", "src/domain/tokens"], count = { min = 0 }, params = { item-trait = ["relations=ryo_language::FillItem", "manifests=ryo_language::ManifestItem", "links=ryo_language::ManifestItem"], implements = [], contracts = [] }, description = "Every other domain concept of the language is a concept, with its nested parts and groups of cases: the five this spec places itself (the extras, the nodes, the relations, the syntax and the tokens) are left to it." },
@@ -831,9 +831,10 @@ pub(super) struct FunctionItem<I>(I);
 impl<I: ryo_language::Instruments> ryo_language::FillItem for FunctionItem<I> {}
 '''
 files.'demo/src/domain/relations/collections/relations/function/item_test.rs' = '''
+use super::super::fixtures::contract::check;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::contract::{QuietKit, Reading};
-use crate::fixtures::reading::reading;
+use crate::fixtures::contract::Reading;
+use crate::fixtures::reading::BoundReader;
 type Input = &'static str;
 type Value = Reading;
 type Failure = ();
@@ -853,9 +854,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 #[test]
 fn succeeds() {
-    let mut item = super::factory::new(QuietKit);
-    super::super::fixtures::contract::check(&mut item);
-    run(CASES, Word::Succeeds, |source| Ok(reading(&mut item, source)));
+    let point = ryo_replay::PointProbe::new(concat!(
+        env!("CARGO_CRATE_NAME"),
+        "::domain::relations::collections::relations::function::item::",
+        stringify!(FunctionItem),
+        ".fill"
+    ));
+    let item = super::factory::new(point.worker());
+    let reader = BoundReader::new(item, point.storage());
+    check(&reader);
+    run(CASES, Word::Succeeds, |source| {
+        Ok(point.verify_once(|| reader.reading(source)).expect("one worker fill"))
+    });
 }
 '''
 files.'demo/src/domain/relations/collections/relations/function/factory.rs' = '''
@@ -917,8 +927,8 @@ files.'demo/src/domain/relations/collections/relations/syntax_tree/item_test.rs'
 
 use super::super::fixtures::contract::check;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::contract::{QuietKit, Reading};
-use crate::fixtures::reading::reading;
+use crate::fixtures::contract::Reading;
+use crate::fixtures::reading::BoundReader;
 
 type Input = &'static str;
 type Value = Reading;
@@ -941,12 +951,21 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 #[test]
 fn succeeds() {
-    let mut item = super::factory::new(
-        QuietKit,
-        crate::domain::syntax::factory::new(QuietKit),
+    let point = ryo_replay::PointProbe::new(concat!(
+        env!("CARGO_CRATE_NAME"),
+        "::domain::relations::collections::relations::syntax_tree::item::",
+        stringify!(SyntaxTreeItem),
+        ".fill"
+    ));
+    let item = super::factory::new(
+        point.worker(),
+        crate::domain::syntax::factory::new(point.worker()),
     );
-    check(&mut item);
-    run(CASES, Word::Succeeds, |source| Ok(reading(&mut item, source)));
+    let reader = BoundReader::new(item, point.storage());
+    check(&reader);
+    run(CASES, Word::Succeeds, |source| {
+        Ok(point.verify_once(|| reader.reading(source)).expect("one worker fill"))
+    });
 }
 '''
 files.'demo/src/domain/syntax.rs' = '''

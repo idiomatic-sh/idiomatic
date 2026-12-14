@@ -1,3 +1,7 @@
+## 0.5.34
+
+Require each reader test to distinguish worker instrumentation from storage while checking the typed answer.
+
 ## 0.5.33
 
 Quote generated relation names in Rust documentation so multiword identifiers pass strict Clippy.

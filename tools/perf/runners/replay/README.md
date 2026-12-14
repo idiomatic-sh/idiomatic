@@ -21,6 +21,13 @@ the earlier reference image, identified in the manifest by `table_capture_sha256
 away, so its reported interval includes the sampler's own cost. Table's crate-local workload measures the index construction.
 A manifest's point may declare `outcomes = { name = count }`; an omitted outcome map expects none.
 
+## Verify provider wiring
+
+Create a `ryo_replay::PointProbe` with the full worker point name. Inject `probe.worker()` into the worker and
+`probe.storage()` into its backing store. Wrap each operation in `probe.verify_once(|| ...)` and check its returned
+output separately. Each invocation clears both recordings and requires one call to that point on the worker and
+none on storage. Other points may run as long as all spans finish.
+
 ## Challenge the verifier
 
 Run `python3 ci/scripts/checks/replay_audit.py` from the repository root. Use

@@ -7,6 +7,7 @@ templates = [
   { template = "idiomatic.arch/constants@0.1.0", file = "constants.rs", count = { min = 0 }, description = "A relation may have no constants of its own." },
 ]
 rules = [
+  { rule = "measured-reader", include = ["item_test.rs"], description = "The selected fill runs once on the worker and never on storage." },
   { rule = "idiomatic.arch/component-factory-shape@0.1.1", include = ["factory.rs"], params = { contracts = ["FillItem", "KeyedFillItem"] }, description = "Expose a single crate-visible constructor returning the relation contract." },
   { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["factory.rs", "item.rs", "item_test.rs"], description = "Fill the constructor, implementation and proof before the item can pass." },
 ]
@@ -19,7 +20,7 @@ files.'names/factory.rs' = 'pub(crate) fn new<I: Instruments>(kit: I) -> impl Fi
 id = "complete"
 scenario = "The implementation, proof and factory share one directory."
 given.files.'names/item.rs' = 'pub struct NamesItem;'
-given.files.'names/item_test.rs' = '#[test] fn succeeds() { check(); }'
+given.files.'names/item_test.rs' = '#[test] fn succeeds() { let point = ryo_replay::PointProbe::new("demo::NamesItem.fill"); let reader = probe(point.worker(), point.storage()); check(&reader); point.verify_once(|| reader.read()).expect("one worker fill"); }'
 
 [[scenarios]]
 id = "missing-local-proof"
@@ -31,7 +32,7 @@ then.findings = [{ rule = "proof#count", path = "names" }]
 id = "unknown-file"
 scenario = "An extra implementation or loose data file fails even if it looks valid."
 given.files.'names/item.rs' = 'pub struct NamesItem;'
-given.files.'names/item_test.rs' = '#[test] fn succeeds() { check(); }'
+given.files.'names/item_test.rs' = '#[test] fn succeeds() { let point = ryo_replay::PointProbe::new("demo::NamesItem.fill"); let reader = probe(point.worker(), point.storage()); check(&reader); point.verify_once(|| reader.read()).expect("one worker fill"); }'
 given.files.'names/extra.rs' = 'pub fn another() -> bool { true }'
 given.files.'names/data.txt' = 'unexpected'
 then.findings = [

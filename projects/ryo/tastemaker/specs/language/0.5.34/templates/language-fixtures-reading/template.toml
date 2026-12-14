@@ -5,9 +5,11 @@ content = '''
 //! item's relation, each in full, and the causes for which it says the relation is read only in part.
 
 use crate::domain::syntax::types::RelationFile;
-use crate::fixtures::contract::{QuietKit, Reading};
+use crate::fixtures::contract::Reading;
+{% if not (scaffold | default(false)) %}use crate::fixtures::contract::QuietKit;{% endif %}
 
 {% if scaffold | default(false) %}
+use crate::fixtures::contract::{DecodedRow, PartialCause};
 use ryo_language::{FileId, Missing, ReportText, Rows};
 
 struct Capture<R> {
@@ -32,6 +34,44 @@ impl<R> Rows<R> for Capture<R> {
 pub(crate) const SHOWN: &str = compile_error!("TM: supply the path used for relation samples");
 {% endif %}
 
+{% if scaffold | default(false) -%}
+/// A selected reader and a separate recorder for file and dictionary storage.
+pub(crate) struct BoundReader<T> {
+    item: T,
+    storage: ryo_replay::RecordingKit,
+}
+
+impl<T> BoundReader<T>
+where
+    for<'a> T: ryo_language::FillItem<Instruments = ryo_replay::RecordingKit, File<'a> = RelationFile<'a, ryo_replay::RecordingKit>>,
+    ryo_language::CatalogMembership: From<[T::Relation; 0]>,
+{
+    /// Bind storage once at the test edge.
+    pub(crate) fn new(item: T, storage: ryo_replay::RecordingKit) -> Self {
+        Self { item, storage }
+    }
+
+    /// Decode all cells and the complete evidence of any partial answer.
+    pub(crate) fn reading(&self, source: &'static str) -> Reading {
+        let path = ryo_language::SourcePath::from(SHOWN);
+        let trees = ryo_language::FileTreeFactory::new(self.storage.clone());
+        let dictionaries = ryo_language::DictionaryFactory::new(self.storage.clone());
+        let mut parsed = compile_error!("TM: parse source through the production worker at path with trees and dictionaries");
+        let (mut file, mut words) = compile_error!("TM: borrow the RelationFile and its writable Dictionary from parsed");
+        let mut capture = Capture { rows: Vec::new(), reports: Vec::new() };
+        self.item.fill(&mut file, &mut words, &mut capture);
+        let Capture { rows, reports } = capture;
+        let decoded = compile_error!("TM: decode each emitted row through words independently of expected rows");
+        let causes = compile_error!("TM: decode each report's scope, text and cause");
+        reading(decoded, causes)
+    }
+}
+
+/// Assemble the rows and partial evidence without borrowing the worker.
+pub(crate) fn reading(rows: Vec<DecodedRow>, causes: Vec<PartialCause>) -> Reading {
+    Reading { rows: rows.into(), causes: causes.into() }
+}
+{% else -%}
 /// What the item writes for `source`, read with the language's own parse.
 ///
 /// # Panics
@@ -42,22 +82,15 @@ where
     for<'a> T: ryo_language::FillItem<Instruments = QuietKit, File<'a> = RelationFile<'a, QuietKit>>,
     ryo_language::CatalogMembership: From<[T::Relation; 0]>,
 {
-{% if scaffold | default(false) %}    let language = crate::fixtures::contracts::linked().expect("the provider links");
-    let path = ryo_language::SourcePath::from(SHOWN);
-    let mut parsed = compile_error!("TM: parse source through language at path and retain the worker state");
-    let (mut file, mut words) = compile_error!("TM: borrow the RelationFile and its writable Dictionary from parsed");
-    let mut capture = Capture { rows: Vec::new(), reports: Vec::new() };
-    item.fill(&mut file, &mut words, &mut capture);
-    let Capture { rows, reports } = capture;
-    compile_error!("TM: decode every row using T::Relation and words, preserving order and every report's scope, text and missing rows in Reading")
-{% else %}    crate::fixtures::contract::reading(
+    crate::fixtures::contract::reading(
         item,
         &crate::fixtures::contracts::linked().expect("the provider links"),
         ryo_language::SourcePath::from(SHOWN),
         ryo_language::SampleText(source),
     )
     .expect("the source is read")
-{% endif %}}
+}
+{% endif %}
 '''
 
 [given]

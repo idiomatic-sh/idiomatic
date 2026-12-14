@@ -46,11 +46,14 @@ pub(crate) struct Expected {
     pub(crate) reading: Reading,
 }
 
+pub(crate) type DecodedRow = compile_error!("TM: bind a comparable, cloneable decoded row type");
+pub(crate) type PartialCause = compile_error!("TM: bind a comparable, cloneable cause of incomplete reads");
+
 #[derive(Debug, PartialEq)]
 pub(crate) struct Reading {
     // Borrow literal expectations in CASES and own the rows decoded by the reader.
-    pub(crate) rows: std::borrow::Cow<'static, [compile_error!("TM: bind a comparable, cloneable decoded row type")]>,
-    pub(crate) causes: std::borrow::Cow<'static, [compile_error!("TM: bind a comparable, cloneable cause of incomplete reads")]>,
+    pub(crate) rows: std::borrow::Cow<'static, [DecodedRow]>,
+    pub(crate) causes: std::borrow::Cow<'static, [PartialCause]>,
 }
 pub(crate) type Walked = compile_error!("TM: record the complete ordered parser tree with kinds and spans");
 pub(crate) type OracleRows = compile_error!("TM: define decoded provider rows for comparison with the independent oracle");
@@ -68,9 +71,9 @@ pub(crate) struct Fixtures {
 }
 
 #[cfg(test)]
-pub(crate) fn check_item<T>(item: &mut T)
+pub(crate) fn check_item<T>(reader: &super::reading::BoundReader<T>)
 where
-    for<'a> T: ryo_language::FillItem<Instruments = QuietKit, File<'a> = crate::domain::syntax::types::RelationFile<'a, QuietKit>>,
+    for<'a> T: ryo_language::FillItem<Instruments = ryo_replay::RecordingKit, File<'a> = crate::domain::syntax::types::RelationFile<'a, ryo_replay::RecordingKit>>,
     ryo_language::CatalogMembership: From<[T::Relation; 0]>,
 {
     use ryo_language::{Catalog as _, CatalogService, RelationsItem as _};
@@ -79,7 +82,7 @@ where
     let mut checked = 0;
     for expected in super::expected().relations {
         if expected.relation == relation {
-            let observed = super::reading::reading(item, expected.source);
+            let observed = reader.reading(expected.source);
             assert_eq!(observed, expected.reading, "incorrect rows or causes for {relation}");
             checked += 1;
         }

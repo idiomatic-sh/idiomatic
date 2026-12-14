@@ -5,8 +5,8 @@ content = '''
 
 use super::super::fixtures::contract::check;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::contract::{QuietKit, Reading};
-use crate::fixtures::reading::reading;
+use crate::fixtures::contract::Reading;
+use crate::fixtures::reading::BoundReader;
 
 type Input = &'static str;
 type Value = Reading;
@@ -29,12 +29,21 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 #[test]
 fn succeeds() {
-    let mut item = super::factory::new(
-        QuietKit,
+    let point = ryo_replay::PointProbe::new(concat!(
+        env!("CARGO_CRATE_NAME"),
+        "::domain::relations::collections::relations::syntax_tree::item::",
+        stringify!(SyntaxTreeItem),
+        ".fill"
+    ));
+    let item = super::factory::new(
+        point.worker(),
         compile_error!("TM: supply the direct dependencies for syntax_tree"),
     );
-    check(&mut item);
-    run(CASES, Word::Succeeds, |source| Ok(reading(&mut item, source)));
+    let reader = BoundReader::new(item, point.storage());
+    check(&reader);
+    run(CASES, Word::Succeeds, |source| {
+        Ok(point.verify_once(|| reader.reading(source)).expect("one worker fill"))
+    });
 }
 '''
 
@@ -49,8 +58,8 @@ given.files.'src/domain/relations/collections/relations/syntax_tree/item_test.rs
 
 use super::super::fixtures::contract::check;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::contract::{QuietKit, Reading};
-use crate::fixtures::reading::reading;
+use crate::fixtures::contract::Reading;
+use crate::fixtures::reading::BoundReader;
 
 type Input = &'static str;
 type Value = Reading;
@@ -73,12 +82,21 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 #[test]
 fn succeeds() {
-    let mut item = super::factory::new(
-        QuietKit,
+    let point = ryo_replay::PointProbe::new(concat!(
+        env!("CARGO_CRATE_NAME"),
+        "::domain::relations::collections::relations::syntax_tree::item::",
+        stringify!(SyntaxTreeItem),
+        ".fill"
+    ));
+    let item = super::factory::new(
+        point.worker(),
         compile_error!("TM: supply the direct dependencies for syntax_tree"),
     );
-    check(&mut item);
-    run(CASES, Word::Succeeds, |source| Ok(reading(&mut item, source)));
+    let reader = BoundReader::new(item, point.storage());
+    check(&reader);
+    run(CASES, Word::Succeeds, |source| {
+        Ok(point.verify_once(|| reader.reading(source)).expect("one worker fill"))
+    });
 }
 '''
 
@@ -90,8 +108,8 @@ given.files.'src/domain/relations/collections/relations/syntax_tree/item_test.rs
 
 use super::super::fixtures::contract::check;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::contract::{QuietKit, Reading};
-use crate::fixtures::reading::reading;
+use crate::fixtures::contract::Reading;
+use crate::fixtures::reading::BoundReader;
 
 type Input = &'static str;
 type Value = Reading;
@@ -114,12 +132,21 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 #[test]
 fn succeeds() {
-    let mut item = super::factory::new(
-        QuietKit,
+    let point = ryo_replay::PointProbe::new(concat!(
+        env!("CARGO_CRATE_NAME"),
+        "::domain::relations::collections::relations::syntax_tree::item::",
+        stringify!(SyntaxTreeItem),
+        ".fill"
+    ));
+    let item = super::factory::new(
+        point.worker(),
         compile_error!("TM: supply the direct dependencies for syntax_tree"),
     );
-    check(&mut item);
-    run(CASES, Word::Succeeds, |source| Ok(reading(&mut item, source)));
+    let reader = BoundReader::new(item, point.storage());
+    check(&reader);
+    run(CASES, Word::Succeeds, |source| {
+        Ok(point.verify_once(|| reader.reading(source)).expect("one worker fill"))
+    });
 }
 
 // More.

@@ -83,3 +83,78 @@ fn nextest_lists_conformance_once_and_never_consumes_replay_listing() {
     assert!(crate::selected_from_args(["--list"]));
     assert!(!crate::selected_from_args(["--exact", "conformance"]));
 }
+
+#[test]
+fn point_probe_requires_one_call_to_the_full_worker_point() {
+    use instrumentation::Instruments as _;
+    let probe = crate::PointProbe::new("provider.read");
+    let worker = probe.worker();
+    let storage = probe.storage();
+    for (worker_calls, storage_calls) in [(0_u64, 0_u64), (2, 0), (0, 1), (1, 1)] {
+        let error = probe
+            .verify_once(|| {
+                for _ in 0..worker_calls {
+                    worker.measure("provider.read".into(), || ());
+                }
+                for _ in 0..storage_calls {
+                    storage.measure("provider.read".into(), || ());
+                }
+            })
+            .expect_err("only one worker call and zero storage calls can pass");
+        assert!(error.to_string().contains("provider.read"));
+        assert!(error.to_string().contains(&format!(
+            "observed worker={worker_calls} storage={storage_calls}"
+        )));
+    }
+    assert!(
+        probe
+            .verify_once(|| worker.measure("other.read".into(), || ()))
+            .is_err()
+    );
+}
+
+#[test]
+fn point_probe_preserves_output_and_allows_other_completed_points() {
+    use instrumentation::Instruments as _;
+    let probe = crate::PointProbe::new("provider.read");
+    let output = probe
+        .verify_once(|| {
+            probe.worker().measure("provider.visit".into(), || {
+                probe.worker().measure("provider.read".into(), || {
+                    probe
+                        .storage()
+                        .measure("store.lookup".into(), || String::from("value"))
+                })
+            })
+        })
+        .expect("only the worker received the selected point");
+    assert_eq!(output, "value");
+}
+
+#[test]
+fn point_probe_resets_both_recorders_for_each_operation() {
+    use instrumentation::Instruments as _;
+    let probe = crate::PointProbe::new("provider.read");
+    let worker = probe.worker();
+    let read = || worker.measure("provider.read".into(), || ());
+    read();
+    probe.storage().measure("provider.read".into(), || ());
+    probe.verify_once(read).expect("setup calls are excluded");
+    probe.verify_once(read).expect("prior calls are excluded");
+    assert!(probe.verify_once(|| ()).is_err());
+}
+
+#[test]
+fn point_probe_rejects_unfinished_spans_on_either_recorder() {
+    use instrumentation::Instruments as _;
+    let probe = crate::PointProbe::new("provider.read");
+    for (role, kit) in [("worker", probe.worker()), ("storage", probe.storage())] {
+        let error = probe
+            .verify_once(|| {
+                probe.worker().measure("provider.read".into(), || ());
+                kit.enter("unrelated".into())
+            })
+            .expect_err("every span must finish");
+        assert!(error.to_string().contains(role));
+    }
+}

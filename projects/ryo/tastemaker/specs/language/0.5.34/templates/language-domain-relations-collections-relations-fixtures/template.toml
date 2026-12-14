@@ -3,7 +3,7 @@ why = "The language is complete or says what it lacks: this file is placed at co
 content = '''
 //! The test support of the `relations` collection: the cases every item shares.
 
-use crate::fixtures::contract::{QuietKit, check_item};
+{% if scaffold | default(false) %}use crate::fixtures::contract::check_item;{% else %}use crate::fixtures::contract::{QuietKit, check_item};{% endif %}
 
 pub(crate) mod contract;
 '''
