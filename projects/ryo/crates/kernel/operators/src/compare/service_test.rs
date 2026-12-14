@@ -58,6 +58,44 @@ fn comparison_laws() {
     }
 }
 
+#[test]
+fn affixes_distinguish_invalid_utf8_bytes_and_match_only_at_the_requested_end() {
+    let service = CompareService::new(crate::FunctionItems::all(), Off);
+    for (function, matching, different_byte, wrong_end) in [
+        (Function::StartsWith, b"\xffx!", b"\xfex!", b"!\xffx"),
+        (Function::EndsWith, b"!\xffx", b"!\xfex", b"\xffx!"),
+    ] {
+        let bound = service
+            .bind(function, b"\xffx".as_slice().into())
+            .expect("raw byte pattern");
+        assert_eq!(
+            holds(&bound, matching.as_slice().into()),
+            PredicateOutcome::Holds
+        );
+        assert_eq!(
+            holds(&bound, different_byte.as_slice().into()),
+            PredicateOutcome::Fails
+        );
+        assert_eq!(
+            holds(&bound, wrong_end.as_slice().into()),
+            PredicateOutcome::Fails
+        );
+    }
+}
+
+#[test]
+fn successor_does_not_wrap_from_maximum_to_a_valid_minimum_operand() {
+    let service = CompareService::new(crate::FunctionItems::all(), Off);
+    let minimum = i128::MIN.to_string();
+    let bound = service
+        .bind(Function::IntegerSuccessor, minimum.as_bytes().into())
+        .expect("representable right operand");
+    assert_eq!(
+        holds(&bound, i128::MAX.to_string().as_bytes().into()),
+        PredicateOutcome::Fails
+    );
+}
+
 /// Unbounded addition supplies an independent oracle at the signed carry boundary.
 #[test]
 fn integer_successor_case_table() {
