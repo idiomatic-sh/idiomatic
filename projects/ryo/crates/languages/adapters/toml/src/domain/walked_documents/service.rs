@@ -34,7 +34,7 @@ pub(super) struct WalkedDocumentsService<I, V, D, K, M> {
     /// Bound model operations.
     model: M,
 }
-impl<I, V, D, K, M> WalkedDocumentsService<I, V, D, K, M> {
+impl<I: ryo_language::Instruments, V, D, K, M> WalkedDocumentsService<I, V, D, K, M> {
     /// Bind the inputs selected by the provider.
     pub(super) const fn new(instruments: I, view: V, documents: D, slots: K, model: M) -> Self {
         Self {

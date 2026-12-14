@@ -17,7 +17,7 @@ pub(super) struct DocumentsService<I, V> {
     /// Bound view operations.
     view: V,
 }
-impl<I, V> DocumentsService<I, V> {
+impl<I: ryo_language::Instruments, V> DocumentsService<I, V> {
     /// Bind the inputs selected by the provider.
     pub(super) const fn new(instruments: I, view: V) -> Self {
         Self { instruments, view }

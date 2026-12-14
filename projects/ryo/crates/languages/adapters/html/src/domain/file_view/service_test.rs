@@ -130,6 +130,10 @@ fn subject(input: Input) -> Value {
 
 #[test]
 fn succeeds() {
+    let answer = crate::fixtures::reading::reading::<ryo_language::Comment>("<!-- hello -->");
+    crate::domain::relations::collections::relations::fixtures::contract::check::<
+        ryo_language::Comment,
+    >(&answer);
     check(&super::factory::new(QuietKit, numbered));
     worker_measures_file_completion("html.walk.finished");
     worker_measures_file_completion(concat!(

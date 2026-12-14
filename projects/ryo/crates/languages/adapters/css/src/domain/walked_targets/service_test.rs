@@ -229,21 +229,27 @@ fn subject(service: &impl WalkedTargetsServicePort<QuietKit>, input: Input) -> V
     out.0 == input.1
 }
 
+/// Offset the encoded node so the default production codec cannot satisfy the expectation.
+fn numbered(file: FileId, at: ryo_language::Position) -> ryo_language::NodeId {
+    assert_eq!(file, FileId::from(0_u32));
+    ryo_language::NodeId::from(700_u64 + u64::from(u32::from(at)))
+}
+
+/// Return a distinctive symbol for the binding supplied by the worker.
+fn binding(reason: ryo_language::UnknownReason) -> ryo_language::Symbol {
+    assert_eq!(reason, super::constants::EVERY_RULE);
+    ryo_language::Symbol::from(907_u32)
+}
+
 #[test]
 fn succeeds() {
     measured_owned_string_rows();
     measured_url_rows();
     measured_reference_rows();
     let probe = Probe::default();
-    let view = crate::domain::file_view::factory::new(probe.clone(), |file, at| {
-        assert_eq!(file, FileId::from(0_u32));
-        ryo_language::NodeId::from(700_u64 + u64::from(u32::from(at)))
-    });
+    let view = crate::domain::file_view::factory::new(probe.clone(), numbered);
     check(
-        &super::factory::new(Probe::clone(&probe), view, probe.clone(), |reason| {
-            assert_eq!(reason, super::constants::EVERY_RULE);
-            ryo_language::Symbol::from(907_u32)
-        }),
+        &super::factory::new(Probe::clone(&probe), view, probe.clone(), binding),
         &probe,
     );
     let plain_view = crate::factory::build_view(QuietKit);
