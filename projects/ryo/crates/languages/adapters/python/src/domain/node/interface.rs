@@ -196,16 +196,3 @@ pub(crate) trait WriteNode {
         rows: &mut impl ryo_language::Rows<ryo_language::IdentifierRow>,
     );
 }
-
-/// Python readers also lend their native module for lazy semantic queries.
-pub(crate) trait ParsedModuleServicePort<I: ryo_language::Instruments>:
-    ryo_language::walk::interface::SyntaxOutboundPort<
-        I,
-        Scratch = crate::domain::model_view::types::PythonScratch,
-    >
-{
-    /// Borrow the finished tree and its model while the reader owns the parse.
-    fn parsed<'r>(
-        reader: &'r mut Self::Reader<'_, '_>,
-    ) -> Result<super::types::ParsedModule<'r, I>, ryo_language::WalkError>;
-}

@@ -2,9 +2,11 @@
 
 use crate::domain::language::types::PythonSourceKind;
 use crate::domain::model_lexical::types::TypedTree;
-use crate::domain::model_view::types::{Built, PythonScratch};
-use crate::domain::node::interface::{NodeServicePort, ParsedModuleServicePort};
-use crate::domain::node::types::{ParsedModule, WalkedAst, WalkedTree};
+use crate::domain::model_view::interface::ParsedModuleServicePort;
+use crate::domain::model_view::types::Built;
+use crate::domain::model_view::types::{ParsedModule, PythonScratch};
+use crate::domain::node::interface::NodeServicePort;
+use crate::domain::node::types::{WalkedAst, WalkedTree};
 use crate::domain::node_fields::interface::NodeFields;
 use crate::domain::string_annotations::interface::StringAnnotationsServicePort;
 use crate::domain::string_annotations::types::FormSource;

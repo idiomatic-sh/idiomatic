@@ -373,7 +373,7 @@ pub(crate) fn worker_ports<I, A, G>(
     nodes: G,
     settings: crate::settings::Settings,
 ) -> WalkPorts<
-    impl crate::domain::node::interface::ParsedModuleServicePort<I>,
+    impl crate::domain::model_view::interface::ParsedModuleServicePort<I>,
     impl crate::outbound::notes::interface::NotesPort,
     I,
     impl crate::outbound::brace_format::interface::BraceFormatPort,

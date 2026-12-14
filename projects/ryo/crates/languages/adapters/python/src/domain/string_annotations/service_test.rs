@@ -1,8 +1,9 @@
 //! The `string_annotations` service's cases: which strings of a source stand where the language reads a type expression.
 
 use super::interface::StringAnnotationsServicePort;
-use super::types::{FormImports, FormSource};
+use super::types::FormSource;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::model_view::types::FormImports;
 use crate::domain::model_view::types::QualifiedPath;
 use crate::domain::model_view::types::{Built, SemanticModel};
 use crate::domain::node::interface::NodeServicePort as _;

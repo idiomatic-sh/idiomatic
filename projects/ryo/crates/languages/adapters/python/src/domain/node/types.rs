@@ -132,18 +132,6 @@ pub(crate) struct WalkBuffers {
     pub(crate) hosts: Vec<Position>,
 }
 
-/// Tree and Python model lent by the bound reader for one visit.
-pub(crate) struct ParsedModule<'a, I> {
-    /// Published engine tree.
-    pub(crate) table: &'a FileTree<I>,
-    /// Token-free module and embedded expressions.
-    pub(crate) ast: &'a WalkedAst,
-    /// Semantic buffers shared with string annotation resolution.
-    pub(crate) model: &'a mut crate::domain::model_view::types::SemanticModel,
-    /// Parts of the model already computed for this tree.
-    pub(crate) built: crate::domain::model_view::types::Built,
-}
-
 /// Completed syntax AST lent after walking a file, with token streams and temporary walk buffers
 /// already dropped so typed node indexing can be materialized lazily on demand.
 #[derive(Debug)]

@@ -42,3 +42,13 @@ pub(crate) trait BuildModel {
         tree: TypedTree<'_, '_>,
     );
 }
+
+/// Python readers also lend their native module for lazy semantic queries.
+pub(crate) trait ParsedModuleServicePort<I: ryo_language::Instruments>:
+    ryo_language::walk::interface::SyntaxOutboundPort<I, Scratch = super::types::PythonScratch>
+{
+    /// Borrow the finished tree and its model while the reader owns the parse.
+    fn parsed<'r>(
+        reader: &'r mut Self::Reader<'_, '_>,
+    ) -> Result<super::types::ParsedModule<'r, I>, ryo_language::WalkError>;
+}

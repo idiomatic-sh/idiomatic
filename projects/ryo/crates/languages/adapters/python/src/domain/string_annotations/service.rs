@@ -6,10 +6,11 @@
 
 use super::constants::{GENERIC_BUILTINS, GENERIC_MODULES, TYPING_MODULES};
 use super::interface::StringAnnotationsServicePort;
-use super::types::{FormImports, FormNaming, FormSource, FormUse};
+use super::types::{FormNaming, FormSource, FormUse};
 use crate::domain::lexical_facts::interface::LexicalFactsServicePort;
 use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_view::interface::BuildModel;
+use crate::domain::model_view::types::FormImports;
 use crate::domain::semantic_syntax::interface::SemanticSyntaxServicePort;
 use std::sync::Arc;
 

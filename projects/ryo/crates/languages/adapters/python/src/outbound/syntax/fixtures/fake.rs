@@ -2,9 +2,10 @@
 
 use crate::domain::language::types::PythonSourceKind;
 use crate::domain::model::types::{AnnotatedDeclarations, BindingAnnotationTiming};
-use crate::domain::model_view::types::{Built, PythonScratch};
-use crate::domain::node::interface::ParsedModuleServicePort;
-use crate::domain::node::types::{ParsedModule, WalkedAst, Wholeness};
+use crate::domain::model_view::interface::ParsedModuleServicePort;
+use crate::domain::model_view::types::Built;
+use crate::domain::model_view::types::{ParsedModule, PythonScratch};
+use crate::domain::node::types::{WalkedAst, Wholeness};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;

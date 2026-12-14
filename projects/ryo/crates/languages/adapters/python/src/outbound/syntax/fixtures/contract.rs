@@ -3,8 +3,8 @@
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::language::types::PythonSourceKind;
+use crate::domain::model_view::interface::ParsedModuleServicePort;
 use crate::domain::model_view::types::PythonScratch;
-use crate::domain::node::interface::ParsedModuleServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::Kind;

@@ -133,17 +133,39 @@ pub(crate) struct Analysed {
     pub(crate) links: PartState,
 }
 
-/// The buffers a worker keeps from file to file: refilled for each file, never reallocated.
+/// The imports of a file that can name a typing form: the places of the aliases that bring a name of a typing module, and of
+/// those that bring a name of another module with generic classes. Kept by the worker from file to file.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FormImports {
+    /// The aliases of `typing` and `typing_extensions`.
+    pub typing: Vec<ryo_language::Position>,
+    /// The aliases of the other modules with generic classes.
+    pub generic: Vec<ryo_language::Position>,
+}
+
+/// Reusable parser state shared by the module walk and embedded annotation rounds.
 #[derive(Debug, Default)]
 pub(crate) struct PythonScratch {
     /// The semantic model's buffers.
     pub(crate) model: SemanticModel,
     /// Imports naming typing forms during annotation expansion.
-    pub(crate) forms: crate::domain::string_annotations::types::FormImports,
+    pub(crate) forms: FormImports,
     /// Name assembled while resolving annotation hosts.
     pub(crate) path: QualifiedPath,
     /// Reusable syntax traversal buffers.
     pub(crate) walk: crate::domain::node::types::WalkBuffers,
+}
+
+/// Tree and Python model lent by the bound reader for one visit.
+pub(crate) struct ParsedModule<'a, I> {
+    /// Published engine tree.
+    pub(crate) table: &'a FileTree<I>,
+    /// Token-free module and embedded expressions.
+    pub(crate) ast: &'a crate::domain::node::types::WalkedAst,
+    /// Semantic buffers shared with string annotation resolution.
+    pub(crate) model: &'a mut SemanticModel,
+    /// Parts of the model already computed for this tree.
+    pub(crate) built: Built,
 }
 
 /// The buffers the fillers of a file write through: kept by the worker from file to file, so a fill allocates none of its own.

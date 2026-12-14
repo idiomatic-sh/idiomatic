@@ -3,7 +3,7 @@
 use super::contract::QuietKit;
 use crate::domain::format_syntax::interface::FormatSyntaxServicePort;
 use crate::domain::literal_expression_parsing::interface::LiteralExpressionParsingServicePort;
-use crate::domain::node::interface::ParsedModuleServicePort;
+use crate::domain::model_view::interface::ParsedModuleServicePort;
 use crate::domain::raw_format::interface::RawFormatServicePort;
 use crate::inbound::use_cases::walk::use_case::{WalkPorts, WalkProviderService};
 use crate::outbound::brace_format::interface::BraceFormatPort;

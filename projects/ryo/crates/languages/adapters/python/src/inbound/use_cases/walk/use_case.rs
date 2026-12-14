@@ -14,13 +14,14 @@ use crate::domain::literal_expression_parsing::interface::LiteralExpressionParsi
 use crate::domain::model::interface::Model as _;
 use crate::domain::model::service::ModelService;
 use crate::domain::model_lexical::types::TypedTree;
+use crate::domain::model_view::interface::ParsedModuleServicePort;
 use crate::domain::model_view::interface::{BuildModel, SemanticsAccess};
 use crate::domain::model_view::types::{
-    Analysed, Built, FillBuffers, ModelPart, ModelRead, PythonScratch, SemanticModel,
+    Analysed, Built, FillBuffers, ModelPart, ModelRead, SemanticModel,
 };
+use crate::domain::model_view::types::{ParsedModule, PythonScratch};
 use crate::domain::node::interface::NodeServicePort as _;
-use crate::domain::node::interface::ParsedModuleServicePort;
-use crate::domain::node::types::{ParsedModule, SyntaxFile, Wholeness};
+use crate::domain::node::types::{SyntaxFile, Wholeness};
 use crate::domain::nodes::types::Node;
 use crate::domain::qualification::constants::{
     AMBIGUOUS, BUILTIN, BUILTIN_NAMES, LOCAL, UNRESOLVED,

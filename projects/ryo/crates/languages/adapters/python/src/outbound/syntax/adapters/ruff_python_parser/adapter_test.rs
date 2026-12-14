@@ -310,7 +310,8 @@ fn annotations(
 }
 
 /// Bind the standard parser for the module and projection cases.
-fn default_parser() -> impl crate::domain::node::interface::ParsedModuleServicePort<QuietKit> {
+fn default_parser() -> impl crate::domain::model_view::interface::ParsedModuleServicePort<QuietKit>
+{
     super::factory::new(
         Settings::default(),
         QuietKit,
@@ -336,7 +337,7 @@ fn check_reader_lifetime() {
 /// Inspect storage after the native module is released on success and early return.
 fn observe_reader<S>(parser: &S, log: &ParseLog)
 where
-    S: crate::domain::node::interface::ParsedModuleServicePort<ParseLog>,
+    S: crate::domain::model_view::interface::ParsedModuleServicePort<ParseLog>,
 {
     use crate::domain::model_view::types::PythonScratch;
     use crate::outbound::syntax::fixtures::contract::request;

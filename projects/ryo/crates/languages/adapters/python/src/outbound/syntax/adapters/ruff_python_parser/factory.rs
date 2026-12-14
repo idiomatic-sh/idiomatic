@@ -1,6 +1,6 @@
 //! Bind the selected inputs to the `ruff_python_parser` syntax adapter.
 
-use crate::domain::node::interface::ParsedModuleServicePort;
+use crate::domain::model_view::interface::ParsedModuleServicePort;
 
 /// Build the parser behind the syntax port.
 #[must_use = "returns a value that should be used by the caller"]
