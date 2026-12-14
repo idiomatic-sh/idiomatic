@@ -752,17 +752,8 @@ fn check_project_selection(request: ProjectRequest<'_>) -> Result<(), String> {
     const SUPPLY: &str = "ryo_rust::domain::paths::service::ProjectSelector.supply_of";
     const LINKING: &str = "ryo_rust::domain::paths::service::ProjectSelector.linking_of";
     const INDEX: &str = "ryo_rust::domain::package_index::service::PackageIndexBuilder.build";
-    let conditional = [ManifestFile {
-        path: FilePath::from("Cargo.toml".to_owned()),
-        text: ManifestText::from(
-            concat!(
-                "[package]\nname='demo'\nversion='0.1.0'\n",
-                "[target.'cfg(unix)'.dependencies]\nunix-lib='1'\n",
-            )
-            .to_owned(),
-        ),
-    }];
-    let mut rows = ryo_language::ProjectFileRows::new();
+    let conditional = [conditional_manifest()];
+    let mut batch = ryo_language::ProjectFileRows::new();
     for (manifests, wanted, expected, answer) in [
         (
             &conditional[..],
@@ -801,9 +792,9 @@ fn check_project_selection(request: ProjectRequest<'_>) -> Result<(), String> {
         let mut out = Collect::default();
         let result = linked
             .project()
-            .project(&req, &mut Symbols::default(), &mut rows)
+            .project(&req, &mut Symbols::default(), &mut batch)
             .map_err(|err| format!("select project phases: {err}"))?;
-        rows.drain_into(&mut out);
+        batch.drain_into(&mut out);
         assert!(
             result.refused.is_empty(),
             "unexpected refusal: {:?}",
@@ -845,6 +836,20 @@ fn check_project_selection(request: ProjectRequest<'_>) -> Result<(), String> {
         assert_eq!(actual, ordered, "project selection for {wanted:?}");
     }
     Ok(())
+}
+
+/// A manifest that selects platform evaluation during dependency resolution.
+fn conditional_manifest() -> ManifestFile {
+    ManifestFile {
+        path: FilePath::from("Cargo.toml".to_owned()),
+        text: ManifestText::from(
+            concat!(
+                "[package]\nname='demo'\nversion='0.1.0'\n",
+                "[target.'cfg(unix)'.dependencies]\nunix-lib='1'\n",
+            )
+            .to_owned(),
+        ),
+    }
 }
 
 /// Check both explicit roles and the matching worker entry and exit.
