@@ -43,7 +43,9 @@ fn succeeds() {
     let reader = BoundReader::new(item, point.storage());
     check(&reader);
     // When the item implements KeyedFillItem, use the same reader in each case.
-    // check_keys(&source, |key, slot| {
+    // check_keys(&source, |key, position| {
+    //     let slot = ryo_replay::KeySlot::new(position.ordinal, position.count)
+    //         .expect("catalog key slot");
     //     point.verify_keyed_once(slot, || reader.keyed(source, key))
     //         .expect("one worker keyed fill")
     // });
