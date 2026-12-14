@@ -27,6 +27,15 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Bind Python manifest and import services at construction · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [059ddaae5](https://github.com/idiomatic-sh/idiomatic/commit/059ddaae5) on [#948](https://github.com/idiomatic-sh/idiomatic/pull/948). Bind project demand, package merge, namespace and import linking through ports. Five readers use the selected resolver. The linker borrows derived state and keeps the LinkResolver.linked measurement. |
+| Local | All 149 unit tests, formatting and strict Clippy passed. After Opus review, the table exercises the injected resolver through its factory and checks duplicate module precedence. A substitute checks paths, IDs and spans. A package-only request must skip linking. Namespace observation callbacks remain separate work. |
+| Workspace | TM found 9,162 violations (46 net cleared since #948, 6,089 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 59 findings and added 13. Suppressions moved from 33 to 33. All 59 removals were in Python. Six new reports refer to the unrelated kernel Links enum. Seven refer to existing LinksService constructions in Go, Rust and TypeScript. The affected files are unchanged. The rule joins and next verification steps are in [the TM ledger](TASTEMAKER.md). No check was disabled. |
+| Remote | [Parent CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49379463637) was running at the last check. The shared integration run and this change’s CI remain pending. |
+
 ### Collect engine project rows in typed batches · 2026-12-14
 
 | Evidence | Result |
