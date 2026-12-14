@@ -1,12 +1,11 @@
 //! Verify actual row spellings, flags and spans against independent source text.
 use super::interface::SyntaxRowsServicePort;
-use super::service::comment;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::syntax::fixtures::script::table_of;
 use ryo_language::{Rows as _, Tree};
 
 type Input = &'static str;
-type Value = &'static str;
+type Value = std::borrow::Cow<'static, [u8]>;
 type Failure = ();
 
 /// A comment with one delimiter pair and a zero-byte body is valid.
@@ -15,13 +14,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("empty_block"),
         word: Word::Succeeds,
         input: || "/**/",
-        expect: Expect::Value(""),
+        expect: Expect::Value(Value::Borrowed(b"")),
     },
     Case {
         name: CaseName("line_preserves_spaces"),
         word: Word::Succeeds,
         input: || "//  body ",
-        expect: Expect::Value("  body "),
+        expect: Expect::Value(Value::Borrowed(b"  body ")),
     },
 ];
 
@@ -36,6 +35,30 @@ fn check(service: &impl SyntaxRowsServicePort) {
         Relation, TextId,
     };
 
+    let empty = crate::scripted_tree!(SourceFile {});
+    let (elements, mut symbols, text) = table_of(&empty);
+    let mut file = FileParts {
+        tree: Tree {
+            elements: &elements,
+            source: ByteSlice::from(text.as_bytes()),
+            file: FileId::from(0_u32),
+        },
+        symbols: &mut symbols,
+        model: &mut ReadIndexes::default(),
+    };
+    let mut words = DictionaryFactory::new(QuietKit).layer(&FrozenDictionary::default());
+    assert_eq!(
+        service
+            .comment_rows((&mut file).into(), &mut words)
+            .collect::<Vec<_>>(),
+        []
+    );
+    assert_eq!(
+        service
+            .syntax_error_rows(file, &mut words)
+            .collect::<Vec<_>>(),
+        []
+    );
     for (raw, body, doc) in [
         ("////", "//", false),
         ("/*** plain */", "** plain ", false),
@@ -114,6 +137,44 @@ fn check(service: &impl SyntaxRowsServicePort) {
     }
 }
 
+/// Read a comment through the same production port that fills the relation.
+fn subject(raw: Input) -> Value {
+    use crate::domain::file_view::types::FileParts;
+    use crate::domain::model::types::ReadIndexes;
+    use crate::fixtures::contract::{Collect, QuietKit};
+    use ryo_language::{
+        ByteSlice, Dictionaries as _, DictionaryFactory, FileId, FrozenDictionary, Lookup as _,
+        Relation, TextId,
+    };
+    let piece = crate::scripted_tree!(SourceFile { Comment(raw) });
+    let (elements, mut symbols, text) = table_of(&piece);
+    let file = FileParts {
+        tree: Tree {
+            elements: &elements,
+            source: ByteSlice::from(text.as_bytes()),
+            file: FileId::from(0_u32),
+        },
+        symbols: &mut symbols,
+        model: &mut ReadIndexes::default(),
+    };
+    let mut words = DictionaryFactory::new(QuietKit).layer(&FrozenDictionary::default());
+    let mut rows = Collect::default();
+    let service = super::factory::new(
+        QuietKit,
+        crate::factory::file_view(QuietKit, ryo_language::ElementReadsService),
+        ryo_language::ElementReadsService,
+        ryo_language::CellsService,
+    );
+    for row in service.comment_rows(file, &mut words) {
+        rows.write(row);
+    }
+    let [comment] = rows.by_relation[&Relation::Comment].as_slice() else {
+        panic!("expected one comment")
+    };
+    let id = TextId::from(u32::try_from(comment[1]).expect("comment symbol"));
+    Value::Owned(<&[u8]>::from(words.text(id)).to_vec())
+}
+
 #[test]
 fn succeeds() {
     use crate::fixtures::contract::QuietKit;
@@ -123,9 +184,5 @@ fn succeeds() {
         ryo_language::ElementReadsService,
         ryo_language::CellsService,
     ));
-    run(CASES, Word::Succeeds, |input| {
-        Ok(<&str>::from(
-            comment(ryo_language::NameText::from(input)).text,
-        ))
-    });
+    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

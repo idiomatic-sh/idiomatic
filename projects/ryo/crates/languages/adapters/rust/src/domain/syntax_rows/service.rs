@@ -1,6 +1,6 @@
 //! Derive borrowed Rust syntax rows while the caller consumes them.
 use super::interface::SyntaxRowsServicePort;
-use super::types::CommentBody;
+use super::types::{CommentBody, SyntaxRowsPorts};
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
@@ -17,7 +17,7 @@ use ryo_language::{
 };
 
 /// Strip delimiters and classify documentation with the same rustdoc exceptions.
-pub(super) fn comment(source: NameText<'_>) -> CommentBody<'_> {
+fn comment(source: NameText<'_>) -> CommentBody<'_> {
     let raw = <&str>::from(source);
     if raw.starts_with(PLAIN_LINE_PREFIX) {
         return CommentBody {
@@ -59,23 +59,14 @@ pub(super) fn comment(source: NameText<'_>) -> CommentBody<'_> {
 pub(super) struct SyntaxRowsService<I, V, E, C> {
     /// Worker recorder.
     instruments: I,
-    /// Traverse the file and translate symbols.
-    view: V,
-    /// Read the parsed tree.
-    elements: E,
-    /// Encode identifiers.
-    cells: C,
+    /// File traversal, syntax reads and row encoding selected by the worker.
+    ports: SyntaxRowsPorts<V, E, C>,
 }
 
 impl<I: Instruments, V, E, C> SyntaxRowsService<I, V, E, C> {
     /// Bind the selected readers for this worker.
-    pub(super) const fn new(instruments: I, view: V, elements: E, cells: C) -> Self {
-        Self {
-            instruments,
-            view,
-            elements,
-            cells,
-        }
+    pub(super) const fn new(instruments: I, ports: SyntaxRowsPorts<V, E, C>) -> Self {
+        Self { instruments, ports }
     }
 }
 
@@ -94,23 +85,24 @@ impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells> SyntaxRo
         )));
         let FileParts { tree, symbols, .. } = file;
         let comment_kind = kind_bits(Kind::Token(Token::Comment));
-        self.view
+        self.ports
+            .view
             .visited(tree.elements, VisitScope::OwnOnly)
             .filter_map(move |at| {
                 let _span = &scope;
-                if self.elements.kind_at(tree.elements, at) != comment_kind {
+                if self.ports.elements.kind_at(tree.elements, at) != comment_kind {
                     return None;
                 }
                 let span = ByteSpan {
-                    start: self.elements.start_at(tree.elements, at),
-                    end: self.elements.end_at(tree.elements, at),
+                    start: self.ports.elements.start_at(tree.elements, at),
+                    end: self.ports.elements.end_at(tree.elements, at),
                 };
                 let CommentBody { text: body, doc } =
                     comment(tree.source.row_text(span.start, span.end));
-                let text = self.view.intern_derived(symbols, tree.source, body);
+                let text = self.ports.view.intern_derived(symbols, tree.source, body);
                 Some(CommentRow {
-                    id: self.cells.node_id(tree.file, at),
-                    text: self.view.cell(text, symbols, tree.source, words),
+                    id: self.ports.cells.node_id(tree.file, at),
+                    text: self.ports.view.cell(text, symbols, tree.source, words),
                     file: tree.file,
                     span,
                     doc,
@@ -131,39 +123,43 @@ impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells> SyntaxRo
         let FileParts { tree, symbols, .. } = file;
         let root_kind = kind_bits(Kind::Node(Node::SourceFile));
         let roots = self
+            .ports
             .view
             .visited(tree.elements, VisitScope::OwnOnly)
             .filter(move |at| {
-                self.elements.kind_at(tree.elements, *at) == root_kind
-                    && self.elements.parent_at(tree.elements, *at) == *at
+                self.ports.elements.kind_at(tree.elements, *at) == root_kind
+                    && self.ports.elements.parent_at(tree.elements, *at) == *at
             });
         roots
-            .flat_map(move |_| self.elements.diagnostics(tree.elements).enumerate())
+            .flat_map(move |_| self.ports.elements.diagnostics(tree.elements).enumerate())
             .map(move |(index, diagnostic)| {
                 let _span = &scope;
                 let number = ChildOrdinal::from(u32::try_from(index).unwrap_or(u32::MAX));
-                let phase =
-                    self.view
-                        .intern_derived(symbols, tree.source, NameText::from(PARSE_PHASE));
-                let impact = self.view.intern_derived(
+                let phase = self.ports.view.intern_derived(
+                    symbols,
+                    tree.source,
+                    NameText::from(PARSE_PHASE),
+                );
+                let impact = self.ports.view.intern_derived(
                     symbols,
                     tree.source,
                     NameText::from(INCOMPLETE_IMPACT),
                 );
-                let code = self.view.intern_derived(
+                let code = self.ports.view.intern_derived(
                     symbols,
                     tree.source,
                     NameText::from(UNSPECIFIED_CODE),
                 );
-                let message = self
-                    .view
-                    .intern_derived(symbols, tree.source, diagnostic.message);
+                let message =
+                    self.ports
+                        .view
+                        .intern_derived(symbols, tree.source, diagnostic.message);
                 SyntaxErrorRow {
-                    id: self.cells.diagnostic_id(tree.file, number),
-                    message: self.view.cell(message, symbols, tree.source, words),
-                    phase: self.view.cell(phase, symbols, tree.source, words),
-                    impact: self.view.cell(impact, symbols, tree.source, words),
-                    code: self.view.cell(code, symbols, tree.source, words),
+                    id: self.ports.cells.diagnostic_id(tree.file, number),
+                    message: self.ports.view.cell(message, symbols, tree.source, words),
+                    phase: self.ports.view.cell(phase, symbols, tree.source, words),
+                    impact: self.ports.view.cell(impact, symbols, tree.source, words),
+                    code: self.ports.view.cell(code, symbols, tree.source, words),
                     file: tree.file,
                     span: ByteSpan {
                         start: diagnostic.start,

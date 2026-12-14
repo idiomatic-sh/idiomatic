@@ -10,5 +10,12 @@ pub(crate) fn new(
     elements: impl ryo_language::ElementReads + Clone + Send + Sync,
     cells: impl ryo_language::Cells + Clone + Send + Sync,
 ) -> impl SyntaxRowsServicePort + Clone + Send + Sync {
-    super::service::SyntaxRowsService::new(instruments, view, elements, cells)
+    super::service::SyntaxRowsService::new(
+        instruments,
+        super::types::SyntaxRowsPorts {
+            view,
+            elements,
+            cells,
+        },
+    )
 }
