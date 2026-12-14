@@ -73,7 +73,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject((token_kind, raw): Input) -> Value {
     let service = super::factory::new(
         QuietKit,
-        crate::domain::file_view::factory::new(QuietKit, ryo_language::CellsService),
+        crate::domain::file_view::factory::new(
+            QuietKit,
+            crate::domain::syntax::factory::new(QuietKit, ryo_language::CellsService),
+        ),
         ryo_language::DecodedService,
     );
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
@@ -152,7 +155,10 @@ fn check(service: &impl WalkedValuesServicePort<QuietKit>) {
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut sink = writer(&mut tree, Count::from(19_usize));
     let mut scratch = JsonScratch::default();
-    let view = crate::domain::file_view::factory::new(QuietKit, ryo_language::CellsService);
+    let view = crate::domain::file_view::factory::new(
+        QuietKit,
+        crate::domain::syntax::factory::new(QuietKit, ryo_language::CellsService),
+    );
     let parser = crate::factory::build_syntax(QuietKit, view.clone());
 
     let request = ryo_language::WalkRequest {
@@ -232,7 +238,10 @@ fn succeeds() {
     uses_the_selected_decoder();
     check(&super::factory::new(
         QuietKit,
-        crate::domain::file_view::factory::new(QuietKit, ryo_language::CellsService),
+        crate::domain::file_view::factory::new(
+            QuietKit,
+            crate::domain::syntax::factory::new(QuietKit, ryo_language::CellsService),
+        ),
         ryo_language::DecodedService,
     ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
@@ -280,7 +289,10 @@ fn uses_the_selected_decoder() {
     let decoder = ObservedDecoder::default();
     check(&super::factory::new(
         QuietKit,
-        crate::domain::file_view::factory::new(QuietKit, ryo_language::CellsService),
+        crate::domain::file_view::factory::new(
+            QuietKit,
+            crate::domain::syntax::factory::new(QuietKit, ryo_language::CellsService),
+        ),
         decoder.clone(),
     ));
     assert_eq!(decoder.0.load(std::sync::atomic::Ordering::Relaxed), 1);
@@ -293,7 +305,10 @@ fn measured_places() {
     use ryo_language::TreeRead as _;
     let point =
         ryo_replay::PointProbe::new("ryo_json::domain::walked_values::service::FileViews.places");
-    let view = crate::domain::file_view::factory::new(point.storage(), ryo_language::CellsService);
+    let view = crate::domain::file_view::factory::new(
+        point.storage(),
+        crate::domain::syntax::factory::new(point.storage(), ryo_language::CellsService),
+    );
     let service = super::factory::new(point.worker(), view.clone(), ryo_language::DecodedService);
     let parser = crate::factory::build_syntax(point.storage(), view.clone());
     let mut tree =

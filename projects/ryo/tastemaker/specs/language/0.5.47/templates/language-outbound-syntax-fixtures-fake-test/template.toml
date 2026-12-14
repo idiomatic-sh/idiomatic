@@ -6,6 +6,7 @@ content = '''
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::syntax::fixtures::contract::check;
+use crate::fixtures::contract::QuietKit;
 use super::SyntaxFake;
 
 type Input = compile_error!("TM: specify the fixture input type");
@@ -28,22 +29,18 @@ fn subject(input: Input) -> Result<Value, Failure> {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
-    let writer = compile_error!("TM: supply the test tree writer configured with QuietKit");
-    let mut subject = SyntaxFake::new(writer);
-    check(&mut subject);
+    check(&SyntaxFake::new(QuietKit));
 }
 {% else -%}
 //! The `syntax` port's fake runs the port's contract.
 
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{FileTreeFactory, FileTrees as _};
-use super::super::contract::{check, output};
+use super::super::contract::check;
 use super::SyntaxFake;
 
 #[test]
 fn succeeds() {
-    let mut tree = FileTreeFactory::new(QuietKit).empty();
-    check(&mut SyntaxFake::new(output(&mut tree)));
+    check(&SyntaxFake::new(QuietKit));
 }
 {% endif -%}
 '''
@@ -58,14 +55,12 @@ given.files.'src/outbound/syntax/fixtures/fake_test.rs' = '''
 //! The `syntax` port's fake runs the port's contract.
 
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{FileTreeFactory, FileTrees as _};
-use super::super::contract::{check, output};
+use super::super::contract::check;
 use super::SyntaxFake;
 
 #[test]
 fn succeeds() {
-    let mut tree = FileTreeFactory::new(QuietKit).empty();
-    check(&mut SyntaxFake::new(output(&mut tree)));
+    check(&SyntaxFake::new(QuietKit));
 }
 '''
 
@@ -76,14 +71,12 @@ given.files.'src/outbound/syntax/fixtures/fake_test.rs' = '''
 //! The `syntax` port's fake runs the port's contract.
 
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{FileTreeFactory, FileTrees as _};
-use super::super::contract::{check, output};
+use super::super::contract::check;
 use super::SyntaxFake;
 
 #[test]
 fn succeeds() {
-    let mut tree = FileTreeFactory::new(QuietKit).empty();
-    check(&mut SyntaxFake::new(output(&mut tree)));
+    check(&SyntaxFake::new(QuietKit));
 }
 
 // More.

@@ -7,11 +7,11 @@ use crate::domain::file_view::types::{JsonFile, JsonScratch, ParserScratch};
 use crate::domain::language::constants::SKIPS;
 use crate::domain::model::interface::ModelServicePort;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::SyntaxServicePort;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::{SyntaxFactoryServicePort, SyntaxOutboundPort as _};
+use ryo_language::walk::interface::SyntaxServicePort;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 
 use crate::types::JsonPoint;
 use ryo_language::walk::interface::{
@@ -118,8 +118,8 @@ where
     R: FillsServicePort<I>,
     L: LanguageServicePort + Send + Sync + 'static,
     M: ModelServicePort,
-    G: SyntaxServicePort,
-    S: SyntaxFactoryServicePort<I, Model = ParserScratch>,
+    G: SyntaxServicePort + Send + Sync + 'static,
+    S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
     I: Instruments,
 {
     type Scratch = JsonScratch;
@@ -294,8 +294,8 @@ where
     R: FillsServicePort<I>,
     L: LanguageServicePort + Send + Sync + 'static,
     M: ModelServicePort,
-    G: SyntaxServicePort,
-    S: SyntaxFactoryServicePort<I, Model = ParserScratch>,
+    G: SyntaxServicePort + Send + Sync + 'static,
+    S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
     I: Instruments,
     V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, M, R, F, G>>>,
 {
@@ -308,9 +308,10 @@ where
                 .ports
                 .instruments
                 .enter(PointName::from(JsonPoint::WalkSyntax));
-            S::Reader::from((&provider.ports.syntax, &mut *tree))
-                .read(&request, &mut scratch.parser);
+            let result = S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.parser))
+                .read(&request);
             provider.ports.instruments.leave(start, &[]);
+            result?;
         }
         {
             let mut file = {
@@ -374,10 +375,10 @@ macro_rules! absent {
 impl<S, I, L, M, R, F, G> Fillers for WalkProviderService<WalkPorts<S, I, L, M, R, F, G>>
 where
     I: Instruments,
-    S: SyntaxFactoryServicePort<I, Model = ParserScratch>,
+    S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
     L: LanguageServicePort + Send + Sync + 'static,
     M: ModelServicePort,
-    G: SyntaxServicePort,
+    G: SyntaxServicePort + Send + Sync + 'static,
     F: crate::domain::file_view::interface::FileViewServicePort<I>,
     R: FillsServicePort<I>,
 {

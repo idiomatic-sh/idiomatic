@@ -159,7 +159,10 @@ where
 
 /// Exercise the same decoding path on each spelling.
 fn subject(raw: Input) -> Value {
-    let service = super::factory::new(QuietKit, ryo_language::CellsService);
+    let service = super::factory::new(
+        QuietKit,
+        crate::domain::syntax::factory::new(QuietKit, ryo_language::CellsService),
+    );
     let mut scratch = JsonScratch::default();
     let source = raw.as_bytes();
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
@@ -186,7 +189,10 @@ fn subject(raw: Input) -> Value {
 fn succeeds() {
     measured_open();
     check(
-        &super::factory::new(QuietKit, ryo_language::CellsService),
+        &super::factory::new(
+            QuietKit,
+            crate::domain::syntax::factory::new(QuietKit, ryo_language::CellsService),
+        ),
         QuietKit,
     );
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
@@ -199,7 +205,10 @@ fn measured_open() {
     point
         .verify_once(|| {
             check(
-                &super::factory::new(point.worker(), ryo_language::CellsService),
+                &super::factory::new(
+                    point.worker(),
+                    crate::domain::syntax::factory::new(point.worker(), ryo_language::CellsService),
+                ),
                 point.storage(),
             );
         })

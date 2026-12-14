@@ -3,6 +3,13 @@
 use super::types::Kind;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
+use crate::domain::nodes::types::Node;
+use crate::domain::tokens::types::Token;
+use ryo_language::walk::interface::SyntaxServicePort;
+use ryo_language::{
+    ByteSlice, Count, FieldCode, FileId, KindBits, NameText, NodeId, Offset, Position,
+    TreeWrite as _,
+};
 use strum::IntoEnumIterator as _;
 
 /// What a row asks of the service.
@@ -58,14 +65,12 @@ fn subject(question: Input) -> Value {
     let answer = match question {
         Question::Every => {
             let round = crate::fixtures::kinds::all().all(|kind| {
-                Kind::from(ryo_language::KindBits::from(kind)) == kind
-                    && !<&str>::from(ryo_language::NameText::from(kind)).is_empty()
+                Kind::from(KindBits::from(kind)) == kind
+                    && !<&str>::from(NameText::from(kind)).is_empty()
             });
             format!("{round} {}", crate::fixtures::kinds::all().count())
         }
-        Question::Extra(extra) => {
-            <&str>::from(ryo_language::NameText::from(Kind::Extra(extra))).to_owned()
-        }
+        Question::Extra(extra) => <&str>::from(NameText::from(Kind::Extra(extra))).to_owned(),
         Question::Extras => crate::fixtures::kinds::all()
             .filter(|kind| matches!(kind, Kind::Extra(_)))
             .count()
@@ -74,8 +79,8 @@ fn subject(question: Input) -> Value {
             .map(|field| {
                 format!(
                     "{}:{}",
-                    u16::from(ryo_language::FieldCode::from(field)),
-                    <&str>::from(ryo_language::NameText::from(field))
+                    u16::from(FieldCode::from(field)),
+                    <&str>::from(NameText::from(field))
                 )
             })
             .collect::<Vec<_>>()
@@ -91,26 +96,59 @@ fn subject(question: Input) -> Value {
 }
 
 /// Compare the complete ordered vocabulary with the independent replay answer.
-fn check(service: &impl super::SyntaxServicePort) {
+fn check(service: &impl SyntaxServicePort) {
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
+    let mut builder = ryo_language::writer(&mut tree, Count::from(19_usize));
+    let field = FieldCode::from(0_u16);
+    let start = Offset::from(0_u32);
+    let end = Offset::from(4_u32);
+    builder.enter_node(KindBits::from(Kind::Node(Node::JsonText)), field, start);
+    builder.token(KindBits::from(Kind::Token(Token::Null)), field, start, end);
+    builder.leave_node(end);
+    let table = ryo_language::finished(&mut builder);
+    let root = Position::from(0_u32);
+    let token = Position::from(1_u32);
+    let text = ByteSlice::from(b"null".as_slice());
+    let short = ByteSlice::from(b"nul".as_slice());
+    assert_eq!(
+        service.node(FileId::from(2_u32), token),
+        NodeId::from(0x2_0000_0001_u64)
+    );
+    assert_eq!(service.kind(table, root), NameText::from("json-text"));
+    assert_eq!(service.token_text(table, text, token), text);
+    assert_eq!(service.token_text(table, text, root), ByteSlice::default());
+    assert_eq!(
+        service.token_text(table, short, token),
+        ByteSlice::default()
+    );
     let expected = include_str!("../../../tests/fixtures/vocabulary/expected.txt")
         .lines()
-        .map(ryo_language::NameText::from)
+        .map(NameText::from)
         .collect::<Vec<_>>();
-    let names = service.vocabulary();
-    assert_eq!(names.kinds.0, expected);
-    assert_eq!(
-        names.fields.0,
-        ["none", "name", "value"].map(ryo_language::NameText::from)
-    );
-    assert_eq!(names.fixed.0, Vec::<ryo_language::NameText<'_>>::new());
+    let vocabulary = ryo_language::WalkVocabulary {
+        kinds: ryo_language::WalkKinds(expected),
+        fields: ryo_language::FieldNames(["none", "name", "value"].map(NameText::from).to_vec()),
+        fixed: ryo_language::FixedNames(Vec::new()),
+    };
+    assert_eq!(service.vocabulary(), vocabulary);
 }
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(crate::fixtures::contract::QuietKit));
+    check(&super::factory::new(
+        crate::fixtures::contract::QuietKit,
+        ryo_language::CellsService,
+    ));
     let point = ryo_replay::PointProbe::new("ryo_json::domain::syntax::service::kind_names");
     point
-        .verify_once(|| check(&super::factory::new(point.worker())))
+        .verify_once(|| {
+            check(&super::factory::new(
+                point.worker(),
+                ryo_language::CellsService,
+            ));
+        })
         .expect("one vocabulary build");
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

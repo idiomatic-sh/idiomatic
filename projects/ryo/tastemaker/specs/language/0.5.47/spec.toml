@@ -314,7 +314,7 @@ pub(crate) fn new<I, S, L, V>(
 ) -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>
 where
     I: ryo_language::Instruments,
-    S: ryo_language::walk::interface::SyntaxOutboundPort<I> + 'static,
+    S: ryo_language::walk::interface::SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     V: super::readers::fills::interface::FillsServicePort<I>,
 {
@@ -1049,7 +1049,10 @@ impl<I: Instruments, C: Cells> SyntaxServicePort for SyntaxService<I, C> {
             || {
                 if table.form_of(at) == ElementForm::Token {
                     let span = table.span_of(at);
-                    ByteSlice::from(<&[u8]>::from(source).get(usize::from(span.start)..usize::from(span.end)).unwrap_or_default())
+                    let (Ok(from), Ok(to)) = (usize::try_from(u32::from(span.start)), usize::try_from(u32::from(span.end))) else {
+                        return ByteSlice::default();
+                    };
+                    ByteSlice::from(<&[u8]>::from(source).get(from..to).unwrap_or_default())
                 } else {
                     ByteSlice::from([].as_slice())
                 }
@@ -1151,11 +1154,24 @@ pub(crate) enum Kind {
     Extra(Extra),
 }
 
+/// The unrecognized suffix, if any, for this file.
+#[derive(Default)]
+pub(crate) struct ParserScratch {
+    pub(crate) unread: Option<ryo_language::ByteSpan>,
+}
+
+/// Reusable file storage for the worker.
+#[derive(Default)]
+pub(crate) struct Scratch {
+    pub(crate) parser: ParserScratch,
+    pub(crate) pending: Vec<ryo_language::Position>,
+}
+
 /// Data lent to relation items during the current visit.
 #[derive(Debug)]
-pub(crate) struct DemoFile<'f> {
+pub(crate) struct RelationFile<'f, I> {
     /// Finished tree for this file.
-    pub(crate) table: &'f ryo_language::TreeView<'f>,
+    pub(crate) table: &'f ryo_language::FileTree<I>,
     /// Raw source bytes.
     pub(crate) source: ryo_language::ByteSlice<'f>,
     /// Source identifier.
@@ -1678,7 +1694,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::syntax::types::RelationFile;
-use ryo_language::walk::interface::SyntaxOutboundPort;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{FileTreeWriter, Fillers, ParsedFile, ParsedVisitServicePort};
@@ -1689,6 +1705,14 @@ use ryo_language::{
     count_from_le_bytes,
 };
 use strum::EnumCount as _;
+
+impl ryo_language::walk::interface::WalkScratch for crate::domain::syntax::types::Scratch {
+    fn reset_after_file(&mut self) {
+        self.parser.unread = None;
+        self.pending.clear();
+        self.pending.shrink_to(4096);
+    }
+}
 
 /// The worker-bound implementation of the provider's walk.
 pub(super) struct WalkProviderService<P> {
@@ -1735,7 +1759,7 @@ macro_rules! forward {
 impl<S, I, L, V> Fillers for WalkProviderService<WalkPorts<S, I, L, V>>
 where
     I: Instruments,
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
 {
@@ -1781,7 +1805,7 @@ where
 
 impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
     V: FillsServicePort<I>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -1869,7 +1893,7 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
 
 impl<S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, I, L, V>>, C>
 where
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
     C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,
@@ -1879,10 +1903,17 @@ where
         let provider = self.provider;
         let tree = &mut *self.tree;
         let scratch = &mut *self.scratch;
-        let (finished_tree, mut model) = provider.ports.instruments.measure(
+        provider.ports.instruments.measure(
             ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
-            || provider.ports.syntax.read(request, tree, scratch),
+            || S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.parser)).read(&request),
         )?;
+        let finished_tree = ryo_language::finished(tree);
+        let mut model = RelationFile {
+            table: finished_tree,
+            source: request.source,
+            file: request.file,
+            pending: &mut scratch.pending,
+        };
         self.visit.visit(ParsedFile {
             tree: finished_tree,
             request,
@@ -2114,15 +2145,11 @@ mod types;
 mod adapter_test;
 '''
 files.'demo/src/outbound/syntax/adapters/demo_parser/factory.rs' = '''
-//! Bind the syntax worker to its instruments and writer.
-use ryo_language::walk::interface::SyntaxOutboundPort;
-
-pub(crate) fn new<I, W>(instruments: I, writer: W) -> impl SyntaxOutboundPort<I>
+pub(crate) fn new<I>(instruments: I) -> impl ryo_language::walk::interface::SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>
 where
     I: ryo_language::Instruments,
-    W: ryo_language::TreeWriteServicePort<I>,
 {
-    super::adapter::SyntaxDemoParserAdapter::new(instruments, writer)
+    super::adapter::SyntaxDemoParserAdapter::new(instruments)
 }
 '''
 files.'demo/src/outbound/syntax/adapters/demo_parser/adapter.rs' = '''
@@ -2130,42 +2157,57 @@ files.'demo/src/outbound/syntax/adapters/demo_parser/adapter.rs' = '''
 //! file is the root node and the text the library read is its token; bytes past the last valid UTF-8 are text it could not read, and
 //! the library's names stop in the schemas: what leaves is the language's own `Kind`.
 
-use ryo_language::{FieldCode, NameText, Offset, TreeWriteServicePort};
+use ryo_language::{FieldCode, NameText, Offset, TreeWrite as _};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::kind_bits;
 use crate::domain::syntax::types::Kind;
-use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::{ParsedFile, WalkError, WalkRequest};
 use super::constants::NOT_UTF8;
 use super::schemas::piece_kind;
 use super::types::Piece;
 
-/// The `demo_parser` syntax adapter.
-#[derive(Debug)]
-pub(super) struct SyntaxDemoParserAdapter<I, W> {
+use crate::domain::syntax::types::ParserScratch;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
+use ryo_language::{FileTreeWriter, Instruments, WalkError, WalkRequest};
+
+/// Parser configuration shared across visits by one worker.
+pub(super) struct SyntaxDemoParserAdapter<I> {
     instruments: I,
-    writer: W,
 }
 
-impl<I, W> SyntaxDemoParserAdapter<I, W> {
-    /// Bind the worker's writer and the kit selected by the provider.
-    pub(super) const fn new(instruments: I, writer: W) -> Self {
-        Self { instruments, writer }
+impl<I> SyntaxDemoParserAdapter<I> {
+    /// Bind the worker's recorder.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
 }
 
-impl<I, W> SyntaxOutboundPort<I> for SyntaxDemoParserAdapter<I, W>
-where
-    I: ryo_language::Instruments,
-    W: TreeWriteServicePort<I>,
-{
-    type Model<'a> = () where Self: 'a;
+impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxDemoParserAdapter<I> {
+    type Scratch = ParserScratch;
+    type Reader<'a, 'tree: 'a> = SyntaxDemoParserReader<'a, 'tree, I>;
+}
 
-    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError> {
+/// The writer and parser scratch are borrowed only for this visit.
+pub(super) struct SyntaxDemoParserReader<'a, 'tree, I> {
+    worker: &'a SyntaxDemoParserAdapter<I>,
+    writer: &'a mut FileTreeWriter<'tree, I>,
+    scratch: &'a mut ParserScratch,
+}
+
+impl<'a, 'tree, I> From<(&'a SyntaxDemoParserAdapter<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch)>
+    for SyntaxDemoParserReader<'a, 'tree, I>
+{
+    fn from(
+        (worker, writer, scratch): (&'a SyntaxDemoParserAdapter<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch),
+    ) -> Self {
+        Self { worker, writer, scratch }
+    }
+}
+
+impl<I: Instruments> SyntaxReadServicePort for SyntaxDemoParserReader<'_, '_, I> {
+    fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
-        let builder = &mut self.writer;
-        builder.begin();
-        let mark = self.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxDemoParserAdapter.read)).into());
+        let builder = &mut *self.writer;
+        let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxDemoParserAdapter.read)).into());
         let readable = match std::str::from_utf8(bytes) {
             Ok(text) => text.len(),
             Err(error) => error.valid_up_to(),
@@ -2178,13 +2220,14 @@ where
         if valid > start {
             builder.token(kind_bits(piece_kind(Piece::Text)), field, start, valid);
         }
-        if valid < length {
-            builder.token(kind_bits(Kind::Extra(Extra::Error)), field, valid, length);
-            builder.diagnose(valid, length, NameText::from(NOT_UTF8));
+        self.scratch.unread = (valid < length).then_some(ryo_language::ByteSpan { start: valid, end: length });
+        if let Some(span) = self.scratch.unread {
+            builder.token(kind_bits(Kind::Extra(Extra::Error)), field, span.start, span.end);
+            builder.diagnose(span.start, span.end, NameText::from(NOT_UTF8));
         }
         builder.leave_node(length);
-        self.instruments.leave(mark, &[]);
-        Ok(ParsedFile { request, tree: builder.finished(), model: () })
+        self.worker.instruments.leave(mark, &[]);
+        Ok(())
     }
 }
 '''
@@ -2192,10 +2235,9 @@ files.'demo/src/outbound/syntax/adapters/demo_parser/adapter_test.rs' = '''
 //! The `demo_parser` adapter of the syntax port: the port's contract rows run through it, then the cases specific to it.
 
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{FileTreeFactory, FileTrees as _};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::kind_name;
-use crate::outbound::syntax::fixtures::contract::{check, elements_of, output};
+use crate::outbound::syntax::fixtures::contract::{check, elements_of};
 
 /// Compare source text or the pinned standard with a complete preorder sequence.
 enum Input {
@@ -2246,9 +2288,8 @@ fn subject(input: Input) -> Value {
             (pinned.as_str(), expected)
         }
     };
-    let mut tree = FileTreeFactory::new(QuietKit).empty();
-    let mut adapter = super::factory::new(QuietKit, output(&mut tree));
-    let shown = elements_of(&mut adapter, text)
+    let adapter = super::factory::new(QuietKit);
+    let shown = elements_of(&adapter, text)
         .iter()
         .map(|(kind, _)| <&str>::from(kind_name(*kind)))
         .collect::<Vec<_>>()
@@ -2258,9 +2299,8 @@ fn subject(input: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    let mut tree = FileTreeFactory::new(QuietKit).empty();
-    let mut adapter = super::factory::new(QuietKit, output(&mut tree));
-    check(&mut adapter);
+    let adapter = super::factory::new(QuietKit);
+    check(&adapter);
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 '''
@@ -2484,15 +2524,17 @@ pub(crate) mod library;
 files.'demo/src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use ryo_language::{ByteSlice, FieldRequest, FileId, SourcePath, TreeView, WalkError, WalkRequest};
+use ryo_language::{ByteSlice, FieldRequest, FileId, SourcePath, WalkError, WalkRequest};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{Count, FileTree, Position, TreeRead as _, TreeWriteServicePort, writer};
+use ryo_language::{Position, TreeRead as _};
+
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::ParserScratch;
 use crate::domain::tokens::types::Token;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
+use ryo_language::{Count, FileTree, FileTreeFactory, FileTrees as _, finished, writer};
 use strum::EnumCount as _;
-
-use ryo_language::walk::interface::SyntaxOutboundPort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
 /// What a row of the contract is given: demo text.
@@ -2528,7 +2570,7 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// Check root identity, parent order and subtree containment.
-fn well_formed(tree: TreeView<'_>) -> bool {
+fn well_formed(tree: &FileTree<QuietKit>) -> bool {
     let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
     count > 0 && (0..count).map(Position::from).all(|at| {
         let end = tree.subtree_end_of(at);
@@ -2541,27 +2583,40 @@ fn well_formed(tree: TreeView<'_>) -> bool {
     })
 }
 
-/// Exercise the same cases for real and fake implementations.
-pub(crate) fn check(adapter: &mut impl SyntaxOutboundPort<QuietKit>) {
+/// Reuse worker storage while binding a fresh tree writer for each file.
+pub(crate) fn parse<S>(
+    adapter: &S,
+    tree: &mut FileTree<QuietKit>,
+    scratch: &mut ParserScratch,
+    request: &WalkRequest<'_>,
+) -> Result<(), WalkError>
+where
+    S: SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
+{
+    let mut output = writer(tree, Count::from(Node::COUNT + Token::COUNT + Extra::COUNT));
+    S::Reader::from((adapter, &mut output, scratch)).read(request)?;
+    let _published = finished(&mut output);
+    Ok(())
+}
+
+/// Compare each implementation with the same independent answers.
+pub(crate) fn check(adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>) {
+    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    let mut scratch = ParserScratch::default();
     run(CASES, Word::Succeeds, |request| {
-        let parsed = adapter.read(request)?;
-        assert_eq!(parsed.request, request);
-        Ok(well_formed(parsed.tree))
+        parse(adapter, &mut tree, &mut scratch, &request)?;
+        Ok(well_formed(&tree))
     });
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }
 
-/// Bind a writer for a syntax contract worker.
-pub(crate) fn output(tree: &mut FileTree<QuietKit>) -> impl TreeWriteServicePort<QuietKit> + '_ {
-    writer(tree, Count::from(Node::COUNT + Token::COUNT + Extra::COUNT))
-}
-
 /// Return kinds and source slices in preorder.
 pub(crate) fn elements_of(
-    adapter: &mut impl SyntaxOutboundPort<QuietKit>,
+    adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let tree = adapter.read(request(source)).expect("parse the syntax fixture").tree;
+    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    parse(adapter, &mut tree, &mut ParserScratch::default(), &request(source)).expect("parse the syntax fixture");
     let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
     (0..count).map(Position::from).map(|at| {
         let span = tree.span_of(at);
@@ -2574,39 +2629,63 @@ pub(crate) fn elements_of(
 files.'demo/src/outbound/syntax/fixtures/fake.rs' = '''
 //! The fake of the `syntax` port: what the language's tests stand in for it with.
 
-use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::{ParsedFile, WalkError, WalkRequest};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{FieldCode, Offset, TreeWriteServicePort};
+use ryo_language::{FieldCode, Offset, TreeWrite as _};
 
-/// What the language's tests stand in for `syntax` with: it reads any text as a file holding one token, the whole text.
-pub(crate) struct SyntaxFake<W> {
-    writer: W,
+use crate::domain::syntax::types::ParserScratch;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
+use ryo_language::{FileTreeWriter, Instruments, WalkError, WalkRequest};
+
+/// Parser configuration shared across visits by one worker.
+pub(crate) struct SyntaxFake<I> {
+    instruments: I,
 }
 
-impl<W> SyntaxFake<W> {
-    /// Use the test worker's writer.
-    pub(crate) const fn new(writer: W) -> Self {
-        Self { writer }
+impl<I> SyntaxFake<I> {
+    /// Bind the worker's recorder.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments, W: TreeWriteServicePort<I>> SyntaxOutboundPort<I> for SyntaxFake<W> {
-    type Model<'a> = () where Self: 'a;
+impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake<I> {
+    type Scratch = ParserScratch;
+    type Reader<'a, 'tree: 'a> = SyntaxFakeReader<'a, 'tree, I>;
+}
 
-    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError> {
+/// The writer and parser scratch are borrowed only for this visit.
+pub(crate) struct SyntaxFakeReader<'a, 'tree, I> {
+    worker: &'a SyntaxFake<I>,
+    writer: &'a mut FileTreeWriter<'tree, I>,
+    scratch: &'a mut ParserScratch,
+}
+
+impl<'a, 'tree, I> From<(&'a SyntaxFake<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch)>
+    for SyntaxFakeReader<'a, 'tree, I>
+{
+    fn from(
+        (worker, writer, scratch): (&'a SyntaxFake<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch),
+    ) -> Self {
+        Self { worker, writer, scratch }
+    }
+}
+
+impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
+    fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
-        let builder = &mut self.writer;
-        builder.begin();
+        let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxFake.read)).into());
+        let builder = &mut *self.writer;
+        self.scratch.unread = None;
         let end = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         builder.enter_node(kind_bits(Kind::Node(Node::SourceFile)), FieldCode::from(0_u16), start);
         builder.token(kind_bits(Kind::Token(Token::Text)), FieldCode::from(0_u16), start, end);
         builder.leave_node(end);
-        Ok(ParsedFile { request, tree: builder.finished(), model: () })
+        self.worker.instruments.leave(mark, &[]);
+        Ok(())
     }
 }
 
@@ -2618,14 +2697,12 @@ files.'demo/src/outbound/syntax/fixtures/fake_test.rs' = '''
 //! The `syntax` port's fake runs the port's contract.
 
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{FileTreeFactory, FileTrees as _};
-use super::super::contract::{check, output};
+use super::super::contract::check;
 use super::SyntaxFake;
 
 #[test]
 fn succeeds() {
-    let mut tree = FileTreeFactory::new(QuietKit).empty();
-    check(&mut SyntaxFake::new(output(&mut tree)));
+    check(&SyntaxFake::new(QuietKit));
 }
 '''
 files.'demo/src/outbound/syntax/fixtures/library.rs' = '''
@@ -13851,7 +13928,10 @@ impl<I: Instruments, C: Cells> SyntaxServicePort for SyntaxService<I, C> {
             || {
                 if table.form_of(at) == ElementForm::Token {
                     let span = table.span_of(at);
-                    ByteSlice::from(<&[u8]>::from(source).get(usize::from(span.start)..usize::from(span.end)).unwrap_or_default())
+                    let (Ok(from), Ok(to)) = (usize::try_from(u32::from(span.start)), usize::try_from(u32::from(span.end))) else {
+                        return ByteSlice::default();
+                    };
+                    ByteSlice::from(<&[u8]>::from(source).get(from..to).unwrap_or_default())
                 } else {
                     ByteSlice::from([].as_slice())
                 }
@@ -14439,42 +14519,57 @@ given.files.'demo/src/outbound/syntax/adapters/demo_parser/adapter.rs' = '''
 //! file is the root node and the text the library read is its token; bytes past the last valid UTF-8 are text it could not read, and
 //! the library's names stop in the schemas: what leaves is the language's own `Kind`.
 
-use ryo_language::{FieldCode, NameText, Offset, TreeWriteServicePort};
+use ryo_language::{FieldCode, NameText, Offset, TreeWrite as _};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::kind_bits;
 use crate::domain::syntax::types::Kind;
-use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::{ParsedFile, WalkError, WalkRequest};
 use super::constants::NOT_UTF8;
 use super::schemas::piece_kind;
 use super::types::Piece;
 
-/// The `demo_parser` syntax adapter.
-#[derive(Debug)]
-pub(super) struct SyntaxDemoParserAdapter<I, W> {
+use crate::domain::syntax::types::ParserScratch;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
+use ryo_language::{FileTreeWriter, Instruments, WalkError, WalkRequest};
+
+/// Parser configuration shared across visits by one worker.
+pub(super) struct SyntaxDemoParserAdapter<I> {
     instruments: I,
-    writer: W,
 }
 
-impl<I, W> SyntaxDemoParserAdapter<I, W> {
-    /// Bind the worker's writer and the kit selected by the provider.
-    pub(super) const fn new(instruments: I, writer: W) -> Self {
-        Self { instruments, writer }
+impl<I> SyntaxDemoParserAdapter<I> {
+    /// Bind the worker's recorder.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
 }
 
-impl<I, W> SyntaxOutboundPort<I> for SyntaxDemoParserAdapter<I, W>
-where
-    I: ryo_language::Instruments,
-    W: TreeWriteServicePort<I>,
-{
-    type Model<'a> = () where Self: 'a;
+impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxDemoParserAdapter<I> {
+    type Scratch = ParserScratch;
+    type Reader<'a, 'tree: 'a> = SyntaxDemoParserReader<'a, 'tree, I>;
+}
 
-    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError> {
+/// The writer and parser scratch are borrowed only for this visit.
+pub(super) struct SyntaxDemoParserReader<'a, 'tree, I> {
+    worker: &'a SyntaxDemoParserAdapter<I>,
+    writer: &'a mut FileTreeWriter<'tree, I>,
+    scratch: &'a mut ParserScratch,
+}
+
+impl<'a, 'tree, I> From<(&'a SyntaxDemoParserAdapter<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch)>
+    for SyntaxDemoParserReader<'a, 'tree, I>
+{
+    fn from(
+        (worker, writer, scratch): (&'a SyntaxDemoParserAdapter<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch),
+    ) -> Self {
+        Self { worker, writer, scratch }
+    }
+}
+
+impl<I: Instruments> SyntaxReadServicePort for SyntaxDemoParserReader<'_, '_, I> {
+    fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
-        let builder = &mut self.writer;
-        builder.begin();
-        let mark = self.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxDemoParserAdapter.read)).into());
+        let builder = &mut *self.writer;
+        let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxDemoParserAdapter.read)).into());
         let readable = match std::str::from_utf8(bytes) {
             Ok(text) => text.len(),
             Err(error) => error.valid_up_to(),
@@ -14487,13 +14582,14 @@ where
         if valid > start {
             builder.token(kind_bits(piece_kind(Piece::Text)), field, start, valid);
         }
-        if valid < length {
-            builder.token(kind_bits(Kind::Extra(Extra::Error)), field, valid, length);
-            builder.diagnose(valid, length, NameText::from(NOT_UTF8));
+        self.scratch.unread = (valid < length).then_some(ryo_language::ByteSpan { start: valid, end: length });
+        if let Some(span) = self.scratch.unread {
+            builder.token(kind_bits(Kind::Extra(Extra::Error)), field, span.start, span.end);
+            builder.diagnose(span.start, span.end, NameText::from(NOT_UTF8));
         }
         builder.leave_node(length);
-        self.instruments.leave(mark, &[]);
-        Ok(ParsedFile { request, tree: builder.finished(), model: () })
+        self.worker.instruments.leave(mark, &[]);
+        Ok(())
     }
 }
 
@@ -17589,7 +17685,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::syntax::types::RelationFile;
-use ryo_language::walk::interface::SyntaxOutboundPort;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{FileTreeWriter, Fillers, ParsedFile, ParsedVisitServicePort};
@@ -17600,6 +17696,14 @@ use ryo_language::{
     count_from_le_bytes,
 };
 use strum::EnumCount as _;
+
+impl ryo_language::walk::interface::WalkScratch for crate::domain::syntax::types::Scratch {
+    fn reset_after_file(&mut self) {
+        self.parser.unread = None;
+        self.pending.clear();
+        self.pending.shrink_to(4096);
+    }
+}
 
 /// The worker-bound implementation of the provider's walk.
 pub(super) struct WalkProviderService<P> {
@@ -17646,7 +17750,7 @@ macro_rules! forward {
 impl<S, I, L, V> Fillers for WalkProviderService<WalkPorts<S, I, L, V>>
 where
     I: Instruments,
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
 {
@@ -17692,7 +17796,7 @@ where
 
 impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
     V: FillsServicePort<I>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -17780,7 +17884,7 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
 
 impl<S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, I, L, V>>, C>
 where
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
     C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,
@@ -17790,10 +17894,17 @@ where
         let provider = self.provider;
         let tree = &mut *self.tree;
         let scratch = &mut *self.scratch;
-        let (finished_tree, mut model) = provider.ports.instruments.measure(
+        provider.ports.instruments.measure(
             ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
-            || provider.ports.syntax.read(request, tree, scratch),
+            || S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.parser)).read(&request),
         )?;
+        let finished_tree = ryo_language::finished(tree);
+        let mut model = RelationFile {
+            table: finished_tree,
+            source: request.source,
+            file: request.file,
+            pending: &mut scratch.pending,
+        };
         self.visit.visit(ParsedFile {
             tree: finished_tree,
             request,
@@ -18029,42 +18140,57 @@ given.files.'demo/src/outbound/syntax/adapters/demo_parser/adapter.rs' = '''
 //! file is the root node and the text the library read is its token; bytes past the last valid UTF-8 are text it could not read, and
 //! the library's names stop in the schemas: what leaves is the language's own `Kind`.
 
-use ryo_language::{FieldCode, NameText, Offset, TreeWriteServicePort};
+use ryo_language::{FieldCode, NameText, Offset, TreeWrite as _};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::kind_bits;
 use crate::domain::syntax::types::Kind;
-use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::{ParsedFile, WalkError, WalkRequest};
 use super::constants::NOT_UTF8;
 use super::schemas::piece_kind;
 use super::types::Piece;
 
-/// The `demo_parser` syntax adapter.
-#[derive(Debug)]
-pub(super) struct SyntaxDemoParserAdapter<I, W> {
+use crate::domain::syntax::types::ParserScratch;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
+use ryo_language::{FileTreeWriter, Instruments, WalkError, WalkRequest};
+
+/// Parser configuration shared across visits by one worker.
+pub(super) struct SyntaxDemoParserAdapter<I> {
     instruments: I,
-    writer: W,
 }
 
-impl<I, W> SyntaxDemoParserAdapter<I, W> {
-    /// Bind the worker's writer and the kit selected by the provider.
-    pub(super) const fn new(instruments: I, writer: W) -> Self {
-        Self { instruments, writer }
+impl<I> SyntaxDemoParserAdapter<I> {
+    /// Bind the worker's recorder.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
 }
 
-impl<I, W> SyntaxOutboundPort<I> for SyntaxDemoParserAdapter<I, W>
-where
-    I: ryo_language::Instruments,
-    W: TreeWriteServicePort<I>,
-{
-    type Model<'a> = () where Self: 'a;
+impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxDemoParserAdapter<I> {
+    type Scratch = ParserScratch;
+    type Reader<'a, 'tree: 'a> = SyntaxDemoParserReader<'a, 'tree, I>;
+}
 
-    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError> {
+/// The writer and parser scratch are borrowed only for this visit.
+pub(super) struct SyntaxDemoParserReader<'a, 'tree, I> {
+    worker: &'a SyntaxDemoParserAdapter<I>,
+    writer: &'a mut FileTreeWriter<'tree, I>,
+    scratch: &'a mut ParserScratch,
+}
+
+impl<'a, 'tree, I> From<(&'a SyntaxDemoParserAdapter<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch)>
+    for SyntaxDemoParserReader<'a, 'tree, I>
+{
+    fn from(
+        (worker, writer, scratch): (&'a SyntaxDemoParserAdapter<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch),
+    ) -> Self {
+        Self { worker, writer, scratch }
+    }
+}
+
+impl<I: Instruments> SyntaxReadServicePort for SyntaxDemoParserReader<'_, '_, I> {
+    fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
-        let builder = &mut self.writer;
-        builder.begin();
-        let mark = self.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxDemoParserAdapter.read)).into());
+        let builder = &mut *self.writer;
+        let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxDemoParserAdapter.read)).into());
         let readable = match std::str::from_utf8(bytes) {
             Ok(text) => text.len(),
             Err(error) => error.valid_up_to(),
@@ -18077,13 +18203,14 @@ where
         if valid > start {
             builder.token(kind_bits(piece_kind(Piece::Text)), field, start, valid);
         }
-        if valid < length {
-            builder.token(kind_bits(Kind::Extra(Extra::Error)), field, valid, length);
-            builder.diagnose(valid, length, NameText::from(NOT_UTF8));
+        self.scratch.unread = (valid < length).then_some(ryo_language::ByteSpan { start: valid, end: length });
+        if let Some(span) = self.scratch.unread {
+            builder.token(kind_bits(Kind::Extra(Extra::Error)), field, span.start, span.end);
+            builder.diagnose(span.start, span.end, NameText::from(NOT_UTF8));
         }
         builder.leave_node(length);
-        self.instruments.leave(mark, &[]);
-        Ok(ParsedFile { request, tree: builder.finished(), model: () })
+        self.worker.instruments.leave(mark, &[]);
+        Ok(())
     }
 }
 '''
@@ -18097,15 +18224,17 @@ pub(crate) mod library;
 given.files.'demo/src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use ryo_language::{ByteSlice, FieldRequest, FileId, SourcePath, TreeView, WalkError, WalkRequest};
+use ryo_language::{ByteSlice, FieldRequest, FileId, SourcePath, WalkError, WalkRequest};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{Count, FileTree, Position, TreeRead as _, TreeWriteServicePort, writer};
+use ryo_language::{Position, TreeRead as _};
+
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::ParserScratch;
 use crate::domain::tokens::types::Token;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
+use ryo_language::{Count, FileTree, FileTreeFactory, FileTrees as _, finished, writer};
 use strum::EnumCount as _;
-
-use ryo_language::walk::interface::SyntaxOutboundPort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
 /// What a row of the contract is given: demo text.
@@ -18141,7 +18270,7 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// Check root identity, parent order and subtree containment.
-fn well_formed(tree: TreeView<'_>) -> bool {
+fn well_formed(tree: &FileTree<QuietKit>) -> bool {
     let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
     count > 0 && (0..count).map(Position::from).all(|at| {
         let end = tree.subtree_end_of(at);
@@ -18154,27 +18283,40 @@ fn well_formed(tree: TreeView<'_>) -> bool {
     })
 }
 
-/// Exercise the same cases for real and fake implementations.
-pub(crate) fn check(adapter: &mut impl SyntaxOutboundPort<QuietKit>) {
+/// Reuse worker storage while binding a fresh tree writer for each file.
+pub(crate) fn parse<S>(
+    adapter: &S,
+    tree: &mut FileTree<QuietKit>,
+    scratch: &mut ParserScratch,
+    request: &WalkRequest<'_>,
+) -> Result<(), WalkError>
+where
+    S: SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
+{
+    let mut output = writer(tree, Count::from(Node::COUNT + Token::COUNT + Extra::COUNT));
+    S::Reader::from((adapter, &mut output, scratch)).read(request)?;
+    let _published = finished(&mut output);
+    Ok(())
+}
+
+/// Compare each implementation with the same independent answers.
+pub(crate) fn check(adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>) {
+    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    let mut scratch = ParserScratch::default();
     run(CASES, Word::Succeeds, |request| {
-        let parsed = adapter.read(request)?;
-        assert_eq!(parsed.request, request);
-        Ok(well_formed(parsed.tree))
+        parse(adapter, &mut tree, &mut scratch, &request)?;
+        Ok(well_formed(&tree))
     });
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }
 
-/// Bind a writer for a syntax contract worker.
-pub(crate) fn output(tree: &mut FileTree<QuietKit>) -> impl TreeWriteServicePort<QuietKit> + '_ {
-    writer(tree, Count::from(Node::COUNT + Token::COUNT + Extra::COUNT))
-}
-
 /// Return kinds and source slices in preorder.
 pub(crate) fn elements_of(
-    adapter: &mut impl SyntaxOutboundPort<QuietKit>,
+    adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let tree = adapter.read(request(source)).expect("parse the syntax fixture").tree;
+    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    parse(adapter, &mut tree, &mut ParserScratch::default(), &request(source)).expect("parse the syntax fixture");
     let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
     (0..count).map(Position::from).map(|at| {
         let span = tree.span_of(at);
@@ -18187,39 +18329,63 @@ pub(crate) fn elements_of(
 given.files.'demo/src/outbound/syntax/fixtures/fake.rs' = '''
 //! The fake of the `syntax` port: what the language's tests stand in for it with.
 
-use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::{ParsedFile, WalkError, WalkRequest};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{FieldCode, Offset, TreeWriteServicePort};
+use ryo_language::{FieldCode, Offset, TreeWrite as _};
 
-/// What the language's tests stand in for `syntax` with: it reads any text as a file holding one token, the whole text.
-pub(crate) struct SyntaxFake<W> {
-    writer: W,
+use crate::domain::syntax::types::ParserScratch;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
+use ryo_language::{FileTreeWriter, Instruments, WalkError, WalkRequest};
+
+/// Parser configuration shared across visits by one worker.
+pub(crate) struct SyntaxFake<I> {
+    instruments: I,
 }
 
-impl<W> SyntaxFake<W> {
-    /// Use the test worker's writer.
-    pub(crate) const fn new(writer: W) -> Self {
-        Self { writer }
+impl<I> SyntaxFake<I> {
+    /// Bind the worker's recorder.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments, W: TreeWriteServicePort<I>> SyntaxOutboundPort<I> for SyntaxFake<W> {
-    type Model<'a> = () where Self: 'a;
+impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake<I> {
+    type Scratch = ParserScratch;
+    type Reader<'a, 'tree: 'a> = SyntaxFakeReader<'a, 'tree, I>;
+}
 
-    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError> {
+/// The writer and parser scratch are borrowed only for this visit.
+pub(crate) struct SyntaxFakeReader<'a, 'tree, I> {
+    worker: &'a SyntaxFake<I>,
+    writer: &'a mut FileTreeWriter<'tree, I>,
+    scratch: &'a mut ParserScratch,
+}
+
+impl<'a, 'tree, I> From<(&'a SyntaxFake<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch)>
+    for SyntaxFakeReader<'a, 'tree, I>
+{
+    fn from(
+        (worker, writer, scratch): (&'a SyntaxFake<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch),
+    ) -> Self {
+        Self { worker, writer, scratch }
+    }
+}
+
+impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
+    fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
-        let builder = &mut self.writer;
-        builder.begin();
+        let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxFake.read)).into());
+        let builder = &mut *self.writer;
+        self.scratch.unread = None;
         let end = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         builder.enter_node(kind_bits(Kind::Node(Node::SourceFile)), FieldCode::from(0_u16), start);
         builder.token(kind_bits(Kind::Token(Token::Text)), FieldCode::from(0_u16), start, end);
         builder.leave_node(end);
-        Ok(ParsedFile { request, tree: builder.finished(), model: () })
+        self.worker.instruments.leave(mark, &[]);
+        Ok(())
     }
 }
 
@@ -18349,7 +18515,7 @@ The release or commit of the suite that is pinned here.
 '''
 then.only = ['idiomatic.ryo/language/thiserror-in-errors']
 then.findings = [
-  { rule = 'idiomatic.ryo/language/thiserror-in-errors', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 224 },
+  { rule = 'idiomatic.ryo/language/thiserror-in-errors', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 239 },
 ]
 
 [[scenarios]]
@@ -18482,7 +18648,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::syntax::types::RelationFile;
-use ryo_language::walk::interface::SyntaxOutboundPort;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{FileTreeWriter, Fillers, ParsedFile, ParsedVisitServicePort};
@@ -18493,6 +18659,14 @@ use ryo_language::{
     count_from_le_bytes,
 };
 use strum::EnumCount as _;
+
+impl ryo_language::walk::interface::WalkScratch for crate::domain::syntax::types::Scratch {
+    fn reset_after_file(&mut self) {
+        self.parser.unread = None;
+        self.pending.clear();
+        self.pending.shrink_to(4096);
+    }
+}
 
 /// The worker-bound implementation of the provider's walk.
 pub(super) struct WalkProviderService<P> {
@@ -18539,7 +18713,7 @@ macro_rules! forward {
 impl<S, I, L, V> Fillers for WalkProviderService<WalkPorts<S, I, L, V>>
 where
     I: Instruments,
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
 {
@@ -18585,7 +18759,7 @@ where
 
 impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
     V: FillsServicePort<I>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -18673,7 +18847,7 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
 
 impl<S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, I, L, V>>, C>
 where
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
     C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,
@@ -18683,10 +18857,17 @@ where
         let provider = self.provider;
         let tree = &mut *self.tree;
         let scratch = &mut *self.scratch;
-        let (finished_tree, mut model) = provider.ports.instruments.measure(
+        provider.ports.instruments.measure(
             ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
-            || provider.ports.syntax.read(request, tree, scratch),
+            || S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.parser)).read(&request),
         )?;
+        let finished_tree = ryo_language::finished(tree);
+        let mut model = RelationFile {
+            table: finished_tree,
+            source: request.source,
+            file: request.file,
+            pending: &mut scratch.pending,
+        };
         self.visit.visit(ParsedFile {
             tree: finished_tree,
             request,
@@ -18923,42 +19104,57 @@ given.files.'demo/src/outbound/syntax/adapters/demo_parser/adapter.rs' = '''
 //! file is the root node and the text the library read is its token; bytes past the last valid UTF-8 are text it could not read, and
 //! the library's names stop in the schemas: what leaves is the language's own `Kind`.
 
-use ryo_language::{FieldCode, NameText, Offset, TreeWriteServicePort};
+use ryo_language::{FieldCode, NameText, Offset, TreeWrite as _};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::kind_bits;
 use crate::domain::syntax::types::Kind;
-use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::{ParsedFile, WalkError, WalkRequest};
 use super::constants::NOT_UTF8;
 use super::schemas::piece_kind;
 use super::types::Piece;
 
-/// The `demo_parser` syntax adapter.
-#[derive(Debug)]
-pub(super) struct SyntaxDemoParserAdapter<I, W> {
+use crate::domain::syntax::types::ParserScratch;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
+use ryo_language::{FileTreeWriter, Instruments, WalkError, WalkRequest};
+
+/// Parser configuration shared across visits by one worker.
+pub(super) struct SyntaxDemoParserAdapter<I> {
     instruments: I,
-    writer: W,
 }
 
-impl<I, W> SyntaxDemoParserAdapter<I, W> {
-    /// Bind the worker's writer and the kit selected by the provider.
-    pub(super) const fn new(instruments: I, writer: W) -> Self {
-        Self { instruments, writer }
+impl<I> SyntaxDemoParserAdapter<I> {
+    /// Bind the worker's recorder.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
 }
 
-impl<I, W> SyntaxOutboundPort<I> for SyntaxDemoParserAdapter<I, W>
-where
-    I: ryo_language::Instruments,
-    W: TreeWriteServicePort<I>,
-{
-    type Model<'a> = () where Self: 'a;
+impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxDemoParserAdapter<I> {
+    type Scratch = ParserScratch;
+    type Reader<'a, 'tree: 'a> = SyntaxDemoParserReader<'a, 'tree, I>;
+}
 
-    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError> {
+/// The writer and parser scratch are borrowed only for this visit.
+pub(super) struct SyntaxDemoParserReader<'a, 'tree, I> {
+    worker: &'a SyntaxDemoParserAdapter<I>,
+    writer: &'a mut FileTreeWriter<'tree, I>,
+    scratch: &'a mut ParserScratch,
+}
+
+impl<'a, 'tree, I> From<(&'a SyntaxDemoParserAdapter<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch)>
+    for SyntaxDemoParserReader<'a, 'tree, I>
+{
+    fn from(
+        (worker, writer, scratch): (&'a SyntaxDemoParserAdapter<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch),
+    ) -> Self {
+        Self { worker, writer, scratch }
+    }
+}
+
+impl<I: Instruments> SyntaxReadServicePort for SyntaxDemoParserReader<'_, '_, I> {
+    fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
-        let builder = &mut self.writer;
-        builder.begin();
-        let mark = self.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxDemoParserAdapter.read)).into());
+        let builder = &mut *self.writer;
+        let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxDemoParserAdapter.read)).into());
         let readable = match std::str::from_utf8(bytes) {
             Ok(text) => text.len(),
             Err(error) => error.valid_up_to(),
@@ -18971,13 +19167,14 @@ where
         if valid > start {
             builder.token(kind_bits(piece_kind(Piece::Text)), field, start, valid);
         }
-        if valid < length {
-            builder.token(kind_bits(Kind::Extra(Extra::Error)), field, valid, length);
-            builder.diagnose(valid, length, NameText::from(NOT_UTF8));
+        self.scratch.unread = (valid < length).then_some(ryo_language::ByteSpan { start: valid, end: length });
+        if let Some(span) = self.scratch.unread {
+            builder.token(kind_bits(Kind::Extra(Extra::Error)), field, span.start, span.end);
+            builder.diagnose(span.start, span.end, NameText::from(NOT_UTF8));
         }
         builder.leave_node(length);
-        self.instruments.leave(mark, &[]);
-        Ok(ParsedFile { request, tree: builder.finished(), model: () })
+        self.worker.instruments.leave(mark, &[]);
+        Ok(())
     }
 }
 '''
@@ -18991,15 +19188,17 @@ pub(crate) mod library;
 given.files.'demo/src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use ryo_language::{ByteSlice, FieldRequest, FileId, SourcePath, TreeView, WalkError, WalkRequest};
+use ryo_language::{ByteSlice, FieldRequest, FileId, SourcePath, WalkError, WalkRequest};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{Count, FileTree, Position, TreeRead as _, TreeWriteServicePort, writer};
+use ryo_language::{Position, TreeRead as _};
+
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::ParserScratch;
 use crate::domain::tokens::types::Token;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
+use ryo_language::{Count, FileTree, FileTreeFactory, FileTrees as _, finished, writer};
 use strum::EnumCount as _;
-
-use ryo_language::walk::interface::SyntaxOutboundPort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
 /// What a row of the contract is given: demo text.
@@ -19035,7 +19234,7 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// Check root identity, parent order and subtree containment.
-fn well_formed(tree: TreeView<'_>) -> bool {
+fn well_formed(tree: &FileTree<QuietKit>) -> bool {
     let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
     count > 0 && (0..count).map(Position::from).all(|at| {
         let end = tree.subtree_end_of(at);
@@ -19048,27 +19247,40 @@ fn well_formed(tree: TreeView<'_>) -> bool {
     })
 }
 
-/// Exercise the same cases for real and fake implementations.
-pub(crate) fn check(adapter: &mut impl SyntaxOutboundPort<QuietKit>) {
+/// Reuse worker storage while binding a fresh tree writer for each file.
+pub(crate) fn parse<S>(
+    adapter: &S,
+    tree: &mut FileTree<QuietKit>,
+    scratch: &mut ParserScratch,
+    request: &WalkRequest<'_>,
+) -> Result<(), WalkError>
+where
+    S: SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
+{
+    let mut output = writer(tree, Count::from(Node::COUNT + Token::COUNT + Extra::COUNT));
+    S::Reader::from((adapter, &mut output, scratch)).read(request)?;
+    let _published = finished(&mut output);
+    Ok(())
+}
+
+/// Compare each implementation with the same independent answers.
+pub(crate) fn check(adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>) {
+    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    let mut scratch = ParserScratch::default();
     run(CASES, Word::Succeeds, |request| {
-        let parsed = adapter.read(request)?;
-        assert_eq!(parsed.request, request);
-        Ok(well_formed(parsed.tree))
+        parse(adapter, &mut tree, &mut scratch, &request)?;
+        Ok(well_formed(&tree))
     });
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }
 
-/// Bind a writer for a syntax contract worker.
-pub(crate) fn output(tree: &mut FileTree<QuietKit>) -> impl TreeWriteServicePort<QuietKit> + '_ {
-    writer(tree, Count::from(Node::COUNT + Token::COUNT + Extra::COUNT))
-}
-
 /// Return kinds and source slices in preorder.
 pub(crate) fn elements_of(
-    adapter: &mut impl SyntaxOutboundPort<QuietKit>,
+    adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let tree = adapter.read(request(source)).expect("parse the syntax fixture").tree;
+    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    parse(adapter, &mut tree, &mut ParserScratch::default(), &request(source)).expect("parse the syntax fixture");
     let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
     (0..count).map(Position::from).map(|at| {
         let span = tree.span_of(at);
@@ -19081,39 +19293,63 @@ pub(crate) fn elements_of(
 given.files.'demo/src/outbound/syntax/fixtures/fake.rs' = '''
 //! The fake of the `syntax` port: what the language's tests stand in for it with.
 
-use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::{ParsedFile, WalkError, WalkRequest};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{FieldCode, Offset, TreeWriteServicePort};
+use ryo_language::{FieldCode, Offset, TreeWrite as _};
 
-/// What the language's tests stand in for `syntax` with: it reads any text as a file holding one token, the whole text.
-pub(crate) struct SyntaxFake<W> {
-    writer: W,
+use crate::domain::syntax::types::ParserScratch;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
+use ryo_language::{FileTreeWriter, Instruments, WalkError, WalkRequest};
+
+/// Parser configuration shared across visits by one worker.
+pub(crate) struct SyntaxFake<I> {
+    instruments: I,
 }
 
-impl<W> SyntaxFake<W> {
-    /// Use the test worker's writer.
-    pub(crate) const fn new(writer: W) -> Self {
-        Self { writer }
+impl<I> SyntaxFake<I> {
+    /// Bind the worker's recorder.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments, W: TreeWriteServicePort<I>> SyntaxOutboundPort<I> for SyntaxFake<W> {
-    type Model<'a> = () where Self: 'a;
+impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake<I> {
+    type Scratch = ParserScratch;
+    type Reader<'a, 'tree: 'a> = SyntaxFakeReader<'a, 'tree, I>;
+}
 
-    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError> {
+/// The writer and parser scratch are borrowed only for this visit.
+pub(crate) struct SyntaxFakeReader<'a, 'tree, I> {
+    worker: &'a SyntaxFake<I>,
+    writer: &'a mut FileTreeWriter<'tree, I>,
+    scratch: &'a mut ParserScratch,
+}
+
+impl<'a, 'tree, I> From<(&'a SyntaxFake<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch)>
+    for SyntaxFakeReader<'a, 'tree, I>
+{
+    fn from(
+        (worker, writer, scratch): (&'a SyntaxFake<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch),
+    ) -> Self {
+        Self { worker, writer, scratch }
+    }
+}
+
+impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
+    fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
-        let builder = &mut self.writer;
-        builder.begin();
+        let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxFake.read)).into());
+        let builder = &mut *self.writer;
+        self.scratch.unread = None;
         let end = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         builder.enter_node(kind_bits(Kind::Node(Node::SourceFile)), FieldCode::from(0_u16), start);
         builder.token(kind_bits(Kind::Token(Token::Text)), FieldCode::from(0_u16), start, end);
         builder.leave_node(end);
-        Ok(ParsedFile { request, tree: builder.finished(), model: () })
+        self.worker.instruments.leave(mark, &[]);
+        Ok(())
     }
 }
 
@@ -19243,7 +19479,7 @@ The release or commit of the suite that is pinned here.
 '''
 then.only = ['idiomatic.ryo/language/error-shape']
 then.findings = [
-  { rule = 'idiomatic.ryo/language/error-shape', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 227 },
+  { rule = 'idiomatic.ryo/language/error-shape', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 242 },
 ]
 
 [[scenarios]]
@@ -19592,42 +19828,57 @@ given.files.'demo/src/outbound/syntax/adapters/demo_parser/adapter.rs' = '''
 //! file is the root node and the text the library read is its token; bytes past the last valid UTF-8 are text it could not read, and
 //! the library's names stop in the schemas: what leaves is the language's own `Kind`.
 
-use ryo_language::{FieldCode, NameText, Offset, TreeWriteServicePort};
+use ryo_language::{FieldCode, NameText, Offset, TreeWrite as _};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::kind_bits;
 use crate::domain::syntax::types::Kind;
-use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::{ParsedFile, WalkError, WalkRequest};
 use super::constants::NOT_UTF8;
 use super::schemas::piece_kind;
 use super::types::Piece;
 
-/// The `demo_parser` syntax adapter.
-#[derive(Debug)]
-pub(super) struct SyntaxDemoParserAdapter<I, W> {
+use crate::domain::syntax::types::ParserScratch;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
+use ryo_language::{FileTreeWriter, Instruments, WalkError, WalkRequest};
+
+/// Parser configuration shared across visits by one worker.
+pub(super) struct SyntaxDemoParserAdapter<I> {
     instruments: I,
-    writer: W,
 }
 
-impl<I, W> SyntaxDemoParserAdapter<I, W> {
-    /// Bind the worker's writer and the kit selected by the provider.
-    pub(super) const fn new(instruments: I, writer: W) -> Self {
-        Self { instruments, writer }
+impl<I> SyntaxDemoParserAdapter<I> {
+    /// Bind the worker's recorder.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
 }
 
-impl<I, W> SyntaxOutboundPort<I> for SyntaxDemoParserAdapter<I, W>
-where
-    I: ryo_language::Instruments,
-    W: TreeWriteServicePort<I>,
-{
-    type Model<'a> = () where Self: 'a;
+impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxDemoParserAdapter<I> {
+    type Scratch = ParserScratch;
+    type Reader<'a, 'tree: 'a> = SyntaxDemoParserReader<'a, 'tree, I>;
+}
 
-    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError> {
+/// The writer and parser scratch are borrowed only for this visit.
+pub(super) struct SyntaxDemoParserReader<'a, 'tree, I> {
+    worker: &'a SyntaxDemoParserAdapter<I>,
+    writer: &'a mut FileTreeWriter<'tree, I>,
+    scratch: &'a mut ParserScratch,
+}
+
+impl<'a, 'tree, I> From<(&'a SyntaxDemoParserAdapter<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch)>
+    for SyntaxDemoParserReader<'a, 'tree, I>
+{
+    fn from(
+        (worker, writer, scratch): (&'a SyntaxDemoParserAdapter<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch),
+    ) -> Self {
+        Self { worker, writer, scratch }
+    }
+}
+
+impl<I: Instruments> SyntaxReadServicePort for SyntaxDemoParserReader<'_, '_, I> {
+    fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
-        let builder = &mut self.writer;
-        builder.begin();
-        let mark = self.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxDemoParserAdapter.read)).into());
+        let builder = &mut *self.writer;
+        let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxDemoParserAdapter.read)).into());
         let readable = match std::str::from_utf8(bytes) {
             Ok(text) => text.len(),
             Err(error) => error.valid_up_to(),
@@ -19640,13 +19891,14 @@ where
         if valid > start {
             builder.token(kind_bits(piece_kind(Piece::Text)), field, start, valid);
         }
-        if valid < length {
-            builder.token(kind_bits(Kind::Extra(Extra::Error)), field, valid, length);
-            builder.diagnose(valid, length, NameText::from(NOT_UTF8));
+        self.scratch.unread = (valid < length).then_some(ryo_language::ByteSpan { start: valid, end: length });
+        if let Some(span) = self.scratch.unread {
+            builder.token(kind_bits(Kind::Extra(Extra::Error)), field, span.start, span.end);
+            builder.diagnose(span.start, span.end, NameText::from(NOT_UTF8));
         }
         builder.leave_node(length);
-        self.instruments.leave(mark, &[]);
-        Ok(ParsedFile { request, tree: builder.finished(), model: () })
+        self.worker.instruments.leave(mark, &[]);
+        Ok(())
     }
 }
 '''
@@ -19660,15 +19912,17 @@ pub(crate) mod library;
 given.files.'demo/src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use ryo_language::{ByteSlice, FieldRequest, FileId, SourcePath, TreeView, WalkError, WalkRequest};
+use ryo_language::{ByteSlice, FieldRequest, FileId, SourcePath, WalkError, WalkRequest};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{Count, FileTree, Position, TreeRead as _, TreeWriteServicePort, writer};
+use ryo_language::{Position, TreeRead as _};
+
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::ParserScratch;
 use crate::domain::tokens::types::Token;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
+use ryo_language::{Count, FileTree, FileTreeFactory, FileTrees as _, finished, writer};
 use strum::EnumCount as _;
-
-use ryo_language::walk::interface::SyntaxOutboundPort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
 /// What a row of the contract is given: demo text.
@@ -19704,7 +19958,7 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// Check root identity, parent order and subtree containment.
-fn well_formed(tree: TreeView<'_>) -> bool {
+fn well_formed(tree: &FileTree<QuietKit>) -> bool {
     let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
     count > 0 && (0..count).map(Position::from).all(|at| {
         let end = tree.subtree_end_of(at);
@@ -19717,27 +19971,40 @@ fn well_formed(tree: TreeView<'_>) -> bool {
     })
 }
 
-/// Exercise the same cases for real and fake implementations.
-pub(crate) fn check(adapter: &mut impl SyntaxOutboundPort<QuietKit>) {
+/// Reuse worker storage while binding a fresh tree writer for each file.
+pub(crate) fn parse<S>(
+    adapter: &S,
+    tree: &mut FileTree<QuietKit>,
+    scratch: &mut ParserScratch,
+    request: &WalkRequest<'_>,
+) -> Result<(), WalkError>
+where
+    S: SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
+{
+    let mut output = writer(tree, Count::from(Node::COUNT + Token::COUNT + Extra::COUNT));
+    S::Reader::from((adapter, &mut output, scratch)).read(request)?;
+    let _published = finished(&mut output);
+    Ok(())
+}
+
+/// Compare each implementation with the same independent answers.
+pub(crate) fn check(adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>) {
+    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    let mut scratch = ParserScratch::default();
     run(CASES, Word::Succeeds, |request| {
-        let parsed = adapter.read(request)?;
-        assert_eq!(parsed.request, request);
-        Ok(well_formed(parsed.tree))
+        parse(adapter, &mut tree, &mut scratch, &request)?;
+        Ok(well_formed(&tree))
     });
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }
 
-/// Bind a writer for a syntax contract worker.
-pub(crate) fn output(tree: &mut FileTree<QuietKit>) -> impl TreeWriteServicePort<QuietKit> + '_ {
-    writer(tree, Count::from(Node::COUNT + Token::COUNT + Extra::COUNT))
-}
-
 /// Return kinds and source slices in preorder.
 pub(crate) fn elements_of(
-    adapter: &mut impl SyntaxOutboundPort<QuietKit>,
+    adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let tree = adapter.read(request(source)).expect("parse the syntax fixture").tree;
+    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    parse(adapter, &mut tree, &mut ParserScratch::default(), &request(source)).expect("parse the syntax fixture");
     let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
     (0..count).map(Position::from).map(|at| {
         let span = tree.span_of(at);
@@ -19750,39 +20017,63 @@ pub(crate) fn elements_of(
 given.files.'demo/src/outbound/syntax/fixtures/fake.rs' = '''
 //! The fake of the `syntax` port: what the language's tests stand in for it with.
 
-use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::{ParsedFile, WalkError, WalkRequest};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{FieldCode, Offset, TreeWriteServicePort};
+use ryo_language::{FieldCode, Offset, TreeWrite as _};
 
-/// What the language's tests stand in for `syntax` with: it reads any text as a file holding one token, the whole text.
-pub(crate) struct SyntaxFake<W> {
-    writer: W,
+use crate::domain::syntax::types::ParserScratch;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
+use ryo_language::{FileTreeWriter, Instruments, WalkError, WalkRequest};
+
+/// Parser configuration shared across visits by one worker.
+pub(crate) struct SyntaxFake<I> {
+    instruments: I,
 }
 
-impl<W> SyntaxFake<W> {
-    /// Use the test worker's writer.
-    pub(crate) const fn new(writer: W) -> Self {
-        Self { writer }
+impl<I> SyntaxFake<I> {
+    /// Bind the worker's recorder.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments, W: TreeWriteServicePort<I>> SyntaxOutboundPort<I> for SyntaxFake<W> {
-    type Model<'a> = () where Self: 'a;
+impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake<I> {
+    type Scratch = ParserScratch;
+    type Reader<'a, 'tree: 'a> = SyntaxFakeReader<'a, 'tree, I>;
+}
 
-    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError> {
+/// The writer and parser scratch are borrowed only for this visit.
+pub(crate) struct SyntaxFakeReader<'a, 'tree, I> {
+    worker: &'a SyntaxFake<I>,
+    writer: &'a mut FileTreeWriter<'tree, I>,
+    scratch: &'a mut ParserScratch,
+}
+
+impl<'a, 'tree, I> From<(&'a SyntaxFake<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch)>
+    for SyntaxFakeReader<'a, 'tree, I>
+{
+    fn from(
+        (worker, writer, scratch): (&'a SyntaxFake<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch),
+    ) -> Self {
+        Self { worker, writer, scratch }
+    }
+}
+
+impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
+    fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
-        let builder = &mut self.writer;
-        builder.begin();
+        let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxFake.read)).into());
+        let builder = &mut *self.writer;
+        self.scratch.unread = None;
         let end = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         builder.enter_node(kind_bits(Kind::Node(Node::SourceFile)), FieldCode::from(0_u16), start);
         builder.token(kind_bits(Kind::Token(Token::Text)), FieldCode::from(0_u16), start, end);
         builder.leave_node(end);
-        Ok(ParsedFile { request, tree: builder.finished(), model: () })
+        self.worker.instruments.leave(mark, &[]);
+        Ok(())
     }
 }
 
@@ -20047,7 +20338,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::syntax::types::RelationFile;
-use ryo_language::walk::interface::SyntaxOutboundPort;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{FileTreeWriter, Fillers, ParsedFile, ParsedVisitServicePort};
@@ -20058,6 +20349,14 @@ use ryo_language::{
     count_from_le_bytes,
 };
 use strum::EnumCount as _;
+
+impl ryo_language::walk::interface::WalkScratch for crate::domain::syntax::types::Scratch {
+    fn reset_after_file(&mut self) {
+        self.parser.unread = None;
+        self.pending.clear();
+        self.pending.shrink_to(4096);
+    }
+}
 
 /// The worker-bound implementation of the provider's walk.
 pub(super) struct WalkProviderService<P> {
@@ -20104,7 +20403,7 @@ macro_rules! forward {
 impl<S, I, L, V> Fillers for WalkProviderService<WalkPorts<S, I, L, V>>
 where
     I: Instruments,
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
 {
@@ -20150,7 +20449,7 @@ where
 
 impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
     V: FillsServicePort<I>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -20238,7 +20537,7 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
 
 impl<S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, I, L, V>>, C>
 where
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
     C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,
@@ -20248,10 +20547,17 @@ where
         let provider = self.provider;
         let tree = &mut *self.tree;
         let scratch = &mut *self.scratch;
-        let (finished_tree, mut model) = provider.ports.instruments.measure(
+        provider.ports.instruments.measure(
             ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
-            || provider.ports.syntax.read(request, tree, scratch),
+            || S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.parser)).read(&request),
         )?;
+        let finished_tree = ryo_language::finished(tree);
+        let mut model = RelationFile {
+            table: finished_tree,
+            source: request.source,
+            file: request.file,
+            pending: &mut scratch.pending,
+        };
         self.visit.visit(ParsedFile {
             tree: finished_tree,
             request,
@@ -20485,42 +20791,57 @@ given.files.'demo/src/outbound/syntax/adapters/demo_parser/adapter.rs' = '''
 //! file is the root node and the text the library read is its token; bytes past the last valid UTF-8 are text it could not read, and
 //! the library's names stop in the schemas: what leaves is the language's own `Kind`.
 
-use ryo_language::{FieldCode, NameText, Offset, TreeWriteServicePort};
+use ryo_language::{FieldCode, NameText, Offset, TreeWrite as _};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::kind_bits;
 use crate::domain::syntax::types::Kind;
-use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::{ParsedFile, WalkError, WalkRequest};
 use super::constants::NOT_UTF8;
 use super::schemas::piece_kind;
 use super::types::Piece;
 
-/// The `demo_parser` syntax adapter.
-#[derive(Debug)]
-pub(super) struct SyntaxDemoParserAdapter<I, W> {
+use crate::domain::syntax::types::ParserScratch;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
+use ryo_language::{FileTreeWriter, Instruments, WalkError, WalkRequest};
+
+/// Parser configuration shared across visits by one worker.
+pub(super) struct SyntaxDemoParserAdapter<I> {
     instruments: I,
-    writer: W,
 }
 
-impl<I, W> SyntaxDemoParserAdapter<I, W> {
-    /// Bind the worker's writer and the kit selected by the provider.
-    pub(super) const fn new(instruments: I, writer: W) -> Self {
-        Self { instruments, writer }
+impl<I> SyntaxDemoParserAdapter<I> {
+    /// Bind the worker's recorder.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
 }
 
-impl<I, W> SyntaxOutboundPort<I> for SyntaxDemoParserAdapter<I, W>
-where
-    I: ryo_language::Instruments,
-    W: TreeWriteServicePort<I>,
-{
-    type Model<'a> = () where Self: 'a;
+impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxDemoParserAdapter<I> {
+    type Scratch = ParserScratch;
+    type Reader<'a, 'tree: 'a> = SyntaxDemoParserReader<'a, 'tree, I>;
+}
 
-    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError> {
+/// The writer and parser scratch are borrowed only for this visit.
+pub(super) struct SyntaxDemoParserReader<'a, 'tree, I> {
+    worker: &'a SyntaxDemoParserAdapter<I>,
+    writer: &'a mut FileTreeWriter<'tree, I>,
+    scratch: &'a mut ParserScratch,
+}
+
+impl<'a, 'tree, I> From<(&'a SyntaxDemoParserAdapter<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch)>
+    for SyntaxDemoParserReader<'a, 'tree, I>
+{
+    fn from(
+        (worker, writer, scratch): (&'a SyntaxDemoParserAdapter<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch),
+    ) -> Self {
+        Self { worker, writer, scratch }
+    }
+}
+
+impl<I: Instruments> SyntaxReadServicePort for SyntaxDemoParserReader<'_, '_, I> {
+    fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
-        let builder = &mut self.writer;
-        builder.begin();
-        let mark = self.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxDemoParserAdapter.read)).into());
+        let builder = &mut *self.writer;
+        let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxDemoParserAdapter.read)).into());
         let readable = match std::str::from_utf8(bytes) {
             Ok(text) => text.len(),
             Err(error) => error.valid_up_to(),
@@ -20533,13 +20854,14 @@ where
         if valid > start {
             builder.token(kind_bits(piece_kind(Piece::Text)), field, start, valid);
         }
-        if valid < length {
-            builder.token(kind_bits(Kind::Extra(Extra::Error)), field, valid, length);
-            builder.diagnose(valid, length, NameText::from(NOT_UTF8));
+        self.scratch.unread = (valid < length).then_some(ryo_language::ByteSpan { start: valid, end: length });
+        if let Some(span) = self.scratch.unread {
+            builder.token(kind_bits(Kind::Extra(Extra::Error)), field, span.start, span.end);
+            builder.diagnose(span.start, span.end, NameText::from(NOT_UTF8));
         }
         builder.leave_node(length);
-        self.instruments.leave(mark, &[]);
-        Ok(ParsedFile { request, tree: builder.finished(), model: () })
+        self.worker.instruments.leave(mark, &[]);
+        Ok(())
     }
 }
 '''
@@ -20553,15 +20875,17 @@ pub(crate) mod library;
 given.files.'demo/src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use ryo_language::{ByteSlice, FieldRequest, FileId, SourcePath, TreeView, WalkError, WalkRequest};
+use ryo_language::{ByteSlice, FieldRequest, FileId, SourcePath, WalkError, WalkRequest};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{Count, FileTree, Position, TreeRead as _, TreeWriteServicePort, writer};
+use ryo_language::{Position, TreeRead as _};
+
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::ParserScratch;
 use crate::domain::tokens::types::Token;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
+use ryo_language::{Count, FileTree, FileTreeFactory, FileTrees as _, finished, writer};
 use strum::EnumCount as _;
-
-use ryo_language::walk::interface::SyntaxOutboundPort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
 /// What a row of the contract is given: demo text.
@@ -20597,7 +20921,7 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// Check root identity, parent order and subtree containment.
-fn well_formed(tree: TreeView<'_>) -> bool {
+fn well_formed(tree: &FileTree<QuietKit>) -> bool {
     let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
     count > 0 && (0..count).map(Position::from).all(|at| {
         let end = tree.subtree_end_of(at);
@@ -20610,27 +20934,40 @@ fn well_formed(tree: TreeView<'_>) -> bool {
     })
 }
 
-/// Exercise the same cases for real and fake implementations.
-pub(crate) fn check(adapter: &mut impl SyntaxOutboundPort<QuietKit>) {
+/// Reuse worker storage while binding a fresh tree writer for each file.
+pub(crate) fn parse<S>(
+    adapter: &S,
+    tree: &mut FileTree<QuietKit>,
+    scratch: &mut ParserScratch,
+    request: &WalkRequest<'_>,
+) -> Result<(), WalkError>
+where
+    S: SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
+{
+    let mut output = writer(tree, Count::from(Node::COUNT + Token::COUNT + Extra::COUNT));
+    S::Reader::from((adapter, &mut output, scratch)).read(request)?;
+    let _published = finished(&mut output);
+    Ok(())
+}
+
+/// Compare each implementation with the same independent answers.
+pub(crate) fn check(adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>) {
+    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    let mut scratch = ParserScratch::default();
     run(CASES, Word::Succeeds, |request| {
-        let parsed = adapter.read(request)?;
-        assert_eq!(parsed.request, request);
-        Ok(well_formed(parsed.tree))
+        parse(adapter, &mut tree, &mut scratch, &request)?;
+        Ok(well_formed(&tree))
     });
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }
 
-/// Bind a writer for a syntax contract worker.
-pub(crate) fn output(tree: &mut FileTree<QuietKit>) -> impl TreeWriteServicePort<QuietKit> + '_ {
-    writer(tree, Count::from(Node::COUNT + Token::COUNT + Extra::COUNT))
-}
-
 /// Return kinds and source slices in preorder.
 pub(crate) fn elements_of(
-    adapter: &mut impl SyntaxOutboundPort<QuietKit>,
+    adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let tree = adapter.read(request(source)).expect("parse the syntax fixture").tree;
+    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    parse(adapter, &mut tree, &mut ParserScratch::default(), &request(source)).expect("parse the syntax fixture");
     let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
     (0..count).map(Position::from).map(|at| {
         let span = tree.span_of(at);
@@ -20643,39 +20980,63 @@ pub(crate) fn elements_of(
 given.files.'demo/src/outbound/syntax/fixtures/fake.rs' = '''
 //! The fake of the `syntax` port: what the language's tests stand in for it with.
 
-use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::{ParsedFile, WalkError, WalkRequest};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{FieldCode, Offset, TreeWriteServicePort};
+use ryo_language::{FieldCode, Offset, TreeWrite as _};
 
-/// What the language's tests stand in for `syntax` with: it reads any text as a file holding one token, the whole text.
-pub(crate) struct SyntaxFake<W> {
-    writer: W,
+use crate::domain::syntax::types::ParserScratch;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
+use ryo_language::{FileTreeWriter, Instruments, WalkError, WalkRequest};
+
+/// Parser configuration shared across visits by one worker.
+pub(crate) struct SyntaxFake<I> {
+    instruments: I,
 }
 
-impl<W> SyntaxFake<W> {
-    /// Use the test worker's writer.
-    pub(crate) const fn new(writer: W) -> Self {
-        Self { writer }
+impl<I> SyntaxFake<I> {
+    /// Bind the worker's recorder.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments, W: TreeWriteServicePort<I>> SyntaxOutboundPort<I> for SyntaxFake<W> {
-    type Model<'a> = () where Self: 'a;
+impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake<I> {
+    type Scratch = ParserScratch;
+    type Reader<'a, 'tree: 'a> = SyntaxFakeReader<'a, 'tree, I>;
+}
 
-    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError> {
+/// The writer and parser scratch are borrowed only for this visit.
+pub(crate) struct SyntaxFakeReader<'a, 'tree, I> {
+    worker: &'a SyntaxFake<I>,
+    writer: &'a mut FileTreeWriter<'tree, I>,
+    scratch: &'a mut ParserScratch,
+}
+
+impl<'a, 'tree, I> From<(&'a SyntaxFake<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch)>
+    for SyntaxFakeReader<'a, 'tree, I>
+{
+    fn from(
+        (worker, writer, scratch): (&'a SyntaxFake<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch),
+    ) -> Self {
+        Self { worker, writer, scratch }
+    }
+}
+
+impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
+    fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
-        let builder = &mut self.writer;
-        builder.begin();
+        let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxFake.read)).into());
+        let builder = &mut *self.writer;
+        self.scratch.unread = None;
         let end = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         builder.enter_node(kind_bits(Kind::Node(Node::SourceFile)), FieldCode::from(0_u16), start);
         builder.token(kind_bits(Kind::Token(Token::Text)), FieldCode::from(0_u16), start, end);
         builder.leave_node(end);
-        Ok(ParsedFile { request, tree: builder.finished(), model: () })
+        self.worker.instruments.leave(mark, &[]);
+        Ok(())
     }
 }
 
@@ -20938,7 +21299,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::syntax::types::RelationFile;
-use ryo_language::walk::interface::SyntaxOutboundPort;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{FileTreeWriter, Fillers, ParsedFile, ParsedVisitServicePort};
@@ -20949,6 +21310,14 @@ use ryo_language::{
     count_from_le_bytes,
 };
 use strum::EnumCount as _;
+
+impl ryo_language::walk::interface::WalkScratch for crate::domain::syntax::types::Scratch {
+    fn reset_after_file(&mut self) {
+        self.parser.unread = None;
+        self.pending.clear();
+        self.pending.shrink_to(4096);
+    }
+}
 
 /// The worker-bound implementation of the provider's walk.
 pub(super) struct WalkProviderService<P> {
@@ -20995,7 +21364,7 @@ macro_rules! forward {
 impl<S, I, L, V> Fillers for WalkProviderService<WalkPorts<S, I, L, V>>
 where
     I: Instruments,
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
 {
@@ -21041,7 +21410,7 @@ where
 
 impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
     V: FillsServicePort<I>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -21129,7 +21498,7 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
 
 impl<S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, I, L, V>>, C>
 where
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
     C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,
@@ -21139,10 +21508,17 @@ where
         let provider = self.provider;
         let tree = &mut *self.tree;
         let scratch = &mut *self.scratch;
-        let (finished_tree, mut model) = provider.ports.instruments.measure(
+        provider.ports.instruments.measure(
             ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
-            || provider.ports.syntax.read(request, tree, scratch),
+            || S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.parser)).read(&request),
         )?;
+        let finished_tree = ryo_language::finished(tree);
+        let mut model = RelationFile {
+            table: finished_tree,
+            source: request.source,
+            file: request.file,
+            pending: &mut scratch.pending,
+        };
         self.visit.visit(ParsedFile {
             tree: finished_tree,
             request,
@@ -21378,42 +21754,57 @@ given.files.'demo/src/outbound/syntax/adapters/demo_parser/adapter.rs' = '''
 //! file is the root node and the text the library read is its token; bytes past the last valid UTF-8 are text it could not read, and
 //! the library's names stop in the schemas: what leaves is the language's own `Kind`.
 
-use ryo_language::{FieldCode, NameText, Offset, TreeWriteServicePort};
+use ryo_language::{FieldCode, NameText, Offset, TreeWrite as _};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::kind_bits;
 use crate::domain::syntax::types::Kind;
-use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::{ParsedFile, WalkError, WalkRequest};
 use super::constants::NOT_UTF8;
 use super::schemas::piece_kind;
 use super::types::Piece;
 
-/// The `demo_parser` syntax adapter.
-#[derive(Debug)]
-pub(super) struct SyntaxDemoParserAdapter<I, W> {
+use crate::domain::syntax::types::ParserScratch;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
+use ryo_language::{FileTreeWriter, Instruments, WalkError, WalkRequest};
+
+/// Parser configuration shared across visits by one worker.
+pub(super) struct SyntaxDemoParserAdapter<I> {
     instruments: I,
-    writer: W,
 }
 
-impl<I, W> SyntaxDemoParserAdapter<I, W> {
-    /// Bind the worker's writer and the kit selected by the provider.
-    pub(super) const fn new(instruments: I, writer: W) -> Self {
-        Self { instruments, writer }
+impl<I> SyntaxDemoParserAdapter<I> {
+    /// Bind the worker's recorder.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
 }
 
-impl<I, W> SyntaxOutboundPort<I> for SyntaxDemoParserAdapter<I, W>
-where
-    I: ryo_language::Instruments,
-    W: TreeWriteServicePort<I>,
-{
-    type Model<'a> = () where Self: 'a;
+impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxDemoParserAdapter<I> {
+    type Scratch = ParserScratch;
+    type Reader<'a, 'tree: 'a> = SyntaxDemoParserReader<'a, 'tree, I>;
+}
 
-    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError> {
+/// The writer and parser scratch are borrowed only for this visit.
+pub(super) struct SyntaxDemoParserReader<'a, 'tree, I> {
+    worker: &'a SyntaxDemoParserAdapter<I>,
+    writer: &'a mut FileTreeWriter<'tree, I>,
+    scratch: &'a mut ParserScratch,
+}
+
+impl<'a, 'tree, I> From<(&'a SyntaxDemoParserAdapter<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch)>
+    for SyntaxDemoParserReader<'a, 'tree, I>
+{
+    fn from(
+        (worker, writer, scratch): (&'a SyntaxDemoParserAdapter<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch),
+    ) -> Self {
+        Self { worker, writer, scratch }
+    }
+}
+
+impl<I: Instruments> SyntaxReadServicePort for SyntaxDemoParserReader<'_, '_, I> {
+    fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
-        let builder = &mut self.writer;
-        builder.begin();
-        let mark = self.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxDemoParserAdapter.read)).into());
+        let builder = &mut *self.writer;
+        let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxDemoParserAdapter.read)).into());
         let readable = match std::str::from_utf8(bytes) {
             Ok(text) => text.len(),
             Err(error) => error.valid_up_to(),
@@ -21426,13 +21817,14 @@ where
         if valid > start {
             builder.token(kind_bits(piece_kind(Piece::Text)), field, start, valid);
         }
-        if valid < length {
-            builder.token(kind_bits(Kind::Extra(Extra::Error)), field, valid, length);
-            builder.diagnose(valid, length, NameText::from(NOT_UTF8));
+        self.scratch.unread = (valid < length).then_some(ryo_language::ByteSpan { start: valid, end: length });
+        if let Some(span) = self.scratch.unread {
+            builder.token(kind_bits(Kind::Extra(Extra::Error)), field, span.start, span.end);
+            builder.diagnose(span.start, span.end, NameText::from(NOT_UTF8));
         }
         builder.leave_node(length);
-        self.instruments.leave(mark, &[]);
-        Ok(ParsedFile { request, tree: builder.finished(), model: () })
+        self.worker.instruments.leave(mark, &[]);
+        Ok(())
     }
 }
 '''
@@ -21446,15 +21838,17 @@ pub(crate) mod library;
 given.files.'demo/src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use ryo_language::{ByteSlice, FieldRequest, FileId, SourcePath, TreeView, WalkError, WalkRequest};
+use ryo_language::{ByteSlice, FieldRequest, FileId, SourcePath, WalkError, WalkRequest};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{Count, FileTree, Position, TreeRead as _, TreeWriteServicePort, writer};
+use ryo_language::{Position, TreeRead as _};
+
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::ParserScratch;
 use crate::domain::tokens::types::Token;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
+use ryo_language::{Count, FileTree, FileTreeFactory, FileTrees as _, finished, writer};
 use strum::EnumCount as _;
-
-use ryo_language::walk::interface::SyntaxOutboundPort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
 /// What a row of the contract is given: demo text.
@@ -21490,7 +21884,7 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// Check root identity, parent order and subtree containment.
-fn well_formed(tree: TreeView<'_>) -> bool {
+fn well_formed(tree: &FileTree<QuietKit>) -> bool {
     let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
     count > 0 && (0..count).map(Position::from).all(|at| {
         let end = tree.subtree_end_of(at);
@@ -21503,27 +21897,40 @@ fn well_formed(tree: TreeView<'_>) -> bool {
     })
 }
 
-/// Exercise the same cases for real and fake implementations.
-pub(crate) fn check(adapter: &mut impl SyntaxOutboundPort<QuietKit>) {
+/// Reuse worker storage while binding a fresh tree writer for each file.
+pub(crate) fn parse<S>(
+    adapter: &S,
+    tree: &mut FileTree<QuietKit>,
+    scratch: &mut ParserScratch,
+    request: &WalkRequest<'_>,
+) -> Result<(), WalkError>
+where
+    S: SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
+{
+    let mut output = writer(tree, Count::from(Node::COUNT + Token::COUNT + Extra::COUNT));
+    S::Reader::from((adapter, &mut output, scratch)).read(request)?;
+    let _published = finished(&mut output);
+    Ok(())
+}
+
+/// Compare each implementation with the same independent answers.
+pub(crate) fn check(adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>) {
+    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    let mut scratch = ParserScratch::default();
     run(CASES, Word::Succeeds, |request| {
-        let parsed = adapter.read(request)?;
-        assert_eq!(parsed.request, request);
-        Ok(well_formed(parsed.tree))
+        parse(adapter, &mut tree, &mut scratch, &request)?;
+        Ok(well_formed(&tree))
     });
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }
 
-/// Bind a writer for a syntax contract worker.
-pub(crate) fn output(tree: &mut FileTree<QuietKit>) -> impl TreeWriteServicePort<QuietKit> + '_ {
-    writer(tree, Count::from(Node::COUNT + Token::COUNT + Extra::COUNT))
-}
-
 /// Return kinds and source slices in preorder.
 pub(crate) fn elements_of(
-    adapter: &mut impl SyntaxOutboundPort<QuietKit>,
+    adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let tree = adapter.read(request(source)).expect("parse the syntax fixture").tree;
+    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    parse(adapter, &mut tree, &mut ParserScratch::default(), &request(source)).expect("parse the syntax fixture");
     let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
     (0..count).map(Position::from).map(|at| {
         let span = tree.span_of(at);
@@ -21536,39 +21943,63 @@ pub(crate) fn elements_of(
 given.files.'demo/src/outbound/syntax/fixtures/fake.rs' = '''
 //! The fake of the `syntax` port: what the language's tests stand in for it with.
 
-use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::{ParsedFile, WalkError, WalkRequest};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{FieldCode, Offset, TreeWriteServicePort};
+use ryo_language::{FieldCode, Offset, TreeWrite as _};
 
-/// What the language's tests stand in for `syntax` with: it reads any text as a file holding one token, the whole text.
-pub(crate) struct SyntaxFake<W> {
-    writer: W,
+use crate::domain::syntax::types::ParserScratch;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
+use ryo_language::{FileTreeWriter, Instruments, WalkError, WalkRequest};
+
+/// Parser configuration shared across visits by one worker.
+pub(crate) struct SyntaxFake<I> {
+    instruments: I,
 }
 
-impl<W> SyntaxFake<W> {
-    /// Use the test worker's writer.
-    pub(crate) const fn new(writer: W) -> Self {
-        Self { writer }
+impl<I> SyntaxFake<I> {
+    /// Bind the worker's recorder.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments, W: TreeWriteServicePort<I>> SyntaxOutboundPort<I> for SyntaxFake<W> {
-    type Model<'a> = () where Self: 'a;
+impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake<I> {
+    type Scratch = ParserScratch;
+    type Reader<'a, 'tree: 'a> = SyntaxFakeReader<'a, 'tree, I>;
+}
 
-    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError> {
+/// The writer and parser scratch are borrowed only for this visit.
+pub(crate) struct SyntaxFakeReader<'a, 'tree, I> {
+    worker: &'a SyntaxFake<I>,
+    writer: &'a mut FileTreeWriter<'tree, I>,
+    scratch: &'a mut ParserScratch,
+}
+
+impl<'a, 'tree, I> From<(&'a SyntaxFake<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch)>
+    for SyntaxFakeReader<'a, 'tree, I>
+{
+    fn from(
+        (worker, writer, scratch): (&'a SyntaxFake<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch),
+    ) -> Self {
+        Self { worker, writer, scratch }
+    }
+}
+
+impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
+    fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
-        let builder = &mut self.writer;
-        builder.begin();
+        let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxFake.read)).into());
+        let builder = &mut *self.writer;
+        self.scratch.unread = None;
         let end = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
         builder.enter_node(kind_bits(Kind::Node(Node::SourceFile)), FieldCode::from(0_u16), start);
         builder.token(kind_bits(Kind::Token(Token::Text)), FieldCode::from(0_u16), start, end);
         builder.leave_node(end);
-        Ok(ParsedFile { request, tree: builder.finished(), model: () })
+        self.worker.instruments.leave(mark, &[]);
+        Ok(())
     }
 }
 
@@ -21698,7 +22129,7 @@ The release or commit of the suite that is pinned here.
 '''
 then.only = ['idiomatic.arch/io-at-boundary']
 then.findings = [
-  { rule = 'idiomatic.arch/io-at-boundary', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 225 },
+  { rule = 'idiomatic.arch/io-at-boundary', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 240 },
 ]
 
 [[scenarios]]
@@ -23309,3 +23740,135 @@ given.at = "other"
 given.files.'other/src/inbound/use_cases/walk.rs' = 'pub(crate) mod readers;'
 then.only = ["idiomatic.ryo/contract(walk-contract)#count"]
 then.findings = [{ rule = "idiomatic.ryo/contract(walk-contract)#count", path = "other" }]
+
+[[scenarios]]
+id = 'syntax-adapters-library-adapter-missing-read'
+scenario = 'The bound reader must implement read.'
+given.files.'demo/src/outbound/syntax/adapters/demo_parser/adapter.rs' = '''
+//! The syntax port, implemented with `demo_parser`: the library's reading of a file is written straight into the element table. The
+//! file is the root node and the text the library read is its token; bytes past the last valid UTF-8 are text it could not read, and
+//! the library's names stop in the schemas: what leaves is the language's own `Kind`.
+
+use ryo_language::{FieldCode, NameText, Offset, TreeWrite as _};
+use crate::domain::extras::types::Extra;
+use crate::domain::syntax::kind_bits;
+use crate::domain::syntax::types::Kind;
+use super::constants::NOT_UTF8;
+use super::schemas::piece_kind;
+use super::types::Piece;
+
+use crate::domain::syntax::types::ParserScratch;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
+use ryo_language::{FileTreeWriter, Instruments, WalkError, WalkRequest};
+
+/// Parser configuration shared across visits by one worker.
+pub(super) struct SyntaxDemoParserAdapter<I> {
+    instruments: I,
+}
+
+impl<I> SyntaxDemoParserAdapter<I> {
+    /// Bind the worker's recorder.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxDemoParserAdapter<I> {
+    type Scratch = ParserScratch;
+    type Reader<'a, 'tree: 'a> = SyntaxDemoParserReader<'a, 'tree, I>;
+}
+
+/// The writer and parser scratch are borrowed only for this visit.
+pub(super) struct SyntaxDemoParserReader<'a, 'tree, I> {
+    worker: &'a SyntaxDemoParserAdapter<I>,
+    writer: &'a mut FileTreeWriter<'tree, I>,
+    scratch: &'a mut ParserScratch,
+}
+
+impl<'a, 'tree, I> From<(&'a SyntaxDemoParserAdapter<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch)>
+    for SyntaxDemoParserReader<'a, 'tree, I>
+{
+    fn from(
+        (worker, writer, scratch): (&'a SyntaxDemoParserAdapter<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch),
+    ) -> Self {
+        Self { worker, writer, scratch }
+    }
+}
+
+impl<I: Instruments> SyntaxReadServicePort for SyntaxDemoParserReader<'_, '_, I> {
+}
+'''
+then.only = ["idiomatic.ryo/language/language-outbound-syntax-adapters-library-adapter#template"]
+then.findings = [{ rule = "idiomatic.ryo/language/language-outbound-syntax-adapters-library-adapter#template", path = "demo/src/outbound/syntax/adapters/demo_parser/adapter.rs" }]
+
+[[scenarios]]
+id = 'syntax-fixtures-fake-missing-reader'
+scenario = 'The worker must select the bound reader.'
+given.files.'demo/src/outbound/syntax/fixtures/fake.rs' = '''
+//! The fake of the `syntax` port: what the language's tests stand in for it with.
+
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::kind_bits;
+use crate::domain::syntax::types::Kind;
+use crate::domain::tokens::types::Token;
+use ryo_language::{FieldCode, Offset, TreeWrite as _};
+
+use crate::domain::syntax::types::ParserScratch;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
+use ryo_language::{FileTreeWriter, Instruments, WalkError, WalkRequest};
+
+/// Parser configuration shared across visits by one worker.
+pub(crate) struct SyntaxFake<I> {
+    instruments: I,
+}
+
+impl<I> SyntaxFake<I> {
+    /// Bind the worker's recorder.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake<I> {
+    type Scratch = ParserScratch;
+}
+
+/// The writer and parser scratch are borrowed only for this visit.
+pub(crate) struct SyntaxFakeReader<'a, 'tree, I> {
+    worker: &'a SyntaxFake<I>,
+    writer: &'a mut FileTreeWriter<'tree, I>,
+    scratch: &'a mut ParserScratch,
+}
+
+impl<'a, 'tree, I> From<(&'a SyntaxFake<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch)>
+    for SyntaxFakeReader<'a, 'tree, I>
+{
+    fn from(
+        (worker, writer, scratch): (&'a SyntaxFake<I>, &'a mut FileTreeWriter<'tree, I>, &'a mut ParserScratch),
+    ) -> Self {
+        Self { worker, writer, scratch }
+    }
+}
+
+impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
+    fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
+        let bytes: &[u8] = request.source.into();
+        let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxFake.read)).into());
+        let builder = &mut *self.writer;
+        self.scratch.unread = None;
+        let end = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
+        let start = Offset::from(0_u32);
+        builder.enter_node(kind_bits(Kind::Node(Node::SourceFile)), FieldCode::from(0_u16), start);
+        builder.token(kind_bits(Kind::Token(Token::Text)), FieldCode::from(0_u16), start, end);
+        builder.leave_node(end);
+        self.worker.instruments.leave(mark, &[]);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[path = "fake_test.rs"]
+mod tests;
+'''
+then.only = ["idiomatic.ryo/language/language-outbound-syntax-fixtures-fake#template"]
+then.findings = [{ rule = "idiomatic.ryo/language/language-outbound-syntax-fixtures-fake#template", path = "demo/src/outbound/syntax/fixtures/fake.rs" }]

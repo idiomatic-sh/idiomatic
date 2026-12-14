@@ -1,5 +1,5 @@
 description = "An adapter that parses or writes an external format (a file of its directory derives or names `Serialize` or `Deserialize`, or names `serde`, `serde_json`, `postcard`, `toml`, `ra_ap_syntax` or `ra_ap_parser`) and whose port carries data has a `schemas.rs` and its `schemas_test.rs`; an adapter whose port carries none has neither; an adapter with no external format (an in-memory adapter) owes none."
-why = "Validation exists only where the shape of the data is not ours. An adapter is such an edge when it parses or writes an external format (no hollow artifacts: an in-memory adapter gets no placeholder `schemas.rs`), which this rule reads mechanically: the `.rs` files directly in the adapter's directory name `Serialize`, `Deserialize`, `serde`, `serde_json`, `postcard`, `toml`, `ra_ap_syntax` or `ra_ap_parser` as an identifier (a derive, a path segment, an import). It is owed when that holds and the port carries data: a spec count cannot say which adapters, so this rule decides, from the adapter's own `adapter.rs` and not from a list. Read as written: the methods of the `impl <Name>OutboundPort for..` blocks of `adapter.rs` carry data when one has a parameter besides `self`, or a return type other than `()` and `Result<(), _>`; an adapter with no such method (the scaffold's empty impl, a `flush`, a fallible `ping`) is the one exemption and has no schemas. A `schemas.rs` beside a port that carries no data is as much a finding as a missing one (an adapter whose port carries data and has no external format may still write one), and `schemas_test.rs` holds its accepted and refused inputs. The files of one adapter are paired by their directory, so one adapter never answers for another. Not seen: a port impl written outside `adapter.rs` or by a macro, and a method whose data hides behind a type alias for `()`."
+why = "Validation exists only where the shape of the data is not ours. An adapter is such an edge when it parses or writes an external format (no hollow artifacts: an in-memory adapter gets no placeholder `schemas.rs`), which this rule reads mechanically: the `.rs` files directly in the adapter's directory name `Serialize`, `Deserialize`, `serde`, `serde_json`, `postcard`, `toml`, `ra_ap_syntax` or `ra_ap_parser` as an identifier (a derive, a path segment, an import). It is owed when that holds and the port carries data: a spec count cannot say which adapters, so this rule decides, from the adapter's own `adapter.rs` and not from a list. Read as written: the methods of the `impl <Name>OutboundPort for..` and `impl SyntaxReadServicePort for..` blocks of `adapter.rs` carry data when one has a parameter besides `self`, or a return type other than `()` and `Result<(), _>`; an adapter with no such method (the scaffold's empty impl, a `flush`, a fallible `ping`) is the one exemption and has no schemas. A `schemas.rs` beside a port that carries no data is as much a finding as a missing one (an adapter whose port carries data and has no external format may still write one), and `schemas_test.rs` holds its accepted and refused inputs. The files of one adapter are paired by their directory, so one adapter never answers for another. Not seen: a port impl written outside `adapter.rs` or by a macro, and a method whose data hides behind a type alias for `()`."
 
 query = '''
 let listed-files = select l."path" as "file" from "filesystem.file" as l;
@@ -37,7 +37,7 @@ let schema-files = capture(from=listed-files, path="file", pattern="{*dir}/schem
 let schemas = project(from=schema-files, columns=["file", "dir"]);
 let schema-test-files = capture(from=listed-files, path="file", pattern="{*dir}/schemas_test.rs", captures=["dir"]);
 let schema-tests = project(from=schema-test-files, columns=["file", "dir"]);
-let port-impls = select * from trait-names where glob_any(trait, "?*OutboundPort");
+let port-impls = select * from trait-names where glob_any(trait, "{?*OutboundPort,SyntaxReadServicePort}");
 let port-impl-children = select l."impl" as "impl", r."child" as "node" from port-impls as l join "syntax-child" as r on l."impl" = r."parent";
 let impl-lists = select l."impl" as "impl", l."node" as "list" from port-impl-children as l join item-lists as r on l."node" = r."id";
 let list-items = select l."impl" as "impl", r."child" as "node" from impl-lists as l join "syntax-child" as r on l."list" = r."parent";
@@ -553,3 +553,25 @@ fn names() {
     let _ = serde::Value::Null;
 }
 '''
+
+[[scenarios]]
+id = 'bound-reader-without-schemas'
+scenario = 'A parser delegates external input to its writer-bound reader. The adapter still owes a schema.'
+given.files.'src/names/adapters/disk/adapter.rs' = '''
+#[derive(serde::Deserialize)]
+struct Document;
+
+impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxDiskAdapter {
+    type Scratch = Buffer;
+    type Reader<'a, 'tree: 'a> = SyntaxDiskReader<'a, 'tree, I>;
+}
+
+impl<I: Instruments> SyntaxReadServicePort for SyntaxDiskReader<'_, '_, I> {
+    fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
+        Ok(())
+    }
+}
+'''
+then.findings = [
+  { path = 'src/names/adapters/disk/adapter.rs' },
+]

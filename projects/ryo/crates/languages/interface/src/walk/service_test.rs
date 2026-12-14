@@ -3,7 +3,10 @@
 use super::concepts::numbered::interface::LanguageRegistration;
 use super::concepts::numbered::types::NumberedWalk;
 use super::constants::{NO_CONFIGURATION, UNAVAILABLE_CAPABILITY};
-use super::interface::{LanguageServicePort, WalkProviderServicePort, WalkUseCase};
+use super::interface::{
+    LanguageServicePort, SyntaxOutboundPort, SyntaxReadServicePort, WalkProviderServicePort,
+    WalkUseCase,
+};
 use crate::WalkFactoryServicePort;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::symbol_table::types::Symbols;
@@ -160,7 +163,7 @@ impl<I: Instruments> WalkProviderServicePort for CountingWalk<I> {
     type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
         &'a Self,
         &'a mut FileTreeWriter<'tree, Self::Instruments>,
-        &'a mut Self::Scratch,
+        &'a mut <Self as WalkProviderServicePort>::Scratch,
         &'a mut V,
     )>;
 
@@ -180,16 +183,17 @@ impl<I: Instruments> WalkProviderServicePort for CountingWalk<I> {
     }
 }
 
-impl<I: Instruments, V: ParsedVisitServicePort<CountingWalk<I>>> WalkUseCase
-    for WalkUseCaseImpl<(
-        &CountingWalk<I>,
-        &mut FileTreeWriter<'_, I>,
-        &mut (),
-        &mut V,
-    )>
+impl<I: Instruments> SyntaxOutboundPort<I> for CountingWalk<I> {
+    type Scratch = ();
+    type Reader<'a, 'tree: 'a> =
+        WalkUseCaseImpl<(&'a Self, &'a mut FileTreeWriter<'tree, I>, &'a mut ())>;
+}
+
+impl<I: Instruments> SyntaxReadServicePort
+    for WalkUseCaseImpl<(&CountingWalk<I>, &mut FileTreeWriter<'_, I>, &mut ())>
 {
-    fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
-        let (provider, tree, (), visit) = &mut self.0;
+    fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
+        let (provider, tree, ()) = &mut self.0;
         let _prev = provider.parses.fetch_add(1_usize, Ordering::SeqCst);
         let len =
             Offset::from(u32::try_from(<&[u8]>::from(request.source).len()).unwrap_or(u32::MAX));
@@ -209,6 +213,26 @@ impl<I: Instruments, V: ParsedVisitServicePort<CountingWalk<I>>> WalkUseCase
         }
         tree.diagnose(Offset::from(0_u32), len, NameText::from("sample"));
         tree.leave_node(len);
+        Ok(())
+    }
+}
+
+impl<I: Instruments, V: ParsedVisitServicePort<CountingWalk<I>>> WalkUseCase
+    for WalkUseCaseImpl<(
+        &CountingWalk<I>,
+        &mut FileTreeWriter<'_, I>,
+        &mut (),
+        &mut V,
+    )>
+{
+    fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
+        let (provider, tree, scratch, visit) = &mut self.0;
+        <CountingWalk<I> as SyntaxOutboundPort<I>>::Reader::from((
+            *provider,
+            &mut **tree,
+            &mut **scratch,
+        ))
+        .read(&request)?;
         let finished = tree_write::service::finished(tree);
         let mut state = CountingState {
             tree: finished,
@@ -1086,5 +1110,83 @@ impl Instruments for WalkLeafLog {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(point);
         operation()
+    }
+}
+
+/// A worker grammar can borrow a tree owned by another recorder and the original file bytes.
+#[test]
+fn syntax_contract_preserves_the_selected_vocabulary_and_borrowed_token() {
+    use super::interface::SyntaxServicePort;
+    use ryo_relations::{Cells as _, CellsService, NodeId};
+    use ryo_table::Position;
+    use ryo_tree::TreeRead as _;
+
+    struct Grammar(NameText<'static>);
+
+    impl SyntaxServicePort for Grammar {
+        fn vocabulary(&self) -> WalkVocabulary {
+            WalkVocabulary {
+                kinds: WalkKinds(vec![NameText::from("root"), self.0]),
+                ..WalkVocabulary::default()
+            }
+        }
+
+        fn node(&self, file: FileId, at: Position) -> NodeId {
+            CellsService.node_id(file, at)
+        }
+
+        fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> NameText<'static> {
+            if table.kind_of(at) == KindBits::from(1_u16) {
+                self.0
+            } else {
+                NameText::from("root")
+            }
+        }
+
+        fn token_text<'a>(
+            &self,
+            table: &FileTree<impl Instruments>,
+            source: ByteSlice<'a>,
+            at: Position,
+        ) -> ByteSlice<'a> {
+            if table.form_of(at) != ryo_tree::ElementForm::Token {
+                return ByteSlice::default();
+            }
+            let span = table.span_of(at);
+            let start = usize::try_from(u32::from(span.start)).expect("fixture offset");
+            let end = usize::try_from(u32::from(span.end)).expect("fixture offset");
+            ByteSlice::from(<&[u8]>::from(source).get(start..end).unwrap_or_default())
+        }
+    }
+
+    let mut tree = crate::FileTrees::empty(&FileTreeFactory::new(Off));
+    let mut writer = tree_write::service::writer(&mut tree, Count::from(2_usize));
+    writer.enter_node(KindBits::from(0_u16), NO_FIELD, Offset::from(0_u32));
+    writer.token(
+        KindBits::from(1_u16),
+        NO_FIELD,
+        Offset::from(1_u32),
+        Offset::from(3_u32),
+    );
+    writer.leave_node(Offset::from(3_u32));
+    let table = tree_write::service::finished(&mut writer);
+    let token = Position::from(1_u32);
+    let bytes = b" xy";
+    let source = ByteSlice::from(bytes.as_slice());
+    let read = |grammar: &Grammar| grammar.token_text(table, source, token);
+    for label in ["word", "identifier"] {
+        let grammar = Grammar(NameText::from(label));
+        assert_eq!(
+            grammar.vocabulary().kinds.0,
+            ["root", label].map(NameText::from)
+        );
+        assert_eq!(grammar.kind(table, token), NameText::from(label));
+        assert_eq!(
+            grammar.node(FileId::from(2_u32), token),
+            NodeId::from(0x2_0000_0001_u64)
+        );
+        let spelling = <&[u8]>::from(read(&grammar));
+        assert_eq!(spelling, b"xy");
+        assert_eq!(spelling.as_ptr(), bytes.as_ptr().wrapping_add(1));
     }
 }

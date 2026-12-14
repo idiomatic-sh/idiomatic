@@ -17,20 +17,23 @@ pub(super) struct FileViewService<I, C> {
     /// Measurements for the worker.
     instruments: I,
     /// Node identity encoding for relation rows.
-    cells: C,
+    grammar: C,
 }
 
 impl<I: ryo_language::Instruments, C> FileViewService<I, C> {
     /// Bind the collaborators selected by the provider.
-    pub(super) const fn new(instruments: I, cells: C) -> Self {
-        Self { instruments, cells }
+    pub(super) const fn new(instruments: I, grammar: C) -> Self {
+        Self {
+            instruments,
+            grammar,
+        }
     }
 }
 
 impl<I, C> FileViewServicePort<I> for FileViewService<I, C>
 where
     I: ryo_language::Instruments,
-    C: ryo_language::Cells + Clone + Send + Sync + 'static,
+    C: ryo_language::walk::interface::SyntaxServicePort + Clone + Send + Sync + 'static,
 {
     fn kind(&self, syntax: &JsonSyntax<'_, I>, at: Position) -> Kind {
         Kind::from(syntax.table.kind_of(at))
@@ -77,7 +80,7 @@ where
     }
 
     fn node_cell(&self, syntax: &JsonSyntax<'_, I>, at: Position) -> NodeId {
-        self.cells.node_id(syntax.file, at)
+        self.grammar.node(syntax.file, at)
     }
 
     fn word(&self, words: &mut Dictionary<I>, text: ElementText<'_>) -> Symbol {

@@ -95,7 +95,10 @@ impl<I: Instruments, C: Cells> SyntaxServicePort for SyntaxService<I, C> {
             || {
                 if table.form_of(at) == ElementForm::Token {
                     let span = table.span_of(at);
-                    ByteSlice::from(<&[u8]>::from(source).get(usize::from(span.start)..usize::from(span.end)).unwrap_or_default())
+                    let (Ok(from), Ok(to)) = (usize::try_from(u32::from(span.start)), usize::try_from(u32::from(span.end))) else {
+                        return ByteSlice::default();
+                    };
+                    ByteSlice::from(<&[u8]>::from(source).get(from..to).unwrap_or_default())
                 } else {
                     ByteSlice::from([].as_slice())
                 }
@@ -155,7 +158,10 @@ impl<I: Instruments, C: Cells> SyntaxServicePort for SyntaxService<I, C> {
             || {
                 if table.form_of(at) == ElementForm::Token {
                     let span = table.span_of(at);
-                    ByteSlice::from(<&[u8]>::from(source).get(usize::from(span.start)..usize::from(span.end)).unwrap_or_default())
+                    let (Ok(from), Ok(to)) = (usize::try_from(u32::from(span.start)), usize::try_from(u32::from(span.end))) else {
+                        return ByteSlice::default();
+                    };
+                    ByteSlice::from(<&[u8]>::from(source).get(from..to).unwrap_or_default())
                 } else {
                     ByteSlice::from([].as_slice())
                 }

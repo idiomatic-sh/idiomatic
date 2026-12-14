@@ -1,12 +1,11 @@
 description = "Bind the parser component to its shared walk contract."
 why = "The caller can select a substitute only through the same trait implemented by the private component."
 content = '''
-pub(crate) fn new<I, W>(instruments: I, writer: W) -> impl ryo_language::walk::interface::SyntaxOutboundPort<I>
+pub(crate) fn new<I>(instruments: I) -> impl ryo_language::walk::interface::SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>
 where
     I: ryo_language::Instruments,
-    W: ryo_language::TreeWriteServicePort<I>,
 {
-    super::adapter::Syntax{{ library | pascal }}Adapter::new(instruments, writer)
+    super::adapter::Syntax{{ library | pascal }}Adapter::new(instruments)
 }
 '''
 [given]
@@ -16,12 +15,11 @@ file = "adapters/{library}/factory.rs"
 id = "shared"
 scenario = "The private factory returns the shared contract."
 given.files.'adapters/grove/factory.rs' = '''
-pub(crate) fn new<I, W>(instruments: I, writer: W) -> impl ryo_language::walk::interface::SyntaxOutboundPort<I>
+pub(crate) fn new<I>(instruments: I) -> impl ryo_language::walk::interface::SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>
 where
     I: ryo_language::Instruments,
-    W: ryo_language::TreeWriteServicePort<I>,
 {
-    super::adapter::SyntaxGroveAdapter::new(instruments, writer)
+    super::adapter::SyntaxGroveAdapter::new(instruments)
 }
 '''
 

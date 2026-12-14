@@ -1,46 +1,71 @@
 //! A fixture parser for the shared syntax examples.
 
-use super::super::{SyntaxFactoryServicePort, SyntaxOutboundPort};
 use crate::domain::file_view::types::ParserScratch;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::types::Token;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
 use ryo_language::{FileTreeWriter, Instruments, Offset, SyntaxAcceptance, TreeWrite as _};
 
 /// Select the fixture parser in place of the library parser.
-pub(crate) struct FakeFactory;
+pub(crate) struct SyntaxFake;
 
-impl<I: Instruments> SyntaxFactoryServicePort<I> for FakeFactory {
-    type Model = ParserScratch;
-    type Reader<'a, 'tree: 'a> = SyntaxFake<'a, 'tree, I>;
+impl SyntaxFake {
+    /// Select an independent parser for the contract tests.
+    pub(crate) const fn new() -> Self {
+        Self
+    }
+}
+
+impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake {
+    type Scratch = ParserScratch;
+    type Reader<'a, 'tree: 'a> = SyntaxFakeReader<'a, 'tree, I>;
 }
 
 /// A fixture parser writing one document to the supplied tree.
-pub(crate) struct SyntaxFake<'a, 'tree, I> {
+pub(crate) struct SyntaxFakeReader<'a, 'tree, I> {
     /// The output tree for this visit.
     builder: &'a mut FileTreeWriter<'tree, I>,
+    /// Writable storage for this file.
+    scratch: &'a mut ParserScratch,
 }
 
-impl<'a, 'tree, I> SyntaxFake<'a, 'tree, I> {
+impl<'a, 'tree, I> SyntaxFakeReader<'a, 'tree, I> {
     /// Retain the writer for one visit.
-    pub(crate) const fn new(builder: &'a mut FileTreeWriter<'tree, I>) -> Self {
-        Self { builder }
+    pub(crate) const fn new(
+        builder: &'a mut FileTreeWriter<'tree, I>,
+        scratch: &'a mut ParserScratch,
+    ) -> Self {
+        Self { builder, scratch }
     }
 }
 
-impl<'a, 'tree, I> From<(&'a FakeFactory, &'a mut FileTreeWriter<'tree, I>)>
-    for SyntaxFake<'a, 'tree, I>
+impl<'a, 'tree, I>
+    From<(
+        &'a SyntaxFake,
+        &'a mut FileTreeWriter<'tree, I>,
+        &'a mut ParserScratch,
+    )> for SyntaxFakeReader<'a, 'tree, I>
 {
-    fn from((FakeFactory, builder): (&'a FakeFactory, &'a mut FileTreeWriter<'tree, I>)) -> Self {
-        Self::new(builder)
+    fn from(
+        (SyntaxFake, builder, scratch): (
+            &'a SyntaxFake,
+            &'a mut FileTreeWriter<'tree, I>,
+            &'a mut ParserScratch,
+        ),
+    ) -> Self {
+        Self::new(builder, scratch)
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort for SyntaxFake<'_, '_, I> {
-    type Model = ParserScratch;
-    fn read(&mut self, request: &ryo_language::WalkRequest<'_>, model: &mut Self::Model) {
+impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
+    fn read(
+        &mut self,
+        request: &ryo_language::WalkRequest<'_>,
+    ) -> Result<(), ryo_language::WalkError> {
         use crate::domain::file_view::types::{ByteBounds, TextSliceBounds};
         use ryo_language::Count;
+        let model = &mut *self.scratch;
         model.open.clear();
         model.decodings.places.clear();
         model.decodings.text.0.clear();
@@ -97,6 +122,7 @@ impl<I: Instruments> SyntaxOutboundPort for SyntaxFake<'_, '_, I> {
             self.builder
                 .set_syntax_acceptance(SyntaxAcceptance::Accepted);
         }
+        Ok(())
     }
 }
 

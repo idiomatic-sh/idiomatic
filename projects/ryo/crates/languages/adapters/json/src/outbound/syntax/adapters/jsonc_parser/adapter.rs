@@ -20,7 +20,7 @@ use super::writer::Numbered;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::ParserScratch;
 use crate::domain::syntax::types::{Dialect, Field};
-use crate::outbound::syntax::{SyntaxFactoryServicePort, SyntaxOutboundPort};
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
 
 use jsonc_parser::ast::Value;
 use jsonc_parser::common::Range;
@@ -36,7 +36,7 @@ use ryo_language::{
 
 /// The `jsonc_parser` syntax adapter.
 #[derive(Debug)]
-pub(super) struct ParserService<I, T, V> {
+pub(super) struct SyntaxJsoncParserAdapter<I, T, V> {
     /// Reads the valid UTF-8 prefix of the source.
     source: T,
     /// Records decoded token spellings.
@@ -45,7 +45,7 @@ pub(super) struct ParserService<I, T, V> {
     instruments: I,
 }
 
-impl<I, T, V> ParserService<I, T, V> {
+impl<I, T, V> SyntaxJsoncParserAdapter<I, T, V> {
     /// Bind the parser inputs selected by the provider.
     pub(super) const fn new(instruments: I, source: T, view: V) -> Self {
         Self {
@@ -100,35 +100,52 @@ const fn scanning() -> ScannerOptions {
 }
 
 impl<I: ryo_language::Instruments, T: Trees + Send + Sync + 'static, V: FileViewServicePort<I>>
-    SyntaxFactoryServicePort<I> for ParserService<I, T, V>
+    SyntaxOutboundPort<I> for SyntaxJsoncParserAdapter<I, T, V>
 {
-    type Model = ParserScratch;
-    type Reader<'a, 'tree: 'a> = SyntaxJsoncParserAdapter<'a, 'tree, I, T, V>;
+    type Scratch = ParserScratch;
+    type Reader<'a, 'tree: 'a> = SyntaxJsoncParserReader<'a, 'tree, I, T, V>;
 }
 
 /// The worker and output writer for this visit.
-pub(super) struct SyntaxJsoncParserAdapter<'a, 'tree, I, T, V> {
+pub(super) struct SyntaxJsoncParserReader<'a, 'tree, I, T, V> {
     /// Shared parser configuration.
-    parser: &'a ParserService<I, T, V>,
+    parser: &'a SyntaxJsoncParserAdapter<I, T, V>,
     /// Engine destination for this visit.
     builder: &'a mut FileTreeWriter<'tree, I>,
+    /// Only the parser owns these buffers during this visit.
+    scratch: &'a mut ParserScratch,
 }
 
-impl<'a, 'tree, I, T, V> From<(&'a ParserService<I, T, V>, &'a mut FileTreeWriter<'tree, I>)>
-    for SyntaxJsoncParserAdapter<'a, 'tree, I, T, V>
+impl<'a, 'tree, I, T, V>
+    From<(
+        &'a SyntaxJsoncParserAdapter<I, T, V>,
+        &'a mut FileTreeWriter<'tree, I>,
+        &'a mut ParserScratch,
+    )> for SyntaxJsoncParserReader<'a, 'tree, I, T, V>
 {
     fn from(
-        (parser, builder): (&'a ParserService<I, T, V>, &'a mut FileTreeWriter<'tree, I>),
+        (parser, builder, scratch): (
+            &'a SyntaxJsoncParserAdapter<I, T, V>,
+            &'a mut FileTreeWriter<'tree, I>,
+            &'a mut ParserScratch,
+        ),
     ) -> Self {
-        Self { parser, builder }
+        Self {
+            parser,
+            builder,
+            scratch,
+        }
     }
 }
 
 impl<I: ryo_language::Instruments, T: Trees + Send + Sync, V: FileViewServicePort<I>>
-    SyntaxOutboundPort for SyntaxJsoncParserAdapter<'_, '_, I, T, V>
+    SyntaxReadServicePort for SyntaxJsoncParserReader<'_, '_, I, T, V>
 {
-    type Model = ParserScratch;
-    fn read(&mut self, request: &ryo_language::WalkRequest<'_>, model: &mut Self::Model) {
+    fn read(
+        &mut self,
+        request: &ryo_language::WalkRequest<'_>,
+    ) -> Result<(), ryo_language::WalkError> {
+        let model = &mut *self.scratch;
         model.decodings.places.clear();
         model.decodings.text.0.clear();
         let dialect = Dialect::from(request.path);
@@ -169,6 +186,7 @@ impl<I: ryo_language::Instruments, T: Trees + Send + Sync, V: FileViewServicePor
             SyntaxAcceptance::Rejected
         });
         self.parser.instruments.leave(mark, &[]);
+        Ok(())
     }
 }
 

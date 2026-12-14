@@ -1,9 +1,9 @@
 //! What every `syntax` adapter must pass.
 
-use super::super::{SyntaxFactoryServicePort, SyntaxOutboundPort as _};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::{JsonScratch, ParserScratch};
 use crate::domain::syntax::types::{Dialect, Kind};
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 use ryo_language::{Count, FileTree, Position, TreeRead as _, finished, writer};
 
 /// Match the dialect using the same path rules as the production walk.
@@ -27,9 +27,11 @@ pub(crate) fn read<I, S>(
     scratch: &mut JsonScratch,
 ) where
     I: ryo_language::Instruments,
-    S: SyntaxFactoryServicePort<I, Model = ParserScratch>,
+    S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
 {
-    S::Reader::from((parser, writer)).read(request, &mut scratch.parser);
+    S::Reader::from((parser, writer, &mut scratch.parser))
+        .read(request)
+        .expect("the fixture parser recovers malformed files");
 }
 
 /// What a row of the contract is given: json text.
@@ -94,7 +96,7 @@ fn well_formed(table: &FileTree<crate::fixtures::contract::QuietKit>) -> bool {
 ///
 /// When the implementation breaks the contract.
 pub(crate) fn check(
-    adapter: &impl SyntaxFactoryServicePort<crate::fixtures::contract::QuietKit, Model = ParserScratch>,
+    adapter: &impl SyntaxOutboundPort<crate::fixtures::contract::QuietKit, Scratch = ParserScratch>,
 ) {
     use crate::domain::nodes::types::Node;
     use crate::domain::tokens::types::Token;
@@ -144,7 +146,7 @@ pub(crate) fn check(
 /// What `look` says of the file tree the adapter walks `text` into.
 fn with_table<T, I>(
     kit: I,
-    adapter: &impl SyntaxFactoryServicePort<I, Model = ParserScratch>,
+    adapter: &impl SyntaxOutboundPort<I, Scratch = ParserScratch>,
     text: &str,
     dialect: Dialect,
     look: impl FnOnce(&FileTree<I>) -> T,
@@ -168,7 +170,7 @@ where
 #[must_use = "returns the pre-order sequence of syntax kinds and spanned text"]
 pub(crate) fn elements_of<I>(
     kit: I,
-    adapter: &impl SyntaxFactoryServicePort<I, Model = ParserScratch>,
+    adapter: &impl SyntaxOutboundPort<I, Scratch = ParserScratch>,
     source: &str,
     dialect: Dialect,
 ) -> Vec<(Kind, String)>
@@ -194,7 +196,7 @@ where
 
 /// The same worker can read, recover and read again without retaining earlier strings.
 fn check_reuse(
-    adapter: &impl SyntaxFactoryServicePort<crate::fixtures::contract::QuietKit, Model = ParserScratch>,
+    adapter: &impl SyntaxOutboundPort<crate::fixtures::contract::QuietKit, Scratch = ParserScratch>,
 ) {
     use crate::fixtures::contract::QuietKit;
     use ryo_language::walk::interface::WalkScratch as _;

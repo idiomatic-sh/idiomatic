@@ -3,14 +3,14 @@
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{JsonScratch, ParserScratch};
 use crate::inbound::use_cases::walk::{self, readers::fills};
-use crate::outbound::syntax::SyntaxFactoryServicePort;
 use ryo_language::Instruments;
+use ryo_language::walk::interface::SyntaxOutboundPort;
 
 /// Bind the parser and its UTF-8 source reader to the provider's kit.
 pub(crate) fn build_syntax<I>(
     instruments: I,
     view: impl FileViewServicePort<I>,
-) -> impl SyntaxFactoryServicePort<I, Model = ParserScratch>
+) -> impl SyntaxOutboundPort<I, Scratch = ParserScratch>
 where
     I: Instruments,
 {
@@ -81,8 +81,9 @@ pub(crate) fn build_worker<I>(
 where
     I: Instruments,
 {
-    let views =
-        crate::domain::file_view::factory::new(instruments.clone(), ryo_language::CellsService);
+    let grammar =
+        crate::domain::syntax::factory::new(instruments.clone(), ryo_language::CellsService);
+    let views = crate::domain::file_view::factory::new(instruments.clone(), grammar.clone());
     let readers = build_readers(
         instruments.clone(),
         views.clone(),
@@ -91,7 +92,6 @@ where
     let fills = fills::factory::new(instruments.clone(), readers);
     let syntax = build_syntax(instruments.clone(), views.clone());
     let model = crate::domain::model::factory::new(instruments.clone());
-    let grammar = crate::domain::syntax::factory::new(instruments.clone());
     walk::factory::new(instruments, syntax, language, grammar, views, model, fills)
 }
 

@@ -347,7 +347,10 @@ fn check_source_reader() {
     let parser = PrefixLog::default();
     let reader = PrefixLog::default();
     let source = r#"{"café":[true,1]}"#;
-    let view = crate::domain::file_view::factory::new(parser.clone(), ryo_language::CellsService);
+    let view = crate::domain::file_view::factory::new(
+        parser.clone(),
+        crate::domain::syntax::factory::new(parser.clone(), ryo_language::CellsService),
+    );
     let plain = super::factory::new(parser.clone(), view.clone(), ryo_language::TreesService);
     let expected = super::fixtures::unicode_member();
     assert_eq!(
@@ -447,7 +450,10 @@ where
 fn check_recording_view() {
     let kit = crate::fixtures::contract::QuietKit;
     let source = r#"{"k":"a\nb","n":7}"#;
-    let view = crate::domain::file_view::factory::new(kit, ryo_language::CellsService);
+    let view = crate::domain::file_view::factory::new(
+        kit,
+        crate::domain::syntax::factory::new(kit, ryo_language::CellsService),
+    );
     let plain = super::factory::new(kit, view.clone(), ryo_language::TreesService);
     let expected = super::fixtures::escaped_value();
     assert_eq!(elements_of(kit, &plain, source, Dialect::Strict), expected);

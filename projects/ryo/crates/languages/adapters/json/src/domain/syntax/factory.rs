@@ -1,6 +1,15 @@
 //! Construct the worker's vocabulary service.
 
-/// Use the selected kit to measure vocabulary assembly.
-pub(crate) fn new(instruments: impl ryo_language::Instruments) -> impl super::SyntaxServicePort {
-    super::service::SyntaxService::new(instruments)
+use ryo_language::walk::interface::SyntaxServicePort;
+
+/// Bind vocabulary measurement and the node encoder at registration.
+pub(crate) fn new<I, C>(
+    instruments: I,
+    cells: C,
+) -> impl SyntaxServicePort + Clone + Send + Sync + 'static
+where
+    I: ryo_language::Instruments,
+    C: ryo_language::Cells + Clone + Send + Sync + 'static,
+{
+    super::service::SyntaxService::new(instruments, cells)
 }

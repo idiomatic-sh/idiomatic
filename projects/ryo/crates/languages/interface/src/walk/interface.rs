@@ -52,6 +52,30 @@ pub trait SyntaxServicePort {
     ) -> ByteSlice<'a>;
 }
 
+/// The parser selected at registration. Its per-file reader borrows this worker,
+/// the engine writer and only the parser's reusable buffers.
+pub trait SyntaxOutboundPort<I: Instruments>: Sized + Send + Sync + 'static {
+    /// Private parser buffers kept across files by the owning worker.
+    type Scratch: Default + 'static;
+    /// The writer and scratch stay borrowed until this reader is dropped.
+    type Reader<'a, 'tree: 'a>: SyntaxReadServicePort
+        + From<(
+            &'a Self,
+            &'a mut FileTreeWriter<'tree, I>,
+            &'a mut Self::Scratch,
+        )>;
+}
+
+/// Reads one file through a parser already bound to its output and workspace.
+pub trait SyntaxReadServicePort {
+    /// Write syntax events and recoverable diagnostics for this request.
+    ///
+    /// # Errors
+    ///
+    /// Return a walk failure if no usable file tree can be produced.
+    fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError>;
+}
+
 /// Constructs independently owned file walkers with a stable grammar and configuration.
 ///
 /// The first instance describes the language at registration. Each opened reader
