@@ -1,4 +1,4 @@
-//! Per-file `WalkUseCase` contract implemented by every language crate.
+//! Registration metadata, reusable provider state and the request-only walk contract.
 
 use crate::author::types::SourcePath;
 use crate::connection::concepts::file_visit::interface::FileVisit;
@@ -37,14 +37,23 @@ pub trait LanguageServicePort {
 /// gets a fresh instance. Every instance must describe the same language.
 pub trait WalkFactoryServicePort: Send + Sync + 'static {
     /// Concrete per-reader language implementation.
-    type Worker: WalkUseCase;
+    type Worker: WalkProviderServicePort;
 
     /// Create a worker using the dependencies selected at the edge.
     fn worker(&self) -> Self::Worker;
 }
 
-/// Per-file walk contract implemented by a language and linked through `link!`.
-pub trait WalkUseCase: Fillers {
+/// A reader's provider supplies metadata and the concrete operation to construct
+/// for the lifetime of the borrowed output tree and downstream consumer.
+pub trait WalkProviderServicePort: Fillers + Sized {
+    /// Bound operation. The tree storage can outlive the shorter visit that writes it.
+    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a>: WalkUseCase
+        + From<(
+            &'a Self,
+            &'a mut FileTreeWriter<'tree, Self::Instruments>,
+            &'a mut Self::Scratch,
+            &'a mut V,
+        )>;
     /// Per-worker scratch buffers created once per worker and reused across files.
     type Scratch: WalkScratch;
 
@@ -77,18 +86,18 @@ pub trait WalkUseCase: Fillers {
 
     /// Reports whether this language consults project observations during file walks.
     fn uses_project(&self) -> ProjectUse;
+}
 
-    /// Parses one file, writes its tree into `tree`, and lends the file to `visit`.
+/// Runs one file with a previously bound writer, scratch buffer and visitor.
+///
+/// The request describes the file. Its caller cannot change the parser, output
+/// destination, measurement policy or visitor through the operation.
+pub trait WalkUseCase {
+    /// Parse the request and lend the resulting file to the bound visitor.
     ///
     /// # Errors
     ///
-    /// Returns `WalkError::Library` when the parser fails or `WalkError::Unsupported`
-    /// when the language does not read the file.
-    fn walk(
-        &self,
-        request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_, Self::Instruments>,
-        scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit<Instruments = Self::Instruments>,
-    ) -> Result<(), WalkError>;
+    /// Returns `WalkError::Library` for a parser failure or `WalkError::Unsupported`
+    /// if the provider does not read this file.
+    fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError>;
 }

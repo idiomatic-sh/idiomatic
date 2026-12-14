@@ -2,7 +2,7 @@
 
 use instrumentation::Off;
 use ryo_language::project::interface::ProjectUseCase;
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
     AbsenceCause, Count, Coverage, Expansions, FLOAT_TEXT_BYTES, FileCompleteness, FileRelation,
     FileTreeWriter, FileVisit, FillCompleteness, Fillers, KindBits, ManifestName, ManifestReader,
@@ -70,7 +70,27 @@ impl Fillers for WordsWalk {
     }
 }
 
-impl WalkUseCase for WordsWalk {
+/// Scoped fixture binding for one provider, writer, scratch buffer and visitor.
+pub(crate) struct WalkUseCaseImpl<T>(
+    /// Dependencies borrowed for this operation.
+    T,
+);
+
+impl<T> From<T> for WalkUseCaseImpl<T> {
+    fn from(parts: T) -> Self {
+        Self(parts)
+    }
+}
+
+impl WalkProviderServicePort for WordsWalk {
+    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
+        WalkUseCaseImpl<(
+            &'a Self,
+            &'a mut FileTreeWriter<'tree, Self::Instruments>,
+            &'a mut Self::Scratch,
+            &'a mut V,
+        )>;
+
     type Scratch = ();
 
     const KIND_COUNT: Count = FLOAT_TEXT_BYTES;
@@ -110,14 +130,12 @@ impl WalkUseCase for WordsWalk {
     fn uses_project(&self) -> ProjectUse {
         ProjectUse::Ignores
     }
+}
 
-    fn walk(
-        &self,
-        _: WalkRequest<'_>,
-        _: &mut FileTreeWriter<'_, Off>,
-        _: &mut Self::Scratch,
-        _: &mut impl FileVisit<Instruments = Self::Instruments>,
-    ) -> Result<(), WalkError> {
+impl<V: FileVisit<Instruments = Off>> WalkUseCase
+    for WalkUseCaseImpl<(&WordsWalk, &mut FileTreeWriter<'_, Off>, &mut (), &mut V)>
+{
+    fn walk(&mut self, _: WalkRequest<'_>) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)
     }
 }

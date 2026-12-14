@@ -1,6 +1,5 @@
-//! The `walk` use case: implements `ryo_language::walk::interface::WalkUseCase`, says which files
-//! are HTML, drives the syntax port into the `FileTreeWriter`, and lends the walked file to the
-//! caller's `FileVisit`.
+//! The provider recognizes HTML files. The walk use case builds the syntax tree
+//! and lends the parsed file to `FileVisit`.
 
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::OpenFile as _;
@@ -13,7 +12,7 @@ use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use crate::types::HtmlPoint;
 use ryo_language::walk::interface::LanguageServicePort;
-use ryo_language::walk::interface::{WalkScratch, WalkUseCase};
+use ryo_language::walk::interface::{WalkProviderServicePort, WalkScratch, WalkUseCase};
 use ryo_language::{
     Connection as _, ConnectionService, Count, Expansions, FileFacts, FileRelation, FileTreeWriter,
     FileVisit, Instruments, OptionalCapability, ParseConfigurationIdentity, PointName, ProjectUse,
@@ -59,13 +58,15 @@ impl WalkScratch for HtmlScratch {
     }
 }
 
-impl<S, I, L> WalkUseCase for HtmlWalk<WalkPorts<S, I, L>, I>
+impl<S, I, L> WalkProviderServicePort for HtmlWalk<WalkPorts<S, I, L>, I>
 where
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxPort + 'static,
     I: Instruments,
 {
     type Scratch = HtmlScratch;
+    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
+        WalkUseCaseImpl<'a, 'tree, Self, V>;
 
     const KIND_COUNT: Count = ryo_language::count_from_le_bytes(
         (Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes(),
@@ -189,32 +190,76 @@ where
     fn uses_project(&self) -> ProjectUse {
         ProjectUse::Ignores
     }
+}
 
-    fn walk(
-        &self,
-        request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_, I>,
-        scratch: &mut HtmlScratch,
-        visit: &mut impl FileVisit<Instruments = I>,
-    ) -> Result<(), WalkError> {
+/// Walks a file with the provider and the caller's borrowed state.
+pub(crate) struct WalkUseCaseImpl<'a, 'tree, W: WalkProviderServicePort, V> {
+    /// Language services shared across files.
+    provider: &'a W,
+    /// Destination for the file's syntax tree.
+    tree: &'a mut FileTreeWriter<'tree, W::Instruments>,
+    /// Reusable per-file working storage.
+    scratch: &'a mut W::Scratch,
+    /// Consumer of the completed tree and its facts.
+    visit: &'a mut V,
+}
+
+impl<'a, 'tree, W: WalkProviderServicePort, V>
+    From<(
+        &'a W,
+        &'a mut FileTreeWriter<'tree, W::Instruments>,
+        &'a mut W::Scratch,
+        &'a mut V,
+    )> for WalkUseCaseImpl<'a, 'tree, W, V>
+{
+    fn from(
+        (provider, tree, scratch, visit): (
+            &'a W,
+            &'a mut FileTreeWriter<'tree, W::Instruments>,
+            &'a mut W::Scratch,
+            &'a mut V,
+        ),
+    ) -> Self {
+        Self {
+            provider,
+            tree,
+            scratch,
+            visit,
+        }
+    }
+}
+
+impl<S, I, L, V> WalkUseCase for WalkUseCaseImpl<'_, '_, HtmlWalk<WalkPorts<S, I, L>, I>, V>
+where
+    L: LanguageServicePort + Send + Sync + 'static,
+    S: SyntaxPort + 'static,
+    I: Instruments,
+    V: FileVisit<Instruments = I>,
+{
+    fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
+        let provider = self.provider;
+        let tree = &mut *self.tree;
+        let scratch = &mut *self.scratch;
         let bytes = <&[u8]>::from(request.source);
         {
-            let start = self
+            let start = provider
                 .ports
                 .instruments
                 .enter(PointName::from(HtmlPoint::WalkSyntax));
-            let syntax_result = self
+            let syntax_result = provider
                 .ports
                 .syntax
                 .read(SyntaxSource(bytes), request.path, tree);
-            self.ports.instruments.leave(start, &[]);
+            provider.ports.instruments.leave(start, &[]);
             syntax_result?;
         }
-        let mut file = self.views.open(tree, &request, scratch);
+        let mut file = provider.views.open(tree, &request, scratch);
         let finished_tree = file.tree;
-        let mut source =
-            ConnectionService.file_source::<Self, I>(&mut file, &self.ports.instruments);
-        visit.visit(FileFacts {
+        let mut source = ConnectionService.file_source::<HtmlWalk<WalkPorts<S, I, L>, I>, I>(
+            &mut file,
+            &provider.ports.instruments,
+        );
+        self.visit.visit(FileFacts {
             tree: finished_tree,
             source: request.source,
             file: request.file,

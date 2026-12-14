@@ -1,15 +1,15 @@
 //! every_filled_relation_answered: the compiler accepts this.
 
 use ryo_language::project::interface::ProjectUseCase;
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
     AbsenceCause, Connection as _, ConnectionService, Count, Coverage, Demand, Dictionary,
     Expansions, FLOAT_TEXT_BYTES, FileCompleteness, FileRelation, FileTreeWriter, FileVisit, Fill,
     FillCompleteness, Fillers, Function, FunctionRow, KindBits, ManifestName, ManifestReader,
-    OptionalCapability, ParseConfigurationIdentity, PrimaryFileRole,  ProjectError,
-    ProjectRequest, ProjectUse, Recognition, Relation, Resolved, Rows, SkippedDirectory,
-    SourcePath, SourceWords, Support, SyntaxCompleteness, TextCarriage, UnknownName, WalkError,
-    WalkRequest, WalkVocabulary, absent,
+    OptionalCapability, ParseConfigurationIdentity, PrimaryFileRole, ProjectError, ProjectRequest,
+    ProjectUse, Recognition, Relation, Resolved, Rows, SkippedDirectory, SourcePath, SourceWords,
+    Support, SyntaxCompleteness, TextCarriage, UnknownName, WalkError, WalkRequest, WalkVocabulary,
+    absent,
 };
 
 macro_rules! all_but_function_entry {
@@ -103,7 +103,27 @@ impl Fillers for CompleteLanguage {
     }
 }
 
-impl WalkUseCase for CompleteLanguage {
+/// Scoped fixture binding for one provider, writer, scratch buffer and visitor.
+pub(crate) struct WalkUseCaseImpl<T>(
+    /// Dependencies borrowed for this operation.
+    T,
+);
+
+impl<T> From<T> for WalkUseCaseImpl<T> {
+    fn from(parts: T) -> Self {
+        Self(parts)
+    }
+}
+
+impl WalkProviderServicePort for CompleteLanguage {
+    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
+        WalkUseCaseImpl<(
+            &'a Self,
+            &'a mut FileTreeWriter<'tree, Self::Instruments>,
+            &'a mut Self::Scratch,
+            &'a mut V,
+        )>;
+
     type Scratch = ();
 
     const KIND_COUNT: Count = FLOAT_TEXT_BYTES;
@@ -143,14 +163,17 @@ impl WalkUseCase for CompleteLanguage {
     fn uses_project(&self) -> ProjectUse {
         ProjectUse::Ignores
     }
+}
 
-    fn walk(
-        &self,
-        _: WalkRequest<'_>,
-        _: &mut FileTreeWriter<'_, instrumentation::Off>,
-        _: &mut Self::Scratch,
-        _: &mut impl FileVisit<Instruments=Self::Instruments>,
-    ) -> Result<(), WalkError> {
+impl<V: FileVisit<Instruments = instrumentation::Off>> WalkUseCase
+    for WalkUseCaseImpl<(
+        &CompleteLanguage,
+        &mut FileTreeWriter<'_, instrumentation::Off>,
+        &mut (),
+        &mut V,
+    )>
+{
+    fn walk(&mut self, _: WalkRequest<'_>) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)
     }
 }
@@ -172,7 +195,9 @@ impl ProjectUseCase for CompleteLanguage {
         PrimaryFileRole::Source
     }
 
-    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> { ryo_language::ProjectEntrySource::Absent }
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
+    }
 
     fn resolve(&self, _: &ProjectRequest<'_>) -> Result<Resolved<Self::Derived>, ProjectError> {
         Ok(Resolved::default())

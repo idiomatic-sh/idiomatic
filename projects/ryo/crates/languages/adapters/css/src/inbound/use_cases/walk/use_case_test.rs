@@ -9,7 +9,7 @@ use crate::domain::syntax::service::{
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::{selected_walk, walk};
 use crate::outbound::syntax::types::SyntaxSource;
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, Count, Demand, FactAnswer, FieldRequest, FileId,
     Fillers as _, LanguageNaming, NoteRequest, Recognition, Relation, SourcePath, Symbols,
@@ -83,7 +83,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Read the declared count from the provider selected by the test fixture.
 fn kind_count<W>(_: &W) -> usize
 where
-    W: WalkUseCase,
+    W: WalkProviderServicePort,
 {
     usize::from(W::KIND_COUNT)
 }

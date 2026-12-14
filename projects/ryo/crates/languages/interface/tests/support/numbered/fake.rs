@@ -16,7 +16,7 @@ use ryo_symbols::Dictionary;
 use ryo_language::connection::concepts::vocabulary::types::{
     ParseConfigurationIdentity, SkippedDirectory,
 };
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
     Expansions, FileFacts, FileRelation, FileVisit, OptionalCapability, ProjectUse, Recognition,
     SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
@@ -317,7 +317,27 @@ impl BatchScratch {
     }
 }
 
-impl<I: Instruments> WalkUseCase for BatchWalk<I> {
+/// Scoped fixture binding for one provider, writer, scratch buffer and visitor.
+pub(crate) struct WalkUseCaseImpl<T>(
+    /// Dependencies borrowed for this operation.
+    T,
+);
+
+impl<T> From<T> for WalkUseCaseImpl<T> {
+    fn from(parts: T) -> Self {
+        Self(parts)
+    }
+}
+
+impl<I: Instruments> WalkProviderServicePort for BatchWalk<I> {
+    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
+        WalkUseCaseImpl<(
+            &'a Self,
+            &'a mut FileTreeWriter<'tree, Self::Instruments>,
+            &'a mut Self::Scratch,
+            &'a mut V,
+        )>;
+
     type Scratch = BatchScratch;
 
     const KIND_COUNT: Count =
@@ -358,16 +378,20 @@ impl<I: Instruments> WalkUseCase for BatchWalk<I> {
     fn uses_project(&self) -> ProjectUse {
         ProjectUse::Ignores
     }
+}
 
-    fn walk(
-        &self,
-        request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_, I>,
-        scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit<Instruments = Self::Instruments>,
-    ) -> Result<(), WalkError> {
+impl<I: Instruments, V: FileVisit<Instruments = I>> WalkUseCase
+    for WalkUseCaseImpl<(
+        &BatchWalk<I>,
+        &mut FileTreeWriter<'_, I>,
+        &mut BatchScratch,
+        &mut V,
+    )>
+{
+    fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
+        let (provider, tree, scratch, visit) = &mut self.0;
         scratch.enter()?;
-        let Some(record) = self.files.get(&u32::from(request.file)) else {
+        let Some(record) = provider.files.get(&u32::from(request.file)) else {
             return Err(WalkError::Unsupported);
         };
         write_file_tree(tree, &record.events);
@@ -377,7 +401,8 @@ impl<I: Instruments> WalkUseCase for BatchWalk<I> {
             links: &record.links,
             note_bytes: record.path.as_bytes(),
         };
-        let mut facts = ConnectionService.file_source::<Self, I>(&mut state, &self.instruments);
+        let mut facts =
+            ConnectionService.file_source::<BatchWalk<I>, I>(&mut state, &provider.instruments);
         visit.visit(FileFacts {
             tree: finished,
             source: request.source,

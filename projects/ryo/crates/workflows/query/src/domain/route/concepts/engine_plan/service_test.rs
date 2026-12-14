@@ -15,7 +15,7 @@ use ryo_engine::{
     ScreenEnv, ScreenParts, ScreenService, ScreeningPassEnv, ScreeningPassService, SerialSpread,
     UnboundedBudget, WholeFileOpeners, WitnessRunService,
 };
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
     AbsenceCause, Bytes, Cells as _, CellsService, Connection as _, ConnectionService, Coverage,
     Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileFacts, FilePath,
@@ -368,8 +368,27 @@ impl Fillers for ExtWalk {
     }
 }
 
-impl WalkUseCase for ExtWalk {
+/// Borrows the provider, tree writer, scratch and visitor for one file.
+pub(crate) struct WalkUseCaseImpl<T>(
+    /// Dependencies supplied by the walk factory.
+    T,
+);
+
+impl<T> From<T> for WalkUseCaseImpl<T> {
+    fn from(dependencies: T) -> Self {
+        Self(dependencies)
+    }
+}
+
+impl WalkProviderServicePort for ExtWalk {
     type Scratch = ();
+    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
+        WalkUseCaseImpl<(
+            &'a Self,
+            &'a mut FileTreeWriter<'tree, Off>,
+            &'a mut Self::Scratch,
+            &'a mut V,
+        )>;
     const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(3_usize.to_le_bytes());
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
@@ -414,14 +433,13 @@ impl WalkUseCase for ExtWalk {
     fn uses_project(&self) -> ProjectUse {
         ProjectUse::Ignores
     }
+}
 
-    fn walk(
-        &self,
-        request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_, Off>,
-        _scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit<Instruments = Off>,
-    ) -> Result<(), WalkError> {
+impl<V: FileVisit<Instruments = Off>> WalkUseCase
+    for WalkUseCaseImpl<(&ExtWalk, &mut FileTreeWriter<'_, Off>, &mut (), &mut V)>
+{
+    fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
+        let (_, tree, (), visit) = &mut self.0;
         let raw: &[u8] = request.source.into();
         let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
         tree.enter_node(
@@ -454,7 +472,7 @@ impl WalkUseCase for ExtWalk {
             file: request.file,
             source: raw,
         };
-        let mut facts = ConnectionService.file_source::<Self, Off>(&mut state, &Off);
+        let mut facts = ConnectionService.file_source::<ExtWalk, Off>(&mut state, &Off);
         visit.visit(FileFacts {
             file: request.file,
             path: request.path,

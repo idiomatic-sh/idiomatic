@@ -63,6 +63,6 @@ impl ryo_language::walk::interface::LanguageServicePort for SelectedFile {
 }
 
 /// Keep the production walk's parser, file views and instruments while replacing recognition.
-pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkUseCase {
+pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkProviderServicePort {
     crate::factory::build_worker(QuietKit, SelectedFile)
 }

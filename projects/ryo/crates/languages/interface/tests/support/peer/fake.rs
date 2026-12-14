@@ -1,7 +1,7 @@
 //! Second local language double with distinct vocabulary and shared skip directory.
 
 use crate::recorder::PointLog;
-use crate::subject::walk::interface::WalkUseCase;
+use crate::subject::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use crate::subject::{
     AbsenceCause, Connection as _, ConnectionService, Count, Coverage, Expansions,
     FLOAT_TEXT_BYTES, FieldNames, FileCompleteness, FileFacts, FileRelation, FileTreeWriter,
@@ -81,7 +81,27 @@ impl Fillers for SecondWalk {
     }
 }
 
-impl WalkUseCase for SecondWalk {
+/// Scoped fixture binding for one provider, writer, scratch buffer and visitor.
+pub(crate) struct WalkUseCaseImpl<T>(
+    /// Dependencies borrowed for this operation.
+    T,
+);
+
+impl<T> From<T> for WalkUseCaseImpl<T> {
+    fn from(parts: T) -> Self {
+        Self(parts)
+    }
+}
+
+impl WalkProviderServicePort for SecondWalk {
+    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
+        WalkUseCaseImpl<(
+            &'a Self,
+            &'a mut FileTreeWriter<'tree, Self::Instruments>,
+            &'a mut Self::Scratch,
+            &'a mut V,
+        )>;
+
     type Scratch = ();
 
     const KIND_COUNT: Count = FLOAT_TEXT_BYTES;
@@ -120,19 +140,24 @@ impl WalkUseCase for SecondWalk {
     fn uses_project(&self) -> ProjectUse {
         ProjectUse::Ignores
     }
+}
 
-    fn walk(
-        &self,
-        request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_, PointLog>,
-        _scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit<Instruments = Self::Instruments>,
-    ) -> Result<(), WalkError> {
+impl<V: FileVisit<Instruments = PointLog>> WalkUseCase
+    for WalkUseCaseImpl<(
+        &SecondWalk,
+        &mut FileTreeWriter<'_, PointLog>,
+        &mut (),
+        &mut V,
+    )>
+{
+    fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
+        let (provider, tree, (), visit) = &mut self.0;
         tree.enter_node(KindBits::from(1_u16), NO_FIELD, Offset::from(0_u32));
         tree.leave_node(Offset::from(0_u32));
         let finished = ryo_tree::tree_write::service::finished(tree);
         let mut state = ();
-        let mut facts = ConnectionService.file_source::<Self, PointLog>(&mut state, &self.0);
+        let mut facts =
+            ConnectionService.file_source::<SecondWalk, PointLog>(&mut state, &provider.0);
         visit.visit(FileFacts {
             file: request.file,
             path: request.path,

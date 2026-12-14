@@ -5,7 +5,7 @@ use ryo_language::connection::concepts::vocabulary::types::{
     ParseConfigurationIdentity, SkippedDirectory,
 };
 use ryo_language::project::interface::ProjectUseCase;
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
     AbsenceCause, CellKind, Cells as _, CellsService, Column, FileColumn, FileId, FilePath,
     FileRelation, FileTreeWriter, FileVisit, ManifestName, ManifestReader, NodeId, Offset,
@@ -115,7 +115,27 @@ impl<I: instrumentation::Instruments> ryo_language::SyntaxRenderer<ConnWalk<I>> 
     }
 }
 
-impl<I: instrumentation::Instruments> WalkUseCase for ConnWalk<I> {
+/// Scoped fixture binding for one provider, writer, scratch buffer and visitor.
+pub(crate) struct WalkUseCaseImpl<T>(
+    /// Dependencies borrowed for this operation.
+    T,
+);
+
+impl<T> From<T> for WalkUseCaseImpl<T> {
+    fn from(parts: T) -> Self {
+        Self(parts)
+    }
+}
+
+impl<I: instrumentation::Instruments> WalkProviderServicePort for ConnWalk<I> {
+    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
+        WalkUseCaseImpl<(
+            &'a Self,
+            &'a mut FileTreeWriter<'tree, Self::Instruments>,
+            &'a mut Self::Scratch,
+            &'a mut V,
+        )>;
+
     type Scratch = ();
 
     const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(4_usize.to_le_bytes());
@@ -155,14 +175,12 @@ impl<I: instrumentation::Instruments> WalkUseCase for ConnWalk<I> {
     fn uses_project(&self) -> ProjectUse {
         ProjectUse::Ignores
     }
+}
 
-    fn walk(
-        &self,
-        _request: WalkRequest<'_>,
-        _tree: &mut FileTreeWriter<'_, I>,
-        _scratch: &mut Self::Scratch,
-        _visit: &mut impl FileVisit<Instruments = Self::Instruments>,
-    ) -> Result<(), WalkError> {
+impl<I: instrumentation::Instruments, V: FileVisit<Instruments = I>> WalkUseCase
+    for WalkUseCaseImpl<(&ConnWalk<I>, &mut FileTreeWriter<'_, I>, &mut (), &mut V)>
+{
+    fn walk(&mut self, _request: WalkRequest<'_>) -> Result<(), WalkError> {
         Ok(())
     }
 }

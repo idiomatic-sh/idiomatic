@@ -1,6 +1,6 @@
 //! walk_missing_capabilities: the compiler rejects this.
 
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
     AbsenceCause, Count, Coverage, Expansions, FileCompleteness, FileRelation, FileTreeWriter,
     FileVisit, FillCompleteness, Fillers, KindBits, ParseConfigurationIdentity, ProjectUse,
@@ -52,7 +52,27 @@ impl Fillers for MissingCapabilities {
     }
 }
 
-impl WalkUseCase for MissingCapabilities {
+/// Scoped fixture binding for one provider, writer, scratch buffer and visitor.
+pub(crate) struct WalkUseCaseImpl<T>(
+    /// Dependencies borrowed for this operation.
+    T,
+);
+
+impl<T> From<T> for WalkUseCaseImpl<T> {
+    fn from(parts: T) -> Self {
+        Self(parts)
+    }
+}
+
+impl WalkProviderServicePort for MissingCapabilities {
+    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
+        WalkUseCaseImpl<(
+            &'a Self,
+            &'a mut FileTreeWriter<'tree, Self::Instruments>,
+            &'a mut Self::Scratch,
+            &'a mut V,
+        )>;
+
     type Scratch = ();
 
     const KIND_COUNT: Count = ryo_language::FLOAT_TEXT_BYTES;
@@ -88,14 +108,17 @@ impl WalkUseCase for MissingCapabilities {
     fn uses_project(&self) -> ProjectUse {
         ProjectUse::Ignores
     }
+}
 
-    fn walk(
-        &self,
-        _: WalkRequest<'_>,
-        _: &mut FileTreeWriter<'_, instrumentation::Off>,
-        _: &mut Self::Scratch,
-        _: &mut impl FileVisit<Instruments=Self::Instruments>,
-    ) -> Result<(), WalkError> {
+impl<V: FileVisit<Instruments = instrumentation::Off>> WalkUseCase
+    for WalkUseCaseImpl<(
+        &MissingCapabilities,
+        &mut FileTreeWriter<'_, instrumentation::Off>,
+        &mut (),
+        &mut V,
+    )>
+{
+    fn walk(&mut self, _: WalkRequest<'_>) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)
     }
 }

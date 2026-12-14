@@ -29,7 +29,9 @@ use crate::connection::types::{
     Coverage, FileRelation, LanguageNaming, NoteRequest, ProjectUse, Recognition, RenderSupport,
     VisitRequest, WordRequest,
 };
-use crate::walk::interface::{WalkFactoryServicePort, WalkScratch as _, WalkUseCase};
+use crate::walk::interface::{
+    WalkFactoryServicePort, WalkProviderServicePort, WalkScratch as _, WalkUseCase as _,
+};
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
@@ -50,7 +52,7 @@ use ryo_tree::{ElementForm, FileTree, KindBits, TokenText, TreeRead as _, TreeTe
 impl<F, T> WalkFactoryServicePort for F
 where
     F: Fn() -> T + Send + Sync + 'static,
-    T: WalkUseCase,
+    T: WalkProviderServicePort,
 {
     type Worker = T;
 
@@ -64,7 +66,7 @@ where
 pub struct RegistrationService<W, I, D, P>
 where
     I: Instruments,
-    W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
+    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
 {
     /// Name supplied by the provider.
     name: LanguageName,
@@ -82,7 +84,7 @@ impl<I: Instruments> LanguageRegistration<I> for OrdinaryRegistration {
         = RegistrationService<W, I, D, P>
     where
         Self: 'a,
-        W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
+        W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
         D: ryo_symbols::Dictionaries<Instruments = I>,
         P: ProjectEngine + 'static;
 }
@@ -97,7 +99,7 @@ impl<W, I, D, P>
     )> for RegistrationService<W, I, D, P>
 where
     I: Instruments,
-    W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
+    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
 {
     fn from(
         (_, name, build, walk, project): (
@@ -119,7 +121,7 @@ where
 
 impl<W, I, D, P> RegistrationServicePort for RegistrationService<W, I, D, P>
 where
-    W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
+    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     I: Instruments,
     D: ryo_symbols::Dictionaries<Instruments = I>,
     P: ProjectEngine + 'static,
@@ -138,11 +140,11 @@ where
 
 impl<W, I, D> NumberedWalk<W, I, D>
 where
-    W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
+    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: ryo_symbols::Dictionaries<Instruments = I>,
     I: Instruments,
 {
-    /// Wraps a language's `WalkUseCase` and measuring kit, validating and freezing its fixed names.
+    /// Wraps a language's `WalkProviderServicePort` and measuring kit, validating and freezing its fixed names.
     ///
     /// The root supplies the same recorder to the walk, dictionary factory and this wrapper.
     /// The wrapper measures the vocabulary request and the walk measures its nested work.
@@ -200,7 +202,7 @@ where
         let reader = TypedWalkReader {
             walk: self,
             worker: self.try_worker(),
-            scratch: <W::Worker as WalkUseCase>::Scratch::default(),
+            scratch: <W::Worker as WalkProviderServicePort>::Scratch::default(),
             words: Vec::new(),
             fact_words,
             named_words,
@@ -213,7 +215,7 @@ where
 
 impl<W, I, D> WalkEngine for NumberedWalk<W, I, D>
 where
-    W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
+    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: ryo_symbols::Dictionaries<Instruments = I>,
     I: Instruments,
 {
@@ -286,7 +288,7 @@ where
 
 impl<W, I, D, C> FileVisit for Lend<'_, W, I, D, C>
 where
-    W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
+    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: ryo_symbols::Dictionaries<Instruments = I>,
     I: Instruments,
     C: NumberedConsumer<Instruments = I>,
@@ -358,7 +360,7 @@ where
 
 impl<W, I, D> TypedReader for TypedWalkReader<'_, W, I, D>
 where
-    W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
+    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: ryo_symbols::Dictionaries<Instruments = I>,
     I: Instruments,
 {
@@ -423,7 +425,9 @@ where
                 elements: CountAmount::from(0_u64),
                 visits: Count::from(0_usize),
             };
-            let outcome = walk.walk(request, &mut writer, &mut self.scratch, &mut lend);
+            let outcome =
+                crate::walk::factory::new(walk, &mut writer, &mut self.scratch, &mut lend)
+                    .walk(request);
             (outcome, lend.elements, lend.visits)
         };
 
@@ -486,7 +490,7 @@ impl<I: Instruments> NumberedConsumer for ClosureConsumer<'_, I> {
 
 impl<W, I, D> NumberedReader for TypedWalkReader<'_, W, I, D>
 where
-    W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
+    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: ryo_symbols::Dictionaries<Instruments = I>,
     I: Instruments,
 {

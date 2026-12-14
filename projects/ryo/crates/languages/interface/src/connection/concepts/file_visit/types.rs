@@ -7,10 +7,9 @@ use ryo_relations::FileId;
 use ryo_tree::FileTree;
 
 /// One walked file lent by `WalkUseCase::walk` to `FileVisit::visit`.
-// ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
-pub struct FileFacts<'f, I, F = dyn FactSource<Instruments = I> + 'f>
+pub struct FileFacts<'f, I, F>
 where
-    F: FactSource<Instruments = I> + ?Sized,
+    F: FactSource<Instruments = I>,
 {
     /// Finished file tree written by the walk.
     pub tree: &'f FileTree<I>,
@@ -26,7 +25,7 @@ where
 
 impl<I, F> fmt::Debug for FileFacts<'_, I, F>
 where
-    F: FactSource<Instruments = I> + ?Sized,
+    F: FactSource<Instruments = I>,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(FileFacts))

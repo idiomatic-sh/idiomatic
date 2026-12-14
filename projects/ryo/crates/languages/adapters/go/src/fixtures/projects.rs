@@ -5,7 +5,7 @@
 use crate::domain::links::types::Linked;
 use crate::fixtures::contracts::{project, walk};
 use ryo_language::project::interface::ProjectUseCase as _;
-use ryo_language::walk::interface::WalkUseCase as _;
+use ryo_language::walk::interface::{WalkProviderServicePort as _, WalkUseCase as _};
 use ryo_language::{
     AnalyzedSourceRow, ByteSlice, Bytes, FactSource, FieldRequest, FileFacts, FileId,
     FilePackageRow, FilePath, FileVisit, Flag, GivenProjectInventory, ManifestDiagnosticRow,
@@ -223,7 +223,9 @@ pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
         source: ByteSlice::from(text.as_bytes()),
         fields: FieldRequest::Unwanted,
     };
-    match walker.walk(request, &mut tree, &mut scratch, &mut capture) {
+    let result = ryo_language::walk::factory::new(&walker, &mut tree, &mut scratch, &mut capture)
+        .walk(request);
+    match result {
         Ok(()) => capture.notes,
         Err(_) => Bytes::default(),
     }

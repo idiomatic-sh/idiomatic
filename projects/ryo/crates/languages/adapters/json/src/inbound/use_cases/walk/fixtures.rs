@@ -3,7 +3,7 @@
 use crate::domain::file_view::types::JsonScratch;
 use crate::fixtures::contract::ColumnSink;
 use crate::outbound::syntax::types::SyntaxSource;
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
     ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FactSource, FieldRequest,
     FileFacts, FileId, FileRelation, FileVisit, Flag, FrozenDictionary, NamedRequest, Relation,
@@ -77,7 +77,10 @@ pub(crate) fn fill_with<W>(
     demand: &Demand,
 ) -> Result<FillSummary, WalkError>
 where
-    W: WalkUseCase<Instruments = crate::fixtures::contract::QuietKit, Scratch = JsonScratch>,
+    W: WalkProviderServicePort<
+            Instruments = crate::fixtures::contract::QuietKit,
+            Scratch = JsonScratch,
+        >,
 {
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
         crate::fixtures::contract::QuietKit,
@@ -95,7 +98,8 @@ where
         demand,
         summary: None,
     };
-    walk.walk(request, &mut builder, &mut scratch, &mut visitor)?;
+    ryo_language::walk::factory::new(walk, &mut builder, &mut scratch, &mut visitor)
+        .walk(request)?;
     visitor.summary.ok_or(WalkError::Unsupported)
 }
 

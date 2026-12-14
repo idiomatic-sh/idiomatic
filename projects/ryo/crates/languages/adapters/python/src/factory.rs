@@ -112,7 +112,7 @@ fn build_walk<I, L>(
     language: impl Fn(I) -> L + Send + Sync + 'static,
     settings: crate::settings::Settings,
 ) -> impl ryo_language::WalkFactoryServicePort<
-    Worker: ryo_language::walk::interface::WalkUseCase<Instruments = I>,
+    Worker: ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>,
 >
 where
     I: Instruments,

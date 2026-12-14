@@ -14,7 +14,7 @@ use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::{selected_walk, walk};
 use crate::outbound::syntax::types::SyntaxSource;
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
     AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldRequest, FileId,
     FileRelation, FillExtent, Fillers, Flag, LanguageNaming, NoteRequest, Recognition, Relation,
@@ -133,10 +133,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-/// Reads `KIND_COUNT` for a concrete `WalkUseCase`.
+/// Reads `KIND_COUNT` for a concrete `WalkProviderServicePort`.
 fn kind_count_of<W>(_: &W) -> usize
 where
-    W: WalkUseCase,
+    W: WalkProviderServicePort,
 {
     usize::from(W::KIND_COUNT)
 }
@@ -144,7 +144,7 @@ where
 /// Reads `vocabulary()` for a concrete `Fillers`.
 fn vocabulary_of<W>(walk: &W) -> ryo_language::WalkVocabulary
 where
-    W: WalkUseCase<Instruments = QuietKit> + Fillers,
+    W: WalkProviderServicePort<Instruments = QuietKit> + Fillers,
 {
     walk.vocabulary()
 }
@@ -152,7 +152,7 @@ where
 /// Reads `spells()` for a concrete `Fillers`.
 fn spells_of<W>(walk: &W, kind: ryo_language::KindBits) -> TextCarriage
 where
-    W: WalkUseCase<Instruments = QuietKit> + Fillers,
+    W: WalkProviderServicePort<Instruments = QuietKit> + Fillers,
 {
     walk.spells(kind)
 }
@@ -160,7 +160,7 @@ where
 /// Reads `coverage()` for a concrete `Fillers`.
 fn coverage_of<W>(walk: &W, relation: Relation) -> Coverage
 where
-    W: WalkUseCase<Instruments = QuietKit> + Fillers,
+    W: WalkProviderServicePort<Instruments = QuietKit> + Fillers,
 {
     walk.coverage(relation)
 }
@@ -180,7 +180,7 @@ fn classify_entry_fill(summary: &FillSummary) -> &'static str {
 /// Probes `FactSource::named` for an unsupported named relation.
 fn probe_unsupported_named<W>(instance: &W) -> Result<&'static str, WalkError>
 where
-    W: WalkUseCase<Instruments = QuietKit, Scratch = JsonScratch>,
+    W: WalkProviderServicePort<Instruments = QuietKit, Scratch = JsonScratch>,
 {
     let request = WalkRequest {
         path: SourcePath::from("sample.json"),
@@ -199,7 +199,8 @@ where
         },
         unsupported: Flag::Lowered,
     };
-    instance.walk(request, &mut tree, &mut scratch, &mut visitor)?;
+    ryo_language::walk::factory::new(instance, &mut tree, &mut scratch, &mut visitor)
+        .walk(request)?;
     Ok(if visitor.unsupported == Flag::Raised {
         "unsupported"
     } else {
@@ -210,7 +211,7 @@ where
 /// Checks vocabulary alignment, spelling, recognition, and absent coverage on `instance`.
 fn check_metadata<W>(instance: &W, given: Given) -> &'static str
 where
-    W: WalkUseCase<Instruments = QuietKit> + Fillers,
+    W: WalkProviderServicePort<Instruments = QuietKit> + Fillers,
 {
     match given {
         Given::KindCount => {
@@ -399,7 +400,8 @@ fn lazy_places() -> Result<&'static str, WalkError> {
             fields: FieldRequest::Wanted,
         };
         let mut writer = ryo_language::writer(&mut tree, Count::from(kind_count_of(&walk)));
-        walk.walk(request, &mut writer, &mut scratch, &mut visits)?;
+        ryo_language::walk::factory::new(&walk, &mut writer, &mut scratch, &mut visits)
+            .walk(request)?;
     }
     Ok("one pass per file")
 }

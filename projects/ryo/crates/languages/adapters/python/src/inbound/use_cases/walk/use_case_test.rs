@@ -15,7 +15,7 @@ use crate::fixtures::grown::GrownShape;
 use crate::fixtures::table_laws::broken_laws;
 use crate::fixtures::walking::walked_with;
 use crate::outbound::syntax::fixtures::library::fixture_sources;
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
     ByteSlice, Count, FactSource, FieldRequest, FileFacts, FileId, FileVisit, KindBits,
     LanguageNaming, NoteRequest, Offset, Relation, SourcePath, TreeRead as _, VisitRequest,
@@ -363,7 +363,7 @@ impl FileVisit for LawChecker<'_> {
 /// The laws the walked table of one source breaks.
 fn law_differences<W>(walk: &W, folder: &str, bytes: &[u8]) -> Result<String, WalkError>
 where
-    W: WalkUseCase<Instruments = QuietKit>,
+    W: WalkProviderServicePort<Instruments = QuietKit>,
 {
     let (mut table, mut scratch) = (
         ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
@@ -390,7 +390,7 @@ where
 /// The walk's kind count against the language's kinds.
 fn kind_difference<W>(_walk: &W) -> String
 where
-    W: WalkUseCase<Instruments = QuietKit>,
+    W: WalkProviderServicePort<Instruments = QuietKit>,
 {
     if W::KIND_COUNT == Count::from(kinds().count()) {
         String::new()
@@ -406,7 +406,7 @@ where
 /// Vocabulary consistency between the walk and the linked language.
 fn name_differences<W>(walk: &W) -> String
 where
-    W: WalkUseCase<Instruments = QuietKit>,
+    W: WalkProviderServicePort<Instruments = QuietKit>,
 {
     use ryo_language::{AbsenceCause, Coverage, Fillers as _};
     let names = walk.vocabulary();
@@ -488,24 +488,25 @@ impl FileVisit for Numbering {
 /// Verifies `FileId` propagation through `WalkUseCase::walk`.
 fn numbered<W>(walk: &W, number: FileId) -> Result<String, WalkError>
 where
-    W: WalkUseCase<Instruments = QuietKit>,
+    W: WalkProviderServicePort<Instruments = QuietKit>,
 {
     let (mut table, mut numbering) = (
         ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
         Numbering(None),
     );
     let mut tree_writer = writer(&mut table, W::KIND_COUNT);
-    walk.walk(
-        WalkRequest {
-            path: SourcePath::from("module.py"),
-            file: number,
-            source: ByteSlice::from(b"x = 1\n".as_slice()),
-            fields: FieldRequest::Wanted,
-        },
+    ryo_language::walk::factory::new(
+        walk,
         &mut tree_writer,
         &mut W::Scratch::default(),
         &mut numbering,
-    )?;
+    )
+    .walk(WalkRequest {
+        path: SourcePath::from("module.py"),
+        file: number,
+        source: ByteSlice::from(b"x = 1\n".as_slice()),
+        fields: FieldRequest::Wanted,
+    })?;
     Ok(match numbering.0 {
         Some(lent) if lent == number => String::new(),
         lent => format!("the run gave the file {number:?}, the lent file says {lent:?}"),
@@ -515,7 +516,7 @@ where
 /// Verifies direct walk parity against `ryo_python::factory::new`.
 fn linked<W>(walk: &W) -> Result<String, WalkError>
 where
-    W: WalkUseCase<Instruments = QuietKit>,
+    W: WalkProviderServicePort<Instruments = QuietKit>,
 {
     const SOURCE: &[u8] = b"x = 1\n";
     let request = WalkRequest {
@@ -529,12 +530,13 @@ where
         Numbering(None),
     );
     let mut tree_writer = writer(&mut own, W::KIND_COUNT);
-    walk.walk(
-        request,
+    ryo_language::walk::factory::new(
+        walk,
         &mut tree_writer,
         &mut W::Scratch::default(),
         &mut numbering,
-    )?;
+    )
+    .walk(request)?;
     let connection = match crate::fixtures::contracts::linked() {
         Ok(connection) => connection,
         Err(error) => return Ok(format!("linked failed: {error}\n")),

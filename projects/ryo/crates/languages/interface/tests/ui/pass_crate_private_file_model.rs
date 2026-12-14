@@ -3,7 +3,7 @@
 mod private_language {
     use instrumentation::Off;
     use ryo_language::project::interface::ProjectUseCase;
-    use ryo_language::walk::interface::WalkUseCase;
+    use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
     use ryo_language::{
         AbsenceCause, Count, Coverage, Expansions, FLOAT_TEXT_BYTES, FileCompleteness,
         FileRelation, FileTree, FileTreeWriter, FileVisit, FillCompleteness, Fillers, KindBits,
@@ -76,7 +76,27 @@ mod private_language {
         }
     }
 
-    impl WalkUseCase for HiddenWalk {
+    /// Scoped fixture binding for one provider, writer, scratch buffer and visitor.
+    pub(crate) struct WalkUseCaseImpl<T>(
+        /// Dependencies borrowed for this operation.
+        T,
+    );
+
+    impl<T> From<T> for WalkUseCaseImpl<T> {
+        fn from(parts: T) -> Self {
+            Self(parts)
+        }
+    }
+
+    impl WalkProviderServicePort for HiddenWalk {
+        type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
+            WalkUseCaseImpl<(
+                &'a Self,
+                &'a mut FileTreeWriter<'tree, Self::Instruments>,
+                &'a mut Self::Scratch,
+                &'a mut V,
+            )>;
+
         type Scratch = ();
 
         const KIND_COUNT: Count = FLOAT_TEXT_BYTES;
@@ -116,14 +136,17 @@ mod private_language {
         fn uses_project(&self) -> ProjectUse {
             ProjectUse::Ignores
         }
+    }
 
-        fn walk(
-            &self,
-            _: WalkRequest<'_>,
-            _: &mut FileTreeWriter<'_, instrumentation::Off>,
-            _: &mut Self::Scratch,
-            _: &mut impl FileVisit<Instruments = Self::Instruments>,
-        ) -> Result<(), WalkError> {
+    impl<V: FileVisit<Instruments = instrumentation::Off>> WalkUseCase
+        for WalkUseCaseImpl<(
+            &HiddenWalk,
+            &mut FileTreeWriter<'_, instrumentation::Off>,
+            &mut (),
+            &mut V,
+        )>
+    {
+        fn walk(&mut self, _: WalkRequest<'_>) -> Result<(), WalkError> {
             Err(WalkError::Unsupported)
         }
     }

@@ -8,7 +8,7 @@ use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::Output;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::SyntaxSource;
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
     AbsenceCause, ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FactSource,
     FieldRequest, FileFacts, FileId, FileRelation, FileVisit, Flag, Instruments, MeasurementCount,
@@ -28,7 +28,7 @@ impl ryo_language::walk::interface::LanguageServicePort for DeclineFiles {
 }
 
 /// Keep the production walk's exact collaborators except for the source selection policy.
-pub(crate) fn declining_walk() -> impl WalkUseCase {
+pub(crate) fn declining_walk() -> impl WalkProviderServicePort {
     crate::factory::build_worker(QuietKit, DeclineFiles)
 }
 
@@ -180,7 +180,7 @@ pub(crate) struct FillProbe<'a, W, I> {
     words: ryo_language::Dictionary<I>,
 }
 
-impl<'a, W: WalkUseCase<Instruments = I>, I: Instruments> FillProbe<'a, W, I> {
+impl<'a, W: WalkProviderServicePort<Instruments = I>, I: Instruments> FillProbe<'a, W, I> {
     /// Compose a single-file fixture with one selected kit.
     pub(crate) fn new(walk: &'a W, kit: I) -> Self {
         Self {
@@ -216,8 +216,8 @@ impl<'a, W: WalkUseCase<Instruments = I>, I: Instruments> FillProbe<'a, W, I> {
             source: ByteSlice::from(source.0),
             fields: FieldRequest::Wanted,
         };
-        self.walk
-            .walk(request, &mut tree, &mut scratch, &mut visitor)?;
+        ryo_language::walk::factory::new(self.walk, &mut tree, &mut scratch, &mut visitor)
+            .walk(request)?;
         let answer = visitor
             .answer
             .unwrap_or(FactAnswer::Refused(AbsenceCause::NotYetRead));

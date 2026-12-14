@@ -14,7 +14,7 @@ use ryo::query::{
     RepositorySource, RuleId, RyoQlQuery, SourceLanguage, SourceText, ValidateRequest, Validator,
     WorkerPool, WrittenText, cache,
 };
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
     AbsenceCause, Bytes, Cells as _, CellsService, Connection as _, ConnectionService, Coverage,
     Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileFacts,
@@ -35,7 +35,7 @@ use std::path::PathBuf;
 #[global_allocator]
 static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 
-/// Minimal deterministic `WalkUseCase` recognizing `.demo` files for SDK DHAT allocation tests.
+/// Minimal deterministic `WalkProviderServicePort` recognizing `.demo` files for SDK DHAT allocation tests.
 #[derive(Clone, Copy, Default)]
 struct AllocDemoWalk;
 
@@ -159,8 +159,27 @@ impl Fillers for AllocDemoWalk {
     }
 }
 
-impl WalkUseCase for AllocDemoWalk {
+/// Borrows the provider, tree writer, scratch and visitor for one file.
+struct WalkUseCaseImpl<T>(
+    /// Dependencies supplied by the walk factory.
+    T,
+);
+
+impl<T> From<T> for WalkUseCaseImpl<T> {
+    fn from(dependencies: T) -> Self {
+        Self(dependencies)
+    }
+}
+
+impl WalkProviderServicePort for AllocDemoWalk {
     type Scratch = ();
+    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
+        WalkUseCaseImpl<(
+            &'a Self,
+            &'a mut FileTreeWriter<'tree, InstrumentsOff>,
+            &'a mut Self::Scratch,
+            &'a mut V,
+        )>;
     const KIND_COUNT: Count = ryo_table::count_from_le_bytes(3_usize.to_le_bytes());
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
@@ -205,14 +224,18 @@ impl WalkUseCase for AllocDemoWalk {
     fn uses_project(&self) -> ProjectUse {
         ProjectUse::Ignores
     }
+}
 
-    fn walk(
-        &self,
-        request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_, InstrumentsOff>,
-        _scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit<Instruments = InstrumentsOff>,
-    ) -> Result<(), WalkError> {
+impl<V: FileVisit<Instruments = InstrumentsOff>> WalkUseCase
+    for WalkUseCaseImpl<(
+        &AllocDemoWalk,
+        &mut FileTreeWriter<'_, InstrumentsOff>,
+        &mut (),
+        &mut V,
+    )>
+{
+    fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
+        let (_, tree, (), visit) = &mut self.0;
         let raw: &[u8] = request.source.into();
         let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
         tree.enter_node(KindBits::from(1_u16), NO_FIELD, Offset::from(0_u32));
@@ -243,8 +266,8 @@ impl WalkUseCase for AllocDemoWalk {
             file: request.file,
             source: raw,
         };
-        let mut facts =
-            ConnectionService.file_source::<Self, InstrumentsOff>(&mut state, &InstrumentsOff);
+        let mut facts = ConnectionService
+            .file_source::<AllocDemoWalk, InstrumentsOff>(&mut state, &InstrumentsOff);
         visit.visit(FileFacts {
             file: request.file,
             path: request.path,

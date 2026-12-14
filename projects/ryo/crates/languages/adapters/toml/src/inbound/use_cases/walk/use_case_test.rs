@@ -14,7 +14,7 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contracts::{selected_walk, walk};
 use crate::outbound::syntax::types::SyntaxSource;
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
     AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldRequest, FileId,
     FileRelation, FillExtent, Fillers, Flag, LanguageNaming, NoteRequest, Recognition, Relation,
@@ -129,7 +129,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Runs `spells` for a concrete `Fillers` implementation.
 fn spells_for<W>(walk: &W, kind: ryo_language::KindBits) -> TextCarriage
 where
-    W: WalkUseCase<Instruments = crate::fixtures::contract::QuietKit> + Fillers,
+    W: WalkProviderServicePort<Instruments = crate::fixtures::contract::QuietKit> + Fillers,
 {
     walk.spells(kind)
 }
@@ -137,15 +137,15 @@ where
 /// Runs `coverage` for a concrete `Fillers` implementation.
 fn coverage_for<W>(walk: &W, relation: Relation) -> Coverage
 where
-    W: WalkUseCase<Instruments = crate::fixtures::contract::QuietKit> + Fillers,
+    W: WalkProviderServicePort<Instruments = crate::fixtures::contract::QuietKit> + Fillers,
 {
     walk.coverage(relation)
 }
 
-/// Reads `KIND_COUNT` for a concrete `WalkUseCase`.
+/// Reads `KIND_COUNT` for a concrete `WalkProviderServicePort`.
 fn kind_count_of<W>(_: &W) -> usize
 where
-    W: WalkUseCase,
+    W: WalkProviderServicePort,
 {
     usize::from(W::KIND_COUNT)
 }
@@ -156,7 +156,10 @@ fn probe_unsupported_named<W>(
     unknown: FileRelation,
 ) -> Result<&'static str, WalkError>
 where
-    W: WalkUseCase<Instruments = crate::fixtures::contract::QuietKit, Scratch = TomlScratch>,
+    W: WalkProviderServicePort<
+            Instruments = crate::fixtures::contract::QuietKit,
+            Scratch = TomlScratch,
+        >,
 {
     let request = WalkRequest {
         path: SourcePath::from("Cargo.toml"),
@@ -173,7 +176,8 @@ where
         unknown,
         unsupported: Flag::Lowered,
     };
-    instance.walk(request, &mut tree, &mut scratch, &mut visitor)?;
+    ryo_language::walk::factory::new(instance, &mut tree, &mut scratch, &mut visitor)
+        .walk(request)?;
     if visitor.unsupported == Flag::Raised {
         Ok("unsupported")
     } else {
@@ -213,7 +217,7 @@ fn probe_error_closes_span() -> &'static str {
 }
 
 /// Checks file recognition for `.toml`, lock files, and non-TOML paths.
-fn probe_recognition(instance: &impl WalkUseCase) -> &'static str {
+fn probe_recognition(instance: &impl WalkProviderServicePort) -> &'static str {
     let toml_det = instance.recognizes(SourcePath::from("Cargo.toml"));
     let lock_det = instance.recognizes(SourcePath::from("Cargo.lock"));
     let pyproject = instance.recognizes(SourcePath::from("pyproject.toml"));
@@ -232,7 +236,7 @@ fn probe_recognition(instance: &impl WalkUseCase) -> &'static str {
 }
 
 /// Compare native selection and the injected policy on the same path.
-fn probe_selected(instance: &impl WalkUseCase) -> &'static str {
+fn probe_selected(instance: &impl WalkProviderServicePort) -> &'static str {
     let path = SourcePath::from("selected.probe");
     match (instance.recognizes(path), selected_walk().recognizes(path)) {
         (Recognition::Declines, Recognition::Reads) => "declines,reads",

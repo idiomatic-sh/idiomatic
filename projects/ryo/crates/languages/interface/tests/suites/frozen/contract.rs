@@ -2,7 +2,7 @@
 
 use crate::recorder::PointLog;
 use crate::store_table::open_worker;
-use crate::subject::walk::interface::WalkUseCase;
+use crate::subject::walk::interface::WalkProviderServicePort;
 use crate::subject::{
     ByteSlice, Catalog as _, CatalogService, ColumnNumber, ColumnRead as _, FactSource,
     FieldRequest, FileId, FileRows, LanguageNaming, Lookup as _, NamedRequest, NoteRequest,
@@ -247,7 +247,10 @@ fn render_named_corpus(samples: &[(&str, &[u8])]) -> String {
 }
 
 /// Resolves a fixture relation folder name (mapping `-` to `_`) against catalog and declared named relations.
-fn resolve_relation_folder(folder: &str, walk: &impl WalkUseCase) -> Result<String, String> {
+fn resolve_relation_folder(
+    folder: &str,
+    walk: &impl WalkProviderServicePort,
+) -> Result<String, String> {
     let normalized = folder.replace('-', "_");
     let in_catalog = CatalogService
         .all()

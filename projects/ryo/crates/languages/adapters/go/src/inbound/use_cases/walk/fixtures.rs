@@ -2,7 +2,7 @@
 
 use crate::fixtures::contract::ColumnSink;
 use crate::outbound::syntax::types::SyntaxSource;
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
     AbsenceCause, ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FactSource,
     FieldRequest, FileFacts, FileId, FileRelation, FileVisit, Flag, NamedRequest, Relation,
@@ -67,7 +67,7 @@ pub(crate) fn fill_with<W>(
     demand: Demand,
 ) -> Result<FillSummary, WalkError>
 where
-    W: WalkUseCase<Instruments = crate::fixtures::contract::QuietKit>,
+    W: WalkProviderServicePort<Instruments = crate::fixtures::contract::QuietKit>,
 {
     let mut scratch = W::Scratch::default();
     let mut file_tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
@@ -87,7 +87,7 @@ where
         source: ByteSlice::from(source.0),
         fields: FieldRequest::Wanted,
     };
-    walk.walk(request, &mut tree, &mut scratch, &mut visitor)?;
+    ryo_language::walk::factory::new(walk, &mut tree, &mut scratch, &mut visitor).walk(request)?;
     let answer = visitor
         .answer
         .unwrap_or(FactAnswer::Refused(AbsenceCause::NotYetRead));

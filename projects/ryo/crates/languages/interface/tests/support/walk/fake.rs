@@ -1,7 +1,7 @@
 //! Primary local walk language double and `FileProject` double for `ryo_language` contract suites.
 
 use crate::recorder::PointLog;
-use crate::subject::walk::interface::WalkUseCase;
+use crate::subject::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use crate::subject::{
     AbsenceCause, ByteSlice, Bytes, CellKind, CellWord, Cells as _, CellsService, Column,
     Connection as _, ConnectionService, Count, Coverage, Demand, Dictionary, ElementForm,
@@ -304,7 +304,27 @@ impl Fillers for FixtureWalk {
     }
 }
 
-impl WalkUseCase for FixtureWalk {
+/// Scoped fixture binding for one provider, writer, scratch buffer and visitor.
+pub(crate) struct WalkUseCaseImpl<T>(
+    /// Dependencies borrowed for this operation.
+    T,
+);
+
+impl<T> From<T> for WalkUseCaseImpl<T> {
+    fn from(parts: T) -> Self {
+        Self(parts)
+    }
+}
+
+impl WalkProviderServicePort for FixtureWalk {
+    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
+        WalkUseCaseImpl<(
+            &'a Self,
+            &'a mut FileTreeWriter<'tree, Self::Instruments>,
+            &'a mut Self::Scratch,
+            &'a mut V,
+        )>;
+
     type Scratch = ();
     const KIND_COUNT: Count = FLOAT_TEXT_BYTES;
 
@@ -325,14 +345,19 @@ impl WalkUseCase for FixtureWalk {
         fn unknown_reasons(&self) -> &'static [UnknownName] { fixture_reasons() }
         fn uses_project(&self) -> ProjectUse { ProjectUse::Ignores }
     }
-    fn walk(
-        &self,
-        request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_, PointLog>,
-        _scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit<Instruments = Self::Instruments>,
-    ) -> Result<(), WalkError> {
-        if let Some(error) = self.force_error {
+}
+
+impl<V: FileVisit<Instruments = PointLog>> WalkUseCase
+    for WalkUseCaseImpl<(
+        &FixtureWalk,
+        &mut FileTreeWriter<'_, PointLog>,
+        &mut (),
+        &mut V,
+    )>
+{
+    fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
+        let (provider, tree, (), visit) = &mut self.0;
+        if let Some(error) = provider.force_error {
             return Err(error);
         }
         let raw = <&[u8]>::from(request.source);
@@ -366,8 +391,8 @@ impl WalkUseCase for FixtureWalk {
             path: request.path,
             mark_partial: raw.contains(&b'?'),
         };
-        let mut facts =
-            ConnectionService.file_source::<Self, PointLog>(&mut state, &self.instruments);
+        let mut facts = ConnectionService
+            .file_source::<FixtureWalk, PointLog>(&mut state, &provider.instruments);
         visit.visit(FileFacts {
             file: request.file,
             path: request.path,

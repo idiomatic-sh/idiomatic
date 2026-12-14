@@ -1,4 +1,5 @@
-//! The `walk` use case implementing `ryo_language::walk::interface::WalkUseCase`.
+//! The provider recognizes Python files. The walk use case builds the syntax tree
+//! and lends the parsed file to `FileVisit`.
 
 use super::constants::PYTHON_SOURCE_WORD_COLUMNS;
 use crate::domain::extras::types::Extra;
@@ -33,7 +34,7 @@ use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::{PythonSourceKind, SyntaxSource, WalkOptions};
 use crate::settings::Settings;
 use crate::types::PythonPoint;
-use ryo_language::walk::interface::{WalkScratch, WalkUseCase};
+use ryo_language::walk::interface::{WalkProviderServicePort, WalkScratch, WalkUseCase};
 use ryo_language::{
     Connection as _, ConnectionService, Count, CountName, Expansions, FieldRequest, FileFacts,
     FileRelation, FileTreeWriter, FileVisit, FixedNames, IdentifierTest, Instruments,
@@ -60,7 +61,7 @@ pub(crate) fn is_identifier(text: NameText<'_>) -> ryo_language::Flag {
     }
 }
 
-/// Unit identifier classifier exposed through `WalkUseCase::source_words`.
+/// Unit identifier classifier exposed through `WalkProviderServicePort::source_words`.
 struct PythonIdentifierTest;
 
 impl IdentifierTest for PythonIdentifierTest {
@@ -264,7 +265,8 @@ impl WalkScratch for PythonWalkScratch {
     }
 }
 
-impl<S, N, I, B, F, L, M, A> WalkUseCase for PythonWalk<WalkPorts<S, N, I, B, F, L, M, A>>
+impl<S, N, I, B, F, L, M, A> WalkProviderServicePort
+    for PythonWalk<WalkPorts<S, N, I, B, F, L, M, A>>
 where
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     S: SyntaxPort<I> + 'static,
@@ -274,10 +276,12 @@ where
     F: FormatSyntaxPort,
     L: LiteralExpressionPort,
     M: crate::domain::model_view::interface::BuildModel<Instruments = I> + Send + Sync + 'static,
-    // WalkUseCase extends Fillers and hands the same associated file to FileVisit.
+    // WalkProviderServicePort extends Fillers, which selects the associated file type.
     PythonSemantics: SemanticProvider<I, Builder = M>,
 {
     type Scratch = PythonWalkScratch;
+    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
+        WalkUseCaseImpl<'a, 'tree, Self, V>;
 
     const KIND_COUNT: Count =
         count_from_le_bytes((Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes());
@@ -403,34 +407,83 @@ where
     fn uses_project(&self) -> ProjectUse {
         ProjectUse::Reads
     }
+}
 
-    fn walk(
-        &self,
-        request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_, I>,
-        scratch: &mut PythonWalkScratch,
-        visit: &mut impl FileVisit<Instruments = I>,
-    ) -> Result<(), WalkError> {
+/// Walks a file with the provider and the caller's borrowed state.
+pub(crate) struct WalkUseCaseImpl<'a, 'tree, W: WalkProviderServicePort, V> {
+    /// Language services shared across files.
+    provider: &'a W,
+    /// Destination for the file's syntax tree.
+    tree: &'a mut FileTreeWriter<'tree, W::Instruments>,
+    /// Reusable per-file working storage.
+    scratch: &'a mut W::Scratch,
+    /// Consumer of the completed tree and its facts.
+    visit: &'a mut V,
+}
+
+impl<'a, 'tree, W: WalkProviderServicePort, V>
+    From<(
+        &'a W,
+        &'a mut FileTreeWriter<'tree, W::Instruments>,
+        &'a mut W::Scratch,
+        &'a mut V,
+    )> for WalkUseCaseImpl<'a, 'tree, W, V>
+{
+    fn from(
+        (provider, tree, scratch, visit): (
+            &'a W,
+            &'a mut FileTreeWriter<'tree, W::Instruments>,
+            &'a mut W::Scratch,
+            &'a mut V,
+        ),
+    ) -> Self {
+        Self {
+            provider,
+            tree,
+            scratch,
+            visit,
+        }
+    }
+}
+
+impl<S, N, I, B, F, L, M, A, V> WalkUseCase
+    for WalkUseCaseImpl<'_, '_, PythonWalk<WalkPorts<S, N, I, B, F, L, M, A>>, V>
+where
+    A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+    S: SyntaxPort<I> + 'static,
+    N: NotesPort + 'static,
+    I: Instruments,
+    B: BraceFormatPort,
+    F: FormatSyntaxPort,
+    L: LiteralExpressionPort,
+    M: crate::domain::model_view::interface::BuildModel<Instruments = I> + Send + Sync + 'static,
+    PythonSemantics: SemanticProvider<I, Builder = M>,
+    V: FileVisit<Instruments = I>,
+{
+    fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
+        let provider = self.provider;
+        let tree = &mut *self.tree;
+        let scratch = &mut *self.scratch;
         let mut elements_written = 0_u64;
-        let syntax_mark = self
+        let syntax_mark = provider
             .ports
             .instruments
             .enter(PointName::from(PythonPoint::WalkSyntax));
-        scratch.file.model.target = TargetVersion::from(self.ports.settings.target_version());
+        scratch.file.model.target = TargetVersion::from(provider.ports.settings.target_version());
         let buffers = std::mem::take(&mut scratch.walk);
         let emit_fields = FieldRequest::Wanted;
         let mut built = Built::default();
         let mut consume = |walked: Walked<'_, '_, '_, I>, hosts: &mut Vec<Position>| match walked {
             Walked::Strings(walked_tree) => {
-                self.type_hosts(scratch, &mut built, walked_tree, hosts);
+                provider.type_hosts(scratch, &mut built, walked_tree, hosts);
             }
             Walked::Whole(written, walked_ast) => {
-                let finish_mark = self
+                let finish_mark = provider
                     .ports
                     .instruments
                     .enter(PointName::from(PythonPoint::WalkFinished));
                 let finalized = finished(written);
-                self.ports.instruments.leave(finish_mark, &[]);
+                provider.ports.instruments.leave(finish_mark, &[]);
                 elements_written =
                     u64::try_from(usize::from(finalized.element_count())).unwrap_or(u64::MAX);
                 let target = scratch.file.model.target;
@@ -449,26 +502,29 @@ where
                     analysed: Analysed::default(),
                     buffers: &mut scratch.file.buffers,
                     typed: std::cell::OnceCell::new(),
-                    bindings: &self.ports.bindings,
-                    lexical: &self.ports.lexical,
-                    keyed: &self.ports.keyed,
-                    builder: &self.ports.builder,
-                    evaluations: &self.ports.evaluations,
-                    terminals: &self.ports.terminals,
-                    shapes: &self.ports.shapes,
-                    keys: &self.ports.keys,
-                    renderer: &self.ports.renderer,
-                    types: &self.ports.types,
-                    layout: &self.ports.layout,
-                    indentation: &self.ports.indentation,
-                    notes: &self.ports.notes,
-                    brace_format: &self.ports.brace_format,
-                    format_syntax: &self.ports.format_syntax,
-                    literal_expression: &self.ports.literal_expression,
+                    bindings: &provider.ports.bindings,
+                    lexical: &provider.ports.lexical,
+                    keyed: &provider.ports.keyed,
+                    builder: &provider.ports.builder,
+                    evaluations: &provider.ports.evaluations,
+                    terminals: &provider.ports.terminals,
+                    shapes: &provider.ports.shapes,
+                    keys: &provider.ports.keys,
+                    renderer: &provider.ports.renderer,
+                    types: &provider.ports.types,
+                    layout: &provider.ports.layout,
+                    indentation: &provider.ports.indentation,
+                    notes: &provider.ports.notes,
+                    brace_format: &provider.ports.brace_format,
+                    format_syntax: &provider.ports.format_syntax,
+                    literal_expression: &provider.ports.literal_expression,
                 };
                 let mut source = ConnectionService
-                    .file_source::<Self, I>(&mut walk_file, &self.ports.instruments);
-                visit.visit(FileFacts {
+                    .file_source::<PythonWalk<WalkPorts<S, N, I, B, F, L, M, A>>, I>(
+                        &mut walk_file,
+                        &provider.ports.instruments,
+                    );
+                self.visit.visit(FileFacts {
                     tree: finalized,
                     source: request.source,
                     file: request.file,
@@ -479,7 +535,7 @@ where
         };
         let source = SyntaxSource(<&[u8]>::from(request.source));
         let kind = source_kind(request.path);
-        scratch.walk = self.ports.syntax.read(
+        scratch.walk = provider.ports.syntax.read(
             source,
             WalkOptions {
                 source_kind: kind,
@@ -489,7 +545,7 @@ where
             buffers,
             &mut consume,
         );
-        self.ports.instruments.leave(
+        provider.ports.instruments.leave(
             syntax_mark,
             &[MeasurementCount {
                 name: CountName::from(crate::domain::language::constants::COUNT_ELEMENTS),

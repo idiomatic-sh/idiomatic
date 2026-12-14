@@ -6,7 +6,7 @@ use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::types::MarkdownPoint;
 use ryo_language::project::interface::ProjectUseCase as _;
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
     AbsenceCause, Coverage, EntryObservation, FilePath, FixedNamesError, GivenProjectInventory,
     Instruments, LanguageBuild, LanguageName, LanguageRegistration, NumberedWalk, ObservedEntries,
@@ -35,7 +35,7 @@ impl<I: Instruments> LanguageRegistration<I> for CaptureRegistrar {
         = PendingRegistration<'a, NumberedWalk<F, I, D>, P>
     where
         Self: 'a,
-        F: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
+        F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
         D: ryo_language::Dictionaries<Instruments = I>,
         P: ProjectEngine + 'static;
 }
@@ -43,7 +43,7 @@ impl<I: Instruments> LanguageRegistration<I> for CaptureRegistrar {
 impl<I: Instruments, F, P, D> ryo_language::RegistrationServicePort
     for PendingRegistration<'_, NumberedWalk<F, I, D>, P>
 where
-    F: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
+    F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: ryo_language::Dictionaries<Instruments = I>,
     P: ProjectEngine + 'static,
 {

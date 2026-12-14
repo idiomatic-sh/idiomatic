@@ -7,7 +7,7 @@ use crate::domain::relations::collections::relations::fixtures::contract::check;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::reading::reading;
 use crate::types::TomlPoint;
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
     FixedNamesError, Instruments, LanguageBuild, LanguageName, LanguageRegistration, NumberedWalk,
     PointName, ProjectEngine, WalkFactoryServicePort,
@@ -34,7 +34,7 @@ impl<I: Instruments> LanguageRegistration<I> for CaptureRegistrar {
         = PendingRegistration<'a, NumberedWalk<F, I, D>, P>
     where
         Self: 'a,
-        F: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
+        F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
         D: ryo_language::Dictionaries<Instruments = I>,
         P: ProjectEngine + 'static;
 }
@@ -42,7 +42,7 @@ impl<I: Instruments> LanguageRegistration<I> for CaptureRegistrar {
 impl<I: Instruments, F, P, D> ryo_language::RegistrationServicePort
     for PendingRegistration<'_, NumberedWalk<F, I, D>, P>
 where
-    F: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
+    F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: ryo_language::Dictionaries<Instruments = I>,
     P: ProjectEngine + 'static,
 {

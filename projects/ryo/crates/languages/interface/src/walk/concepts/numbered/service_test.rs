@@ -22,7 +22,7 @@ use crate::connection::types::{
     NoteRequest, ProjectUse, Recognition, VisitRequest, WalkRequest, WordRequest,
 };
 use crate::walk::constants::NO_CONFIGURATION;
-use crate::walk::interface::{WalkScratch, WalkUseCase};
+use crate::walk::interface::{WalkProviderServicePort, WalkScratch, WalkUseCase};
 use crate::{FileTreeFactory, FileTrees as _};
 use instrumentation::Off;
 use ryo_operators::TextCarriage;
@@ -33,6 +33,18 @@ use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
 };
+
+/// Scoped fixture binding for one provider, writer, scratch buffer and visitor.
+pub(crate) struct WalkUseCaseImpl<T>(
+    /// Dependencies borrowed for this operation.
+    T,
+);
+
+impl<T> From<T> for WalkUseCaseImpl<T> {
+    fn from(parts: T) -> Self {
+        Self(parts)
+    }
+}
 
 macro_rules! stub_walk {
     ($name:ident, fixed: $fixed:expr, outcome: $outcome:expr) => {
@@ -84,7 +96,15 @@ macro_rules! stub_walk {
             }
         }
 
-        impl WalkUseCase for $name {
+        impl WalkProviderServicePort for $name {
+            type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
+                WalkUseCaseImpl<(
+                    &'a Self,
+                    &'a mut FileTreeWriter<'tree, Self::Instruments>,
+                    &'a mut Self::Scratch,
+                    &'a mut V,
+                )>;
+
             type Scratch = ();
             const KIND_COUNT: Count =
                 ryo_table::table::service::count_from_le_bytes(4_usize.to_le_bytes());
@@ -115,13 +135,12 @@ macro_rules! stub_walk {
             fn uses_project(&self) -> ProjectUse {
                 ProjectUse::Ignores
             }
-            fn walk(
-                &self,
-                _: WalkRequest<'_>,
-                _: &mut FileTreeWriter<'_, Off>,
-                _: &mut (),
-                _: &mut impl FileVisit<Instruments = Self::Instruments>,
-            ) -> Result<(), WalkError> {
+        }
+
+        impl<V: FileVisit<Instruments = Off>> WalkUseCase
+            for WalkUseCaseImpl<(&$name, &mut FileTreeWriter<'_, Off>, &mut (), &mut V)>
+        {
+            fn walk(&mut self, _: WalkRequest<'_>) -> Result<(), WalkError> {
                 $outcome
             }
         }
@@ -373,7 +392,15 @@ impl Fillers for GatedWalk {
     }
 }
 
-impl WalkUseCase for GatedWalk {
+impl WalkProviderServicePort for GatedWalk {
+    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
+        WalkUseCaseImpl<(
+            &'a Self,
+            &'a mut FileTreeWriter<'tree, Self::Instruments>,
+            &'a mut Self::Scratch,
+            &'a mut V,
+        )>;
+
     type Scratch = TrackingScratch;
     const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(1_usize.to_le_bytes());
     fn capabilities(&self) -> &'static [OptionalCapability] {
@@ -410,16 +437,23 @@ impl WalkUseCase for GatedWalk {
     fn uses_project(&self) -> ProjectUse {
         ProjectUse::Ignores
     }
-    fn walk(
-        &self,
-        request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_, Recorder>,
-        scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit<Instruments = Self::Instruments>,
-    ) -> Result<(), WalkError> {
-        self.observed_resets_before_walk
+}
+
+impl<V: FileVisit<Instruments = Recorder>> WalkUseCase
+    for WalkUseCaseImpl<(
+        &GatedWalk,
+        &mut FileTreeWriter<'_, Recorder>,
+        &mut TrackingScratch,
+        &mut V,
+    )>
+{
+    fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
+        let (provider, tree, scratch, visit) = &mut self.0;
+        provider
+            .observed_resets_before_walk
             .store(scratch.resets, Ordering::SeqCst);
-        self.observed_buf_cap_before_walk
+        provider
+            .observed_buf_cap_before_walk
             .store(scratch.buf.capacity(), Ordering::SeqCst);
         scratch.buf.resize(4096_usize, 1_u8);
         if <&str>::from(request.path) == "fail.demo" {
@@ -430,7 +464,7 @@ impl WalkUseCase for GatedWalk {
         let finished = tree_write::service::finished(tree);
         let mut state = ();
         let mut facts =
-            ConnectionService.file_source::<Self, Recorder>(&mut state, &self.instruments);
+            ConnectionService.file_source::<GatedWalk, Recorder>(&mut state, &provider.instruments);
         visit.visit(FileFacts {
             tree: finished,
             source: request.source,

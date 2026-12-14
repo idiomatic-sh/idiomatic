@@ -118,7 +118,9 @@ fn run_mention(shown: &str, source: &str) -> (bool, usize, Vec<Vec<Cell>>) {
         columns: 0,
         complete: false,
     };
-    let walk_res = instance.walk(request, &mut tree, &mut scratch, &mut visitor);
+    let walk_res =
+        ryo_language::walk::factory::new(&instance, &mut tree, &mut scratch, &mut visitor)
+            .walk(request);
     assert_eq!(walk_res, Ok(()));
     assert_eq!(kit.enters.load(Ordering::Relaxed), 1);
     assert_eq!(kit.leaves.load(Ordering::Relaxed), 1);

@@ -12,7 +12,7 @@ use ryo_engine::{
 use ryo_language::connection::concepts::vocabulary::types::{
     FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds,
 };
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
     AbsenceCause, Bytes, Cells as _, CellsService, Connection as _, ConnectionService, Coverage,
     Demand, ElementForm, Expansions, FactSource as _, FileCompleteness, FileFacts, FilePath,
@@ -269,7 +269,7 @@ pub(crate) fn fill_functions(
         .map_err(|err| ReplayError::new(err.to_string()))
 }
 
-/// Corpus-backed [`WalkUseCase`] replaying file trees, `function`, and `token-link` rows.
+/// Corpus-backed [`WalkProviderServicePort`] replaying file trees, `function`, and `token-link` rows.
 #[derive(Clone)]
 pub(crate) struct ScanWalk<I>(pub Arc<HashMap<u32, FixtureFile>>, pub I);
 impl<I: Instruments> Fillers for ScanWalk<I> {
@@ -340,8 +340,27 @@ impl<I: Instruments> Fillers for ScanWalk<I> {
         }
     }
 }
-impl<I: Instruments> WalkUseCase for ScanWalk<I> {
+/// Borrows the provider, tree writer, scratch and visitor for one file.
+pub(crate) struct WalkUseCaseImpl<T>(
+    /// Dependencies supplied by the walk factory.
+    T,
+);
+
+impl<T> From<T> for WalkUseCaseImpl<T> {
+    fn from(dependencies: T) -> Self {
+        Self(dependencies)
+    }
+}
+
+impl<I: Instruments> WalkProviderServicePort for ScanWalk<I> {
     type Scratch = ();
+    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
+        WalkUseCaseImpl<(
+            &'a Self,
+            &'a mut FileTreeWriter<'tree, I>,
+            &'a mut Self::Scratch,
+            &'a mut V,
+        )>;
     const KIND_COUNT: Count =
         ryo_table::table::service::count_from_le_bytes(512_usize.to_le_bytes());
     fn capabilities(&self) -> &'static [OptionalCapability] {
@@ -371,21 +390,21 @@ impl<I: Instruments> WalkUseCase for ScanWalk<I> {
     fn uses_project(&self) -> ProjectUse {
         ProjectUse::Ignores
     }
-    fn walk(
-        &self,
-        request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_, I>,
-        (): &mut (),
-        visit: &mut impl FileVisit<Instruments = I>,
-    ) -> Result<(), WalkError> {
-        let Some(rec) = self.0.get(&u32::from(request.file)) else {
+}
+
+impl<I: Instruments, V: FileVisit<Instruments = I>> WalkUseCase
+    for WalkUseCaseImpl<(&ScanWalk<I>, &mut FileTreeWriter<'_, I>, &mut (), &mut V)>
+{
+    fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
+        let (provider, tree, (), visit) = &mut self.0;
+        let Some(rec) = provider.0.get(&u32::from(request.file)) else {
             return Err(WalkError::Unsupported);
         };
         write_file_tree(tree, &rec.events);
         let finished = tree_write::service::finished(tree);
         let raw_bytes: &[u8] = request.source.into();
         let mut state = WalkFile(request.file, &rec.links, Some(finished), raw_bytes);
-        let mut facts = ConnectionService.file_source::<Self, I>(&mut state, &self.1);
+        let mut facts = ConnectionService.file_source::<ScanWalk<I>, I>(&mut state, &provider.1);
         visit.visit(FileFacts {
             tree: finished,
             source: request.source,

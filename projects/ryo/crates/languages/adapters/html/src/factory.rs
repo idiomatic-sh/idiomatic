@@ -15,7 +15,7 @@ fn build_walk<I, L>(
     instruments: I,
     language: impl Fn(I) -> L + Send + Sync + 'static,
 ) -> impl ryo_language::WalkFactoryServicePort<
-    Worker: ryo_language::walk::interface::WalkUseCase<Instruments = I>,
+    Worker: ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>,
 >
 where
     I: Instruments,

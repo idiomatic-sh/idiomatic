@@ -4,7 +4,7 @@ use crate::domain::file_view::types::MarkdownScratch;
 use crate::domain::syntax::service::kinds;
 use crate::fixtures::contract::ColumnSink;
 use crate::outbound::syntax::types::SyntaxSource;
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
     ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FieldRequest, FileFacts, FileId,
     FileRelation, FileVisit, Flag, FrozenDictionary, NamedRequest, Relation, SourcePath, WalkError,
@@ -77,7 +77,10 @@ pub(crate) fn fill_with<W>(
     demand: &Demand,
 ) -> Result<FillSummary, WalkError>
 where
-    W: WalkUseCase<Instruments = crate::fixtures::contract::QuietKit, Scratch = MarkdownScratch>,
+    W: WalkProviderServicePort<
+            Instruments = crate::fixtures::contract::QuietKit,
+            Scratch = MarkdownScratch,
+        >,
 {
     let request = WalkRequest {
         path,
@@ -95,7 +98,7 @@ where
         demand,
         summary: None,
     };
-    walk.walk(request, &mut tree, &mut scratch, &mut visitor)?;
+    ryo_language::walk::factory::new(walk, &mut tree, &mut scratch, &mut visitor).walk(request)?;
     visitor.summary.ok_or(WalkError::Unsupported)
 }
 

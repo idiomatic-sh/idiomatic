@@ -1,6 +1,6 @@
-//! The `walk` use case: implements `ryo_language::walk::interface::WalkUseCase`, says which files
-//! are Go, has the syntax port walk a file into the file tree writer (a module's `go.mod` is read by
-//! the language itself), classifies written field roles, and lends the file to `FileVisit`.
+//! The provider recognizes Go files. The walk use case builds the syntax tree
+//! and lends the parsed file to `FileVisit`.
+//! The walk reads `go.mod` directly and uses the syntax port for Go source files.
 
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::{FileView, OpenFile as _};
@@ -19,7 +19,9 @@ use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use crate::types::GoPoint;
-use ryo_language::walk::interface::{LanguageServicePort, WalkScratch, WalkUseCase};
+use ryo_language::walk::interface::{
+    LanguageServicePort, WalkProviderServicePort, WalkScratch, WalkUseCase,
+};
 use ryo_language::{
     Connection as _, ConnectionService, Count, CountName, Expansions, FieldRequest, FileFacts,
     FileRelation, FileTreeWriter, FileVisit, Instruments, MeasurementCount, OptionalCapability,
@@ -95,7 +97,7 @@ impl<S: WalkScratch> WalkScratch for GoScratch<S> {
     }
 }
 
-impl<S, N, I, L> WalkUseCase for GoWalk<WalkPorts<S, N, I, L>>
+impl<S, N, I, L> WalkProviderServicePort for GoWalk<WalkPorts<S, N, I, L>>
 where
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxPort + 'static,
@@ -103,6 +105,8 @@ where
     I: Instruments,
 {
     type Scratch = GoScratch<S::Scratch>;
+    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
+        WalkUseCaseImpl<'a, 'tree, Self, V>;
 
     const KIND_COUNT: Count =
         count_from_le_bytes((Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes());
@@ -147,43 +151,92 @@ where
     fn uses_project(&self) -> ProjectUse {
         ProjectUse::Ignores
     }
+}
 
-    fn walk(
-        &self,
-        request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_, I>,
-        scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit<Instruments = I>,
-    ) -> Result<(), WalkError> {
+/// Walks a file with the provider and the caller's borrowed state.
+pub(crate) struct WalkUseCaseImpl<'a, 'tree, W: WalkProviderServicePort, V> {
+    /// Language services shared across files.
+    provider: &'a W,
+    /// Destination for the file's syntax tree.
+    tree: &'a mut FileTreeWriter<'tree, W::Instruments>,
+    /// Reusable per-file working storage.
+    scratch: &'a mut W::Scratch,
+    /// Consumer of the completed tree and its facts.
+    visit: &'a mut V,
+}
+
+impl<'a, 'tree, W: WalkProviderServicePort, V>
+    From<(
+        &'a W,
+        &'a mut FileTreeWriter<'tree, W::Instruments>,
+        &'a mut W::Scratch,
+        &'a mut V,
+    )> for WalkUseCaseImpl<'a, 'tree, W, V>
+{
+    fn from(
+        (provider, tree, scratch, visit): (
+            &'a W,
+            &'a mut FileTreeWriter<'tree, W::Instruments>,
+            &'a mut W::Scratch,
+            &'a mut V,
+        ),
+    ) -> Self {
+        Self {
+            provider,
+            tree,
+            scratch,
+            visit,
+        }
+    }
+}
+
+impl<S, N, I, L, V> WalkUseCase for WalkUseCaseImpl<'_, '_, GoWalk<WalkPorts<S, N, I, L>>, V>
+where
+    L: LanguageServicePort + Send + Sync + 'static,
+    S: SyntaxPort + 'static,
+    N: NotesPort + 'static,
+    I: Instruments,
+    V: FileVisit<Instruments = I>,
+{
+    fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
+        let provider = self.provider;
+        let tree = &mut *self.tree;
+        let scratch = &mut *self.scratch;
         let file_kind = GoFileKind::from(request.path);
         {
-            let start = self
+            let start = provider
                 .ports
                 .instruments
                 .enter(PointName::from(GoPoint::Syntax));
             if file_kind == GoFileKind::Module {
-                self.ports
+                provider
+                    .ports
                     .modfile
                     .read(request.source, &mut GoTreeWriter { builder: tree });
             } else {
                 let bytes = <&[u8]>::from(request.source);
-                self.ports
+                provider
+                    .ports
                     .syntax
                     .read(SyntaxSource(bytes), &mut scratch.syntax, tree);
             }
-            self.ports.instruments.leave(start, &[]);
+            provider.ports.instruments.leave(start, &[]);
         }
         // A role is read from the siblings, those after the element too: it is given once the tree is written.
         {
-            let start = self.ports.instruments.enter(PointName::from(GoPoint::Tree));
+            let start = provider
+                .ports
+                .instruments
+                .enter(PointName::from(GoPoint::Tree));
             let classified = if request.fields == FieldRequest::Wanted {
-                self.ports
+                provider
+                    .ports
                     .fields
                     .classify(tree, request.source, request.file)
             } else {
                 Count::from(0_usize)
             };
-            self.ports.instruments.leave(
+            provider.ports.instruments.leave(
                 start,
                 &[MeasurementCount {
                     name: CountName::from(COUNT_ELEMENTS),
@@ -193,18 +246,20 @@ where
                 }],
             );
         }
-        let view = self
+        let view = provider
             .ports
             .views
             .open(tree, &request, &mut scratch.fill, file_kind);
         let built = view.tree.table;
         let mut file = GoWalkFile {
             file: view,
-            notes: &self.ports.notes,
+            notes: &provider.ports.notes,
         };
-        let mut fact_source =
-            ConnectionService.file_source::<Self, I>(&mut file, &self.ports.instruments);
-        visit.visit(FileFacts {
+        let mut fact_source = ConnectionService.file_source::<GoWalk<WalkPorts<S, N, I, L>>, I>(
+            &mut file,
+            &provider.ports.instruments,
+        );
+        self.visit.visit(FileFacts {
             tree: built,
             source: request.source,
             file: request.file,

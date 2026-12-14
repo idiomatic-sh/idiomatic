@@ -1,6 +1,6 @@
 //! Bind one checked walk and project to the caller's registration policy.
 
-use crate::walk::interface::WalkUseCase;
+use crate::walk::interface::WalkProviderServicePort;
 use crate::{
     Dictionaries, Instruments, LanguageBuild, LanguageName, LanguageRegistration, NumberedWalk,
     ProjectEngine, RegistrationServicePort, WalkFactoryServicePort,
@@ -17,7 +17,7 @@ pub fn new<I, R, W, P, D>(
 where
     I: Instruments,
     R: LanguageRegistration<I>,
-    W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
+    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: Dictionaries<Instruments = I>,
     P: ProjectEngine + 'static,
 {

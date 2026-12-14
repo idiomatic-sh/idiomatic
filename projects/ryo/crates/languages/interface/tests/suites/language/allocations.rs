@@ -1,7 +1,7 @@
 //! DHAT allocation comparison proving `NumberedWalk` reading allocates no more blocks than its parser library (`tests.tsv:50`).
 
 use crate::store_table::open_worker;
-use crate::subject::walk::interface::WalkUseCase;
+use crate::subject::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use crate::subject::{
     AbsenceCause, ByteSlice, Cells as _, CellsService, ColumnNumber, ColumnRead as _,
     Connection as _, ConnectionService, Count, Coverage, Demand, DiagnosticCode,
@@ -181,7 +181,27 @@ fn library_parse(bytes: ByteSlice<'_>, tree: &mut FileTreeWriter<'_, Off>) {
     tree.leave_node(Offset::from(3_u32));
 }
 
-impl WalkUseCase for AllocatingLanguage {
+/// Scoped fixture binding for one provider, writer, scratch buffer and visitor.
+pub(crate) struct WalkUseCaseImpl<T>(
+    /// Dependencies borrowed for this operation.
+    T,
+);
+
+impl<T> From<T> for WalkUseCaseImpl<T> {
+    fn from(parts: T) -> Self {
+        Self(parts)
+    }
+}
+
+impl WalkProviderServicePort for AllocatingLanguage {
+    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
+        WalkUseCaseImpl<(
+            &'a Self,
+            &'a mut FileTreeWriter<'tree, Self::Instruments>,
+            &'a mut Self::Scratch,
+            &'a mut V,
+        )>;
+
     type Scratch = ();
     const KIND_COUNT: Count = ryo_table::count_from_le_bytes(5_usize.to_le_bytes());
 
@@ -195,14 +215,35 @@ impl WalkUseCase for AllocatingLanguage {
         fn source_words(&self) -> SourceWords { SourceWords::Undeclared }
         fn unknown_reasons(&self) -> &'static [UnknownName] { &[] }
         fn uses_project(&self) -> ProjectUse { ProjectUse::Ignores }
-        fn walk(&self, request: WalkRequest<'_>, tree: &mut FileTreeWriter<'_, Off>, _scratch: &mut Self::Scratch, visit: &mut impl FileVisit<Instruments=Off>) -> Result<(), WalkError> {
-            library_parse(request.source, tree);
-            let finished = ryo_tree::finished(tree);
-            let mut state = AllocatingFile { tree: finished, file: request.file, greedy: self.greedy_reader };
-            let mut facts = ConnectionService.file_source::<Self, Off>(&mut state, &Off);
-            visit.visit(FileFacts { file: request.file, path: request.path, tree: finished, source: request.source, facts: &mut facts });
-            Ok(())
-        }
+    }
+}
+
+impl<V: FileVisit<Instruments = Off>> WalkUseCase
+    for WalkUseCaseImpl<(
+        &AllocatingLanguage,
+        &mut FileTreeWriter<'_, Off>,
+        &mut (),
+        &mut V,
+    )>
+{
+    fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
+        let (provider, tree, (), visit) = &mut self.0;
+        library_parse(request.source, tree);
+        let finished = ryo_tree::finished(tree);
+        let mut state = AllocatingFile {
+            tree: finished,
+            file: request.file,
+            greedy: provider.greedy_reader,
+        };
+        let mut facts = ConnectionService.file_source::<AllocatingLanguage, Off>(&mut state, &Off);
+        visit.visit(FileFacts {
+            file: request.file,
+            path: request.path,
+            tree: finished,
+            source: request.source,
+            facts: &mut facts,
+        });
+        Ok(())
     }
 }
 

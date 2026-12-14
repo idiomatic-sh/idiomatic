@@ -2,7 +2,7 @@
 
 use crate::types::TypescriptPoint;
 use ryo_language::connection::concepts::manifest::interface::ProjectEngine;
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
     Instruments, LanguageBuild, LanguageName, LanguageRegistration, MeasurementCount, NumberedWalk,
     OutcomeName, PointName, ProjectUse, WalkEngine as _, WalkFactoryServicePort,
@@ -55,7 +55,7 @@ impl<I: Instruments> LanguageRegistration<I> for RootCapturingRegistrar {
         = PendingRegistration<'a, NumberedWalk<F, I, D>, P>
     where
         Self: 'a,
-        F: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
+        F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
         D: ryo_language::Dictionaries<Instruments = I>,
         P: ProjectEngine + 'static;
 }
@@ -63,7 +63,7 @@ impl<I: Instruments> LanguageRegistration<I> for RootCapturingRegistrar {
 impl<I: Instruments, F, P, D> ryo_language::RegistrationServicePort
     for PendingRegistration<'_, NumberedWalk<F, I, D>, P>
 where
-    F: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
+    F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: ryo_language::Dictionaries<Instruments = I>,
     P: ProjectEngine + 'static,
 {
@@ -182,7 +182,7 @@ fn typescript_point_maps_every_variant_to_distinct_point_name() {
 
 #[test]
 fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() {
-    use ryo_language::walk::interface::WalkUseCase as _;
+    use ryo_language::walk::interface::WalkProviderServicePort as _;
     let bundle = crate::fixtures::expected();
     assert!(
         !bundle.kinds.is_empty(),

@@ -5,7 +5,7 @@ This crate defines how language providers recognize files and report syntax and 
 ## Usage example
 
 ```rust
-use ryo_language::walk::interface::{LanguageServicePort, WalkUseCase};
+use ryo_language::walk::interface::{LanguageServicePort, WalkProviderServicePort};
 use ryo_language::{
     Dictionaries, Instruments, LanguageBuild, LanguageConnection, LanguageName,
     NumberedWalk, OrdinaryRegistration, ProjectEngine, RegistrationServicePort, WalkFactoryServicePort,
@@ -20,7 +20,7 @@ fn connect<I, W, D>(
 ) -> LanguageConnection<I>
 where
     I: Instruments,
-    W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
+    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: Dictionaries<Instruments = I>,
 {
     let mut registrar = OrdinaryRegistration;

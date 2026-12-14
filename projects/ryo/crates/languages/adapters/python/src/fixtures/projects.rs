@@ -3,7 +3,7 @@
 
 use crate::domain::links::types::Linked;
 use ryo_language::project::interface::ProjectUseCase as _;
-use ryo_language::walk::interface::WalkUseCase as _;
+use ryo_language::walk::interface::WalkProviderServicePort as _;
 use ryo_language::{
     ByteSlice, Bytes, FileId, FilePath, Flag, ManifestFile, ManifestInput, ManifestItem,
     ManifestText, Missing, ProjectRequest, RelationsItem, ReportText, Repository, RootPath, Rows,

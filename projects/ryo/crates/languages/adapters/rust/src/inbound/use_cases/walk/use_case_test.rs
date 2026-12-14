@@ -12,7 +12,7 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contracts::{walk, walk_with};
 use crate::outbound::syntax::types::SyntaxSource;
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
     AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldRequest, FileId,
     FileRelation, FillExtent, Fillers, Flag, LanguageNaming, NoteRequest, Recognition, Relation,
@@ -151,7 +151,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Runs `spells` for a concrete `Fillers` implementation.
 fn spells_for<W>(walk: &W, kind: ryo_language::KindBits) -> TextCarriage
 where
-    W: WalkUseCase<Instruments = crate::fixtures::contract::QuietKit> + Fillers,
+    W: WalkProviderServicePort<Instruments = crate::fixtures::contract::QuietKit> + Fillers,
 {
     walk.spells(kind)
 }
@@ -159,15 +159,15 @@ where
 /// Runs `coverage` for a concrete `Fillers` implementation.
 fn coverage_for<W>(walk: &W, relation: Relation) -> Coverage
 where
-    W: WalkUseCase<Instruments = crate::fixtures::contract::QuietKit> + Fillers,
+    W: WalkProviderServicePort<Instruments = crate::fixtures::contract::QuietKit> + Fillers,
 {
     walk.coverage(relation)
 }
 
-/// Reads `KIND_COUNT` for a concrete `WalkUseCase`.
+/// Reads `KIND_COUNT` for a concrete `WalkProviderServicePort`.
 fn kind_count_of<W>(_: &W) -> usize
 where
-    W: WalkUseCase,
+    W: WalkProviderServicePort,
 {
     usize::from(W::KIND_COUNT)
 }
@@ -178,7 +178,7 @@ fn probe_unsupported_named<W>(
     unknown: FileRelation,
 ) -> Result<&'static str, WalkError>
 where
-    W: WalkUseCase<
+    W: WalkProviderServicePort<
             Instruments = crate::fixtures::contract::QuietKit,
             Scratch = crate::inbound::use_cases::walk::use_case::RustScratch,
         >,
@@ -201,7 +201,8 @@ where
         unknown,
         unsupported: Flag::Lowered,
     };
-    instance.walk(request, &mut tree, &mut scratch, &mut visitor)?;
+    ryo_language::walk::factory::new(instance, &mut tree, &mut scratch, &mut visitor)
+        .walk(request)?;
     if visitor.unsupported == Flag::Raised {
         Ok("unsupported")
     } else {

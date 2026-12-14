@@ -6,7 +6,7 @@ use crate::domain::language::errors::RegistrationError;
 use crate::domain::language::types::WorkerFactories;
 use core::fmt;
 use instrumentation::Instruments;
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
     LanguageBuild, LanguageConnection, LanguageName, LanguageNumber, NumberedWalk, ProjectEngine,
     WalkFactoryServicePort,
@@ -112,7 +112,7 @@ impl<K: Instruments> LanguageRegistrations<K> {
         make_project: impl FnOnce(K) -> P,
     ) -> Result<LanguageNumber, RegistrationError>
     where
-        F: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = K>>,
+        F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = K>>,
         P: ProjectEngine + 'static,
     {
         let workers = make_factory(self.kit.clone());

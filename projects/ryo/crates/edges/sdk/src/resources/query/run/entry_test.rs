@@ -15,7 +15,7 @@ use core::num::NonZeroUsize;
 use instrumentation::{
     Instruments, MeasurementCount, Off as InstrumentsOff, OutcomeName, PointName,
 };
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
     AbsenceCause, Bytes, Cells as _, CellsService, Connection as _, ConnectionService, Coverage,
     Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileFacts,
@@ -1025,7 +1025,7 @@ fn check_worker_pool_over() -> RunVerdict {
     }
 }
 
-/// Minimal real `WalkUseCase` recognizing `.mini` files and emitting one `FunctionRow` per
+/// Minimal real `WalkProviderServicePort` recognizing `.mini` files and emitting one `FunctionRow` per
 /// whitespace-delimited token.
 #[derive(Clone, Copy, Default)]
 struct MiniWalk<K> {
@@ -1153,8 +1153,27 @@ impl<K: Instruments> Fillers for MiniWalk<K> {
     }
 }
 
-impl<K: Instruments> WalkUseCase for MiniWalk<K> {
+/// Borrows the provider, tree writer, scratch and visitor for one file.
+struct WalkUseCaseImpl<T>(
+    /// Dependencies supplied by the walk factory.
+    T,
+);
+
+impl<T> From<T> for WalkUseCaseImpl<T> {
+    fn from(dependencies: T) -> Self {
+        Self(dependencies)
+    }
+}
+
+impl<K: Instruments> WalkProviderServicePort for MiniWalk<K> {
     type Scratch = ();
+    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
+        WalkUseCaseImpl<(
+            &'a Self,
+            &'a mut FileTreeWriter<'tree, K>,
+            &'a mut Self::Scratch,
+            &'a mut V,
+        )>;
     const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(3_usize.to_le_bytes());
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
@@ -1199,14 +1218,13 @@ impl<K: Instruments> WalkUseCase for MiniWalk<K> {
     fn uses_project(&self) -> ProjectUse {
         ProjectUse::Ignores
     }
+}
 
-    fn walk(
-        &self,
-        request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_, K>,
-        _scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit<Instruments = K>,
-    ) -> Result<(), WalkError> {
+impl<K: Instruments, V: FileVisit<Instruments = K>> WalkUseCase
+    for WalkUseCaseImpl<(&MiniWalk<K>, &mut FileTreeWriter<'_, K>, &mut (), &mut V)>
+{
+    fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
+        let (provider, tree, (), visit) = &mut self.0;
         let raw: &[u8] = request.source.into();
         let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
         tree.enter_node(KindBits::from(1_u16), NO_FIELD, Offset::from(0_u32));
@@ -1237,7 +1255,7 @@ impl<K: Instruments> WalkUseCase for MiniWalk<K> {
             file: request.file,
             source: raw,
         };
-        let mut facts = ConnectionService.file_source::<Self, K>(&mut state, &self.kit);
+        let mut facts = ConnectionService.file_source::<MiniWalk<K>, K>(&mut state, &provider.kit);
         visit.visit(FileFacts {
             file: request.file,
             path: request.path,
@@ -1325,8 +1343,15 @@ macro_rules! impl_named_stub_walk {
                 }
             }
         }
-        impl WalkUseCase for $ty {
+        impl WalkProviderServicePort for $ty {
             type Scratch = ();
+            type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
+                WalkUseCaseImpl<(
+                    &'a Self,
+                    &'a mut FileTreeWriter<'tree, InstrumentsOff>,
+                    &'a mut Self::Scratch,
+                    &'a mut V,
+                )>;
             const KIND_COUNT: Count =
                 ryo_table::table::service::count_from_le_bytes(1_usize.to_le_bytes());
             fn capabilities(&self) -> &'static [OptionalCapability] {
@@ -1356,13 +1381,17 @@ macro_rules! impl_named_stub_walk {
             fn uses_project(&self) -> ProjectUse {
                 ProjectUse::Ignores
             }
-            fn walk(
-                &self,
-                _request: WalkRequest<'_>,
-                _tree: &mut FileTreeWriter<'_, InstrumentsOff>,
-                _scratch: &mut Self::Scratch,
-                _visit: &mut impl FileVisit<Instruments = InstrumentsOff>,
-            ) -> Result<(), WalkError> {
+        }
+
+        impl<V: FileVisit<Instruments = InstrumentsOff>> WalkUseCase
+            for WalkUseCaseImpl<(
+                &$ty,
+                &mut FileTreeWriter<'_, InstrumentsOff>,
+                &mut (),
+                &mut V,
+            )>
+        {
+            fn walk(&mut self, _request: WalkRequest<'_>) -> Result<(), WalkError> {
                 Ok(())
             }
         }

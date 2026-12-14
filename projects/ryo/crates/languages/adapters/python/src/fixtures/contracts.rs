@@ -27,7 +27,7 @@ pub(crate) fn linked()
     )
 }
 
-/// Builds the concrete `WalkUseCase` over Python's default parser settings and quiet instruments.
+/// Builds the concrete `WalkProviderServicePort` over Python's default parser settings and quiet instruments.
 #[must_use = "caller walks Python files through this use case"]
 pub(crate) fn walk() -> PythonWalk<
     WalkPorts<
@@ -62,7 +62,7 @@ impl ryo_language::walk::interface::LanguageServicePort for SelectedFile {
 }
 
 /// Keep the production worker graph while substituting its recognition policy.
-pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkUseCase {
+pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkProviderServicePort {
     crate::factory::build_worker(QuietKit, SelectedFile, Settings::default())
 }
 

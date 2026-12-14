@@ -6,7 +6,7 @@ use crate::fixtures::contract::ColumnSink;
 use crate::fixtures::contracts::walk as python_walk;
 use crate::fixtures::walking::{walk_words, walked_with, whole_demand};
 use crate::outbound::syntax::fixtures::library::fixture_sources;
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
     Catalog as _, CatalogService, CellWord, CheckedNames, Connection as _, ConnectionService,
     Dictionary, FactAnswer, FactSource, FileFacts, FileVisit, FixedWord, Intern as _, Lookup as _,
@@ -16,7 +16,7 @@ use ryo_language::{
 /// Checks every declared fixed name is unique and non-empty.
 pub(in super::super) fn checked<W>(walk: &W) -> String
 where
-    W: WalkUseCase<Instruments = crate::fixtures::contract::QuietKit>,
+    W: WalkProviderServicePort<Instruments = crate::fixtures::contract::QuietKit>,
 {
     let names = walk.vocabulary().fixed.0;
     if names.is_empty() {
@@ -59,7 +59,7 @@ impl FileVisit for FirstLinkVisitor<'_> {
 /// Verifies `next-token` writes the exact same fixed cell in two different files even after clearing words.
 pub(in super::super) fn same_cell<W>(walk: &W) -> Result<String, WalkError>
 where
-    W: WalkUseCase<Instruments = crate::fixtures::contract::QuietKit>,
+    W: WalkProviderServicePort<Instruments = crate::fixtures::contract::QuietKit>,
 {
     let (mut table, mut scratch) = (
         ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(

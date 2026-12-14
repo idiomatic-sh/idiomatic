@@ -1,5 +1,6 @@
-//! The `walk` use case: implements `ryo_language::walk::interface::WalkUseCase`, says which files are TypeScript,
-//! searches embedded markup adapters, drives the syntax port into the numbered `FileTreeWriter`, and lends the file to `FileVisit`.
+//! The provider recognizes TypeScript files. The walk use case builds the syntax tree
+//! and lends the parsed file to `FileVisit`.
+//! Embedded readers locate TypeScript regions before parsing.
 
 use crate::domain::extras::types::Extra;
 use crate::domain::fact_notes::interface::FactNotes;
@@ -20,7 +21,9 @@ use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::{SyntaxSource, WalkBuffers};
 use crate::types::TypescriptPoint;
-use ryo_language::walk::interface::{LanguageServicePort, WalkScratch, WalkUseCase};
+use ryo_language::walk::interface::{
+    LanguageServicePort, WalkProviderServicePort, WalkScratch, WalkUseCase,
+};
 use ryo_language::{
     ByteSlice, Connection as _, ConnectionService, Count, CountName, Expansions, FileFacts,
     FileRelation, FileTreeWriter, FileVisit, Instruments, MeasurementCount, OptionalCapability,
@@ -175,8 +178,8 @@ impl<P: WalkScratch> WalkScratch for TypeScriptScratch<P> {
     }
 }
 
-/// Walk use case implementation for TypeScript.
-impl<S, E, N, I, L> WalkUseCase for TypeScriptWalk<WalkPorts<S, E, N, I, L>>
+/// Walk provider for TypeScript.
+impl<S, E, N, I, L> WalkProviderServicePort for TypeScriptWalk<WalkPorts<S, E, N, I, L>>
 where
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxPort<I> + 'static,
@@ -185,6 +188,8 @@ where
     I: Instruments,
 {
     type Scratch = TypeScriptScratch<S::Scratch>;
+    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
+        WalkUseCaseImpl<'a, 'tree, Self, V>;
 
     const KIND_COUNT: Count = count_from_le_bytes(
         (Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT).to_le_bytes(),
@@ -314,26 +319,74 @@ where
     fn uses_project(&self) -> ProjectUse {
         ProjectUse::Ignores
     }
+}
 
-    fn walk(
-        &self,
-        request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_, I>,
-        scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit<Instruments = I>,
-    ) -> Result<(), WalkError> {
+/// Walks a file with the provider and the caller's borrowed state.
+pub(crate) struct WalkUseCaseImpl<'a, 'tree, W: WalkProviderServicePort, V> {
+    /// Language services shared across files.
+    provider: &'a W,
+    /// Destination for the file's syntax tree.
+    tree: &'a mut FileTreeWriter<'tree, W::Instruments>,
+    /// Reusable per-file working storage.
+    scratch: &'a mut W::Scratch,
+    /// Consumer of the completed tree and its facts.
+    visit: &'a mut V,
+}
+
+impl<'a, 'tree, W: WalkProviderServicePort, V>
+    From<(
+        &'a W,
+        &'a mut FileTreeWriter<'tree, W::Instruments>,
+        &'a mut W::Scratch,
+        &'a mut V,
+    )> for WalkUseCaseImpl<'a, 'tree, W, V>
+{
+    fn from(
+        (provider, tree, scratch, visit): (
+            &'a W,
+            &'a mut FileTreeWriter<'tree, W::Instruments>,
+            &'a mut W::Scratch,
+            &'a mut V,
+        ),
+    ) -> Self {
+        Self {
+            provider,
+            tree,
+            scratch,
+            visit,
+        }
+    }
+}
+
+impl<S, E, N, I, L, V> WalkUseCase
+    for WalkUseCaseImpl<'_, '_, TypeScriptWalk<WalkPorts<S, E, N, I, L>>, V>
+where
+    L: LanguageServicePort + Send + Sync + 'static,
+    S: SyntaxPort<I> + 'static,
+    E: EmbeddedReaders,
+    N: NotesPort + 'static,
+    I: Instruments,
+    V: FileVisit<Instruments = I>,
+{
+    fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
+        let provider = self.provider;
+        let tree = &mut *self.tree;
+        let scratch = &mut *self.scratch;
         let stretches = {
-            let mark = self
+            let mark = provider
                 .ports
                 .instruments
                 .enter(PointName::from(TypescriptPoint::Recognize));
-            let found = self.ports.embedded.stretches(request.path, request.source);
-            self.ports.instruments.leave(mark, &[]);
+            let found = provider
+                .ports
+                .embedded
+                .stretches(request.path, request.source);
+            provider.ports.instruments.leave(mark, &[]);
             found
         };
         let script_source = match stretches.as_deref() {
             Some(blocks)
-                if self.ports.language.recognizes(request.path) == Recognition::Declines =>
+                if provider.ports.language.recognizes(request.path) == Recognition::Declines =>
             {
                 ScriptSource::Embedded {
                     bytes: request.source,
@@ -350,11 +403,11 @@ where
             Scripting::Own(dialect) => (request.source, *dialect),
             Scripting::Script(owned, dialect) => (owned.as_slice(), *dialect),
         };
-        let syntax_mark = self
+        let syntax_mark = provider
             .ports
             .instruments
             .enter(PointName::from(TypescriptPoint::Syntax));
-        let walk_result = self.ports.syntax.read(
+        let walk_result = provider.ports.syntax.read(
             SyntaxSource(<&[u8]>::from(script_bytes)),
             dialect,
             tree,
@@ -362,7 +415,7 @@ where
             &mut scratch.syntax,
         );
         if let Err(err) = walk_result {
-            self.ports.instruments.leave(
+            provider.ports.instruments.leave(
                 syntax_mark,
                 &[MeasurementCount {
                     name: CountName::from(COUNT_ELEMENTS),
@@ -371,10 +424,10 @@ where
             );
             return Err(err);
         }
-        let opened = self.ports.views.open(tree);
+        let opened = provider.ports.views.open(tree);
         let table = opened.table;
         let elements = u64::try_from(usize::from(opened.elements)).unwrap_or(u64::MAX);
-        self.ports.instruments.leave(
+        provider.ports.instruments.leave(
             syntax_mark,
             &[MeasurementCount {
                 name: CountName::from(COUNT_ELEMENTS),
@@ -399,12 +452,15 @@ where
                 patterns_buf: &mut scratch.walk.patterns,
                 patterns_ready: PassState::Unloaded,
                 syntax_scratch: &mut scratch.syntax,
-                syntax: &self.ports.syntax,
-                notes: &self.ports.notes,
+                syntax: &provider.ports.syntax,
+                notes: &provider.ports.notes,
             };
-            let mut source =
-                ConnectionService.file_source::<Self, I>(&mut file, &self.ports.instruments);
-            visit.visit(FileFacts {
+            let mut source = ConnectionService
+                .file_source::<TypeScriptWalk<WalkPorts<S, E, N, I, L>>, I>(
+                    &mut file,
+                    &provider.ports.instruments,
+                );
+            self.visit.visit(FileFacts {
                 tree: table,
                 source: request.source,
                 file: request.file,

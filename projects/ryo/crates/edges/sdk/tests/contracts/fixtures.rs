@@ -10,7 +10,7 @@ use ryo::query::{
     SchedulerError, SchedulerPort,
 };
 use ryo_language::author::types::RootPath;
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Cells as _, CellsService, Connection as _, ConnectionService,
     Coverage, Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileFacts,
@@ -67,7 +67,7 @@ impl IdentifierTest for DemoIdentifiers {
 /// Static identifier classifier referenced by `DemoWalk::source_words`.
 static DEMO_IDENTIFIERS: DemoIdentifiers = DemoIdentifiers;
 
-/// Local `WalkUseCase` provider reading `.demo` files and emitting one `FunctionRow` per
+/// Local `WalkProviderServicePort` reading `.demo` files and emitting one `FunctionRow` per
 /// whitespace-delimited token starting with `fn_` (or every non-marker token when `include_plain`
 /// is set). Reports `SyntaxCompleteness::Partial` when the source contains [`PARTIAL_SYNTAX_MARKER`].
 #[derive(Clone, Copy, Debug)]
@@ -229,8 +229,27 @@ impl<K: Instruments> Fillers for DemoWalk<K> {
     }
 }
 
-impl<K: Instruments> WalkUseCase for DemoWalk<K> {
+/// Borrows the provider, tree writer, scratch and visitor for one file.
+pub(crate) struct WalkUseCaseImpl<T>(
+    /// Dependencies supplied by the walk factory.
+    T,
+);
+
+impl<T> From<T> for WalkUseCaseImpl<T> {
+    fn from(dependencies: T) -> Self {
+        Self(dependencies)
+    }
+}
+
+impl<K: Instruments> WalkProviderServicePort for DemoWalk<K> {
     type Scratch = ();
+    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
+        WalkUseCaseImpl<(
+            &'a Self,
+            &'a mut FileTreeWriter<'tree, K>,
+            &'a mut Self::Scratch,
+            &'a mut V,
+        )>;
     const KIND_COUNT: Count = ryo_table::count_from_le_bytes(3_usize.to_le_bytes());
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
@@ -282,14 +301,13 @@ impl<K: Instruments> WalkUseCase for DemoWalk<K> {
             ProjectUse::Ignores
         }
     }
+}
 
-    fn walk(
-        &self,
-        request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_, K>,
-        _scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit<Instruments = K>,
-    ) -> Result<(), WalkError> {
+impl<K: Instruments, V: FileVisit<Instruments = K>> WalkUseCase
+    for WalkUseCaseImpl<(&DemoWalk<K>, &mut FileTreeWriter<'_, K>, &mut (), &mut V)>
+{
+    fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
+        let (provider, tree, (), visit) = &mut self.0;
         let raw: &[u8] = request.source.into();
         let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
         let mut has_syntax_error = false;
@@ -308,7 +326,7 @@ impl<K: Instruments> WalkUseCase for DemoWalk<K> {
             {
                 if token == PARTIAL_SYNTAX_MARKER.as_bytes() {
                     has_syntax_error = true;
-                } else if self.include_plain || token.starts_with(b"fn_") {
+                } else if provider.include_plain || token.starts_with(b"fn_") {
                     tree.token(
                         KindBits::from(KIND_FUNC),
                         FieldCode::from(FIELD_NAME),
@@ -328,7 +346,7 @@ impl<K: Instruments> WalkUseCase for DemoWalk<K> {
             source: raw,
             has_syntax_error,
         };
-        let mut facts = ConnectionService.file_source::<Self, K>(&mut state, &self.kit);
+        let mut facts = ConnectionService.file_source::<DemoWalk<K>, K>(&mut state, &provider.kit);
         visit.visit(FileFacts {
             file: request.file,
             path: request.path,
@@ -454,8 +472,15 @@ impl Fillers for BetaWalk {
     }
 }
 
-impl WalkUseCase for BetaWalk {
+impl WalkProviderServicePort for BetaWalk {
     type Scratch = ();
+    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
+        WalkUseCaseImpl<(
+            &'a Self,
+            &'a mut FileTreeWriter<'tree, Off>,
+            &'a mut Self::Scratch,
+            &'a mut V,
+        )>;
     const KIND_COUNT: Count = ryo_table::count_from_le_bytes(3_usize.to_le_bytes());
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
@@ -500,14 +525,13 @@ impl WalkUseCase for BetaWalk {
     fn uses_project(&self) -> ProjectUse {
         ProjectUse::Ignores
     }
+}
 
-    fn walk(
-        &self,
-        request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_, Off>,
-        _scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit<Instruments = Off>,
-    ) -> Result<(), WalkError> {
+impl<V: FileVisit<Instruments = Off>> WalkUseCase
+    for WalkUseCaseImpl<(&BetaWalk, &mut FileTreeWriter<'_, Off>, &mut (), &mut V)>
+{
+    fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
+        let (_, tree, (), visit) = &mut self.0;
         let raw: &[u8] = request.source.into();
         let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
         tree.enter_node(KindBits::from(KIND_ROOT), NO_FIELD, Offset::from(0_u32));
@@ -538,7 +562,7 @@ impl WalkUseCase for BetaWalk {
             file: request.file,
             source: raw,
         };
-        let mut facts = ConnectionService.file_source::<Self, Off>(&mut state, &Off);
+        let mut facts = ConnectionService.file_source::<BetaWalk, Off>(&mut state, &Off);
         visit.visit(FileFacts {
             file: request.file,
             path: request.path,

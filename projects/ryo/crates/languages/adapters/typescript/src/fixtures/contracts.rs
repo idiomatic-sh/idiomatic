@@ -22,7 +22,7 @@ pub(crate) fn linked()
     )
 }
 
-/// Builds the concrete `WalkUseCase` over TypeScript's real ports and quiet instruments.
+/// Builds the concrete `WalkProviderServicePort` over TypeScript's real ports and quiet instruments.
 #[must_use = "caller walks TypeScript files through this use case"]
 pub(crate) fn walk() -> TypeScriptWalk<
     WalkPorts<
@@ -60,6 +60,6 @@ impl ryo_language::walk::interface::LanguageServicePort for SelectedFile {
 
 /// Keep the production walk's parser, file views and instruments while replacing recognition.
 pub(crate) fn selected_walk()
--> impl ryo_language::walk::interface::WalkUseCase<Instruments = QuietKit> {
+-> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = QuietKit> {
     crate::factory::build_worker(QuietKit, SelectedFile)
 }

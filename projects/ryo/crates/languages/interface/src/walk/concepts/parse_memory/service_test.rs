@@ -36,7 +36,7 @@ use crate::connection::types::{
 use crate::project::interface::{NoPerFileProject, PerFileHandle, ProjectUseCase};
 use crate::project::service::absent;
 use crate::walk::constants::NO_CONFIGURATION;
-use crate::walk::interface::WalkUseCase;
+use crate::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use crate::{FileTreeFactory, FileTrees as _};
 use instrumentation::Off;
 use ryo_operators::TextCarriage;
@@ -111,7 +111,27 @@ impl<I: instrumentation::Instruments> Fillers for FakeWalk<I> {
     }
 }
 
-impl<I: instrumentation::Instruments> WalkUseCase for FakeWalk<I> {
+/// Scoped fixture binding for one provider, writer, scratch buffer and visitor.
+pub(crate) struct WalkUseCaseImpl<T>(
+    /// Dependencies borrowed for this operation.
+    T,
+);
+
+impl<T> From<T> for WalkUseCaseImpl<T> {
+    fn from(parts: T) -> Self {
+        Self(parts)
+    }
+}
+
+impl<I: instrumentation::Instruments> WalkProviderServicePort for FakeWalk<I> {
+    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
+        WalkUseCaseImpl<(
+            &'a Self,
+            &'a mut FileTreeWriter<'tree, Self::Instruments>,
+            &'a mut Self::Scratch,
+            &'a mut V,
+        )>;
+
     type Scratch = ();
     const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(1_usize.to_le_bytes());
 
@@ -157,15 +177,14 @@ impl<I: instrumentation::Instruments> WalkUseCase for FakeWalk<I> {
     fn uses_project(&self) -> ProjectUse {
         ProjectUse::Ignores
     }
+}
 
-    fn walk(
-        &self,
-        request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_, I>,
-        _scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit<Instruments = Self::Instruments>,
-    ) -> Result<(), WalkError> {
-        if self.fail_walk {
+impl<I: instrumentation::Instruments, V: FileVisit<Instruments = I>> WalkUseCase
+    for WalkUseCaseImpl<(&FakeWalk<I>, &mut FileTreeWriter<'_, I>, &mut (), &mut V)>
+{
+    fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
+        let (provider, tree, (), visit) = &mut self.0;
+        if provider.fail_walk {
             return Err(WalkError::Library);
         }
         if <&str>::from(request.path) == "fail_named_only.fake"
@@ -176,7 +195,7 @@ impl<I: instrumentation::Instruments> WalkUseCase for FakeWalk<I> {
         if <&str>::from(request.path) == "fail_unrecognized.unknown" {
             return Err(WalkError::Library);
         }
-        if self.emit_element {
+        if provider.emit_element {
             let end = u32::try_from(<&[u8]>::from(request.source).len()).unwrap_or(u32::MAX);
             tree.enter_node(KindBits::from(0_u16), NO_FIELD, Offset::from(0_u32));
             if <&str>::from(request.path) == "diverge.fake" && request.file == FileId::from(1_u32) {
@@ -187,10 +206,11 @@ impl<I: instrumentation::Instruments> WalkUseCase for FakeWalk<I> {
         }
         let finished_tree = tree_write::service::finished(tree);
         let mut state = FakeFile {
-            syntax: self.syntax,
-            fills: self.fills,
+            syntax: provider.syntax,
+            fills: provider.fills,
         };
-        let mut facts = ConnectionService.file_source::<Self, I>(&mut state, &self.instruments);
+        let mut facts =
+            ConnectionService.file_source::<FakeWalk<I>, I>(&mut state, &provider.instruments);
         visit.visit(FileFacts {
             tree: finished_tree,
             source: request.source,

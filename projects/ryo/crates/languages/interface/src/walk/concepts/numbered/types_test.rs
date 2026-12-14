@@ -15,7 +15,7 @@ use crate::connection::types::{
     WalkRequest,
 };
 use crate::walk::constants::NO_CONFIGURATION;
-use crate::walk::interface::WalkUseCase;
+use crate::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use instrumentation::Off;
 use ryo_operators::TextCarriage;
 use ryo_relations::{AbsenceCause, Expansions, OptionalCapability, Relation, UnknownName};
@@ -59,7 +59,27 @@ impl Fillers for StubWalk {
     }
 }
 
-impl WalkUseCase for StubWalk {
+/// Scoped fixture binding for one provider, writer, scratch buffer and visitor.
+pub(crate) struct WalkUseCaseImpl<T>(
+    /// Dependencies borrowed for this operation.
+    T,
+);
+
+impl<T> From<T> for WalkUseCaseImpl<T> {
+    fn from(parts: T) -> Self {
+        Self(parts)
+    }
+}
+
+impl WalkProviderServicePort for StubWalk {
+    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
+        WalkUseCaseImpl<(
+            &'a Self,
+            &'a mut FileTreeWriter<'tree, Self::Instruments>,
+            &'a mut Self::Scratch,
+            &'a mut V,
+        )>;
+
     type Scratch = ();
     const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(1_usize.to_le_bytes());
     fn capabilities(&self) -> &'static [OptionalCapability] {
@@ -89,13 +109,12 @@ impl WalkUseCase for StubWalk {
     fn uses_project(&self) -> ProjectUse {
         ProjectUse::Ignores
     }
-    fn walk(
-        &self,
-        _: WalkRequest<'_>,
-        _: &mut FileTreeWriter<'_, Off>,
-        _scratch: &mut (),
-        _: &mut impl FileVisit<Instruments = Self::Instruments>,
-    ) -> Result<(), WalkError> {
+}
+
+impl<V: FileVisit<Instruments = Off>> WalkUseCase
+    for WalkUseCaseImpl<(&StubWalk, &mut FileTreeWriter<'_, Off>, &mut (), &mut V)>
+{
+    fn walk(&mut self, _: WalkRequest<'_>) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)
     }
 }

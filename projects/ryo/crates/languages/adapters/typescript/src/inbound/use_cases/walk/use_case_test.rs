@@ -17,7 +17,7 @@ use crate::outbound::notes::fixtures::fake::NotesFake;
 use crate::outbound::syntax::factory::oxc_parser;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::{FlowInput, FlowScope, SyntaxSource, WalkBuffers};
-use ryo_language::walk::interface::WalkUseCase as _;
+use ryo_language::walk::interface::{WalkProviderServicePort as _, WalkUseCase as _};
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, ColumnNumber, ColumnSet, Count, Demand, FactAnswer,
     FactSource, FieldRequest, FileFacts, FileId, FileTree, FileTreeWriter, FileVisit,
@@ -547,24 +547,25 @@ impl FileVisit for FillListVisit<'_> {
 /// Verify that the selected path is parsed as source and lends its bindings to the visitor.
 fn visit_selected<W>(walk: &W, path: SourcePath<'_>) -> Result<(), WalkError>
 where
-    W: ryo_language::walk::interface::WalkUseCase<Instruments = QuietKit>,
+    W: ryo_language::walk::interface::WalkProviderServicePort<Instruments = QuietKit>,
 {
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut visitor = FillListVisit {
         relations: &[Relation::BindingRead],
         counts: Vec::new(),
     };
-    walk.walk(
-        WalkRequest {
-            path,
-            file: FileId::from(0_u32),
-            source: ByteSlice::from(LAZY_SAMPLE.as_bytes()),
-            fields: FieldRequest::Wanted,
-        },
+    ryo_language::walk::factory::new(
+        walk,
         &mut writer(&mut tree, W::KIND_COUNT),
         &mut W::Scratch::default(),
         &mut visitor,
-    )?;
+    )
+    .walk(WalkRequest {
+        path,
+        file: FileId::from(0_u32),
+        source: ByteSlice::from(LAZY_SAMPLE.as_bytes()),
+        fields: FieldRequest::Wanted,
+    })?;
     assert!(matches!(visitor.counts.as_slice(), [rows] if *rows > 0));
     Ok(())
 }
@@ -609,16 +610,13 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
         relations,
         counts: Vec::new(),
     };
-    walk.walk(
+    ryo_language::walk::factory::new(&walk, &mut tree_writer, &mut scratch, &mut visit).walk(
         WalkRequest {
             path: SourcePath::from("lazy.ts"),
             file: FileId::from(0_u32),
             source: ByteSlice::from(source.as_bytes()),
             fields: FieldRequest::Wanted,
         },
-        &mut tree_writer,
-        &mut scratch,
-        &mut visit,
     )?;
     Ok(Outcome::LazyCounts {
         reads: walk.ports.syntax.reads.load(Ordering::Relaxed),

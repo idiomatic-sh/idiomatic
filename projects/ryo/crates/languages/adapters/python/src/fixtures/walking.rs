@@ -1,7 +1,7 @@
 //! Walking a source with the language's walk, for unit tests: element counts, declared key columns,
 //! seeded fixed-name dictionaries, and generic `FileVisit` runners.
 
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellKind, CheckedNames, Column, ColumnNumber,
     ColumnSet, Demand, Dictionary, FieldRequest, FileId, FileTree, FileVisit, FrozenDictionary,
@@ -85,7 +85,7 @@ pub(crate) fn walk_words<W>(
     walk: &W,
 ) -> Result<Dictionary<crate::fixtures::contract::QuietKit>, ryo_language::FixedNamesError>
 where
-    W: WalkUseCase<Instruments = crate::fixtures::contract::QuietKit>,
+    W: WalkProviderServicePort<Instruments = crate::fixtures::contract::QuietKit>,
 {
     let names = walk.vocabulary().fixed;
     let _checked = CheckedNames::try_from(names.0.as_slice())?;
@@ -133,21 +133,16 @@ pub(crate) fn walked_with<W, V>(
     visit: &mut V,
 ) -> Result<(), WalkError>
 where
-    W: WalkUseCase<Instruments = crate::fixtures::contract::QuietKit>,
+    W: WalkProviderServicePort<Instruments = crate::fixtures::contract::QuietKit>,
     V: FileVisit<Instruments = crate::fixtures::contract::QuietKit>,
 {
     let mut builder = writer(table, W::KIND_COUNT);
-    walk.walk(
-        WalkRequest {
-            path: SourcePath::from(path),
-            file: FileId::from(0_u32),
-            source: ByteSlice::from(bytes),
-            fields: FieldRequest::Wanted,
-        },
-        &mut builder,
-        scratch,
-        visit,
-    )
+    ryo_language::walk::factory::new(walk, &mut builder, scratch, visit).walk(WalkRequest {
+        path: SourcePath::from(path),
+        file: FileId::from(0_u32),
+        source: ByteSlice::from(bytes),
+        fields: FieldRequest::Wanted,
+    })
 }
 
 /// Walks `bytes` with `walk` as file 0 without filling any relations.
@@ -163,7 +158,7 @@ pub(crate) fn walked<W>(
     scratch: &mut W::Scratch,
 ) -> Result<(), WalkError>
 where
-    W: WalkUseCase<Instruments = crate::fixtures::contract::QuietKit>,
+    W: WalkProviderServicePort<Instruments = crate::fixtures::contract::QuietKit>,
 {
     let mut noop = NoopVisit;
     walked_with(walk, path, bytes, table, scratch, &mut noop)

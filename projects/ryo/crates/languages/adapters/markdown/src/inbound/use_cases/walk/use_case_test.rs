@@ -13,7 +13,7 @@ use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::{selected_walk, walk};
 use crate::outbound::syntax::types::SyntaxSource;
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
     AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldRequest, FileId,
     FileRelation, FillExtent, Fillers, Flag, LanguageNaming, NoteRequest, Recognition, Relation,
@@ -127,7 +127,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Runs `spells` for a concrete `Fillers` implementation.
 fn spells_for<W>(walk: &W, kind: ryo_language::KindBits) -> TextCarriage
 where
-    W: WalkUseCase<Instruments = QuietKit> + Fillers,
+    W: WalkProviderServicePort<Instruments = QuietKit> + Fillers,
 {
     walk.spells(kind)
 }
@@ -135,7 +135,7 @@ where
 /// Runs `coverage` for a concrete `Fillers` implementation.
 fn coverage_for<W>(walk: &W, relation: Relation) -> Coverage
 where
-    W: WalkUseCase<Instruments = QuietKit> + Fillers,
+    W: WalkProviderServicePort<Instruments = QuietKit> + Fillers,
 {
     walk.coverage(relation)
 }
@@ -143,15 +143,15 @@ where
 /// Runs `vocabulary` for a concrete `Fillers` implementation.
 fn vocabulary_for<W>(walk: &W) -> ryo_language::WalkVocabulary
 where
-    W: WalkUseCase<Instruments = QuietKit> + Fillers,
+    W: WalkProviderServicePort<Instruments = QuietKit> + Fillers,
 {
     walk.vocabulary()
 }
 
-/// Reads `KIND_COUNT` for a concrete `WalkUseCase`.
+/// Reads `KIND_COUNT` for a concrete `WalkProviderServicePort`.
 fn kind_count_of<W>(_: &W) -> usize
 where
-    W: WalkUseCase,
+    W: WalkProviderServicePort,
 {
     usize::from(W::KIND_COUNT)
 }
@@ -171,7 +171,7 @@ fn classify_fill(summary: &FillSummary) -> &'static str {
 /// Probes an unsupported named relation through `instance`.
 fn check_unsupported_named<W>(instance: &W) -> Result<&'static str, WalkError>
 where
-    W: WalkUseCase<Instruments = QuietKit, Scratch = MarkdownScratch>,
+    W: WalkProviderServicePort<Instruments = QuietKit, Scratch = MarkdownScratch>,
 {
     let request = WalkRequest {
         path: SourcePath::from("sample.md"),
@@ -190,7 +190,8 @@ where
         },
         unsupported: Flag::Lowered,
     };
-    instance.walk(request, &mut tree, &mut scratch, &mut visitor)?;
+    ryo_language::walk::factory::new(instance, &mut tree, &mut scratch, &mut visitor)
+        .walk(request)?;
     Ok(if visitor.unsupported == Flag::Raised {
         "unsupported"
     } else {
@@ -201,7 +202,7 @@ where
 /// Checks that `instance`'s vocabulary aligns every kind and field bit with its name.
 fn check_vocabulary<W>(instance: &W) -> &'static str
 where
-    W: WalkUseCase<Instruments = QuietKit>,
+    W: WalkProviderServicePort<Instruments = QuietKit>,
 {
     let names = vocabulary_for(instance);
     let kinds_ok = kinds().all(|kind| {
@@ -223,7 +224,7 @@ where
 }
 
 /// Compare native selection and the injected policy on the same path.
-fn probe_selected(instance: &impl WalkUseCase) -> &'static str {
+fn probe_selected(instance: &impl WalkProviderServicePort) -> &'static str {
     let path = SourcePath::from("selected.probe");
     match (instance.recognizes(path), selected_walk().recognizes(path)) {
         (Recognition::Declines, Recognition::Reads) => "declines,reads",

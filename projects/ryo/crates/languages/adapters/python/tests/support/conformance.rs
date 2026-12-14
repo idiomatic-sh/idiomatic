@@ -14,7 +14,7 @@ use super::contract::{
 };
 use super::relations::{catalog_fixtures, indent_region_expected};
 use super::table_fill::ColumnSink;
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
     AnalyzedSourceRow, ByteSlice, Bytes, Catalog as _, CatalogService, CellKind, ColumnNumber,
     ColumnSet, Coverage, Demand, EntryObservation, FactAnswer, FieldRequest, FileId,
@@ -211,7 +211,7 @@ impl<I: Instruments> LanguageRegistration<I> for CapturingRegistrar {
         = PendingRegistration<'a, NumberedWalk<F, I, D>, P>
     where
         Self: 'a,
-        F: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
+        F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
         D: ryo_language::Dictionaries<Instruments = I>,
         P: ryo_language::connection::concepts::manifest::interface::ProjectEngine + 'static;
 }
@@ -219,7 +219,7 @@ impl<I: Instruments> LanguageRegistration<I> for CapturingRegistrar {
 impl<I: Instruments, F, P, D> ryo_language::RegistrationServicePort
     for PendingRegistration<'_, NumberedWalk<F, I, D>, P>
 where
-    F: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
+    F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: ryo_language::Dictionaries<Instruments = I>,
     P: ryo_language::connection::concepts::manifest::interface::ProjectEngine + 'static,
 {

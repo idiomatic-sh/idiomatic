@@ -2,7 +2,7 @@
 
 use crate::catalog_shape;
 use crate::store_table::open_worker;
-use crate::subject::walk::interface::WalkUseCase;
+use crate::subject::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use crate::subject::{
     AbsenceCause, ByteSlice, CellWord, Cells as _, CellsService, Column, ColumnNumber,
     ColumnRead as _, Connection as _, ConnectionService, Count, Coverage, Demand, Dictionary,
@@ -175,7 +175,27 @@ impl Fillers for PooledFillWalk {
     }
 }
 
-impl WalkUseCase for PooledFillWalk {
+/// Scoped fixture binding for one provider, writer, scratch buffer and visitor.
+pub(crate) struct WalkUseCaseImpl<T>(
+    /// Dependencies borrowed for this operation.
+    T,
+);
+
+impl<T> From<T> for WalkUseCaseImpl<T> {
+    fn from(parts: T) -> Self {
+        Self(parts)
+    }
+}
+
+impl WalkProviderServicePort for PooledFillWalk {
+    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
+        WalkUseCaseImpl<(
+            &'a Self,
+            &'a mut FileTreeWriter<'tree, Self::Instruments>,
+            &'a mut Self::Scratch,
+            &'a mut V,
+        )>;
+
     type Scratch = ();
     const KIND_COUNT: Count = ryo_table::count_from_le_bytes(3_usize.to_le_bytes());
 
@@ -189,24 +209,51 @@ impl WalkUseCase for PooledFillWalk {
         fn source_words(&self) -> SourceWords { SourceWords::Undeclared }
         fn unknown_reasons(&self) -> &'static [UnknownName] { &[] }
         fn uses_project(&self) -> ProjectUse { ProjectUse::Ignores }
-        fn walk(&self, request: WalkRequest<'_>, tree: &mut FileTreeWriter<'_, Off>, _scratch: &mut Self::Scratch, visit: &mut impl FileVisit<Instruments=Off>) -> Result<(), WalkError> {
-            let end = Offset::from(u32::try_from(<&[u8]>::from(request.source).len()).unwrap_or(u32::MAX));
-            tree.enter_node(KindBits::from(KIND_ROOT), NO_FIELD, Offset::from(0_u32));
-            for (start, stop) in [(0_u32, 4_u32), (5_u32, 9_u32), (10_u32, 14_u32)] {
-                tree.token(KindBits::from(KIND_FUNC), NO_FIELD, Offset::from(start), Offset::from(stop));
-            }
-            tree.leave_node(end);
-            let finished = ryo_tree::finished(tree);
-            let extra_partials = match request.path.as_ref() {
-                "partial_once.lang" => Some(0_usize),
-                "partial_many.lang" => Some(EXTRA_PARTIALS),
-                _ => None,
-            };
-            let mut state = PooledFillState { tree: finished, file: request.file, extra_partials };
-            let mut facts = ConnectionService.file_source::<Self, Off>(&mut state, &Off);
-            visit.visit(FileFacts { file: request.file, path: request.path, tree: finished, source: request.source, facts: &mut facts });
-            Ok(())
+    }
+}
+
+impl<V: FileVisit<Instruments = Off>> WalkUseCase
+    for WalkUseCaseImpl<(
+        &PooledFillWalk,
+        &mut FileTreeWriter<'_, Off>,
+        &mut (),
+        &mut V,
+    )>
+{
+    fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
+        let (_, tree, (), visit) = &mut self.0;
+        let end =
+            Offset::from(u32::try_from(<&[u8]>::from(request.source).len()).unwrap_or(u32::MAX));
+        tree.enter_node(KindBits::from(KIND_ROOT), NO_FIELD, Offset::from(0_u32));
+        for (start, stop) in [(0_u32, 4_u32), (5_u32, 9_u32), (10_u32, 14_u32)] {
+            tree.token(
+                KindBits::from(KIND_FUNC),
+                NO_FIELD,
+                Offset::from(start),
+                Offset::from(stop),
+            );
         }
+        tree.leave_node(end);
+        let finished = ryo_tree::finished(tree);
+        let extra_partials = match request.path.as_ref() {
+            "partial_once.lang" => Some(0_usize),
+            "partial_many.lang" => Some(EXTRA_PARTIALS),
+            _ => None,
+        };
+        let mut state = PooledFillState {
+            tree: finished,
+            file: request.file,
+            extra_partials,
+        };
+        let mut facts = ConnectionService.file_source::<PooledFillWalk, Off>(&mut state, &Off);
+        visit.visit(FileFacts {
+            file: request.file,
+            path: request.path,
+            tree: finished,
+            source: request.source,
+            facts: &mut facts,
+        });
+        Ok(())
     }
 }
 

@@ -3,7 +3,7 @@
 use super::concepts::numbered::interface::LanguageRegistration;
 use super::concepts::numbered::types::NumberedWalk;
 use super::constants::{NO_CONFIGURATION, UNAVAILABLE_CAPABILITY};
-use super::interface::{LanguageServicePort, WalkUseCase};
+use super::interface::{LanguageServicePort, WalkProviderServicePort, WalkUseCase};
 use crate::WalkFactoryServicePort;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::symbol_table::types::Symbols;
@@ -141,7 +141,27 @@ impl<I: Instruments> Fillers for CountingWalk<I> {
     }
 }
 
-impl<I: Instruments> WalkUseCase for CountingWalk<I> {
+/// Scoped fixture binding for one provider, writer, scratch buffer and visitor.
+pub(crate) struct WalkUseCaseImpl<T>(
+    /// Dependencies borrowed for this operation.
+    T,
+);
+
+impl<T> From<T> for WalkUseCaseImpl<T> {
+    fn from(parts: T) -> Self {
+        Self(parts)
+    }
+}
+
+impl<I: Instruments> WalkProviderServicePort for CountingWalk<I> {
+    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
+        WalkUseCaseImpl<(
+            &'a Self,
+            &'a mut FileTreeWriter<'tree, Self::Instruments>,
+            &'a mut Self::Scratch,
+            &'a mut V,
+        )>;
+
     type Scratch = ();
     const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(3_usize.to_le_bytes());
 
@@ -156,15 +176,19 @@ impl<I: Instruments> WalkUseCase for CountingWalk<I> {
         fn unknown_reasons(&self) -> &'static [UnknownName] { &[] }
         fn uses_project(&self) -> ProjectUse { ProjectUse::Ignores }
     }
+}
 
-    fn walk(
-        &self,
-        request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_, I>,
-        _scratch: &mut (),
-        visit: &mut impl FileVisit<Instruments = Self::Instruments>,
-    ) -> Result<(), WalkError> {
-        let _prev = self.parses.fetch_add(1_usize, Ordering::SeqCst);
+impl<I: Instruments, V: FileVisit<Instruments = I>> WalkUseCase
+    for WalkUseCaseImpl<(
+        &CountingWalk<I>,
+        &mut FileTreeWriter<'_, I>,
+        &mut (),
+        &mut V,
+    )>
+{
+    fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
+        let (provider, tree, (), visit) = &mut self.0;
+        let _prev = provider.parses.fetch_add(1_usize, Ordering::SeqCst);
         let len =
             Offset::from(u32::try_from(<&[u8]>::from(request.source).len()).unwrap_or(u32::MAX));
         tree.enter_node(KindBits::from(1_u16), NO_FIELD, Offset::from(0_u32));
@@ -176,7 +200,8 @@ impl<I: Instruments> WalkUseCase for CountingWalk<I> {
             tree: finished,
             file: request.file,
         };
-        let mut facts = ConnectionService.file_source::<Self, I>(&mut state, &self.instruments);
+        let mut facts =
+            ConnectionService.file_source::<CountingWalk<I>, I>(&mut state, &provider.instruments);
         visit.visit(FileFacts {
             tree: finished,
             source: request.source,
@@ -230,7 +255,7 @@ impl<I: Instruments> LanguageRegistration<I> for RecordingRegistrar {
         = RecordedLanguage
     where
         Self: 'a,
-        W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
+        W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
         D: crate::Dictionaries<Instruments = I>,
         P: ProjectEngine + 'static;
 }
@@ -245,7 +270,7 @@ impl<I, W, P, D>
     )> for RecordedLanguage
 where
     I: Instruments,
-    W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
+    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
 {
     fn from(
         (_, name, build, _, _): (
