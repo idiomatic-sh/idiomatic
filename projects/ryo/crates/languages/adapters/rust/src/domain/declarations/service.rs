@@ -12,8 +12,7 @@ use crate::domain::implementations::service::ImplementationsService;
 use crate::domain::nodes::types::Node;
 use crate::domain::references::interface::References as _;
 use crate::domain::references::service::ReferencesService;
-use crate::domain::refinements::interface::Refinements as _;
-use crate::domain::refinements::service::RefinementsService;
+use crate::domain::refinements::interface::RefinementsServicePort;
 use crate::domain::refinements::types::Declared;
 use crate::domain::syntax::types::Offspring;
 use crate::domain::tokens::types::Token;
@@ -384,7 +383,7 @@ impl Declarations for DeclarationsService {
 
 /// Streams the requested rows using this worker's file view.
 #[derive(Clone, Debug)]
-pub(crate) struct DeclarationWriter<I, V, E, C, T, S> {
+pub(crate) struct DeclarationWriter<I, V, E, C, T, S, R> {
     /// The provider recorder.
     instruments: I,
     /// Walked file traversal and cell conversion.
@@ -397,9 +396,11 @@ pub(crate) struct DeclarationWriter<I, V, E, C, T, S> {
     syntax: T,
     /// Find the scope enclosing each row.
     scopes: S,
+    /// Resolve declaration spellings for this worker.
+    refinements: R,
 }
 
-impl<I: ryo_language::Instruments, V, E, C, T, S> DeclarationWriter<I, V, E, C, T, S> {
+impl<I: ryo_language::Instruments, V, E, C, T, S, R> DeclarationWriter<I, V, E, C, T, S, R> {
     /// Bind the recorder and file view once per worker.
     pub(crate) const fn new(
         instruments: I,
@@ -408,6 +409,7 @@ impl<I: ryo_language::Instruments, V, E, C, T, S> DeclarationWriter<I, V, E, C, 
         cells: C,
         syntax: T,
         scopes: S,
+        refinements: R,
     ) -> Self {
         Self {
             instruments,
@@ -416,6 +418,7 @@ impl<I: ryo_language::Instruments, V, E, C, T, S> DeclarationWriter<I, V, E, C, 
             cells,
             syntax,
             scopes,
+            refinements,
         }
     }
 }
@@ -427,7 +430,8 @@ impl<
     C: ryo_language::Cells,
     T: Declarations,
     S: crate::domain::scopes::interface::Scopes,
-> super::interface::WriteDeclarations for DeclarationWriter<I, V, E, C, T, S>
+    R: RefinementsServicePort,
+> super::interface::WriteDeclarations for DeclarationWriter<I, V, E, C, T, S, R>
 {
     /// The trait the `impl` at `at` implements, written before its `for`: what inherits it is the declaration of the type it is
     /// implemented for when that is a plain name the file declares once, otherwise (a type of another file or crate, a generic parameter, a
@@ -476,7 +480,6 @@ impl<
                 stringify!(DeclarationWriter.defines_rows)
             )));
         let FileParts { tree, symbols, .. } = file;
-        let refinements = RefinementsService::new(&self.instruments);
         let wanted = [
             kind_bits(Kind::Node(Node::Struct)),
             kind_bits(Kind::Node(Node::Enum)),
@@ -511,7 +514,7 @@ impl<
                     let refinement = interned(
                         &tree,
                         symbols,
-                        refinements.refinement_name(declared.declared),
+                        self.refinements.refinement_name(declared.declared),
                     );
                     let owner = self.scopes.owner(&tree, at);
                     rows.write(DefinesRow {

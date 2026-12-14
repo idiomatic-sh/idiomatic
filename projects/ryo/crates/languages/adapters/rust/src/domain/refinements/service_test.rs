@@ -1,10 +1,10 @@
 //! The `refinements` service's cases, on values alone: the word each declaration and each kind of parameter is carried as.
 
 use super::constants::{POSITIONAL, RECEIVER, VARIADIC};
+use super::interface::RefinementsServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::refinements::interface::Refinements as _;
-use crate::domain::refinements::service::RefinementsService;
 use crate::domain::refinements::types::Declared;
+use std::borrow::Cow;
 
 /// What a row of the cases asks of the refinements.
 #[derive(Clone, Copy)]
@@ -18,7 +18,7 @@ enum Scenario {
 /// What a row of the cases asks of the refinements.
 type Input = Scenario;
 /// The words, one for each thing asked.
-type Value = &'static [&'static str];
+type Value = Cow<'static, [&'static str]>;
 type Failure = ();
 
 /// The rows of this part's cases.
@@ -27,7 +27,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("every_declaration_is_carried_as_its_own_word"),
         word: Word::Succeeds,
         input: || Scenario::Declarations,
-        expect: Expect::Value(&[
+        expect: Expect::Value(Cow::Borrowed(&[
             "function",
             "struct",
             "enum",
@@ -52,26 +52,26 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             "extern-crate",
             "impl",
             "label",
-        ]),
+        ])),
     },
     Case {
         name: CaseName("each_parameter_pairs_its_shared_kind_with_its_rust_spelling"),
         word: Word::Succeeds,
         input: || Scenario::Parameters,
-        expect: Expect::Value(&[
+        expect: Expect::Value(Cow::Borrowed(&[
             "receiver",
             "receiver",
             "positional",
             "positional",
             "variadic-positional",
             "variadic",
-        ]),
+        ])),
     },
 ];
 
 fn subject(scenario: Input) -> Value {
     let log = LeafLog::default();
-    let reader = RefinementsService::new(&log);
+    let reader = super::factory::new(log.clone());
     let words: Vec<&'static str> = match scenario {
         Scenario::Declarations => [
             Declared::Function,
@@ -116,11 +116,19 @@ fn subject(scenario: Input) -> Value {
         expected_calls,
         "one selected leaf per declaration"
     );
-    Box::leak(words.into_boxed_slice())
+    Cow::Owned(words)
+}
+
+fn check(service: &impl RefinementsServicePort) {
+    assert_eq!(
+        service.refinement_name(Declared::ExternCrate),
+        ryo_language::NameText::from("extern-crate")
+    );
 }
 
 #[test]
 fn succeeds() {
+    check(&super::factory::new(LeafLog::default()));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 

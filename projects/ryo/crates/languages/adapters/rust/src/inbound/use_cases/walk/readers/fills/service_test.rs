@@ -61,6 +61,7 @@ fn succeeds() {
         ryo_language::ElementReadsService,
         ryo_language::CellsService,
         crate::domain::scopes::service::ScopesService,
+        crate::domain::refinements::factory::new(QuietKit),
     );
     check(&super::factory::new(QuietKit, readers));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));

@@ -73,6 +73,11 @@ pub(crate) fn relation_readers<I>(
     elements: impl ryo_language::ElementReads + Copy + Send + Sync + 'static,
     cells: impl ryo_language::Cells + Copy + Send + Sync + 'static,
     scopes: impl crate::domain::scopes::interface::Scopes + Copy + Send + Sync + 'static,
+    refinements: impl crate::domain::refinements::interface::RefinementsServicePort
+    + Clone
+    + Send
+    + Sync
+    + 'static,
 ) -> impl RelationReadersServicePort<I>
 where
     I: Instruments,
@@ -92,6 +97,7 @@ where
         cells,
         DeclarationsService,
         scopes,
+        refinements,
     );
     let scope_rows = ScopeWriter::new(kit.clone(), view.clone(), elements, cells, scopes);
     let references = ReferenceWriter::new(
@@ -367,7 +373,15 @@ pub(crate) fn worker_with_syntax<I>(
 where
     I: Instruments,
 {
-    let readers = relation_readers(instruments.clone(), view.clone(), elements, cells, scopes);
+    let refinements = crate::domain::refinements::factory::new(instruments.clone());
+    let readers = relation_readers(
+        instruments.clone(),
+        view.clone(),
+        elements,
+        cells,
+        scopes,
+        refinements,
+    );
     walk::factory::new(WalkPorts {
         builders: ryo_language::BuildersService,
         expansion_marks: ryo_language::ExpansionMarksService,
