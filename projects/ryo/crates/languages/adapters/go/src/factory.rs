@@ -4,12 +4,16 @@ use crate::domain::pieces::interface::Pieces as _;
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::GoWalk;
 use crate::domain::go_names::interface::StringTokenServicePort;
 use crate::domain::links::{interface::Links as _, service::LinksService};
 use crate::domain::modules::{interface::Modules as _, service::ModulesService};
 use crate::domain::roles::{interface::Roles as _, service::RolesService};
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
+use crate::inbound::use_cases::walk;
+use crate::inbound::use_cases::walk::readers::fills::{
+    self,
+    interface::{Readers, RelationReadersServicePort},
+};
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::manifest_reading::factory::gomod;
@@ -81,8 +85,41 @@ where
     G: StringTokenServicePort + Send + Sync + 'static,
     N: crate::domain::go_names::interface::GoNames + Send + Sync + 'static,
 {
+    let readers = relation_readers(&instruments, &tokens, names);
+    walk::factory::new(WalkPorts {
+        fields: RolesService.classifier(instruments.clone()),
+        language,
+        modfile: crate::domain::modfile::service::ModfileService::new(instruments.clone()),
+        views: FileViewService.opener(instruments.clone()),
+        syntax: crate::outbound::syntax::adapters::tree_sitter_go::factory::new(
+            instruments.clone(),
+            ryo_language::SourceTextService::owned(instruments.clone()),
+            crate::domain::tree_shapes::service::TreeShapesService::new(instruments.clone()),
+            crate::domain::pieces::service::PiecesService.arranger(instruments.clone()),
+        ),
+        fills: fills::factory::new(instruments.clone(), readers),
+        notes: WalkNotes {
+            facts: crate::domain::fact_notes::factory::new(tokens(), instruments.clone()),
+            codec: postcard(instruments.clone()),
+        },
+        instruments,
+    })
+}
+
+/// Select the catalog readers once for this worker.
+pub(crate) fn relation_readers<I, G, N, T, A>(
+    instruments: &I,
+    tokens: &T,
+    names: A,
+) -> impl RelationReadersServicePort<I> + use<I, G, N, T, A>
+where
+    I: Instruments,
+    T: Fn() -> G,
+    A: Fn() -> N,
+    G: StringTokenServicePort + Send + Sync + 'static,
+    N: crate::domain::go_names::interface::GoNames + Send + Sync + 'static,
+{
     use crate::domain::relations::collections::relations;
-    use crate::inbound::use_cases::walk::use_case::RelationReaders;
     let definitions = || {
         crate::domain::definitions::factory::new(
             instruments.clone(),
@@ -102,7 +139,7 @@ where
             ),
         )
     };
-    let readers = RelationReaders {
+    Readers {
         annotates: relations::annotates::factory::new(instruments.clone(), definitions()),
         assigns: relations::assigns::factory::new(instruments.clone(), definitions()),
         call_argument: relations::call_argument::factory::new(instruments.clone(), name_writer()),
@@ -134,26 +171,6 @@ where
         static_import: relations::static_import::factory::new(instruments.clone(), name_writer()),
         string_literal: relations::string_literal::factory::new(instruments.clone(), name_writer()),
         syntax_error: relations::syntax_error::factory::new(instruments.clone()),
-    };
-    GoWalk {
-        ports: WalkPorts {
-            fields: RolesService.classifier(instruments.clone()),
-            language,
-            modfile: crate::domain::modfile::service::ModfileService::new(instruments.clone()),
-            views: FileViewService.opener(instruments.clone()),
-            syntax: crate::outbound::syntax::adapters::tree_sitter_go::factory::new(
-                instruments.clone(),
-                ryo_language::SourceTextService::owned(instruments.clone()),
-                crate::domain::tree_shapes::service::TreeShapesService::new(instruments.clone()),
-                crate::domain::pieces::service::PiecesService.arranger(instruments.clone()),
-            ),
-            readers,
-            notes: WalkNotes {
-                facts: crate::domain::fact_notes::factory::new(tokens(), instruments.clone()),
-                codec: postcard(instruments.clone()),
-            },
-            instruments,
-        },
     }
 }
 

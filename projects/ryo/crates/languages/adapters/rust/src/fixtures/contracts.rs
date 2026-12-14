@@ -1,11 +1,9 @@
 //! Test instances of the production language contracts.
 
-use crate::domain::file_view::types::RustWalk;
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
-use crate::outbound::notes::interface::NotesPort;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::Instruments;
+use ryo_language::walk::interface::WalkProviderServicePort;
 
 /// Use the production factory with quiet instruments for policy and reader checks.
 pub(crate) fn linked()
@@ -23,16 +21,9 @@ pub(crate) fn linked()
 
 /// The `walk` use case over the language's real syntax and notes adapters.
 #[must_use = "builds the concrete Rust walk for crate unit tests"]
-pub(crate) fn walk() -> RustWalk<
-    crate::factory::RustWalkPorts<
-        impl SyntaxOutboundPort,
-        impl NotesPort,
-        QuietKit,
-        impl ryo_language::walk::interface::LanguageServicePort,
-        impl crate::domain::file_view::interface::FileViewServicePort + Send + Sync,
-        impl crate::domain::mention::interface::MentionServicePort + Send + Sync,
-        impl crate::domain::file_view::interface::RelationReadersServicePort<QuietKit> + Send + Sync,
-    >,
+pub(crate) fn walk() -> impl WalkProviderServicePort<
+    Instruments = QuietKit,
+    Scratch = crate::inbound::use_cases::walk::use_case::RustScratch,
 > {
     walk_with(QuietKit)
 }
@@ -41,16 +32,9 @@ pub(crate) fn walk() -> RustWalk<
 #[must_use = "builds the Rust walk with the caller's instruments"]
 pub(crate) fn walk_with<I>(
     instruments: I,
-) -> RustWalk<
-    crate::factory::RustWalkPorts<
-        impl SyntaxOutboundPort,
-        impl NotesPort,
-        I,
-        impl ryo_language::walk::interface::LanguageServicePort,
-        impl crate::domain::file_view::interface::FileViewServicePort + Send + Sync,
-        impl crate::domain::mention::interface::MentionServicePort + Send + Sync,
-        impl crate::domain::file_view::interface::RelationReadersServicePort<I> + Send + Sync,
-    >,
+) -> impl WalkProviderServicePort<
+    Instruments = I,
+    Scratch = crate::inbound::use_cases::walk::use_case::RustScratch,
 >
 where
     I: Instruments,

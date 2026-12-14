@@ -13,7 +13,7 @@ roles = ["expected"]
 sha256 = "afac0f6a4442a89c1483d95b1661026f65da13dd6cfe73614f2e8956797d5c51"
 
 [components]
-"walk.comment" = "src/inbound/use_cases/walk/service.rs"
+"walk.comment" = "src/inbound/use_cases/walk/readers/fills/service.rs"
 "syntax.read" = "src/outbound/syntax/adapters/ra_ap_syntax/adapter.rs"
 "walk.syntax" = "src/inbound/use_cases/walk/use_case.rs"
 "file_view.fill_relation" = "src/domain/file_view/service.rs"
@@ -33,7 +33,7 @@ calls = 1
 counts = {}
 
 [entry_clocks]
-"walk.comment" = "ryo_rust::inbound::use_cases::walk::service::comment"
+"walk.comment" = "ryo_rust::inbound::use_cases::walk::readers::fills::service::comment"
 "syntax.read" = "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::adapter::SyntaxRaApSyntaxAdapter.read"
 "walk.syntax" = "rust.walk.syntax"
 "file_view.fill_relation" = "ryo_rust::domain::file_view::service::FileViewService.fill_relation"
@@ -52,7 +52,7 @@ counts = {}
 
 [[points]]
 operation = "walk.comment"
-point = "ryo_rust::inbound::use_cases::walk::service::comment"
+point = "ryo_rust::inbound::use_cases::walk::readers::fills::service::comment"
 calls = 1
 counts = {}
 

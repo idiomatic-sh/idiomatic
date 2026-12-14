@@ -2,6 +2,7 @@
 //! and lends the parsed file to `ParsedVisitServicePort`.
 //! The walk reads `go.mod` directly and uses the syntax port for Go source files.
 
+use super::readers::fills::interface::{FillsServicePort, each_reader};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::{FileView, OpenFile as _};
 use crate::domain::file_view::service::FileViewService;
@@ -13,7 +14,10 @@ use crate::domain::modfile::service::ModfileService;
 use crate::domain::modfile::types::GoTreeWriter;
 use crate::domain::nodes::types::Node;
 use crate::domain::roles::{interface::ClassifyRoles as _, types::RoleClassifier};
+use crate::domain::roles::{interface::Roles as _, service::RolesService};
 use crate::domain::syntax::constants::NO_CONFIGURATION;
+use crate::domain::syntax::service::{kind_names, kind_of};
+use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
@@ -23,8 +27,13 @@ use ryo_language::walk::interface::{
     LanguageServicePort, WalkProviderServicePort, WalkScratch, WalkUseCase,
 };
 use ryo_language::{
-    Count, CountName, Expansions, FieldRequest, FileRelation, FileTreeWriter, FillItem,
-    Instruments, MeasurementCount, OptionalCapability, ParseConfigurationIdentity, ParsedFile,
+    AbsenceCause, Coverage, Demand, Dictionary, FieldNames, FileCompleteness, Fill,
+    FillCompleteness, Fillers, FixedNames, KindBits, NameText, NoSyntaxRenderer, RelationsItem,
+    Rows, SyntaxCompleteness, TextCarriage, TreeText as _, WalkVocabulary,
+};
+use ryo_language::{
+    Count, CountName, Expansions, FieldRequest, FileRelation, FileTreeWriter, Instruments,
+    MeasurementCount, OptionalCapability, ParseConfigurationIdentity, ParsedFile,
     ParsedVisitServicePort, PointName, ProjectUse, Recognition, Relation, SkippedDirectory,
     SourcePath, SourceWords, UnknownName, WalkError, WalkRequest, count_from_le_bytes,
 };
@@ -55,8 +64,8 @@ where
     pub(crate) views: <FileViewService as FileView>::Opener<I>,
     /// Syntax parser adapter.
     pub(crate) syntax: S,
-    /// Catalog readers selected at worker construction.
-    pub(crate) readers: R,
+    /// Delegate catalog reads to the service bound at worker construction.
+    pub(crate) fills: R,
     /// Per-file project note collaborators, composed once at link time.
     pub(crate) notes: WalkNotes<N, F>,
     /// Measuring kit injected at link time.
@@ -104,7 +113,7 @@ where
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort + 'static,
     N: NotesPort + 'static,
-    R: RelationReadersServicePort<I>,
+    R: FillsServicePort<I>,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
 {
@@ -200,7 +209,7 @@ where
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort + 'static,
     N: NotesPort + 'static,
-    R: RelationReadersServicePort<I>,
+    R: FillsServicePort<I>,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
     V: ParsedVisitServicePort<GoWalk<WalkPorts<S, N, I, L, F, R>>>,
@@ -271,69 +280,223 @@ where
     }
 }
 
-/// Pair each catalog relation with its worker-owned reader.
-macro_rules! readers {
-    ($( $name:ident: $relation:ident; )*) => {
-        /// Typed access to the configured readers.
-        pub(crate) trait RelationReadersServicePort<I: Instruments>: Send + Sync + 'static {
-            $(
-                /// Borrow the selected reader for this relation.
-                fn $name(&self) -> &impl for<'a> FillItem<
-                    Instruments = I,
-                    Relation = ryo_language::$relation,
-                    File<'a> = GoFile<'a, I>,
-                >;
-            )*
-        }
+/// Delegate each whole-relation fill to its worker-owned reader.
+macro_rules! written {
+    ($( $module:ident: $relation:ident; )*) => {
+        $(
+            fn $module(
+                &self,
+                file: &mut Self::File<'_>,
+                words: &mut Dictionary<I>,
+                demand: &Demand,
+                rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
+            ) -> Fill {
+                self.ports.fills.$module(&mut file.file, words, demand, rows)
+            }
+        )*
+    };
+}
 
-        /// Readers constructed at the provider edge.
-        pub(crate) struct RelationReaders<$($relation),*> {
-            $(
-                /// Reader bound to the worker for this relation.
-                pub(crate) $name: $relation,
-            )*
-        }
+/// Generates absent `Fillers` methods returning the relation's static `AbsenceCause`.
+macro_rules! absent {
+    ($( $module:ident: $relation:ident => $cause:ident; )*) => {
+        $(
+            fn $module(
+                &self,
+                _file: &mut Self::File<'_>,
+                _words: &mut Dictionary<I>,
+                _demand: &Demand,
+                _rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
+            ) -> Fill {
+                Fill::Absent(AbsenceCause::$cause)
+            }
+        )*
+    };
+}
 
-        impl<I, $($relation),*> RelationReadersServicePort<I> for RelationReaders<$($relation),*>
-        where
-            I: Instruments,
-            $($relation: for<'a> FillItem<
-                    Instruments = I,
-                    Relation = ryo_language::$relation,
-                    File<'a> = GoFile<'a, I>,
-                > + Send + Sync + 'static),*
-        {
-            $(
-                fn $name(&self) -> &impl for<'a> FillItem<
-                    Instruments = I,
-                    Relation = ryo_language::$relation,
-                    File<'a> = GoFile<'a, I>,
-                > {
-                    &self.$name
-                }
-            )*
+/// Relations Go does not fill in `Fillers` (manifest and filesystem relations are answered elsewhere).
+macro_rules! each_absent {
+    ($callback:ident) => {
+        $callback! {
+            analyzed_source: AnalyzedSource => NotYetRead;
+            annotation_evaluation: AnnotationEvaluation => NotYetRead;
+            attribute_path: AttributePath => NotYetRead;
+            binding_event: BindingEvent => NotYetRead;
+            binding_read: BindingRead => NotYetRead;
+            binding_resolution: BindingResolution => NotYetRead;
+            binding_shadow: BindingShadow => NotYetRead;
+            binding_use: BindingUse => NotYetRead;
+            brace_format_field: BraceFormatField => NotYetRead;
+            brace_format_parse: BraceFormatParse => NotYetRead;
+            bytes_literal: BytesLiteral => NotYetRead;
+            compiler_feature: CompilerFeature => NotYetRead;
+            constant_key: ConstantKey => NotYetRead;
+            decorates: Decorates => NoSuchConstruct;
+            document_link: DocumentLink => NotYetRead;
+            embedded_expression: EmbeddedExpression => NotYetRead;
+            expression_shape: ExpressionShape => NotYetRead;
+            expression_type: ExpressionType => NotYetRead;
+            file_package: FilePackage => NotYetRead;
+            filesystem_executable: FilesystemExecutable => NotYetRead;
+            filesystem_file: FilesystemFile => NotYetRead;
+            filesystem_line: FilesystemLine => NotYetRead;
+            filesystem_line_count: FilesystemLineCount => NotYetRead;
+            filesystem_read_failure: FilesystemReadFailure => NotYetRead;
+            flow_block: FlowBlock => NotYetRead;
+            flow_edge: FlowEdge => NotYetRead;
+            flow_member: FlowMember => NotYetRead;
+            flow_step: FlowStep => NotYetRead;
+            format_field: FormatField => NotYetRead;
+            format_parse: FormatParse => NotYetRead;
+            format_specification: FormatSpecification => NotYetRead;
+            function_terminal: FunctionTerminal => NotYetRead;
+            identifier: Identifier => NotYetRead;
+            impl_block: ImplBlock => NotYetRead;
+            implicit_symbol: ImplicitSymbol => NotYetRead;
+            interpolated_string_literal: InterpolatedStringLiteral => NotYetRead;
+            language_target: LanguageTarget => NotYetRead;
+            literal_expression_parse: LiteralExpressionParse => NotYetRead;
+            literal_properties: LiteralProperties => NotYetRead;
+            lookup_scope: LookupScope => NotYetRead;
+            manifest_diagnostic: ManifestDiagnostic => NotYetRead;
+            module_identity: ModuleIdentity => NotYetRead;
+            numeric_literal: NumericLiteral => NotYetRead;
+            package_dependency: PackageDependency => NotYetRead;
+            pattern_child: PatternChild => NotYetRead;
+            pattern_parse: PatternParse => NotYetRead;
+            pattern_syntax: PatternSyntax => NotYetRead;
+            project_namespace_membership: ProjectNamespaceMembership => NotYetRead;
+            prose: Prose => NotADocument;
+            qualified_name: QualifiedName => NotYetRead;
+            raw_format_field: RawFormatField => NotYetRead;
+            raw_format_segment: RawFormatSegment => NotYetRead;
+            sequence_element: SequenceElement => NoSuchConstruct;
+            source_dependency: SourceDependency => NotYetRead;
+            standard_library_import: StandardLibraryImport => NotYetRead;
+            token_link: TokenLink => NotYetRead;
+            type_bound: TypeBound => NotYetRead;
+            visibility: Visibility => NoSuchConstruct;
+            workspace_member: WorkspaceMember => NotYetRead;
         }
     };
 }
 
-readers! {
-    annotates: Annotates;
-    assigns: Assigns;
-    call_argument: CallArgument;
-    comment: Comment;
-    defines: Defines;
-    directive: Directive;
-    entry: Entry;
-    function: Function;
-    inherits: Inherits;
-    mapping: Mapping;
-    parameter: Parameter;
-    reference: Reference;
-    resolves: Resolves;
-    scope: Scope;
-    source_location: SourceLocation;
-    static_call: StaticCall;
-    static_import: StaticImport;
-    string_literal: StringLiteral;
-    syntax_error: SyntaxError;
+/// Computes `FileCompleteness` for one Go file from its finished syntax tree.
+fn file_completeness(file: &GoFile<'_, impl Instruments>) -> FileCompleteness {
+    let said = if usize::from(file.tree.table.syntax_error_count()) == 0 {
+        SyntaxCompleteness::Complete
+    } else {
+        SyntaxCompleteness::Incomplete
+    };
+    FileCompleteness {
+        syntax: said,
+        lexical: said,
+    }
+}
+
+/// Computes `FillCompleteness` for one Go file: complete iff syntax is complete.
+fn file_fills_are_complete(file: &GoFile<'_, impl Instruments>) -> FillCompleteness {
+    if file_completeness(file).syntax == SyntaxCompleteness::Complete {
+        FillCompleteness::Complete
+    } else {
+        FillCompleteness::Incomplete
+    }
+}
+
+/// Reports whether tokens of `kind` carry their source text as a spelled word.
+fn go_spells(kind: KindBits) -> TextCarriage {
+    if matches!(
+        kind_of(kind),
+        Kind::Token(_)
+            | Kind::Extra(
+                Extra::Whitespace
+                    | Extra::Error
+                    | Extra::ModWord
+                    | Extra::ModLParen
+                    | Extra::ModRParen
+                    | Extra::ModComment
+            )
+    ) {
+        TextCarriage::Carries
+    } else {
+        TextCarriage::Omitted
+    }
+}
+
+/// Returns Go's static vocabulary: kinds, fields, and empty fixed names.
+fn go_vocabulary(kinds: ryo_language::WalkKinds) -> WalkVocabulary {
+    WalkVocabulary {
+        kinds,
+        fields: FieldNames(
+            RolesService
+                .fields()
+                .map(|field| RolesService.field_name(field))
+                .collect(),
+        ),
+        fixed: FixedNames(Vec::<NameText<'static>>::new()),
+    }
+}
+
+impl<S, N, I, L, F, R> Fillers for GoWalk<WalkPorts<S, N, I, L, F, R>>
+where
+    L: Send + Sync + 'static,
+    S: Send + Sync + 'static,
+    N: NotesPort + 'static,
+    R: FillsServicePort<I>,
+    F: crate::domain::fact_notes::interface::FactNotesServicePort,
+    I: Instruments,
+{
+    type Instruments = I;
+    fn instruments(&self) -> &Self::Instruments {
+        &self.ports.instruments
+    }
+    type File<'f>
+        = GoWalkFile<'f, WalkNotes<N, F>, I>
+    where
+        Self: 'f;
+
+    type Renderer = NoSyntaxRenderer;
+
+    each_reader!(written);
+    each_absent!(absent);
+
+    fn completeness(file: &Self::File<'_>) -> FileCompleteness {
+        file_completeness(&file.file)
+    }
+
+    fn coverage(&self, relation: Relation) -> Coverage {
+        self.ports.fills.coverage(relation)
+    }
+
+    fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
+        file_fills_are_complete(&file.file)
+    }
+
+    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    where
+        Sink: ryo_language::TableFill + ?Sized,
+    {
+        ryo_language::NamedFills::Unsupported
+    }
+
+    /// The packages a source imports; a module's `go.mod` imports none, and leaves no note.
+    fn notes() -> ryo_language::FileNotes<Self> {
+        ryo_language::FileNotes::FromFile(|file, out| {
+            if file.file.file_kind != GoFileKind::Module {
+                let note = file.notes.facts.noted(&file.file.tree);
+                file.notes.codec.write(&note, out);
+            }
+        })
+    }
+
+    /// Go renders no expression: it has none.
+    /// An element that is a leaf holds its text as its word.
+    fn spells(&self, kind: KindBits) -> TextCarriage {
+        go_spells(kind)
+    }
+
+    /// Go's names for the run: every kind at its code and every field at its code, as the walk writes them into the tree.
+    fn vocabulary(&self) -> WalkVocabulary {
+        go_vocabulary(kind_names(&self.ports.instruments))
+    }
 }

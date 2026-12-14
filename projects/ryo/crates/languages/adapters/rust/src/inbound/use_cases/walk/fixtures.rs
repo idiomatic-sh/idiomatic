@@ -1,10 +1,7 @@
 //! Test support for the per-file `walk` use case: fake syntax port returning `WalkError::Library`
 //! and helper visitor for exercising `WalkUseCase::walk`.
 
-use crate::domain::file_view::types::RustWalk;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
-use crate::inbound::use_cases::walk::use_case::WalkPorts;
-use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::Output;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
@@ -72,45 +69,22 @@ impl Instruments for CountingKit {
 #[must_use = "constructs a walk wired with a failing syntax double and measuring kit"]
 pub(crate) fn failing_walk_with<I>(
     instruments: I,
-) -> RustWalk<
-    crate::factory::RustWalkPorts<
-        FailingSyntax,
-        impl NotesPort,
-        I,
-        impl ryo_language::walk::interface::LanguageServicePort,
-        impl crate::domain::file_view::interface::FileViewServicePort + Send + Sync,
-        impl crate::domain::mention::interface::MentionServicePort + Send + Sync,
-        impl crate::domain::file_view::interface::RelationReadersServicePort<I> + Send + Sync,
-    >,
+) -> impl WalkProviderServicePort<
+    Instruments = I,
+    Scratch = crate::inbound::use_cases::walk::use_case::RustScratch,
 >
 where
     I: Instruments,
 {
-    let selected = crate::factory::build_worker(
+    crate::factory::worker_with_syntax(
         instruments.clone(),
         crate::domain::language::factory::new(instruments.clone()),
         crate::factory::file_view(instruments, ryo_language::ElementReadsService),
         ryo_language::ElementReadsService,
         ryo_language::CellsService,
         crate::domain::scopes::service::ScopesService,
+        FailingSyntax,
     )
-    .ports;
-    RustWalk {
-        ports: WalkPorts {
-            language: selected.language,
-            builders: selected.builders,
-            expansion_marks: selected.expansion_marks,
-            roles: selected.roles,
-            files: selected.files,
-            model: selected.model,
-            fields: selected.fields,
-            mentions: selected.mentions,
-            readers: selected.readers,
-            syntax: FailingSyntax,
-            notes: selected.notes,
-            instruments: selected.instruments,
-        },
-    }
 }
 
 /// Syntax port double that always fails with `WalkError::Library`.
@@ -128,16 +102,9 @@ impl SyntaxOutboundPort for FailingSyntax {
 
 /// Builds a walk wired with `FailingSyntax` to test `WalkError::Library` propagation.
 #[must_use = "constructs a walk wired with a failing syntax double for unit tests"]
-pub(crate) fn failing_walk() -> RustWalk<
-    crate::factory::RustWalkPorts<
-        FailingSyntax,
-        impl NotesPort,
-        QuietKit,
-        impl ryo_language::walk::interface::LanguageServicePort,
-        impl crate::domain::file_view::interface::FileViewServicePort + Send + Sync,
-        impl crate::domain::mention::interface::MentionServicePort + Send + Sync,
-        impl crate::domain::file_view::interface::RelationReadersServicePort<QuietKit> + Send + Sync,
-    >,
+pub(crate) fn failing_walk() -> impl WalkProviderServicePort<
+    Instruments = QuietKit,
+    Scratch = crate::inbound::use_cases::walk::use_case::RustScratch,
 > {
     failing_walk_with(QuietKit)
 }

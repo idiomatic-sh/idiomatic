@@ -128,7 +128,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         SyntaxChild at "ryo_rust::domain::fields::service::FieldClassifier.classify" => ("fields.classify", "syntax_child", "input.rs"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
-        Comment at "ryo_rust::inbound::use_cases::walk::service::comment" => ("walk.comment", "comment", "input.rs"),
+        Comment at "ryo_rust::inbound::use_cases::walk::readers::fills::service::comment" => ("walk.comment", "comment", "input.rs"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         Comment at "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::adapter::SyntaxRaApSyntaxAdapter.read" => ("syntax.read", "comment", "input.rs"),

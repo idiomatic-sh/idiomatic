@@ -2,7 +2,17 @@
 //! and lends the parsed file to `ParsedVisitServicePort`.
 //! The walk classifies requested fields and hydrates elements on the first semantic fill.
 
+use super::readers::fills::interface::{FillsServicePort, each_reader};
 use crate::domain::extras::types::Extra;
+use crate::domain::file_view::types::FileParts;
+use crate::domain::labels::interface::{Labels as _, Vocabulary as _};
+use crate::domain::labels::service::LabelsService;
+use crate::domain::syntax::service::kind_names;
+use ryo_language::{
+    AbsenceCause, Coverage, Demand, Dictionary, FileCompleteness, Fill, FillCompleteness, Fillers,
+    FixedNames, NoSyntaxRenderer, RelationsItem, Rows, SyntaxCompleteness, TextCarriage,
+    WalkVocabulary,
+};
 
 use crate::domain::fields::types::TokenBitWord;
 use crate::domain::file_view::types::{RustFile, RustWalk};
@@ -409,7 +419,7 @@ where
     /// Reads named mentions from macro token trees.
     pub(crate) mentions: M,
     /// Reads each relation with its configured worker dependencies.
-    pub(crate) readers: H,
+    pub(crate) fills: H,
     /// Assigns grammar roles once the complete tree is available.
     pub(crate) fields: A,
     /// Native file recognition, bound at provider construction.
@@ -433,7 +443,7 @@ where
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     A: crate::domain::fields::interface::ClassifyFields + Send + Sync + 'static,
     F: crate::domain::fact_extraction::interface::FactExtraction + Send + Sync + 'static,
-    H: crate::domain::file_view::interface::RelationReadersServicePort<I> + Send + Sync + 'static,
+    H: FillsServicePort<I>,
     M: crate::domain::mention::interface::MentionServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort + 'static,
     N: NotesPort + 'static,
@@ -616,7 +626,7 @@ where
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     A: crate::domain::fields::interface::ClassifyFields + Send + Sync + 'static,
     F: crate::domain::fact_extraction::interface::FactExtraction + Send + Sync + 'static,
-    H: crate::domain::file_view::interface::RelationReadersServicePort<I> + Send + Sync + 'static,
+    H: FillsServicePort<I>,
     M: crate::domain::mention::interface::MentionServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort + 'static,
     N: NotesPort + 'static,
@@ -698,5 +708,214 @@ where
             model: &mut file,
         });
         Ok(())
+    }
+}
+
+/// Delegate each supported relation and defer hydration until the service opens its scope.
+macro_rules! written {
+    ($( $module:ident: $relation:ident; )*) => {
+        $(
+            fn $module(
+                &self,
+                file: &mut Self::File<'_>,
+                words: &mut Dictionary<I>,
+                demand: &Demand,
+                rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
+            ) -> Fill {
+                self.ports.fills.$module(|| {
+                    file.ensure_elements();
+                    self.ports.files.fill_relation(&mut file.view)
+                }, words, demand, rows)
+            }
+        )*
+    };
+}
+
+/// Generates absent `Fillers` methods returning the relation's static `AbsenceCause`.
+macro_rules! absent {
+    ($( $module:ident: $relation:ident => $cause:ident; )*) => {
+        $(
+            fn $module(
+                &self,
+                _file: &mut Self::File<'_>,
+                _words: &mut Dictionary<I>,
+                _demand: &Demand,
+                _rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
+            ) -> Fill {
+                Fill::Absent(AbsenceCause::$cause)
+            }
+        )*
+    };
+}
+
+impl<S, N, I, F, H, M, B, X, R, V, D, L, A> Fillers
+    for RustWalk<WalkPorts<S, N, I, F, H, M, B, X, R, V, D, L, A>>
+where
+    B: ryo_language::Builders + Send + Sync + 'static,
+    X: ryo_language::ExpansionMarks + Send + Sync + 'static,
+    R: crate::domain::fields::interface::Fields + Send + Sync + 'static,
+    V: crate::domain::file_view::interface::FileViewServicePort + Send + Sync + 'static,
+    D: crate::domain::model::interface::Model + Send + Sync + 'static,
+    L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+    A: crate::domain::fields::interface::ClassifyFields + Send + Sync + 'static,
+    F: crate::domain::fact_extraction::interface::FactExtraction + Send + Sync + 'static,
+    H: FillsServicePort<I>,
+    M: crate::domain::mention::interface::MentionServicePort + Send + Sync + 'static,
+    S: Send + Sync + 'static,
+    N: NotesPort + 'static,
+    I: Instruments,
+{
+    type Instruments = I;
+    fn instruments(&self) -> &Self::Instruments {
+        &self.ports.instruments
+    }
+    type File<'f>
+        = WalkFile<'f, WalkPorts<S, N, I, F, H, M, B, X, R, V, D, L, A>, I>
+    where
+        Self: 'f;
+
+    type Renderer = NoSyntaxRenderer;
+
+    each_reader!(written);
+
+    absent! {
+        analyzed_source: AnalyzedSource => NotYetRead;
+        annotation_evaluation: AnnotationEvaluation => NotYetRead;
+        binding_event: BindingEvent => NotYetRead;
+        binding_read: BindingRead => NotYetRead;
+        binding_resolution: BindingResolution => NotYetRead;
+        binding_shadow: BindingShadow => NotYetRead;
+        binding_use: BindingUse => NotYetRead;
+        brace_format_field: BraceFormatField => NotYetRead;
+        brace_format_parse: BraceFormatParse => NotYetRead;
+        bytes_literal: BytesLiteral => NotYetRead;
+        compiler_feature: CompilerFeature => NotYetRead;
+        constant_key: ConstantKey => NotYetRead;
+        directive: Directive => NoSuchConstruct;
+        document_link: DocumentLink => NotYetRead;
+        embedded_expression: EmbeddedExpression => NotYetRead;
+        entry: Entry => NotAKeyedDocument;
+        expression_type: ExpressionType => NotYetRead;
+        file_package: FilePackage => NotYetRead;
+        filesystem_executable: FilesystemExecutable => NotYetRead;
+        filesystem_file: FilesystemFile => NotYetRead;
+        filesystem_line: FilesystemLine => NotYetRead;
+        filesystem_line_count: FilesystemLineCount => NotYetRead;
+        filesystem_read_failure: FilesystemReadFailure => NotYetRead;
+        flow_block: FlowBlock => NotYetRead;
+        flow_edge: FlowEdge => NotYetRead;
+        flow_member: FlowMember => NotYetRead;
+        flow_step: FlowStep => NotYetRead;
+        format_field: FormatField => NotYetRead;
+        format_parse: FormatParse => NotYetRead;
+        format_specification: FormatSpecification => NotYetRead;
+        function_terminal: FunctionTerminal => NotYetRead;
+        identifier: Identifier => NotYetRead;
+        impl_block: ImplBlock => NotYetRead;
+        implicit_symbol: ImplicitSymbol => NotYetRead;
+        interpolated_string_literal: InterpolatedStringLiteral => NotYetRead;
+        language_target: LanguageTarget => NotYetRead;
+        literal_expression_parse: LiteralExpressionParse => NotYetRead;
+        literal_properties: LiteralProperties => NotYetRead;
+        lookup_scope: LookupScope => NotYetRead;
+        manifest_diagnostic: ManifestDiagnostic => NotYetRead;
+        mapping: Mapping => NotAKeyedDocument;
+        module_identity: ModuleIdentity => NotYetRead;
+        package_dependency: PackageDependency => NotYetRead;
+        pattern_child: PatternChild => NotYetRead;
+        pattern_parse: PatternParse => NotYetRead;
+        pattern_syntax: PatternSyntax => NotYetRead;
+        project_namespace_membership: ProjectNamespaceMembership => NotYetRead;
+        prose: Prose => NotADocument;
+        qualified_name: QualifiedName => NotYetRead;
+        raw_format_field: RawFormatField => NotYetRead;
+        raw_format_segment: RawFormatSegment => NotYetRead;
+        sequence_element: SequenceElement => NotAKeyedDocument;
+        source_dependency: SourceDependency => NotYetRead;
+        standard_library_import: StandardLibraryImport => NotYetRead;
+        token_link: TokenLink => NotYetRead;
+        type_bound: TypeBound => NotYetRead;
+        workspace_member: WorkspaceMember => NotYetRead;
+    }
+
+    fn completeness(file: &Self::File<'_>) -> FileCompleteness {
+        let whole = if usize::from(file.tree.syntax_error_count()) == 0 {
+            SyntaxCompleteness::Complete
+        } else {
+            SyntaxCompleteness::Incomplete
+        };
+        FileCompleteness {
+            syntax: whole,
+            lexical: whole,
+        }
+    }
+
+    fn coverage(&self, relation: Relation) -> Coverage {
+        self.ports.fills.coverage(relation)
+    }
+
+    fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
+        if Self::completeness(file).syntax == SyntaxCompleteness::Complete {
+            FillCompleteness::Complete
+        } else {
+            FillCompleteness::Incomplete
+        }
+    }
+
+    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    where
+        Sink: ryo_language::TableFill + ?Sized,
+    {
+        ryo_language::NamedFills::Provider(|file, request, out| {
+            let mut sinks = out.iter_mut();
+            request
+                .relations
+                .iter()
+                .map(|relation| {
+                    let Some(sink) = sinks.next() else {
+                        return Err(WalkError::Unsupported);
+                    };
+                    if relation.name == MENTION.name && relation.columns == MENTION.columns {
+                        file.ensure_elements();
+                        Ok(file
+                            .ports
+                            .mentions
+                            .fill(&mut file.view, request.words, *sink))
+                    } else {
+                        Err(WalkError::Unsupported)
+                    }
+                })
+                .collect()
+        })
+    }
+
+    fn notes() -> ryo_language::FileNotes<Self> {
+        ryo_language::FileNotes::FromFile(|file, out| {
+            file.ensure_elements();
+            let notes = &file.ports.notes;
+            let FileParts { tree, .. } = file.ports.files.split(&mut file.view);
+            notes.codec.write(&notes.facts.note_of(&tree), out);
+        })
+    }
+
+    fn spells(&self, kind: KindBits) -> TextCarriage {
+        match kind_of(kind) {
+            Kind::Token(token) => {
+                if token == Token::Error {
+                    TextCarriage::Omitted
+                } else {
+                    TextCarriage::Carries
+                }
+            }
+            Kind::Node(_) | Kind::Extra(_) => TextCarriage::Omitted,
+        }
+    }
+
+    fn vocabulary(&self) -> WalkVocabulary {
+        WalkVocabulary {
+            kinds: kind_names(&self.ports.instruments),
+            fields: LabelsService.vocabulary(&self.ports.instruments).names(),
+            fixed: FixedNames(Vec::<NameText<'static>>::new()),
+        }
     }
 }

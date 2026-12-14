@@ -5,7 +5,6 @@ use crate::domain::conditions::service::ConditionsService;
 use crate::domain::declarations::service::DeclarationsService;
 use crate::domain::dependencies::interface::ReadDeclarations as _;
 use crate::domain::fields::{interface::Fields as _, service::FieldsService};
-use crate::domain::file_view::types::{FileParts, RustWalk};
 use crate::domain::links::interface::MergeLinks as _;
 use crate::domain::links::{service::LinksService, types::LinkMerger};
 use crate::domain::numeric_literals::service::NumericLiteralsService;
@@ -25,6 +24,11 @@ use crate::domain::{
     scopes::service::ScopeWriter,
 };
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
+use crate::inbound::use_cases::walk;
+use crate::inbound::use_cases::walk::readers::fills::{
+    self,
+    interface::{Readers, RelationReadersServicePort},
+};
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::conditions::factory::cargo_platform;
@@ -42,24 +46,8 @@ use crate::outbound::repository::interface::RepositoryPort;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::OpaqueMacros;
 use ryo_language::ProjectContextService;
-use ryo_language::{FillItem, Instruments, RootPath};
+use ryo_language::{Instruments, RootPath};
 
-/// Walk collaborators selected by the Rust provider.
-pub(crate) type RustWalkPorts<S, N, I, L, V, M, H> = WalkPorts<
-    S,
-    N,
-    I,
-    RustExtractor<I>,
-    H,
-    M,
-    ryo_language::BuildersService,
-    ryo_language::ExpansionMarksService,
-    FieldsService,
-    V,
-    crate::domain::model::service::ModelService,
-    L,
-    crate::domain::fields::types::FieldClassifier<I>,
->;
 /// Structural shape readers for one worker.
 type RustShapeReader<I> = crate::domain::rust_shapes::service::RustShapesService<
     I,
@@ -83,70 +71,14 @@ pub(crate) fn file_view(
     crate::domain::file_view::factory::new(instruments, elements, ryo_language::SymbolTableService)
 }
 
-/// Keep each typed reader on the worker. Each getter borrows its selected implementation.
-macro_rules! relation_readers {
-    ($($name:ident: $relation:ident;)+) => {
-        /// Typed readers owned by a Rust worker.
-        struct RustReaders<$($relation),+> {
-            $(
-                #[doc = stringify!($relation)]
-                $name: $relation,
-            )+
-        }
-
-        impl<I: Instruments, $($relation),+> crate::domain::file_view::interface::RelationReadersServicePort<I> for RustReaders<$($relation),+>
-        where
-            $($relation: for<'a> FillItem<
-                    Instruments = I,
-                    Relation = ryo_language::$relation,
-                    File<'a> = FileParts<'a>,
-                >),+
-        {
-            $(
-                fn $name(&self) -> &impl for<'a> FillItem<
-                    Instruments = I,
-                    Relation = ryo_language::$relation,
-                    File<'a> = FileParts<'a>,
-                > {
-                    &self.$name
-                }
-            )+
-        }
-    };
-}
-
-relation_readers! {
-    annotates: Annotates;
-    assigns: Assigns;
-    attribute_path: AttributePath;
-    call_argument: CallArgument;
-    comment: Comment;
-    decorates: Decorates;
-    defines: Defines;
-    expression_shape: ExpressionShape;
-    function: Function;
-    inherits: Inherits;
-    numeric_literal: NumericLiteral;
-    parameter: Parameter;
-    reference: Reference;
-    resolves: Resolves;
-    scope: Scope;
-    source_location: SourceLocation;
-    static_call: StaticCall;
-    static_import: StaticImport;
-    string_literal: StringLiteral;
-    syntax_error: SyntaxError;
-    visibility: Visibility;
-}
-
 /// Build all readers once, before a worker visits any files.
-fn relation_readers<I>(
+pub(crate) fn relation_readers<I>(
     kit: I,
     view: impl crate::domain::file_view::interface::FileViewServicePort + Clone + Send + Sync + 'static,
     elements: impl ryo_language::ElementReads + Copy + Send + Sync + 'static,
     cells: impl ryo_language::Cells + Copy + Send + Sync + 'static,
     scopes: impl crate::domain::scopes::interface::Scopes + Copy + Send + Sync + 'static,
-) -> impl crate::domain::file_view::interface::RelationReadersServicePort<I> + Send + Sync
+) -> impl RelationReadersServicePort<I>
 where
     I: Instruments,
 {
@@ -182,7 +114,7 @@ where
         cells,
         NumericLiteralsService,
     );
-    RustReaders {
+    Readers {
         annotates: relations::annotates::factory::new(kit.clone(), bindings.clone()),
         assigns: relations::assigns::factory::new(kit.clone(), bindings.clone()),
         attribute_path: relations::attribute_path::factory::new(
@@ -535,48 +467,60 @@ pub(crate) fn build_worker<I>(
     elements: impl ryo_language::ElementReads + Copy + Send + Sync + 'static,
     cells: impl ryo_language::Cells + Copy + Send + Sync + 'static,
     scopes: impl crate::domain::scopes::interface::Scopes + Copy + Send + Sync + 'static,
-) -> RustWalk<
-    RustWalkPorts<
-        impl SyntaxOutboundPort,
-        impl NotesPort,
-        I,
-        impl ryo_language::walk::interface::LanguageServicePort,
-        impl crate::domain::file_view::interface::FileViewServicePort + Send + Sync,
-        impl crate::domain::mention::interface::MentionServicePort + Send + Sync,
-        impl crate::domain::file_view::interface::RelationReadersServicePort<I> + Send + Sync,
-    >,
+) -> impl ryo_language::walk::interface::WalkProviderServicePort<
+    Instruments = I,
+    Scratch = walk::use_case::RustScratch,
 >
 where
     I: Instruments,
 {
-    RustWalk {
-        ports: WalkPorts {
-            builders: ryo_language::BuildersService,
-            expansion_marks: ryo_language::ExpansionMarksService,
-            roles: FieldsService,
-            files: view.clone(),
-            model: crate::domain::model::service::ModelService,
-            fields: FieldsService.classifier(instruments.clone()),
-            mentions: crate::domain::mention::factory::new(
-                instruments.clone(),
-                view.clone(),
-                elements,
-                cells,
-                scopes,
-            ),
-            readers: relation_readers(instruments.clone(), view, elements, cells, scopes),
-            language,
-            syntax: crate::outbound::syntax::adapters::ra_ap_syntax::factory::new(
-                OpaqueMacros(&OPAQUE_MACROS),
-                instruments.clone(),
-            ),
-            notes: WalkNotes {
-                facts: note_extractor(instruments.clone()),
-                codec: postcard(instruments.clone()),
-            },
-            instruments,
+    let syntax = crate::outbound::syntax::adapters::ra_ap_syntax::factory::new(
+        OpaqueMacros(&OPAQUE_MACROS),
+        instruments.clone(),
+    );
+    worker_with_syntax(instruments, language, view, elements, cells, scopes, syntax)
+}
+
+/// Bind the selected syntax adapter to the same worker graph as the catalog readers.
+pub(crate) fn worker_with_syntax<I>(
+    instruments: I,
+    language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+    view: impl crate::domain::file_view::interface::FileViewServicePort + Clone + Send + Sync + 'static,
+    elements: impl ryo_language::ElementReads + Copy + Send + Sync + 'static,
+    cells: impl ryo_language::Cells + Copy + Send + Sync + 'static,
+    scopes: impl crate::domain::scopes::interface::Scopes + Copy + Send + Sync + 'static,
+    syntax: impl SyntaxOutboundPort + 'static,
+) -> impl ryo_language::walk::interface::WalkProviderServicePort<
+    Instruments = I,
+    Scratch = walk::use_case::RustScratch,
+>
+where
+    I: Instruments,
+{
+    let readers = relation_readers(instruments.clone(), view.clone(), elements, cells, scopes);
+    walk::factory::new(WalkPorts {
+        builders: ryo_language::BuildersService,
+        expansion_marks: ryo_language::ExpansionMarksService,
+        roles: FieldsService,
+        files: view.clone(),
+        model: crate::domain::model::service::ModelService,
+        fields: FieldsService.classifier(instruments.clone()),
+        mentions: crate::domain::mention::factory::new(
+            instruments.clone(),
+            view,
+            elements,
+            cells,
+            scopes,
+        ),
+        fills: fills::factory::new(instruments.clone(), readers),
+        language,
+        syntax,
+        notes: WalkNotes {
+            facts: note_extractor(instruments.clone()),
+            codec: postcard(instruments.clone()),
         },
-    }
+        instruments,
+    })
 }
 
 /// Builds the concrete Rust project reader wired with its outbound adapters and measuring kit.

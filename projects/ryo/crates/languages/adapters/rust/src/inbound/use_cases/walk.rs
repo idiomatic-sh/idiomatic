@@ -1,6 +1,7 @@
 //! The per-file walk use case: syntax parsing, tape replay, relation fillers, and tests.
 
-mod service;
+pub(crate) mod factory;
+pub(crate) mod readers;
 pub(crate) mod use_case;
 
 #[cfg(test)]
