@@ -1,7 +1,7 @@
 //! The `language` service's cases.
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use ryo_language::walk::interface::LanguageServicePort as _;
+use ryo_language::walk::interface::LanguageServicePort;
 
 /// A path.
 type Input = &'static str;
@@ -43,7 +43,20 @@ fn subject(path: Input) -> Value {
         == ryo_language::Recognition::Reads
 }
 
+/// A native suffix followed by another extension does not match.
+fn check(service: &impl LanguageServicePort) {
+    assert_eq!(
+        service.recognizes(ryo_language::SourcePath::from("mod.py")),
+        ryo_language::Recognition::Reads
+    );
+    assert_eq!(
+        service.recognizes(ryo_language::SourcePath::from("mod.py.bak")),
+        ryo_language::Recognition::Declines
+    );
+}
+
 #[test]
 fn succeeds() {
+    check(&super::factory::new(crate::fixtures::contract::QuietKit));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

@@ -27,6 +27,8 @@ use ryo_language::{
 enum Given {
     /// Source-coverage laws broken across every fixture source.
     Laws,
+    /// The injected policy decides which paths the walk recognizes.
+    RecognitionPolicy,
     /// Kind count parity against the language's kinds.
     Kinds,
     /// Vocabulary naming parity for kinds, fields, and the linked walk.
@@ -78,6 +80,12 @@ type Failure = WalkError;
 
 /// The rows of the contract's cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("the_walk_uses_the_selected_recognizer"),
+        word: Word::Succeeds,
+        input: || Given::RecognitionPolicy,
+        expect: Expect::Value(String::new()),
+    },
     Case {
         name: CaseName("a_walked_table_keeps_the_laws_of_the_node_table"),
         word: Word::Succeeds,
@@ -662,6 +670,20 @@ fn check_detected_path(path: &str) -> Result<Value, Failure> {
 fn subject(asked: Input) -> Result<Value, Failure> {
     let walk = python_walk();
     match asked {
+        Given::RecognitionPolicy => {
+            let selected = crate::fixtures::contracts::selected_walk();
+            let probe = SourcePath::from("selected.probe");
+            let native = SourcePath::from("native.py");
+            if walk.recognizes(probe) == ryo_language::Recognition::Declines
+                && selected.recognizes(probe) == ryo_language::Recognition::Reads
+                && walk.recognizes(native) == ryo_language::Recognition::Reads
+                && selected.recognizes(native) == ryo_language::Recognition::Declines
+            {
+                Ok(String::new())
+            } else {
+                Ok(String::from("the walk ignored its recognition policy"))
+            }
+        }
         Given::Linked => linked(&walk),
         Given::Numbered(number) => numbered(&walk, number),
         Given::Laws => fixture_sources()

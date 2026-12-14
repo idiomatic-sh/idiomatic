@@ -126,9 +126,10 @@ where
 }
 
 /// Bind the syntax worker and its semantic passes for both entry points.
-fn build_walk<I>(
+fn build_walk<I, A>(
     settings: PythonParserSettings,
     instruments: I,
+    language: A,
 ) -> PythonWalk<
     WalkPorts<
         impl outbound::syntax::interface::SyntaxPort<I>,
@@ -138,11 +139,12 @@ fn build_walk<I>(
         impl outbound::format_syntax::interface::FormatSyntaxPort,
         impl outbound::literal_expression::interface::LiteralExpressionPort,
         <PythonSemantics as SemanticProvider<I>>::Builder,
-        impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+        A,
     >,
 >
 where
     I: Instruments,
+    A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
 {
     let builder = model_builder(instruments.clone());
     PythonWalk {
@@ -172,7 +174,7 @@ where
                 instruments.clone(),
             ),
             builder,
-            language: domain::language::factory::new(instruments.clone()),
+            language,
             settings,
             syntax: ruff_python_parser(
                 settings,
@@ -245,7 +247,11 @@ pub fn linked_with_settings<I>(
 where
     I: Instruments,
 {
-    let walk = build_walk(settings, instruments.clone());
+    let walk = build_walk(
+        settings,
+        instruments.clone(),
+        domain::language::factory::new(instruments.clone()),
+    );
     let project = build_project(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,
@@ -294,7 +300,11 @@ where
     I: Instruments,
     R: LanguageRegistration<I>,
 {
-    let walk = build_walk(settings, instruments.clone());
+    let walk = build_walk(
+        settings,
+        instruments.clone(),
+        domain::language::factory::new(instruments.clone()),
+    );
     let project = build_project(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,
