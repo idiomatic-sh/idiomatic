@@ -158,6 +158,28 @@ fn node_table_relations() {
 }
 
 #[test]
+fn every_typed_column_has_the_same_dispatch_ordinal() {
+    use crate::catalog::collections::relations::interface::ErasedColumns;
+    fn check<I>(tag: fn(I::Column) -> crate::Column)
+    where
+        I: ErasedColumns,
+        crate::CatalogMembership: From<[I; 0]>,
+    {
+        assert_eq!(I::COLUMNS.len(), I::columns().len());
+        for &column in I::columns() {
+            let index = usize::try_from(u32::from(I::ordinal(column))).expect("column index");
+            assert_eq!(I::COLUMNS.get(index), Some(&tag(column)));
+        }
+    }
+    macro_rules! check_columns {
+        ($( $group:ident { $( $item:ident $module:ident $row:ident $col:ident ; )* } )*) => {
+            $($(check::<crate::$module::$item>(crate::Column::$item);)*)*
+        };
+    }
+    crate::each_relation!(check_columns);
+}
+
+#[test]
 fn node_table_relations_map_every_column_once() {
     fn check<I>()
     where

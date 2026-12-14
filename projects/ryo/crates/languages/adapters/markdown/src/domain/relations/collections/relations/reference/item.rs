@@ -9,6 +9,7 @@ use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::walked_model::interface::WalkedModel as _;
 use crate::domain::walked_model::service::WalkedModelService;
+use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 use ryo_language::{NameText, Reference, ReferenceRow, TreeRead as _};
 
 /// The item the engine's fill of the relation is registered on.
@@ -24,34 +25,48 @@ impl<I> ReferenceItem<I> {
     }
 }
 
-ryo_language::fills! {
-    ReferenceItem<I> => Reference, file<'f>(MarkdownFile<'f, FileViews<I>, I>) |file, words, rows| {
-        let SectionedFile {
-            sections,
-            syntax,
-            text,
-            target_joined,
-            target_parts,
-        } = WalkedModelService.sectioned(file);
-        for held in [Node::Link, Node::LinkReference, Node::Image, Node::ImageReference] {
-            for &id in syntax.table.ids_of_kind(kind_bits(Kind::Node(held))) {
-                let Some(destination) = FileViewService.named_by(&syntax, id) else {
-                    continue;
-                };
-                FileViewService.resolve_target(
-                    syntax.path,
-                    destination,
-                    text,
-                    target_joined,
-                    target_parts,
-                );
-                rows.write(ReferenceRow {
-                    occurrence: FileViewService.node_cell(&syntax, id),
-                    owner: WalkedModelService.owner(&syntax, sections, id),
-                    target: FileViewService.word(words, NameText::from(text.0.as_str())),
-                    file: syntax.file,
-                    span: FileViewService.span_at(&syntax, id),
-                });
+impl<I> FillItem for ReferenceItem<I>
+where
+    I: Instruments,
+{
+    type Instruments = I;
+    type Relation = Reference;
+    type File<'a> = MarkdownFile<'a, FileViews<I>, I>;
+
+    ryo_language::fills! {
+        method ReferenceItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut Self::File<'_>,
+            words: &mut Dictionary<I>,
+            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
+        ) {
+            let SectionedFile {
+                sections,
+                syntax,
+                text,
+                target_joined,
+                target_parts,
+            } = WalkedModelService.sectioned(file);
+            for held in [Node::Link, Node::LinkReference, Node::Image, Node::ImageReference] {
+                for &id in syntax.table.ids_of_kind(kind_bits(Kind::Node(held))) {
+                    let Some(destination) = FileViewService.named_by(&syntax, id) else {
+                        continue;
+                    };
+                    FileViewService.resolve_target(
+                        syntax.path,
+                        destination,
+                        text,
+                        target_joined,
+                        target_parts,
+                    );
+                    rows.write(ReferenceRow {
+                        occurrence: FileViewService.node_cell(&syntax, id),
+                        owner: WalkedModelService.owner(&syntax, sections, id),
+                        target: FileViewService.word(words, NameText::from(text.0.as_str())),
+                        file: syntax.file,
+                        span: FileViewService.span_at(&syntax, id),
+                    });
+                }
             }
         }
     }

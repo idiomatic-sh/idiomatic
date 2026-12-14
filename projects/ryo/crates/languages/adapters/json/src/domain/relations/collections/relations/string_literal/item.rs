@@ -10,7 +10,8 @@ use crate::domain::syntax::types::{Keyness, Kind};
 use crate::domain::tokens::types::Token;
 use crate::domain::walked_values::interface::WalkedValues as _;
 use crate::domain::walked_values::service::WalkedValuesService;
-use ryo_language::{Flag, Missing, RelationsItem, ReportText, StringLiteral, TreeRead as _};
+use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::{Flag, Missing, ReportText, StringLiteral, TreeRead as _};
 
 /// The item the engine's fill of the relation is registered on.
 pub(super) struct StringLiteralItem<I> {
@@ -25,25 +26,39 @@ impl<I> StringLiteralItem<I> {
     }
 }
 
-ryo_language::fills! {
-    StringLiteralItem<I> => StringLiteral, file<'f>(JsonFile<'f, FileViews<I>, I>) |file, words, rows| {
-        /// One row of the relation.
-        type Row = <StringLiteral as RelationsItem>::Row;
-        let syntax = file.syntax;
-        for &id in syntax.table.ids_of_kind(kind_bits(Kind::Token(Token::String))) {
-            if WalkedValuesService.keyness(&syntax, id) != Keyness::Other {
-                continue;
-            }
-            match FileViewService.decoded(&syntax, id) {
-                Some(value) => rows.write(Row {
-                    occurrence: FileViewService.node_cell(&syntax, id),
-                    owner: FileViewService.node_cell(&syntax, FileViewService.parent(&syntax, id)),
-                    value: FileViewService.word(words, ElementText(value.0)),
-                    file: syntax.file,
-                    span: FileViewService.span_at(&syntax, id),
-                    import: Flag::Lowered,
-                }),
-                None => rows.partial(ReportText::from(UNDECODED), Missing::Any),
+impl<I> FillItem for StringLiteralItem<I>
+where
+    I: Instruments,
+{
+    type Instruments = I;
+    type Relation = StringLiteral;
+    type File<'a> = JsonFile<'a, FileViews<I>, I>;
+
+    ryo_language::fills! {
+        method StringLiteralItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut Self::File<'_>,
+            words: &mut Dictionary<I>,
+            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
+        ) {
+            /// One row of the relation.
+            type Row = <StringLiteral as RelationsItem>::Row;
+            let syntax = file.syntax;
+            for &id in syntax.table.ids_of_kind(kind_bits(Kind::Token(Token::String))) {
+                if WalkedValuesService.keyness(&syntax, id) != Keyness::Other {
+                    continue;
+                }
+                match FileViewService.decoded(&syntax, id) {
+                    Some(value) => rows.write(Row {
+                        occurrence: FileViewService.node_cell(&syntax, id),
+                        owner: FileViewService.node_cell(&syntax, FileViewService.parent(&syntax, id)),
+                        value: FileViewService.word(words, ElementText(value.0)),
+                        file: syntax.file,
+                        span: FileViewService.span_at(&syntax, id),
+                        import: Flag::Lowered,
+                    }),
+                    None => rows.partial(ReportText::from(UNDECODED), Missing::Any),
+                }
             }
         }
     }

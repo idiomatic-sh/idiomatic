@@ -6,6 +6,7 @@ use crate::domain::file_view::types::{FileViews, MarkdownFile};
 use ryo_language::{
     ByteSlice, Integer, Offset, Position, SourceLocation, SourceLocationRow, TreeRead as _,
 };
+use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// Fills the `source_location` rows of one Markdown file from its file tree.
 pub(super) struct SourceLocationItem<I> {
@@ -57,26 +58,40 @@ fn place(starts: &[Offset], offset: Offset) -> LineColumn {
     }
 }
 
-ryo_language::fills! {
-    SourceLocationItem<I> => SourceLocation, file<'f>(MarkdownFile<'f, FileViews<I>, I>) |file, _words, rows| {
-        let syntax = file.syntax;
-        fill_line_starts(syntax.text, file.line_starts);
-        let count = u32::try_from(usize::from(syntax.table.element_count())).unwrap_or(u32::MAX);
-        for id in (0..count).map(Position::from) {
-            let span = FileViewService.span_at(&syntax, id);
-            let start = place(file.line_starts, span.start);
-            let end = place(file.line_starts, span.end);
-            rows.write(SourceLocationRow {
-                id: FileViewService.node_cell(&syntax, id),
-                file: syntax.file,
-                span,
-                start_line: start.line,
-                end_line: end.line,
-                start_byte: Integer::from(i64::from(u32::from(span.start))),
-                end_byte: Integer::from(i64::from(u32::from(span.end))),
-                start_column: start.column,
-                end_column: end.column,
-            });
+impl<I> FillItem for SourceLocationItem<I>
+where
+    I: Instruments,
+{
+    type Instruments = I;
+    type Relation = SourceLocation;
+    type File<'a> = MarkdownFile<'a, FileViews<I>, I>;
+
+    ryo_language::fills! {
+        method SourceLocationItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut Self::File<'_>,
+            _words: &mut Dictionary<I>,
+            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
+        ) {
+            let syntax = file.syntax;
+            fill_line_starts(syntax.text, file.line_starts);
+            let count = u32::try_from(usize::from(syntax.table.element_count())).unwrap_or(u32::MAX);
+            for id in (0..count).map(Position::from) {
+                let span = FileViewService.span_at(&syntax, id);
+                let start = place(file.line_starts, span.start);
+                let end = place(file.line_starts, span.end);
+                rows.write(SourceLocationRow {
+                    id: FileViewService.node_cell(&syntax, id),
+                    file: syntax.file,
+                    span,
+                    start_line: start.line,
+                    end_line: end.line,
+                    start_byte: Integer::from(i64::from(u32::from(span.start))),
+                    end_byte: Integer::from(i64::from(u32::from(span.end))),
+                    start_column: start.column,
+                    end_column: end.column,
+                });
+            }
         }
     }
 }

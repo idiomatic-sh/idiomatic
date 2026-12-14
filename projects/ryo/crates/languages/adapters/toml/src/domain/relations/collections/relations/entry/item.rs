@@ -9,6 +9,7 @@ use crate::domain::walked_documents::service::WalkedDocumentsService;
 use crate::domain::walked_values::interface::WalkedValues as _;
 use crate::domain::walked_values::service::WalkedValuesService;
 use ryo_language::Entry;
+use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// The filler of the `entry` relation, which reads its rows from a file's tree.
 pub(super) struct EntryItem<I> {
@@ -23,9 +24,23 @@ impl<I> EntryItem<I> {
     }
 }
 
-ryo_language::fills! {
-    EntryItem<I> => Entry, file<'f>(TomlFile<'f, FileViews<I>, I>) |file, words, rows, kit| {
-        let document = WalkedDocumentsService.modelled(file);
-        WalkedValuesService::new(kit).entry_rows(document, words, rows);
+impl<I> FillItem for EntryItem<I>
+where
+    I: Instruments,
+{
+    type Instruments = I;
+    type Relation = Entry;
+    type File<'a> = TomlFile<'a, FileViews<I>, I>;
+
+    ryo_language::fills! {
+        method EntryItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut Self::File<'_>,
+            words: &mut Dictionary<I>,
+            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
+        ) {
+            let document = WalkedDocumentsService.modelled(file);
+            WalkedValuesService::new(kit).entry_rows(document, words, rows);
+        }
     }
 }

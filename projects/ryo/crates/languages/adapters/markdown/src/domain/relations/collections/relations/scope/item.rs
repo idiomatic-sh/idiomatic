@@ -12,6 +12,7 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::walked_model::interface::WalkedModel as _;
 use crate::domain::walked_model::service::WalkedModelService;
 use ryo_language::{ByteSpan, Scope, ScopeRow, TreeRead as _};
+use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// The item the engine's fill of the relation is registered on.
 pub(super) struct ScopeItem<I> {
@@ -26,32 +27,46 @@ impl<I> ScopeItem<I> {
     }
 }
 
-ryo_language::fills! {
-    ScopeItem<I> => Scope, file<'f>(MarkdownFile<'f, FileViews<I>, I>) |file, _words, rows, kit| {
-        let SectionedFile {
-            sections,
-            syntax,
-            ..
-        } = WalkedModelService.sectioned(file);
-        let roots = syntax.table.ids_of_kind(kind_bits(Kind::Node(Node::Root)));
-        let headings = syntax.table.ids_of_kind(kind_bits(Kind::Node(Node::Heading)));
-        ModelService::new(kit).visit_scopes(sections, roots, headings, |id, scope| match scope {
-            Scoped::Document => rows.write(ScopeRow {
-                parent: FileViewService.node_cell(&syntax, id),
-                child: FileViewService.node_cell(&syntax, id),
-                file: syntax.file,
-                span: FileViewService.span_at(&syntax, id),
-            }),
-            Scoped::Section(section) => rows.write(ScopeRow {
-                parent: FileViewService.node_cell(&syntax, section.parent),
-                child: FileViewService.node_cell(&syntax, id),
-                file: syntax.file,
-                span: ByteSpan {
-                    start: FileViewService.span_at(&syntax, id).start,
-                    end: section.end,
-                },
-            }),
-            Scoped::Nothing => {}
-        });
+impl<I> FillItem for ScopeItem<I>
+where
+    I: Instruments,
+{
+    type Instruments = I;
+    type Relation = Scope;
+    type File<'a> = MarkdownFile<'a, FileViews<I>, I>;
+
+    ryo_language::fills! {
+        method ScopeItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut Self::File<'_>,
+            _words: &mut Dictionary<I>,
+            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
+        ) {
+            let SectionedFile {
+                sections,
+                syntax,
+                ..
+            } = WalkedModelService.sectioned(file);
+            let roots = syntax.table.ids_of_kind(kind_bits(Kind::Node(Node::Root)));
+            let headings = syntax.table.ids_of_kind(kind_bits(Kind::Node(Node::Heading)));
+            ModelService::new(kit).visit_scopes(sections, roots, headings, |id, scope| match scope {
+                Scoped::Document => rows.write(ScopeRow {
+                    parent: FileViewService.node_cell(&syntax, id),
+                    child: FileViewService.node_cell(&syntax, id),
+                    file: syntax.file,
+                    span: FileViewService.span_at(&syntax, id),
+                }),
+                Scoped::Section(section) => rows.write(ScopeRow {
+                    parent: FileViewService.node_cell(&syntax, section.parent),
+                    child: FileViewService.node_cell(&syntax, id),
+                    file: syntax.file,
+                    span: ByteSpan {
+                        start: FileViewService.span_at(&syntax, id).start,
+                        end: section.end,
+                    },
+                }),
+                Scoped::Nothing => {}
+            });
+        }
     }
 }

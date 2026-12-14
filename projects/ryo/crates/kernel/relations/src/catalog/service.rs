@@ -1,6 +1,6 @@
 //! Static catalog access.
 
-use crate::catalog::collections::relations::interface::{ErasedColumns, RelationsItem as _};
+use crate::catalog::collections::relations::interface::{ErasedColumns as _, RelationsItem};
 use crate::catalog::interface::Catalog;
 use crate::catalog::types::{
     Column, ColumnKeyness, ColumnLookup, Expansions, FactForm, NameRef, NodeExtent, Relation,
@@ -49,7 +49,7 @@ macro_rules! catalog {
                     .map_or(RelationLookup::NotARelation, RelationLookup::Found)
             }
             fn columns(&self, relation: Relation) -> &'static [Column] {
-                match relation { $($(Relation::$item => crate::$module::$item::COLUMNS,)*)* }
+                match relation { $($(Relation::$item => <crate::$module::$item as RelationsItem>::COLUMNS,)*)* }
             }
             fn column_name(&self, column: Column) -> NameRef<'static> {
                 match column { $($(Column::$item(column) => relations::$module::constants::column_name(column),)*)* }

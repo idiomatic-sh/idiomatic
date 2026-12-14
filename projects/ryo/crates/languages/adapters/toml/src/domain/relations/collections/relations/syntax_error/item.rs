@@ -2,6 +2,7 @@
 
 use crate::domain::file_view::types::{FileViews, TomlFile};
 use ryo_language::{DiagnosticRows as _, DiagnosticRowsService, SyntaxError};
+use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// The filler of the `syntax_error` relation, which reads its rows from a file's tree.
 pub(super) struct SyntaxErrorItem<I> {
@@ -16,8 +17,22 @@ impl<I> SyntaxErrorItem<I> {
     }
 }
 
-ryo_language::fills! {
-    SyntaxErrorItem<I> => SyntaxError, file<'f>(TomlFile<'f, FileViews<I>, I>) |file, words, rows, kit| {
-        DiagnosticRowsService::new(kit).write_diagnostics(file.syntax.table, file.syntax.file, words, rows);
+impl<I> FillItem for SyntaxErrorItem<I>
+where
+    I: Instruments,
+{
+    type Instruments = I;
+    type Relation = SyntaxError;
+    type File<'a> = TomlFile<'a, FileViews<I>, I>;
+
+    ryo_language::fills! {
+        method SyntaxErrorItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut Self::File<'_>,
+            words: &mut Dictionary<I>,
+            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
+        ) {
+            DiagnosticRowsService::new(kit).write_diagnostics(file.syntax.table, file.syntax.file, words, rows);
+        }
     }
 }

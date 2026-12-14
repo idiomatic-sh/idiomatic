@@ -4,6 +4,7 @@ use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::HtmlFile;
 use ryo_language::{ByteSlice, Integer, Offset, SourceLocation, SourceLocationRow};
+use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// Fills the `source_location` rows of one HTML file from its file tree.
 pub(super) struct SourceLocationItem<I> {
@@ -58,32 +59,46 @@ fn place(starts: &[Offset], offset: Offset) -> SourcePoint {
     }
 }
 
-ryo_language::fills! {
-    SourceLocationItem<I> => SourceLocation, file<'f>(HtmlFile<'f, I>) |file, _words, rows| {
-        let tree = file.tree;
-        let bytes = <&[u8]>::from(file.source);
-        let starts = &mut *file.line_starts;
-        fill_line_starts(file.source, starts);
-        for id in FileViewService.elements(tree) {
-            let span = FileViewService.span_at(tree, id);
-            let start_raw = u32::from(span.start);
-            let end_raw = u32::from(span.end);
-            if start_raw > end_raw || usize::try_from(end_raw).unwrap_or(usize::MAX) > bytes.len() {
-                continue;
+impl<I> FillItem for SourceLocationItem<I>
+where
+    I: Instruments,
+{
+    type Instruments = I;
+    type Relation = SourceLocation;
+    type File<'a> = HtmlFile<'a, I>;
+
+    ryo_language::fills! {
+        method SourceLocationItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut Self::File<'_>,
+            _words: &mut Dictionary<I>,
+            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
+        ) {
+            let tree = file.tree;
+            let bytes = <&[u8]>::from(file.source);
+            let starts = &mut *file.line_starts;
+            fill_line_starts(file.source, starts);
+            for id in FileViewService.elements(tree) {
+                let span = FileViewService.span_at(tree, id);
+                let start_raw = u32::from(span.start);
+                let end_raw = u32::from(span.end);
+                if start_raw > end_raw || usize::try_from(end_raw).unwrap_or(usize::MAX) > bytes.len() {
+                    continue;
+                }
+                let start_point = place(starts, span.start);
+                let end_point = place(starts, span.end);
+                rows.write(SourceLocationRow {
+                    id: FileViewService.node_cell(file.file, id),
+                    file: file.file,
+                    span,
+                    start_line: start_point.line,
+                    end_line: end_point.line,
+                    start_byte: Integer::from(i64::from(start_raw)),
+                    end_byte: Integer::from(i64::from(end_raw)),
+                    start_column: start_point.column,
+                    end_column: end_point.column,
+                });
             }
-            let start_point = place(starts, span.start);
-            let end_point = place(starts, span.end);
-            rows.write(SourceLocationRow {
-                id: FileViewService.node_cell(file.file, id),
-                file: file.file,
-                span,
-                start_line: start_point.line,
-                end_line: end_point.line,
-                start_byte: Integer::from(i64::from(start_raw)),
-                end_byte: Integer::from(i64::from(end_raw)),
-                start_column: start_point.column,
-                end_column: end_point.column,
-            });
         }
     }
 }

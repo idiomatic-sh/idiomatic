@@ -4,9 +4,8 @@
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileViews, JsonFile};
-use ryo_language::{
-    ByteSlice, Integer, Offset, Position, RelationsItem, SourceLocation, TreeRead as _,
-};
+use ryo_language::{ByteSlice, Integer, Offset, Position, SourceLocation, TreeRead as _};
+use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// Fills the `source_location` rows of one JSON file from its finished tree.
 pub(super) struct SourceLocationItem<I> {
@@ -59,32 +58,46 @@ fn place(starts: &[Offset], offset: Offset) -> LinePlace {
     }
 }
 
-ryo_language::fills! {
-    SourceLocationItem<I> => SourceLocation, file<'f>(JsonFile<'f, FileViews<I>, I>) |file, _words, rows| {
-        /// One row of the relation.
-        type Row = <SourceLocation as RelationsItem>::Row;
-        let syntax = file.syntax;
-        if file.model.line_starts.is_empty() {
-            fill_line_starts(syntax.text, &mut file.model.line_starts);
-        }
-        let starts = &file.model.line_starts;
-        let count = u32::try_from(usize::from(syntax.table.element_count())).unwrap_or(u32::MAX);
-        for raw in 0..count {
-            let id = Position::from(raw);
-            let span = FileViewService.span_at(&syntax, id);
-            let begin = place(starts, span.start);
-            let finish = place(starts, span.end);
-            rows.write(Row {
-                id: FileViewService.node_cell(&syntax, id),
-                file: syntax.file,
-                span,
-                start_line: begin.line,
-                end_line: finish.line,
-                start_byte: Integer::from(i64::from(u32::from(span.start))),
-                end_byte: Integer::from(i64::from(u32::from(span.end))),
-                start_column: begin.column,
-                end_column: finish.column,
-            });
+impl<I> FillItem for SourceLocationItem<I>
+where
+    I: Instruments,
+{
+    type Instruments = I;
+    type Relation = SourceLocation;
+    type File<'a> = JsonFile<'a, FileViews<I>, I>;
+
+    ryo_language::fills! {
+        method SourceLocationItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut Self::File<'_>,
+            _words: &mut Dictionary<I>,
+            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
+        ) {
+            /// One row of the relation.
+            type Row = <SourceLocation as RelationsItem>::Row;
+            let syntax = file.syntax;
+            if file.model.line_starts.is_empty() {
+                fill_line_starts(syntax.text, &mut file.model.line_starts);
+            }
+            let starts = &file.model.line_starts;
+            let count = u32::try_from(usize::from(syntax.table.element_count())).unwrap_or(u32::MAX);
+            for raw in 0..count {
+                let id = Position::from(raw);
+                let span = FileViewService.span_at(&syntax, id);
+                let begin = place(starts, span.start);
+                let finish = place(starts, span.end);
+                rows.write(Row {
+                    id: FileViewService.node_cell(&syntax, id),
+                    file: syntax.file,
+                    span,
+                    start_line: begin.line,
+                    end_line: finish.line,
+                    start_byte: Integer::from(i64::from(u32::from(span.start))),
+                    end_byte: Integer::from(i64::from(u32::from(span.end))),
+                    start_column: begin.column,
+                    end_column: finish.column,
+                });
+            }
         }
     }
 }

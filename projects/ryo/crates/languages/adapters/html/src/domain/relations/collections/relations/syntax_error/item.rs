@@ -2,6 +2,7 @@
 
 use crate::domain::file_view::types::HtmlFile;
 use ryo_language::{DiagnosticRows as _, DiagnosticRowsService, SyntaxError};
+use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// The item the engine's fill of the `syntax_error` relation is registered on.
 pub(super) struct SyntaxErrorItem<I> {
@@ -16,8 +17,22 @@ impl<I> SyntaxErrorItem<I> {
     }
 }
 
-ryo_language::fills! {
-    SyntaxErrorItem<I> => SyntaxError, file<'f>(HtmlFile<'f, I>) |file, words, rows, kit| {
-        DiagnosticRowsService::new(kit).write_diagnostics(file.tree, file.file, words, rows);
+impl<I> FillItem for SyntaxErrorItem<I>
+where
+    I: Instruments,
+{
+    type Instruments = I;
+    type Relation = SyntaxError;
+    type File<'a> = HtmlFile<'a, I>;
+
+    ryo_language::fills! {
+        method SyntaxErrorItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut Self::File<'_>,
+            words: &mut Dictionary<I>,
+            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
+        ) {
+            DiagnosticRowsService::new(kit).write_diagnostics(file.tree, file.file, words, rows);
+        }
     }
 }

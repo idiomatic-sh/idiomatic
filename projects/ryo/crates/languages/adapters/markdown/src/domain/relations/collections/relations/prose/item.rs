@@ -7,6 +7,7 @@ use crate::domain::walked_model::service::WalkedModelService;
 use crate::domain::walked_prose::interface::WalkedProse as _;
 use crate::domain::walked_prose::service::WalkedProseService;
 use ryo_language::Prose;
+use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// The item the engine's fill of the relation is registered on.
 pub(super) struct ProseItem<I> {
@@ -21,9 +22,23 @@ impl<I> ProseItem<I> {
     }
 }
 
-ryo_language::fills! {
-    ProseItem<I> => Prose, file<'f>(MarkdownFile<'f, FileViews<I>, I>) |file, words, rows, kit| {
-        let document = WalkedModelService.sectioned(file);
-        WalkedProseService::new(kit).prose_rows(document, words, rows);
+impl<I> FillItem for ProseItem<I>
+where
+    I: Instruments,
+{
+    type Instruments = I;
+    type Relation = Prose;
+    type File<'a> = MarkdownFile<'a, FileViews<I>, I>;
+
+    ryo_language::fills! {
+        method ProseItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut Self::File<'_>,
+            words: &mut Dictionary<I>,
+            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
+        ) {
+            let document = WalkedModelService.sectioned(file);
+            WalkedProseService::new(kit).prose_rows(document, words, rows);
+        }
     }
 }

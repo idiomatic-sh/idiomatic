@@ -5,6 +5,7 @@ use crate::domain::file_view::types::HtmlFile;
 use crate::domain::walked_values::interface::WalkedValues as _;
 use crate::domain::walked_values::service::WalkedValuesService;
 use ryo_language::Defines;
+use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// The item the engine's fill of the `defines` relation is registered on.
 pub(super) struct DefinesItem<I> {
@@ -19,8 +20,22 @@ impl<I> DefinesItem<I> {
     }
 }
 
-ryo_language::fills! {
-    DefinesItem<I> => Defines, file<'f>(HtmlFile<'f, I>) |file, words, rows, kit| {
-        WalkedValuesService::new(kit).defines_rows(file, words, rows);
+impl<I> FillItem for DefinesItem<I>
+where
+    I: Instruments,
+{
+    type Instruments = I;
+    type Relation = Defines;
+    type File<'a> = HtmlFile<'a, I>;
+
+    ryo_language::fills! {
+        method DefinesItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut Self::File<'_>,
+            words: &mut Dictionary<I>,
+            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
+        ) {
+            WalkedValuesService::new(kit).defines_rows(file, words, rows);
+        }
     }
 }

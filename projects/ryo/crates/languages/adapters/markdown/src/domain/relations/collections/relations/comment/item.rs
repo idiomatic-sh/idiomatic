@@ -9,6 +9,7 @@ use crate::domain::syntax::constants::{COMMENT_CLOSE, COMMENT_OPEN};
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use ryo_language::{Comment, CommentRow, Flag, NameText, TreeRead as _};
+use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// The item the engine's fill of the relation is registered on.
 pub(super) struct CommentItem<I> {
@@ -23,23 +24,37 @@ impl<I> CommentItem<I> {
     }
 }
 
-ryo_language::fills! {
-    CommentItem<I> => Comment, file<'f>(MarkdownFile<'f, FileViews<I>, I>) |file, words, rows| {
-        let syntax = file.syntax;
-        for &id in syntax.table.ids_of_kind(kind_bits(Kind::Node(Node::Html))) {
-            let text = <&str>::from(FileViewService.written(&syntax, id)).trim_start();
-            if !text.starts_with(COMMENT_OPEN) {
-                continue;
+impl<I> FillItem for CommentItem<I>
+where
+    I: Instruments,
+{
+    type Instruments = I;
+    type Relation = Comment;
+    type File<'a> = MarkdownFile<'a, FileViews<I>, I>;
+
+    ryo_language::fills! {
+        method CommentItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut Self::File<'_>,
+            words: &mut Dictionary<I>,
+            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
+        ) {
+            let syntax = file.syntax;
+            for &id in syntax.table.ids_of_kind(kind_bits(Kind::Node(Node::Html))) {
+                let text = <&str>::from(FileViewService.written(&syntax, id)).trim_start();
+                if !text.starts_with(COMMENT_OPEN) {
+                    continue;
+                }
+                let inner = text.get(COMMENT_OPEN.len()..).unwrap_or_default();
+                let inner = inner.split(COMMENT_CLOSE).next().unwrap_or_default();
+                rows.write(CommentRow {
+                    id: FileViewService.node_cell(&syntax, id),
+                    text: FileViewService.word(words, NameText::from(inner)),
+                    file: syntax.file,
+                    span: FileViewService.span_at(&syntax, id),
+                    doc: Flag::Lowered,
+                });
             }
-            let inner = text.get(COMMENT_OPEN.len()..).unwrap_or_default();
-            let inner = inner.split(COMMENT_CLOSE).next().unwrap_or_default();
-            rows.write(CommentRow {
-                id: FileViewService.node_cell(&syntax, id),
-                text: FileViewService.word(words, NameText::from(inner)),
-                file: syntax.file,
-                span: FileViewService.span_at(&syntax, id),
-                doc: Flag::Lowered,
-            });
         }
     }
 }
