@@ -44,11 +44,11 @@ where
     }
 }
 
-/// Bind the selected inputs once and construct a walk for each reader.
+/// Bind the parser and the import-note token reader for each worker.
 pub(crate) fn build_walk<I, L, G>(
     instruments: I,
     language: impl Fn(I) -> L + Send + Sync + 'static,
-    names: impl Fn() -> G + Send + Sync + 'static,
+    import_tokens: impl Fn() -> G + Send + Sync + 'static,
 ) -> impl ryo_language::WalkFactoryServicePort<
     Worker: ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>,
 >
@@ -57,14 +57,20 @@ where
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     G: StringTokenServicePort + Send + Sync + 'static,
 {
-    move || build_worker(instruments.clone(), language(instruments.clone()), names())
+    move || {
+        build_worker(
+            instruments.clone(),
+            language(instruments.clone()),
+            import_tokens(),
+        )
+    }
 }
 
 /// Builds the concrete Go walk wired with its parser, notes codec, and measuring kit.
 fn build_worker<I>(
     instruments: I,
     language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    names: impl StringTokenServicePort + Send + Sync + 'static,
+    import_tokens: impl StringTokenServicePort + Send + Sync + 'static,
 ) -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>
 where
     I: Instruments,
@@ -82,7 +88,7 @@ where
                 crate::domain::pieces::service::PiecesService.arranger(instruments.clone()),
             ),
             notes: WalkNotes {
-                facts: crate::domain::fact_notes::factory::new(names, instruments.clone()),
+                facts: crate::domain::fact_notes::factory::new(import_tokens, instruments.clone()),
                 codec: postcard(instruments.clone()),
             },
             instruments,

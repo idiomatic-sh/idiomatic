@@ -20,10 +20,6 @@ use ryo_language::{
     ByteSlice, Count, FileId, Instruments, Offset, Position, WalkFactoryServicePort as _, finished,
     writer,
 };
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
-};
 
 type Input = &'static str;
 type Value = usize;
@@ -44,9 +40,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-/// Check both decoded import paths and the original escaped spellings.
+/// Only the complete import has a decodable path and original spelling.
 fn check(service: &impl FactNotesServicePort) {
-    let source = br#""f\x6dt""#;
+    let source = br#""f\x6dt" 0"#;
     let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut builder = writer(&mut table, Count::from(kinds().count()));
     let mut out = GoTreeWriter {
@@ -62,6 +58,11 @@ fn check(service: &impl FactNotesServicePort) {
     );
     out.leave(Offset::from(8_u32));
     out.leave(Offset::from(8_u32));
+    // A recovered import may contain a literal without any string token.
+    out.enter(Kind::Node(Node::ImportSpec), Offset::from(9_u32));
+    out.enter(Kind::Node(Node::BasicLit), Offset::from(9_u32));
+    out.leave(Offset::from(10_u32));
+    out.leave(Offset::from(10_u32));
     let built = finished(&mut builder);
     let tree = WalkedTree {
         table: built,
@@ -79,22 +80,16 @@ fn check(service: &impl FactNotesServicePort) {
     assert_eq!(service.noted(&tree), expected);
 }
 
-/// Record the token requests made by the selected worker.
-struct TracedNames {
-    /// The test caller observes the same count.
-    calls: Arc<AtomicUsize>,
-    /// Preserve the production reader's answers.
-    names: GoNamesService,
-}
+/// Model a syntax reader that cannot recover a string at the import site.
+struct MissingToken;
 
-impl StringTokenServicePort for TracedNames {
+impl StringTokenServicePort for MissingToken {
     fn string_token(
         &self,
-        tree: &WalkedTree<'_, impl Instruments>,
-        at: Position,
+        _tree: &WalkedTree<'_, impl Instruments>,
+        _at: Position,
     ) -> Option<Position> {
-        let _previous = self.calls.fetch_add(1, Ordering::Relaxed);
-        self.names.string_token(tree, at)
+        None
     }
 }
 
@@ -110,17 +105,14 @@ where
     note
 }
 
-/// Both workers must read the same specifier and skip the ordinary string.
+/// Change only the extractor's reader and observe the decoded worker output.
 fn check_reader_selection() {
-    let calls = Arc::new(AtomicUsize::new(0));
-    let observed = Arc::clone(&calls);
-    let traced =
-        crate::factory::build_walk(QuietKit, crate::domain::language::factory::new, move || {
-            TracedNames {
-                names: GoNamesService,
-                calls: Arc::clone(&observed),
-            }
-        });
+    let ordinary = crate::fixtures::contracts::walk();
+    let missing =
+        crate::factory::build_walk(QuietKit, crate::domain::language::factory::new, || {
+            MissingToken
+        })
+        .worker();
     let source = "package p\nimport \"fmt\"\nconst s = \"ignore\"\n";
     let expected = Note {
         imports: vec![ImportNote {
@@ -130,12 +122,20 @@ fn check_reader_selection() {
             text: ImportSpelling("\"fmt\"".into()),
         }],
     };
-    assert_eq!(
-        read_note(&crate::fixtures::contracts::walk(), source),
-        expected
-    );
-    assert_eq!(read_note(&traced.worker(), source), expected);
-    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert_eq!(read_note(&ordinary, source), expected);
+    assert!(read_note(&missing, source).imports.is_empty());
+
+    let raw = "package p\nimport . `net/http`\n";
+    let dot = Note {
+        imports: vec![ImportNote {
+            path: ImportPath("net/http".into()),
+            start: Offset::from(17_u32),
+            end: Offset::from(29_u32),
+            text: ImportSpelling(".`net/http`".into()),
+        }],
+    };
+    assert_eq!(read_note(&ordinary, raw), dot);
+    assert!(read_note(&missing, raw).imports.is_empty());
 }
 
 #[test]
