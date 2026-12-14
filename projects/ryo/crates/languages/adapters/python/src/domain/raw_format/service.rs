@@ -86,6 +86,8 @@ pub(super) struct RawFieldWriter<I, N> {
 impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::RawFormatServicePort
     for RawFieldWriter<I, N>
 {
+    type Nodes = N;
+
     fn field_rows(
         &self,
         mut strings: impl SegmentStream,

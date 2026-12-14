@@ -37,6 +37,9 @@ pub(crate) trait FormatSyntax {
 
 /// Project the grammar into the requested rows on demand.
 pub(crate) trait FormatSyntaxServicePort {
+    /// Node coordinates shared with the traversing reader.
+    type Nodes: crate::domain::node::interface::NodeServicePort;
+
     /// Stream all `FormatParse` rows.
     fn parse_rows(
         &self,

@@ -4,12 +4,14 @@
 use super::constants::PYTHON_SOURCE_WORD_COLUMNS;
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;
+use crate::domain::format_syntax::interface::FormatSyntaxServicePort;
 use crate::domain::indent_region::constants::INDENT_REGION;
 use crate::domain::indent_region::interface::IndentRegion as _;
 use crate::domain::labels::interface::{Labels as _, OrderedFieldNames as _};
 use crate::domain::labels::service::LabelsService;
 use crate::domain::language::constants::STUB_EXTENSION;
 use crate::domain::lexical_facts::constants::{BUILTIN_ATTRIBUTES, MODULE_GLOBALS};
+use crate::domain::literal_expression_parsing::interface::LiteralExpressionParsingServicePort;
 use crate::domain::model::interface::Model as _;
 use crate::domain::model::service::ModelService;
 use crate::domain::model_lexical::types::TypedTree;
@@ -25,6 +27,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::qualification::constants::{
     AMBIGUOUS, BUILTIN, BUILTIN_NAMES, LOCAL, UNRESOLVED,
 };
+use crate::domain::raw_format::interface::RawFormatServicePort;
 use crate::domain::relations::types::PythonFile;
 use crate::domain::relations::types::PythonWalkFile;
 use crate::domain::rendering::interface::Rendering as _;
@@ -52,6 +55,7 @@ use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::{PythonSourceKind, SyntaxSource, WalkOptions};
 use crate::settings::Settings;
 use crate::types::PythonPoint;
+use crate::types::WorkerNodes;
 use crate::types::{IndexedFile, PythonWalk};
 use crate::types::{PythonSemantics, SemanticProvider};
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkScratch, WalkUseCase};
@@ -139,7 +143,13 @@ impl<P> WalkProviderService<P> {
 }
 
 /// The ports the walk calls, which the edge injects.
-pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, A, E, H, R> {
+pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, A, E, H, R, D, P, T> {
+    /// Worker projection for formats.
+    pub(crate) formats: D,
+    /// Worker projection for raw fields.
+    pub(crate) raw_fields: P,
+    /// Worker projection for literal parses.
+    pub(crate) literal_parses: T,
     /// Interpolation rows for the standard format grammar.
     pub(crate) fstrings: <PythonSemantics as SemanticProvider<I>>::FStrings,
     /// Readers shared by direct and lazy file views.
@@ -331,7 +341,10 @@ impl<
     E,
     H: StringAnnotationsServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
-> WalkProviderServicePort for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R>>
+    D: FormatSyntaxServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
+    P: RawFormatServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
+    T: LiteralExpressionParsingServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
+> WalkProviderServicePort for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T>>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
@@ -520,9 +533,17 @@ impl<
     E,
     H: StringAnnotationsServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
+    D: FormatSyntaxServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
+    P: RawFormatServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
+    T: LiteralExpressionParsingServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
     V,
 > WalkUseCase
-    for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R>>, V>
+    for WalkUseCaseImpl<
+        '_,
+        '_,
+        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T>>,
+        V,
+    >
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
@@ -532,7 +553,9 @@ where
     B: BraceFormatPort,
     F: FormatSyntaxPort,
     L: LiteralExpressionPort,
-    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R>>>,
+    V: ParsedVisitServicePort<
+        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T>>,
+    >,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;
@@ -679,7 +702,10 @@ impl<
     E,
     H: StringAnnotationsServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
-> WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R>>
+    D: FormatSyntaxServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
+    P: RawFormatServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
+    T: LiteralExpressionParsingServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
+> WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T>>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
@@ -1021,7 +1047,10 @@ impl<
     E,
     H: StringAnnotationsServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
-> WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R>>
+    D: FormatSyntaxServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
+    P: RawFormatServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
+    T: LiteralExpressionParsingServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
+> WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T>>
 {
     /// Readers shared by lazy and direct views.
     const fn direct(&self) -> &PythonWalk<I, R> {
@@ -1149,8 +1178,13 @@ impl<
     E,
     H: StringAnnotationsServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
-> ryo_language::SyntaxRenderer<WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R>>>
-    for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R>>
+    D: FormatSyntaxServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
+    P: RawFormatServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
+    T: LiteralExpressionParsingServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
+>
+    ryo_language::SyntaxRenderer<
+        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T>>,
+    > for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T>>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
@@ -1193,7 +1227,10 @@ impl<
     E,
     H: StringAnnotationsServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
-> Fillers for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R>>
+    D: FormatSyntaxServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
+    P: RawFormatServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
+    T: LiteralExpressionParsingServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
+> Fillers for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T>>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
@@ -1268,7 +1305,7 @@ where
     ) -> Fill {
         let reader = FormatReader::new(
             file.format_syntax,
-            self.direct().fills.formats(),
+            &self.ports.formats,
             &self.direct().nodes,
         );
         reader.fill_parse(&mut IndexedGuard::from(file), words, rows);
@@ -1284,7 +1321,7 @@ where
     ) -> Fill {
         let reader = FormatReader::new(
             file.format_syntax,
-            self.direct().fills.formats(),
+            &self.ports.formats,
             &self.direct().nodes,
         );
         reader.fill_field(&mut IndexedGuard::from(file), words, rows);
@@ -1317,7 +1354,7 @@ where
     ) -> Fill {
         let reader = LiteralExpressionReader::new(
             file.literal_expression,
-            self.direct().fills.literal_parses(),
+            &self.ports.literal_parses,
             &self.direct().nodes,
             &self.direct().literals,
         );
@@ -1353,7 +1390,7 @@ where
             nodes: &self.direct().nodes,
             literals: &self.direct().literals,
             port,
-            writer: self.direct().fills.raw_fields(),
+            writer: &self.ports.raw_fields,
         }
         .fill_field(&mut IndexedGuard::from(file), words, rows);
         Fill::Written(FillExtent::Whole)

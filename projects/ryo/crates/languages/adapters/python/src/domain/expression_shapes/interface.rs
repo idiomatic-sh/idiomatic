@@ -20,6 +20,14 @@ pub(crate) trait ExpressionShapesServicePort {
         class: ryo_language::Position,
     ) -> Option<ryo_language::ExpressionShapeRow>;
 
+    /// Resolve the key and emit its projection using one coordinate system.
+    fn keyed_shape(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        key: ryo_language::CellWord,
+        classes: &[Option<ryo_language::Position>],
+    ) -> Option<ryo_language::ExpressionShapeRow>;
+
     /// Emit the complete result of one file request.
     fn expression_shape_rows(
         &self,

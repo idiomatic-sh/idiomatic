@@ -57,6 +57,15 @@ fn check(service: &impl ExpressionShapesServicePort) {
 
 #[test]
 fn succeeds() {
+    crate::fixtures::contracts::projection_point::<ryo_language::ExpressionShape>(
+        "ryo_python::domain::expression_shapes::service::ExpressionShapeWriter.expression_shape_rows",
+        "expression_shape",
+        ryo_language::FillExtent::Asked,
+        &[(
+            "input.py",
+            include_str!("../../../tests/fixtures/relations/expression_shape/input.py"),
+        )],
+    );
     check(&super::factory::new(
         crate::domain::node::factory::new(),
         crate::fixtures::contract::QuietKit,

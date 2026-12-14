@@ -29,6 +29,9 @@ pub(crate) trait SegmentStream {
 
 /// Write a complete raw field request.
 pub(crate) trait RawFormatServicePort {
+    /// Node coordinates shared with the traversing reader.
+    type Nodes: crate::domain::node::interface::NodeServicePort;
+
     /// Group fields by literal and preserve segment order and ordinal.
     fn field_rows(
         &self,

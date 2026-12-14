@@ -100,6 +100,15 @@ fn check(service: &impl ExpressionTypesServicePort) {
 
 #[test]
 fn succeeds() {
+    crate::fixtures::contracts::projection_point::<ryo_language::ExpressionType>(
+        "ryo_python::domain::expression_types::service::ExpressionTypeWriter.expression_type_rows",
+        "expression_type",
+        ryo_language::FillExtent::Asked,
+        &[(
+            "input.py",
+            include_str!("../../../tests/fixtures/relations/expression_type/input.py"),
+        )],
+    );
     check(&super::factory::new(
         crate::domain::node::factory::new(),
         crate::fixtures::contract::QuietKit,

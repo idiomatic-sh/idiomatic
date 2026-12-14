@@ -1,6 +1,9 @@
 //! The contracts of the language over its own ports, for this provider's own unit tests.
 
 use super::contract::QuietKit;
+use crate::domain::format_syntax::interface::FormatSyntaxServicePort;
+use crate::domain::literal_expression_parsing::interface::LiteralExpressionParsingServicePort;
+use crate::domain::raw_format::interface::RawFormatServicePort;
 use crate::inbound::use_cases::walk::use_case::{WalkPorts, WalkProviderService};
 use crate::outbound::brace_format::interface::BraceFormatPort;
 use crate::outbound::format_syntax::interface::FormatSyntaxPort;
@@ -8,6 +11,7 @@ use crate::outbound::literal_expression::interface::LiteralExpressionPort;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::settings::Settings;
+use crate::types::WorkerNodes;
 use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::project::interface::{PerFileProject, ProjectUseCase};
 
@@ -33,24 +37,28 @@ where
     )
 }
 
+/// Keep the worker's selected ports visible to tests of indexed file views.
+type FixtureWalk<S, N, B, F, L, A, E, H, R, D, P, T> =
+    WalkProviderService<WalkPorts<S, N, QuietKit, B, F, L, A, E, H, R, D, P, T>>;
+
 /// Builds the concrete `WalkProviderServicePort` over Python's default parser settings and quiet instruments.
 #[must_use = "caller walks Python files through this use case"]
-pub(crate) fn walk() -> WalkProviderService<
-    WalkPorts<
-        impl SyntaxOutboundPort<QuietKit>,
-        impl NotesPort,
-        QuietKit,
-        impl BraceFormatPort,
-        impl FormatSyntaxPort,
-        impl LiteralExpressionPort,
-        impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-        impl crate::domain::fact_notes::interface::FactNotesServicePort,
-        impl crate::domain::string_annotations::interface::StringAnnotationsServicePort
-        + Send
-        + Sync
-        + 'static,
-        impl crate::inbound::use_cases::walk::readers::fills::interface::FillsServicePort<QuietKit>,
-    >,
+pub(crate) fn walk() -> FixtureWalk<
+    impl SyntaxOutboundPort<QuietKit>,
+    impl NotesPort,
+    impl BraceFormatPort,
+    impl FormatSyntaxPort,
+    impl LiteralExpressionPort,
+    impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+    impl crate::domain::fact_notes::interface::FactNotesServicePort,
+    impl crate::domain::string_annotations::interface::StringAnnotationsServicePort
+    + Send
+    + Sync
+    + 'static,
+    impl crate::inbound::use_cases::walk::readers::fills::interface::FillsServicePort<QuietKit>,
+    impl FormatSyntaxServicePort<Nodes = WorkerNodes<QuietKit>> + Send + Sync + 'static,
+    impl RawFormatServicePort<Nodes = WorkerNodes<QuietKit>> + Send + Sync + 'static,
+    impl LiteralExpressionParsingServicePort<Nodes = WorkerNodes<QuietKit>> + Send + Sync + 'static,
 > {
     WalkProviderService::new(crate::factory::worker_ports(
         QuietKit,
@@ -220,4 +228,26 @@ pub(crate) fn projection_words() -> ryo_language::Dictionary<QuietKit> {
         &ryo_language::DictionaryFactory::new(QuietKit),
         &ryo_language::FrozenDictionary::default(),
     )
+}
+
+/// Verify every captured row and the nested writer on the production worker recorder.
+pub(crate) fn projection_point<Item>(
+    name: &'static str,
+    relation: &'static str,
+    extent: ryo_language::FillExtent,
+    files: &'static [(&'static str, &'static str)],
+) where
+    Item: ryo_language::RelationsItem,
+    ryo_language::CatalogMembership: From<[Item; 0]>,
+{
+    use crate::domain::relations::collections::relations::fixtures::contract::{self, Source};
+    let point = ryo_replay::PointProbe::new(name);
+    let reader = probe(point.worker(), point.storage());
+    let source = Source::Fixture(files, crate::fixtures::relations::named(relation));
+    let count = contract::check_extent(source, extent, |path, text| {
+        point
+            .verify_once(|| reader.reading::<Item>(path, text))
+            .expect("one nested writer on the worker")
+    });
+    assert!(count > 0, "{name} must exercise row projection");
 }

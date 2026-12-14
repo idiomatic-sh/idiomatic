@@ -4,9 +4,12 @@ use super::interface::LiteralExpressionParsingServicePort;
 use crate::domain::node::interface::NodeServicePort;
 
 /// Bind syntax access and recording once per worker.
-pub(crate) fn new(
-    nodes: impl NodeServicePort + Send + Sync + 'static,
+pub(crate) fn new<N>(
+    nodes: N,
     instruments: impl ryo_language::Instruments,
-) -> impl LiteralExpressionParsingServicePort + Send + Sync + 'static {
+) -> impl LiteralExpressionParsingServicePort<Nodes = N> + Send + Sync + 'static
+where
+    N: NodeServicePort + Send + Sync + 'static,
+{
     super::service::LiteralParseWriter { instruments, nodes }
 }

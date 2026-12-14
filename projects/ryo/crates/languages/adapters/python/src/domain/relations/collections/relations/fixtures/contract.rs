@@ -19,7 +19,16 @@ pub(crate) enum Source {
 
 /// Assert the answer for every file and compare complete tables without dropping duplicates.
 pub(crate) fn check(source: Source, read: impl Fn(&str, &str) -> Reading) -> usize {
-    let complete = FactAnswer::Answered(FillExtent::Asked);
+    check_extent(source, FillExtent::Asked, read)
+}
+
+/// Require the precise extent promised by the selected provider operation.
+pub(crate) fn check_extent(
+    source: Source,
+    extent: FillExtent,
+    read: impl Fn(&str, &str) -> Reading,
+) -> usize {
+    let complete = FactAnswer::Answered(extent);
     let (mut actual, mut expected) = match source {
         Source::Fixture(files, reference) => {
             let mut visits = files.iter().map(|&(name, text)| {

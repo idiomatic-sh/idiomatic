@@ -29,6 +29,17 @@ pub(crate) trait ExpressionTypesServicePort {
         rows: &mut impl ryo_language::Rows<ryo_language::ExpressionTypeRow>,
     );
 
+    /// Resolve the key and emit its projection using one coordinate system.
+    fn keyed_types(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        key: ryo_language::CellWord,
+        types: &[Resolution],
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        memo: &mut FixedWords,
+        rows: &mut impl ryo_language::Rows<ryo_language::ExpressionTypeRow>,
+    );
+
     /// Emit the complete result of one file request.
     fn expression_type_rows(
         &self,

@@ -150,6 +150,8 @@ pub(super) struct PercentWriter<I, N> {
 impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::FormatSyntaxServicePort
     for PercentWriter<I, N>
 {
+    type Nodes = N;
+
     fn parse_rows(
         &self,
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,

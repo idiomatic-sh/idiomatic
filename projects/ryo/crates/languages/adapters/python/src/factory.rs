@@ -1,6 +1,8 @@
 //! Link or register this provider with caller-supplied dependencies.
 
+use crate::domain::format_syntax::interface::FormatSyntaxServicePort;
 use crate::domain::lexical_facts::interface::LexicalFactsServicePort;
+use crate::domain::literal_expression_parsing::interface::LiteralExpressionParsingServicePort;
 use crate::domain::literal_facts::service::LiteralWriter;
 use crate::domain::model_declarations::interface::ModelDeclarations;
 use crate::domain::model_declarations::service::ModelDeclarationsService;
@@ -22,8 +24,10 @@ use crate::domain::model_schedule::service::ModelScheduleService;
 use crate::domain::model_view::types::ModelBuilder;
 use crate::domain::name_facts::service::CallArgumentWriter;
 use crate::domain::numeric_literals::service::NumericLiteralWriter;
+use crate::domain::raw_format::interface::RawFormatServicePort;
 use crate::domain::relations::collections::relations;
 use crate::domain::standard_library::service::StandardImportWriter;
+use crate::types::WorkerNodes;
 use std::sync::Arc;
 
 use crate::types::{PythonSemantics, SemanticProvider};
@@ -147,13 +151,7 @@ where
     let readers = relation_readers(instruments.clone(), nodes, literals.clone(), lexical);
     crate::types::PythonWalk {
         nodes,
-        fills: fills::factory::new(
-            instruments.clone(),
-            readers,
-            crate::domain::format_syntax::factory::new(nodes, instruments.clone()),
-            crate::domain::raw_format::factory::new(nodes, instruments.clone()),
-            crate::domain::literal_expression_parsing::factory::new(nodes, instruments.clone()),
-        ),
+        fills: fills::factory::new(instruments.clone(), readers),
         literals,
         instruments,
     }
@@ -273,12 +271,10 @@ where
         constant_key: relations::constant_key::factory::new(kit.clone(), nodes),
         expression_shape: relations::expression_shape::factory::new(
             kit.clone(),
-            nodes,
             crate::domain::expression_shapes::factory::new(nodes, kit.clone()),
         ),
         expression_type: relations::expression_type::factory::new(
             kit.clone(),
-            nodes,
             crate::domain::expression_types::factory::new(nodes, kit.clone()),
         ),
         function: relations::function::factory::new(kit.clone(), nodes),
@@ -355,6 +351,9 @@ pub(crate) fn worker_ports<I, A>(
     + Sync
     + 'static,
     impl FillsServicePort<I>,
+    impl FormatSyntaxServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
+    impl RawFormatServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
+    impl LiteralExpressionParsingServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
 >
 where
     I: Instruments,
@@ -363,6 +362,12 @@ where
     let builder = model_builder(instruments.clone());
     let lexical = lexical_facts(nodes, instruments.clone());
     WalkPorts {
+        formats: crate::domain::format_syntax::factory::new(nodes, instruments.clone()),
+        raw_fields: crate::domain::raw_format::factory::new(nodes, instruments.clone()),
+        literal_parses: crate::domain::literal_expression_parsing::factory::new(
+            nodes,
+            instruments.clone(),
+        ),
         fstrings: crate::domain::standard_format_spec::service::FStringWriter::new(
             nodes,
             crate::domain::spec_facts::service::SpecFactsService::new(nodes, instruments.clone()),

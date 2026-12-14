@@ -37,8 +37,13 @@ pub(crate) struct LiteralExpressionReader<'p, L, W, G, T> {
     port: &'p L,
 }
 
-impl<'p, L, W: LiteralExpressionParsingServicePort, G: NodeServicePort, T: WriteLiteralFacts>
-    LiteralExpressionReader<'p, L, W, G, T>
+impl<
+    'p,
+    L,
+    W: LiteralExpressionParsingServicePort<Nodes = G>,
+    G: NodeServicePort,
+    T: WriteLiteralFacts,
+> LiteralExpressionReader<'p, L, W, G, T>
 where
     L: LiteralExpressionPort,
 {

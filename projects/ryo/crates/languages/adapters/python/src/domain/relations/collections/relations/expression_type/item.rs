@@ -8,21 +8,18 @@ use crate::domain::model_view::types::PartState;
 /// The reason incomplete parser payloads cannot establish basic types.
 use super::constants::INCOMPLETE;
 /// Reads inferred expression classifications on demand.
-pub(super) struct ExpressionTypeItem<I, G, W> {
+pub(super) struct ExpressionTypeItem<I, W> {
     /// Recorder selected by the worker.
     instruments: I,
-    /// Worker-selected nodes.
-    nodes: G,
     /// Worker-selected writer.
     writer: W,
 }
 
-impl<I, G, W> ExpressionTypeItem<I, G, W> {
+impl<I, W> ExpressionTypeItem<I, W> {
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I, nodes: G, writer: W) -> Self {
+    pub(super) const fn new(instruments: I, writer: W) -> Self {
         Self {
             instruments,
-            nodes,
             writer,
         }
     }
@@ -67,9 +64,8 @@ fn typed(
 // type the file's types give it.
 impl<
     I: ryo_language::Instruments,
-    G: crate::domain::node::interface::NodeServicePort,
     W: crate::domain::expression_types::interface::ExpressionTypesServicePort,
-> ryo_language::FillItem for ExpressionTypeItem<I, G, W>
+> ryo_language::FillItem for ExpressionTypeItem<I, W>
 {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
@@ -91,9 +87,8 @@ impl<
 
 impl<
     I: ryo_language::Instruments,
-    G: crate::domain::node::interface::NodeServicePort,
     W: crate::domain::expression_types::interface::ExpressionTypesServicePort,
-> ryo_language::KeyedFillItem for ExpressionTypeItem<I, G, W>
+> ryo_language::KeyedFillItem for ExpressionTypeItem<I, W>
 {
     ryo_language::fills! {
         method ExpressionTypeItem, self, kit = &self.instruments;
@@ -101,13 +96,7 @@ impl<
         key(ryo_language::Column::ExpressionType(ryo_language::ExpressionTypeColumn::Id)) |file, words, key, rows| {
             told_incomplete(file, rows);
             typed(file);
-            let Some(place) = self.nodes.keyed_place(file.syntax.file, file.syntax.tree, key) else {
-                return;
-            };
-            if let Some(found) = file.buffers.types.get(usize::from(self.nodes.index_of(place))) {
-                let id = self.nodes.table_id(file.syntax.tree.segments, place);
-                self.writer.type_rows(&file.syntax, words, &mut file.model.words.get_mut().fixed, id, found, rows);
-            }
+            self.writer.keyed_types(&file.syntax,key,&file.buffers.types,words,&mut file.model.words.get_mut().fixed,rows);
         }
     }
 }

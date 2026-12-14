@@ -226,6 +226,24 @@ impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::Express
         }
     }
 
+    fn keyed_types(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        key: ryo_language::CellWord,
+        types: &[Resolution],
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        memo: &mut FixedWords,
+        rows: &mut impl ryo_language::Rows<ryo_language::ExpressionTypeRow>,
+    ) {
+        let Some(place) = self.nodes.keyed_place(file.file, file.tree, key) else {
+            return;
+        };
+        if let Some(found) = types.get(usize::from(self.nodes.index_of(place))) {
+            let id = self.nodes.table_id(file.tree.segments, place);
+            self.type_rows(file, words, memo, id, found, rows);
+        }
+    }
+
     fn expression_type_rows(
         &self,
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,

@@ -261,7 +261,7 @@ pub(crate) struct RawFieldReader<'p, F, W, G, T> {
 impl<F, W, G: NodeServicePort, T: WriteLiteralFacts> RawFieldReader<'_, F, W, G, T>
 where
     F: FormatSyntaxPort,
-    W: RawFormatServicePort,
+    W: RawFormatServicePort<Nodes = G>,
 {
     /// Reuse the file's scratch buffers without staging the parsed file.
     pub(crate) fn fill_field(

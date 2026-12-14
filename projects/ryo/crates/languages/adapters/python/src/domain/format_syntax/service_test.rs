@@ -80,6 +80,24 @@ fn check(service: &impl FormatSyntaxServicePort) {
 
 #[test]
 fn succeeds() {
+    crate::fixtures::contracts::projection_point::<ryo_language::FormatParse>(
+        "ryo_python::domain::format_syntax::service::PercentWriter.parse_rows",
+        "format_parse",
+        ryo_language::FillExtent::Whole,
+        &[(
+            "input.py",
+            include_str!("../../../tests/fixtures/relations/format_parse/input.py"),
+        )],
+    );
+    crate::fixtures::contracts::projection_point::<ryo_language::FormatField>(
+        "ryo_python::domain::format_syntax::service::PercentWriter.field_rows",
+        "format_field",
+        ryo_language::FillExtent::Whole,
+        &[(
+            "input.py",
+            include_str!("../../../tests/fixtures/relations/format_field/input.py"),
+        )],
+    );
     check(&super::factory::new(
         crate::domain::node::factory::new(),
         crate::fixtures::contract::QuietKit,

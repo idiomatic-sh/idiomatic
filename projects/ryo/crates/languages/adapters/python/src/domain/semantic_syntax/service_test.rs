@@ -59,6 +59,15 @@ fn check(service: &impl SemanticSyntaxServicePort) {
 
 #[test]
 fn succeeds() {
+    crate::fixtures::contracts::projection_point::<ryo_language::EmbeddedExpression>(
+        "ryo_python::domain::semantic_syntax::service::EmbeddedExpressionWriter.embedded_rows",
+        "embedded_expression",
+        ryo_language::FillExtent::Asked,
+        &[(
+            "input.py",
+            include_str!("../../../tests/fixtures/relations/embedded_expression/input.py"),
+        )],
+    );
     check(&super::factory::new(
         crate::domain::node::factory::new(),
         crate::fixtures::contract::QuietKit,

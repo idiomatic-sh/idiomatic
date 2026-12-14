@@ -13,6 +13,9 @@ pub(crate) trait LiteralExpressionParsing {
 
 /// Stream the requested facts in syntax order.
 pub(crate) trait LiteralExpressionParsingServicePort {
+    /// Node coordinates shared with the traversing reader.
+    type Nodes: crate::domain::node::interface::NodeServicePort;
+
     /// Emit the complete result of one file request.
     fn parse_rows(
         &self,

@@ -10,21 +10,18 @@ use crate::types::IndexedFile;
 use crate::domain::expression_shapes::constants::INCOMPLETE;
 use crate::domain::shape_facts::types::ShapeBuild;
 /// One class per original Python expression occurrence.
-pub(super) struct ExpressionShapeItem<I, G, W> {
+pub(super) struct ExpressionShapeItem<I, W> {
     /// Recorder selected by the worker.
     instruments: I,
-    /// Worker-selected nodes.
-    nodes: G,
     /// Worker-selected writer.
     writer: W,
 }
 
-impl<I, G, W> ExpressionShapeItem<I, G, W> {
+impl<I, W> ExpressionShapeItem<I, W> {
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I, nodes: G, writer: W) -> Self {
+    pub(super) const fn new(instruments: I, writer: W) -> Self {
         Self {
             instruments,
-            nodes,
             writer,
         }
     }
@@ -80,9 +77,8 @@ fn shaped(
 // class the file's shapes give it.
 impl<
     I: ryo_language::Instruments,
-    G: crate::domain::node::interface::NodeServicePort,
     W: crate::domain::expression_shapes::interface::ExpressionShapesServicePort,
-> ryo_language::FillItem for ExpressionShapeItem<I, G, W>
+> ryo_language::FillItem for ExpressionShapeItem<I, W>
 {
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
@@ -110,9 +106,8 @@ impl<
 
 impl<
     I: ryo_language::Instruments,
-    G: crate::domain::node::interface::NodeServicePort,
     W: crate::domain::expression_shapes::interface::ExpressionShapesServicePort,
-> ryo_language::KeyedFillItem for ExpressionShapeItem<I, G, W>
+> ryo_language::KeyedFillItem for ExpressionShapeItem<I, W>
 {
     ryo_language::fills! {
         method ExpressionShapeItem, self, kit = &self.instruments;
@@ -126,12 +121,7 @@ impl<
                 rows.partial(ryo_language::ReportText::from(STORAGE_REFUSED), ryo_language::Missing::Any);
                 return;
             }
-            let found = self.nodes.keyed_id(file.syntax.file, key).and_then(|id| {
-                let place = self.nodes.place_of_id(file.syntax.tree, id)?;
-                let class = file.buffers.shapes.classes.get(usize::from(self.nodes.index_of(place))).copied().flatten()?;
-                self.writer.shape_row(&file.syntax, id, class)
-            });
-            if let Some(row) = found {
+            if let Some(row) = self.writer.keyed_shape(&file.syntax, key, &file.buffers.shapes.classes) {
                 rows.write(row);
             }
         }

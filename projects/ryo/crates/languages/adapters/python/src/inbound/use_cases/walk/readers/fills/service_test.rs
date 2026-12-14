@@ -64,13 +64,7 @@ fn succeeds() {
         literals,
         crate::factory::lexical_facts(nodes, QuietKit),
     );
-    check(&super::factory::new(
-        QuietKit,
-        readers,
-        crate::domain::format_syntax::factory::new(nodes, QuietKit),
-        crate::domain::raw_format::factory::new(nodes, QuietKit),
-        crate::domain::literal_expression_parsing::factory::new(nodes, QuietKit),
-    ));
+    check(&super::factory::new(QuietKit, readers));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 

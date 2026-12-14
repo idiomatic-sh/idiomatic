@@ -57,6 +57,15 @@ fn check(service: &impl LiteralExpressionParsingServicePort) {
 
 #[test]
 fn succeeds() {
+    crate::fixtures::contracts::projection_point::<ryo_language::LiteralExpressionParse>(
+        "ryo_python::domain::literal_expression_parsing::service::LiteralParseWriter.parse_rows",
+        "literal_expression_parse",
+        ryo_language::FillExtent::Whole,
+        &[(
+            "input.py",
+            include_str!("../../../tests/fixtures/relations/literal_expression_parse/input.py"),
+        )],
+    );
     check(&super::factory::new(
         crate::domain::node::factory::new(),
         crate::fixtures::contract::QuietKit,

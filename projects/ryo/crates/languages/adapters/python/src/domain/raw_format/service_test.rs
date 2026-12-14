@@ -75,6 +75,15 @@ fn check(service: &impl RawFormatServicePort) {
 
 #[test]
 fn succeeds() {
+    crate::fixtures::contracts::projection_point::<ryo_language::RawFormatField>(
+        "ryo_python::domain::raw_format::service::RawFieldWriter.field_rows",
+        "raw_format_field",
+        ryo_language::FillExtent::Whole,
+        &[(
+            "input.py",
+            include_str!("../../../tests/fixtures/relations/raw_format_field/input.py"),
+        )],
+    );
     check(&super::factory::new(
         crate::domain::node::factory::new(),
         crate::fixtures::contract::QuietKit,

@@ -68,6 +68,21 @@ impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::Express
         })
     }
 
+    fn keyed_shape(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        key: ryo_language::CellWord,
+        classes: &[Option<ryo_language::Position>],
+    ) -> Option<ryo_language::ExpressionShapeRow> {
+        let id = self.nodes.keyed_id(file.file, key)?;
+        let place = self.nodes.place_of_id(file.tree, id)?;
+        let class = classes
+            .get(usize::from(self.nodes.index_of(place)))
+            .copied()
+            .flatten()?;
+        self.shape_row(file, id, class)
+    }
+
     fn expression_shape_rows(
         &self,
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,

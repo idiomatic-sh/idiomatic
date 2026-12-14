@@ -23,7 +23,7 @@ pub(crate) struct FormatReader<'p, F, W, G> {
     writer: &'p W,
 }
 
-impl<'p, P, W: FormatSyntaxServicePort, G: NodeServicePort> FormatReader<'p, P, W, G>
+impl<'p, P, W: FormatSyntaxServicePort<Nodes = G>, G: NodeServicePort> FormatReader<'p, P, W, G>
 where
     P: FormatSyntaxPort,
 {
