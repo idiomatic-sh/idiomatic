@@ -27,6 +27,18 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Validate the numbered walk at the schema boundary · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [55529ce39](https://github.com/idiomatic-sh/idiomatic/commit/55529ce39) on [#957](https://github.com/idiomatic-sh/idiomatic/pull/957). NumberedWalk::try_from takes the worker factory, dictionaries, a one-use function that selects a table, and instruments. The schema validates and freezes the vocabulary before table selection. A module-private constructor binds the registration worker and its dependencies. |
+| Review | TM rejected the intermediate CheckedWalk design because its public record carried three collaborators. That record and export are gone. CheckedVocabulary holds only the vocabulary and frozen dictionary. The link macro calls the supplied registrar inside that function. The Pending conversion requires Self::Table. Direct callers can supply another instance of that type. |
+| API | Breaking Rust API change. Import `ryo_language::NumberedWalk` instead of the nested `walk::concepts::numbered::types` path and call `try_from` instead of the public fallible `new`. The link macro still reports FixedNamesError. Updated the crate example, language design and repository callers. |
+| Local | Opus requested failure checks at the public macro and in the checked conversion. Empty and duplicate names never select a table or publish a registration. The success control selects exactly one table. All 821 tests, formatting and strict all-feature Clippy passed across language, engine, query, CLI and SDK. |
+| Integration | Asymptote 0.2.4 ran cargo-fmt, cargo-clippy, operator-baseline, component-replays, replay-audit, port-contracts, collection-contracts and memory-allocation on the same Ryo sources. All eight passed, with 12 held metrics. This selection excludes component timings and public API checks. |
+| Workspace | TM found 9,062 violations (0 net cleared since #957, 6,189 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 3 findings and added 3. Suppressions moved from 31 to 30. The fallible-constructor suppression is gone. The same three dependency findings on the walk moved from types.rs to schema.rs. No public surface reduction is credited here. The remaining 30 suppressions cover 16 file lengths, 12 uses of dyn and two static interfaces. |
+| Remote | [#957 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49397600368) is pending. [#952](https://github.com/idiomatic-sh/idiomatic/actions/runs/49385051336/job/151993959328) and [#953](https://github.com/idiomatic-sh/idiomatic/actions/runs/49387491632/job/152002622233) failed signature checks and the public consumer check (3,351 findings in each feature configuration). #952 also reported 25 timing failures including TypeScript comment reads and walks. |
+
 ### Restrict each manifest reader to its declared relation · 2026-12-14
 
 | Evidence | Result |
