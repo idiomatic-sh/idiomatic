@@ -27,6 +27,45 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Bind normalization and logical merge through planner service contracts · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [5ea9a0436](https://github.com/idiomatic-sh/idiomatic/commit/5ea9a0436) on [#965](https://github.com/idiomatic-sh/idiomatic/pull/965). The canonical service supplies ordered predicates, alias normalization and projection rewrites through typed contracts. The selected catalog, operators and recorder bind to the private merge service through its factory. Its session interface returns an opaque port. |
+| Review | Opus flagged a concrete return type and a recorder accessor in the initial design. Both are gone. A second review checked singleton source selection, unwritten aliases and scope promotion. Ordering comparisons are private implementation helpers. The canonical contract has one root. |
+| Proof | All 147 planner tests passed. The suite checks the empty-shape and multi-source cases, real stored aliases, equal node IDs across different bindings and scope promotion. The production replay runner exercised six workflow operations and 51 component operations. The audit challenged 228 captures. |
+| Limits | The public LowerParts graph still chooses the standard normalization and merge implementation internally. Alternate normalization can be bound at the merge factory. The external caller cannot yet supply it through LowerParts. A rewritten rule constructs a borrowed session from existing parts. Debug output groups dependencies under parts. No runtime speed claim. |
+| Integration | Asymptote passed all ten selected checks on the assembled code. Formatting, Clippy, documentation, doctests, the operator baseline, component replays, replay audits, port contracts, collection contracts and memory allocations reported zero new issues and zero regressions, with 12 measures held. This excludes the failing workspace architecture and API gates and does not establish timing parity. |
+| Public contracts | The assembled code failed both default and all-feature checks across 24 libraries. Each reported 3,220 public contract violations, 13 factory violations and 4,221 signature references outside their contracts. Compared with #963 the first two counts held steady and the last fell by 17. Two old public ShapePreparationService paths disappeared and two ShapesServicePort paths appeared. |
+| Earlier CI | [#956](https://github.com/idiomatic-sh/idiomatic/actions/runs/49396602877/job/152034983488) failed five timing comparisons and [#958](https://github.com/idiomatic-sh/idiomatic/actions/runs/49399145853/job/152044120833) failed twelve. Both failed consumer and signature checks under both feature configurations. |
+| Remaining findings | Of 13 new findings, six concern construction of LowerParts and one concerns its implementation name. Three tests repeat the normalization point name. Two items in canonical/types.rs carry behavior and that file lacks the required behavioral proof. Move those operations onto the service and finish composition through the selected port. No rule was suppressed. |
+| Workspace | TM found 8,736 violations (18 net cleared since #965, 6,515 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 31 findings and added 13. Suppressions moved from 30 to 30. |
+| Remote | [#965 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49412724063) was in progress when this checkpoint was written. Workspace public contracts and component timings remain open. |
+
+### Bind Rust shape and module fact readers to the worker · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [54dc51d5b](https://github.com/idiomatic-sh/idiomatic/commit/54dc51d5b) on [#964](https://github.com/idiomatic-sh/idiomatic/pull/964). Private component factories bind module facts and shape readers. Rust supplies a narrow interning operation backed by the selected file view. The shared language factory can build a measured shape index independently of project inputs. |
+| Breaking API | Replace ShapePreparationService and Shapes.prepare_shapes with factory::new(kit).shapes() through ProjectInputsServicePort. Use ShapesServicePort for preparation. The service owns the instruments and can be retained by a worker. |
+| Review | Opus questioned whether index preparation was billed to the selector. All four corpora produced one call for each separate replay. The reported wall and thread CPU numbers matched their own named points exactly, including when the returned service built the index to verify the representatives. The existing index clock stayed unchanged. |
+| Local | Formatting, strict Clippy, 352 unit tests, 18 shared contracts, eight Rust points tests, conformance and doctests passed. The first language audit reported a capture mismatch while manifests were being edited. A clean rerun on the stable manifests verified all 108 language and 85 Rust captures including wrong-answer controls. |
+| Finding comparison | All 20 removed findings disappeared without adding any new ones. The public API change still requires downstream migration. |
+| Workspace | TM found 8,754 violations (20 net cleared since #964, 6,497 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 20 findings and added 0. Suppressions moved from 30 to 30. |
+| Remote | [#964 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49412679954) was in progress when this checkpoint was written. Workspace public contracts and component timings remain open. |
+
+### Inject Python package, dependency and workspace behavior · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [9122d268b](https://github.com/idiomatic-sh/idiomatic/commit/9122d268b) on [#963](https://github.com/idiomatic-sh/idiomatic/pull/963). Bind the package reader, dependency reader and workspace matcher when assembling the project. The manifest adapters share these choices. Resolve only requested row families and emit them through the standard typed manifest items. |
+| Correctness | Opus raised a stale ID risk. The grouped path borrows the same request for resolve and emission, then discards the derived rows. The per-file path supports namespace membership only. The repeated-request regression changes the inventory and demand. A second test changes the normalization policy and checks the resulting dependency. |
+| Review | Workspace patterns now accept borrowed entries without importing package types. Keep the two independently measured membership operations when both relations are requested. A reader uses the instruments bound to its project. The existing replay names stay stable. The three derived row families may now be live together during emission. No speed or memory improvement is claimed. |
+| Local | Formatting, strict all-target Clippy and the provider suite including 151 unit tests passed. The independent runner verified 192 component operations and the audit verified 192 captures and wrong-answer controls. After review, four focused case runners, formatting and strict Clippy passed on the final service revision. The extended factory regression verifies all three requested and unrequested relations and exact recorder counts across three requests. |
+| Remaining findings | Four new findings remain. The Poetry, Pipenv and PEP 621 adapters have identical dependency fields. Package dependency emission still constructs SymbolTableService locally. Move interning behind the selected service and resolve the shared adapter shape without suppressions. |
+| Workspace | TM found 8,774 violations (97 net cleared since #963, 6,477 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 101 findings and added 4. Suppressions moved from 30 to 30. |
+| Remote | [#963 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49410948333) was in progress when this checkpoint was written. Workspace public contracts and component timings remain open. |
+
 ### Give planner contract types one import path · 2026-12-14
 
 | Evidence | Result |
