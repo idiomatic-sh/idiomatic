@@ -8,7 +8,7 @@ use ryo_plan::{
     DeclaredShape, Lower as _, LowerRequest, LowerService, PackPrograms, PackRule, Plan, PlanError,
     RuleContext, RuleId, RuleRole, WrittenText,
 };
-use ryo_relations::{KindVocabularies, KindVocabulary, KindWord, LanguageName};
+use ryo_relations::description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::syntax::service::{
     query_module_catalog_try_new, query_module_source_try_new, with_modules,

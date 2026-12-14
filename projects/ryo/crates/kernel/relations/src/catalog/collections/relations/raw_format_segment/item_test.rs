@@ -1,8 +1,8 @@
 //! Raw segment identity and malformed-state columns survive typed row encoding.
 use super::super::interface::RelationsItem as _;
 use super::item::{RawFormatSegment, RawFormatSegmentRow};
-use crate::Symbol;
-use crate::{FileId, Flag, Integer, NodeId};
+use crate::cells::types::{FileId, Flag, Integer, NodeId};
+use crate::terms::types::Symbol;
 use ryo_table::{ByteSpan, CellWord, Offset};
 
 #[test]

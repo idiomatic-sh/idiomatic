@@ -49,7 +49,11 @@ pub enum ColumnLookup {
 /// # Examples
 ///
 /// ```
-/// use ryo_relations::{Catalog, CatalogService, FactForm, NodeExtent, Relation};
+/// use ryo_relations::{
+///     CatalogService,
+///     catalog::interface::Catalog,
+///     catalog::types::{FactForm, NodeExtent, Relation},
+/// };
 ///
 /// assert_eq!(CatalogService.fact_form(Relation::SyntaxChild), FactForm::NodeTable(NodeExtent::Own));
 /// ```
@@ -71,7 +75,11 @@ pub enum FactForm {
 /// # Examples
 ///
 /// ```
-/// use ryo_relations::{Catalog, CatalogService, FactForm, FilledKey, Relation, RelationSize};
+/// use ryo_relations::{
+///     CatalogService,
+///     catalog::interface::Catalog,
+///     catalog::types::{FactForm, FilledKey, Relation, RelationSize},
+/// };
 ///
 /// assert_eq!(CatalogService.fact_form(Relation::LanguageTarget),
 ///     FactForm::Filled { key: FilledKey::Whole, size: RelationSize::PerFile });
@@ -91,7 +99,11 @@ pub enum FilledKey {
 /// # Examples
 ///
 /// ```
-/// use ryo_relations::{Catalog, CatalogService, FactForm, NodeExtent, Relation};
+/// use ryo_relations::{
+///     CatalogService,
+///     catalog::interface::Catalog,
+///     catalog::types::{FactForm, NodeExtent, Relation},
+/// };
 ///
 /// assert_eq!(CatalogService.fact_form(Relation::SyntaxTree), FactForm::NodeTable(NodeExtent::Own));
 /// assert_eq!(CatalogService.fact_form(Relation::SemanticSyntax), FactForm::NodeTable(NodeExtent::Embedded));
@@ -144,7 +156,11 @@ pub enum RelationLookup {
 /// # Examples
 ///
 /// ```
-/// use ryo_relations::{Description, DescriptionService, Relation, RelationNotes};
+/// use ryo_relations::{
+///     DescriptionService,
+///     catalog::types::{Relation, RelationNotes},
+///     description::interface::Description,
+/// };
 ///
 /// assert_eq!(DescriptionService.needs_notes(Relation::SourceDependency), RelationNotes::Needed);
 /// assert_eq!(DescriptionService.needs_notes(Relation::Function), RelationNotes::Unneeded);
@@ -171,7 +187,11 @@ pub enum RelationPromise {
 /// # Examples
 ///
 /// ```
-/// use ryo_relations::{Catalog, CatalogService, FactForm, Relation, RelationSize};
+/// use ryo_relations::{
+///     CatalogService,
+///     catalog::interface::Catalog,
+///     catalog::types::{FactForm, Relation, RelationSize},
+/// };
 ///
 /// assert!(matches!(CatalogService.fact_form(Relation::LanguageTarget), FactForm::Filled { size: RelationSize::PerFile, .. }));
 /// assert!(matches!(CatalogService.fact_form(Relation::TokenLink), FactForm::Filled { size: RelationSize::PerElement, .. }));
@@ -191,7 +211,11 @@ pub enum RelationSize {
 /// # Examples
 ///
 /// ```
-/// use ryo_relations::{Catalog, CatalogService, Relation, RowScope};
+/// use ryo_relations::{
+///     CatalogService,
+///     catalog::interface::Catalog,
+///     catalog::types::{Relation, RowScope},
+/// };
 ///
 /// assert_eq!(CatalogService.scope_of(Relation::Function), RowScope::File);
 /// assert_eq!(CatalogService.scope_of(Relation::PackageDependency), RowScope::Project);

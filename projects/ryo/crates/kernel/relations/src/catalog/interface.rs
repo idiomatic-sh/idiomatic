@@ -34,20 +34,32 @@ pub trait Catalog: ResolveCatalog {
     /// # Examples
     ///
     /// ```
-    /// use ryo_relations::{Catalog, CatalogService, FactForm, NodeExtent, Relation};
+    /// use ryo_relations::{
+    ///     CatalogService,
+    ///     catalog::interface::Catalog,
+    ///     catalog::types::{FactForm, NodeExtent, Relation},
+    /// };
     ///
     /// assert_eq!(CatalogService.fact_form(Relation::SyntaxChild), FactForm::NodeTable(NodeExtent::Own));
     /// ```
     ///
     /// ```
-    /// use ryo_relations::{Catalog, CatalogService, FactForm, NodeExtent, Relation};
+    /// use ryo_relations::{
+    ///     CatalogService,
+    ///     catalog::interface::Catalog,
+    ///     catalog::types::{FactForm, NodeExtent, Relation},
+    /// };
     ///
     /// assert_eq!(CatalogService.fact_form(Relation::SyntaxTree), FactForm::NodeTable(NodeExtent::Own));
     /// assert_eq!(CatalogService.fact_form(Relation::SemanticSyntax), FactForm::NodeTable(NodeExtent::Embedded));
     /// ```
     ///
     /// ```
-    /// use ryo_relations::{Catalog, CatalogService, FactForm, Relation, RelationSize};
+    /// use ryo_relations::{
+    ///     CatalogService,
+    ///     catalog::interface::Catalog,
+    ///     catalog::types::{FactForm, Relation, RelationSize},
+    /// };
     ///
     /// assert!(matches!(CatalogService.fact_form(Relation::LanguageTarget), FactForm::Filled { size: RelationSize::PerFile, .. }));
     /// assert!(matches!(CatalogService.fact_form(Relation::TokenLink), FactForm::Filled { size: RelationSize::PerElement, .. }));
@@ -58,7 +70,11 @@ pub trait Catalog: ResolveCatalog {
     /// # Examples
     ///
     /// ```
-    /// use ryo_relations::{Catalog, CatalogService, Relation, RowScope};
+    /// use ryo_relations::{
+    ///     CatalogService,
+    ///     catalog::interface::Catalog,
+    ///     catalog::types::{Relation, RowScope},
+    /// };
     ///
     /// assert_eq!(CatalogService.scope_of(Relation::Function), RowScope::File);
     /// assert_eq!(CatalogService.scope_of(Relation::PackageDependency), RowScope::Project);
@@ -69,7 +85,7 @@ pub trait Catalog: ResolveCatalog {
     /// # Examples
     ///
     /// ```
-    /// use ryo_relations::{Catalog, CatalogService, Relation};
+    /// use ryo_relations::{CatalogService, catalog::interface::Catalog, catalog::types::Relation};
     ///
     /// let keys = CatalogService.key_columns(Relation::TokenLink);
     /// let names = keys.iter().map(|&c| CatalogService.column_name(c)).collect::<Vec<_>>();
@@ -83,7 +99,11 @@ pub trait Catalog: ResolveCatalog {
     /// # Examples
     ///
     /// ```
-    /// use ryo_relations::{Catalog, CatalogService, Expansions, NodeExtent};
+    /// use ryo_relations::{
+    ///     CatalogService,
+    ///     catalog::interface::Catalog,
+    ///     catalog::types::{Expansions, NodeExtent},
+    /// };
     ///
     /// assert_eq!(CatalogService.effective_extent(NodeExtent::Embedded, Expansions::Excluded), NodeExtent::Own);
     /// ```
@@ -93,7 +113,11 @@ pub trait Catalog: ResolveCatalog {
     /// # Examples
     ///
     /// ```
-    /// use ryo_relations::{Catalog, CatalogService, Expansions, Relation, TreeCoverage};
+    /// use ryo_relations::{
+    ///     CatalogService,
+    ///     catalog::interface::Catalog,
+    ///     catalog::types::{Expansions, Relation, TreeCoverage},
+    /// };
     ///
     /// assert_eq!(CatalogService.covers_own_tree_for(Relation::SemanticSyntax, Expansions::Included), TreeCoverage::NotOwnTree);
     /// ```

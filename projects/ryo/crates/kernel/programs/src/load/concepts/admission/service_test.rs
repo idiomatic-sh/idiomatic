@@ -16,8 +16,11 @@ use ryo_plan::{
     RelationSource, RuleCut, RuleEmit, RuleSlice, UnknownKind, UnplannedRule, WrittenText,
 };
 use ryo_relations::{
-    HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation, KindWord,
-    LanguageName, Relation, RelationName,
+    catalog::types::Relation,
+    description::types::{
+        HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation, KindWord,
+        LanguageName, RelationName,
+    },
 };
 use ryo_ryoql::{
     Attribution, ByteOffset, QueryOrigin, QuerySourceId, QuerySpan, QueryTrace, QueryView,

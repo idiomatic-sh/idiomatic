@@ -15,7 +15,10 @@ use ryo_language::{
     Symbol, SyntaxCompleteness, TextBytes, TextCarriage, TreeRead as _, TreeWrite as _,
     UnknownName, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
-use ryo_relations::{Description as _, DescriptionService, FileId, LanguageName, Provenance};
+use ryo_relations::{
+    DescriptionService, catalog::types::Provenance, cells::types::FileId,
+    description::interface::Description as _, description::types::LanguageName,
+};
 use ryo_table::{ByteSpan, Count};
 use ryo_tree::FieldCode;
 use std::path::Path;

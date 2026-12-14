@@ -560,7 +560,7 @@ pub(crate) fn partition_work(
     let (driver_shape, driver) = input.driver.to_table()?;
     let catalog = |index: u32, slot: usize| op::PlanInput::Catalog {
         input: index.into(),
-        relation: ryo_relations::Relation::SyntaxTree,
+        relation: ryo_relations::catalog::types::Relation::SyntaxTree,
         slot: slot.into(),
     };
     let data_input = catalog(0, 0);

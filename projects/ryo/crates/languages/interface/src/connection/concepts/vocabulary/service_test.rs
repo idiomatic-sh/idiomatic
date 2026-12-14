@@ -44,7 +44,9 @@ fn parse_configuration_identity_literal_rejects_invalid_utf8() {
 fn projection_keeps_repeat_and_empty_slots_at_their_original_codes() {
     use super::types::{FieldNames, WalkKinds, WalkVocabulary};
     use crate::author::types::FixedNames;
-    use ryo_relations::{FieldWord, FixedName, KindVocabulary, KindWord, LanguageName};
+    use ryo_relations::description::types::{
+        FieldWord, FixedName, KindVocabulary, KindWord, LanguageName,
+    };
     use ryo_table::NameText;
     let language = LanguageName::from("sample".to_owned());
     let names = WalkVocabulary {

@@ -16,7 +16,7 @@ use ryo_operators::{
 };
 use ryo_plan::{ContextObservation, ObservationProducer, PlanError, RuleId};
 use ryo_programs::RuleRefusal;
-use ryo_relations::{HostKind, HostedRelation};
+use ryo_relations::description::types::{HostKind, HostedRelation};
 use ryo_ryoql::syntax::service::modules;
 use ryo_table::Count;
 use std::collections::{BTreeMap, BTreeSet};

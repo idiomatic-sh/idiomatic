@@ -19,7 +19,7 @@ use instrumentation::Off;
 use ryo_operators::{OperatorCall, ProjectArguments, RuleOrdinal, StepNumber};
 use ryo_plan::BindingNumber;
 use ryo_programs::Programs;
-use ryo_relations::Relation;
+use ryo_relations::catalog::types::Relation;
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{Intern as _, TextBytes};
 use ryo_table::{CellWord, ColumnName, Count};

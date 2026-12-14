@@ -9,7 +9,7 @@ use ryo_query::{
     CacheError, Cell, QueryError, Refusal, Slot, SourceLanguage,
     outbound::cache::types::{CacheDirectory, CacheFailure},
 };
-use ryo_relations::LanguageName;
+use ryo_relations::description::types::LanguageName;
 use ryo_ryoql::{Attribution, ByteOffset, QuerySpan, RefusalMessage, RefusedKind, RefusedQuery};
 use std::path::PathBuf;
 

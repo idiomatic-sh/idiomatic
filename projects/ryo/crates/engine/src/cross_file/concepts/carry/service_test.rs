@@ -15,7 +15,10 @@ use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{FileLanguage, RequestPlace};
 use instrumentation::Off;
 use ryo_language::{Bytes, LanguageNumber, ManifestText, SourcePath};
-use ryo_relations::{FileId, ReasonName, UnknownName, UnknownReason};
+use ryo_relations::{
+    cells::types::FileId,
+    terms::types::{ReasonName, UnknownName, UnknownReason},
+};
 use ryo_symbols::Dictionaries as _;
 use ryo_symbols::DictionaryFactory;
 use ryo_symbols::{FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId};
@@ -673,7 +676,7 @@ fn consuming_handover_join_is_identical_across_worker_counts_and_drops_transfer_
 fn build_mixed_frontier_handover(b0: BindingPlace, req0: RequestPlace) -> Handover<TestStore, Off> {
     use crate::scan::concepts::outcomes::types::PartialRead;
     use crate::scan::errors::{FileRefusal, PartialCause, ProjectRefusal};
-    use ryo_relations::{Missing, RelationName};
+    use ryo_relations::{description::types::RelationName, row_writer::types::Missing};
 
     let mut handover = Handover::<TestStore, Off>::new(
         &FrozenDictionary::default(),

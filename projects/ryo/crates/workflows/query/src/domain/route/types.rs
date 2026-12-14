@@ -4,7 +4,7 @@ use crate::domain::admit::types::HostRelation;
 use core::fmt;
 use ryo_engine::ExecutablePermission;
 use ryo_language::FilePath;
-use ryo_relations::FileId;
+use ryo_relations::cells::types::FileId;
 use ryo_table::Shape;
 use std::collections::BTreeMap;
 

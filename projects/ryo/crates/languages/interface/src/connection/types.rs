@@ -3,7 +3,10 @@
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::types::{ByteSlice, SourcePath, ToolMessage};
 use core::fmt;
-use ryo_relations::{AbsenceCause, FileId, Missing, NameRef};
+use ryo_relations::{
+    catalog::types::NameRef, cells::types::FileId, row_writer::types::Missing,
+    terms::types::AbsenceCause,
+};
 use ryo_symbols::Dictionary;
 use ryo_table::CellKind;
 

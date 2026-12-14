@@ -6,7 +6,12 @@ use crate::connection::types::{FactAnswer, Fill, FillExtent, FillerSentence, Par
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName, point_literal};
 use ryo_relations::syntax_error::{SyntaxError, SyntaxErrorRow};
 use ryo_relations::{
-    AbsenceCause, Cells as _, CellsService, FileId, Missing, ReportText, RowKind, Rows, Symbol,
+    CellsService,
+    cells::interface::Cells as _,
+    cells::types::FileId,
+    row_writer::interface::Rows,
+    row_writer::types::{Missing, ReportText, RowKind},
+    terms::types::{AbsenceCause, Symbol},
 };
 use ryo_table::{
     ByteSpan, CellKind, CellWord, ColumnNumber, Offset, RowNumber, Shape, ShapeColumn,

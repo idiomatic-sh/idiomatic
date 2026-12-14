@@ -4,7 +4,7 @@ use crate::expansion::types::Steps;
 use crate::partition::concepts::anchors::types::AnchorMode;
 use crate::partition::concepts::columns::types::Locality;
 use ryo_operators::StepNumber;
-use ryo_relations::Relation;
+use ryo_relations::catalog::types::Relation;
 use std::collections::BTreeSet;
 
 /// Whether a step mixes file-local inputs with source-independent literal relations.

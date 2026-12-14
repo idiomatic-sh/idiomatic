@@ -25,8 +25,8 @@ use ryo_relations::description::types::{
     HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation,
 };
 use ryo_relations::{
-    CatalogService, DescriptionService, KindVocabularies, KindVocabulary, KindWord, LanguageName,
-    TermsService,
+    CatalogService, DescriptionService, TermsService,
+    description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName},
 };
 use ryo_ryoql::syntax::types::RyoQlQuery;
 use ryo_ryoql::{CheckEnv, CheckService, QueryView, SyntaxEnv, SyntaxService};

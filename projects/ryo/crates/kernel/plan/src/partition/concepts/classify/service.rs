@@ -21,7 +21,7 @@ use crate::partition::concepts::subtree::types::NodeKeys;
 use crate::partition::types::BaseUse;
 use instrumentation::Instruments;
 use ryo_operators::{OperatorCall, SelectArguments, StepNumber};
-use ryo_relations::Relation;
+use ryo_relations::catalog::types::Relation;
 use ryo_table::NameText;
 use std::collections::BTreeSet;
 

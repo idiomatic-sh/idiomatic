@@ -2,7 +2,7 @@
 
 use super::types::LanguagePoint;
 use instrumentation::{PointName, point_literal};
-use ryo_relations::Relation;
+use ryo_relations::catalog::types::Relation;
 
 #[test]
 fn language_points_map_to_stable_names() {

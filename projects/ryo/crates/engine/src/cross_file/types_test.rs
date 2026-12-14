@@ -10,7 +10,9 @@ use crate::scan::errors::PartialCause;
 use crate::scan::types::{FileBytes, RequestPlace};
 use ryo_language::{FilePath, Refused, SourcePath, ToolMessage};
 use ryo_operators::RuleOrdinal;
-use ryo_relations::{FileId, Missing, RelationName};
+use ryo_relations::{
+    cells::types::FileId, description::types::RelationName, row_writer::types::Missing,
+};
 use ryo_table::Count;
 use std::path::Path;
 

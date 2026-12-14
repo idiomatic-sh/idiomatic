@@ -3,7 +3,12 @@
 use super::types::ProjectFileRows;
 use ryo_relations::source_dependency::SourceDependencyRow;
 use ryo_relations::workspace_member::WorkspaceMemberRow;
-use ryo_relations::{FileId, Missing, Relation, ReportText, RowKind, Rows};
+use ryo_relations::{
+    catalog::types::Relation,
+    cells::types::FileId,
+    row_writer::interface::Rows,
+    row_writer::types::{Missing, ReportText, RowKind},
+};
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Recorded {

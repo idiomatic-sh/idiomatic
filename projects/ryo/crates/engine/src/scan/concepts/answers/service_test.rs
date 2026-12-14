@@ -21,7 +21,7 @@ use ryo_operators::{
     PreparedProgram, ProjectArguments, StepScope,
 };
 use ryo_programs::BoundEmit;
-use ryo_relations::FileId;
+use ryo_relations::cells::types::FileId;
 use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes};
 use ryo_table::StoreFactory as _;
 use ryo_table::{

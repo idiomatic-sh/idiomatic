@@ -19,8 +19,8 @@ use crate::typing::types::{
 };
 use instrumentation::Instruments;
 use ryo_operators::{SourceAlias, StepScope};
-use ryo_relations::Vocabulary;
 use ryo_relations::description::types::ColumnDescription;
+use ryo_relations::terms::types::Vocabulary;
 use ryo_ryoql::syntax::service::{
     argument_name_text, operation_name_text, step_spelling_text, word_text_text,
     written_literal_text,

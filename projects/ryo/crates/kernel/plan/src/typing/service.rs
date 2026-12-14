@@ -17,7 +17,12 @@ use ryo_relations::catalog::interface::ResolveCatalog;
 use ryo_relations::catalog::types::SourceLookup;
 use ryo_relations::description::interface::DescribeColumns;
 use ryo_relations::description::types::ColumnDescription;
-use ryo_relations::{NameRef, RelationName, RowScope, Terms, TreeReading, Vocabulary, WordBlock};
+use ryo_relations::{
+    catalog::types::{NameRef, RowScope, TreeReading},
+    description::types::RelationName,
+    terms::interface::Terms,
+    terms::types::{Vocabulary, WordBlock},
+};
 use ryo_ryoql::check::service::observation_binding_name_text;
 use ryo_ryoql::syntax::service::{written_literal_text, written_relation_text};
 use ryo_ryoql::{

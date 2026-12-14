@@ -11,7 +11,9 @@ use crate::lower::concepts::bases::types::{CatalogBaseInfo, OwnedInput, WorkerBa
 use crate::lower::interface::Lower as _;
 use crate::lower::types::{BindingSlice, LowerRequest};
 use ryo_operators::{PlanInput, RelationInput};
-use ryo_relations::{Catalog as _, CatalogService, TreeReading};
+use ryo_relations::{
+    CatalogService, catalog::interface::Catalog as _, catalog::types::TreeReading,
+};
 
 #[test]
 fn resolve_worker_base_projects_native_tree_and_supplied_aliases() {

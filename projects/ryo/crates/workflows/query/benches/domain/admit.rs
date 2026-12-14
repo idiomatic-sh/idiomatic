@@ -15,7 +15,9 @@ use ryo_query::domain::admit::types::{
     AdmittedRuleSpec, HostCell, HostNumber, HostRelation, HostRow, ParameterNumber, ParameterValue,
     QueryApplicability, SlotHosted, SlotIndex, SourceLanguage,
 };
-use ryo_relations::{HostColumnName, HostKind, HostRelationName, HostedColumn, RelationName};
+use ryo_relations::description::types::{
+    HostColumnName, HostKind, HostRelationName, HostedColumn, RelationName,
+};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::collections::BTreeMap;
 use std::marker::PhantomData;

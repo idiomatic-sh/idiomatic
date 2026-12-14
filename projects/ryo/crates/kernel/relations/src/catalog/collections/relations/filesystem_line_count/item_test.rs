@@ -2,7 +2,7 @@
 
 use super::super::interface::RelationsItem as _;
 use super::item::{FilesystemLineCount, FilesystemLineCountRow};
-use crate::{FileId, Integer};
+use crate::cells::types::{FileId, Integer};
 use ryo_table::CellWord;
 
 fn row() -> FilesystemLineCountRow {

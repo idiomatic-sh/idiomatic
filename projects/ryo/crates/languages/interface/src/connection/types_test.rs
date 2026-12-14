@@ -9,7 +9,7 @@ use crate::connection::types::{
     ProjectUse, VisitRequest, WalkRequest, WordRequest,
 };
 use crate::{Dictionaries as _, DictionaryFactory};
-use ryo_relations::FileId;
+use ryo_relations::cells::types::FileId;
 use ryo_symbols::FrozenDictionary;
 use std::path::Path;
 

@@ -12,7 +12,7 @@ use core::fmt;
 use ryo_language::{Bytes, FieldNames, FileCompleteness, SourcePath, Symbols};
 use ryo_operators::FileBuffers;
 use ryo_plan::BindingNumber;
-use ryo_relations::{FileId, LanguageName, Symbol};
+use ryo_relations::{cells::types::FileId, description::types::LanguageName, terms::types::Symbol};
 use ryo_symbols::{Dictionary, TextId};
 use ryo_table::{CellWord, Tables};
 use ryo_tree::FileTree;

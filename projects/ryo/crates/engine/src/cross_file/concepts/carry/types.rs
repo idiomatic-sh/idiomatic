@@ -9,7 +9,7 @@ use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::types::RequestPlace;
 use rustc_hash::FxHashMap;
 use ryo_language::{Bytes, FilePath, LanguageNumber, ManifestText};
-use ryo_relations::{FileId, UnknownName};
+use ryo_relations::{cells::types::FileId, terms::types::UnknownName};
 use ryo_symbols::{Dictionary, FrozenDictionary, TextId};
 use ryo_table::{CellWord, ColumnNumber, Count, Tables};
 use std::fmt;

@@ -1,8 +1,8 @@
 //! Independent distinct values guard the catalog layout without invented source positions.
 use super::super::interface::RelationsItem as _;
 use super::item::{ImplicitSymbol, ImplicitSymbolRow};
-use crate::Symbol;
-use crate::{FileId, Integer, NodeId};
+use crate::cells::types::{FileId, Integer, NodeId};
+use crate::terms::types::Symbol;
 use ryo_table::CellWord;
 
 #[test]

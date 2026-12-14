@@ -5,7 +5,7 @@ use crate::author::types::Bytes;
 use crate::connection::types::{NoteRequest, WalkRequest, WordRequest};
 use core::fmt;
 use instrumentation::CountAmount;
-use ryo_relations::Symbol;
+use ryo_relations::terms::types::Symbol;
 use ryo_symbols::Dictionary;
 use ryo_table::Count;
 use ryo_tree::FileTree;

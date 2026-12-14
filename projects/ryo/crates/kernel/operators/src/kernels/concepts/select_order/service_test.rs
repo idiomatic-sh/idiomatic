@@ -116,7 +116,7 @@ fn unfilled_join() -> crate::test_worker::Work<Off> {
             (
                 &syntax_filter,
                 &[PlanInput::Tree(TreeInput {
-                    catalog: ryo_relations::Relation::SyntaxTree,
+                    catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
                     form: TreeForm::Elements,
                     relation: 1.into(),
                     slot: 1.into(),

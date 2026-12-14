@@ -6,19 +6,34 @@ use crate::cells::types::{FileId, Integer, NodeId};
 /// # Examples
 ///
 /// ```
-/// use ryo_relations::{flow_member::FlowMember, Description, DescriptionService, OptionalCapability, RelationPromise, RelationsItem};
+/// use ryo_relations::{
+///     flow_member::FlowMember,
+///     DescriptionService,
+///     RelationsItem,
+///     catalog::types::{OptionalCapability, RelationPromise},
+///     description::interface::Description,
+/// };
 ///
 /// assert_eq!(DescriptionService.promise_of(FlowMember::relation()), RelationPromise::Optional(OptionalCapability::FlowMember));
 /// ```
 ///
 /// ```
-/// use ryo_relations::{Catalog, CatalogService, Relation, RelationLookup};
+/// use ryo_relations::{
+///     CatalogService,
+///     catalog::interface::Catalog,
+///     catalog::types::{Relation, RelationLookup},
+/// };
 ///
 /// assert_eq!(CatalogService.relation_named("flow-member".into()), RelationLookup::Found(Relation::FlowMember));
 /// ```
 ///
 /// ```
-/// use ryo_relations::{flow_member::FlowMemberColumn, Catalog, CatalogService, Column};
+/// use ryo_relations::{
+///     flow_member::FlowMemberColumn,
+///     CatalogService,
+///     catalog::interface::Catalog,
+///     catalog::types::Column,
+/// };
 ///
 /// assert_eq!(CatalogService.column_name(Column::FlowMember(FlowMemberColumn::Block)), "block".into());
 /// ```

@@ -70,7 +70,7 @@ fn projected_file_and_span_reads_preserve_duplicate_drivers_and_exact_endpoints(
         crate::ProbeMark::Unmarked,
     );
     let physical = TreeInput {
-        catalog: ryo_relations::Relation::SyntaxTree,
+        catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
         form: TreeForm::Elements,
         relation: 1.into(),
         slot: 0.into(),
@@ -145,9 +145,9 @@ fn native_join(
     let call = native_select(condition, probe);
     let source = PlanInput::Tree(TreeInput {
         catalog: if form == TreeForm::Edges {
-            ryo_relations::Relation::SyntaxChild
+            ryo_relations::catalog::types::Relation::SyntaxChild
         } else {
-            ryo_relations::Relation::SyntaxTree
+            ryo_relations::catalog::types::Relation::SyntaxTree
         },
         form,
         relation: 1.into(),
@@ -364,7 +364,7 @@ fn native_kind_bucket_scan_reads_only_matching_elements() {
         &[(
             &elem_call,
             &[PlanInput::Tree(TreeInput {
-                catalog: ryo_relations::Relation::SyntaxTree,
+                catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
                 form: TreeForm::Elements,
                 relation: 0.into(),
                 slot: 0.into(),
@@ -450,7 +450,7 @@ fn native_field_bucket_scan_reads_only_matching_edges() {
         &[(
             &edge_call,
             &[PlanInput::Tree(TreeInput {
-                catalog: ryo_relations::Relation::SyntaxChild,
+                catalog: ryo_relations::catalog::types::Relation::SyntaxChild,
                 form: TreeForm::Edges,
                 relation: 0.into(),
                 slot: 0.into(),
@@ -523,7 +523,7 @@ fn native_keyed_projects_kind_and_field_under_multi_conjunct_predicate() {
             &[
                 PlanInput::Supplied(0.into()),
                 PlanInput::Tree(TreeInput {
-                    catalog: ryo_relations::Relation::SyntaxTree,
+                    catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
                     form: TreeForm::Elements,
                     relation: 1.into(),
                     slot: 0.into(),
@@ -611,7 +611,7 @@ fn base_wrapped_tree_select_uses_bucket_without_materializing_base() {
             (
                 &base_call,
                 &[PlanInput::Tree(TreeInput {
-                    catalog: ryo_relations::Relation::SyntaxTree,
+                    catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
                     form: TreeForm::Elements,
                     relation: 0.into(),
                     slot: 0.into(),
@@ -676,7 +676,7 @@ fn base_wrapped_tree_partner_join_fires_without_materializing_base() {
             (
                 &base_call,
                 &[PlanInput::Tree(TreeInput {
-                    catalog: ryo_relations::Relation::SyntaxChild,
+                    catalog: ryo_relations::catalog::types::Relation::SyntaxChild,
                     form: TreeForm::Edges,
                     relation: 1.into(),
                     slot: 0.into(),
@@ -773,7 +773,7 @@ fn folded_28_leaf_or_over_base_tree_triggers_select_bucket() {
             (
                 &base_call,
                 &[PlanInput::Tree(TreeInput {
-                    catalog: ryo_relations::Relation::SyntaxTree,
+                    catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
                     form: TreeForm::Elements,
                     relation: 0.into(),
                     slot: 0.into(),

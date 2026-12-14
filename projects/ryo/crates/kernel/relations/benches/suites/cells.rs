@@ -2,7 +2,7 @@
 use super::catalog::{check_length, verdict};
 use super::catalog::{edges, lines};
 use instrumentation::Instruments;
-use ryo_relations::{Cells as _, CellsService, Value};
+use ryo_relations::{CellsService, cells::interface::Cells as _, cells::types::Value};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_table::{ByteSpan, CellWord};
 
@@ -66,7 +66,7 @@ impl<I: Instruments> ReplayCase<I> for CellsReplay {
     }
 }
 
-use ryo_relations::{Flag, Name};
+use ryo_relations::cells::types::{Flag, Name};
 use ryo_table::CellKind;
 
 /// Price one `Cells::to_bits` per logical input.

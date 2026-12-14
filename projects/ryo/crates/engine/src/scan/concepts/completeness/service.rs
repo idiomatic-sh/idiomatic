@@ -14,7 +14,7 @@ use ryo_operators::{
     FileBuffers, NodeTable, OperatorCatalog, OperatorFault, OperatorName, PlanInputs, PlanNodeId,
     PreparedProgram, Resources, Run, RunPhase,
 };
-use ryo_relations::FileId;
+use ryo_relations::cells::types::FileId;
 use ryo_table::{
     CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, RowCount, RowNumber, Shape,
     StoredRead as _, TableColumns as _, TableWrite as _, Tables,

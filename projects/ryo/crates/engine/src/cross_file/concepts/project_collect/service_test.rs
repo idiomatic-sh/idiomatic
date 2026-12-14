@@ -21,7 +21,10 @@ use ryo_language::{
     ObservedEntryState, ProjectAnswer, ProjectEntries, ProjectSearchScope, ProjectToRead, Refused,
     RootPath, SourcePath, SymbolTableService, Symbols, ToolMessage, UnknownReasons,
 };
-use ryo_relations::{CatalogService, FileId, KindVocabularies, Relation};
+use ryo_relations::{
+    CatalogService, catalog::types::Relation, cells::types::FileId,
+    description::types::KindVocabularies,
+};
 use ryo_symbols::Dictionaries as _;
 use ryo_symbols::DictionaryFactory;
 use ryo_symbols::{FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId};

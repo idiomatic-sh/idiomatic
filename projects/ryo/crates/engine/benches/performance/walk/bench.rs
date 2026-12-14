@@ -26,7 +26,7 @@ use ryo_language::{
     WalkRequest, WalkVocabulary,
 };
 use ryo_operators::{ColumnSet, FileBuffers, HostedNumber};
-use ryo_relations::FileId;
+use ryo_relations::cells::types::FileId;
 use ryo_replay::ReplayError;
 use ryo_symbols::Dictionary;
 use ryo_table::{ByteSpan, ColumnNumber, Count, Offset, Position, Shape, TableError, Tables as _};

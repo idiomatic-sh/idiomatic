@@ -21,7 +21,10 @@ use crate::connection::types::{
 };
 use ryo_operators::TextCarriage;
 use ryo_relations::{
-    AbsenceCause, Expansions, FileId, LanguageName, OptionalCapability, Relation, UnknownName,
+    catalog::types::{Expansions, OptionalCapability, Relation},
+    cells::types::FileId,
+    description::types::LanguageName,
+    terms::types::{AbsenceCause, UnknownName},
 };
 use ryo_table::Count;
 use ryo_tree::{FileTree, KindBits};

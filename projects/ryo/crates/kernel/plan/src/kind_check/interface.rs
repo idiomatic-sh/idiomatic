@@ -3,7 +3,7 @@
 use crate::kind_check::types::KindVerdict;
 use crate::lower::types::PlanRelation;
 use ryo_operators::OperatorCall;
-use ryo_relations::KindVocabularies;
+use ryo_relations::description::types::KindVocabularies;
 
 /// Checks every kind-column word asked by a rule's steps against linked language vocabularies.
 pub trait KindCheck: Send + Sync {

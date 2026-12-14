@@ -8,7 +8,7 @@ use crate::author::concepts::builders::service::BuildersService;
 use crate::author::concepts::element_reads::types::Elements;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
-use ryo_relations::Flag;
+use ryo_relations::cells::types::Flag;
 use ryo_table::{NameText, Offset, Position};
 use ryo_tree::KindBits;
 

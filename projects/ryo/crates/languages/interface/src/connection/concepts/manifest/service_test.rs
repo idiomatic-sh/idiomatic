@@ -1,7 +1,7 @@
 //! Unit tests for `Support` constructors and accessors.
 
 use super::types::{Support, SupportAnswer};
-use ryo_relations::AbsenceCause;
+use ryo_relations::terms::types::AbsenceCause;
 
 #[test]
 fn support_constructs_reads_and_absent() {

@@ -50,8 +50,12 @@ use ryo_programs::{
     program_cut, program_emit, programs,
 };
 use ryo_relations::{
-    Catalog as _, CatalogService, Description as _, DescriptionService, FileId, KindVocabularies,
-    LanguageName, Provenance, Relation, RelationName, TermsService,
+    CatalogService, DescriptionService, TermsService,
+    catalog::interface::Catalog as _,
+    catalog::types::{Provenance, Relation},
+    cells::types::FileId,
+    description::interface::Description as _,
+    description::types::{KindVocabularies, LanguageName, RelationName},
 };
 use ryo_ryoql::{QueryView, RuleText, RyoQlQuery};
 use ryo_symbols::{FrozenDictionary, TextId};
@@ -336,7 +340,9 @@ impl Fillers for ExtWalk {
             || DescriptionService.provenance_of(relation) == Provenance::Engine
         {
             Coverage::Answers
-        } else if CatalogService.scope_of(relation) == ryo_relations::RowScope::Project {
+        } else if CatalogService.scope_of(relation)
+            == ryo_relations::catalog::types::RowScope::Project
+        {
             Coverage::Elsewhere
         } else {
             Coverage::Absent(AbsenceCause::NoSuchConstruct)

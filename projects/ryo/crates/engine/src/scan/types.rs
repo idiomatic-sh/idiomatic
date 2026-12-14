@@ -28,7 +28,7 @@ use ryo_language::{LanguageConnection, LanguageNaming, LanguageNumber, RootPath,
 use ryo_operators::{HostedNumber, RuleOrdinal};
 use ryo_plan::{BindingSlice, GivenBase};
 use ryo_programs::{LinkedLanguage, Programs};
-use ryo_relations::FileId;
+use ryo_relations::cells::types::FileId;
 use ryo_table::Count;
 
 /// Closed vocabulary of per-file scanning measuring points mapped to `instrumentation::PointName`.

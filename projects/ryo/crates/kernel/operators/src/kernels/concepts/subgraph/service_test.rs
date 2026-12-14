@@ -121,7 +121,7 @@ fn unpartitioned_self_join_edge_prunes_shared_producer_out_of_subgraph() {
     let self_join_call = self_join_operator();
     let catalog_input = PlanInput::Catalog {
         input: 0.into(),
-        relation: ryo_relations::Relation::SyntaxTree,
+        relation: ryo_relations::catalog::types::Relation::SyntaxTree,
         slot: 0.into(),
     };
     let filter_inputs = [catalog_input];

@@ -5,7 +5,12 @@ use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use crate::connection::types::{FactAnswer, Fill, FillerSentence, PartialRows};
 use core::marker::PhantomData;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
-use ryo_relations::{CatalogMembership, FileId, Missing, RelationsItem, ReportText, Rows};
+use ryo_relations::{
+    CatalogMembership, RelationsItem,
+    cells::types::FileId,
+    row_writer::interface::Rows,
+    row_writer::types::{Missing, ReportText},
+};
 use ryo_table::{CellWord, TableFill};
 
 /// Statically monomorphized fill callback avoiding `dyn Rows` indirect calls per row.

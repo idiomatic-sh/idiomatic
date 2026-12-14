@@ -69,7 +69,8 @@ use ryo_relations::catalog::service::CatalogReader;
 use ryo_relations::description::service::DescriptionReader;
 use ryo_relations::terms::service::VocabularyReader;
 use ryo_relations::{
-    CatalogService, DescriptionService, HostedRelation, KindVocabularies, TermsService,
+    CatalogService, DescriptionService, TermsService,
+    description::types::{HostedRelation, KindVocabularies},
 };
 use ryo_ryoql::{CheckEnv, CheckService, ParseService, RyoQlQuery, SyntaxService};
 use ryo_store::{ColumnPoolService, PackedTable, Stores};

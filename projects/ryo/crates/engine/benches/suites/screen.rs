@@ -34,7 +34,10 @@ use ryo_operators::{
 use ryo_plan::{BindingNumber, BindingSlice, WorkerRule};
 use ryo_programs::{Bind as _, BindLanguage, BindRequest, BoundPrograms, Programs};
 use ryo_relations::{
-    Expansions, FactForm, FileId, FilledKey, Relation, RowScope, TreeCoverage, TreeReading,
+    catalog::types::{
+        Expansions, FactForm, FilledKey, Relation, RowScope, TreeCoverage, TreeReading,
+    },
+    cells::types::FileId,
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::{Dictionary, Intern as _, Lookup as _, TextBytes, TextId, TextLookup};

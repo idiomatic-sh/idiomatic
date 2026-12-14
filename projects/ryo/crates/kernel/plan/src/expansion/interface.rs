@@ -2,7 +2,7 @@
 
 use crate::expansion::types::ExpandedPack;
 use crate::lower::types::{DeclaredShape, PackPrograms};
-use ryo_relations::HostedRelation;
+use ryo_relations::description::types::HostedRelation;
 use ryo_ryoql::BoundObservationInput;
 
 /// Context shared across every rule lowered in one pack.

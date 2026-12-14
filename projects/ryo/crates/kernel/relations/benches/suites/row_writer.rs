@@ -2,7 +2,11 @@
 use super::catalog::{check_length, edges, lines, verdict};
 use instrumentation::Instruments;
 use ryo_relations::{
-    Cells as _, CellsService, FileId, Missing, RelationsItem as _, ReportText, Rows,
+    CellsService, RelationsItem as _,
+    cells::interface::Cells as _,
+    cells::types::FileId,
+    row_writer::interface::Rows,
+    row_writer::types::{Missing, ReportText},
     syntax_child::{SyntaxChild, SyntaxChildRow},
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};

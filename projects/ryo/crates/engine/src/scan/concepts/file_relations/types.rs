@@ -9,8 +9,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::FileRelation;
 use ryo_operators::{FileBuffers, RelationInput};
 use ryo_relations::{
-    FactForm, FileId, LanguageName, NameRef, NodeExtent, Relation, RelationName, RowScope,
-    TreeReading,
+    catalog::types::{FactForm, NameRef, NodeExtent, Relation, RowScope, TreeReading},
+    cells::types::FileId,
+    description::types::{LanguageName, RelationName},
 };
 use ryo_symbols::{Dictionary, FrozenDictionary};
 use ryo_table::{CellKind, Count, Half, ReservedWords, Shape, Tables};

@@ -32,8 +32,10 @@ use ryo_operators::{
 use ryo_plan::{BindingNumber, CrossingBound, RuleCut};
 use ryo_programs::InputSource;
 use ryo_relations::{
-    AbsenceCause, Expansions, FactForm, Missing, NodeExtent, Relation, RelationName, RowScope,
-    TreeReading,
+    catalog::types::{Expansions, FactForm, NodeExtent, Relation, RowScope, TreeReading},
+    description::types::RelationName,
+    row_writer::types::Missing,
+    terms::types::AbsenceCause,
 };
 use ryo_symbols::{Dictionary, Lookup as _, TextBytes, TextId, TextLookup};
 use ryo_table::{

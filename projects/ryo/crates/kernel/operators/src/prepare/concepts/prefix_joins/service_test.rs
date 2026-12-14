@@ -80,7 +80,7 @@ fn compile_select_pair_declines_a_cartesian_product_without_refusing_the_plan() 
     });
     let source = PlanInput::Tree(crate::TreeInput {
         relation: 0.into(),
-        catalog: ryo_relations::Relation::SyntaxTree,
+        catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
         slot: 0.into(),
         form: crate::TreeForm::Elements,
         columns: &[0.into()],

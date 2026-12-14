@@ -5,7 +5,7 @@ use super::types::NameStart;
 use crate::author::concepts::symbol_table::service::{bytes_of, hash_of, insert_name};
 use crate::author::concepts::symbol_table::types::{SymbolStorage, Symbols, SymbolsEngine};
 use crate::author::types::{ByteSlice, Bytes};
-use ryo_relations::{NamePlace, Symbol};
+use ryo_relations::{cells::types::NamePlace, terms::types::Symbol};
 use ryo_table::{ByteSpan, Count, NameText, Offset};
 
 impl NameStart {
@@ -158,13 +158,13 @@ pub(crate) fn name_of(
     symbols: &Symbols,
     source: ByteSlice<'_>,
     symbol: Symbol,
-    file: ryo_relations::FileId,
-    worker: ryo_relations::WorkerNumber,
+    file: ryo_relations::cells::types::FileId,
+    worker: ryo_relations::cells::types::WorkerNumber,
     arena: &mut Bytes,
     places: &mut Vec<NamePlace>,
-) -> Option<ryo_relations::Name> {
+) -> Option<ryo_relations::cells::types::Name> {
     use crate::author::concepts::symbol_table::service::hash_of_symbol;
-    use ryo_relations::{Name, Origin, PlaceNumber};
+    use ryo_relations::cells::types::{Name, Origin, PlaceNumber};
 
     let engine = symbols.engine();
     let bytes = bytes_of(engine, source, symbol)?;

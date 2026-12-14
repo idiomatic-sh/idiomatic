@@ -11,7 +11,9 @@ use crate::screen::types::{Completeness, ParseRecovery};
 use ryo_language::SourcePath;
 use ryo_operators::{Demand, FieldWords, FileBuffers, TextCarriage};
 use ryo_programs::BoundPrograms;
-use ryo_relations::{FileId, LanguageName, Relation};
+use ryo_relations::{
+    catalog::types::Relation, cells::types::FileId, description::types::LanguageName,
+};
 use ryo_symbols::{Dictionary, TextId};
 use ryo_table::{CellWord, ReservedWords, Tables};
 use ryo_tree::FileTree;

@@ -15,8 +15,10 @@ use ryo_operators::{
     CompareService, HostedNumber, OperatorCatalogService, RuleOrdinal, StepNumber, StepScope,
 };
 use ryo_relations::{
-    CatalogService, DescriptionService, HostColumnName, HostKind, HostRelationName, HostedColumn,
-    HostedRelation, TermsService,
+    CatalogService, DescriptionService, TermsService,
+    description::types::{
+        HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation,
+    },
 };
 use ryo_tree::Presence;
 

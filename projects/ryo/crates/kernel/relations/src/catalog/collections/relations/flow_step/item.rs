@@ -7,19 +7,34 @@ use crate::terms::types::Symbol;
 /// # Examples
 ///
 /// ```
-/// use ryo_relations::{flow_step::FlowStep, Description, DescriptionService, OptionalCapability, RelationPromise, RelationsItem};
+/// use ryo_relations::{
+///     flow_step::FlowStep,
+///     DescriptionService,
+///     RelationsItem,
+///     catalog::types::{OptionalCapability, RelationPromise},
+///     description::interface::Description,
+/// };
 ///
 /// assert_eq!(DescriptionService.promise_of(FlowStep::relation()), RelationPromise::Optional(OptionalCapability::FlowStep));
 /// ```
 ///
 /// ```
-/// use ryo_relations::{Catalog, CatalogService, Relation, RelationLookup};
+/// use ryo_relations::{
+///     CatalogService,
+///     catalog::interface::Catalog,
+///     catalog::types::{Relation, RelationLookup},
+/// };
 ///
 /// assert_eq!(CatalogService.relation_named("flow-step".into()), RelationLookup::Found(Relation::FlowStep));
 /// ```
 ///
 /// ```
-/// use ryo_relations::{flow_step::FlowStepColumn, Catalog, CatalogService, Column};
+/// use ryo_relations::{
+///     flow_step::FlowStepColumn,
+///     CatalogService,
+///     catalog::interface::Catalog,
+///     catalog::types::Column,
+/// };
 ///
 /// assert_eq!(CatalogService.column_name(Column::FlowStep(FlowStepColumn::StepKind)), "step-kind".into());
 /// ```

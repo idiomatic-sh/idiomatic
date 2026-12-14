@@ -6,7 +6,7 @@ use super::types::{
     BlockNumber, EdgeOrdinal, FlowBlockFact, FlowEdgeFact, FlowEdgeKind, FlowGraph, FlowMemberFact,
     FlowStepFact, FlowStepKind, StepOrdinal,
 };
-use ryo_relations::Flag;
+use ryo_relations::cells::types::Flag;
 use ryo_table::Position;
 
 #[test]

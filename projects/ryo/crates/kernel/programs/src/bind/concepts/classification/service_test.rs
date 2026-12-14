@@ -17,8 +17,13 @@ use ryo_plan::{
     RuleEmit, RuleSlice, WorkerRule,
 };
 use ryo_relations::{
-    Catalog, CatalogService, Column, ColumnKeyness, ColumnLookup, Expansions, FactForm, NameRef,
-    NodeExtent, Relation, RelationLookup, RelationName, RowScope, TreeCoverage, TreeReading,
+    CatalogService,
+    catalog::interface::Catalog,
+    catalog::types::{
+        Column, ColumnKeyness, ColumnLookup, Expansions, FactForm, NameRef, NodeExtent, Relation,
+        RelationLookup, RowScope, TreeCoverage, TreeReading,
+    },
+    description::types::RelationName,
 };
 use ryo_symbols::FrozenDictionary;
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
@@ -54,7 +59,7 @@ impl Catalog for ScopeOverrideCatalog {
     fn fact_form(&self, relation: Relation) -> FactForm {
         CatalogService.fact_form(relation)
     }
-    fn host_cell_kind(&self, kind: ryo_relations::HostKind) -> CellKind {
+    fn host_cell_kind(&self, kind: ryo_relations::description::types::HostKind) -> CellKind {
         CatalogService.host_cell_kind(kind)
     }
     fn is_key(&self, column: Column) -> ColumnKeyness {

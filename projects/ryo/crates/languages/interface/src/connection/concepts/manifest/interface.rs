@@ -8,7 +8,7 @@ use crate::author::types::{
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::errors::ProjectError;
 use crate::connection::types::Coverage;
-use ryo_relations::{FileId, Relation};
+use ryo_relations::{catalog::types::Relation, cells::types::FileId};
 
 /// Erased project engine stored inside `LanguageConnection`.
 pub trait ProjectEngine: Send + Sync {

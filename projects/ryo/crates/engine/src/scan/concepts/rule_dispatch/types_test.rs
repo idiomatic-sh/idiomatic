@@ -12,7 +12,7 @@ use ryo_language::{
     FilePath, FileProject, LanguageNaming, ObservedEntries, ObservedEntryState, ProjectSearchScope,
     RootPath, SourcePath,
 };
-use ryo_relations::{FileId, LanguageName};
+use ryo_relations::{cells::types::FileId, description::types::LanguageName};
 use ryo_table::Count;
 use ryo_tree::Presence;
 use std::collections::BTreeMap;

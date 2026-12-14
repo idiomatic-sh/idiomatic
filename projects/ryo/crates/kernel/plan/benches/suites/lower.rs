@@ -13,7 +13,7 @@ use ryo_plan::{
     BindingNumber, JudgedQuery, Lower as _, LowerRequest, LowerService, Plan, PlanError, StepNodes,
     WorkerRule,
 };
-use ryo_relations::KindVocabularies;
+use ryo_relations::description::types::KindVocabularies;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::CheckedQuery;
 use ryo_table::Count;

@@ -4,7 +4,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_operators::RuleOrdinal;
 use ryo_plan::BindingNumber;
 use ryo_programs::TreeNeed;
-use ryo_relations::Relation;
+use ryo_relations::catalog::types::Relation;
 use ryo_symbols::TextId;
 use ryo_table::Count;
 use ryo_tree::{FieldCode, KindsPresent, Presence};

@@ -28,7 +28,11 @@ use ryo_operators::{
     BoundSource, FieldWords, FileBuffers, NodeTable, OperatorCatalog, OperatorFault, OperatorName,
     PlanNodeId, PreparedProgram, Run,
 };
-use ryo_relations::{FileId, Relation, RelationName, RowScope, TreeReading};
+use ryo_relations::{
+    catalog::types::{Relation, RowScope, TreeReading},
+    cells::types::FileId,
+    description::types::RelationName,
+};
 use ryo_symbols::Dictionary;
 use ryo_table::{
     ByteSpan, CellKind, ColumnNumber, ColumnRead as _, Offset, Position, RowNumber, Shape,

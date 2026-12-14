@@ -117,7 +117,7 @@ fn physical_axes() -> Result<(), OperatorFault> {
 fn native_elements(relation: u32, cols: &[ryo_table::ColumnNumber]) -> PlanInput<'_> {
     PlanInput::Tree(crate::TreeInput {
         relation: relation.into(),
-        catalog: ryo_relations::Relation::SyntaxTree,
+        catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
         slot: 0.into(),
         form: crate::TreeForm::Elements,
         columns: cols,
@@ -156,7 +156,7 @@ fn published(mode: Traversal, root: &str) -> Result<(Vec<CellKind>, Vec<Vec<u64>
     let edge_columns = [0.into(), 1.into()];
     let tree_edges = PlanInput::Tree(crate::TreeInput {
         relation: 0.into(),
-        catalog: ryo_relations::Relation::SyntaxChild,
+        catalog: ryo_relations::catalog::types::Relation::SyntaxChild,
         slot: 0.into(),
         form: crate::TreeForm::Edges,
         columns: &edge_columns,

@@ -17,7 +17,7 @@ use crate::author::concepts::symbol_table::service::SymbolTableService;
 use crate::author::concepts::symbol_table::types::{SymbolText, Symbols};
 use crate::author::service_test::completion::fixtures::intern_decoded;
 use crate::author::types::ByteSlice;
-use ryo_relations::ReportText;
+use ryo_relations::row_writer::types::ReportText;
 use ryo_table::{Count, NO_SPAN, NameText, Offset, Position};
 use ryo_tree::{
     DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, ElementOrigin, KindBits, PropertyId,

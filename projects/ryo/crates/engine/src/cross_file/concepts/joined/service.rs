@@ -26,7 +26,7 @@ use ryo_operators::{
     RenderRows, Resources, RunPhase, TextCarriage,
 };
 use ryo_plan::Cut;
-use ryo_relations::{Catalog, FileId, Relation};
+use ryo_relations::{catalog::interface::Catalog, catalog::types::Relation, cells::types::FileId};
 use ryo_symbols::{Dictionary, Intern as _, Lookup as _, TextBytes, TextId};
 use ryo_table::{
     CellKind, CellWord, ColumnName, Count, Half, RowCount, Shape, ShapeColumn, StoredRead as _,

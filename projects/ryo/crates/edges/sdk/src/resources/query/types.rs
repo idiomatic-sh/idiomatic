@@ -12,7 +12,7 @@ use ryo_language::{
     LanguageBuild, LanguageConnection, LanguageName, LanguageNumber, NumberedWalk, ProjectEngine,
     WalkFactoryServicePort,
 };
-use ryo_relations::RelationName;
+use ryo_relations::description::types::RelationName;
 use ryo_ryoql::{
     QueryBundleError, QueryModuleCatalog, QueryModuleSource, QueryView, RyoQlQuery,
     query_module_catalog_try_new as build_module_catalog,

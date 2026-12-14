@@ -3,7 +3,12 @@
 use super::super::interface::CheckOutboundPort;
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_operators::{OperatorCatalogService, OperatorName};
-use ryo_relations::{Catalog as _, CatalogService, NameRef, RelationLookup, RelationName};
+use ryo_relations::{
+    CatalogService,
+    catalog::interface::Catalog as _,
+    catalog::types::{NameRef, RelationLookup},
+    description::types::RelationName,
+};
 use ryo_ryoql::syntax::service::{query_text_text, root};
 use ryo_ryoql::{
     Attribution, ByteOffset, CheckEnv, CheckError, CheckService, CheckedQuery, Linking,

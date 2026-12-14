@@ -23,8 +23,10 @@ use ryo_plan::{
     WorkerRule, WrittenText,
 };
 use ryo_relations::{
-    Catalog as _, CatalogService, DescriptionService, KindVocabularies, KindVocabulary, KindWord,
-    LanguageName, Relation, RelationName, TermsService,
+    CatalogService, DescriptionService, TermsService,
+    catalog::interface::Catalog as _,
+    catalog::types::Relation,
+    description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName, RelationName},
 };
 use ryo_ryoql::{
     CheckedQuery, ParseService, QueryModuleCatalog, RuleText, SyntaxEnv, SyntaxService,

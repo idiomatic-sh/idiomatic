@@ -1,6 +1,6 @@
 //! Projection and buffer size constants for `NumberedWalk`.
 
-use ryo_relations::Relation;
+use ryo_relations::catalog::types::Relation;
 
 /// Native tree relations projected directly from a file's `FileTree`.
 pub(super) const PROJECTIONS: &[Relation] = &[Relation::SemanticSyntax, Relation::SemanticChild];

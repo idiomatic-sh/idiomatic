@@ -55,7 +55,7 @@ fn node_origin_and_axis_orientation_classify_directions_and_demands() {
     });
     assert_eq!(
         native_child_extent(&expanded.steps, StepNumber::from(0_usize)),
-        Some(ryo_relations::NodeExtent::Own)
+        Some(ryo_relations::catalog::types::NodeExtent::Own)
     );
     let local = vec![Locality::Local; calls(&expanded.steps).len()];
     let origin = NodeOrigins::new(Off).node_origin(

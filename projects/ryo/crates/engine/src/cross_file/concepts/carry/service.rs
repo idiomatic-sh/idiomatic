@@ -22,7 +22,7 @@ use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
 use ryo_language::{Bytes, FilePath, LanguageNumber, ManifestText, SourcePath};
 use ryo_operators::FileBuffers;
-use ryo_relations::FileId;
+use ryo_relations::cells::types::FileId;
 use ryo_symbols::{
     Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId, TextLookup,
 };

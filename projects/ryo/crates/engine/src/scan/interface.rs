@@ -7,7 +7,7 @@ use super::concepts::outcomes::types::{BindingPlace, FileAnswers, OpenCounters, 
 use super::types::{JobRules, RequestPlace, ScanFile, ScanInputs};
 use ryo_language::{Bytes, FileProject, LanguageNumber, ManifestText};
 use ryo_operators::FileBuffers;
-use ryo_relations::FileId;
+use ryo_relations::cells::types::FileId;
 use ryo_table::{TableError, Tables, WorkerShare};
 use ryo_tree::Locate;
 

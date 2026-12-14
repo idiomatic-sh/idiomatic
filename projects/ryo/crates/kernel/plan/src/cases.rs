@@ -15,9 +15,15 @@ use ryo_operators::{
 };
 use ryo_relations::description::types::ColumnDescription;
 use ryo_relations::{
-    Catalog as _, CatalogService, Description as _, DescriptionService, HostedRelation,
-    KindVocabularies, KindVocabulary, KindWord, LanguageName, NameRef, RelationLookup,
-    RelationName, RowScope, Terms as _, TermsService, TreeReading, Vocabulary,
+    CatalogService, DescriptionService, TermsService,
+    catalog::interface::Catalog as _,
+    catalog::types::{NameRef, RelationLookup, RowScope, TreeReading},
+    description::interface::Description as _,
+    description::types::{
+        HostedRelation, KindVocabularies, KindVocabulary, KindWord, LanguageName, RelationName,
+    },
+    terms::interface::Terms as _,
+    terms::types::Vocabulary,
 };
 use ryo_ryoql::check::service::observation_binding_name_text;
 use ryo_ryoql::syntax::service::{

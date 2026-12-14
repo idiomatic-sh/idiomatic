@@ -11,7 +11,7 @@ use crate::scan::errors::FileRefusal;
 use crate::scan::types::{FileBytes, FileLanguage, HostSource};
 use ryo_language::{Bytes, FieldNames, FileCompleteness, SourcePath, Symbols};
 use ryo_programs::BoundEmit;
-use ryo_relations::{FileId, LanguageName, Symbol};
+use ryo_relations::{cells::types::FileId, description::types::LanguageName, terms::types::Symbol};
 use ryo_symbols::Dictionary;
 use ryo_table::{RowCount, Tables};
 use ryo_tree::{FileTree, Presence};

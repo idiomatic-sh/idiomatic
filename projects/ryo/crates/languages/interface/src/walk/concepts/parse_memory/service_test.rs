@@ -39,7 +39,11 @@ use crate::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use crate::{FileTreeFactory, FileTrees as _};
 use instrumentation::Off;
 use ryo_operators::TextCarriage;
-use ryo_relations::{AbsenceCause, Expansions, FileId, OptionalCapability, Relation, UnknownName};
+use ryo_relations::{
+    catalog::types::{Expansions, OptionalCapability, Relation},
+    cells::types::FileId,
+    terms::types::{AbsenceCause, UnknownName},
+};
 use ryo_table::{Count, NameText, Offset};
 use ryo_tree::{FileTreeWriter, KindBits, NO_FIELD, TreeWrite as _, tree_write};
 

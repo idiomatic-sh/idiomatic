@@ -1,7 +1,10 @@
 //! Distinct values guard the attribute-path row layout.
 use super::super::interface::RelationsItem as _;
 use super::item::{AttributePath, AttributePathRow};
-use crate::{FileId, NodeId, Symbol};
+use crate::{
+    cells::types::{FileId, NodeId},
+    terms::types::Symbol,
+};
 use ryo_table::{ByteSpan, CellWord, Offset};
 
 #[test]

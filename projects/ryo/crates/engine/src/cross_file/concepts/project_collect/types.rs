@@ -5,7 +5,7 @@ use crate::cross_file::concepts::joined::types::JoinedHandovers;
 use crate::cross_file::types::{ProjectInputs, RequestFile};
 use crate::scan::errors::PartialCause;
 use ryo_language::{FileNote, ManifestFile, Refused};
-use ryo_relations::{FileId, Missing, Relation};
+use ryo_relations::{catalog::types::Relation, cells::types::FileId, row_writer::types::Missing};
 use ryo_table::{CellKind, Tables};
 
 /// Internal 128-bit digest accumulator for closed project input fingerprinting.

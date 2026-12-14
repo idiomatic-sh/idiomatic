@@ -5,7 +5,11 @@ use crate::connection::concepts::points::types::LanguagePoint;
 use crate::connection::types::Coverage;
 use instrumentation::{Instruments, PointName};
 use ryo_relations::{
-    AbsenceCause, CatalogMembership, FileId, Missing, RelationsItem, ReportText, Rows,
+    CatalogMembership, RelationsItem,
+    cells::types::FileId,
+    row_writer::interface::Rows,
+    row_writer::types::{Missing, ReportText},
+    terms::types::AbsenceCause,
 };
 
 impl<'a, R, Out> From<&'a mut Out> for ManifestSink<'a, R, Out>

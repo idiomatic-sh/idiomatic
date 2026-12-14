@@ -3,7 +3,7 @@
 use crate::screen::concepts::exact::types::{LocationColumn, Proof};
 use ryo_plan::BindingNumber;
 use ryo_programs::TreeNeed;
-use ryo_relations::Relation;
+use ryo_relations::catalog::types::Relation;
 use ryo_table::Count;
 
 /// Read the projections, prerequisite relations and counts of a prepared screen.

@@ -14,7 +14,11 @@ use crate::walk_fixture::{FixtureWalk, fixture_tag, named_shape};
 use instrumentation::{Off, outcome_literal, point_literal};
 use ryo_language::{DictionaryFactory, PlaceLookup, SymbolTable, SymbolTableService, SymbolText};
 use ryo_language::{FileTreeFactory, FileTrees as _};
-use ryo_relations::{NO_SYMBOL, Name, NamePlace, Symbol};
+use ryo_relations::{
+    NO_SYMBOL,
+    cells::types::{Name, NamePlace},
+    terms::types::Symbol,
+};
 use ryo_table::NameText;
 use ryo_table::{RowCount, StoredRead as _, TableColumns as _, Tables};
 use ryo_tree::KindBits;

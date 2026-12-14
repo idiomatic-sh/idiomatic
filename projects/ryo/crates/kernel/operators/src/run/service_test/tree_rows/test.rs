@@ -36,7 +36,7 @@ fn kind_and_field_words_come_from_plan_inputs() {
         let table = TestTable::from_rows(&shape, &[&supplied]);
         let source = TreeInput {
             relation: 0.into(),
-            catalog: ryo_relations::Relation::SyntaxTree,
+            catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
             slot: 0.into(),
             form,
             columns: &[],
@@ -108,7 +108,7 @@ fn places_respect_the_requested_file_extent() -> Result<(), crate::OperatorFault
     let physical = [0.into(), 2.into()];
     let input = PlanInput::Tree(TreeInput {
         relation: 0.into(),
-        catalog: ryo_relations::Relation::SourceLocation,
+        catalog: ryo_relations::catalog::types::Relation::SourceLocation,
         slot: 0.into(),
         form: TreeForm::Places,
         columns: &physical,
@@ -179,9 +179,9 @@ fn file_tree_order_and_roots() -> Result<(), crate::OperatorFault> {
         PlanInput::Tree(TreeInput {
             relation: relation.into(),
             catalog: if form == TreeForm::Elements {
-                ryo_relations::Relation::SyntaxTree
+                ryo_relations::catalog::types::Relation::SyntaxTree
             } else {
-                ryo_relations::Relation::SyntaxChild
+                ryo_relations::catalog::types::Relation::SyntaxChild
             },
             slot: 0.into(),
             form,
@@ -263,7 +263,7 @@ fn children_of_the_native_relation() -> Result<(), crate::OperatorFault> {
     let physical = [0.into(), 1.into()];
     let source = PlanInput::Tree(TreeInput {
         relation: 1.into(),
-        catalog: ryo_relations::Relation::SyntaxChild,
+        catalog: ryo_relations::catalog::types::Relation::SyntaxChild,
         slot: 0.into(),
         form: TreeForm::Edges,
         columns: &physical,

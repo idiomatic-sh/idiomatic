@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use instrumentation::Off;
-use ryo_relations::{KindVocabularies, KindVocabulary, KindWord, LanguageName};
+use ryo_relations::description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName};
 use ryo_replay::ReplayError;
 use ryo_ryoql::{QueryView, RyoQlQuery};
 use ryo_validate::ValidateRequest;

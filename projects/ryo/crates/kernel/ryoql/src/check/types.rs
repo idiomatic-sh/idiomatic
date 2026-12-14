@@ -20,7 +20,7 @@ pub struct CheckedQuery {
     /// Observations.
     pub observations: Vec<BoundObservationInput>,
     /// Hosted.
-    pub hosted: Vec<ryo_relations::HostedRelation>,
+    pub hosted: Vec<ryo_relations::description::types::HostedRelation>,
     /// Named.
     pub named: Vec<NamedRelationSchema>,
 }
@@ -30,7 +30,7 @@ pub struct QueryRequest {
     /// Text.
     pub text: RyoQlQuery,
     /// Hosted.
-    pub hosted: Vec<ryo_relations::HostedRelation>,
+    pub hosted: Vec<ryo_relations::description::types::HostedRelation>,
     /// Observations.
     pub observations: Vec<BoundObservationInput>,
     /// Named.
@@ -40,7 +40,7 @@ pub struct QueryRequest {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NamedRelationSchema {
     /// Name.
-    pub name: ryo_relations::RelationName,
+    pub name: ryo_relations::description::types::RelationName,
     /// Columns.
     pub columns: Vec<ryo_table::ShapeColumn>,
 }
@@ -48,7 +48,7 @@ pub struct NamedRelationSchema {
 #[derive(Debug)]
 pub struct QuerySummary {
     /// Relations.
-    pub relations: Vec<ryo_relations::RelationName>,
+    pub relations: Vec<ryo_relations::description::types::RelationName>,
     /// Operators.
     pub operators: Vec<ryo_operators::OperatorName>,
 }

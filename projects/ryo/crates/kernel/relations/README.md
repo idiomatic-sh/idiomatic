@@ -5,7 +5,13 @@ Ryo’s relation catalog defines the columns, encodings and scope of built-in fa
 ## Usage example
 
 ```rust
-use ryo_relations::{Catalog, CatalogService, Relation, RowScope, Terms, WordBlock};
+use ryo_relations::{
+    CatalogService,
+    catalog::interface::Catalog,
+    catalog::types::{Relation, RowScope},
+    terms::interface::Terms,
+    terms::types::WordBlock,
+};
 
 assert_eq!(CatalogService.scope_of(Relation::Function), RowScope::File);
 assert_eq!(

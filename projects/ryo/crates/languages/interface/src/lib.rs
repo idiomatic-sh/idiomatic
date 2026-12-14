@@ -147,12 +147,21 @@ pub use ryo_relations::terms::service::{
     reason_name_literal, symbol_from_le_bytes, unknown_reason_from_le_bytes,
 };
 pub use ryo_relations::{
-    AbsenceCause, Catalog, CatalogMembership, CatalogService, Cells, CellsService, Column,
-    DeclarationKind, DependencyKind, DependencyOrigin, Expansions, FileId, Flag, Integer,
-    LanguageName, MappingKind, Missing, NO_FILE, NO_SPAN, NO_SYMBOL, NameRef, NodeId,
-    OptionalCapability, Optionality, ParameterKind, ReasonName, Relation, RelationsItem,
-    ReportText, RowKind, RowWriter, Rows, Symbol, Term, Terms, TermsService, UnknownName,
-    UnknownReason, Value, ValueKind, each_relation,
+    CatalogMembership, CatalogService, CellsService, NO_FILE, NO_SPAN, NO_SYMBOL, RelationsItem,
+    TermsService,
+    catalog::interface::Catalog,
+    catalog::types::{Column, Expansions, NameRef, OptionalCapability, Relation},
+    cells::interface::Cells,
+    cells::types::{FileId, Flag, Integer, NodeId, Value},
+    description::types::LanguageName,
+    each_relation,
+    row_writer::interface::{RowWriter, Rows},
+    row_writer::types::{Missing, ReportText, RowKind},
+    terms::interface::{Term, Terms},
+    terms::types::{
+        AbsenceCause, DeclarationKind, DependencyKind, DependencyOrigin, MappingKind, Optionality,
+        ParameterKind, ReasonName, Symbol, UnknownName, UnknownReason, ValueKind,
+    },
 };
 pub use ryo_relations::{
     analyzed_source::{AnalyzedSource, AnalyzedSourceColumn, AnalyzedSourceRow},

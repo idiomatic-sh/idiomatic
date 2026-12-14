@@ -10,7 +10,7 @@ use ryo_operators::{
     OperatorFault, PlanInputs as _, RenderContext, RenderOutcome, RenderRequest, RenderRows as _,
     Resources as _, RunPhase,
 };
-use ryo_relations::FileId;
+use ryo_relations::cells::types::FileId;
 use ryo_symbols::Dictionaries as _;
 use ryo_symbols::DictionaryFactory;
 use ryo_symbols::{FrozenDictionary, TextId};

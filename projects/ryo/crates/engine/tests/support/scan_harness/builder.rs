@@ -17,7 +17,7 @@ use crate::subject::{
 use crate::walk_fixture::{DemoFileProject, demo_connection};
 use ryo_language::{LanguageNumber, ProjectSearchScope, RootPath, SourcePath};
 use ryo_programs::Programs;
-use ryo_relations::{FileId, Relation};
+use ryo_relations::{catalog::types::Relation, cells::types::FileId};
 use ryo_table::{Count, WorkerShare};
 
 type HarnessStore = Store;

@@ -2,8 +2,11 @@
 
 use crate::author::concepts::symbol_table::types::NoteWord;
 use ryo_relations::{
-    FileId, Flag, Integer, Name, NamePlace, NodeId, Origin, PlaceNumber, Symbol, TextHash, Value,
-    WorkerNumber,
+    cells::types::{
+        FileId, Flag, Integer, Name, NamePlace, NodeId, Origin, PlaceNumber, TextHash, Value,
+        WorkerNumber,
+    },
+    terms::types::Symbol,
 };
 use ryo_table::{ByteSpan, CellKind, Half, Offset};
 

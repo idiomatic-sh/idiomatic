@@ -13,7 +13,7 @@ use ryo_engine::{
 };
 use ryo_language::FilePath;
 use ryo_plan::{PlanEmit, RuleId};
-use ryo_relations::{NO_FILE, NO_SYMBOL, NodeId};
+use ryo_relations::{NO_FILE, NO_SYMBOL, cells::types::NodeId};
 use ryo_table::table::service::columns as shape_columns;
 use ryo_table::{
     ByteSpan, CellKind, CellWord, ColumnName, ColumnNumber, NO_SPAN, Offset, RowCount, RowNumber,

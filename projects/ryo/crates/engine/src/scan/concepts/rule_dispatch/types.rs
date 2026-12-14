@@ -16,7 +16,7 @@ use crate::screen::types::Verdict;
 use rustc_hash::FxHashMap;
 use ryo_language::SourcePath;
 use ryo_plan::BindingNumber;
-use ryo_relations::LanguageName;
+use ryo_relations::description::types::LanguageName;
 use ryo_table::{Count, Tables};
 use ryo_tree::{FileTree, Presence};
 use std::collections::BTreeMap;

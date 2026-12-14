@@ -18,7 +18,10 @@ use ryo_operators::{
 };
 use ryo_relations::file_package::FilePackageRow;
 use ryo_relations::module_identity::ModuleIdentityRow;
-use ryo_relations::{CatalogService, DescriptionService, FileId, KindVocabularies, Relation, Rows};
+use ryo_relations::{
+    CatalogService, DescriptionService, catalog::types::Relation, cells::types::FileId,
+    description::types::KindVocabularies, row_writer::interface::Rows,
+};
 use ryo_table::NameText;
 use ryo_tree::LocateService;
 use std::marker::PhantomData;

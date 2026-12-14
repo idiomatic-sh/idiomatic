@@ -9,7 +9,12 @@ use crate::author::types::{ByteSlice, Bytes, FixedNames, FixedWord};
 use instrumentation::Instruments;
 use ryo_operators::{Demand, RenderOutcome, RenderRequest, TextCarriage};
 use ryo_relations::syntax_error::SyntaxErrorRow;
-use ryo_relations::{CatalogMembership, Column, FileId, Relation, RelationsItem, Rows};
+use ryo_relations::{
+    CatalogMembership, RelationsItem,
+    catalog::types::{Column, Relation},
+    cells::types::FileId,
+    row_writer::interface::Rows,
+};
 use ryo_symbols::{Dictionary, TextId};
 use ryo_table::{CellWord, TableFill};
 use ryo_tree::{FileTree, KindBits};

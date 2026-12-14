@@ -152,7 +152,7 @@ fn bucket_worker() -> crate::test_worker::Work<instrumentation::Off> {
     use crate::{OperatorCall, PlanInput, TreeInput, test_worker};
     let shape = super::super::shape(&[("id", CellKind::Node), ("kind", CellKind::Symbol)]);
     let source = PlanInput::Tree(TreeInput {
-        catalog: ryo_relations::Relation::SyntaxTree,
+        catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
         form: TreeForm::Elements,
         columns: &[],
         slot: 0.into(),

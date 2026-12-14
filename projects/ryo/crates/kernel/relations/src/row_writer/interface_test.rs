@@ -1,6 +1,10 @@
 //! Partial and completed rows use the same typed writer.
 use crate::syntax_child::SyntaxChildRow;
-use crate::{FileId, Missing, ReportText, RowWriter, Rows};
+use crate::{
+    cells::types::FileId,
+    row_writer::interface::{RowWriter, Rows},
+    row_writer::types::{Missing, ReportText},
+};
 
 #[derive(Debug, PartialEq)]
 enum Event {

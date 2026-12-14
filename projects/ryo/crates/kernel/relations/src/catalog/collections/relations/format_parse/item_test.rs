@@ -1,8 +1,8 @@
 //! The parser outcome, not the summary's zero values, distinguishes empty, malformed and dynamic inputs.
 use super::super::interface::RelationsItem as _;
 use super::item::{FormatParse, FormatParseRow};
-use crate::Symbol;
-use crate::{FileId, Flag, Integer, NodeId};
+use crate::cells::types::{FileId, Flag, Integer, NodeId};
+use crate::terms::types::Symbol;
 use ryo_table::{ByteSpan, CellWord, Offset};
 
 #[test]

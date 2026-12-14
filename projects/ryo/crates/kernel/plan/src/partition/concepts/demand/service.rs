@@ -22,7 +22,7 @@ use ryo_operators::{
     Direction, Function, OperatorCall, PlanConstant, PlanExpression, RowCondition, RuleOrdinal,
     SelectArguments, SelectedColumns, StepNumber,
 };
-use ryo_relations::NodeExtent;
+use ryo_relations::catalog::types::NodeExtent;
 use ryo_table::{CellKind, ColumnNumber, Count};
 use std::collections::{BTreeMap, BTreeSet};
 

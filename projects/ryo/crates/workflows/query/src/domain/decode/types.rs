@@ -5,7 +5,7 @@ use crate::domain::admit::types::FlagState;
 use core::fmt;
 use ryo_language::FilePath;
 use ryo_plan::RuleId;
-use ryo_relations::NodeId;
+use ryo_relations::cells::types::NodeId;
 use ryo_table::{ByteSpan, ColumnName, RowCount};
 use ryo_tree::Place;
 

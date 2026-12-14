@@ -9,9 +9,9 @@ use crate::typing::concepts::{
 use crate::typing::interface::{StatementTypingServicePort, TypingSessionsServicePort};
 use crate::typing::service::TypingService;
 use instrumentation::Instruments;
-use ryo_relations::Terms;
 use ryo_relations::catalog::interface::ResolveCatalog;
 use ryo_relations::description::interface::DescribeColumns;
+use ryo_relations::terms::interface::Terms;
 
 /// Bind catalog lookup, vocabulary checks, the selected statement sessions and the query recorder.
 #[must_use = "The typing service must be used to validate a query."]

@@ -2,7 +2,7 @@
 
 use ryo_operators::OperatorFault;
 use ryo_plan::PlanError;
-use ryo_relations::RelationName;
+use ryo_relations::description::types::RelationName;
 use ryo_ryoql::UnreadFragment;
 
 /// Why a rule cannot run, kept per rule across load and bind.

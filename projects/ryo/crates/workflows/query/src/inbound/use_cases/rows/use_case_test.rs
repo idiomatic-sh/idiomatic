@@ -58,7 +58,9 @@ use ryo_programs::{
     LoadedRules, RuleCoverage, programs,
 };
 use ryo_relations::{
-    CatalogService, DescriptionService, KindVocabularies, Relation, RelationName, TermsService,
+    CatalogService, DescriptionService, TermsService,
+    catalog::types::Relation,
+    description::types::{KindVocabularies, RelationName},
 };
 use ryo_ryoql::{
     Attribution, ByteOffset, QuerySpan, QueryView, RefusalMessage, RefusedKind, RefusedQuery,
@@ -1091,7 +1093,9 @@ fn pipeline_budget_size_path_and_language_errors_map_cleanly() {
         matches!(
             RowsError::from_pipeline(
                 PipelineError::SourceLanguage {
-                    name: ryo_relations::LanguageName::from("missing".to_owned()),
+                    name: ryo_relations::description::types::LanguageName::from(
+                        "missing".to_owned()
+                    ),
                 },
                 QueryPlurality::One
             ),

@@ -2,7 +2,7 @@
 
 use super::super::interface::RelationsItem as _;
 use super::item::{LanguageTarget, LanguageTargetRow};
-use crate::{FileId, Integer};
+use crate::cells::types::{FileId, Integer};
 use ryo_table::CellWord;
 
 #[test]

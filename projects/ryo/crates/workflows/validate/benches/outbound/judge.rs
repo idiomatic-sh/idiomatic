@@ -6,7 +6,7 @@ use crate::inbound::use_cases::validate::{
 };
 use instrumentation::Instruments;
 use ryo_plan::{JudgedQuery, LowerService, PlanError};
-use ryo_relations::KindVocabularies;
+use ryo_relations::description::types::KindVocabularies;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::{Check as _, CheckedQuery};
 use ryo_validate::outbound::judge::factory::plan as judge_adapter;

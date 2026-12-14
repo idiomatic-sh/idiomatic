@@ -32,8 +32,12 @@ use ryo_operators::{PlanNodeId, PreparedProgram, RuleOrdinal};
 use ryo_plan::{BindingNumber, RuleCut};
 use ryo_programs::{BindEntry, BoundEmit, BoundRule, FilledRead, RuleReads};
 use ryo_relations::{
-    Catalog as _, CatalogService, Description as _, DescriptionService, FactForm, FileId,
-    LanguageName, Provenance, Relation, RowScope,
+    CatalogService, DescriptionService,
+    catalog::interface::Catalog as _,
+    catalog::types::{FactForm, Provenance, Relation, RowScope},
+    cells::types::FileId,
+    description::interface::Description as _,
+    description::types::LanguageName,
 };
 use ryo_symbols::{Dictionary, FrozenDictionary};
 use ryo_table::StoreFactory as _;

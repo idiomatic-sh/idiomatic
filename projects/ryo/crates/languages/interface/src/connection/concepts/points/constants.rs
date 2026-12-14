@@ -1,6 +1,6 @@
 //! Wire byte names for language instrumentation points, counts, and outcomes.
 
-use ryo_relations::Relation;
+use ryo_relations::catalog::types::Relation;
 
 /// Wire name for `LanguagePoint::Connection`.
 pub(super) const POINT_CONNECTION: &[u8] = b"language.connection.register";

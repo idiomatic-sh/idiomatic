@@ -5,7 +5,7 @@ use crate::binding::types::{Bindings, FragmentBindingKey};
 use crate::linking::errors::LinkingError;
 use crate::{ArgumentValue, WrittenOperand};
 use crate::{QuerySourceId, QuerySpan, WrittenParameter};
-use ryo_relations::Integer;
+use ryo_relations::cells::types::Integer;
 
 /// What a row asks of the service.
 #[derive(Clone, Copy)]

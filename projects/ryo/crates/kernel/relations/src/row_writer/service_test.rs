@@ -4,7 +4,7 @@ use super::constants::UNLOCATED;
 use super::interface::ReportDelivery as _;
 use super::service::RowWriterService;
 use super::types::{Missing, ReportScope, ReportText};
-use crate::{FileId, Rows, syntax_tree::SyntaxTreeRow};
+use crate::{cells::types::FileId, row_writer::interface::Rows, syntax_tree::SyntaxTreeRow};
 
 #[derive(Default)]
 struct Reports(Vec<(ReportScope, String, Missing)>);

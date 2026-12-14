@@ -28,7 +28,7 @@ use ryo_programs::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
     ProgramBase, Programs,
 };
-use ryo_relations::{CatalogService, FileId, RelationName};
+use ryo_relations::{CatalogService, cells::types::FileId, description::types::RelationName};
 use ryo_symbols::Dictionaries as _;
 use ryo_symbols::DictionaryFactory;
 use ryo_symbols::{Dictionary, FrozenDictionary, TextId};

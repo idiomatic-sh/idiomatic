@@ -17,7 +17,7 @@ use ryo_language::{
     LanguageNaming, LanguageNumber, ProjectSearchScope, RootPath, SourcePath, ToolMessage,
 };
 use ryo_operators::RuleOrdinal;
-use ryo_relations::{FileId, Relation};
+use ryo_relations::{catalog::types::Relation, cells::types::FileId};
 use ryo_table::{Count, WorkerShare};
 
 type CrossFileStore = Store;

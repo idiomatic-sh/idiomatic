@@ -15,7 +15,9 @@ use ryo_language::FilePath;
 use ryo_operators::{PlanConstant, PlanNumber, WholeNumber};
 use ryo_plan::{PlanError, RuleId, UnknownKind, WrittenText};
 use ryo_programs::RuleRefusal;
-use ryo_relations::{HostColumnName, HostKind, HostRelationName, HostedColumn, KindWord};
+use ryo_relations::description::types::{
+    HostColumnName, HostKind, HostRelationName, HostedColumn, KindWord,
+};
 use ryo_ryoql::{ObservationName, QueryView, RyoQlQuery};
 use ryo_table::{ColumnName, Count};
 use std::collections::BTreeMap;
@@ -276,7 +278,9 @@ fn converts_parameter_values_and_classifies_refusals() {
 
     let unlinked: &[ryo_language::LanguageConnection<instrumentation::Off>] = &[];
     let missing_lang = resolve_source_language(
-        &SourceLanguage::Named(ryo_relations::LanguageName::from("missing".to_owned())),
+        &SourceLanguage::Named(ryo_relations::description::types::LanguageName::from(
+            "missing".to_owned(),
+        )),
         unlinked,
     );
     assert!(

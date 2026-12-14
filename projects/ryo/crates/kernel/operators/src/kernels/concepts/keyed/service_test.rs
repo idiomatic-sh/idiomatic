@@ -109,17 +109,17 @@ fn prepare_probed_antijoin_plan(
     let (inner_select, outer_anti) = build_probed_antijoin_calls(probe);
     let input_a = PlanInput::Catalog {
         input: 0.into(),
-        relation: ryo_relations::Relation::SyntaxTree,
+        relation: ryo_relations::catalog::types::Relation::SyntaxTree,
         slot: 0.into(),
     };
     let input_b = PlanInput::Catalog {
         input: 1.into(),
-        relation: ryo_relations::Relation::SyntaxTree,
+        relation: ryo_relations::catalog::types::Relation::SyntaxTree,
         slot: 1.into(),
     };
     let input_d = PlanInput::Catalog {
         input: 2.into(),
-        relation: ryo_relations::Relation::SyntaxTree,
+        relation: ryo_relations::catalog::types::Relation::SyntaxTree,
         slot: 2.into(),
     };
     let mut logical = preparing::logical_program();

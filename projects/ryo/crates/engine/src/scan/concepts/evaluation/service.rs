@@ -49,8 +49,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{Bytes, FileProject, ManifestText, SyntaxCompleteness};
 use ryo_operators::{FileBuffers, NativeExtent, PrefixPassInput, RelationInput};
 use ryo_relations::{
-    Expansions, FactForm, FileId, LanguageName, NodeExtent, Relation, RelationName, RowScope,
-    TreeReading,
+    catalog::types::{Expansions, FactForm, NodeExtent, Relation, RowScope, TreeReading},
+    cells::types::FileId,
+    description::types::{LanguageName, RelationName},
 };
 use ryo_symbols::Lookup as _;
 use ryo_table::{Count, RowCount, TableWrite as _, Tables};

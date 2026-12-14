@@ -23,8 +23,8 @@ use ryo_programs::{
     LoadEntry, RuleCoverage,
 };
 use ryo_relations::{
-    Catalog as _, CatalogService, FileId, RelationName, RelationsItem as _,
-    filesystem_file::FilesystemFile,
+    CatalogService, RelationsItem as _, catalog::interface::Catalog as _, cells::types::FileId,
+    description::types::RelationName, filesystem_file::FilesystemFile,
 };
 use ryo_symbols::Dictionaries as _;
 use ryo_symbols::DictionaryFactory;

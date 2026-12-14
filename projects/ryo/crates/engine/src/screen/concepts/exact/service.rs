@@ -37,7 +37,10 @@ use ryo_operators::{
 };
 use ryo_programs::{BoundPrograms, Programs};
 use ryo_relations::{
-    Catalog, Expansions, FactForm, FilledKey, Relation, RowScope, TreeCoverage, TreeReading,
+    catalog::interface::Catalog,
+    catalog::types::{
+        Expansions, FactForm, FilledKey, Relation, RowScope, TreeCoverage, TreeReading,
+    },
 };
 use ryo_symbols::{FrozenDictionary, Lookup as _};
 use ryo_table::{CellKind, ColumnName, ColumnNumber, Count, NameText};

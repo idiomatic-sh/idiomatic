@@ -7,7 +7,7 @@ use crate::scan::types::RequestPlace;
 use rustc_hash::FxHashMap;
 use ryo_language::{Bytes, FilePath, LanguageNumber, ManifestText};
 use ryo_operators::{HostedNumber, InputNumber, RelationInput};
-use ryo_relations::FileId;
+use ryo_relations::cells::types::FileId;
 use ryo_symbols::{Dictionary, TextId};
 use ryo_table::{CellWord, Tables};
 use ryo_tree::FileTree;

@@ -6,7 +6,7 @@ use crate::connection::concepts::manifest::interface::ProjectEngine;
 use crate::connection::concepts::points::types::LanguagePoint;
 use crate::connection::concepts::vocabulary::types::LanguageBuild;
 use instrumentation::{Instruments, PointName};
-use ryo_relations::LanguageName;
+use ryo_relations::description::types::LanguageName;
 use std::sync::Arc;
 
 impl<I: Instruments> LanguageConnection<I> {

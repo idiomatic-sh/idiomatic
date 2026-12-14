@@ -24,7 +24,7 @@ use instrumentation::Instruments;
 use ryo_language::{FileProject, LanguageNumber, SymbolTable};
 use ryo_operators::{OperatorCatalog, Run};
 use ryo_programs::Bind;
-use ryo_relations::{Catalog, Terms};
+use ryo_relations::{catalog::interface::Catalog, terms::interface::Terms};
 use ryo_table::{Count, PackTables, StoreFactory, Tables, WorkerShare};
 use ryo_tree::{Locate, Presence};
 

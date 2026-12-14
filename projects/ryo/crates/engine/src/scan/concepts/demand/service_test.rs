@@ -10,7 +10,7 @@ use ryo_operators::{
     PreparedProgram, RelationInput, RuleOrdinal, StepScope, TreeForm, TreeInput,
 };
 use ryo_programs::{BoundPrograms, InputSource};
-use ryo_relations::{Catalog as _, CatalogService, Relation};
+use ryo_relations::{CatalogService, catalog::interface::Catalog as _, catalog::types::Relation};
 use ryo_symbols::FrozenDictionary;
 use ryo_table::{CellWord, ColumnName, ColumnNumber, Shape, ShapeColumn};
 use ryo_tree::Presence;

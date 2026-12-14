@@ -16,7 +16,12 @@ use ryo_programs::{
     Bind as _, BindLanguage, BindRequest, BoundPrograms, InputSource, LinkedLanguage, Programs,
     RelationSupply, Supply, TreeNeed,
 };
-use ryo_relations::{Catalog as _, CatalogService, KindVocabulary, LanguageName, Relation};
+use ryo_relations::{
+    CatalogService,
+    catalog::interface::Catalog as _,
+    catalog::types::Relation,
+    description::types::{KindVocabulary, LanguageName},
+};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use std::marker::PhantomData;

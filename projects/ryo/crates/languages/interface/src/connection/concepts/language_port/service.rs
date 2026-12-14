@@ -20,7 +20,7 @@ use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::concepts::vocabulary::types::{LinkedName, LinkedNames, UnknownReasons};
 use crate::connection::types::Coverage;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
-use ryo_relations::{KindVocabularies, UnknownName};
+use ryo_relations::{description::types::KindVocabularies, terms::types::UnknownName};
 
 /// Four little-endian bytes encoding a 32-bit language index.
 type LeWordBytes = [u8; 4];
@@ -127,7 +127,7 @@ enum ProjectDemand {
 /// Reports whether `language` declares support for at least one relation in `wanted`.
 fn language_wants_project(
     language: &LanguageConnection<impl Instruments>,
-    wanted: &[ryo_relations::Relation],
+    wanted: &[ryo_relations::catalog::types::Relation],
 ) -> ProjectDemand {
     if wanted
         .iter()

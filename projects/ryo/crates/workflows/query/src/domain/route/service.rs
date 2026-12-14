@@ -8,7 +8,7 @@ use crate::domain::admit::types::{HostCell, HostRelation};
 use ryo_engine::{FileRefusal, HostTables};
 use ryo_language::{FilePath, ToolMessage};
 use ryo_operators::HostedNumber;
-use ryo_relations::{FileId, HostKind, NO_FILE, NO_SYMBOL};
+use ryo_relations::{NO_FILE, NO_SYMBOL, cells::types::FileId, description::types::HostKind};
 use ryo_symbols::{Dictionary, Intern as _, TextBytes};
 use ryo_table::{CellKind, CellWord, ColumnName, Shape, ShapeColumn, TableFill};
 use std::collections::{BTreeMap, BTreeSet};

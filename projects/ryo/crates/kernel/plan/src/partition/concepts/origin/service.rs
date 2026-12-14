@@ -16,7 +16,7 @@ use instrumentation::Instruments;
 use ryo_operators::{
     AxisArguments, Direction, OperatorCall, PlanExpression, SelectArguments, StepNumber,
 };
-use ryo_relations::{FactForm, NodeExtent};
+use ryo_relations::catalog::types::{FactForm, NodeExtent};
 use ryo_table::{CellKind, ColumnNumber, NameText};
 
 /// Maximum recursion depth when tracing a node column's file-local origin.

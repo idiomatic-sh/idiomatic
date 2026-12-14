@@ -3,7 +3,7 @@
 use super::types::{LocateCache, ReadinessVerdict};
 use crate::scan::types::FileBytes;
 use instrumentation::Off;
-use ryo_relations::FileId;
+use ryo_relations::cells::types::FileId;
 use ryo_table::Offset;
 use ryo_tree::{Line, LineColumn, LocateService};
 

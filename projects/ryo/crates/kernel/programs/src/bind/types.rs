@@ -3,7 +3,7 @@
 use crate::load::types::{LinkedLanguage, RuleRefusal, SharedLoadedPlan};
 use ryo_operators::{Demand, HostedNumber, PlanNodeId, PreparedProgram, RuleOrdinal};
 use ryo_plan::{BindingNumber, RuleCut, StepNodes, WorkerRule};
-use ryo_relations::{Relation, RelationName};
+use ryo_relations::{catalog::types::Relation, description::types::RelationName};
 use ryo_symbols::TextId;
 use ryo_table::{CellWord, ColumnNumber, Count};
 use std::collections::BTreeMap;

@@ -24,8 +24,9 @@ use ryo_programs::{
     RelationSupply, RuleSource, Supply,
 };
 use ryo_relations::{
-    CatalogService, DescriptionService, KindVocabulary, KindWord, LanguageName, Relation,
-    TermsService,
+    CatalogService, DescriptionService, TermsService,
+    catalog::types::Relation,
+    description::types::{KindVocabulary, KindWord, LanguageName},
 };
 use ryo_ryoql::syntax::service::query_module_catalog_try_new;
 use ryo_ryoql::{ParseService, QueryText, RuleText, SyntaxEnv, SyntaxService};

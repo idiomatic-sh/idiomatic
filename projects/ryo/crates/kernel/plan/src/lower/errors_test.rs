@@ -5,7 +5,7 @@ use crate::lower::types::{
     PackAlias, PlanLoweringError, UnknownKind, UnplannedLine, UnplannedPack, WrittenText,
 };
 use ryo_operators::{OperatorFault, StepNumber};
-use ryo_relations::{KindWord, LanguageName};
+use ryo_relations::description::types::{KindWord, LanguageName};
 use ryo_ryoql::{Attribution, ByteOffset, CheckError, QuerySpan, RefusalMessage};
 use ryo_table::{ColumnName, Shape};
 

@@ -42,7 +42,11 @@ use crate::syntax::types::RyoQlQuery;
 use crate::validation::interface::Validation;
 use instrumentation::{Instruments, PointName};
 use ryo_operators::{OperatorCatalog, OperatorLookup};
-use ryo_relations::{Catalog, HostedRelation, RelationLookup, RelationName};
+use ryo_relations::{
+    catalog::interface::Catalog,
+    catalog::types::RelationLookup,
+    description::types::{HostedRelation, RelationName},
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 

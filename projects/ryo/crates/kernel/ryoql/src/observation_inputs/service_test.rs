@@ -8,7 +8,7 @@ use crate::{
 use crate::{ObservationInputs as _, ObservationInputsService};
 use instrumentation::Off;
 use ryo_operators::StepScope;
-use ryo_relations::HostedRelation;
+use ryo_relations::description::types::HostedRelation;
 use ryo_table::CellKind;
 use std::collections::BTreeSet;
 
@@ -57,7 +57,9 @@ fn subject(input: Input) -> Result<Value, Failure> {
         ],
         Input::HostedCollision => {
             hosted.push(HostedRelation {
-                name: ryo_relations::HostRelationName::from(String::from("host.placed")),
+                name: ryo_relations::description::types::HostRelationName::from(String::from(
+                    "host.placed",
+                )),
                 columns: Vec::new(),
             });
             vec![declaration("host.placed", &["id"])]

@@ -35,7 +35,7 @@ use ryo_language::{
 };
 use ryo_operators::FieldWords;
 use ryo_plan::{BindingNumber, RuleCut};
-use ryo_relations::{LanguageName, NO_SYMBOL};
+use ryo_relations::{NO_SYMBOL, description::types::LanguageName};
 use ryo_symbols::{Dictionary, Intern as _, Lookup as _, TextBytes, TextId, TextLookup};
 use ryo_table::{Count, Tables};
 use ryo_tree::{FileTree, Locate, Presence, TreeRead as _};

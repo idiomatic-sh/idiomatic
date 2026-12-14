@@ -2,8 +2,8 @@
 use super::super::interface::RelationsItem as _;
 use super::item::{FlowEdge, FlowEdgeRow};
 
-use crate::Symbol;
-use crate::{FileId, Integer};
+use crate::cells::types::{FileId, Integer};
+use crate::terms::types::Symbol;
 use ryo_table::CellWord;
 
 #[test]

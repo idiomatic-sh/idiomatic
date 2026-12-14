@@ -27,7 +27,10 @@ use crate::scan::types::{BindingLayout, ScanFile};
 use crate::screen::types::Verdict;
 use rustc_hash::FxHashSet;
 use ryo_plan::BindingNumber;
-use ryo_relations::{FactForm, Relation, RelationName, RowScope};
+use ryo_relations::{
+    catalog::types::{FactForm, Relation, RowScope},
+    description::types::RelationName,
+};
 use ryo_table::{Count, RowCount, Shape, TableWrite as _, Tables};
 use ryo_tree::{Presence, TreeRead as _};
 use std::cell::{OnceCell, RefCell};

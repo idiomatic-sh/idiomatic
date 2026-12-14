@@ -3,7 +3,7 @@ use super::errors::ObservationInputsError;
 use super::interface::ObservationInputs;
 use crate::check::types::{BoundObservationInput, ObservationBindingName};
 use instrumentation::Instruments;
-use ryo_relations::HostedRelation;
+use ryo_relations::description::types::HostedRelation;
 use std::collections::BTreeSet;
 
 /// Validates one bound observation input's column list for blank or duplicate column names.

@@ -9,7 +9,9 @@ use crate::scan::concepts::rule_dispatch::types::{
 };
 use crate::scan::errors::{FileRefusal, PartialCause};
 use crate::scan::types::EnabledRule;
-use ryo_relations::{Missing, Relation, RelationName};
+use ryo_relations::{
+    catalog::types::Relation, description::types::RelationName, row_writer::types::Missing,
+};
 use ryo_table::Tables;
 
 impl PartialRelation {

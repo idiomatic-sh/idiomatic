@@ -14,7 +14,7 @@ use ryo_programs::load::service::{LoadEnv, LoadService, symbols};
 use ryo_programs::{
     Bind as _, BindLanguage, BindRequest, Load as _, LoadRequest, PackSource, RuleSource,
 };
-use ryo_relations::{CatalogService, KindVocabularies, TermsService};
+use ryo_relations::{CatalogService, TermsService, description::types::KindVocabularies};
 use ryo_ryoql::{
     CheckedQuery, ObservationName, Parse, ParseService, ParsedModules, QueryModuleCatalog,
     QueryText, RuleProgram, RuleText, SyntaxEnv, SyntaxService, UnreadFragment,

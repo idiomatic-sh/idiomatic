@@ -7,7 +7,7 @@ use crate::connection::concepts::vocabulary::service::VocabularyExport;
 use crate::connection::concepts::vocabulary::types::SkippedDirectory;
 use crate::connection::types::Recognition;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
-use ryo_relations::{KindVocabularies, LanguageName};
+use ryo_relations::description::types::{KindVocabularies, LanguageName};
 use std::collections::BTreeMap;
 
 impl<I> Default for Languages<I> {

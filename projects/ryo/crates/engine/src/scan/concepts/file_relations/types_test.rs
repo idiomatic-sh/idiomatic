@@ -1,7 +1,7 @@
 //! Unit tests for `WordTranslationCache`, `ExtentBounds`, and `NamedReadResult`.
 
 use super::types::{ExtentBounds, NamedReadResult, WordTranslationCache};
-use ryo_relations::FileId;
+use ryo_relations::cells::types::FileId;
 use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes};
 use ryo_table::{CellWord, Count};
 

@@ -7,19 +7,34 @@ use crate::terms::types::Symbol;
 /// # Examples
 ///
 /// ```
-/// use ryo_relations::{flow_edge::FlowEdge, Description, DescriptionService, OptionalCapability, RelationPromise, RelationsItem};
+/// use ryo_relations::{
+///     flow_edge::FlowEdge,
+///     DescriptionService,
+///     RelationsItem,
+///     catalog::types::{OptionalCapability, RelationPromise},
+///     description::interface::Description,
+/// };
 ///
 /// assert_eq!(DescriptionService.promise_of(FlowEdge::relation()), RelationPromise::Optional(OptionalCapability::FlowEdge));
 /// ```
 ///
 /// ```
-/// use ryo_relations::{Catalog, CatalogService, Relation, RelationLookup};
+/// use ryo_relations::{
+///     CatalogService,
+///     catalog::interface::Catalog,
+///     catalog::types::{Relation, RelationLookup},
+/// };
 ///
 /// assert_eq!(CatalogService.relation_named("flow-edge".into()), RelationLookup::Found(Relation::FlowEdge));
 /// ```
 ///
 /// ```
-/// use ryo_relations::{flow_edge::FlowEdgeColumn, Catalog, CatalogService, Column};
+/// use ryo_relations::{
+///     flow_edge::FlowEdgeColumn,
+///     CatalogService,
+///     catalog::interface::Catalog,
+///     catalog::types::Column,
+/// };
 ///
 /// assert_eq!(CatalogService.column_name(Column::FlowEdge(FlowEdgeColumn::EdgeKind)), "edge-kind".into());
 /// ```

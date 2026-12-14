@@ -1,7 +1,7 @@
 //! Buffered rows and partial reports for per-file and whole-project reads.
 
 use crate::connection::types::FillerSentence;
-use ryo_relations::{FileId, Missing, Relation};
+use ryo_relations::{catalog::types::Relation, cells::types::FileId, row_writer::types::Missing};
 
 /// Defines the tagged row enum across all admitted catalog relations.
 macro_rules! project_row_enum {

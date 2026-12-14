@@ -24,7 +24,7 @@ use crate::load::types::{
 use instrumentation::Instruments;
 use ryo_operators::{PlanNodeId, Prepare, PreparedProgram, RelationInput, RuleOrdinal, StepNumber};
 use ryo_plan::{BindingNumber, Lower, RuleCut, StepNodes, WorkerRule};
-use ryo_relations::Catalog;
+use ryo_relations::catalog::interface::Catalog;
 use ryo_symbols::{Dictionaries as _, Intern, Lookup};
 use ryo_table::Count;
 use std::collections::BTreeMap;

@@ -9,7 +9,7 @@ pub struct DirectRelationInput {
     /// Producer input ordinal within the node.
     pub input: RelationInput,
     /// Catalog relation identity read by this input.
-    pub relation: ryo_relations::Relation,
+    pub relation: ryo_relations::catalog::types::Relation,
 }
 
 /// Where a step runs: in the worker that has the file, or once after the workers on the rows they
@@ -42,7 +42,7 @@ pub enum PlanInput<'p> {
         /// Input in the owning plan.
         input: RelationInput,
         /// Relation supplying these facts.
-        relation: ryo_relations::Relation,
+        relation: ryo_relations::catalog::types::Relation,
         /// Position of this relation in the caller’s input set.
         slot: ryo_table::Count,
     },
@@ -85,7 +85,7 @@ pub struct TreeInput<'p> {
     /// Relation supplying these facts.
     pub relation: RelationInput,
     /// Catalog identity used to resolve the native relation.
-    pub catalog: ryo_relations::Relation,
+    pub catalog: ryo_relations::catalog::types::Relation,
     /// Position of this relation in the caller’s input set.
     pub slot: ryo_table::Count,
     /// Native tree traversal used to produce these rows.
@@ -113,14 +113,14 @@ pub enum BoundSource {
     /// Rows corresponding to a known relation in the catalog.
     Catalog {
         /// Relation supplying these facts.
-        relation: ryo_relations::Relation,
+        relation: ryo_relations::catalog::types::Relation,
         /// Position of this relation in the caller’s input set.
         slot: ryo_table::Count,
     },
     /// A projected relation backed by the current tree.
     Tree {
         /// Relation supplying these facts.
-        relation: ryo_relations::Relation,
+        relation: ryo_relations::catalog::types::Relation,
         /// Position of this relation in the caller’s input set.
         slot: ryo_table::Count,
         /// Native tree traversal used to produce these rows.
@@ -292,7 +292,7 @@ pub(crate) enum OwnedPlanInput {
         /// Input in the owning plan.
         input: RelationInput,
         /// Relation supplying these facts.
-        relation: ryo_relations::Relation,
+        relation: ryo_relations::catalog::types::Relation,
         /// Position of this relation in the caller's input set.
         slot: ryo_table::Count,
     },
@@ -301,7 +301,7 @@ pub(crate) enum OwnedPlanInput {
         /// Relation supplying these facts.
         relation: RelationInput,
         /// Catalog identity used to resolve the native relation.
-        catalog: ryo_relations::Relation,
+        catalog: ryo_relations::catalog::types::Relation,
         /// Position of this relation in the caller's input set.
         slot: ryo_table::Count,
         /// Native tree traversal form.

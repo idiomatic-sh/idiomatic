@@ -10,7 +10,11 @@ use crate::connection::errors::WalkError;
 use crate::connection::interface::Fillers;
 use crate::connection::types::{FileRelation, ProjectUse, Recognition, WalkRequest};
 use instrumentation::Instruments;
-use ryo_relations::{Expansions, FileId, NodeId, OptionalCapability, Relation, UnknownName};
+use ryo_relations::{
+    catalog::types::{Expansions, OptionalCapability, Relation},
+    cells::types::{FileId, NodeId},
+    terms::types::UnknownName,
+};
 use ryo_table::{Count, NameText, Position};
 use ryo_tree::{FileTree, FileTreeWriter};
 

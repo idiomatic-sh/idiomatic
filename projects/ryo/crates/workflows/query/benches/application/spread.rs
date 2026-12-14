@@ -36,7 +36,8 @@ use ryo_query::outbound::scheduler::factory::rayon as rayon_scheduler;
 use ryo_query::outbound::scheduler::interface::SchedulerPort;
 use ryo_query::outbound::scheduler::types::WorkersAsked;
 use ryo_relations::{
-    Catalog as _, CatalogService, DescriptionService, FileId, Relation, RelationName, TermsService,
+    CatalogService, DescriptionService, TermsService, catalog::interface::Catalog as _,
+    catalog::types::Relation, cells::types::FileId, description::types::RelationName,
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes};

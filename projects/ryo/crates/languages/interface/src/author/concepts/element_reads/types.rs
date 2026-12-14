@@ -4,7 +4,7 @@ use crate::author::concepts::diagnostics::types::Diagnostics;
 use crate::author::concepts::flow::types::FlowGraph;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{ByteSlice, Bytes};
-use ryo_relations::{FileId, Symbol};
+use ryo_relations::{cells::types::FileId, terms::types::Symbol};
 use ryo_table::{Count, Offset, Position};
 use ryo_tree::{
     ChildOrdinal, EmbeddedSource, Expanded, Extent, FieldCode, Flags, KindBits, PropertyId,

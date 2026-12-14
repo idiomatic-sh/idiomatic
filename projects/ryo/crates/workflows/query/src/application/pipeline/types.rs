@@ -40,7 +40,7 @@ use ryo_language::{
 use ryo_operators::ParameterName;
 use ryo_plan::{ContextObservation, RuleId};
 use ryo_programs::Programs;
-use ryo_relations::HostedRelation;
+use ryo_relations::description::types::HostedRelation;
 use ryo_ryoql::{CatalogIdentity, RyoQlQuery};
 use ryo_table::Count;
 use std::collections::{BTreeMap, VecDeque};

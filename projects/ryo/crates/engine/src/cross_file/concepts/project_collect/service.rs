@@ -32,8 +32,13 @@ use ryo_language::{
     Refused, Repository, SymbolTable, SymbolText, Symbols,
 };
 use ryo_relations::{
-    Catalog, FileId, Missing, NO_FILE, NO_SYMBOL, Relation, RelationsItem as _, ReportText, Rows,
-    Symbol,
+    NO_FILE, NO_SYMBOL, RelationsItem as _,
+    catalog::interface::Catalog,
+    catalog::types::Relation,
+    cells::types::FileId,
+    row_writer::interface::Rows,
+    row_writer::types::{Missing, ReportText},
+    terms::types::Symbol,
 };
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId};
 use ryo_table::{

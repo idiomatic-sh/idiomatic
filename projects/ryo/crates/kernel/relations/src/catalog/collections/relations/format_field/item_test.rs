@@ -1,8 +1,8 @@
 //! The field shape distinguishes positional conversion selectors from decoded mapping keys.
 use super::super::interface::RelationsItem as _;
 use super::item::{FormatField, FormatFieldRow};
-use crate::Symbol;
-use crate::{FileId, Integer, NodeId};
+use crate::cells::types::{FileId, Integer, NodeId};
+use crate::terms::types::Symbol;
 use ryo_table::{ByteSpan, CellWord, Offset};
 
 #[test]

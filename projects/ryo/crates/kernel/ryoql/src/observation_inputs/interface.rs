@@ -1,7 +1,7 @@
 //! Admit observation bindings to the local source namespace.
 use super::errors::ObservationInputsError;
 use crate::check::types::{BoundObservationInput, NamedRelationSchema, ObservationBindingName};
-use ryo_relations::HostedRelation;
+use ryo_relations::description::types::HostedRelation;
 use std::collections::BTreeSet;
 /// Admit observation bindings to the local source namespace.
 pub trait ObservationInputs: Send + Sync {

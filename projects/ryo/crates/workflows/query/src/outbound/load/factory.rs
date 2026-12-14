@@ -28,7 +28,7 @@ use super::types::PackCachePolicy;
 use instrumentation::Instruments;
 use ryo_programs::Load;
 
-use ryo_relations::Catalog;
+use ryo_relations::catalog::interface::Catalog;
 
 /// Wraps a `ryo_programs::Load` service as the `load` port without on-disk pack caching.
 #[must_use = "use the constructed programs load adapter as a LoadPort"]

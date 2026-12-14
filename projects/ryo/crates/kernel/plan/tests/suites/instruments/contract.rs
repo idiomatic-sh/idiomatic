@@ -243,7 +243,9 @@ fn caller_selects_the_statement_session_and_its_recorder() {
 
 #[test]
 fn typing_counts_only_steps_completed_before_a_refusal() {
-    use ryo_relations::{HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation};
+    use ryo_relations::description::types::{
+        HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation,
+    };
 
     let mut query = check_query(
         "let n = select id, file, span, kind from \"syntax-tree\";\n\

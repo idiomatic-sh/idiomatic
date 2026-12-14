@@ -14,7 +14,7 @@ pub(crate) enum GuardDecision {
 /// Pre-fetched file guard snapshot hoisted once per checks pass.
 pub(crate) struct GuardContext<'a> {
     /// Relations currently recorded as partial in this file.
-    pub(crate) partials: &'a [ryo_relations::Relation],
+    pub(crate) partials: &'a [ryo_relations::catalog::types::Relation],
     /// Parse recovery state of this file.
     pub(crate) parse: ParseRecovery,
 }

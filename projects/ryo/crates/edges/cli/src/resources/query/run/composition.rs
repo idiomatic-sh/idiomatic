@@ -35,7 +35,9 @@ use ryo_query::{
     WorkersAsked,
 };
 use ryo_relations::terms::service::VocabularyReader;
-use ryo_relations::{CatalogService, DescriptionService, RelationName, TermsService};
+use ryo_relations::{
+    CatalogService, DescriptionService, TermsService, description::types::RelationName,
+};
 use ryo_ryoql::check::service::CheckEnv;
 use ryo_ryoql::syntax::service::SyntaxEnv;
 use ryo_ryoql::{CheckService, NamedRelationSchema, ParseService, SyntaxService};

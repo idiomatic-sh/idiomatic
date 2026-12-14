@@ -36,8 +36,12 @@ use instrumentation::recording::Recorder;
 use ryo_operators::TextCarriage;
 use ryo_relations::workspace_member::WorkspaceMemberRow;
 use ryo_relations::{
-    AbsenceCause, Expansions, FileId, LanguageName, Missing, OptionalCapability, Relation,
-    ReportText, Rows, UnknownName,
+    catalog::types::{Expansions, OptionalCapability, Relation},
+    cells::types::FileId,
+    description::types::LanguageName,
+    row_writer::interface::Rows,
+    row_writer::types::{Missing, ReportText},
+    terms::types::{AbsenceCause, UnknownName},
 };
 use ryo_table::{Count, NameText};
 use ryo_tree::{FileTree, KindBits};

@@ -4,7 +4,7 @@ use crate::outbound::judge::interface::JudgeOutboundPort;
 use crate::outbound::judge::types::JudgePoint;
 use instrumentation::Instruments;
 use ryo_plan::{JudgedQuery, Lower, PlanError};
-use ryo_relations::KindVocabularies;
+use ryo_relations::description::types::KindVocabularies;
 use ryo_ryoql::CheckedQuery;
 
 /// Pass-through adapter bridging `ryo_plan::Lower::judge` to [`JudgeOutboundPort`].

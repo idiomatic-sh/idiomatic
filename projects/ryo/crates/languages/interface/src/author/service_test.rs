@@ -27,7 +27,7 @@ use super::types::{
     SourcePath,
 };
 use crate::{Dictionaries as _, DictionaryFactory};
-use ryo_relations::Symbol;
+use ryo_relations::terms::types::Symbol;
 use ryo_table::{CellWord, NameText, Offset, Position};
 use ryo_tree::KindBits;
 

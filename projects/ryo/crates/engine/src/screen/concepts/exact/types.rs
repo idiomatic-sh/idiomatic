@@ -1,7 +1,7 @@
 //! Exact-certificate column types, provenance classifications, and proof descriptors.
 
 use crate::screen::concepts::clauses::types::{ClauseList, WordClauseOrigin};
-use ryo_relations::Relation;
+use ryo_relations::catalog::types::Relation;
 use ryo_table::{CellKind, ColumnNumber};
 
 /// A location column of a certified exact answer.

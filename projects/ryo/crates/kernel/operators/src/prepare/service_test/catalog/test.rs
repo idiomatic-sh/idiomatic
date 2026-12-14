@@ -3,7 +3,7 @@
 use crate::test_admission::{Kind, ORIGINAL, REFUSALS, Supply, admit, call, held_rows, relations};
 use crate::{self as ops, OperatorCall, OperatorFault, PlanInput, Prepare as _, test_worker};
 use instrumentation::Off;
-use ryo_relations::{Catalog as _, CatalogService, Relation};
+use ryo_relations::{CatalogService, catalog::interface::Catalog as _, catalog::types::Relation};
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{Shape, ShapeColumn};
 /// The actual Function and Resolves schema from the same catalog used by the compiler.

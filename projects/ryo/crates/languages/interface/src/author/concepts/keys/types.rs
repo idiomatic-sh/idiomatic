@@ -1,7 +1,7 @@
 //! Data types for retained structural key interning and expression-shape words.
 
 use rustc_hash::FxHashMap;
-use ryo_relations::Symbol;
+use ryo_relations::terms::types::Symbol;
 use ryo_table::Position;
 use ryo_tree::{FieldCode, KindBits, PropertyId};
 

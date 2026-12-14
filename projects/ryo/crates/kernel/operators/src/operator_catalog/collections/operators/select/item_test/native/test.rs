@@ -33,7 +33,7 @@ fn element_shape() -> Shape {
 }
 fn elements() -> PlanInput<'static> {
     PlanInput::Tree(TreeInput {
-        catalog: ryo_relations::Relation::SyntaxTree,
+        catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
         relation: 1.into(),
         slot: 0.into(),
         form: TreeForm::Elements,

@@ -10,7 +10,10 @@ use crate::connection::concepts::manifest::types::{
 };
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::errors::ProjectError;
-use ryo_relations::{AbsenceCause, CatalogMembership, FileId, Relation, RowWriter};
+use ryo_relations::{
+    CatalogMembership, catalog::types::Relation, cells::types::FileId,
+    row_writer::interface::RowWriter, terms::types::AbsenceCause,
+};
 
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
@@ -93,7 +96,9 @@ pub const fn reads_manifests<I, Worker>() -> Support<ManifestReader<I::Relation,
 where
     I: ManifestItem<Worker>,
     CatalogMembership: From<[I::Relation; 0]>,
-    ProjectFileRows: ryo_relations::Rows<<I::Relation as ryo_relations::RelationsItem>::Row>,
+    ProjectFileRows: ryo_relations::row_writer::interface::Rows<
+            <I::Relation as ryo_relations::RelationsItem>::Row,
+        >,
 {
     Support::reads(I::READER)
 }

@@ -24,7 +24,7 @@ use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
 use ryo_plan::{BindingNumber, RuleCut};
 use ryo_programs::{BoundPrograms, TreeNeed};
-use ryo_relations::Relation;
+use ryo_relations::catalog::types::Relation;
 use ryo_symbols::{Intern, TextBytes, TextId};
 use ryo_table::{Count, NameText};
 use ryo_tree::{FieldCode, KindBits, KindsPresent, Presence, TreeRead as _};

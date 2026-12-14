@@ -4,7 +4,9 @@ use crate::scan::concepts::answers::types::AnswerWords;
 use crate::scan::errors::{FileRefusal, PartialCause, ScanError};
 use core::fmt;
 use ryo_operators::StepCount;
-use ryo_relations::{Missing, Relation, RelationName};
+use ryo_relations::{
+    catalog::types::Relation, description::types::RelationName, row_writer::types::Missing,
+};
 use ryo_table::{Count, Tables};
 
 /// Canonical binding ordinal in `ScanInputs.bindings`.

@@ -15,7 +15,7 @@ use crate::author::concepts::expansion_marks::service::ExpansionMarksService;
 use crate::author::concepts::keys::types::ShapeWord;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
-use ryo_relations::{ReportText, Symbol};
+use ryo_relations::{row_writer::types::ReportText, terms::types::Symbol};
 use ryo_table::{Count, Offset, Position};
 use ryo_tree::{FieldCode, KindBits, TOKEN};
 

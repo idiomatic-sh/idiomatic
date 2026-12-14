@@ -2,7 +2,7 @@
 
 use super::types::FileDemand;
 use crate::scan::concepts::file_relations::types::CatalogSnapshot;
-use ryo_relations::{Catalog as _, CatalogService};
+use ryo_relations::{CatalogService, catalog::interface::Catalog as _};
 use ryo_tree::Presence;
 
 #[test]

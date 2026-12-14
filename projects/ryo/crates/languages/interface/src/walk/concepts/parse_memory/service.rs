@@ -31,7 +31,12 @@ use crate::connection::types::{
 use core::hint::black_box;
 use instrumentation::Instruments;
 use ryo_operators::{RenderContext, RenderOutcome, RenderRequest};
-use ryo_relations::{FileId, Missing, Relation, ReportText, Rows};
+use ryo_relations::{
+    catalog::types::Relation,
+    cells::types::FileId,
+    row_writer::interface::Rows,
+    row_writer::types::{Missing, ReportText},
+};
 use ryo_table::{Count, Position};
 use ryo_tree::{FileTree, FileTrees, TreeRead as _};
 

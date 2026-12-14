@@ -570,7 +570,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for PlacesReplay {
         let fallback = TestTable::from_rows(&shape, &[&file.supplied]);
         let tree = op::TreeInput {
             relation: 0.into(),
-            catalog: ryo_relations::Relation::SyntaxTree,
+            catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
             slot: 0.into(),
             form: op::TreeForm::Places,
             columns: &[],
@@ -691,7 +691,7 @@ impl<const STOP: bool> ReplayCase<ryo_replay::RecordingKit> for KindReplay<STOP>
         });
         let columns = [0.into(), 1.into()];
         let source = op::PlanInput::Tree(op::TreeInput {
-            catalog: ryo_relations::Relation::SyntaxTree,
+            catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
             form: op::TreeForm::Elements,
             relation: 0.into(),
             slot: 0.into(),

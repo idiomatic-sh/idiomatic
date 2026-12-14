@@ -9,7 +9,7 @@ use ryo_operators::{ParameterName, PlanConstant, RuleOrdinal};
 use ryo_plan::{
     DeclaredShape, PackPrograms, PackRule, PlanError, PlanLoweringError, RuleContext, WrittenText,
 };
-use ryo_relations::RelationName;
+use ryo_relations::description::types::RelationName;
 use ryo_ryoql::{QuerySourceId, QueryView, RuleProgram, RuleText, UnreadQuery};
 use ryo_table::Count;
 use std::collections::{BTreeMap, HashMap, HashSet};

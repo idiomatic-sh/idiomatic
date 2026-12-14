@@ -23,7 +23,7 @@ use ryo_operators::{
     Comparator, ExpressionColumn, OperatorCall, PlanConstant, PlanExpression, PlanNumber,
     ProjectArguments, RowComparison, SourceAlias, StepNumber, WholeNumber,
 };
-use ryo_relations::{FileId, Relation};
+use ryo_relations::{catalog::types::Relation, cells::types::FileId};
 use ryo_table::{ColumnName, Count, WorkerShare};
 
 /// Base per-file fact row count `N` compared against `4N` rows.

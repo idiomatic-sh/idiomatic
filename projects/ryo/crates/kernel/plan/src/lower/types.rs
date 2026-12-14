@@ -9,7 +9,10 @@ use ryo_operators::{
     HostedNumber, ObservationBindingId, OperatorCall, ParameterName, PlanConstant, PlanNodeId,
     RelationInput, RuleOrdinal, StepCount, StepNumber, StepScope,
 };
-use ryo_relations::{HostedRelation, KindVocabularies, Relation, RelationName};
+use ryo_relations::{
+    catalog::types::Relation,
+    description::types::{HostedRelation, KindVocabularies, RelationName},
+};
 use ryo_ryoql::{ObservationName, ParsedModules, QuerySourceId, RuleProgram};
 use ryo_table::{ColumnName, ColumnNumber, Count, Shape};
 use std::collections::{BTreeMap, HashMap};

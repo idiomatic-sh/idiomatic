@@ -12,7 +12,7 @@ use crate::scan::types::RequestPlace;
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
 use ryo_language::FilePath;
-use ryo_relations::FileId;
+use ryo_relations::cells::types::FileId;
 use ryo_symbols::Dictionaries as _;
 use ryo_symbols::DictionaryFactory;
 use ryo_symbols::FrozenDictionary;

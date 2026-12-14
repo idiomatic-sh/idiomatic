@@ -2,8 +2,8 @@
 
 use super::super::interface::RelationsItem as _;
 use super::item::{Decorates, DecoratesRow};
-use crate::Symbol;
-use crate::{FileId, Integer, NodeId};
+use crate::cells::types::{FileId, Integer, NodeId};
+use crate::terms::types::Symbol;
 use ryo_table::{ByteSpan, CellWord, Offset};
 
 fn row() -> DecoratesRow {

@@ -5,7 +5,9 @@ use super::types::{
     ParseConfigurationIdentity, SegmentSeparator, SkippedDirectory, WalkVocabulary,
 };
 use instrumentation::{Instruments, PointName};
-use ryo_relations::{FieldWord, FixedName, KindVocabulary, KindWord, LanguageName};
+use ryo_relations::description::types::{
+    FieldWord, FixedName, KindVocabulary, KindWord, LanguageName,
+};
 
 /// Static byte array passed to `const fn literal` constructors.
 type StaticBytes<const N: usize> = &'static [u8; N];

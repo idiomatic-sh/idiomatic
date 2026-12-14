@@ -42,7 +42,10 @@ use ryo_language::{
 use ryo_operators::RuleOrdinal;
 use ryo_programs::Programs;
 use ryo_relations::{
-    Catalog, Description, FileId, NameRef, Relation, RelationLookup, RelationNotes, RowScope,
+    catalog::interface::Catalog,
+    catalog::types::{NameRef, Relation, RelationLookup, RelationNotes, RowScope},
+    cells::types::FileId,
+    description::interface::Description,
 };
 use ryo_symbols::{Dictionary, FrozenDictionary};
 use ryo_table::{

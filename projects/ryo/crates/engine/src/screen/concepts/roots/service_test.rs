@@ -3,7 +3,7 @@
 use super::service::single_domain_step;
 use ryo_operators::StepNumber;
 use ryo_plan::{CrossingBound, NodeDemand};
-use ryo_relations::NodeExtent;
+use ryo_relations::catalog::types::NodeExtent;
 use ryo_table::ColumnNumber;
 
 #[test]

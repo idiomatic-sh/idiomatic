@@ -12,7 +12,7 @@ use crate::connection::types::{
 use crate::{Dictionaries as _, DictionaryFactory};
 use crate::{FileTreeFactory, FileTrees as _};
 use ryo_operators::{Demand, RenderOutcome, RenderRequest};
-use ryo_relations::{AbsenceCause, Relation};
+use ryo_relations::{catalog::types::Relation, terms::types::AbsenceCause};
 use ryo_symbols::{Dictionary, FrozenDictionary};
 use ryo_table::TableFill;
 use ryo_tree::FileTree;

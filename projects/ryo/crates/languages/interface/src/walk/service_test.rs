@@ -40,7 +40,11 @@ use instrumentation::{Instruments, Off};
 use ryo_operators::{Demand, TextCarriage};
 use ryo_relations::syntax_error::SyntaxErrorRow;
 use ryo_relations::{
-    AbsenceCause, Expansions, FileId, LanguageName, OptionalCapability, Relation, Rows, UnknownName,
+    catalog::types::{Expansions, OptionalCapability, Relation},
+    cells::types::FileId,
+    description::types::LanguageName,
+    row_writer::interface::Rows,
+    terms::types::{AbsenceCause, UnknownName},
 };
 use ryo_symbols::Dictionary;
 use ryo_table::{
@@ -1162,7 +1166,7 @@ impl Instruments for WalkLeafLog {
 #[test]
 fn syntax_contract_preserves_the_selected_vocabulary_and_borrowed_token() {
     use super::interface::SyntaxServicePort;
-    use ryo_relations::{Cells as _, CellsService, NodeId};
+    use ryo_relations::{CellsService, cells::interface::Cells as _, cells::types::NodeId};
     use ryo_table::Position;
     use ryo_tree::TreeRead as _;
 

@@ -1,8 +1,8 @@
 //! Typed item contract for brace-format fields.
 use super::super::interface::RelationsItem as _;
 use super::item::{BraceFormatField, BraceFormatFieldRow};
-use crate::Symbol;
-use crate::{FileId, Flag, Integer, NodeId};
+use crate::cells::types::{FileId, Flag, Integer, NodeId};
+use crate::terms::types::Symbol;
 use ryo_table::{ByteSpan, CellWord, Offset};
 
 #[test]

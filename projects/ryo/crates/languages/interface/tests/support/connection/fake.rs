@@ -601,7 +601,9 @@ pub(crate) fn linked_grammars<const SINGLE: bool>(
 }
 
 /// Decode the ordered grammar slots after the measured projection.
-pub(crate) fn grammar_lines(actual: ryo_relations::KindVocabularies) -> Vec<String> {
+pub(crate) fn grammar_lines(
+    actual: ryo_relations::description::types::KindVocabularies,
+) -> Vec<String> {
     let mut lines = Vec::new();
     for grammar in actual.0 {
         lines.push(format!("language {:?}", String::from(grammar.language)));

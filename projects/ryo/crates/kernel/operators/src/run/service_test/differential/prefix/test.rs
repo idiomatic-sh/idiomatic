@@ -38,7 +38,7 @@ use crate::stops::service::StopsService;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker as builder;
 use instrumentation::Off;
-use ryo_relations::Relation;
+use ryo_relations::catalog::types::Relation;
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes};
 use ryo_table::{CellKind, CellWord, ColumnName, ColumnNumber, Count, Offset, Shape, ShapeColumn};

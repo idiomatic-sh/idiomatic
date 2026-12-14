@@ -2,7 +2,11 @@
 use super::catalog::{check_length, verdict};
 use super::catalog::{lines, relations};
 use instrumentation::Instruments;
-use ryo_relations::{Catalog as _, CatalogService, Relation, RowScope};
+use ryo_relations::{
+    CatalogService,
+    catalog::interface::Catalog as _,
+    catalog::types::{Relation, RowScope},
+};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 
 /// Replay workload for form.
@@ -63,8 +67,8 @@ impl<I: Instruments> ReplayCase<I> for FormReplay {
 }
 
 use ryo_relations::{
-    Expansions::{Excluded, Included},
-    NodeExtent::{Embedded, Own},
+    catalog::types::Expansions::{Excluded, Included},
+    catalog::types::NodeExtent::{Embedded, Own},
 };
 
 /// Price one `Catalog::scope_of` per logical input.
@@ -163,7 +167,11 @@ use ryo_relations::row_writer::interface::ReportDelivery as _;
 use ryo_relations::row_writer::service::RowWriterService;
 use ryo_relations::row_writer::types::ReportScope;
 use ryo_relations::source_dependency::{SourceDependency, SourceDependencyRow};
-use ryo_relations::{FileId, Missing, ReportText, RowWriter, Rows};
+use ryo_relations::{
+    cells::types::FileId,
+    row_writer::interface::{RowWriter, Rows},
+    row_writer::types::{Missing, ReportText},
+};
 use ryo_replay::{ComponentKit, RecordingKit};
 use ryo_table::{ByteSpan, CellWord};
 

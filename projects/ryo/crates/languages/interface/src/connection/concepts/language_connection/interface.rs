@@ -12,7 +12,10 @@ use crate::connection::types::{
     Coverage, FileRelation, ProjectUse, Recognition, RenderSupport, VisitRequest,
 };
 use ryo_operators::TextCarriage;
-use ryo_relations::{Expansions, OptionalCapability, Relation, UnknownName};
+use ryo_relations::{
+    catalog::types::{Expansions, OptionalCapability, Relation},
+    terms::types::UnknownName,
+};
 use ryo_table::Count;
 use ryo_tree::{FileTree, KindBits};
 

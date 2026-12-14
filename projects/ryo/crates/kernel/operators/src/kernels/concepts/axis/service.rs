@@ -9,7 +9,7 @@ use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::types::{BoundNode, BoundSource, PreparedProgram, TreeForm};
 use crate::run::interface::PlanInputs;
 use crate::run::types::{NativeExtent, RunPhase};
-use ryo_relations::NodeId;
+use ryo_relations::cells::types::NodeId;
 use ryo_table::{
     CellKind, CellWord, ColumnNumber, ColumnRead as _, Shape, TableColumns, TableRead, Tables,
 };

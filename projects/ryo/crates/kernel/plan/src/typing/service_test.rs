@@ -272,8 +272,8 @@ fn const_typing_service_accepts_a_query_with_select_and_call() {
 
 use crate::typing::types::{NativeEdges, TypedStep, TypingState};
 use ryo_operators::StepScope;
-use ryo_relations::Vocabulary;
 use ryo_relations::description::types::ColumnDescription;
+use ryo_relations::terms::types::Vocabulary;
 use ryo_ryoql::{Call, CheckedQuery, Expression, StepName};
 use ryo_table::{CellKind, ColumnName};
 

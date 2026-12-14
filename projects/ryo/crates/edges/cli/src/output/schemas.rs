@@ -9,7 +9,7 @@ mod tests;
 
 use crate::output::render::interface::CellDisplay;
 use ryo_query::{Cell, NodeFile, RunReport, Slot, Unread};
-use ryo_relations::{Locatedness, UNLOCATED};
+use ryo_relations::{UNLOCATED, cells::types::Locatedness};
 use ryo_table::RowCount;
 
 use super::RowWriter;

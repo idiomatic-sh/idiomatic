@@ -4,7 +4,7 @@ use crate::query_syntax::types::{
     Argument, ArgumentValue, Call, ColumnReference, WrittenApplied, WrittenOperand,
 };
 use crate::syntax::constants::{Keyword, Mark};
-use ryo_relations::Integer;
+use ryo_relations::cells::types::Integer;
 
 /// Read operations, literals, operands and names.
 pub(crate) trait QueryTokens<'i, Cursor, Fault>: Send + Sync {

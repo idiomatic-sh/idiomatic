@@ -28,7 +28,7 @@ use ryo_query::{
     CorpusPort, MemoryBytes, MemoryPort, Message, QueryHeadingsError, QueryHeadingsPort, Refusal,
     RefusalPort, SchedulerError, SchedulerPort, SkippedDirectories,
 };
-use ryo_relations::{HostedRelation, KindVocabularies};
+use ryo_relations::description::types::{HostedRelation, KindVocabularies};
 use ryo_ryoql::syntax::errors::SyntaxError;
 use ryo_ryoql::syntax::interface::Syntax;
 use ryo_ryoql::syntax::service::{query_source_id_text, root as query_root, sites as trace_sites};

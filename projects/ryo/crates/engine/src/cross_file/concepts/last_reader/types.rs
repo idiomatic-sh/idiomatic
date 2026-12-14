@@ -5,7 +5,7 @@ use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::types::RequestPlace;
 use rustc_hash::FxHashMap;
 use ryo_language::FilePath;
-use ryo_relations::FileId;
+use ryo_relations::cells::types::FileId;
 use ryo_table::Count;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 

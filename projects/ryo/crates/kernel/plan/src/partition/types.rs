@@ -3,7 +3,10 @@
 use ryo_operators::{
     ColumnSet, HostedNumber, ObservationBindingId, StepNumber, StepScope, SubjectScope,
 };
-use ryo_relations::{FactForm, NodeExtent, Relation, RelationName, RowScope};
+use ryo_relations::{
+    catalog::types::{FactForm, NodeExtent, Relation, RowScope},
+    description::types::RelationName,
+};
 use ryo_table::{ColumnNumber, Shape};
 
 /// Where a rule runs.

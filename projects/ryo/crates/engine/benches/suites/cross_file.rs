@@ -31,7 +31,10 @@ use ryo_operators::{
 use ryo_plan::BindingSlice;
 use ryo_programs::Programs;
 use ryo_relations::workspace_member::WorkspaceMemberRow;
-use ryo_relations::{CatalogService, DescriptionService, FileId, KindVocabularies, Rows};
+use ryo_relations::{
+    CatalogService, DescriptionService, cells::types::FileId, description::types::KindVocabularies,
+    row_writer::interface::Rows,
+};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_table::{ColumnNumber, Count, RowNumber, StoredRead as _};
 use ryo_tree::LocateService;
@@ -280,8 +283,10 @@ fn check_population(
             instruments: Off,
             dictionaries: ryo_symbols::DictionaryFactory::new(Off),
         });
-    if builder.supports_in_visit(inventory, &[ryo_relations::Relation::WorkspaceMember])
-        != ryo_tree::Presence::Absent
+    if builder.supports_in_visit(
+        inventory,
+        &[ryo_relations::catalog::types::Relation::WorkspaceMember],
+    ) != ryo_tree::Presence::Absent
     {
         return Err(ReplayError::new(
             "the corpus port has no per-file language connections",

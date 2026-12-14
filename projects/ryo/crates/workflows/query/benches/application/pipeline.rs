@@ -53,8 +53,9 @@ use ryo_query::outbound::scheduler::interface::SchedulerPort;
 use ryo_query::outbound::session_report::factory::off as off_report;
 use ryo_query::outbound::session_report::interface::SessionReportPort;
 use ryo_relations::{
-    CatalogService, DescriptionService, Relation, RelationName, TermsService,
-    cells::service::RowEncoder, form::service::FormService, row_writer::service::RowWriterService,
+    CatalogService, DescriptionService, TermsService, catalog::types::Relation,
+    cells::service::RowEncoder, description::types::RelationName, form::service::FormService,
+    row_writer::service::RowWriterService,
 };
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,

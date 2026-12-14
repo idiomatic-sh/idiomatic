@@ -2,7 +2,7 @@
 use crate::check::types::RefusalMessage;
 use crate::query_tokens::types::QueryOrigin;
 use crate::query_tokens::types::QuerySpan;
-use ryo_relations::RelationName;
+use ryo_relations::description::types::RelationName;
 /// Reason a syntax tree or its declarations could not be checked.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum CheckError {

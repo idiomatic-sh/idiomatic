@@ -20,7 +20,7 @@ use ryo_language::{
     FilePath, GivenProjectInventory, ProjectSearchScope, RootPath, SourcePath, ToolMessage,
 };
 use ryo_operators::RuleOrdinal;
-use ryo_relations::{FileId, Relation};
+use ryo_relations::{catalog::types::Relation, cells::types::FileId};
 use ryo_table::{ColumnNumber, Count, PackTables, RowCount, RowNumber, StoredRead as _, Tables};
 
 const KIND_NAMES: [&str; 4] = ["blank", "root", "function", "call"];

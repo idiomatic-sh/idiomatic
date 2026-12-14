@@ -94,7 +94,7 @@ pub(crate) fn wide_tree() -> Work<Off> {
     );
     let edge = PlanInput::Tree(TreeInput {
         relation: 1.into(),
-        catalog: ryo_relations::Relation::SyntaxChild,
+        catalog: ryo_relations::catalog::types::Relation::SyntaxChild,
         slot: 0.into(),
         form: TreeForm::Edges,
         columns: &[],

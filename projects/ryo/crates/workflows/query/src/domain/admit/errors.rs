@@ -1,7 +1,7 @@
 //! Failures detected during pure request admission.
 
 use super::types::{HostRowNumber, HostText};
-use ryo_relations::{HostColumnName, HostKind, HostRelationName, LanguageName};
+use ryo_relations::description::types::{HostColumnName, HostKind, HostRelationName, LanguageName};
 use ryo_table::Count;
 
 /// Why pure request admission refused a request before execution.

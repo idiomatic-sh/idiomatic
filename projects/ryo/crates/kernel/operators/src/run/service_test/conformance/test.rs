@@ -270,7 +270,7 @@ fn missing_unary_and_binary_columns_preserve_diagnostics() {
 fn six_positive_operators_report_their_scoped_source_reads() {
     use crate::prepare::service;
     use crate::{OperatorName, Prepare as _};
-    use ryo_relations::Relation;
+    use ryo_relations::catalog::types::Relation;
     let source = |id: u32, relation| crate::PlanInput::Catalog {
         input: id.into(),
         relation,

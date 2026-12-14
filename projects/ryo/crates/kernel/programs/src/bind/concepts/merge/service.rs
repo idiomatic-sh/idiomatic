@@ -24,7 +24,7 @@ use ryo_plan::{
     BindingNumber, BindingSlice, PlanEmit, RelationSource, RuleCut, RuleEmit, RuleSlice, StepNodes,
     WorkerRule,
 };
-use ryo_relations::Relation;
+use ryo_relations::catalog::types::Relation;
 use ryo_symbols::{FrozenDictionary, Intern, Lookup, TextId};
 use ryo_table::{ColumnNumber, Count, NameText};
 use std::collections::{BTreeMap, HashMap, HashSet};

@@ -12,7 +12,12 @@ use crate::{
     ProjectEntrySource, ProjectFileRows,
 };
 use ryo_relations::workspace_member::{WorkspaceMember, WorkspaceMemberRow};
-use ryo_relations::{AbsenceCause, FileId, Missing, ReportText, Rows};
+use ryo_relations::{
+    cells::types::FileId,
+    row_writer::interface::Rows,
+    row_writer::types::{Missing, ReportText},
+    terms::types::AbsenceCause,
+};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -194,7 +199,7 @@ impl SymbolModelItem {
 struct InternedModel {
     workspace: FileId,
     package: FileId,
-    interned: ryo_relations::Symbol,
+    interned: ryo_relations::terms::types::Symbol,
 }
 
 fn build_model_with_symbols(

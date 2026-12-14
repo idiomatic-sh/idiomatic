@@ -59,7 +59,9 @@ use ryo_plan::BindingNumber;
 use ryo_plan::{BindingSlice, Crossing, CrossingBound, Cut, RuleCut};
 use ryo_programs::{Bind, BindRequest, BoundPrograms, Programs};
 use ryo_programs::{BindEntry, BoundCrossing, BoundEmit, BoundRule, RuleReads};
-use ryo_relations::{CatalogService, FileId, LanguageName, TermsService};
+use ryo_relations::{
+    CatalogService, TermsService, cells::types::FileId, description::types::LanguageName,
+};
 use ryo_symbols::{Dictionary, Intern};
 use ryo_table::StoreFactory as _;
 use ryo_table::{ByteSpan, CellKind, CellWord, ColumnName, ColumnNumber, ShapeColumn};
@@ -353,9 +355,9 @@ fn carry_outcome_for_complete_partial_and_refused_frontiers() {
     use super::service::carry_outcome;
     use crate::scan::types::ScanOutcome;
     let partials = [PartialRead::catalog(
-        ryo_relations::Relation::Function,
+        ryo_relations::catalog::types::Relation::Function,
         crate::scan::errors::PartialCause::from("missing".to_owned()),
-        ryo_relations::Missing::Any,
+        ryo_relations::row_writer::types::Missing::Any,
     )];
     assert_eq!(carry_outcome(None, &[]), ScanOutcome::Complete);
     assert_eq!(carry_outcome(None, &partials), ScanOutcome::Partial);
@@ -483,7 +485,7 @@ fn dispatch_program(local: BindingNumber, split: BindingNumber) -> BoundPrograms
             (split, vec![node]),
         ])),
         vec![ryo_programs::InputSource::Named(
-            ryo_relations::RelationName::from("input".to_owned()),
+            ryo_relations::description::types::RelationName::from("input".to_owned()),
         )],
         vec![
             entry(local, 0_u32, RuleCut::FileLocal, Box::new([])),

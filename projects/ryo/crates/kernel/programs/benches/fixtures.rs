@@ -14,7 +14,8 @@ use ryo_plan::{
 use ryo_programs::load::service::{LoadEnv, LoadService};
 use ryo_programs::{LinkedLanguage, Load as _, LoadRequest, LoadedRules, PackSource, RuleSource};
 use ryo_relations::{
-    CatalogService, DescriptionService, KindVocabulary, KindWord, LanguageName, TermsService,
+    CatalogService, DescriptionService, TermsService,
+    description::types::{KindVocabulary, KindWord, LanguageName},
 };
 use ryo_replay::{Capture, OracleChecks, ReplayError};
 use ryo_ryoql::syntax::service::{query_module_catalog_try_new, query_module_source_try_new};

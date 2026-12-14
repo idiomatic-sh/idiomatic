@@ -4,7 +4,7 @@ use super::service::{scalar_matches, substitute_value};
 use super::types::{Bindings, FragmentBindingKey, ScalarMatch};
 use crate::ArgumentValue;
 use crate::{TypeName, WrittenLiteral, WrittenParameter};
-use ryo_relations::Integer;
+use ryo_relations::cells::types::Integer;
 
 /// What a row asks of the service.
 #[derive(Clone, Copy)]

@@ -37,7 +37,7 @@ use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use ryo_language::{FileProject, LanguagePort, SymbolTable};
 use ryo_operators::{OperatorCatalog, RuleOrdinal, Run};
 use ryo_programs::Programs;
-use ryo_relations::{Catalog, Description};
+use ryo_relations::{catalog::interface::Catalog, description::interface::Description};
 use ryo_symbols::Dictionaries as _;
 use ryo_table::{Count, PackTables, StoreFactory, StoredRead, Tables, WorkerShare};
 use ryo_tree::Locate;
@@ -285,7 +285,7 @@ struct CoalescedCollectionGroup {
     /// Indices into `run.requests` belonging to this group.
     members: Vec<RequestIndex>,
     /// Sorted deduplicated union of wanted project relations across [`Self::members`].
-    union_wanted: Vec<ryo_relations::Relation>,
+    union_wanted: Vec<ryo_relations::catalog::types::Relation>,
 }
 
 /// Mutable accumulators populated while resolving coalesced closed-project populations.
@@ -355,7 +355,7 @@ where
     /// Active cross-file run holding requests.
     run: &'a CrossFileRun<'a, H, O>,
     /// Per-request sorted wanted relation lists.
-    per_req_wanted: &'a [Vec<ryo_relations::Relation>],
+    per_req_wanted: &'a [Vec<ryo_relations::catalog::types::Relation>],
     /// Coordinator store used for packing newly collected project relations.
     coord_store: &'a mut S,
     /// Coordinator-joined handovers supplying per-file notes and manifests.
@@ -579,7 +579,7 @@ where
     where
         O: FileProject,
     {
-        let mut per_req_wanted: Vec<Vec<ryo_relations::Relation>> = Vec::new();
+        let mut per_req_wanted: Vec<Vec<ryo_relations::catalog::types::Relation>> = Vec::new();
         let mut groups: Vec<CoalescedCollectionGroup> = Vec::new();
         for (req_idx, req) in run.requests.iter().enumerate() {
             let mut wanted = Vec::new();

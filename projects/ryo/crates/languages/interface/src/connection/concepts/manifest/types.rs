@@ -9,7 +9,10 @@ use crate::connection::concepts::declared::types::Manifest;
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use core::fmt;
 use core::marker::PhantomData;
-use ryo_relations::{AbsenceCause, CatalogMembership, Relation, RelationsItem, Rows};
+use ryo_relations::{
+    CatalogMembership, RelationsItem, catalog::types::Relation, row_writer::interface::Rows,
+    terms::types::AbsenceCause,
+};
 
 /// Whether a project request's `wanted` relations intersect this language's supported relations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

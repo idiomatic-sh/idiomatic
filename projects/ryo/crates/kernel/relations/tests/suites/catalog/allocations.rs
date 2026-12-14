@@ -1,5 +1,7 @@
 //! The contract suite and the isolated heap probe exercise the same catalog operations.
-use ryo_relations::{Catalog as _, CatalogService, RelationLookup};
+use ryo_relations::{
+    CatalogService, catalog::interface::Catalog as _, catalog::types::RelationLookup,
+};
 
 /// Check the borrowed column slices and name lookups in separate measurement intervals.
 pub(crate) fn catalog_workloads(mut observe: impl FnMut(fn())) {

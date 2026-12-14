@@ -10,8 +10,11 @@ use ryo_plan::{RuleId, RuleRole, WrittenText};
 use ryo_programs::{LinkedLanguage, Parameter, RelationSupply, Supply};
 
 use ryo_relations::{
-    HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation, KindVocabulary,
-    KindWord, LanguageName, Relation,
+    catalog::types::Relation,
+    description::types::{
+        HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation, KindVocabulary,
+        KindWord, LanguageName,
+    },
 };
 use ryo_ryoql::syntax::service::{query_module_catalog_try_new, query_module_source_try_new};
 use ryo_ryoql::{QueryModuleCatalog, QueryText, QueryView, RuleText};

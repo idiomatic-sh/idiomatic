@@ -21,7 +21,7 @@ use ryo_programs::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
     ProgramBase, Programs, RuleCoverage,
 };
-use ryo_relations::{Relation, RelationName};
+use ryo_relations::{catalog::types::Relation, description::types::RelationName};
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, TextBytes};
 use ryo_table::{ColumnName, ColumnNumber, Count};
 

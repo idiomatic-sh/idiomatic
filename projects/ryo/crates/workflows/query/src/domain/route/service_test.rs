@@ -9,7 +9,10 @@ use crate::domain::admit::types::{HostCell, HostNumber, HostRelation, HostRow, H
 use ryo_engine::{ExecutablePermission, HostTables as _};
 use ryo_language::FilePath;
 use ryo_operators::HostedNumber;
-use ryo_relations::{FileId, HostColumnName, HostKind, HostRelationName, HostedColumn};
+use ryo_relations::{
+    cells::types::FileId,
+    description::types::{HostColumnName, HostKind, HostRelationName, HostedColumn},
+};
 use ryo_symbols::{Dictionaries as _, DictionaryFactory, FrozenDictionary};
 use ryo_table::CellWord;
 use std::collections::BTreeMap;
@@ -223,7 +226,10 @@ fn build_proved_sliceable_programs() -> ryo_programs::Programs {
         Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
         ProgramBase, RuleCoverage, programs,
     };
-    use ryo_relations::{Catalog as _, CatalogService, Relation, RelationName};
+    use ryo_relations::{
+        CatalogService, catalog::interface::Catalog as _, catalog::types::Relation,
+        description::types::RelationName,
+    };
     use ryo_symbols::TextId;
     use ryo_table::{ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
     use std::collections::HashMap;

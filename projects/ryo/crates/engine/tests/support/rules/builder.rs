@@ -236,7 +236,7 @@ pub(crate) fn build_parent_edge_child_field_rule() -> PlannedRule {
 pub(crate) fn build_reordered_fact_keyed_split_rule() -> PlannedRule {
     use crate::program_builder::{base, catalog_shape};
     use ryo_plan::{CrossingKey, KeyBytes};
-    use ryo_relations::Relation;
+    use ryo_relations::catalog::types::Relation;
     use ryo_table::{CellKind, ShapeColumn};
 
     let _raw_shape = catalog_shape(Relation::Function);
@@ -521,7 +521,7 @@ pub(crate) fn build_host_join_programs(host_shape: Shape, kind_names: &[&str]) -
         SelectSource, SelectedColumns, SharedItems,
     };
     use ryo_plan::RelationSource;
-    use ryo_relations::{Relation, RelationName};
+    use ryo_relations::{catalog::types::Relation, description::types::RelationName};
 
     let relations = [
         catalog_plan_relation(Relation::SyntaxTree),
@@ -596,7 +596,7 @@ pub(crate) fn build_host_join_programs(host_shape: Shape, kind_names: &[&str]) -
 /// Builds a split rule whose crossing 0 (`SyntaxTree`) is bounded by `KeyedBy` from step 1 (`text = "target_fn"`).
 pub(crate) fn build_bounded_split_rule() -> PlannedRule {
     use crate::program_builder::{base, catalog_shape, col_glob_any, select_where};
-    use ryo_relations::Relation;
+    use ryo_relations::catalog::types::Relation;
 
     let tree_shape = catalog_shape(Relation::SyntaxTree);
     let width = ryo_table::table::service::columns(&tree_shape).len();

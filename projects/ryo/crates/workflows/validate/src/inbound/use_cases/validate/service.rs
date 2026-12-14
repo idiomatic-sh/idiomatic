@@ -4,7 +4,7 @@ use super::types::ValidatePoint;
 use crate::domain::validation_languages::interface::ValidationLanguagesServicePort;
 use instrumentation::Instruments;
 use ryo_language::{LanguageConnection, LanguagePort};
-use ryo_relations::{KindVocabularies, RelationName};
+use ryo_relations::description::types::{KindVocabularies, RelationName};
 use ryo_ryoql::NamedRelationSchema;
 use ryo_table::{ColumnName, ShapeColumn};
 

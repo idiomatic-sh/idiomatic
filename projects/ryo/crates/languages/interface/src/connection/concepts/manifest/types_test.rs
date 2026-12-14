@@ -7,7 +7,7 @@ use crate::author::types::{
     GivenProjectInventory, ObservedEntries, ProjectSearchScope, Repository, RootPath,
 };
 use core::marker::PhantomData;
-use ryo_relations::AbsenceCause;
+use ryo_relations::terms::types::AbsenceCause;
 use ryo_relations::workspace_member::WorkspaceMember;
 
 #[test]

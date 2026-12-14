@@ -3,7 +3,7 @@
 use super::types::{ProjectEntry, ProjectFileRows, ProjectRow};
 use crate::connection::types::FillerSentence;
 use ryo_relations::workspace_member::WorkspaceMemberRow;
-use ryo_relations::{FileId, Missing, Relation};
+use ryo_relations::{catalog::types::Relation, cells::types::FileId, row_writer::types::Missing};
 
 #[test]
 fn project_file_rows_buffer_pushes_and_drains_in_order() {

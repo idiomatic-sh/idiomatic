@@ -1,7 +1,7 @@
 //! Vocabulary and schemas available when checking one query.
 
 use instrumentation::Instruments;
-use ryo_relations::KindVocabularies;
+use ryo_relations::description::types::KindVocabularies;
 use ryo_ryoql::NamedRelationSchema;
 
 /// Resolve query inputs against the selected languages.

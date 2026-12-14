@@ -11,7 +11,7 @@ use ryo_query::domain::route::service::{
 use ryo_query::domain::route::types::{
     BindingCount, ByteLength, FileIndex, OverlayEntry, RouteFile, ShardBudget, SourceText,
 };
-use ryo_relations::{HostColumnName, HostKind, HostRelationName, HostedColumn};
+use ryo_relations::description::types::{HostColumnName, HostKind, HostRelationName, HostedColumn};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::collections::BTreeMap;
 use std::marker::PhantomData;

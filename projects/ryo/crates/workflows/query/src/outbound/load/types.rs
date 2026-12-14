@@ -10,7 +10,7 @@ use instrumentation::{
 use ryo_operators::RuleOrdinal;
 use ryo_plan::{ContextObservation, ContextTable, RuleId, RuleRole};
 use ryo_programs::{LinkedLanguage, Parameter};
-use ryo_relations::HostedRelation;
+use ryo_relations::description::types::HostedRelation;
 use ryo_ryoql::{QueryModuleCatalog, RuleText};
 use std::path::{Path, PathBuf};
 

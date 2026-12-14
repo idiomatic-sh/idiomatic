@@ -3,7 +3,7 @@
 use crate::outbound::refusal::interface::RefusalPort;
 use crate::outbound::refusal::types::{Refusal, RefusalOutcome, RefusalPoint};
 use instrumentation::{Instruments, OutcomeName, PointName};
-use ryo_relations::HostedRelation;
+use ryo_relations::description::types::HostedRelation;
 use ryo_ryoql::RyoQlQuery;
 
 /// Fallback [`RefusalPort`] adapter used when no external validator edge is wired.

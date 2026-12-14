@@ -9,7 +9,7 @@ use ryo_operators::{
     Comparator, InputNumber, PlanNodeId, PreparedProgram, RuleOrdinal, WholeNumber,
 };
 use ryo_plan::BindingNumber;
-use ryo_relations::Relation;
+use ryo_relations::catalog::types::Relation;
 use ryo_symbols::FrozenDictionary;
 use ryo_symbols::TextId;
 use ryo_table::{ColumnNumber, Count};
@@ -394,7 +394,7 @@ pub struct TargetOffer {
     /// Whether the language fills this relation.
     pub available: FactAvailability,
     /// Whether macro expansions are included.
-    pub expands: ryo_relations::Expansions,
+    pub expands: ryo_relations::catalog::types::Expansions,
     /// Whether the relation can be absent from a file.
     pub absent: Presence,
 }

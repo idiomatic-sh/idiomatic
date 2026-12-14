@@ -8,7 +8,7 @@ use crate::outbound::query_headings::types::Message;
 use ryo_engine::ProviderFault;
 use ryo_language::FilePath;
 use ryo_plan::RuleId;
-use ryo_relations::{HostColumnName, HostKind, HostRelationName, LanguageName};
+use ryo_relations::description::types::{HostColumnName, HostKind, HostRelationName, LanguageName};
 use ryo_ryoql::RefusedQuery;
 use ryo_table::Count;
 use std::path::PathBuf;

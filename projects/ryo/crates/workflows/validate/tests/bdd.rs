@@ -30,13 +30,16 @@ struct Behavior {
     /// Expected `ValidateError::UnknownKind` span for the active scenario.
     expected_unknown_span: Option<ryo_ryoql::syntax::types::QuerySpan>,
     /// Scripted language kind vocabularies.
-    kinds: Vec<ryo_relations::KindVocabulary>,
+    kinds: Vec<ryo_relations::description::types::KindVocabulary>,
     /// Bound observations supplied on the request.
     observations: Vec<ryo_ryoql::check::types::BoundObservationInput>,
     /// Checked query handed from check to judge.
     checked: Option<ryo_ryoql::CheckedQuery>,
     /// Observed `(CheckedQuery, KindVocabularies)` pairs handed to judge.
-    observed_judge: Vec<(ryo_ryoql::CheckedQuery, ryo_relations::KindVocabularies)>,
+    observed_judge: Vec<(
+        ryo_ryoql::CheckedQuery,
+        ryo_relations::description::types::KindVocabularies,
+    )>,
     /// Recorded cross-port call order.
     log: Vec<&'static str>,
     /// Captured use-case verdict.

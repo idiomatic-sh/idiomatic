@@ -8,8 +8,10 @@ use hashbrown::hash_table::OccupiedEntry;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use rustc_hash::FxHasher;
 use ryo_relations::{
-    CROSS_FILE, CROSS_PLACE, NO_FILE, NO_SYMBOL, Name, NamePlace, Origin, Symbol, SymbolMeaning,
-    Terms as _, TermsService, TextHash,
+    CROSS_FILE, CROSS_PLACE, NO_FILE, NO_SYMBOL, TermsService,
+    cells::types::{Name, NamePlace, Origin, TextHash},
+    terms::interface::Terms as _,
+    terms::types::{Symbol, SymbolMeaning},
 };
 use ryo_table::{ByteSpan, Count, NameText, Offset};
 use ryo_tree::KindBits;
@@ -236,7 +238,9 @@ pub(crate) fn name_made_across(symbols: &Symbols, symbol: Symbol) -> Option<Name
     }
     Some(Name {
         hash: hash_of_symbol(engine, symbol)?,
-        place: ryo_relations::PlaceNumber::from(u32::from(CROSS_PLACE) | u32::from(symbol)),
+        place: ryo_relations::cells::types::PlaceNumber::from(
+            u32::from(CROSS_PLACE) | u32::from(symbol),
+        ),
     })
 }
 

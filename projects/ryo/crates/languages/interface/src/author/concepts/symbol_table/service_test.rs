@@ -11,8 +11,10 @@ use crate::author::concepts::names::service::{NamesService, name_of};
 use crate::author::concepts::symbol_table::service::TokenWordsService;
 use crate::author::types::{ByteSlice, Bytes};
 use ryo_relations::{
-    CROSS_FILE, DeclarationKind, FileId, Name, NamePlace, Origin, Symbol, Terms as _, TermsService,
-    TextHash, WorkerNumber,
+    CROSS_FILE, TermsService,
+    cells::types::{FileId, Name, NamePlace, Origin, TextHash, WorkerNumber},
+    terms::interface::Terms as _,
+    terms::types::{DeclarationKind, Symbol},
 };
 use ryo_table::{ByteSpan, Count, NameText, Offset};
 use ryo_tree::KindBits;

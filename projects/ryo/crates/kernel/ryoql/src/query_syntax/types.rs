@@ -5,7 +5,7 @@ use crate::query_tokens::types::{
     WrittenRelation,
 };
 use ryo_operators::SourceAlias;
-use ryo_relations::Integer;
+use ryo_relations::cells::types::Integer;
 use ryo_table::ColumnName;
 
 /// What a `let` computes.

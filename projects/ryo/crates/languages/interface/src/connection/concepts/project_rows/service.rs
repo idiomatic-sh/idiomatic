@@ -4,7 +4,12 @@ use super::types::{ProjectEntry, ProjectFileRows, ProjectRow, ProjectRun};
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use crate::connection::types::FillerSentence;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
-use ryo_relations::{FileId, Missing, Relation, ReportText, RowWriter, Rows};
+use ryo_relations::{
+    catalog::types::Relation,
+    cells::types::FileId,
+    row_writer::interface::{RowWriter, Rows},
+    row_writer::types::{Missing, ReportText},
+};
 
 /// Generates `Rows<Row>` for every catalog relation and ordered dispatch for one `ProjectEntry`.
 macro_rules! project_rows_impls {

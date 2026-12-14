@@ -19,11 +19,16 @@ use rustc_hash::FxHashMap;
 use ryo_language::{FileRelation, FileRows, NamedRequest};
 use ryo_operators::FileBuffers;
 use ryo_relations::{
-    Catalog, DIAGNOSTIC_BASE, Expansions, FactForm, Missing, NO_SPAN, NameRef, NodeExtent,
-    Relation, RelationName, RelationsItem as _, RowScope, TreeReading,
-    filesystem_executable::FilesystemExecutable, filesystem_file::FilesystemFile,
-    filesystem_line::FilesystemLine, filesystem_line_count::FilesystemLineCount,
+    DIAGNOSTIC_BASE, NO_SPAN, RelationsItem as _,
+    catalog::interface::Catalog,
+    catalog::types::{Expansions, FactForm, NameRef, NodeExtent, Relation, RowScope, TreeReading},
+    description::types::RelationName,
+    filesystem_executable::FilesystemExecutable,
+    filesystem_file::FilesystemFile,
+    filesystem_line::FilesystemLine,
+    filesystem_line_count::FilesystemLineCount,
     filesystem_read_failure::FilesystemReadFailure,
+    row_writer::types::Missing,
 };
 use ryo_symbols::{BodyMatch, Dictionary, Intern as _, Lookup as _, TextBytes, TextId};
 use ryo_table::{
@@ -954,7 +959,10 @@ where
     }
 
     /// Resolve a project relation in the same catalog as the snapshot.
-    pub(crate) fn relation_named(&self, name: NameRef<'_>) -> ryo_relations::RelationLookup {
+    pub(crate) fn relation_named(
+        &self,
+        name: NameRef<'_>,
+    ) -> ryo_relations::catalog::types::RelationLookup {
         self.catalog.relation_named(name)
     }
 }

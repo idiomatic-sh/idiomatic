@@ -2,8 +2,8 @@
 
 use super::super::interface::RelationsItem as _;
 use super::item::{StringLiteral, StringLiteralRow};
-use crate::Symbol;
-use crate::{FileId, Flag, NodeId};
+use crate::cells::types::{FileId, Flag, NodeId};
+use crate::terms::types::Symbol;
 use ryo_table::{ByteSpan, CellWord, Offset};
 
 fn row() -> StringLiteralRow {

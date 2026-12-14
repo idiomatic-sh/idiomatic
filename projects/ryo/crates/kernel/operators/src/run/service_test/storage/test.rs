@@ -141,7 +141,7 @@ fn native_projection_prepares_once_and_recycles_its_temporary() -> Result<(), cr
     let keys = [0.into(), 1.into()];
     let source = PlanInput::Tree(TreeInput {
         relation: 0.into(),
-        catalog: ryo_relations::Relation::SyntaxChild,
+        catalog: ryo_relations::catalog::types::Relation::SyntaxChild,
         slot: 0.into(),
         form: TreeForm::Edges,
         columns: &keys,
@@ -202,7 +202,7 @@ fn failed_native_projection_returns_its_partial_writer() -> Result<(), crate::Op
         relation: 0.into(),
         slot: 0.into(),
         form: TreeForm::Elements,
-        catalog: ryo_relations::Relation::SyntaxTree,
+        catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
         columns: &projection,
     });
     let mut work = test_worker::restore_graph(
@@ -334,7 +334,7 @@ fn nested_native_inputs_return_to_their_own_frames() -> Result<(), crate::Operat
     let columns = [0.into(), 1.into()];
     let source = PlanInput::Tree(TreeInput {
         relation: 0.into(),
-        catalog: ryo_relations::Relation::SyntaxChild,
+        catalog: ryo_relations::catalog::types::Relation::SyntaxChild,
         slot: 0.into(),
         form: TreeForm::Edges,
         columns: &columns,

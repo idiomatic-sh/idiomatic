@@ -1,7 +1,10 @@
 //! Description regression cases.
 use crate::{
-    Catalog as _, CatalogService, Column, ColumnKeyness, Description as _, DescriptionService,
-    Relation, RelationPromise, Vocabulary, WordBlock,
+    CatalogService, DescriptionService,
+    catalog::interface::Catalog as _,
+    catalog::types::{Column, ColumnKeyness, Relation, RelationPromise},
+    description::interface::Description as _,
+    terms::types::{Vocabulary, WordBlock},
 };
 
 #[test]
@@ -43,7 +46,9 @@ fn optional_capability_identities_round_trip_without_weakening_baseline() {
 
 #[test]
 fn host_columns_and_language_vocabularies_keep_the_declared_spellings() {
-    use crate::{HostKind, HostedColumn, HostedRelation, KindVocabularies, KindVocabulary};
+    use crate::description::types::{
+        HostKind, HostedColumn, HostedRelation, KindVocabularies, KindVocabulary,
+    };
     let relation = HostedRelation {
         name: String::from("events").into(),
         columns: vec![HostedColumn {

@@ -16,7 +16,7 @@ use ryo_plan::{
     ContextEntry, ContextObservation, ContextTable, ContextValue, ObservationProducer,
     PackPrograms, RuleId, RuleRole,
 };
-use ryo_relations::{RelationName, TermsService};
+use ryo_relations::{TermsService, description::types::RelationName};
 use ryo_ryoql::{
     ObservationName, Parse, ParseService, ParsedModules, QueryModuleCatalog, QueryView,
     RuleProgram, RuleText, SharedProgram, Syntax as _, SyntaxService, UnreadFragment, UnreadQuery,

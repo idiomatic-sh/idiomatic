@@ -11,7 +11,7 @@ use ryo_operators::{
     Prepare as _, PrepareService, PreparedProgram, ProjectArguments, RelationInput, RenderOutcome,
     RenderRequest, RenderRows, Resources, Run, RunPhase, StepScope, TextCarriage,
 };
-use ryo_relations::FileId;
+use ryo_relations::cells::types::FileId;
 use ryo_symbols::{Dictionary, FrozenDictionary, Lookup as _, TextBytes, TextId};
 use ryo_table::StoreFactory as _;
 use ryo_table::{

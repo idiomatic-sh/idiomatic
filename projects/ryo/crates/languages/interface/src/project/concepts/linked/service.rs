@@ -22,7 +22,7 @@ use crate::project::interface::{
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
-use ryo_relations::{FileId, Relation};
+use ryo_relations::{catalog::types::Relation, cells::types::FileId};
 
 /// Generates manifest coverage lookup and wanted-relation dispatch across the catalog.
 macro_rules! manifest_readings {
@@ -143,7 +143,7 @@ where
     #[inline]
     fn emit<Out, F>(&self, registered: &ManifestReader<R, D, I, Out>, emit: F)
     where
-        Out: ryo_relations::Rows<R::Row>,
+        Out: ryo_relations::row_writer::interface::Rows<R::Row>,
         F: FnOnce(&ManifestReader<R, D, I, Out>),
     {
         emit(registered);

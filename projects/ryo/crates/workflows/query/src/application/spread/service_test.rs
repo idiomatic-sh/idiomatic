@@ -36,8 +36,11 @@ use ryo_programs::{
     RuleCoverage, programs,
 };
 use ryo_relations::{
-    Catalog as _, CatalogService, DescriptionService, FileId, KindVocabularies, Relation,
-    RelationName, TermsService,
+    CatalogService, DescriptionService, TermsService,
+    catalog::interface::Catalog as _,
+    catalog::types::Relation,
+    cells::types::FileId,
+    description::types::{KindVocabularies, RelationName},
 };
 use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes};
 use ryo_table::{ColumnName, ColumnNumber, Count, Shape, ShapeColumn};

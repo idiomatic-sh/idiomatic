@@ -35,7 +35,7 @@ use ryo_plan::{
     RuleEmit, RuleSlice,
 };
 use ryo_programs::Programs;
-use ryo_relations::{FileId, Relation};
+use ryo_relations::{catalog::types::Relation, cells::types::FileId};
 use ryo_symbols::{Dictionaries as _, FrozenDictionary, Intern as _, TextBytes};
 use ryo_table::{ColumnName, ColumnNumber, Count, PackTables, WorkerShare};
 

@@ -1,5 +1,9 @@
 //! Cells regression cases.
-use crate::{CROSS_PLACE, Cells as _, CellsService, Flag, Name, Value};
+use crate::{
+    CROSS_PLACE, CellsService,
+    cells::interface::Cells as _,
+    cells::types::{Flag, Name, Value},
+};
 use ryo_table::{ByteSpan, CellKind};
 
 #[test]
@@ -72,7 +76,10 @@ fn a_cross_file_name_is_equal_ordered_and_hashed_by_its_hash() {
 #[test]
 fn node_halves_and_reserved_locations_preserve_their_stored_meaning() {
     use super::service::{file_id_from_le_bytes, integer_from_le_bytes};
-    use crate::{CROSS_FILE, DIAGNOSTIC_BASE, Locatedness, NO_FILE, NamePlace, Origin};
+    use crate::{
+        CROSS_FILE, DIAGNOSTIC_BASE, NO_FILE,
+        cells::types::{Locatedness, NamePlace, Origin},
+    };
     let file = file_id_from_le_bytes(42_u32.to_le_bytes());
     let position = 17_u32.into();
     let node = CellsService.node_id(file, position);

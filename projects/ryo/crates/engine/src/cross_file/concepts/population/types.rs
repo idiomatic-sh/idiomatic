@@ -15,7 +15,11 @@ use ryo_language::{
     Symbols,
 };
 use ryo_operators::RuleOrdinal;
-use ryo_relations::{FileId, Missing, NameRef, Relation};
+use ryo_relations::{
+    catalog::types::{NameRef, Relation},
+    cells::types::FileId,
+    row_writer::types::Missing,
+};
 use ryo_symbols::{Dictionary, FrozenDictionary};
 use ryo_table::{CellKind, Count, StoredRead};
 use std::collections::BTreeMap;
@@ -44,7 +48,7 @@ impl From<ProjectAuthority<'_>> for OwnedAuthority {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) struct InventoryInputsDigest(pub [u64; 2]);
 
-/// Snapshot of catalog relation names and column kinds captured from an injected [`ryo_relations::Catalog`].
+/// Snapshot of catalog relation names and column kinds captured from an injected [`ryo_relations::catalog::interface::Catalog`].
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PopulationCatalog {
     /// Column kinds per catalog relation.

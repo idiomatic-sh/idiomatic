@@ -18,8 +18,8 @@ use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{LowerParts, LowerService};
 use ryo_relations::{
-    CatalogService, DescriptionService, KindVocabularies, KindVocabulary, KindWord, LanguageName,
-    RelationName, TermsService,
+    CatalogService, DescriptionService, TermsService,
+    description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName, RelationName},
 };
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,

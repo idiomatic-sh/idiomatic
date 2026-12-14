@@ -429,7 +429,7 @@ impl SelectionPlanTarget for Partitions {
     fn nodes() -> ops::PlanInput<'static> {
         ops::PlanInput::Catalog {
             input: 0.into(),
-            relation: ryo_relations::Relation::SyntaxTree,
+            relation: ryo_relations::catalog::types::Relation::SyntaxTree,
             slot: 0.into(),
         }
     }
@@ -519,14 +519,14 @@ fn compile_prefix(
     let columns = [0.into(), 1.into(), 2.into(), 3.into(), 4.into()];
     let source = ops::PlanInput::Tree(ops::TreeInput {
         relation: 0.into(),
-        catalog: ryo_relations::Relation::SyntaxTree,
+        catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
         slot: 0.into(),
         form: ops::TreeForm::Elements,
         columns: &columns,
     });
     let edges = ops::PlanInput::Tree(ops::TreeInput {
         relation: 1.into(),
-        catalog: ryo_relations::Relation::SyntaxChild,
+        catalog: ryo_relations::catalog::types::Relation::SyntaxChild,
         slot: 1.into(),
         form: ops::TreeForm::Edges,
         columns: &columns,

@@ -8,19 +8,34 @@ use ryo_table::ByteSpan;
 /// # Examples
 ///
 /// ```
-/// use ryo_relations::{lookup_scope::LookupScope, Description, DescriptionService, OptionalCapability, RelationPromise, RelationsItem};
+/// use ryo_relations::{
+///     lookup_scope::LookupScope,
+///     DescriptionService,
+///     RelationsItem,
+///     catalog::types::{OptionalCapability, RelationPromise},
+///     description::interface::Description,
+/// };
 ///
 /// assert_eq!(DescriptionService.promise_of(LookupScope::relation()), RelationPromise::Optional(OptionalCapability::LookupScope));
 /// ```
 ///
 /// ```
-/// use ryo_relations::{Catalog, CatalogService, Relation, RelationLookup};
+/// use ryo_relations::{
+///     CatalogService,
+///     catalog::interface::Catalog,
+///     catalog::types::{Relation, RelationLookup},
+/// };
 ///
 /// assert_eq!(CatalogService.relation_named("lookup-scope".into()), RelationLookup::Found(Relation::LookupScope));
 /// ```
 ///
 /// ```
-/// use ryo_relations::{lookup_scope::LookupScopeColumn, Catalog, CatalogService, Column};
+/// use ryo_relations::{
+///     lookup_scope::LookupScopeColumn,
+///     CatalogService,
+///     catalog::interface::Catalog,
+///     catalog::types::Column,
+/// };
 ///
 /// assert_eq!(CatalogService.column_name(Column::LookupScope(LookupScopeColumn::Depth)), "depth".into());
 /// ```

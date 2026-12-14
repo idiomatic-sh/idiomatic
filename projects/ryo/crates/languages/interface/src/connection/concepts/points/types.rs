@@ -4,7 +4,7 @@ use super::constants;
 use instrumentation::{
     CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
 };
-use ryo_relations::Relation;
+use ryo_relations::catalog::types::Relation;
 
 /// Stable measuring points entered by the language contract and services.
 ///

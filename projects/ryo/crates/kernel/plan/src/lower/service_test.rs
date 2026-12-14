@@ -14,7 +14,7 @@ use crate::lower::types::{
 };
 use crate::partition::types::{RuleCut, RuleSlice};
 use ryo_operators::{OperatorCall, PlanNodeId, RuleOrdinal, StepNumber, StepScope};
-use ryo_relations::{
+use ryo_relations::description::types::{
     HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation, KindVocabularies,
 };
 use ryo_ryoql::{

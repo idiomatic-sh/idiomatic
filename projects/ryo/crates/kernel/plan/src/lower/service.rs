@@ -35,7 +35,7 @@ use rustc_hash::FxHashMap;
 use ryo_operators::{
     LogicalProgram, OperatorCatalog, PlanInput, PlanNodeId, RelationInput, StepNumber,
 };
-use ryo_relations::{Catalog, KindVocabularies};
+use ryo_relations::{catalog::interface::Catalog, description::types::KindVocabularies};
 use ryo_ryoql::{CheckError, CheckedQuery};
 use ryo_table::{Count, NameText};
 use std::collections::{BTreeMap, HashMap};

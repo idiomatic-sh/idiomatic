@@ -34,7 +34,7 @@ use ryo_operators::{
     CountMark, OperatorCall, OperatorCatalog, OperatorLookup, OperatorName, OperatorWord,
     ProbeMark, RuleOrdinal, SelectArguments, SelectSource, StepInputs, StepNumber, UnionArguments,
 };
-use ryo_relations::Catalog;
+use ryo_relations::catalog::interface::Catalog;
 use ryo_ryoql::check::service::observation_name_text;
 use ryo_ryoql::parse::service::{program as shared_program, text as unread_text};
 use ryo_ryoql::syntax::service::{

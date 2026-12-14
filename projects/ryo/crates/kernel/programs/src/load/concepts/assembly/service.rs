@@ -23,7 +23,11 @@ use ryo_plan::{
     BindingNumber, BindingSlice, Crossing, Cut, Lower, LowerRequest, Plan, PlanEmit, PlanError,
     PlannedRule, RelationSource, RuleCut, RuleEmit, RuleSlice, StepNodes, WorkerRule,
 };
-use ryo_relations::{DeclaredTerm, HostedRelation, KindVocabularies, Terms};
+use ryo_relations::{
+    description::types::{HostedRelation, KindVocabularies},
+    terms::interface::Terms,
+    terms::types::DeclaredTerm,
+};
 use ryo_symbols::{Dictionaries, FrozenDictionary, TextBytes, TextId};
 use ryo_table::Count;
 use std::collections::{BTreeMap, HashMap};

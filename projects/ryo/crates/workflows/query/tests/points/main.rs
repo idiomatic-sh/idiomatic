@@ -67,7 +67,9 @@ use ryo_query::{
 };
 use ryo_query::{Glob, GlobSchema};
 use ryo_relations::{
-    CatalogService, DescriptionService, KindVocabularies, Relation, RelationName, TermsService,
+    CatalogService, DescriptionService, TermsService,
+    catalog::types::Relation,
+    description::types::{KindVocabularies, RelationName},
 };
 use ryo_ryoql::{QueryView, RuleText, RyoQlQuery};
 use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes, TextId};

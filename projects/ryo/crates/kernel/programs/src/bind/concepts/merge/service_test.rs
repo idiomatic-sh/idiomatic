@@ -21,7 +21,7 @@ use ryo_plan::{
     GivenBase, KeyBytes, PlanError, PlannedRule, RuleCut, RuleEmit, RuleSlice, UnplannedRule,
     WorkerRule,
 };
-use ryo_relations::{CatalogService, Relation};
+use ryo_relations::{CatalogService, catalog::types::Relation};
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{FrozenDictionary, Lookup as _, TextBytes, TextLookup};
 use ryo_table::{ColumnNumber, Count};

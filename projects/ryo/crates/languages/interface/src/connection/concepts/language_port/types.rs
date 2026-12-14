@@ -5,7 +5,7 @@ use crate::author::types::{
     ProjectSearchScope, Repository, RootPath, ToolMessage,
 };
 use crate::connection::concepts::manifest::types::ManifestFile;
-use ryo_relations::{LanguageName, Relation};
+use ryo_relations::{catalog::types::Relation, description::types::LanguageName};
 
 /// Zero-based index of a linked language in `LanguagePort::connections()` order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

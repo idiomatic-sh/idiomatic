@@ -1,5 +1,9 @@
 //! Form regression cases.
-use crate::{Catalog as _, CatalogService, Expansions, NodeExtent, Relation, TreeCoverage};
+use crate::{
+    CatalogService,
+    catalog::interface::Catalog as _,
+    catalog::types::{Expansions, NodeExtent, Relation, TreeCoverage},
+};
 
 #[test]
 fn embedded_coverage_depends_on_language_expansions() {
@@ -24,7 +28,11 @@ fn embedded_coverage_depends_on_language_expansions() {
 /// Each item's declared form determines its two effective coverage answers.
 #[test]
 fn own_tree_coverage_matches_every_declared_form_and_expansion() {
-    use crate::{Catalog as _, CatalogService, Expansions, FactForm, NodeExtent, TreeCoverage};
+    use crate::{
+        CatalogService,
+        catalog::interface::Catalog as _,
+        catalog::types::{Expansions, FactForm, NodeExtent, TreeCoverage},
+    };
     for &relation in CatalogService.all() {
         for expansions in [Expansions::Included, Expansions::Excluded] {
             let expected = match CatalogService.fact_form(relation) {
@@ -62,7 +70,11 @@ use crate::cells::service::RowEncoder;
 use crate::filesystem_line_count::FilesystemLineCountRow;
 use crate::form::interface::{EncodedRows, ProjectRows as _, TypedBatch};
 use crate::row_writer::types::ReportScope;
-use crate::{FileId, Missing, ReportText, RowWriter, Rows};
+use crate::{
+    cells::types::FileId,
+    row_writer::interface::{RowWriter, Rows},
+    row_writer::types::{Missing, ReportText},
+};
 struct Batch;
 impl TypedBatch for Batch {
     fn drain(&mut self, out: &mut impl RowWriter) {

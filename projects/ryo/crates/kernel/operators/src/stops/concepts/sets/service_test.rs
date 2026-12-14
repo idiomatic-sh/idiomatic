@@ -65,7 +65,7 @@ fn excludes_kinds_records_one_decision_for_the_entire_predicate() {
     use ryo_table::CellKind;
     use ryo_tree::TreeWrite as _;
     let source = PlanInput::Tree(TreeInput {
-        catalog: ryo_relations::Relation::SyntaxTree,
+        catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
         form: TreeForm::Elements,
         relation: 0.into(),
         slot: 0.into(),

@@ -3,7 +3,7 @@
 use super::types::FillerWriter;
 use crate::connection::types::{FillerSentence, PartialRows};
 use core::marker::PhantomData;
-use ryo_relations::Missing;
+use ryo_relations::row_writer::types::Missing;
 use ryo_relations::syntax_error::SyntaxError;
 use ryo_table::CellWord;
 

@@ -2,7 +2,12 @@
 #![cfg(test)]
 
 use ryo_relations::{
-    Catalog as _, CatalogService, FileId, Missing, Relation, ReportText, RowKind, RowWriter, Rows,
+    CatalogService,
+    catalog::interface::Catalog as _,
+    catalog::types::Relation,
+    cells::types::FileId,
+    row_writer::interface::{RowWriter, Rows},
+    row_writer::types::{Missing, ReportText, RowKind},
     syntax_child::{SyntaxChild, SyntaxChildRow},
 };
 use ryo_table::CellWord;
@@ -35,7 +40,7 @@ fn submit(writer: &mut impl RowWriter, row: SyntaxChildRow, file: FileId, missin
 
 #[test]
 fn a_project_writer_accepts_a_typed_row_and_file_scoped_partial() {
-    const ORDINAL: ryo_relations::Integer =
+    const ORDINAL: ryo_relations::cells::types::Integer =
         ryo_relations::cells::service::integer_from_le_bytes(7_i64.to_le_bytes());
     let file = FileId::from(19);
     let row = SyntaxChildRow {

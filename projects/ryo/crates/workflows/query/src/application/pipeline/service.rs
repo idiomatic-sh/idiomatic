@@ -109,8 +109,11 @@ use ryo_programs::{
     LinkedLanguage, Programs, absent_word, bases as program_bases, symbols as program_symbols,
 };
 use ryo_relations::{
-    Catalog as _, CatalogService, Description as _, DescriptionService, FileId, NameRef,
-    Provenance, Relation, RelationLookup, RelationNotes, RowScope,
+    CatalogService, DescriptionService,
+    catalog::interface::Catalog as _,
+    catalog::types::{NameRef, Provenance, Relation, RelationLookup, RelationNotes, RowScope},
+    cells::types::FileId,
+    description::interface::Description as _,
 };
 use ryo_ryoql::QueryModuleCatalog;
 use ryo_ryoql::syntax::service::identity as catalog_identity;

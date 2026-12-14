@@ -3,7 +3,7 @@
 
 use core::marker::PhantomData;
 use ryo_plan::{JudgedQuery, Lower, LowerRequest, Plan, PlanError, StepNodes, WorkerRule};
-use ryo_relations::KindVocabularies;
+use ryo_relations::description::types::KindVocabularies;
 use ryo_ryoql::syntax::errors::SyntaxError;
 use ryo_ryoql::syntax::interface::Syntax;
 use ryo_ryoql::syntax::types::{

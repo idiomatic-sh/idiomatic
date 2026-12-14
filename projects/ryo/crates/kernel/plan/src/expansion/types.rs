@@ -29,7 +29,7 @@ pub(crate) struct StepsInner {
     /// Fallback empty shape returned for an out-of-range step.
     pub empty_shape: Shape,
     /// File-inventory relation resolved through the injected `Catalog`, if declared.
-    pub file_inventory: Option<ryo_relations::Relation>,
+    pub file_inventory: Option<ryo_relations::catalog::types::Relation>,
 }
 
 /// One pack's expanded steps and the facts read by passes and partition.

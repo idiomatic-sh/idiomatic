@@ -8,7 +8,7 @@ use crate::partition::concepts::anchors::service::{
 use crate::partition::concepts::anchors::types::{AnchorMode, AnchorStatus, BaseScope, ScopeOnly};
 use instrumentation::Off;
 use ryo_operators::{OperatorCatalogService, StepNumber};
-use ryo_relations::{CatalogService, Relation};
+use ryo_relations::{CatalogService, catalog::types::Relation};
 use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
 
 #[test]

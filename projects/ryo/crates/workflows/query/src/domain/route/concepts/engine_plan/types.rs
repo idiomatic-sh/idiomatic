@@ -10,7 +10,7 @@ use ryo_language::LanguageBuild;
 use ryo_operators::RuleOrdinal;
 use ryo_plan::{ContextObservation, RuleId};
 use ryo_programs::{LinkedLanguage, Parameter};
-use ryo_relations::{HostedRelation, LanguageName};
+use ryo_relations::description::types::{HostedRelation, LanguageName};
 use ryo_ryoql::{QueryModuleCatalog, RuleText};
 use ryo_table::NameText;
 use std::collections::BTreeSet;

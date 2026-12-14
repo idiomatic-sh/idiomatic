@@ -45,7 +45,7 @@ use instrumentation::Instruments;
 use ryo_operators::{FileBuffers, PreparedProgram, StepCount};
 use ryo_plan::{Crossing, CrossingBound, Cut, NodeDemand, RuleCut};
 use ryo_programs::BoundKey;
-use ryo_relations::{FileId, NodeExtent};
+use ryo_relations::{catalog::types::NodeExtent, cells::types::FileId};
 use ryo_symbols::{Lookup as _, TextLookup};
 use ryo_table::{
     ByteSpan, CellKind, CellWord, ColumnNumber, Count, Position, Shape, StoredRead as _, Tables,

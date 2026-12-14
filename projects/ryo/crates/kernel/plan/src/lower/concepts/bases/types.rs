@@ -4,7 +4,7 @@ use ryo_operators::{
     HostedNumber, InputNumber, ObservationBindingId, OperatorCall, PlanNodeId, RelationInput,
     RuleOrdinal, StepScope, SubjectScope, TreeForm,
 };
-use ryo_relations::{NameRef, Relation, TreeReading};
+use ryo_relations::catalog::types::{NameRef, Relation, TreeReading};
 use ryo_table::{ColumnNumber, Count, Shape};
 
 /// Catalog metadata needed to resolve a catalog base relation into a logical input.

@@ -1,7 +1,7 @@
 //! engine's corpus workload.
 
 use ryo_language::{FileTreeWriter, KindBits, NO_FIELD, NameText, Offset, TreeWrite as _};
-use ryo_relations::{Catalog as _, CatalogService, Relation};
+use ryo_relations::{CatalogService, catalog::interface::Catalog as _, catalog::types::Relation};
 use ryo_replay::{Capture, OperationId, OracleChecks, ReplayError};
 use ryo_table::{ColumnName, Shape, ShapeColumn};
 use ryo_tree::{DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, TreeImpact};

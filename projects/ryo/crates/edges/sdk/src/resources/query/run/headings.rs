@@ -10,7 +10,7 @@ use ryo_query::outbound::query_headings::types::Heading;
 use ryo_query::{
     MemoryBytes, MemoryPort, Message, QueryHeadingsError, QueryHeadingsPort, Refusal, RefusalPort,
 };
-use ryo_relations::{HostedRelation, KindVocabularies, RelationName};
+use ryo_relations::description::types::{HostedRelation, KindVocabularies, RelationName};
 use ryo_ryoql::syntax::service::{query_source_id_text, root as query_root, sites as trace_sites};
 use ryo_ryoql::{
     Attribution, ByteOffset, Check, CheckError, NamedRelationSchema, QueryOrigin,

@@ -2,7 +2,7 @@
 
 use super::super::interface::RelationsItem as _;
 use super::item::{ConstantKey, ConstantKeyRow};
-use crate::{FileId, NodeId};
+use crate::cells::types::{FileId, NodeId};
 use ryo_table::{ByteSpan, Offset};
 
 #[test]

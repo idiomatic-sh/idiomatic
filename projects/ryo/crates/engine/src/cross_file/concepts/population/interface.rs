@@ -5,7 +5,7 @@ use crate::scan::concepts::crossing_origins::interface::ProjectTables;
 use ryo_language::{FilePath, FileProject};
 use ryo_operators::RuleOrdinal;
 use ryo_programs::Programs;
-use ryo_relations::Relation;
+use ryo_relations::catalog::types::Relation;
 use ryo_tree::Presence;
 
 /// Bind the per-file project population builder to the coordinator's collaborators.

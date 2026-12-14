@@ -31,7 +31,7 @@ use rustc_hash::FxHashMap;
 use ryo_language::{ByteSlice, SourcePath};
 use ryo_operators::{FrontierPlace, InputNumber, RuleOrdinal};
 use ryo_plan::BindingNumber;
-use ryo_relations::{Catalog as _, CatalogService, Relation};
+use ryo_relations::{CatalogService, catalog::interface::Catalog as _, catalog::types::Relation};
 use ryo_symbols::{TextBytes, TextId, TextLookup};
 use ryo_table::{
     CellKind, CellWord, ColumnNumber, ColumnRead, Count, Offset, Position, RowCount, RowNumber,

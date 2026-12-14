@@ -130,7 +130,7 @@ fn file_path_mismatch_stops_only_the_open_file() {
     let source = TestTable::from_rows(&schema, &[&[17]]);
     let catalog = PlanInput::Catalog {
         input: 0.into(),
-        relation: ryo_relations::Relation::SyntaxTree,
+        relation: ryo_relations::catalog::types::Relation::SyntaxTree,
         slot: 0.into(),
     };
     for (path, expected) in [
@@ -225,7 +225,7 @@ fn stops_kinds_absent() {
     let source = TestTable::from_rows(&schema, &[&[0]]);
     let tree = TreeInput {
         relation: 0.into(),
-        catalog: ryo_relations::Relation::SyntaxTree,
+        catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
         slot: 0.into(),
         form: TreeForm::Elements,
         columns: &[1.into()],
@@ -259,7 +259,7 @@ fn stops_leaf_order() {
     let source = TestTable::from_rows(&schema, &[&[7, 0]]);
     let catalog = PlanInput::Catalog {
         input: 0.into(),
-        relation: ryo_relations::Relation::SyntaxTree,
+        relation: ryo_relations::catalog::types::Relation::SyntaxTree,
         slot: 0.into(),
     };
     let mut work = worker::restore(&select(test), [catalog], &[schema], vec![source], Off).unwrap();
@@ -318,7 +318,7 @@ fn join_short_circuits_on_syntax_without_filling_semantic_relation() {
     ]);
     let tree_input = TreeInput {
         relation: 1.into(),
-        catalog: ryo_relations::Relation::SyntaxTree,
+        catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
         slot: 1.into(),
         form: TreeForm::Elements,
         columns: &[0.into(), 1.into(), 2.into()],
@@ -558,7 +558,7 @@ fn stop_flags_respect_file_domain_general_vs_single_file_clean() {
     ]);
     let tree_input = PlanInput::Tree(TreeInput {
         relation: 0.into(),
-        catalog: ryo_relations::Relation::SyntaxTree,
+        catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
         slot: 0.into(),
         form: TreeForm::Elements,
         columns: &[],
@@ -642,7 +642,7 @@ fn stop_fast_paths_handle_multi_word_kind_and_field_sets() {
     let elements_schema = shape(&[("id", CellKind::Node), ("kind", CellKind::Symbol)]);
     let tree_input = PlanInput::Tree(TreeInput {
         relation: 0.into(),
-        catalog: ryo_relations::Relation::SyntaxTree,
+        catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
         slot: 0.into(),
         form: TreeForm::Elements,
         columns: &[],

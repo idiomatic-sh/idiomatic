@@ -18,7 +18,9 @@ use ryo_operators::{
     SelectSource, SelectedColumns, SourceAlias, StepNumber, StepScope, TreeForm, TreeInput,
 };
 use ryo_programs::LoadEntry;
-use ryo_relations::{Catalog as _, CatalogService, DescriptionService, Relation};
+use ryo_relations::{
+    CatalogService, DescriptionService, catalog::interface::Catalog as _, catalog::types::Relation,
+};
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes};
 use ryo_table::{CellKind, ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
@@ -506,7 +508,7 @@ fn filesystem_executable_stays_available_and_never_attaches_symbol_pattern_to_fl
         Relation::FilesystemExecutable,
         super::types::TargetOffer {
             available: FactAvailability::Unavailable,
-            expands: ryo_relations::Expansions::Excluded,
+            expands: ryo_relations::catalog::types::Expansions::Excluded,
             absent: Presence::Absent,
         },
     );
@@ -1033,15 +1035,15 @@ fn select_join_on_node_ids_intersects_domains_and_fact_scalar_filters_emit_typed
 struct ProjectFacts(Relation);
 
 impl crate::screen::concepts::exact::interface::RelationFacts for ProjectFacts {
-    fn scope_of(&self, relation: Relation) -> ryo_relations::RowScope {
+    fn scope_of(&self, relation: Relation) -> ryo_relations::catalog::types::RowScope {
         if relation == self.0 {
-            ryo_relations::RowScope::Project
+            ryo_relations::catalog::types::RowScope::Project
         } else {
             CatalogService.scope_of(relation)
         }
     }
 
-    fn fact_form(&self, relation: Relation) -> ryo_relations::FactForm {
+    fn fact_form(&self, relation: Relation) -> ryo_relations::catalog::types::FactForm {
         CatalogService.fact_form(relation)
     }
 }

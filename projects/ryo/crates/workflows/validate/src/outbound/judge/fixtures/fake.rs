@@ -13,8 +13,10 @@ use ryo_plan::{
     JudgedQuery, LowerParts, LowerService, PlanError, PlanLoweringError, UnknownKind, WrittenText,
 };
 use ryo_relations::{
-    Catalog as _, CatalogService, DescriptionService, KindVocabularies, KindWord, NameRef,
-    RelationLookup, TermsService,
+    CatalogService, DescriptionService, TermsService,
+    catalog::interface::Catalog as _,
+    catalog::types::{NameRef, RelationLookup},
+    description::types::{KindVocabularies, KindWord},
 };
 use ryo_ryoql::syntax::service::{
     argument_name_text, operation_name_text, step_spelling_text, written_literal_text,

@@ -29,7 +29,7 @@ use ryo_operators::{
 };
 use ryo_plan::BindingSlice;
 use ryo_programs::Programs;
-use ryo_relations::{CatalogService, LanguageName, TermsService};
+use ryo_relations::{CatalogService, TermsService, description::types::LanguageName};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_table::{ColumnNumber, Count, RowNumber, StoredRead as _, WorkerShare};
 use ryo_tree::LocateService;

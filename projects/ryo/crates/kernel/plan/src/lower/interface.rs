@@ -3,7 +3,7 @@
 use crate::lower::errors::PlanError;
 use crate::lower::types::{JudgedQuery, LowerRequest, Plan, StepNodes, WorkerRule};
 use ryo_operators::LogicalProgram;
-use ryo_relations::KindVocabularies;
+use ryo_relations::description::types::KindVocabularies;
 use ryo_ryoql::CheckedQuery;
 
 /// The one plan interface: lower a load's packs, merge a worker's rule plans, judge one query.

@@ -2,9 +2,9 @@
 
 use super::super::interface::RelationsItem as _;
 use super::item::{Entry, EntryRow};
-use crate::Symbol;
-use crate::ValueKind;
-use crate::{FileId, Flag, Integer, NodeId};
+use crate::cells::types::{FileId, Flag, Integer, NodeId};
+use crate::terms::types::Symbol;
+use crate::terms::types::ValueKind;
 use ryo_table::{ByteSpan, CellWord, Offset};
 
 fn row() -> EntryRow {

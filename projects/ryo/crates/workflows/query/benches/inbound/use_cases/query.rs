@@ -31,7 +31,7 @@ use ryo_query::outbound::session_report::factory::{
     CheckSessionLineConnection, check_session_line, off as off_report,
 };
 use ryo_query::outbound::session_report::interface::SessionReportPort;
-use ryo_relations::LanguageName;
+use ryo_relations::description::types::LanguageName;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::collections::BTreeMap;
 use std::marker::PhantomData;

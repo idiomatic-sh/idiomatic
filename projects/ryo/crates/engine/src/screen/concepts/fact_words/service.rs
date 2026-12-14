@@ -91,7 +91,7 @@ where
 #[derive(Clone, Copy)]
 struct FactWordTarget {
     /// Fact relation probed.
-    relation: ryo_relations::Relation,
+    relation: ryo_relations::catalog::types::Relation,
     /// Column within `relation`.
     column: ColumnNumber,
     /// Pattern slot within `WitnessProgram::patterns`.
@@ -178,7 +178,7 @@ where
 /// Evaluates `ScreenNeed::FactColumnMatches` via the lent reader fallback, populating
 /// `eval.fact_words` with distinct `TextId`s on a full scan.
 fn eval_fact_column_need_from_reader<F>(
-    relation: ryo_relations::Relation,
+    relation: ryo_relations::catalog::types::Relation,
     column: ColumnNumber,
     cache_key: FactColumnKey,
     collect_full: Presence,

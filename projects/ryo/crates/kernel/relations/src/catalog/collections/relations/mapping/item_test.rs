@@ -2,8 +2,8 @@
 
 use super::super::interface::RelationsItem as _;
 use super::item::{Mapping, MappingRow};
-use crate::MappingKind;
-use crate::{FileId, Integer, NodeId};
+use crate::cells::types::{FileId, Integer, NodeId};
+use crate::terms::types::MappingKind;
 use ryo_table::CellWord;
 
 fn row() -> MappingRow {

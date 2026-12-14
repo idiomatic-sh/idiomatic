@@ -3,7 +3,7 @@
 use crate::author::concepts::element_reads::types::{Elements, TableBuilder};
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
-use ryo_relations::ReportText;
+use ryo_relations::row_writer::types::ReportText;
 use ryo_table::{NameText, Offset};
 use ryo_tree::{KindBits, PropertyId};
 

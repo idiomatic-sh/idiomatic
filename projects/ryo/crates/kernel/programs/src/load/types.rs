@@ -9,7 +9,10 @@ use ryo_plan::{
     BindingNumber, BindingSlice, ContextObservation, ContextTable, DeclaredShape, PlanEmit,
     PlanRelation, RuleCut, RuleEmit, RuleId, RuleRole, RuleSlice, StepNodes, UnplannedRule,
 };
-use ryo_relations::{HostedRelation, KindVocabulary, Relation, RelationName};
+use ryo_relations::{
+    catalog::types::Relation,
+    description::types::{HostedRelation, KindVocabulary, RelationName},
+};
 use ryo_ryoql::{QueryModuleCatalog, RuleText};
 use ryo_symbols::{FrozenDictionary, TextId};
 use ryo_table::Count;

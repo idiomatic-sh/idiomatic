@@ -11,7 +11,7 @@ use rustc_hash::FxHashMap;
 use ryo_language::{Bytes, FilePath};
 use ryo_operators::RuleOrdinal;
 use ryo_programs::{Programs, RuleCoverage};
-use ryo_relations::FileId;
+use ryo_relations::cells::types::FileId;
 use ryo_table::{Count, Tables};
 use std::collections::VecDeque;
 

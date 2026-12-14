@@ -8,7 +8,7 @@ use crate::connection::errors::WalkError;
 use crate::walk::interface::{WalkFactoryServicePort, WalkProviderServicePort};
 use core::fmt;
 use instrumentation::Instruments;
-use ryo_relations::Symbol;
+use ryo_relations::terms::types::Symbol;
 use ryo_symbols::Dictionary;
 
 /// Request a connection that can be placed in the ordinary language registry.

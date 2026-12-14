@@ -26,8 +26,11 @@ use ryo_plan::{
     PlanError, PlanRelation, RelationSource, RuleCut, RuleRole, UnplannedRule,
 };
 use ryo_relations::{
-    CatalogService, DescriptionService, HostColumnName, HostKind, HostRelationName, HostedColumn,
-    HostedRelation, Relation, RelationName, TermsService,
+    CatalogService, DescriptionService, TermsService,
+    catalog::types::Relation,
+    description::types::{
+        HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation, RelationName,
+    },
 };
 use ryo_ryoql::syntax::service::{query_module_catalog_try_new, query_module_source_try_new};
 use ryo_ryoql::{ObservationName, QueryText, QueryView, RuleText};

@@ -2,7 +2,7 @@
 
 use super::super::interface::RefusalPort;
 use super::super::types::Refusal;
-use ryo_relations::HostedRelation;
+use ryo_relations::description::types::HostedRelation;
 use ryo_ryoql::RyoQlQuery;
 use std::sync::{Arc, Mutex, PoisonError};
 

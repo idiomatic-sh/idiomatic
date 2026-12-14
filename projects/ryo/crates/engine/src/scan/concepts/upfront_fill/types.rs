@@ -5,7 +5,7 @@ use crate::scan::concepts::file_visit::types::PreparedGroup;
 use crate::scan::types::{BindingLayout, ScanFile};
 use crate::screen::types::Verdict;
 use ryo_plan::BindingNumber;
-use ryo_relations::LanguageName;
+use ryo_relations::description::types::LanguageName;
 use ryo_table::Count;
 
 /// One enabled rule entry grouped under its target `(load, language)` group.

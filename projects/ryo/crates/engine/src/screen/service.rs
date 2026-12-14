@@ -34,7 +34,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_operators::{Compare, RuleOrdinal};
 use ryo_plan::BindingNumber;
 use ryo_programs::{BoundPrograms, Programs, TreeNeed};
-use ryo_relations::{Description, Relation};
+use ryo_relations::{catalog::types::Relation, description::interface::Description};
 use ryo_symbols::{Intern, TextBytes, TextCount};
 use ryo_table::{Count, Position};
 use ryo_tree::{FieldCode, KindBits, Presence};

@@ -51,7 +51,9 @@ use ryo_programs::{
     LoadedRules, RefusedRule, RuleCoverage, RuleRefusal, programs,
 };
 use ryo_relations::{
-    CatalogService, DescriptionService, KindVocabularies, Relation, RelationName, TermsService,
+    CatalogService, DescriptionService, TermsService,
+    catalog::types::Relation,
+    description::types::{KindVocabularies, RelationName},
 };
 use ryo_ryoql::{QueryView, RuleText, RyoQlQuery};
 use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes};
@@ -365,7 +367,7 @@ impl CrossFile for FakeCrossFile {
                                     FIXTURE_CROSS_FILE_RELATION.to_owned(),
                                 )),
                                 cause: PartialCause::from(FIXTURE_REPO_PARTIAL.to_owned()),
-                                lacking: ryo_relations::Missing::Any,
+                                lacking: ryo_relations::row_writer::types::Missing::Any,
                             },
                         }]),
                     });

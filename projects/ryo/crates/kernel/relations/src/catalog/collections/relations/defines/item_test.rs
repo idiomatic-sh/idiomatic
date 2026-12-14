@@ -2,9 +2,9 @@
 
 use super::super::interface::RelationsItem as _;
 use super::item::{Defines, DefinesRow};
-use crate::DeclarationKind;
-use crate::Symbol;
-use crate::{FileId, NodeId};
+use crate::cells::types::{FileId, NodeId};
+use crate::terms::types::DeclarationKind;
+use crate::terms::types::Symbol;
 use ryo_table::{ByteSpan, CellWord, Offset};
 
 fn row() -> DefinesRow {

@@ -2,7 +2,7 @@
 
 use super::types::{FileFactCache, LazyFillState, RelationSlot, WordSlice};
 use crate::scan::service_test::fake_store::Store;
-use ryo_relations::{Catalog as _, CatalogService};
+use ryo_relations::{CatalogService, catalog::interface::Catalog as _};
 use ryo_symbols::TextId;
 use ryo_table::StoreFactory as _;
 use ryo_table::{CellWord, Count, RowCount, Shape, TableWrite as _, WorkerShare};

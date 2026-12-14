@@ -72,7 +72,7 @@ fn order_partition_entry_allows_key_column_and_rejects_passthrough_column() {
     });
     let catalog = PlanInput::Catalog {
         input: 0.into(),
-        relation: ryo_relations::Relation::SyntaxTree,
+        relation: ryo_relations::catalog::types::Relation::SyntaxTree,
         slot: 0.into(),
     };
     let select_inputs = [catalog];
@@ -140,7 +140,7 @@ fn span_between_is_marked_may_fault_and_excluded_from_partition_subgraph() {
     });
     let catalog = PlanInput::Catalog {
         input: 0.into(),
-        relation: ryo_relations::Relation::SyntaxTree,
+        relation: ryo_relations::catalog::types::Relation::SyntaxTree,
         slot: 0.into(),
     };
     let select_inputs = [catalog];

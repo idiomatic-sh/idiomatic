@@ -26,7 +26,10 @@ use ryo_language::{
     TextCarriage, TreeRead as _, TreeWrite as _, UnknownName, WalkError, WalkKinds, WalkRequest,
     WalkVocabulary,
 };
-use ryo_relations::{Description as _, DescriptionService, FileId, Provenance};
+use ryo_relations::{
+    DescriptionService, catalog::types::Provenance, cells::types::FileId,
+    description::interface::Description as _,
+};
 use ryo_table::Count;
 use ryo_tree::FieldCode;
 use std::collections::BTreeMap;

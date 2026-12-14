@@ -9,7 +9,10 @@ use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::FileLanguage;
 use instrumentation::Off;
 use ryo_language::{LanguageNumber, SourcePath};
-use ryo_relations::{FileId, ReasonName, UnknownName, UnknownReason};
+use ryo_relations::{
+    cells::types::FileId,
+    terms::types::{ReasonName, UnknownName, UnknownReason},
+};
 use ryo_symbols::Dictionaries as _;
 use ryo_symbols::DictionaryFactory;
 use ryo_symbols::{FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextLookup};

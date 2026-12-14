@@ -18,7 +18,7 @@ use ryo_operators::{
     RelationInput, RuleOrdinal, StepNumber,
 };
 use ryo_plan::{BindingNumber, RelationSource, RuleCut};
-use ryo_relations::{CatalogService, Relation, RelationName};
+use ryo_relations::{CatalogService, catalog::types::Relation, description::types::RelationName};
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{FrozenDictionary, Intern, TextId};
 use ryo_table::{CellWord, ColumnNumber, Count};

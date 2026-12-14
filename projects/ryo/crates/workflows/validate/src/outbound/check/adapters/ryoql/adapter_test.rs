@@ -6,7 +6,7 @@ use crate::outbound::check::fixtures::contract::check as check_contract;
 use crate::outbound::check::fixtures::fake::{NoopInstruments, real_check_service};
 use crate::outbound::check::interface::CheckOutboundPort as _;
 use ryo_operators::OperatorName;
-use ryo_relations::RelationName;
+use ryo_relations::description::types::RelationName;
 use ryo_ryoql::{
     Attribution, ByteOffset, Check, CheckError, CheckedQuery, NamedRelationSchema, ParsedModules,
     QueryOrigin, QueryRequest, QuerySourceId, QuerySpan, QuerySummary, QueryTrace, QueryView,

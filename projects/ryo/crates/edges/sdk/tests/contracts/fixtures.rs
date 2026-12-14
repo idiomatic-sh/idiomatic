@@ -24,7 +24,10 @@ use ryo_language::{
 };
 use ryo_query::GlobSchema;
 use ryo_query::outbound::scheduler::types::{JobCount, JobNumber, Spread};
-use ryo_relations::{Description as _, DescriptionService, FileId, Provenance};
+use ryo_relations::{
+    DescriptionService, catalog::types::Provenance, cells::types::FileId,
+    description::interface::Description as _,
+};
 use ryo_table::Count;
 use ryo_tree::FieldCode;
 use std::sync::atomic::{AtomicUsize, Ordering};

@@ -2,7 +2,7 @@
 
 use super::super::interface::CheckOutboundPort;
 use ryo_operators::OperatorName;
-use ryo_relations::RelationName;
+use ryo_relations::description::types::RelationName;
 use ryo_ryoql::{Attribution, CheckError, QueryRequest, QueryView, RyoQlQuery};
 
 /// Runs the shared behavioral contract against any `CheckOutboundPort` implementation.

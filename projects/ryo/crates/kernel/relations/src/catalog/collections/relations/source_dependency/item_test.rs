@@ -2,8 +2,8 @@
 
 use super::super::interface::RelationsItem as _;
 use super::item::{SourceDependency, SourceDependencyRow};
-use crate::FileId;
-use crate::Symbol;
+use crate::cells::types::FileId;
+use crate::terms::types::Symbol;
 use ryo_table::{ByteSpan, CellWord, Offset};
 
 fn row() -> SourceDependencyRow {

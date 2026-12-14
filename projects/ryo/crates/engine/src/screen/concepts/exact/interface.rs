@@ -11,7 +11,9 @@ use crate::screen::types::{ScreenRequirements, ScreenTarget};
 use rustc_hash::FxHashMap;
 use ryo_operators::{BoundSource, InputNumber, OperatorName, PlanNodeId, PreparedProgram};
 use ryo_programs::{BoundPrograms, Programs};
-use ryo_relations::{Expansions, FactForm, Relation, RowScope, TreeCoverage, TreeReading};
+use ryo_relations::catalog::types::{
+    Expansions, FactForm, Relation, RowScope, TreeCoverage, TreeReading,
+};
 use ryo_table::{CellKind, ColumnName, ColumnNumber};
 
 /// Scope and fact form used to decide which relations to fill.

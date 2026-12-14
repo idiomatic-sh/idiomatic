@@ -2,7 +2,10 @@
 
 use super::super::interface::RelationsItem as _;
 use super::item::{FilesystemLine, FilesystemLineRow};
-use crate::{FileId, Integer, Symbol};
+use crate::{
+    cells::types::{FileId, Integer},
+    terms::types::Symbol,
+};
 use ryo_table::{ByteSpan, CellWord, Offset};
 
 fn row() -> FilesystemLineRow {

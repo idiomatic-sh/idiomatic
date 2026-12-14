@@ -18,7 +18,10 @@ use instrumentation::{
 };
 use ryo_operators::{Demand, RenderOutcome, RenderReason, RenderRequest};
 use ryo_relations::syntax_error::SyntaxErrorRow;
-use ryo_relations::{AbsenceCause, CatalogMembership, FileId, Relation, RelationsItem, Rows};
+use ryo_relations::{
+    CatalogMembership, RelationsItem, catalog::types::Relation, cells::types::FileId,
+    row_writer::interface::Rows, terms::types::AbsenceCause,
+};
 use ryo_symbols::{Dictionary, TextId};
 use ryo_table::TableFill;
 use ryo_tree::FileTree;
@@ -122,7 +125,7 @@ macro_rules! fill_arm {
                 #[inline]
                 fn call(
                     self,
-                    rows: &mut impl ryo_relations::Rows<<Item as ryo_relations::RelationsItem>::Row>,
+                    rows: &mut impl ryo_relations::row_writer::interface::Rows<<Item as ryo_relations::RelationsItem>::Row>,
                 ) -> Fill {
                     self.worker.$module(self.file, self.words, self.demand, rows)
                 }

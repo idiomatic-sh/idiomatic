@@ -23,8 +23,10 @@ use ryo_programs::{
     Programs, RelationSupply, RuleCoverage, Supply,
 };
 use ryo_relations::{
-    Catalog as _, CatalogService, DescriptionService, FactForm, KindVocabulary, KindWord,
-    LanguageName, Relation, RelationName, TermsService,
+    CatalogService, DescriptionService, TermsService,
+    catalog::interface::Catalog as _,
+    catalog::types::{FactForm, Relation},
+    description::types::{KindVocabulary, KindWord, LanguageName, RelationName},
 };
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes};

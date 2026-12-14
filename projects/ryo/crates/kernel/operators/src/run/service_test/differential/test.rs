@@ -1210,7 +1210,7 @@ fn prepare_real_plan(
                     GenInput::Catalog(idx) => {
                         let plan_input = PlanInput::Catalog {
                             input: idx.into(),
-                            relation: ryo_relations::Relation::SyntaxTree,
+                            relation: ryo_relations::catalog::types::Relation::SyntaxTree,
                             slot: usize::try_from(idx).unwrap().into(),
                         };
                         if !registered_inputs.contains(&plan_input) {

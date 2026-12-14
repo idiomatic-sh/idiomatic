@@ -26,8 +26,8 @@ use ryo_plan::lower::types::{JudgedQuery, UnknownKind};
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{Lower, LowerParts, LowerRequest, LowerService, Plan, StepNodes, WorkerRule};
 use ryo_relations::{
-    CatalogService, DescriptionService, KindVocabularies, KindVocabulary, KindWord, LanguageName,
-    TermsService,
+    CatalogService, DescriptionService, TermsService,
+    description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName},
 };
 use ryo_ryoql::check::errors::CheckError;
 use ryo_ryoql::check::types::{QueryRequest, QuerySummary};

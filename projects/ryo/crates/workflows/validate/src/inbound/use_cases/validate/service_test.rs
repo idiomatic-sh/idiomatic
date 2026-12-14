@@ -15,7 +15,7 @@ use ryo_language::{
     Symbols, TextCarriage, UnknownName, VisitRequest, WalkEngine, WalkError, WalkVocabulary,
 };
 use ryo_language::{LanguagePortService, Languages};
-use ryo_relations::{LanguageName, RelationName};
+use ryo_relations::description::types::{LanguageName, RelationName};
 use ryo_ryoql::{
     Attribution, ByteOffset, CheckError, QueryOrigin, QuerySourceId, QuerySpan, QueryTrace,
     QueryView, RefusalMessage, RefusedQuery,

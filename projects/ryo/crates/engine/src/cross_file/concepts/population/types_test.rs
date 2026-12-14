@@ -13,7 +13,7 @@ use ryo_language::{
     FilePath, GivenProjectInventory, ProjectSearchScope, RootPath, SymbolTableService,
 };
 use ryo_operators::RuleOrdinal;
-use ryo_relations::Relation;
+use ryo_relations::catalog::types::Relation;
 use ryo_symbols::FrozenDictionary;
 use ryo_table::{Count, PackTables};
 use std::collections::BTreeMap;

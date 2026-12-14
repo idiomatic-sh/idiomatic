@@ -32,8 +32,9 @@ use ryo_operators::{
 };
 use ryo_programs::{BoundEmit, RuleCoverage};
 use ryo_relations::{
-    Catalog, FileId, Missing, NO_SPAN, NameRef, RelationName, RelationsItem as _,
-    filesystem_file::FilesystemFile,
+    NO_SPAN, RelationsItem as _, catalog::interface::Catalog, catalog::types::NameRef,
+    cells::types::FileId, description::types::RelationName, filesystem_file::FilesystemFile,
+    row_writer::types::Missing,
 };
 use ryo_table::{CellKind, CellWord, Count, Offset, RowNumber, Shape, StoredRead as _, Tables};
 use ryo_tree::{Line, LineColumn, Locate, Place, PlaceBytes};

@@ -28,7 +28,7 @@ use crate::operator_catalog::concepts::columns::service::{
     cursors, ordinal, ordinals, row_numbers,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_relations::NodeId;
+use ryo_relations::cells::types::NodeId;
 use ryo_table::{CellWord, ColumnRead, RowNumber, TableRead, TableWrite};
 use std::hash::Hasher as _;
 

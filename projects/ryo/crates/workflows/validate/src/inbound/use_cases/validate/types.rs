@@ -6,7 +6,7 @@ use super::constants::{
 };
 use instrumentation::{OutcomeName, PointName, outcome_literal, point_literal};
 use ryo_operators::{OperatorName, StepCount};
-use ryo_relations::{HostedRelation, RelationName};
+use ryo_relations::description::types::{HostedRelation, RelationName};
 use ryo_ryoql::{
     BoundObservationInput, NamedRelationSchema, QueryOrigin, RefusedQuery, RyoQlQuery,
 };

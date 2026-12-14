@@ -22,9 +22,14 @@ use ryo_language::{
 use ryo_operators::RuleOrdinal;
 use ryo_programs::programs;
 use ryo_relations::{
-    Catalog, CatalogService, Column, ColumnKeyness, ColumnLookup, DescriptionService, Expansions,
-    FactForm, FileId, HostKind, KindVocabularies, NameRef, NodeExtent, Relation, RelationLookup,
-    RowScope, TreeCoverage, TreeReading,
+    CatalogService, DescriptionService,
+    catalog::interface::Catalog,
+    catalog::types::{
+        Column, ColumnKeyness, ColumnLookup, Expansions, FactForm, NameRef, NodeExtent, Relation,
+        RelationLookup, RowScope, TreeCoverage, TreeReading,
+    },
+    cells::types::FileId,
+    description::types::{HostKind, KindVocabularies},
 };
 use ryo_symbols::Dictionaries as _;
 use ryo_symbols::DictionaryFactory;
@@ -459,7 +464,7 @@ struct DummyWalkEngine<I>(std::marker::PhantomData<I>);
 
 impl<I: instrumentation::Instruments> ryo_language::WalkEngine for DummyWalkEngine<I> {
     type Instruments = I;
-    fn capabilities(&self) -> Vec<ryo_relations::OptionalCapability> {
+    fn capabilities(&self) -> Vec<ryo_relations::catalog::types::OptionalCapability> {
         Vec::new()
     }
 
@@ -511,7 +516,7 @@ impl<I: instrumentation::Instruments> ryo_language::WalkEngine for DummyWalkEngi
         ryo_operators::TextCarriage::Omitted
     }
 
-    fn unknown_reasons(&self) -> &'static [ryo_relations::UnknownName] {
+    fn unknown_reasons(&self) -> &'static [ryo_relations::terms::types::UnknownName] {
         &[]
     }
 
@@ -623,11 +628,11 @@ impl ProjectEngine for PerFileNamespaceAndWholeAnalyzedProject {
         rows: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
         use ryo_relations::project_namespace_membership::ProjectNamespaceMembershipRow;
-        ryo_relations::Rows::<ProjectNamespaceMembershipRow>::partial_at(
+        ryo_relations::row_writer::interface::Rows::<ProjectNamespaceMembershipRow>::partial_at(
             rows,
             file,
             "incomplete namespace".into(),
-            ryo_relations::Missing::Any,
+            ryo_relations::row_writer::types::Missing::Any,
         );
         Ok(Resolved::default())
     }

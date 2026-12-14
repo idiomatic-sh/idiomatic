@@ -34,7 +34,11 @@ use ryo_language::Coverage;
 use ryo_operators::{BoundSource, PlanNodeId, RelationInput, RuleOrdinal, StepScope, TextCarriage};
 use ryo_plan::{BindingNumber, CrossingBound, NodeDemand, RuleCut, WorkerRule};
 use ryo_programs::{Bind, BindLanguage, BindRequest, InputSource};
-use ryo_relations::{Catalog, Expansions, NameRef, RelationLookup, Terms};
+use ryo_relations::{
+    catalog::interface::Catalog,
+    catalog::types::{Expansions, NameRef, RelationLookup},
+    terms::interface::Terms,
+};
 use ryo_symbols::{Intern as _, TextBytes};
 use ryo_table::{
     ByteSpan, CellWord, Count, PackTables, ReservedWords, StoreFactory, Tables, WorkerShare,
@@ -907,7 +911,9 @@ where
             );
         }
         for (idx, &run_id) in reserved_ids.iter().enumerate() {
-            let reason = ryo_relations::UnknownReason::from(u8::try_from(idx).unwrap_or(u8::MAX));
+            let reason = ryo_relations::terms::types::UnknownReason::from(
+                u8::try_from(idx).unwrap_or(u8::MAX),
+            );
             let sym = self.terms.unknown_symbol(reason);
             ryo_table::table::service::reserve(
                 &mut reserved,

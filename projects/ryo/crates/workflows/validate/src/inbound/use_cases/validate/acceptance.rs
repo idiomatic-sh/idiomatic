@@ -32,8 +32,8 @@ use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsServic
 use ryo_plan::{Lower as _, LowerParts, LowerService};
 use ryo_relations::description::types::RelationName;
 use ryo_relations::{
-    CatalogService, DescriptionService, KindVocabularies, KindVocabulary, KindWord, LanguageName,
-    TermsService,
+    CatalogService, DescriptionService, TermsService,
+    description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName},
 };
 use ryo_ryoql::check::errors::CheckError;
 use ryo_ryoql::check::types::{

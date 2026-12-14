@@ -19,7 +19,7 @@ use instrumentation::{
 };
 use ryo_operators::{HostedNumber, OperatorCall, Prepare, PreparedProgram, RuleOrdinal};
 use ryo_plan::{BindingSlice, Lower, Plan, PlanEmit, RuleCut, RuleEmit, WorkerRule};
-use ryo_relations::Terms;
+use ryo_relations::terms::interface::Terms;
 use ryo_ryoql::Parse;
 use ryo_symbols::{FrozenDictionary, TextId};
 use ryo_table::Count;

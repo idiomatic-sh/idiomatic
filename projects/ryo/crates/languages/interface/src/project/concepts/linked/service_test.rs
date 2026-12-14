@@ -18,7 +18,11 @@ use crate::project::service::{absent, reads_manifests};
 use instrumentation::Off;
 use ryo_relations::workspace_member::{WorkspaceMember, WorkspaceMemberRow};
 use ryo_relations::{
-    AbsenceCause, FileId, Missing, Relation, ReportText, RowKind, RowWriter, Rows,
+    catalog::types::Relation,
+    cells::types::FileId,
+    row_writer::interface::{RowWriter, Rows},
+    row_writer::types::{Missing, ReportText, RowKind},
+    terms::types::AbsenceCause,
 };
 
 #[derive(Clone, Copy)]

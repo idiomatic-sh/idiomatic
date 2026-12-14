@@ -55,8 +55,10 @@ use ryo_query::{
     SessionReportPort, SourceLanguage, SourceText, Spread,
 };
 use ryo_relations::{
-    CatalogService, DescriptionService, HostedRelation, KindVocabularies, Missing, Relation,
-    RelationName, TermsService,
+    CatalogService, DescriptionService, TermsService,
+    catalog::types::Relation,
+    description::types::{HostedRelation, KindVocabularies, RelationName},
+    row_writer::types::Missing,
 };
 use ryo_ryoql::{QueryView, RuleText, RyoQlQuery};
 use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes, TextId};

@@ -5,7 +5,7 @@ use crate::connection::concepts::vocabulary::types::FieldNames;
 use crate::connection::interface::FactSource;
 use crate::connection::types::FileCompleteness;
 use core::fmt;
-use ryo_relations::Symbol;
+use ryo_relations::terms::types::Symbol;
 use ryo_symbols::Dictionary;
 use ryo_tree::FileTree;
 

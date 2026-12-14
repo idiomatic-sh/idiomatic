@@ -19,7 +19,9 @@ use crate::query_syntax::types::{
 use crate::query_tokens::types::{Attribution, Linking, QuerySpan, QueryView, StepName};
 use instrumentation::Instruments;
 use ryo_operators::{OperatorCatalog, OperatorLookup};
-use ryo_relations::{Catalog, HostedRelation, RelationLookup};
+use ryo_relations::{
+    catalog::interface::Catalog, catalog::types::RelationLookup, description::types::HostedRelation,
+};
 use std::collections::BTreeSet;
 /// Project validation errors into public checker diagnostics.
 impl From<ValidationError> for crate::check::errors::CheckError {

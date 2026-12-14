@@ -39,8 +39,12 @@ const fn count_metric(name: CountName, value: CountAmount) -> [MeasurementCount;
 }
 use ryo_operators::TextCarriage;
 use ryo_relations::{
-    AbsenceCause, Catalog as _, CatalogService, Description as _, DescriptionService, Expansions,
-    LanguageName, OptionalCapability, Provenance, Relation, RelationPromise, Symbol, UnknownName,
+    CatalogService, DescriptionService,
+    catalog::interface::Catalog as _,
+    catalog::types::{Expansions, OptionalCapability, Provenance, Relation, RelationPromise},
+    description::interface::Description as _,
+    description::types::LanguageName,
+    terms::types::{AbsenceCause, Symbol, UnknownName},
 };
 use ryo_symbols::Dictionary;
 use ryo_table::Count;

@@ -12,7 +12,7 @@ use crate::author::concepts::diagnostics::service::{
 };
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::flow::service::clear_flow;
-use ryo_relations::{NO_SYMBOL, Symbol};
+use ryo_relations::{NO_SYMBOL, terms::types::Symbol};
 use ryo_table::{Count, Offset, Position};
 use ryo_tree::{ChildOrdinal, Diagnostic, Extent, Flags, KindBits, SyntaxAcceptance, TOKEN};
 

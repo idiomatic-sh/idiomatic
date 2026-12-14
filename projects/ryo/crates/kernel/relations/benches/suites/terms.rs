@@ -2,7 +2,11 @@
 use super::catalog::lines;
 use super::catalog::{check_length, verdict};
 use instrumentation::Instruments;
-use ryo_relations::{Symbol, SymbolMeaning, Terms as _, TermsService};
+use ryo_relations::{
+    TermsService,
+    terms::interface::Terms as _,
+    terms::types::{Symbol, SymbolMeaning},
+};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 
 /// Replay workload for terms.
@@ -67,7 +71,7 @@ impl<I: Instruments> ReplayCase<I> for TermsReplay {
     }
 }
 
-use ryo_relations::{
+use ryo_relations::terms::types::{
     AbsenceCause, DeclarationKind, DependencyKind, DependencyOrigin, MappingKind, ParameterKind,
     ValueKind, WordBlock,
 };

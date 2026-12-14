@@ -2,7 +2,7 @@
 
 use super::types::{DecodedText, FloatBits, FloatBuffer};
 use crate::author::concepts::element_reads::types::Elements;
-use ryo_relations::Flag;
+use ryo_relations::cells::types::Flag;
 use ryo_table::{NameText, Position};
 use ryo_tree::PropertyId;
 

@@ -9,7 +9,7 @@ use crate::author::concepts::symbol_table::interface::SymbolTable as _;
 use crate::author::concepts::symbol_table::service::{SymbolTableService, hash_of_symbol};
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
-use ryo_relations::{FileId, NO_SYMBOL};
+use ryo_relations::{NO_SYMBOL, cells::types::FileId};
 use ryo_table::{Count, NameText};
 use ryo_tree::{FieldCode, KindBits, TOKEN};
 

@@ -17,7 +17,7 @@ use crate::screen::types::LocatedNodes;
 use core::cmp::Ordering;
 use ryo_language::{SourcePath, ToolMessage};
 use ryo_operators::{FileBuffers, NodeTable};
-use ryo_relations::{FileId, Flag, Integer};
+use ryo_relations::cells::types::{FileId, Flag, Integer};
 use ryo_symbols::{Lookup, TextBytes, TextId};
 use ryo_table::{
     AnswerLocation, AnswerWrite as _, ByteSpan, CellKind, CellWord, ColumnName, ColumnNumber,

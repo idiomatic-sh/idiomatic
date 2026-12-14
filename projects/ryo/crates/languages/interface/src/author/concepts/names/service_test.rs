@@ -7,7 +7,8 @@ use crate::author::concepts::symbol_table::service::{SymbolTableService, intern}
 use crate::author::concepts::symbol_table::types::{PlaceLookup, SymbolText, Symbols};
 use crate::author::types::{ByteSlice, Bytes};
 use ryo_relations::{
-    CROSS_FILE, CROSS_PLACE, FileId, Name, NamePlace, Origin, PlaceNumber, TextHash, WorkerNumber,
+    CROSS_FILE, CROSS_PLACE,
+    cells::types::{FileId, Name, NamePlace, Origin, PlaceNumber, TextHash, WorkerNumber},
 };
 use ryo_table::{Count, NameText, Offset};
 

@@ -3,7 +3,7 @@
 use super::interface::Keys as _;
 use super::service::{KeysService, key_class_at};
 use super::types::{InternedKey, KeyState, KeyWordPush, RetainedKeyIndex, ShapeWord};
-use ryo_relations::Symbol;
+use ryo_relations::terms::types::Symbol;
 use ryo_table::Position;
 
 /// Test word whose values all share a hash digest to force collision chains.

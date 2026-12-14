@@ -11,7 +11,11 @@ use ryo_operators::{
     Comparator, Compare, Function, OperatorCall, PlanConstant, PlanExpression, PredicateOutcome,
     RowCondition, SelectArguments, SourceAlias,
 };
-use ryo_relations::{Catalog, KindVocabularies, KindWord, TreeReading};
+use ryo_relations::{
+    catalog::interface::Catalog,
+    catalog::types::TreeReading,
+    description::types::{KindVocabularies, KindWord},
+};
 
 /// Whether an expression reads the `kind` column of a node relation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

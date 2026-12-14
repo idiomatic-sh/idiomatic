@@ -30,7 +30,7 @@ use ryo_plan::{BindingNumber, BindingSlice, RuleCut};
 use ryo_programs::{
     Bind, BindEntry, BindRequest, BoundEmit, BoundPrograms, BoundRule, Programs, RuleReads,
 };
-use ryo_relations::{CatalogService, FileId, Relation, TermsService};
+use ryo_relations::{CatalogService, TermsService, catalog::types::Relation, cells::types::FileId};
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern, TextBytes};
 use ryo_table::{ColumnNumber, Count, Shape, TableError, TableFill, WorkerShare};
 use ryo_tree::LocateService;

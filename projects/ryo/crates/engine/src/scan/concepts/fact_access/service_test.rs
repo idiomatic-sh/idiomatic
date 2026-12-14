@@ -7,7 +7,7 @@ use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, FactAnswer, FillCompleteness, NamedRequest, SyntaxCompleteness,
 };
 use ryo_operators::{Demand, RenderContext, RenderOutcome, RenderRequest};
-use ryo_relations::Relation;
+use ryo_relations::catalog::types::Relation;
 use ryo_symbols::FrozenDictionary;
 
 use ryo_table::{Position, Shape, Tables};

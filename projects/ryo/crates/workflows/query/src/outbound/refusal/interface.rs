@@ -1,7 +1,7 @@
 //! What the `refusal` port asks when attributing a source span to a refused query.
 
 use super::types::Refusal;
-use ryo_relations::HostedRelation;
+use ryo_relations::description::types::HostedRelation;
 use ryo_ryoql::RyoQlQuery;
 
 /// Explains why a lowered rule query was refused, with a source span when available.

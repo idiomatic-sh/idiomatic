@@ -19,8 +19,9 @@ use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsServic
 use ryo_programs::bind::service::{BindEnv, BindService};
 use ryo_programs::{LinkedLanguage, RelationSupply, Supply};
 use ryo_relations::{
-    CatalogService, DescriptionService, Expansions, KindVocabulary, LanguageName, Relation,
-    TermsService,
+    CatalogService, DescriptionService, TermsService,
+    catalog::types::{Expansions, Relation},
+    description::types::{KindVocabulary, LanguageName},
 };
 use ryo_tree::Presence;
 use std::marker::PhantomData;

@@ -1,7 +1,7 @@
 //! Static vocabulary and language identity types.
 
 use crate::author::types::FixedNames;
-use ryo_relations::{NameRef, UnknownName};
+use ryo_relations::{catalog::types::NameRef, terms::types::UnknownName};
 use ryo_table::NameText;
 
 /// Which build of a language crate is linked (its package version).

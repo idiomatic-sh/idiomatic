@@ -2,7 +2,7 @@
 
 use super::super::interface::RelationsItem as _;
 use super::item::{FilePackage, FilePackageRow};
-use crate::FileId;
+use crate::cells::types::FileId;
 use ryo_table::CellWord;
 
 fn row() -> FilePackageRow {

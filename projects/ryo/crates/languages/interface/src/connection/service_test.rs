@@ -27,9 +27,15 @@ use ryo_operators::{
     ColumnSet, Demand, RenderContext, RenderOutcome, RenderReason, RenderRequest, TextCarriage,
 };
 use ryo_relations::{
-    AbsenceCause, Catalog as _, CatalogService, Cells as _, CellsService, Column, FileId, Missing,
-    Relation, RelationsItem as _, ReportText, Rows, Symbol,
+    CatalogService, CellsService, RelationsItem as _,
+    catalog::interface::Catalog as _,
+    catalog::types::{Column, Relation},
+    cells::interface::Cells as _,
+    cells::types::FileId,
+    row_writer::interface::Rows,
+    row_writer::types::{Missing, ReportText},
     syntax_error::SyntaxErrorRow,
+    terms::types::{AbsenceCause, Symbol},
     token_link::{TokenLink, TokenLinkColumn, TokenLinkRow},
 };
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId};
@@ -322,7 +328,7 @@ crate::fills! {
         for index in 0_u32..3_u32 { rows.write(link_row(file.file, index)); }
     }
     key(Column::TokenLink(TokenLinkColumn::Source)) |file, _words, key, rows| {
-        let pos = u32::from(CellsService.node_position(ryo_relations::NodeId::from(u64::from(key))));
+        let pos = u32::from(CellsService.node_position(ryo_relations::cells::types::NodeId::from(u64::from(key))));
         if pos < 3_u32 { rows.write(link_row(file.file, pos)); }
     }
 }

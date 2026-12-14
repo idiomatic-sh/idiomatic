@@ -11,7 +11,7 @@ use ryo_plan::{
     JudgedQuery, Lower, LowerRequest, Plan, PlanError, PlanLoweringError, StepNodes, UnknownKind,
     WorkerRule,
 };
-use ryo_relations::{KindVocabularies, KindVocabulary, KindWord, LanguageName};
+use ryo_relations::description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName};
 use ryo_ryoql::{
     Attribution, ByteOffset, CheckError, CheckedQuery, QueryOrigin, QuerySourceId, QuerySpan,
     QueryTrace, QueryView, RefusalMessage,

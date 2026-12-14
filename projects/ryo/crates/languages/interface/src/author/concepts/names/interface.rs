@@ -3,7 +3,7 @@
 use super::types::NameStart;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{ByteSlice, Bytes};
-use ryo_relations::{NamePlace, Symbol};
+use ryo_relations::{cells::types::NamePlace, terms::types::Symbol};
 use ryo_table::{Count, NameText, Offset};
 
 /// Builds composite names inside a file's `Symbols` buffer without temporary string allocations.

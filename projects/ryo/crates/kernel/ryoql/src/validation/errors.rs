@@ -5,7 +5,7 @@ use crate::query_tokens::types::QueryOrigin;
 use crate::query_tokens::types::{
     ObservationName, OperationName, QuerySpan, StepSpelling, WrittenParameter,
 };
-use ryo_relations::RelationName;
+use ryo_relations::description::types::RelationName;
 
 /// Why a program is not valid.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]

@@ -6,7 +6,7 @@ use crate::suites::kind_check::{PrepSyntaxEnv, expected_lines, load_inputs};
 use instrumentation::{Instruments, Off};
 use ryo_operators::OperatorCatalogService;
 use ryo_plan::{JudgedQuery, Lower as _, LowerService, PlanError};
-use ryo_relations::{CatalogService, KindVocabularies};
+use ryo_relations::{CatalogService, description::types::KindVocabularies};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::syntax::service::{query_module_catalog_try_new, with_modules};
 use ryo_ryoql::{Check as _, CheckEnv, CheckService, CheckedQuery, QueryRequest, SyntaxService};

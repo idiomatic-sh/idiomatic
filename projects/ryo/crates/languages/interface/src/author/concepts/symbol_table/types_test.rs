@@ -7,7 +7,8 @@ use crate::author::concepts::names::interface::Names as _;
 use crate::author::concepts::names::service::{NamesService, name_of};
 use crate::author::types::{ByteSlice, Bytes};
 use ryo_relations::{
-    CROSS_FILE, CROSS_PLACE, FileId, NO_SYMBOL, Name, Origin, PlaceNumber, WorkerNumber,
+    CROSS_FILE, CROSS_PLACE, NO_SYMBOL,
+    cells::types::{FileId, Name, Origin, PlaceNumber, WorkerNumber},
 };
 use ryo_table::{Count, NameText, Offset};
 

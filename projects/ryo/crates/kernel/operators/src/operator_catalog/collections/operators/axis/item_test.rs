@@ -49,7 +49,7 @@ fn file_axis(
     });
     let native = TreeInput {
         relation: 1.into(),
-        catalog: ryo_relations::Relation::SyntaxChild,
+        catalog: ryo_relations::catalog::types::Relation::SyntaxChild,
         slot: 0.into(),
         form: TreeForm::Edges,
         columns: &[],
@@ -266,7 +266,7 @@ fn the_selected_element_domain_controls_the_native_walk() {
                     &selected,
                     &[native(
                         2,
-                        ryo_relations::Relation::SyntaxTree,
+                        ryo_relations::catalog::types::Relation::SyntaxTree,
                         TreeForm::Elements,
                     )],
                 ),
@@ -274,7 +274,11 @@ fn the_selected_element_domain_controls_the_native_walk() {
                     &axis,
                     &[
                         PlanInput::Hosted(0.into()),
-                        native(1, ryo_relations::Relation::SyntaxChild, TreeForm::Edges),
+                        native(
+                            1,
+                            ryo_relations::catalog::types::Relation::SyntaxChild,
+                            TreeForm::Edges,
+                        ),
                         PlanInput::Node(0.into()),
                     ],
                 ),

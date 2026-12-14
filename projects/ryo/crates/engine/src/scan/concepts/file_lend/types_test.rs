@@ -14,7 +14,7 @@ use ryo_language::{
     FilePath, FileProject, LanguageNaming, ObservedEntries, ObservedEntryState, ProjectSearchScope,
     RootPath, SourcePath,
 };
-use ryo_relations::FileId;
+use ryo_relations::cells::types::FileId;
 use ryo_tree::LocateService;
 use std::path::Path;
 

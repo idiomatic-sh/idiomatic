@@ -10,7 +10,7 @@ use crate::partition::concepts::columns::types::Locality;
 use crate::partition::types::BaseUse;
 use instrumentation::Instruments;
 use ryo_operators::{EdgeKeys, StepNumber};
-use ryo_relations::{Relation, RowScope};
+use ryo_relations::catalog::types::{Relation, RowScope};
 use ryo_table::{CellKind, ColumnName, NameText, Shape};
 
 /// Report whether a cell kind anchors rows to one file under `mode`.

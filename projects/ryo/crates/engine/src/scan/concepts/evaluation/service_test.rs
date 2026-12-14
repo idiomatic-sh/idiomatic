@@ -54,7 +54,10 @@ use ryo_programs::{
     Bind, BindEntry, BindRequest, BoundEmit, BoundPrograms, BoundRule, FilledRead, Programs,
     RuleReads,
 };
-use ryo_relations::{Catalog as _, CatalogService, FileId, Relation, TermsService};
+use ryo_relations::{
+    CatalogService, TermsService, catalog::interface::Catalog as _, catalog::types::Relation,
+    cells::types::FileId,
+};
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern, Lookup as _, TextBytes};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, Shape, ShapeColumn, TableError,

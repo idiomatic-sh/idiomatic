@@ -2,7 +2,10 @@
 
 use super::types::{PlaceLookup, SymbolText, Symbols};
 use crate::author::types::ByteSlice;
-use ryo_relations::{Name, NamePlace, Symbol};
+use ryo_relations::{
+    cells::types::{Name, NamePlace},
+    terms::types::Symbol,
+};
 use ryo_table::NameText;
 use ryo_tree::KindBits;
 

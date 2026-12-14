@@ -2,8 +2,8 @@
 
 use super::super::interface::RelationsItem as _;
 use super::item::{SyntaxError, SyntaxErrorRow};
-use crate::Symbol;
-use crate::{FileId, NodeId};
+use crate::cells::types::{FileId, NodeId};
+use crate::terms::types::Symbol;
 use ryo_table::{ByteSpan, CellWord, Offset};
 
 fn row() -> SyntaxErrorRow {

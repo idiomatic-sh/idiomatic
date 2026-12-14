@@ -1,8 +1,8 @@
 //! Every embedded-expression column has an independently chosen value.
 use super::super::interface::RelationsItem as _;
 use super::item::{EmbeddedExpression, EmbeddedExpressionRow};
-use crate::Symbol;
-use crate::{FileId, NodeId};
+use crate::cells::types::{FileId, NodeId};
+use crate::terms::types::Symbol;
 use ryo_table::{ByteSpan, CellWord, Offset};
 /// No parser is needed to verify the row encoding.
 

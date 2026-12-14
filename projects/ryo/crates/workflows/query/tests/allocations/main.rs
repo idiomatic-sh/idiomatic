@@ -53,7 +53,9 @@ use ryo_query::{
     RequestHosts, SourceLanguage, SourceText,
 };
 use ryo_relations::{
-    CatalogService, DescriptionService, KindVocabularies, Relation, RelationName, TermsService,
+    CatalogService, DescriptionService, TermsService,
+    catalog::types::Relation,
+    description::types::{KindVocabularies, RelationName},
 };
 use ryo_ryoql::{QueryView, RyoQlQuery};
 use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes, TextId};

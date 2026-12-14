@@ -10,7 +10,7 @@ use crate::expansion::types::{
 };
 use crate::lower::types::{EmitSubject, PackRule, PlanEmit, RuleEmit, RuleRole};
 use instrumentation::Instruments;
-use ryo_relations::Relation;
+use ryo_relations::catalog::types::Relation;
 use ryo_ryoql::WrittenProgram;
 use ryo_ryoql::parse::service::fragments as parsed_fragments;
 use ryo_ryoql::syntax::service::step_spelling_text;

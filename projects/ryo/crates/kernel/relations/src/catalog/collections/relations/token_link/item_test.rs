@@ -1,8 +1,8 @@
 //! Links use existing token IDs and one ordinary typed relation row.
 use super::super::interface::RelationsItem as _;
 use super::item::{TokenLink, TokenLinkRow};
-use crate::Symbol;
-use crate::{FileId, NodeId};
+use crate::cells::types::{FileId, NodeId};
+use crate::terms::types::Symbol;
 use ryo_table::{ByteSpan, CellWord, Offset};
 
 #[test]

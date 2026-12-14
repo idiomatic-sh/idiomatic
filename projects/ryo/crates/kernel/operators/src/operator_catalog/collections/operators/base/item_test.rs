@@ -4,7 +4,11 @@ use crate::{
     TreeForm, TreeInput, test_worker,
 };
 use instrumentation::Off;
-use ryo_relations::{Catalog as _, CatalogService, FactForm, Relation};
+use ryo_relations::{
+    CatalogService,
+    catalog::interface::Catalog as _,
+    catalog::types::{FactForm, Relation},
+};
 use ryo_symbols::Intern as _;
 use ryo_table::{CellKind, CellWord, ColumnNumber, Shape, ShapeColumn};
 use ryo_tree::TreeWrite as _;

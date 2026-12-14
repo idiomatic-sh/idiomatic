@@ -78,7 +78,7 @@ fn single_source_projection_skips_distinct_when_retaining_elements_id() {
             (
                 &base_call,
                 &[PlanInput::Tree(TreeInput {
-                    catalog: ryo_relations::Relation::SyntaxTree,
+                    catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
                     form: TreeForm::Elements,
                     relation: 0.into(),
                     slot: 0.into(),

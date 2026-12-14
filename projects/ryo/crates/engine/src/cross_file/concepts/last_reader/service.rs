@@ -9,7 +9,7 @@ use crate::scan::concepts::crossing_origins::types::CarriedInput;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
 use ryo_language::FilePath;
-use ryo_relations::FileId;
+use ryo_relations::cells::types::FileId;
 use ryo_table::{Count, Tables};
 use std::sync::atomic::{AtomicUsize, Ordering};
 

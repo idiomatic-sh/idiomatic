@@ -1,8 +1,12 @@
 //! Catalog regression cases.
 use crate::{
-    Catalog as _, CatalogService, ColumnKeyness, ColumnLookup, Description as _,
-    DescriptionService, FactForm, FilledKey, NodeExtent, Provenance, Relation, RelationLookup,
-    RelationNotes, RelationSize, RelationsItem, RowScope, TreeReading,
+    CatalogService, DescriptionService, RelationsItem,
+    catalog::interface::Catalog as _,
+    catalog::types::{
+        ColumnKeyness, ColumnLookup, FactForm, FilledKey, NodeExtent, Provenance, Relation,
+        RelationLookup, RelationNotes, RelationSize, RowScope, TreeReading,
+    },
+    description::interface::Description as _,
 };
 fn count(predicate: impl Fn(Relation) -> bool) -> usize {
     CatalogService
@@ -160,7 +164,7 @@ fn node_table_relations() {
 #[test]
 fn every_typed_column_has_the_same_dispatch_ordinal() {
     use crate::catalog::collections::relations::interface::ErasedColumns;
-    fn check<I>(tag: fn(I::Column) -> crate::Column)
+    fn check<I>(tag: fn(I::Column) -> crate::catalog::types::Column)
     where
         I: ErasedColumns,
         crate::CatalogMembership: From<[I; 0]>,
@@ -173,7 +177,7 @@ fn every_typed_column_has_the_same_dispatch_ordinal() {
     }
     macro_rules! check_columns {
         ($( $group:ident { $( $item:ident $module:ident $row:ident $col:ident ; )* } )*) => {
-            $($(check::<crate::$module::$item>(crate::Column::$item);)*)*
+            $($(check::<crate::$module::$item>(crate::catalog::types::Column::$item);)*)*
         };
     }
     crate::each_relation!(check_columns);
@@ -401,7 +405,8 @@ fn is_key_equals_the_twelve_columns_it_replaces() {
 #[test]
 fn catalog_protocol_spellings_match_exported_values() {
     use crate::{NUMBER, SYNTAX_ERRORS, UNPARSED};
-    const NUMBER_LITERAL: crate::NameRef<'static> = super::service::name_ref_literal(b"number");
+    const NUMBER_LITERAL: crate::catalog::types::NameRef<'static> =
+        super::service::name_ref_literal(b"number");
     assert_eq!(<&str>::from(NUMBER), "number");
     assert_eq!(NUMBER_LITERAL, NUMBER);
     assert_eq!(<&str>::from(SYNTAX_ERRORS), "the file has syntax errors");
@@ -411,8 +416,10 @@ fn catalog_protocol_spellings_match_exported_values() {
 #[test]
 fn new_catalog_relations_expose_expected_metadata_and_columns() {
     use crate::{
-        Class, Column, OptionalCapability, RelationPromise, document_link::DocumentLinkColumn,
-        filesystem_line::FilesystemLineColumn, impl_block::ImplBlockColumn,
+        catalog::types::{Class, Column, OptionalCapability, RelationPromise},
+        document_link::DocumentLinkColumn,
+        filesystem_line::FilesystemLineColumn,
+        impl_block::ImplBlockColumn,
         type_bound::TypeBoundColumn,
     };
 

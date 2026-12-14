@@ -16,7 +16,7 @@ use crate::author::concepts::symbol_table::interface::SymbolTable as _;
 use crate::author::concepts::symbol_table::service::{SymbolTableService, intern};
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
-use ryo_relations::{NO_SYMBOL, ReportText, Symbol};
+use ryo_relations::{NO_SYMBOL, row_writer::types::ReportText, terms::types::Symbol};
 use ryo_table::{NameText, Offset, Position};
 use ryo_tree::{
     ChildOrdinal, DiagnosticMetadata, DiagnosticPhase, Extent, Flags, KindBits, PropertyId, TOKEN,

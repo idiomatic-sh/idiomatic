@@ -20,8 +20,13 @@ use ryo_plan::{
     UnplannedLine, UnplannedPack, UnplannedRule, WrittenText,
 };
 use ryo_relations::{
-    AbsenceCause, DeclaredTerm, HostColumnName, HostKind, HostRelationName, HostedColumn,
-    HostedRelation, Relation, Symbol, Term, Terms, TermsService, WordBlock,
+    TermsService,
+    catalog::types::Relation,
+    description::types::{
+        HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation,
+    },
+    terms::interface::{Term, Terms},
+    terms::types::{AbsenceCause, DeclaredTerm, Symbol, WordBlock},
 };
 use ryo_ryoql::{
     Attribution, ByteOffset, ParseService, QueryOrigin, QuerySourceId, QuerySpan, QueryTrace,
@@ -34,10 +39,10 @@ use std::sync::atomic::Ordering;
 /// Custom [`Terms`] mock returning explicit declared terms.
 struct SampleTerms;
 impl Terms for SampleTerms {
-    fn symbol_meaning(&self, symbol: Symbol) -> ryo_relations::SymbolMeaning {
+    fn symbol_meaning(&self, symbol: Symbol) -> ryo_relations::terms::types::SymbolMeaning {
         TermsService.symbol_meaning(symbol)
     }
-    fn is_term(&self, symbol: Symbol) -> ryo_relations::Wordness {
+    fn is_term(&self, symbol: Symbol) -> ryo_relations::terms::types::Wordness {
         TermsService.is_term(symbol)
     }
     fn term_symbol<T>(&self, term: T) -> Symbol
@@ -46,7 +51,7 @@ impl Terms for SampleTerms {
     {
         TermsService.term_symbol(term)
     }
-    fn unknown_symbol(&self, reason: ryo_relations::UnknownReason) -> Symbol {
+    fn unknown_symbol(&self, reason: ryo_relations::terms::types::UnknownReason) -> Symbol {
         TermsService.unknown_symbol(reason)
     }
     fn declared_terms(&self) -> impl Iterator<Item = DeclaredTerm> {

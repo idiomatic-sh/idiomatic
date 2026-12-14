@@ -463,7 +463,8 @@ impl ReplayCase<RecordingKit> for RelationInputsReplay {
             actual.rules.as_slice(),
             actual.unplanned.as_slice(),
             actual.relations.as_slice(),
-        ) && let RelationSource::Catalog(ryo_relations::Relation::SyntaxTree) = relation.source
+        ) && let RelationSource::Catalog(ryo_relations::catalog::types::Relation::SyntaxTree) =
+            relation.source
             && let [OperatorCall::Base(input), OperatorCall::Select(_)] =
                 ryo_plan::expansion::service::calls(&actual.steps)
         {

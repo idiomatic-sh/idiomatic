@@ -50,7 +50,11 @@ use ryo_engine::{
 use ryo_language::{FilePath, FileProject, SymbolTableService};
 use ryo_plan::WrittenText;
 use ryo_programs::programs;
-use ryo_relations::{HostColumnName, HostKind, HostRelationName, LanguageName, Missing, Relation};
+use ryo_relations::{
+    catalog::types::Relation,
+    description::types::{HostColumnName, HostKind, HostRelationName, LanguageName},
+    row_writer::types::Missing,
+};
 use ryo_ryoql::{Attribution, ByteOffset, QuerySpan, RefusalMessage, RefusedKind, RefusedQuery};
 use ryo_symbols::{FrozenDictionary, TextId};
 use ryo_table::{CellKind, CellWord, Count, WorkerShare};

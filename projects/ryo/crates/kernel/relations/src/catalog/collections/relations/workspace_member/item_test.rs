@@ -2,7 +2,7 @@
 
 use super::super::interface::RelationsItem as _;
 use super::item::{WorkspaceMember, WorkspaceMemberRow};
-use crate::FileId;
+use crate::cells::types::FileId;
 use ryo_table::CellWord;
 
 fn row() -> WorkspaceMemberRow {

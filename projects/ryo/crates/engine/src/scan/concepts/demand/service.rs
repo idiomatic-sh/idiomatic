@@ -21,7 +21,7 @@ use ryo_operators::{ColumnSet, Demand};
 use ryo_plan::{BindingNumber, RuleCut};
 use ryo_programs::TreeNeed;
 use ryo_programs::{BoundPrograms, InputSource};
-use ryo_relations::Relation;
+use ryo_relations::catalog::types::Relation;
 use ryo_table::{ColumnNumber, Count, Tables};
 use ryo_tree::Presence;
 use std::borrow::Cow;

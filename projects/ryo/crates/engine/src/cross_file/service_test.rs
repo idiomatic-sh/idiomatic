@@ -44,7 +44,9 @@ use ryo_programs::{
     ProgramBase, Programs, RuleCoverage,
 };
 use ryo_relations::{
-    CatalogService, DescriptionService, FileId, KindVocabularies, LanguageName, RelationName,
+    CatalogService, DescriptionService,
+    cells::types::FileId,
+    description::types::{KindVocabularies, LanguageName, RelationName},
 };
 use ryo_symbols::DictionaryFactory;
 use ryo_symbols::{Dictionary, FrozenDictionary, TextId};
@@ -195,7 +197,7 @@ impl<T: crate::BuildPopulation> crate::BuildPopulation for RecordingBuilder<T> {
     fn supports_in_visit(
         &self,
         inventory: &[FilePath],
-        in_visit: &[ryo_relations::Relation],
+        in_visit: &[ryo_relations::catalog::types::Relation],
     ) -> ryo_tree::Presence {
         self.inner.supports_in_visit(inventory, in_visit)
     }
@@ -524,7 +526,7 @@ fn cross_file_service_handles_refused_root_withheld_dependencies_spread_and_budg
 
 struct CountingLang {
     calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    refuse_relation: Option<ryo_relations::Relation>,
+    refuse_relation: Option<ryo_relations::catalog::types::Relation>,
 }
 
 impl LanguagePort for CountingLang {
@@ -681,7 +683,7 @@ fn make_programs_with_bases(base_names: &[&str]) -> Programs {
 }
 
 fn make_counting_service(
-    refuse_relation: Option<ryo_relations::Relation>,
+    refuse_relation: Option<ryo_relations::catalog::types::Relation>,
 ) -> (
     CrossFileService<CountingEnv>,
     std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -771,8 +773,9 @@ fn coalesced_closed_population_runs_once_and_falls_back_on_refusal() {
     assert_eq!(retained.entries.len(), 1_usize);
     assert!(ans.unread.is_empty());
 
-    let (svc_ref, calls_ref) =
-        make_counting_service(Some(ryo_relations::Relation::PackageDependency));
+    let (svc_ref, calls_ref) = make_counting_service(Some(
+        ryo_relations::catalog::types::Relation::PackageDependency,
+    ));
     let mut retained_ref = ClosedPopulations::new();
     let ans_ref = svc_ref
         .cross_file(

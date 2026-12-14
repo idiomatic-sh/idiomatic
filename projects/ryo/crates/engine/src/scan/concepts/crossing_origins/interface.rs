@@ -3,7 +3,7 @@
 use super::types::{FileTablesRequest, ProjectFileRead, WitnessAvailability};
 use crate::scan::errors::FileRefusal;
 use ryo_language::{FileProject, NoteRequest, SourcePath};
-use ryo_relations::{FileId, Relation};
+use ryo_relations::{catalog::types::Relation, cells::types::FileId};
 use ryo_symbols::Dictionary;
 use ryo_table::TableFill;
 

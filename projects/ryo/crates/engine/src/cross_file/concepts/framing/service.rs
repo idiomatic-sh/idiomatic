@@ -33,7 +33,10 @@ use ryo_operators::{
 use ryo_plan::RuleCut;
 use ryo_programs::{BoundEmit, Programs};
 use ryo_relations::{
-    Catalog, FileId, NameRef, Relation, RelationLookup, RelationsItem as _, RowScope,
+    RelationsItem as _,
+    catalog::interface::Catalog,
+    catalog::types::{NameRef, Relation, RelationLookup, RowScope},
+    cells::types::FileId,
     filesystem_file::FilesystemFile,
 };
 use ryo_symbols::Dictionary;

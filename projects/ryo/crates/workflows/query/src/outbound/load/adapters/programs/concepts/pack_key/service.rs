@@ -7,7 +7,7 @@ use crate::outbound::load::types::{LoadGroup, LoadPack, LoadRule, PackBuildIdent
 use ryo_operators::{PlanConstant, PlanNumber};
 use ryo_plan::{ContextObservation, ContextTable, RuleRole};
 use ryo_programs::{LinkedLanguage, Parameter, Supply};
-use ryo_relations::{HostKind, HostedRelation};
+use ryo_relations::description::types::{HostKind, HostedRelation};
 use ryo_ryoql::RuleText;
 use ryo_table::{CellKind, Count, Shape};
 
@@ -225,8 +225,11 @@ pub(in crate::outbound::load) struct PackKeyService<C, V, I> {
     instruments: I,
 }
 
-impl<C: PackRelations, V: ryo_relations::Catalog, I: instrumentation::Instruments>
-    PackKeyService<C, V, I>
+impl<
+    C: PackRelations,
+    V: ryo_relations::catalog::interface::Catalog,
+    I: instrumentation::Instruments,
+> PackKeyService<C, V, I>
 {
     /// Bind the selected relation catalog and recorder when the cache is configured.
     /// The v1 order enumerates every variant of the closed `Relation` enum, even for
@@ -299,7 +302,7 @@ impl<C: PackRelations, V: ryo_relations::Catalog, I: instrumentation::Instrument
 
 impl<
     C: PackRelations + Send + Sync,
-    V: ryo_relations::Catalog + Send + Sync,
+    V: ryo_relations::catalog::interface::Catalog + Send + Sync,
     I: instrumentation::Instruments,
 > PackKey for PackKeyService<C, V, I>
 {

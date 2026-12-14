@@ -5,7 +5,10 @@ use crate::bind::types::{BoundCrossing, InputSource, TreeNeed};
 use crate::load::types::CompactCatalog;
 use ryo_operators::{HostedNumber, RelationInput, RuleOrdinal, StepNumber};
 use ryo_plan::{BindingNumber, PlanEmit, RuleCut, WorkerRule};
-use ryo_relations::{FactForm, Relation, RelationName, RowScope, TreeReading};
+use ryo_relations::{
+    catalog::types::{FactForm, Relation, RowScope, TreeReading},
+    description::types::RelationName,
+};
 
 /// Whether a local file step lies on a gate-required path or a deferred tail-only path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

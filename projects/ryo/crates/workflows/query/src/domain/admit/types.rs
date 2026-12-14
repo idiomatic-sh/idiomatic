@@ -4,7 +4,9 @@ use super::constants::{FLAG_LOWERED_TEXT, FLAG_RAISED_TEXT};
 use core::fmt;
 use ryo_operators::{ParameterName, RuleOrdinal};
 use ryo_plan::RuleId;
-use ryo_relations::{HostRelationName, HostedColumn, HostedRelation, LanguageName};
+use ryo_relations::description::types::{
+    HostRelationName, HostedColumn, HostedRelation, LanguageName,
+};
 use ryo_ryoql::{ObservationName, RyoQlQuery};
 use ryo_table::ColumnName;
 use std::collections::BTreeMap;
@@ -367,7 +369,7 @@ pub struct ColumnSchemaEntry {
     /// Column name.
     pub name: HostText,
     /// Declared host cell kind.
-    pub kind: ryo_relations::HostKind,
+    pub kind: ryo_relations::description::types::HostKind,
 }
 
 /// One relation's canonical schema entry inside [`HostSchemaKey`].

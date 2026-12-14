@@ -18,7 +18,13 @@ use ryo_language::{
     WalkError,
 };
 use ryo_operators::HostedNumber;
-use ryo_relations::{Catalog as _, CatalogService, FileId, LanguageName, Relation, RelationName};
+use ryo_relations::{
+    CatalogService,
+    catalog::interface::Catalog as _,
+    catalog::types::Relation,
+    cells::types::FileId,
+    description::types::{LanguageName, RelationName},
+};
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId};
 use ryo_table::StoreFactory as _;
 use ryo_table::{

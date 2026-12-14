@@ -85,8 +85,8 @@ macro_rules! catalog {
             #[inline]
             fn is_key(&self, column: Column) -> ColumnKeyness {
                 const UNIQUE: &[Option<core::num::NonZeroU32>] = &[$($(crate::$module::$item::UNIQUE_ORDINAL,)*)*];
-                let relation = crate::Catalog::relation_of(self, column);
-                let index = usize::from(crate::Catalog::number_of(self, relation));
+                let relation = crate::catalog::interface::Catalog::relation_of(self, column);
+                let index = usize::from(crate::catalog::interface::Catalog::number_of(self, relation));
                 let Some(key) = UNIQUE.get(index).copied().flatten() else { return ColumnKeyness::Plain; };
                 let ordinal = match column {
                     $($( Column::$item(typed) => crate::$module::$item::ordinal(typed), )*)*

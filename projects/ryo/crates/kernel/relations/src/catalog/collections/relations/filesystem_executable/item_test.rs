@@ -4,7 +4,7 @@ use super::{
     constants,
     item::{FilesystemExecutable, FilesystemExecutableColumn, FilesystemExecutableRow},
 };
-use crate::{FileId, Flag};
+use crate::cells::types::{FileId, Flag};
 use ryo_table::CellWord;
 
 /// What the schema and the words of both flags answer.

@@ -2,7 +2,11 @@
 
 use super::types::{ProjectRowCollector, RawWord, RowWidth};
 use ryo_relations::{
-    FileId, Missing, Relation, ReportText, Rows as _, filesystem_file::FilesystemFileRow,
+    catalog::types::Relation,
+    cells::types::FileId,
+    filesystem_file::FilesystemFileRow,
+    row_writer::interface::Rows as _,
+    row_writer::types::{Missing, ReportText},
 };
 
 #[test]
@@ -11,12 +15,12 @@ fn project_row_collector_stages_rows_and_partials() {
     collector.write(FilesystemFileRow {
         path: FileId::from(3_u32),
     });
-    <ProjectRowCollector as ryo_relations::Rows<FilesystemFileRow>>::partial(
+    <ProjectRowCollector as ryo_relations::row_writer::interface::Rows<FilesystemFileRow>>::partial(
         &mut collector,
         ReportText::from("incomplete"),
         Missing::Any,
     );
-    <ProjectRowCollector as ryo_relations::Rows<FilesystemFileRow>>::partial_at(
+    <ProjectRowCollector as ryo_relations::row_writer::interface::Rows<FilesystemFileRow>>::partial_at(
         &mut collector,
         FileId::from(1_u32),
         ReportText::from("file partial"),
@@ -55,7 +59,7 @@ fn draining_typed_project_rows_preserves_words_and_partial_scope() {
         },
         written: 97_u32.into(),
     });
-    <ProjectFileRows as ryo_relations::Rows<SourceDependencyRow>>::partial_at(
+    <ProjectFileRows as ryo_relations::row_writer::interface::Rows<SourceDependencyRow>>::partial_at(
         &mut staged,
         FileId::from(3),
         "short".into(),

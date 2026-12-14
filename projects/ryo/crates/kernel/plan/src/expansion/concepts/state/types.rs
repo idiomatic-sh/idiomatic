@@ -4,7 +4,7 @@ use crate::expansion::types::{InternedStep, Steps};
 use crate::lower::types::{ContextObservation, DeclaredShape, PlanRelation, RelationSource};
 use crate::partition::types::BaseUse;
 use ryo_operators::{ParameterName, PlanConstant, RelationInput, RuleOrdinal, StepNumber};
-use ryo_relations::{HostedRelation, RelationName};
+use ryo_relations::description::types::{HostedRelation, RelationName};
 use ryo_ryoql::{BoundObservationInput, FragmentProgram, ObservationName, QuerySourceId};
 use ryo_table::Shape;
 use std::collections::BTreeMap;

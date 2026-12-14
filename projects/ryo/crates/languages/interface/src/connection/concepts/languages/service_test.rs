@@ -24,7 +24,10 @@ use crate::connection::types::{
 use instrumentation::Off;
 use ryo_operators::TextCarriage;
 use ryo_relations::{
-    AbsenceCause, Expansions, FileId, LanguageName, OptionalCapability, Relation, UnknownName,
+    catalog::types::{Expansions, OptionalCapability, Relation},
+    cells::types::FileId,
+    description::types::LanguageName,
+    terms::types::{AbsenceCause, UnknownName},
 };
 use ryo_table::Count;
 use ryo_tree::{FileTree, KindBits};
@@ -229,11 +232,15 @@ fn reads_and_skipped_over_linked_languages() {
     assert_eq!(bar.language, name_second);
     assert_eq!(
         foo.kinds,
-        [ryo_relations::KindWord::from(".foo".to_owned())]
+        [ryo_relations::description::types::KindWord::from(
+            ".foo".to_owned()
+        )]
     );
     assert_eq!(
         bar.kinds,
-        [ryo_relations::KindWord::from(".bar".to_owned())]
+        [ryo_relations::description::types::KindWord::from(
+            ".bar".to_owned()
+        )]
     );
     let port_ref = &port;
     assert_eq!(

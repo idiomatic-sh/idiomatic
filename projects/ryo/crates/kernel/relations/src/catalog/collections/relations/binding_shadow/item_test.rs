@@ -1,8 +1,8 @@
 //! Independent distinct cells guard the public binding fact layout.
 use super::super::interface::RelationsItem as _;
 use super::item::{BindingShadow, BindingShadowRow};
-use crate::Symbol;
-use crate::{FileId, NodeId};
+use crate::cells::types::{FileId, NodeId};
+use crate::terms::types::Symbol;
 use ryo_table::CellWord;
 
 #[test]

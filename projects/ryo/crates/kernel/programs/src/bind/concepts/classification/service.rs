@@ -18,7 +18,11 @@ use ryo_plan::{
     BindingSlice, CrossingBound, NodeDemand, RelationSource, RuleCut, RuleEmit, RuleSlice,
     WorkerRule,
 };
-use ryo_relations::{Catalog, FactForm, Relation, RelationName, RowScope, TreeReading};
+use ryo_relations::{
+    catalog::interface::Catalog,
+    catalog::types::{FactForm, Relation, RowScope, TreeReading},
+    description::types::RelationName,
+};
 use ryo_symbols::Intern;
 use ryo_table::Count;
 

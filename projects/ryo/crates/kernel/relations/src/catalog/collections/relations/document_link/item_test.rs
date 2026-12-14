@@ -2,7 +2,10 @@
 
 use super::super::interface::RelationsItem as _;
 use super::item::{DocumentLink, DocumentLinkRow};
-use crate::{FileId, NodeId, Symbol};
+use crate::{
+    cells::types::{FileId, NodeId},
+    terms::types::Symbol,
+};
 use ryo_table::{ByteSpan, CellWord, Offset};
 
 fn row() -> DocumentLinkRow {

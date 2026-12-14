@@ -8,7 +8,7 @@ use ryo_language::{ByteSlice, SourcePath};
 use ryo_operators::{FrontierPlace, RuleOrdinal};
 use ryo_plan::BindingNumber;
 use ryo_programs::{BoundPrograms, Programs};
-use ryo_relations::Relation;
+use ryo_relations::catalog::types::Relation;
 use ryo_symbols::{Intern, TextBytes, TextId, TextLookup};
 use ryo_table::{CellWord, ColumnNumber, TableColumns};
 use ryo_tree::TreeRead;

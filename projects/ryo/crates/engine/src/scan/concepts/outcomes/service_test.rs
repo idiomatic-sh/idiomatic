@@ -6,7 +6,9 @@ use super::types::{
 };
 use crate::scan::errors::PartialCause;
 use crate::scan::service_test::fake_store::Store;
-use ryo_relations::{Missing, Relation, RelationName};
+use ryo_relations::{
+    catalog::types::Relation, description::types::RelationName, row_writer::types::Missing,
+};
 use ryo_table::Count;
 
 #[test]

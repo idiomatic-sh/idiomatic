@@ -12,7 +12,7 @@ use crate::{
     Symbols, SyntaxCompleteness, WalkRequest, WordRequest,
 };
 use instrumentation::{CountAmount, Off};
-use ryo_relations::Symbol;
+use ryo_relations::terms::types::Symbol;
 use ryo_table::{Count, NameText, Offset};
 use ryo_tree::{FileTree, KindBits, NO_FIELD, TreeWrite as _, tree_write};
 use std::cell::Cell;

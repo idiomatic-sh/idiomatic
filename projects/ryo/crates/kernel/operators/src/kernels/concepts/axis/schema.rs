@@ -1,5 +1,5 @@
 //! Generation-stamped open-addressed visited-node set for hierarchy axis traversals.
-use ryo_relations::NodeId;
+use ryo_relations::cells::types::NodeId;
 
 /// Maximum slot count retained in a local `VisitedNodes` table across start rows (8192 × 16B = 128 KiB).
 pub(crate) const MAX_RETAINED_VISITED_SLOTS: usize = 8_192;

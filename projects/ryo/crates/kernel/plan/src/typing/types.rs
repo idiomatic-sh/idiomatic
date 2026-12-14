@@ -3,7 +3,7 @@
 use crate::typing::errors::TypingError;
 use ryo_operators::{StepCount, StepScope};
 use ryo_relations::description::types::ColumnDescription;
-use ryo_relations::{RelationName, WordBlock};
+use ryo_relations::{description::types::RelationName, terms::types::WordBlock};
 use ryo_ryoql::{Attribution, CheckedQuery, ParameterType, QuerySpan, StepName};
 use ryo_table::{CellKind, ColumnName, NameText};
 use std::collections::HashMap;

@@ -11,8 +11,8 @@ use ryo_plan::{
     RuleId, RuleRole, WorkerRule, WrittenText,
 };
 use ryo_relations::{
-    CatalogService, DescriptionService, KindVocabularies, KindVocabulary, KindWord, LanguageName,
-    TermsService,
+    CatalogService, DescriptionService, TermsService,
+    description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName},
 };
 use ryo_ryoql::syntax::service::{
     query_module_catalog_try_new, query_module_source_try_new, with_modules,

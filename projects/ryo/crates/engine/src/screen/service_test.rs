@@ -8,7 +8,7 @@ use crate::screen::concepts::exact::types::{
     ColumnProvenance, DomainColumnAlignment, FactKeyColumn, Proof, SourceColumnInfo,
 };
 use ryo_operators::{BoundSource, OperatorName, PlanNodeId, PreparedProgram};
-use ryo_relations::{FactForm, RowScope, TreeCoverage, TreeReading};
+use ryo_relations::catalog::types::{FactForm, RowScope, TreeCoverage, TreeReading};
 
 use crate::screen::concepts::exact::interface::{
     BindingRequirements, ColumnAnalysis, ExactAnalysis, ExactRows, ProjectExact, RelationFacts,
@@ -66,8 +66,11 @@ use ryo_programs::{
     HostSlicing, InputSource, InventoryNeed, LayoutUse, LoadEntry, Programs, RuleReads, TreeNeed,
 };
 use ryo_relations::{
-    Catalog as _, CatalogService, Cells as _, CellsService, DescriptionService, Expansions,
-    Relation, TermsService, Value,
+    CatalogService, CellsService, DescriptionService, TermsService,
+    catalog::interface::Catalog as _,
+    catalog::types::{Expansions, Relation},
+    cells::interface::Cells as _,
+    cells::types::Value,
 };
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{
@@ -911,7 +914,7 @@ fn build_and_bind(
         .collect();
     let plan = Plan {
         relations: vec![PlanRelation {
-            name: ryo_relations::RelationName::from("syntax-tree".to_owned()),
+            name: ryo_relations::description::types::RelationName::from("syntax-tree".to_owned()),
             source: RelationSource::Catalog(Relation::SyntaxTree),
             shape,
         }],
@@ -1648,7 +1651,7 @@ fn catalog_plan_relation(relation: Relation) -> PlanRelation {
             .collect::<Vec<_>>(),
     );
     PlanRelation {
-        name: ryo_relations::RelationName::from(
+        name: ryo_relations::description::types::RelationName::from(
             <&str>::from(CatalogService.name(relation)).to_owned(),
         ),
         source: RelationSource::Catalog(relation),
@@ -1667,13 +1670,15 @@ impl ryo_programs::BindEnv for C3aBindEnv {
 
 fn c3a_linked_language() -> ryo_programs::LinkedLanguage {
     ryo_programs::LinkedLanguage {
-        vocabulary: ryo_relations::KindVocabulary {
-            language: ryo_relations::LanguageName::from("c3a-test".to_owned()),
+        vocabulary: ryo_relations::description::types::KindVocabulary {
+            language: ryo_relations::description::types::LanguageName::from("c3a-test".to_owned()),
             kinds: KINDS
                 .iter()
-                .map(|&name| ryo_relations::KindWord::from(name.to_owned()))
+                .map(|&name| ryo_relations::description::types::KindWord::from(name.to_owned()))
                 .collect(),
-            fields: vec![ryo_relations::FieldWord::from("body".to_owned())],
+            fields: vec![ryo_relations::description::types::FieldWord::from(
+                "body".to_owned(),
+            )],
             fixed: Vec::new(),
         },
         supplies: vec![

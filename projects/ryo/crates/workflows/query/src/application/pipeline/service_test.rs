@@ -81,8 +81,12 @@ use ryo_programs::{
     LoadedRules, RuleCoverage, programs,
 };
 use ryo_relations::{
-    CatalogService, DescriptionService, HostColumnName, HostKind, HostRelationName, HostedColumn,
-    KindVocabularies, LanguageName, Relation, RelationName, TermsService,
+    CatalogService, DescriptionService, TermsService,
+    catalog::types::Relation,
+    description::types::{
+        HostColumnName, HostKind, HostRelationName, HostedColumn, KindVocabularies, LanguageName,
+        RelationName,
+    },
 };
 use ryo_ryoql::{ObservationName, QueryView, RyoQlQuery};
 use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes, TextId};
@@ -2634,7 +2638,7 @@ fn compute_closed_project_needs_gates_notes_and_manifests_to_supplying_languages
         Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
         ProgramBase, programs,
     };
-    use ryo_relations::RelationName;
+    use ryo_relations::description::types::RelationName;
     use ryo_symbols::{FrozenDictionary, TextId};
 
     let lang_port = full_stack::ExtLanguagePort::new();

@@ -16,7 +16,7 @@ use rustc_hash::FxHashMap;
 use ryo_language::{
     GivenProjectInventory, ObservedEntryState, ProjectInventoryCompleteness, ProjectSearchScope,
 };
-use ryo_relations::{HostKind, HostedRelation};
+use ryo_relations::description::types::{HostKind, HostedRelation};
 use ryo_ryoql::syntax::service::{
     identity as catalog_identity, modules as query_modules, query_source_id_text,
     root as query_root, root_id as query_root_id, sources as catalog_sources,

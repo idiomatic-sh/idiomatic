@@ -1,7 +1,11 @@
 //! Terms regression cases.
 use crate::{
-    AbsenceCause, DeclarationKind, DependencyKind, MappingKind, ParameterKind, SymbolMeaning,
-    Terms as _, TermsService, ValueKind, Wordness,
+    TermsService,
+    terms::interface::Terms as _,
+    terms::types::{
+        AbsenceCause, DeclarationKind, DependencyKind, MappingKind, ParameterKind, SymbolMeaning,
+        ValueKind, Wordness,
+    },
 };
 
 #[test]
@@ -118,7 +122,10 @@ fn every_reason_has_a_name_of_its_own() {
 #[test]
 fn declared_terms_and_reserved_reasons_retain_their_wire_spellings() {
     use super::service::{reason_name_literal, symbol_from_le_bytes, unknown_reason_from_le_bytes};
-    use crate::{DeclaredTerm, NO_SYMBOL, UnknownName};
+    use crate::{
+        NO_SYMBOL,
+        terms::types::{DeclaredTerm, UnknownName},
+    };
     let symbol = symbol_from_le_bytes(0xffff_0000_u32.to_le_bytes());
     assert_eq!(
         TermsService.declared_terms().next(),
@@ -141,7 +148,7 @@ fn declared_terms_and_reserved_reasons_retain_their_wire_spellings() {
 
 #[test]
 fn typing_and_stateless_vocabularies_agree_at_every_wire_ordinal() {
-    use crate::WordBlock;
+    use crate::terms::types::WordBlock;
     let kit = instrumentation::recording::Recorder::default();
     let reader = crate::factory::new(kit.clone());
     let input = include_str!("../../tests/fixtures/terms/closed-vocabularies/expected.capture");
@@ -217,7 +224,7 @@ impl instrumentation::Instruments for AttributedWords {
 
 #[test]
 fn each_projection_records_its_own_member_and_point() {
-    use crate::WordBlock;
+    use crate::terms::types::WordBlock;
     for (block, member, point) in [
         (
             WordBlock::Declaration,

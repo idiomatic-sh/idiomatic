@@ -84,7 +84,7 @@ fn prepared(condition: PlanExpression, kept: &[&str]) -> test_worker::Work<Off> 
     });
     let input = TreeInput {
         relation: 0.into(),
-        catalog: ryo_relations::Relation::SyntaxTree,
+        catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
         slot: 0.into(),
         form: TreeForm::Elements,
         columns: &[],

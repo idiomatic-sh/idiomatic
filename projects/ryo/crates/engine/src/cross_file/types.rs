@@ -25,7 +25,7 @@ use ryo_language::{
 };
 use ryo_operators::RuleOrdinal;
 use ryo_programs::Programs;
-use ryo_relations::FileId;
+use ryo_relations::cells::types::FileId;
 use ryo_table::{Count, Tables};
 use std::path::Path;
 

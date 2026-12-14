@@ -16,7 +16,7 @@ use ryo_language::FilePath;
 use ryo_operators::PreparedProgram;
 use ryo_plan::RuleCut;
 use ryo_programs::BoundEmit;
-use ryo_relations::FileId;
+use ryo_relations::cells::types::FileId;
 use ryo_symbols::Dictionary;
 use ryo_table::Tables;
 use std::sync::Arc;

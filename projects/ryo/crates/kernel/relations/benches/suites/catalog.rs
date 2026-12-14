@@ -1,6 +1,10 @@
 //! The actual sequence of table-schema requests during frozen Django analysis.
 use instrumentation::Instruments;
-use ryo_relations::{Catalog as _, CatalogService, Column, Relation, RelationLookup};
+use ryo_relations::{
+    CatalogService,
+    catalog::interface::Catalog as _,
+    catalog::types::{Column, Relation, RelationLookup},
+};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::path::{Path, PathBuf};
 
@@ -267,9 +271,9 @@ pub(crate) fn catalog_column_named(bencher: divan::Bencher<'_, '_>, size: u32) {
 /// Price one `Catalog::host_cell_kind` per logical input.
 pub(crate) fn catalog_host_cell_kind(bencher: divan::Bencher<'_, '_>, size: u32) {
     let inputs = [
-        ryo_relations::HostKind::File,
-        ryo_relations::HostKind::Number,
-        ryo_relations::HostKind::Text,
+        ryo_relations::description::types::HostKind::File,
+        ryo_relations::description::types::HostKind::Number,
+        ryo_relations::description::types::HostKind::Text,
     ];
     // Verify the query-facing view against each hosted kind before timing the catalog.
     let reader = CatalogReader::new(CatalogService, instrumentation::Off);

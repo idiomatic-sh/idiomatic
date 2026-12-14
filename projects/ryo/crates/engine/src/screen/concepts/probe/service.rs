@@ -174,7 +174,7 @@ pub(crate) enum CachedFactReader<R> {
 /// Inspects `relation` via `rows_known` first and lends `facts`, filling on first demand when needed.
 pub(crate) fn fact_reader<F>(
     file: &F,
-    relation: ryo_relations::Relation,
+    relation: ryo_relations::catalog::types::Relation,
 ) -> CachedFactReader<F::Reader<'_>>
 where
     F: ScreenFile,
@@ -232,7 +232,7 @@ where
 /// Resolved complete fact relation and its key column ordinal.
 struct FactKeyColumn {
     /// Catalog relation backing the fact slot.
-    relation: ryo_relations::Relation,
+    relation: ryo_relations::catalog::types::Relation,
     /// Key column ordinal carrying tree node positions.
     key_col: ColumnNumber,
 }

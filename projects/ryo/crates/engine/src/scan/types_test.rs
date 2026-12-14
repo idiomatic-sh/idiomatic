@@ -14,7 +14,7 @@ use super::types::{
 use crate::scan::service_test::fake_store::Store;
 use instrumentation::{CountName, OutcomeName, PointName};
 use ryo_operators::HostedNumber;
-use ryo_relations::{Missing, RelationName};
+use ryo_relations::{description::types::RelationName, row_writer::types::Missing};
 use ryo_table::Count;
 
 #[test]

@@ -9,7 +9,9 @@ use crate::connection::concepts::manifest::types::{
     ManifestReader, PerFileSupport, ProjectRequest, Resolved, Support,
 };
 use crate::connection::errors::ProjectError;
-use ryo_relations::{FileId, Relation, RowWriter};
+use ryo_relations::{
+    catalog::types::Relation, cells::types::FileId, row_writer::interface::RowWriter,
+};
 
 /// Generates one required manifest relation method per manifest catalog relation.
 macro_rules! manifest_methods {

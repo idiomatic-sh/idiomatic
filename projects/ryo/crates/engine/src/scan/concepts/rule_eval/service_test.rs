@@ -27,7 +27,13 @@ use ryo_operators::{
     StopsService,
 };
 use ryo_programs::InputSource;
-use ryo_relations::{Catalog as _, CatalogService, FileId, LanguageName, Missing, RelationName};
+use ryo_relations::{
+    CatalogService,
+    catalog::interface::Catalog as _,
+    cells::types::FileId,
+    description::types::{LanguageName, RelationName},
+    row_writer::types::Missing,
+};
 use ryo_symbols::FrozenDictionary;
 use ryo_table::{
     ByteSpan, CellKind, CellWord, ColumnName, Count, RowCount, Shape, ShapeColumn,
@@ -373,7 +379,7 @@ fn with_antijoin(
 
 #[test]
 fn missing_claimed_provider_discovers_partial_during_antijoin_and_discards_complete_memo() {
-    let relation = ryo_relations::Relation::Function;
+    let relation = ryo_relations::catalog::types::Relation::Function;
     with_antijoin(
         PlanInput::Catalog {
             input: RelationInput::from(1_u32),

@@ -27,7 +27,7 @@ use instrumentation::Off;
 use ryo_operators::RuleOrdinal;
 use ryo_plan::BindingNumber;
 use ryo_programs::Programs;
-use ryo_relations::Relation;
+use ryo_relations::catalog::types::Relation;
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellWord, Count, Position};
 use ryo_tree::{FileTreeFactory, FileTrees as _};

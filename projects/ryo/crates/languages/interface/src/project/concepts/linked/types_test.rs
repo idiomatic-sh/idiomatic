@@ -9,7 +9,7 @@ use crate::connection::errors::ProjectError;
 use crate::project::interface::{NoPerFileProject, ProjectUseCase};
 use crate::project::service::absent;
 use instrumentation::Off;
-use ryo_relations::AbsenceCause;
+use ryo_relations::terms::types::AbsenceCause;
 
 struct EmptyProjectUseCase;
 

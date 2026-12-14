@@ -2,9 +2,9 @@
 
 use super::super::interface::RelationsItem as _;
 use super::item::{NumericLiteral, NumericLiteralRow};
-use crate::Symbol;
-use crate::Value as CellValue;
-use crate::{FileId, Flag, NodeId};
+use crate::cells::types::Value as CellValue;
+use crate::cells::types::{FileId, Flag, NodeId};
+use crate::terms::types::Symbol;
 use ryo_table::{ByteSpan, CellWord, Offset};
 
 const CELL_VALUE_BYTES: usize = 16;

@@ -3,7 +3,7 @@
 use crate::lower::types::RelationSource;
 use rustc_hash::FxHashSet;
 use ryo_operators::{SharedExpression, SharedItems, SharedRows};
-use ryo_relations::RelationName;
+use ryo_relations::description::types::RelationName;
 
 /// Load-wide interning pools for shared literal rows, expressions, and select items.
 #[derive(Default)]

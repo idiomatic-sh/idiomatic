@@ -728,7 +728,7 @@ impl<const SINGLE: bool> ReplayCase<RecordingKit> for LinkedVocabularyReplay<SIN
     });
     type Prepared = LanguagePortService<ComponentKit>;
     type Expected = String;
-    type Output<'a> = ryo_relations::KindVocabularies;
+    type Output<'a> = ryo_relations::description::types::KindVocabularies;
     fn prepare(
         capture: &Capture,
         kit: RecordingKit,

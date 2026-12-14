@@ -36,8 +36,10 @@ use ryo_operators::{
 use ryo_plan::{CrossingBound, Cut, RuleCut};
 use ryo_programs::{BoundPrograms, Programs};
 use ryo_relations::{
-    Class, Description, Expansions, FactForm, FilledKey, Relation, RowScope, TreeCoverage,
-    TreeReading,
+    catalog::types::{
+        Class, Expansions, FactForm, FilledKey, Relation, RowScope, TreeCoverage, TreeReading,
+    },
+    description::interface::Description,
 };
 use ryo_symbols::{FrozenDictionary, Lookup as _};
 use ryo_table::{CellKind, ColumnNumber, Count};

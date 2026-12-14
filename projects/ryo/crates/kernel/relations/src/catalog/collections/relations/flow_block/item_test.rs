@@ -2,7 +2,7 @@
 use super::super::interface::RelationsItem as _;
 use super::item::{FlowBlock, FlowBlockRow};
 
-use crate::{FileId, Flag, Integer};
+use crate::cells::types::{FileId, Flag, Integer};
 use ryo_table::CellWord;
 
 #[test]

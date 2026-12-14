@@ -1,8 +1,8 @@
 //! A row of the shared relation keeps its file, element, annotation and the two words beside them.
 use super::super::interface::RelationsItem as _;
 use super::item::{AnnotationEvaluation, AnnotationEvaluationRow};
-use crate::Symbol;
-use crate::{FileId, NodeId};
+use crate::cells::types::{FileId, NodeId};
+use crate::terms::types::Symbol;
 use ryo_table::CellWord;
 
 #[test]

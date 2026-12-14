@@ -39,7 +39,7 @@ use ryo_operators::{
     Resources, RuleOrdinal, Run, StepScope,
 };
 use ryo_programs::BoundEmit;
-use ryo_relations::{CatalogService, FileId};
+use ryo_relations::{CatalogService, cells::types::FileId};
 use ryo_symbols::Dictionaries as _;
 use ryo_symbols::DictionaryFactory;
 use ryo_symbols::{Dictionary, FrozenDictionary, TextId};

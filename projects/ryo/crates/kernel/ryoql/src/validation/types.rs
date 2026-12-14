@@ -14,7 +14,7 @@ pub(crate) struct Known<'a> {
     /// Whole-root span for conflicting caller-provided declarations.
     pub span: crate::syntax::types::QuerySpan,
     /// Language-provided sources, in caller order.
-    pub hosted: &'a [ryo_relations::HostedRelation],
+    pub hosted: &'a [ryo_relations::description::types::HostedRelation],
     /// Exact typed external sources declared by this compilation request, not host tables.
     pub observations: &'a [crate::check::types::BoundObservationInput],
 }

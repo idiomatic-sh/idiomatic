@@ -14,7 +14,10 @@ use ryo_plan::{
     RuleSlice, WorkerRule,
 };
 use ryo_relations::{
-    Catalog as _, CatalogService, HostKind, HostedRelation, Relation, RelationName,
+    CatalogService,
+    catalog::interface::Catalog as _,
+    catalog::types::Relation,
+    description::types::{HostKind, HostedRelation, RelationName},
 };
 use ryo_table::Count;
 use std::collections::{BTreeSet, HashMap};

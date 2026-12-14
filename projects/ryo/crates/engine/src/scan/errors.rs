@@ -7,7 +7,7 @@ use super::constants::{
 use core::fmt;
 use ryo_language::{ToolMessage, WalkError};
 use ryo_operators::OperatorFault;
-use ryo_relations::{LanguageName, RelationName};
+use ryo_relations::description::types::{LanguageName, RelationName};
 use ryo_table::TableError;
 use thiserror::Error;
 

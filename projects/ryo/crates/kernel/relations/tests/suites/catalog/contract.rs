@@ -1,6 +1,7 @@
 //! Compare each public answer with the independent reference response.
 use ryo_relations::{
-    Catalog as _, CatalogService, Description as _, DescriptionService, RelationLookup,
+    CatalogService, DescriptionService, catalog::interface::Catalog as _,
+    catalog::types::RelationLookup, description::interface::Description as _,
 };
 use ryo_replay::{Capture, ReplayError};
 use std::path::Path;
@@ -54,7 +55,7 @@ fn captured_catalog_columns_match() -> Result<(), ReplayError> {
 /// These bounds are part of the public vocabulary used by external language crates.
 #[test]
 fn closed_vocabularies_iterate_both_ways_and_lend_their_static_names() {
-    use ryo_relations::{
+    use ryo_relations::terms::types::{
         DeclarationKind, DependencyKind, DependencyOrigin, MappingKind, ParameterKind, ValueKind,
     };
     use std::iter::FusedIterator;
@@ -86,8 +87,12 @@ fn closed_vocabularies_iterate_both_ways_and_lend_their_static_names() {
 #[test]
 fn all_declared_words_round_trip_through_their_original_blocks() {
     use ryo_relations::{
-        DeclarationKind, DeclaredTerm, DependencyKind, DependencyOrigin, MappingKind,
-        ParameterKind, SymbolMeaning, Term, Terms as _, TermsService, ValueKind, Wordness,
+        TermsService,
+        terms::interface::{Term, Terms as _},
+        terms::types::{
+            DeclarationKind, DeclaredTerm, DependencyKind, DependencyOrigin, MappingKind,
+            ParameterKind, SymbolMeaning, ValueKind, Wordness,
+        },
     };
     use strum::IntoEnumIterator;
 

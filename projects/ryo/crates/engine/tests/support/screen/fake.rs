@@ -11,7 +11,10 @@ use instrumentation::{Instruments, Off};
 use ryo_language::{ByteSlice, IdentifierTest, LanguageNumber, SourcePath, SourceWords, WordForm};
 use ryo_operators::{CompareService, FrontierPlace, OperatorCatalogService};
 use ryo_plan::BindingNumber;
-use ryo_relations::{CatalogService, DescriptionService, Expansions, Relation};
+use ryo_relations::{
+    CatalogService, DescriptionService,
+    catalog::types::{Expansions, Relation},
+};
 use ryo_symbols::{Dictionary, Intern as _, Lookup as _, TextBytes, TextId, TextLookup};
 use ryo_table::{
     CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, NameText, Offset, RowCount,

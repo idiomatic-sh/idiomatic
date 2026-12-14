@@ -18,7 +18,11 @@ use ryo_operators::{
     SelectArguments, SelectItem, SelectSource, SelectedColumns, SharedRows, SourceAlias,
     StepNumber,
 };
-use ryo_relations::{Catalog, HostedRelation, NameRef, Relation, RelationLookup, RelationName};
+use ryo_relations::{
+    catalog::interface::Catalog,
+    catalog::types::{NameRef, Relation, RelationLookup},
+    description::types::{HostedRelation, RelationName},
+};
 use ryo_ryoql::check::service::{observation_binding_name_text, observation_name_text};
 use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
 

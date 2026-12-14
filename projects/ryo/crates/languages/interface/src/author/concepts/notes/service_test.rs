@@ -7,7 +7,7 @@ use crate::author::concepts::symbol_table::interface::SymbolTable as _;
 use crate::author::concepts::symbol_table::service::SymbolTableService;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::NameNote;
-use ryo_relations::Symbol;
+use ryo_relations::terms::types::Symbol;
 use ryo_table::CellWord;
 
 #[test]

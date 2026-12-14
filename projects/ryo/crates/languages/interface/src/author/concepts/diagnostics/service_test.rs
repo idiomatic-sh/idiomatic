@@ -8,7 +8,7 @@ use super::service::{
 use super::types::{Diagnostics, SyntaxCompleteness};
 use crate::{Dictionaries as _, DictionaryFactory};
 use crate::{FileTreeFactory, FileTrees as _};
-use ryo_relations::ReportText;
+use ryo_relations::row_writer::types::ReportText;
 use ryo_table::{Count, Offset};
 use ryo_tree::tree_write::service::{finished, writer};
 use ryo_tree::{
@@ -217,18 +217,24 @@ impl instrumentation::Instruments for BatchProbe {
 
 #[derive(Default)]
 struct Kept(Vec<ryo_relations::syntax_error::SyntaxErrorRow>);
-impl ryo_relations::Rows<ryo_relations::syntax_error::SyntaxErrorRow> for Kept {
+impl ryo_relations::row_writer::interface::Rows<ryo_relations::syntax_error::SyntaxErrorRow>
+    for Kept
+{
     fn write(&mut self, row: ryo_relations::syntax_error::SyntaxErrorRow) {
         self.0.push(row);
     }
-    fn partial(&mut self, _report: ReportText<'_>, _missing: ryo_relations::Missing) {
+    fn partial(
+        &mut self,
+        _report: ReportText<'_>,
+        _missing: ryo_relations::row_writer::types::Missing,
+    ) {
         panic!("unexpected partial");
     }
     fn partial_at(
         &mut self,
-        _file: ryo_relations::FileId,
+        _file: ryo_relations::cells::types::FileId,
         _report: ReportText<'_>,
-        _missing: ryo_relations::Missing,
+        _missing: ryo_relations::row_writer::types::Missing,
     ) {
         panic!("unexpected file partial");
     }
@@ -240,7 +246,7 @@ fn diagnostic_batch_preserves_order_and_metadata_and_skips_empty_files() {
     use ryo_symbols::Lookup as _;
     let probe = BatchProbe::default();
     let service = super::service::DiagnosticRowsService::new(&probe);
-    let file = ryo_relations::FileId::from(7);
+    let file = ryo_relations::cells::types::FileId::from(7);
     let mut words = DictionaryFactory::new(instrumentation::Off)
         .layer(&ryo_symbols::FrozenDictionary::default());
     let mut rows = Kept::default();
@@ -274,7 +280,7 @@ fn diagnostic_batch_preserves_order_and_metadata_and_skips_empty_files() {
     let [first, second] = rows.0.as_slice() else {
         panic!("two diagnostics")
     };
-    let text = |id: ryo_relations::Symbol| {
+    let text = |id: ryo_relations::terms::types::Symbol| {
         <&[u8]>::from(words.text(ryo_symbols::TextId::from(u32::from(id))))
     };
     assert_eq!(u64::from(first.id), 0x0000_0007_8000_0000);

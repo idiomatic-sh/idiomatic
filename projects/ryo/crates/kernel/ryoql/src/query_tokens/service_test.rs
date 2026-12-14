@@ -121,7 +121,10 @@ impl<'i> super::interface::QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<Conte
     ) -> ModalResult<crate::ColumnReference> {
         self.0.column_reference(input)
     }
-    fn number(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<ryo_relations::Integer> {
+    fn number(
+        &self,
+        input: &mut LocatingSlice<&'i str>,
+    ) -> ModalResult<ryo_relations::cells::types::Integer> {
         self.0.number(input)
     }
     fn name_or_string(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<BareWord<'i>> {

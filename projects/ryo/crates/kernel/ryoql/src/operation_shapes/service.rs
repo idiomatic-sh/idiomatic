@@ -6,7 +6,7 @@ use crate::query_syntax::types::{Expression, Joining};
 use crate::query_tokens::types::ArgumentName;
 use instrumentation::Instruments;
 use ryo_operators::{OperatorCatalog, OperatorLookup, OperatorName};
-use ryo_relations::RelationName;
+use ryo_relations::description::types::RelationName;
 
 /// Resolve distinct written operators in first-use order.
 #[derive(Debug)]

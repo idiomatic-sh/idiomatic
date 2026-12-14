@@ -6,19 +6,34 @@ use crate::cells::types::{FileId, Flag, Integer};
 /// # Examples
 ///
 /// ```
-/// use ryo_relations::{flow_block::FlowBlock, Description, DescriptionService, OptionalCapability, RelationPromise, RelationsItem};
+/// use ryo_relations::{
+///     flow_block::FlowBlock,
+///     DescriptionService,
+///     RelationsItem,
+///     catalog::types::{OptionalCapability, RelationPromise},
+///     description::interface::Description,
+/// };
 ///
 /// assert_eq!(DescriptionService.promise_of(FlowBlock::relation()), RelationPromise::Optional(OptionalCapability::FlowBlock));
 /// ```
 ///
 /// ```
-/// use ryo_relations::{Catalog, CatalogService, Relation, RelationLookup};
+/// use ryo_relations::{
+///     CatalogService,
+///     catalog::interface::Catalog,
+///     catalog::types::{Relation, RelationLookup},
+/// };
 ///
 /// assert_eq!(CatalogService.relation_named("flow-block".into()), RelationLookup::Found(Relation::FlowBlock));
 /// ```
 ///
 /// ```
-/// use ryo_relations::{flow_block::FlowBlockColumn, Catalog, CatalogService, Column};
+/// use ryo_relations::{
+///     flow_block::FlowBlockColumn,
+///     CatalogService,
+///     catalog::interface::Catalog,
+///     catalog::types::Column,
+/// };
 ///
 /// assert_eq!(CatalogService.column_name(Column::FlowBlock(FlowBlockColumn::ImplicitReturn)), "implicit-return".into());
 /// ```

@@ -2,7 +2,7 @@
 
 use crate::lower::types::UnknownKind;
 use ryo_operators::Function;
-use ryo_relations::KindWord;
+use ryo_relations::description::types::KindWord;
 
 /// How a query compares a syntax node's `kind` column against a literal word.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

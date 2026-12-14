@@ -16,7 +16,7 @@ use ryo_operators::{
     SelectSource, SelectedColumns, SetArguments, SourceAlias, StepInputs, StepNumber, StepScope,
     TreeForm, TreeInput,
 };
-use ryo_relations::{CatalogService, Relation};
+use ryo_relations::{CatalogService, catalog::types::Relation};
 use ryo_symbols::FrozenDictionary;
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, ColumnName, ColumnNumber, Count, Shape, ShapeColumn};

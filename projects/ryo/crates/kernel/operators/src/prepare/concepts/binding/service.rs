@@ -302,7 +302,7 @@ fn compute_node_profile(
     graph: &PreparedProgram,
 ) -> NodeProfile {
     use crate::operands::types::FileDomain;
-    use ryo_relations::Catalog as _;
+    use ryo_relations::catalog::interface::Catalog as _;
     let SubgraphProfile {
         heavy_traversal,
         subgraph_weight,
@@ -313,7 +313,8 @@ fn compute_node_profile(
         && inputs.iter().all(|input| match input {
             PlanInput::Tree(_) => true,
             PlanInput::Catalog { relation, .. } => {
-                ryo_relations::CatalogService.scope_of(*relation) == ryo_relations::RowScope::File
+                ryo_relations::CatalogService.scope_of(*relation)
+                    == ryo_relations::catalog::types::RowScope::File
             }
             PlanInput::Node(id) => graph
                 .as_ref()

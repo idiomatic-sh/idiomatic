@@ -21,7 +21,11 @@ pub trait Description: DescribeColumns {
     /// # Examples
     ///
     /// ```
-    /// use ryo_relations::{Description, DescriptionService, Relation, RelationNotes};
+    /// use ryo_relations::{
+    ///     DescriptionService,
+    ///     catalog::types::{Relation, RelationNotes},
+    ///     description::interface::Description,
+    /// };
     ///
     /// assert_eq!(DescriptionService.needs_notes(Relation::SourceDependency), RelationNotes::Needed);
     /// assert_eq!(DescriptionService.needs_notes(Relation::Function), RelationNotes::Unneeded);

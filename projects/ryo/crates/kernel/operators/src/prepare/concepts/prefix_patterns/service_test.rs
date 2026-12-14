@@ -67,7 +67,7 @@ fn resolve_pair_inputs_declines_either_non_tree_source_and_preserves_order() {
     let tree = |slot: u32| {
         PlanInput::Tree(TreeInput {
             relation: slot.into(),
-            catalog: ryo_relations::Relation::SyntaxChild,
+            catalog: ryo_relations::catalog::types::Relation::SyntaxChild,
             slot: usize::try_from(slot).unwrap().into(),
             form: TreeForm::Edges,
             columns: &[],

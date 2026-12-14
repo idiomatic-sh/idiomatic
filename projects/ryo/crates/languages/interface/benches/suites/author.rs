@@ -16,7 +16,7 @@ use ryo_language::{
     SymbolText, Symbols, TableBuilder, TargetReach, Targets as _, Trees as _, WrittenTarget,
 };
 use ryo_language::{Dictionaries as _, DictionaryFactory};
-use ryo_relations::{Name, PlaceNumber, TextHash};
+use ryo_relations::cells::types::{Name, PlaceNumber, TextHash};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 
 use crate::language_capture::AuthorObserved;

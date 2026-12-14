@@ -1,7 +1,7 @@
 //! Contract for read-only traversal of a file's element table.
 
 use super::types::{Children, Elements, FirstToken};
-use ryo_relations::Symbol;
+use ryo_relations::terms::types::Symbol;
 use ryo_table::{Count, Offset, Position};
 use ryo_tree::{ChildOrdinal, Diagnostic, Flags, KindBits};
 

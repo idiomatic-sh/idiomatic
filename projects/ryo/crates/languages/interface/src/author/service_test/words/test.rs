@@ -4,8 +4,11 @@ use super::fixtures::{
     decode_kind, decode_places, decode_value, encode_kind, encode_places, encode_value,
 };
 use ryo_relations::{
-    FileId, Flag, Integer, Name, NamePlace, NodeId, Origin, PlaceNumber, Symbol, TextHash,
-    Value as Cell, WorkerNumber,
+    cells::types::{
+        FileId, Flag, Integer, Name, NamePlace, NodeId, Origin, PlaceNumber, TextHash,
+        Value as Cell, WorkerNumber,
+    },
+    terms::types::Symbol,
 };
 use ryo_table::{ByteSpan, CellKind, Offset};
 

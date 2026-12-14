@@ -29,7 +29,9 @@ use ryo_operators::{
 };
 use ryo_programs::InputSource;
 use ryo_relations::{
-    AbsenceCause, Catalog as _, CatalogService, FileId, LanguageName, Missing, Relation,
+    CatalogService, catalog::interface::Catalog as _, catalog::types::Relation,
+    cells::types::FileId, description::types::LanguageName, row_writer::types::Missing,
+    terms::types::AbsenceCause,
 };
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId};
 use ryo_table::{

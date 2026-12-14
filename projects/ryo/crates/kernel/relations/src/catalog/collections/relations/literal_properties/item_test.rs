@@ -2,7 +2,7 @@
 
 use super::super::interface::RelationsItem as _;
 use super::item::{LiteralProperties, LiteralPropertiesRow};
-use crate::{FileId, Flag, NodeId};
+use crate::cells::types::{FileId, Flag, NodeId};
 use ryo_table::{ByteSpan, CellWord, Offset};
 
 #[test]
@@ -18,7 +18,7 @@ fn literal_property_flags_stay_independent_of_the_literal_category() {
     ];
     let actual = LiteralProperties::words(LiteralPropertiesRow {
         id: NodeId::from(3_u64),
-        kind: crate::Symbol::from(17_u32),
+        kind: crate::terms::types::Symbol::from(17_u32),
         zero: Flag::Raised,
         empty: Flag::Lowered,
         boolean: Flag::Lowered,

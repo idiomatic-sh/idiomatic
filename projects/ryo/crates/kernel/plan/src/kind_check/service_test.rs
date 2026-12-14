@@ -4,7 +4,7 @@ use crate::cases::{check_query, lower_service, sample_kinds, single_pack};
 use crate::lower::errors::PlanError;
 use crate::lower::interface::Lower as _;
 use crate::lower::types::LowerRequest;
-use ryo_relations::KindVocabularies;
+use ryo_relations::description::types::KindVocabularies;
 
 #[test]
 fn kind_check_accepts_and_refuses_exact_and_pattern_queries() {

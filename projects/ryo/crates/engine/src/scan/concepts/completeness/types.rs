@@ -1,7 +1,7 @@
 //! Types identifying incomplete inputs and their uncertainty scope.
 
 use ryo_operators::PlanNodeId;
-use ryo_relations::FileId;
+use ryo_relations::cells::types::FileId;
 
 /// One plan input node whose rows were read only in part.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

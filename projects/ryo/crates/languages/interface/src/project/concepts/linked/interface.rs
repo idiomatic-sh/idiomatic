@@ -14,7 +14,7 @@ where
     /// Run the selected reader with the kit supplied by the linked project.
     fn emit<Out, F>(&self, registered: &ManifestReader<R, D, I, Out>, emit: F)
     where
-        Out: ryo_relations::Rows<R::Row>,
+        Out: ryo_relations::row_writer::interface::Rows<R::Row>,
         F: FnOnce(&ManifestReader<R, D, I, Out>);
 }
 

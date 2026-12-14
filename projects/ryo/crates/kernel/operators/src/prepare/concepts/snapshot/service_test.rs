@@ -39,7 +39,7 @@ use crate::prepare::types::{
 };
 use crate::steps::types::{RelationInput, StepNumber};
 use instrumentation::Off;
-use ryo_relations::Relation;
+use ryo_relations::catalog::types::Relation;
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{FrozenDictionary, Intern as _, Lookup as _};
 use ryo_table::{CellKind, CellWord, ColumnName, ColumnNumber, Count, Shape, ShapeColumn};

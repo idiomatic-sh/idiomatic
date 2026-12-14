@@ -1,7 +1,7 @@
 //! Errors returned by language registration.
 
 use ryo_language::LanguageName;
-use ryo_relations::RelationName;
+use ryo_relations::description::types::RelationName;
 use thiserror::Error;
 
 /// A language registration violated a naming, schema or capacity constraint.

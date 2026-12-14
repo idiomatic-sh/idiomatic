@@ -11,7 +11,7 @@ use ryo_query::{
     Cell, CellNode, CellNumber, CellSymbol, FlagState, Heading, NodeFile, ReadFailure, RunReport,
     Slot, TabularRow, Unread,
 };
-use ryo_relations::{CellsService, NodeId};
+use ryo_relations::{CellsService, cells::types::NodeId};
 use ryo_table::{ByteSpan, NO_SPAN, Offset, RowCount};
 
 use super::{CellSchema, RowWriter};
@@ -344,9 +344,9 @@ impl crate::output::render::interface::CellDisplay for RemappedCells {
         ryo_table::Position::from(97_u32)
     }
 
-    fn location(&self, span: ByteSpan) -> ryo_relations::Locatedness {
+    fn location(&self, span: ByteSpan) -> ryo_relations::cells::types::Locatedness {
         assert_eq!(Slot::Value(Cell::Span(span)), span_slot(2, 5));
-        ryo_relations::Locatedness::Absent
+        ryo_relations::cells::types::Locatedness::Absent
     }
 }
 

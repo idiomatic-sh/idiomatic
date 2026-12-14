@@ -9,7 +9,7 @@ use crate::query_tokens::types::{QuerySpan, SourceExtent, WrittenLiteral, Writte
 use crate::syntax::constants::{Keyword, Mark, keyword_text, mark_text};
 use instrumentation::Instruments;
 use ryo_operators::{AliasName, SourceAlias};
-use ryo_relations::Integer;
+use ryo_relations::cells::types::Integer;
 use ryo_table::ColumnName;
 use winnow::ascii::{digit1, multispace0};
 use winnow::combinator::{alt, delimited, opt, preceded, separated, terminated};

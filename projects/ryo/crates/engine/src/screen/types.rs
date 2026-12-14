@@ -21,7 +21,7 @@ use ryo_language::{LanguageNumber, SourceWords};
 use ryo_operators::RuleOrdinal;
 use ryo_plan::BindingNumber;
 use ryo_programs::TreeNeed;
-use ryo_relations::{Expansions, Relation};
+use ryo_relations::catalog::types::{Expansions, Relation};
 use ryo_symbols::{TextBytes, TextId};
 use ryo_table::{Count, NameText};
 use ryo_tree::Presence;

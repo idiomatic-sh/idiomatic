@@ -18,7 +18,10 @@ use crate::walk::constants::NO_CONFIGURATION;
 use crate::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use instrumentation::Off;
 use ryo_operators::TextCarriage;
-use ryo_relations::{AbsenceCause, Expansions, OptionalCapability, Relation, UnknownName};
+use ryo_relations::{
+    catalog::types::{Expansions, OptionalCapability, Relation},
+    terms::types::{AbsenceCause, UnknownName},
+};
 use ryo_table::Count;
 use ryo_tree::{FileTreeWriter, KindBits};
 

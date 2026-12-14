@@ -28,7 +28,7 @@ use crate::walk_fixture::{DemoFileProject, demo_connection};
 use instrumentation::Off;
 use ryo_language::{LanguageNumber, ProjectSearchScope, RootPath, SourcePath};
 use ryo_operators::OperatorFault;
-use ryo_relations::{FileId, Relation};
+use ryo_relations::{catalog::types::Relation, cells::types::FileId};
 use ryo_table::{ColumnNumber, RowNumber};
 use ryo_table::{Count, RowCount, StoredRead as _, Tables, WorkerShare};
 

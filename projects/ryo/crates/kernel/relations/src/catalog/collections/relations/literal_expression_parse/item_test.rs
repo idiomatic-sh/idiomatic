@@ -1,8 +1,8 @@
 //! Every literal parse column has an independently chosen encoding.
 use super::super::interface::RelationsItem as _;
 use super::item::{LiteralExpressionParse, LiteralExpressionParseRow};
-use crate::Symbol;
-use crate::{FileId, NodeId};
+use crate::cells::types::{FileId, NodeId};
+use crate::terms::types::Symbol;
 use ryo_table::{ByteSpan, CellWord, Offset};
 /// No parser is needed to verify the row encoding.
 

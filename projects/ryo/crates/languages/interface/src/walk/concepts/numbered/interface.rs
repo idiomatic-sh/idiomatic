@@ -6,7 +6,7 @@ use crate::connection::concepts::manifest::interface::ProjectEngine;
 use crate::connection::concepts::vocabulary::types::LanguageBuild;
 use crate::walk::interface::{WalkFactoryServicePort, WalkProviderServicePort};
 use instrumentation::Instruments;
-use ryo_relations::LanguageName;
+use ryo_relations::description::types::LanguageName;
 
 /// Executes a registration once, after its inputs have been bound.
 #[must_use = "the language is only registered when register is called"]

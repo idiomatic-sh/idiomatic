@@ -2,10 +2,13 @@
 
 use super::super::interface::RelationsItem as _;
 use super::item::{PackageDependency, PackageDependencyRow};
-use crate::DependencyKind;
-use crate::DependencyOrigin;
-use crate::Symbol;
-use crate::{FileId, Flag, Optionality};
+use crate::terms::types::DependencyKind;
+use crate::terms::types::DependencyOrigin;
+use crate::terms::types::Symbol;
+use crate::{
+    cells::types::{FileId, Flag},
+    terms::types::Optionality,
+};
 use ryo_table::CellWord;
 
 fn row() -> PackageDependencyRow {

@@ -161,7 +161,7 @@ fn capture_projection_deduplicates_and_group_count_every_counts_once()
     let cols = [ColumnNumber::from(0_u32), ColumnNumber::from(1_u32)];
     let tree_input = PlanInput::Tree(TreeInput {
         relation: 0.into(),
-        catalog: ryo_relations::Relation::SyntaxTree,
+        catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
         slot: 0.into(),
         form: TreeForm::Elements,
         columns: &cols,
@@ -336,7 +336,7 @@ fn build_group_min_pair_plan(
     let right_cols = [ColumnNumber::from(0_u32), ColumnNumber::from(1_u32)];
     let right_tree = PlanInput::Tree(TreeInput {
         relation: 1.into(),
-        catalog: ryo_relations::Relation::SyntaxTree,
+        catalog: ryo_relations::catalog::types::Relation::SyntaxTree,
         slot: 1.into(),
         form: TreeForm::Elements,
         columns: &right_cols,

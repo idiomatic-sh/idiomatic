@@ -13,7 +13,7 @@ use ryo_operators::{
     PlanNumber, RegexReason, RenderContext, RenderReason, RenderRefusal, RowComparison,
     SourceAlias, StepNumber, UnsupportedRenderFault, WholeNumber, WithheldInput,
 };
-use ryo_relations::{Catalog, Relation};
+use ryo_relations::{catalog::interface::Catalog, catalog::types::Relation};
 use ryo_table::{CellKind, ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
 use ryo_tree::Presence;
 

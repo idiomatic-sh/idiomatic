@@ -1,6 +1,6 @@
 //! Refusal payloads shared between [`crate::lower::errors`] and [`crate::lower::types`].
 
-use ryo_relations::{KindWord, LanguageName};
+use ryo_relations::description::types::{KindWord, LanguageName};
 
 /// An observing rule's pack refusal containing one line per refused rule in recording order.
 #[derive(Clone, Debug)]

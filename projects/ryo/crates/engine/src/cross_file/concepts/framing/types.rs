@@ -21,7 +21,7 @@ use ryo_operators::{
 };
 use ryo_plan::RuleCut;
 use ryo_programs::{BoundEmit, Programs};
-use ryo_relations::{FileId, Relation};
+use ryo_relations::{catalog::types::Relation, cells::types::FileId};
 use ryo_symbols::{Dictionary, FrozenDictionary};
 use ryo_table::{Count, Tables};
 use std::collections::{BTreeMap, BTreeSet};

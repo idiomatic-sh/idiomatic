@@ -11,8 +11,8 @@ macro_rules! relation_row {
         relation_row! {
             @declared $module
             item $item, row $row, column { $( #[$column_doc] )* $column }, class $class, scope $scope, notes $notes,
-            form { $crate::FactForm::NodeTable($crate::NodeExtent::$extent) },
-            nodes [ $( $crate::TreeColumn { column: $crate::$module::$column::$node_column, node: ryo_tree::NodeColumn::$node_source } ),* ],
+            form { $crate::catalog::types::FactForm::NodeTable($crate::catalog::types::NodeExtent::$extent) },
+            nodes [ $( $crate::catalog::types::TreeColumn { column: $crate::$module::$column::$node_column, node: ryo_tree::NodeColumn::$node_source } ),* ],
             unique($extent [$( $node_column => $node_source ),*]),
             keys [],
             columns $columns
@@ -27,10 +27,10 @@ macro_rules! relation_row {
         relation_row! {
             @declared $module
             item $item, row $row, column { $( #[$column_doc] )* $column }, class $class, scope $scope, notes $notes,
-            form { $crate::FactForm::Filled {key: relation_row!(@form $module $item $column Filled ( $( $key )* )), size: $crate::RelationSize::$size} },
+            form { $crate::catalog::types::FactForm::Filled {key: relation_row!(@form $module $item $column Filled ( $( $key )* )), size: $crate::catalog::types::RelationSize::$size} },
             nodes [],
             unique(Filled($( $key )*)),
-            keys [ $( $crate::Column::$item($crate::$module::$column::$key_column) ),* ],
+            keys [ $( $crate::catalog::types::Column::$item($crate::$module::$column::$key_column) ),* ],
             columns $columns
         }
     };
@@ -55,16 +55,16 @@ macro_rules! relation_row {
             type Row = $crate::$module::$row;
             type Column = $crate::$module::$column;
             type Words = [ryo_table::CellWord; [$( ryo_table::CellKind::$kind ),*].len()];
-            const CLASS: $crate::Class = $crate::Class::$class;
-            const SCOPE: $crate::RowScope = $crate::RowScope::$scope;
-            const NOTES: $crate::RelationNotes = $crate::RelationNotes::$notes;
-            const FORM: $crate::FactForm = $( $form )*;
-            const NODE_COLUMNS: &'static [$crate::TreeColumn<Self::Column>] = &[ $( $nodes )* ];
+            const CLASS: $crate::catalog::types::Class = $crate::catalog::types::Class::$class;
+            const SCOPE: $crate::catalog::types::RowScope = $crate::catalog::types::RowScope::$scope;
+            const NOTES: $crate::catalog::types::RelationNotes = $crate::catalog::types::RelationNotes::$notes;
+            const FORM: $crate::catalog::types::FactForm = $( $form )*;
+            const NODE_COLUMNS: &'static [$crate::catalog::types::TreeColumn<Self::Column>] = &[ $( $nodes )* ];
             const COLUMNS: &'static [Column] = &[$(Column::$item($crate::$module::$column::$variant)),*];
-            const KEYS: &'static [$crate::Column] = &[ $( $keys )* ];
+            const KEYS: &'static [$crate::catalog::types::Column] = &[ $( $keys )* ];
 
-            fn relation() -> $crate::Relation {
-                $crate::Relation::$item
+            fn relation() -> $crate::catalog::types::Relation {
+                $crate::catalog::types::Relation::$item
             }
 
             fn kinds() -> &'static [ryo_table::CellKind] {
@@ -102,18 +102,18 @@ macro_rules! relation_row {
     };
     (@unique $module:ident $item:ident $ty:ident, $($other:tt)*) => { None };
     (@form $module:ident $item:ident $column:ident Filled (Whole)) => {
-        $crate::FilledKey::Whole
+        $crate::catalog::types::FilledKey::Whole
     };
     (@form $module:ident $item:ident $column:ident Filled ($shape:ident ($key:ident))) => {
-        $crate::FilledKey::$shape(
-            $crate::Column::$item($crate::$module::$column::$key),
+        $crate::catalog::types::FilledKey::$shape(
+            $crate::catalog::types::Column::$item($crate::$module::$column::$key),
         )
     };
     (@word ($value:expr) $kind:ident) => {
-        $crate::cells::service::encode($crate::Value::$kind($value))
+        $crate::cells::service::encode($crate::cells::types::Value::$kind($value))
     };
     (@word ($value:expr) $kind:ident $convert:path) => {
-        $crate::cells::service::encode($crate::Value::$kind($convert($value)))
+        $crate::cells::service::encode($crate::cells::types::Value::$kind($convert($value)))
     };
 }
 

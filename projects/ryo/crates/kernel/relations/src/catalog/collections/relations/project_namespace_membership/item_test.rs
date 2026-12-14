@@ -5,7 +5,11 @@ use super::{
     constants,
     item::{ProjectNamespaceMembership, ProjectNamespaceMembershipRow},
 };
-use crate::{Class, FileId, Relation, Symbol};
+use crate::{
+    catalog::types::{Class, Relation},
+    cells::types::FileId,
+    terms::types::Symbol,
+};
 use ryo_table::{CellKind, CellWord};
 
 /// What the row words and the relation schema answer.

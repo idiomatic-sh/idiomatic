@@ -10,7 +10,7 @@ use ryo_language::{
 use ryo_operators::{
     Demand, OperatorFault, RenderOutcome, RenderRefusal, RenderRequest, RenderRows,
 };
-use ryo_relations::Relation;
+use ryo_relations::catalog::types::Relation;
 use ryo_symbols::{Dictionary, Intern as _, Lookup as _};
 use ryo_table::{Count, TableFill};
 use ryo_tree::FileTree;

@@ -3,7 +3,7 @@
 use super::types::Noted;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::NameNote;
-use ryo_relations::Symbol;
+use ryo_relations::terms::types::Symbol;
 use ryo_table::CellWord;
 
 /// Records and queries per-symbol numeric notes and listed cell words for one file.

@@ -1,7 +1,7 @@
 //! Distinct occurrence and representative IDs protect the shared row contract.
 use super::super::interface::RelationsItem as _;
 use super::item::{ExpressionShape, ExpressionShapeRow};
-use crate::{FileId, NodeId};
+use crate::cells::types::{FileId, NodeId};
 use ryo_table::{ByteSpan, CellWord, Offset};
 
 #[test]

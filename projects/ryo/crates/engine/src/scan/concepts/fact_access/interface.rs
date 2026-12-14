@@ -5,7 +5,7 @@ use ryo_language::{
     WalkError,
 };
 use ryo_operators::{Demand, RenderOutcome, RenderRequest};
-use ryo_relations::Relation;
+use ryo_relations::catalog::types::Relation;
 use ryo_symbols::Dictionary;
 use ryo_table::TableFill;
 use ryo_tree::FileTree;

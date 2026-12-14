@@ -28,7 +28,7 @@ use ryo_operators::{
     InputNumber, OperatorCall, OperatorCatalog, PlanNodeId, RowCondition, RuleOrdinal, StepNumber,
     StepScope,
 };
-use ryo_relations::Catalog;
+use ryo_relations::catalog::interface::Catalog;
 use ryo_table::NameText;
 use ryo_tree::Presence;
 use std::collections::BTreeMap;

@@ -2,7 +2,11 @@
 use super::catalog::{check_length, verdict};
 use super::catalog::{lines, relations};
 use instrumentation::Instruments;
-use ryo_relations::{Class, Description as _, DescriptionService, Relation};
+use ryo_relations::{
+    DescriptionService,
+    catalog::types::{Class, Relation},
+    description::interface::Description as _,
+};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 
 /// Replay workload for description.
@@ -68,7 +72,7 @@ impl<I: Instruments> ReplayCase<I> for DescriptionReplay {
     }
 }
 
-use ryo_relations::Catalog as _;
+use ryo_relations::catalog::interface::Catalog as _;
 
 /// Price one `Description::class_of` per logical input.
 pub(crate) fn description_class_of(bencher: divan::Bencher<'_, '_>, size: u32) {
@@ -137,8 +141,8 @@ pub(crate) fn description_vocabulary_of(bencher: divan::Bencher<'_, '_>, size: u
     });
 }
 
-use ryo_relations::RelationLookup;
 use ryo_relations::catalog::interface::ResolveCatalog as _;
+use ryo_relations::catalog::types::RelationLookup;
 use ryo_relations::description::interface::DescribeColumns as _;
 use ryo_relations::description::service::DescriptionReader;
 use ryo_relations::description::types::ColumnDescription;

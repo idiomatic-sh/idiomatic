@@ -9,7 +9,10 @@ use rustc_hash::FxHashMap;
 use ryo_language::{Bytes, SourcePath};
 use ryo_operators::PlanNodeId;
 use ryo_plan::{BindingNumber, KeyBytes};
-use ryo_relations::{FileId, NodeExtent, Relation};
+use ryo_relations::{
+    catalog::types::{NodeExtent, Relation},
+    cells::types::FileId,
+};
 use ryo_symbols::{Dictionary, TextId};
 use ryo_table::{ColumnNumber, Count, Tables};
 

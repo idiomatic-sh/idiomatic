@@ -44,7 +44,10 @@ use ryo_query::{
 };
 use ryo_relations::catalog::service::CatalogReader;
 use ryo_relations::description::service::DescriptionReader;
-use ryo_relations::{CatalogService, Description as _, DescriptionService, FileId, Provenance};
+use ryo_relations::{
+    CatalogService, DescriptionService, catalog::types::Provenance, cells::types::FileId,
+    description::interface::Description as _,
+};
 use ryo_ryoql::{
     Attribution, ByteOffset, CheckService, QueryOrigin, QuerySourceId, QuerySpan, QueryText,
     QueryTrace, QueryTraceSite, QueryView, RefusalMessage, RefusedKind, RefusedQuery, RyoQlQuery,
@@ -1281,12 +1284,12 @@ static NAMED_A: std::sync::LazyLock<[FileRelation; 1]> = std::sync::LazyLock::ne
     static COLS: std::sync::LazyLock<[ryo_language::FileColumn; 1]> =
         std::sync::LazyLock::new(|| {
             [ryo_language::FileColumn {
-                name: ryo_relations::NameRef::from("a"),
+                name: ryo_relations::catalog::types::NameRef::from("a"),
                 kind: CellKind::Symbol,
             }]
         });
     [FileRelation {
-        name: ryo_relations::NameRef::from("shared.rel"),
+        name: ryo_relations::catalog::types::NameRef::from("shared.rel"),
         columns: &*COLS,
     }]
 });
@@ -1296,12 +1299,12 @@ static NAMED_B: std::sync::LazyLock<[FileRelation; 1]> = std::sync::LazyLock::ne
     static COLS: std::sync::LazyLock<[ryo_language::FileColumn; 1]> =
         std::sync::LazyLock::new(|| {
             [ryo_language::FileColumn {
-                name: ryo_relations::NameRef::from("a"),
+                name: ryo_relations::catalog::types::NameRef::from("a"),
                 kind: CellKind::Number,
             }]
         });
     [FileRelation {
-        name: ryo_relations::NameRef::from("shared.rel"),
+        name: ryo_relations::catalog::types::NameRef::from("shared.rel"),
         columns: &*COLS,
     }]
 });

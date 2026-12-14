@@ -16,7 +16,7 @@ use ryo_language::{FileRelation, SourcePath, Symbols};
 use ryo_operators::{FileBuffers, FrameColoring, PlanNodeId, TextCarriage};
 use ryo_plan::BindingNumber;
 use ryo_programs::BoundPrograms;
-use ryo_relations::Relation;
+use ryo_relations::catalog::types::Relation;
 use ryo_symbols::{Dictionary, FrozenDictionary, TextId};
 use ryo_table::{Count, ReservedWords, Shape, Tables};
 use ryo_tree::{FileTree, Presence};

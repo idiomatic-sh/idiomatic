@@ -43,8 +43,12 @@ use ryo_programs::{
 };
 
 use ryo_relations::{
-    CatalogService, DescriptionService, HostColumnName, HostKind, HostRelationName, HostedColumn,
-    HostedRelation, KindVocabulary, KindWord, LanguageName, Relation, TermsService,
+    CatalogService, DescriptionService, TermsService,
+    catalog::types::Relation,
+    description::types::{
+        HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation, KindVocabulary,
+        KindWord, LanguageName,
+    },
 };
 use ryo_ryoql::syntax::service::{modules, query_module_catalog_try_new};
 use ryo_ryoql::{

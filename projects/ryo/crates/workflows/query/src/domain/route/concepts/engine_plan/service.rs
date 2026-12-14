@@ -27,8 +27,12 @@ use ryo_programs::{
     program_cut,
 };
 use ryo_relations::{
-    Catalog as _, CatalogService, Class, Description as _, DescriptionService, FieldWord, FileId,
-    FixedName, KindVocabulary, KindWord, RelationName,
+    CatalogService, DescriptionService,
+    catalog::interface::Catalog as _,
+    catalog::types::Class,
+    cells::types::FileId,
+    description::interface::Description as _,
+    description::types::{FieldWord, FixedName, KindVocabulary, KindWord, RelationName},
 };
 use ryo_ryoql::syntax::service::{modules as query_modules, root as query_root};
 use ryo_ryoql::{QueryText, RuleText};

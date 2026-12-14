@@ -223,7 +223,7 @@ fn front_refusals_distinguish_unreadable_source_from_missing_relation() {
 #[test]
 fn checked_query_retains_the_original_root_and_caller_schemas() {
     let modules = catalog(&[]);
-    let hosted = ryo_relations::HostedRelation {
+    let hosted = ryo_relations::description::types::HostedRelation {
         name: "host.placed".to_owned().into(),
         columns: Vec::new(),
     };

@@ -710,12 +710,12 @@ fn build_pushdown_steps() -> (Vec<ops::OperatorCall>, Vec<Vec<ops::PlanInput<'st
     };
     let data_cat = ops::PlanInput::Catalog {
         input: 0_u32.into(),
-        relation: ryo_relations::Relation::SyntaxTree,
+        relation: ryo_relations::catalog::types::Relation::SyntaxTree,
         slot: 0_usize.into(),
     };
     let driver_cat = ops::PlanInput::Catalog {
         input: 1_u32.into(),
-        relation: ryo_relations::Relation::SyntaxTree,
+        relation: ryo_relations::catalog::types::Relation::SyntaxTree,
         slot: 1_usize.into(),
     };
     let mut calls = Vec::with_capacity(17);

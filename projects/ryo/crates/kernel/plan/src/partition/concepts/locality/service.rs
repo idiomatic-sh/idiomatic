@@ -15,7 +15,7 @@ use crate::partition::concepts::subtree::service::ClassConfinement;
 use crate::partition::concepts::subtree::types::ClassCheck;
 use instrumentation::Instruments;
 use ryo_operators::{OperatorCall, RuleOrdinal, SelectArguments, StepNumber, StepScope};
-use ryo_relations::Relation;
+use ryo_relations::catalog::types::Relation;
 use ryo_table::{CellKind, Count, NameText};
 use std::collections::BTreeSet;
 

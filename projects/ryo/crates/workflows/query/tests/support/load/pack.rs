@@ -18,7 +18,10 @@ use ryo_query::outbound::load::types::{
     LoadGroup, LoadGroups, LoadPack, LoadRule, PackBuild, PackBuildIdentity, PackCacheDirectory,
     PackCacheLocation, PackCachePolicy,
 };
-use ryo_relations::{KindVocabulary, KindWord, LanguageName, Relation};
+use ryo_relations::{
+    catalog::types::Relation,
+    description::types::{KindVocabulary, KindWord, LanguageName},
+};
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,

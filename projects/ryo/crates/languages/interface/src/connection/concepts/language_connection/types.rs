@@ -4,7 +4,7 @@ use super::interface::WalkEngine;
 use crate::connection::concepts::manifest::interface::ProjectEngine;
 use crate::connection::concepts::vocabulary::types::LanguageBuild;
 use core::fmt;
-use ryo_relations::LanguageName;
+use ryo_relations::description::types::LanguageName;
 use std::sync::Arc;
 
 /// A single linked language carrying its name, build, walk engine, and project engine.

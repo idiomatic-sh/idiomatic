@@ -2,7 +2,7 @@
 
 use super::super::interface::RelationsItem as _;
 use super::item::{SourceLocation, SourceLocationRow};
-use crate::{FileId, Integer, NodeId};
+use crate::cells::types::{FileId, Integer, NodeId};
 use ryo_table::{ByteSpan, CellWord, Offset};
 
 #[test]

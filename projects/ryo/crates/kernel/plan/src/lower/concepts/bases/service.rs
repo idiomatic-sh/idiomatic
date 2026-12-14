@@ -12,7 +12,10 @@ use ryo_operators::{
     BoundObservationPlace, FrontierPlace, InputNumber, LogicalNode, LogicalProgram, OperatorCall,
     PlanInput, PlanInputList, RelationInput, TreeForm, TreeInput,
 };
-use ryo_relations::{Catalog, NameRef, Relation, TreeReading};
+use ryo_relations::{
+    catalog::interface::Catalog,
+    catalog::types::{NameRef, Relation, TreeReading},
+};
 use ryo_table::{ColumnNumber, Count, NameText, Shape};
 
 /// Build the [`OwnedInput`] for a catalog relation from pre-resolved [`CatalogBaseInfo`].
