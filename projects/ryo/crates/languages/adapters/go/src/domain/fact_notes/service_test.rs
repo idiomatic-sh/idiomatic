@@ -4,10 +4,10 @@ use super::interface::FactNotesServicePort;
 use super::types::{ImportNote, ImportPath, ImportSpelling, Note};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::WalkedTree;
-use crate::domain::go_names::interface::StringTokenServicePort;
 use crate::domain::go_names::service::GoNamesService;
 use crate::domain::modfile::types::GoTreeWriter;
 use crate::domain::nodes::types::Node;
+use crate::domain::string_token::interface::StringTokenServicePort;
 use crate::domain::syntax::interface::Output as _;
 use crate::domain::syntax::service::kinds;
 use crate::domain::syntax::types::Kind;
@@ -81,6 +81,7 @@ fn check(service: &impl FactNotesServicePort) {
 }
 
 /// Model a syntax reader that cannot recover a string at the import site.
+#[derive(Clone)]
 struct MissingToken;
 
 impl StringTokenServicePort for MissingToken {
@@ -112,7 +113,7 @@ fn check_reader_selection() {
         QuietKit,
         crate::domain::language::factory::new,
         || GoNamesService,
-        || MissingToken,
+        |_| MissingToken,
     )
     .worker();
     let source = "package p\nimport \"fmt\"\nconst s = \"ignore\"\n";
@@ -146,6 +147,9 @@ fn succeeds() {
     run(CASES, Word::Succeeds, |source| {
         Ok(read_note(&worker, source).imports.len())
     });
-    check(&super::factory::new(GoNamesService, QuietKit));
+    check(&super::factory::new(
+        crate::domain::string_token::factory::new(QuietKit),
+        QuietKit,
+    ));
     check_reader_selection();
 }

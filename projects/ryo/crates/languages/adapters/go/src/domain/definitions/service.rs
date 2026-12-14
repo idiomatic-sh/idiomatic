@@ -14,7 +14,7 @@ use crate::domain::assignments::service::AssignmentsService;
 use crate::domain::definitions::types::DeclarationReaders;
 use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
-use crate::domain::go_names::interface::{GoNames, StringTokenServicePort};
+use crate::domain::go_names::interface::GoNames;
 use crate::domain::go_names::types::Blankness;
 use crate::domain::nodes::types::Node;
 use crate::domain::scope_lookup::interface::ScopeLookupServicePort;
@@ -23,6 +23,7 @@ use crate::domain::signature_lookup::interface::SignatureLookupServicePort;
 use crate::domain::signature_lookup::types::{Listing, SignatureRefinement};
 use crate::domain::spec_lookup::interface::SpecLookupServicePort;
 use crate::domain::spec_lookup::types::{Declares, Underlying};
+use crate::domain::string_token::interface::StringTokenServicePort;
 use crate::domain::syntax::service::{
     ancestors, before, kind, kind_bits, node_cell, nodes, parent, span_of, spanned, token, word,
 };

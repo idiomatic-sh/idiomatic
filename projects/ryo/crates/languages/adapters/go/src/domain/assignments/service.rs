@@ -3,9 +3,9 @@
 use super::interface::Assignments;
 use super::types::Operator;
 use crate::domain::file_view::types::WalkedTree;
-use crate::domain::go_names::interface::StringTokenServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::scope_lookup::interface::ScopeLookupServicePort;
+use crate::domain::string_token::interface::StringTokenServicePort;
 use crate::domain::syntax::service::{before, kind, nodes, tokens};
 use crate::domain::syntax::types::{Kind, SiblingOrder};
 use crate::domain::tokens::types::Token;

@@ -42,7 +42,7 @@ where
         worker,
         crate::domain::language::factory::new,
         || GoNamesService,
-        || GoNamesService,
+        crate::domain::string_token::factory::new,
     )
     .worker()
 }
@@ -80,7 +80,7 @@ pub(crate) fn selected_walk()
         QuietKit,
         |_| SelectedFile,
         || GoNamesService,
-        || GoNamesService,
+        crate::domain::string_token::factory::new,
     )
     .worker()
 }

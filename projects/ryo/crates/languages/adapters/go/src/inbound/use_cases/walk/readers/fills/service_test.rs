@@ -81,7 +81,7 @@ fn succeeds() {
     };
     let readers = crate::factory::relation_readers(
         &QuietKit,
-        &|| GoNamesService,
+        &crate::domain::string_token::factory::new(QuietKit),
         || GoNamesService,
         crate::domain::file_view::factory::new(QuietKit, |file, at| {
             ryo_language::CellsService.node_id(file, at)
@@ -149,7 +149,7 @@ fn supplied_readers_own_their_clocks() {
     let worker = crate::factory::build_worker(
         QuietKit,
         crate::domain::language::factory::new(QuietKit),
-        || GoNamesService,
+        crate::domain::string_token::factory::new(QuietKit),
         || GoNamesService,
         traversal,
         rows,

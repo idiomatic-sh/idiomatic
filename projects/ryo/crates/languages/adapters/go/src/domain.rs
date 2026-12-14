@@ -31,6 +31,7 @@ pub(crate) mod slots;
 pub(crate) mod spec_lookup;
 pub(crate) mod specs;
 pub(crate) mod statements;
+pub(crate) mod string_token;
 pub(crate) mod syntax;
 pub(crate) mod tokens;
 pub(crate) mod tree_shapes;

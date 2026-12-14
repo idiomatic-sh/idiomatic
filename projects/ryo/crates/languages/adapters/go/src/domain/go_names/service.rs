@@ -1,7 +1,7 @@
 //! Implementation of `Names`.
 
 use super::constants::{BLANK, DOT};
-use super::interface::{GoNames, StringTokenServicePort};
+use super::interface::GoNames;
 use super::types::{Blankness, Callee, Dottedness, NameAdjacency, Placement, Unresolved};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{DottedBuffer, WalkWords, WalkedTree};
@@ -9,6 +9,7 @@ use crate::domain::literals::interface::DecodeStrings;
 use crate::domain::literals::types::{StringOccurrence, Written};
 use crate::domain::nodes::types::Node;
 use crate::domain::scope_lookup::interface::ScopeLookupServicePort;
+use crate::domain::string_token::interface::StringTokenServicePort;
 use crate::domain::syntax::service::{
     child, children, decoded_at, end_at, first_token_text, is_token, kind, nodes, parent, start_at,
     token, word, written,
@@ -128,16 +129,6 @@ fn adjacency(
         NameAdjacency::NextLine
     } else {
         NameAdjacency::Apart
-    }
-}
-
-impl StringTokenServicePort for GoNamesService {
-    fn string_token(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Option<Position> {
-        child(tree, at, Kind::Token(Token::String))
     }
 }
 

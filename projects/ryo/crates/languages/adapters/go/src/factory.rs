@@ -10,7 +10,6 @@ use ryo_language::project::interface::ProjectUseCase;
 use crate::domain::definitions::types::{DeclarationReaders, TraversalRows};
 use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::go_names::interface::StringTokenServicePort;
 use crate::domain::links::{interface::Links as _, service::LinksService};
 use crate::domain::modules::{interface::Modules as _, service::ModulesService};
 use crate::domain::roles::interface::RolesServicePort;
@@ -20,6 +19,7 @@ use crate::domain::signature_lookup::interface::SignatureLookupServicePort;
 use crate::domain::signatures::interface::SignaturesServicePort;
 use crate::domain::spec_lookup::interface::SpecLookupServicePort;
 use crate::domain::specs::interface::SpecsServicePort;
+use crate::domain::string_token::interface::StringTokenServicePort;
 use crate::inbound::use_cases::walk;
 use crate::inbound::use_cases::walk::readers::fills::{
     self,
@@ -36,14 +36,14 @@ pub(crate) fn build_walk<I, L, N, G>(
     instruments: I,
     language: impl Fn(I) -> L + Send + Sync + 'static,
     names: impl Fn() -> N + Clone + Send + Sync + 'static,
-    tokens: impl Fn() -> G + Clone + Send + Sync + 'static,
+    tokens: impl Fn(I) -> G + Send + Sync + 'static,
 ) -> impl ryo_language::WalkFactoryServicePort<
     Worker: ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>,
 >
 where
     I: Instruments,
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    G: StringTokenServicePort + Send + Sync + 'static,
+    G: StringTokenServicePort + Clone + Send + Sync + 'static,
     N: crate::domain::go_names::interface::GoNames + Clone + Send + Sync + 'static,
 {
     move || {
@@ -72,7 +72,7 @@ where
         build_worker(
             instruments.clone(),
             language(instruments.clone()),
-            tokens.clone(),
+            tokens(instruments.clone()),
             names.clone(),
             traversal,
             rows,
@@ -88,7 +88,7 @@ where
 pub(crate) fn build_worker<I, G, N, R, C, H, P, S, F, W>(
     instruments: I,
     language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    tokens: impl Fn() -> G,
+    tokens: G,
     names: impl Fn() -> N,
     traversal: DeclarationReaders<R, C, H, P>,
     rows: TraversalRows<S, F, W>,
@@ -103,7 +103,7 @@ where
     P: SpecLookupServicePort + Clone + Send + Sync + 'static,
     R: FieldsServicePort + Clone + Send + Sync + 'static,
     I: Instruments,
-    G: StringTokenServicePort + Send + Sync + 'static,
+    G: StringTokenServicePort + Clone + Send + Sync + 'static,
     N: crate::domain::go_names::interface::GoNames + Send + Sync + 'static,
 {
     let views = crate::domain::file_view::factory::new(instruments.clone(), |file, at| {
@@ -131,7 +131,7 @@ where
         ),
         fills: fills::factory::new(instruments.clone(), readers),
         notes: WalkNotes {
-            facts: crate::domain::fact_notes::factory::new(tokens(), instruments.clone()),
+            facts: crate::domain::fact_notes::factory::new(tokens, instruments.clone()),
             codec: postcard(instruments.clone()),
         },
         instruments,
@@ -175,17 +175,16 @@ where
 }
 
 /// Select the catalog readers once for this worker.
-pub(crate) fn relation_readers<I, G, N, T, A, V, R, C, H, P, S, F, W>(
+pub(crate) fn relation_readers<I, G, N, A, V, R, C, H, P, S, F, W>(
     instruments: &I,
-    tokens: &T,
+    tokens: &G,
     names: A,
     views: V,
     traversal: DeclarationReaders<R, C, H, P>,
     rows: TraversalRows<S, F, W>,
-) -> impl RelationReadersServicePort<I> + use<I, G, N, T, A, V, R, C, H, P, S, F, W>
+) -> impl RelationReadersServicePort<I> + use<I, G, N, A, V, R, C, H, P, S, F, W>
 where
     I: Instruments,
-    T: Fn() -> G,
     S: ScopesServicePort + Send + Sync + 'static,
     F: SignaturesServicePort + Clone + Send + Sync + 'static,
     W: SpecsServicePort + Send + Sync + 'static,
@@ -195,7 +194,7 @@ where
     R: FieldsServicePort + Clone + Send + Sync + 'static,
     V: FileViewServicePort<I> + Clone + Send + Sync + 'static,
     A: Fn() -> N,
-    G: StringTokenServicePort + Send + Sync + 'static,
+    G: StringTokenServicePort + Clone + Send + Sync + 'static,
     N: crate::domain::go_names::interface::GoNames + Send + Sync + 'static,
 {
     use crate::domain::relations::collections::relations::{self, annotates, defines};
@@ -203,8 +202,12 @@ where
         definitions::factory::new(
             instruments.clone(),
             names(),
-            tokens(),
-            assignments::factory::new(instruments.clone(), tokens(), traversal.scopes.clone()),
+            tokens.clone(),
+            assignments::factory::new(
+                instruments.clone(),
+                tokens.clone(),
+                traversal.scopes.clone(),
+            ),
             traversal.clone(),
         )
     };
@@ -213,7 +216,7 @@ where
         crate::domain::go_names::factory::new(
             instruments.clone(),
             names(),
-            tokens(),
+            tokens.clone(),
             crate::domain::literals::factory::new(
                 instruments.clone(),
                 crate::domain::literals::service::LiteralsService,
@@ -327,7 +330,7 @@ where
         instruments.clone(),
         crate::domain::language::factory::new,
         || crate::domain::go_names::service::GoNamesService,
-        || crate::domain::go_names::service::GoNamesService,
+        crate::domain::string_token::factory::new,
     );
     let project = build_project(instruments.clone(), dependencies);
     ryo_language::link!(

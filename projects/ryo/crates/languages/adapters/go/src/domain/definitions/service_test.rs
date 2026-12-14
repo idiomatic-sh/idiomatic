@@ -62,10 +62,10 @@ fn definitions(
     super::factory::new(
         QuietKit,
         GoNamesService,
-        GoNamesService,
+        crate::domain::string_token::factory::new(QuietKit),
         crate::domain::assignments::factory::new(
             QuietKit,
-            GoNamesService,
+            crate::domain::string_token::factory::new(QuietKit),
             crate::domain::scope_lookup::factory::new(QuietKit),
         ),
         crate::domain::definitions::types::DeclarationReaders {
@@ -85,15 +85,18 @@ fn succeeds() {
 }
 
 /// Only recognize raw string literals, so each source has both accepted and rejected strings.
-struct RawStrings;
+#[derive(Clone)]
+struct RawStrings<T>(T);
 
-impl crate::domain::go_names::interface::StringTokenServicePort for RawStrings {
+impl<T: crate::domain::string_token::interface::StringTokenServicePort>
+    crate::domain::string_token::interface::StringTokenServicePort for RawStrings<T>
+{
     fn string_token(
         &self,
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Option<Position> {
-        GoNamesService.string_token(tree, at).filter(|token| {
+        self.0.string_token(tree, at).filter(|token| {
             crate::domain::syntax::service::written(tree, *token)
                 .0
                 .starts_with('`')
@@ -113,7 +116,7 @@ fn worker_uses_selected_tokens_for_assignments_and_literals() {
         QuietKit,
         crate::domain::language::factory::new,
         || GoNamesService,
-        || RawStrings,
+        |kit| RawStrings(crate::domain::string_token::factory::new(kit)),
     )
     .worker();
     let ordinary = Reader::new(ordinary, QuietKit);

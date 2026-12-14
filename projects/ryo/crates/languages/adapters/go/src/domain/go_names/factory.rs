@@ -1,8 +1,9 @@
 //! Bind the worker's Go name reader once.
 
 use super::interface::WriteNames;
-use crate::domain::go_names::interface::{GoNames, StringTokenServicePort};
+use crate::domain::go_names::interface::GoNames;
 use crate::domain::literals::interface::DecodeStrings;
+use crate::domain::string_token::interface::StringTokenServicePort;
 
 /// Build the reader with the caller's instruments and syntax services.
 pub(crate) fn new(
