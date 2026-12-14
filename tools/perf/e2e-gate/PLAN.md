@@ -27,6 +27,18 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Per-reader language workers · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Published | [Worker migration](https://github.com/idiomatic-sh/idiomatic/commit/b5bce5c14) above [#872](https://github.com/idiomatic-sh/idiomatic/pull/872). All nine provider registrations accept a worker factory. The [SDK](specs/sdk.md) registration callback now returns a factory. Callers must migrate. |
+| Lifetime | Link once for registration metadata. Open a separate parser per reader. Reject configuration or vocabulary drift before parsing, on every attempted visit. The tests interleave readers, retry after failure and exercise both suffix and explicit routing. The full [request-only interface](specs/language.md) remains a target. Today the visit still passes the writer, scratch and visitor. |
+| Defect and proof | Rust point tests and CSS, Go and HTML replays caught missing vocabulary measurements. The focused regression saw one provider call where it expected two. Explicit vocabulary reads now run the measured operation. The frozen snapshot checks new workers. All 997 captures accepted their expected answer and rejected the changed answer, including 640 language cases, 180 engine, 165 query, eight CLI and four SDK cases. |
+| Local checks | 1,086 unit tests in 14 packages, 45 provider suites and 71 shared contract and allocation tests passed. All-target Clippy passed for the 14 packages with warnings denied. Workspace all-target checking and 26 UI cases passed during integration. Asymptote passed formatting, doctests and the end-to-end gate check. Seven allocation limits tightened relative to the stored lock and five held. All 12 held on repeat. This comparison cannot isolate the cost of worker registration or vocabulary checks. |
+| Spec and review | TM 0.1.6 validated 390 versions, reusing 387 proofs. The generated benchmark registration ran against the JSON provider in isolation. The full scaffold still needs the target visitor API. Opus flagged inconsistent routing and a hidden mismatch error. Both have regression tests. The reader retains an initialization failure, so recovery requires a new reader. |
+| Workspace | 14,971 findings and 51 suppressions across 24 crates. Compared with the previous recorded scan, four cycle findings and one forbidden suppression disappeared. Eight findings surfaced across service operations (2), data ownership (2), contract tests, role naming, replay and the exposed dynamic callback. The callback itself still needs replacement. Both worker rules still report all nine providers. |
+| Remote and next | At 05:07 UTC the Linux Ryo checks for #870–872 were pending. Verify the new PR separately. Move writer, scratch and visit ownership behind the worker boundary, close the new contract and replay findings and rerun the full inventory. Performance work remains gated. |
+
 ### One provider factory and typed settings · 2026-12-14
 
 | Evidence | Result |
