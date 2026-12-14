@@ -29,8 +29,9 @@ impl<S: Subscriber> Layer<S> for Events {
     fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
         // Format each field independently of the subscriber's timestamps and presentation.
         let mut rendered = String::new();
-        let formatter =
-            debug_fn(|writer, field, value| writeln!(writer, "{}={value:?}", field.name()));
+        let formatter = debug_fn(|writer, field, value| {
+            writer.write_fmt(format_args!("{}={value:?}\n", field.name()))
+        });
         formatter
             .format_fields(Writer::new(&mut rendered), event)
             .expect("write fields into a string");
