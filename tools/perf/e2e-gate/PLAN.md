@@ -27,6 +27,18 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Adopt the published Tastemaker patch · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Scope | Stacked on [#904](https://github.com/idiomatic-sh/idiomatic/pull/904). All nine tool manifests request 0.1.7. The root installer derives its version from the root manifest. Ryo 0.2.1 already supplies the language adapters used by the released TM engine. Both defects were in TM. |
+| Published | [#854](https://github.com/idiomatic-sh/idiomatic/pull/854) fixed nested selections and empty parent groups. [#889](https://github.com/idiomatic-sh/idiomatic/pull/889) fixed stale check results during edits. [#899](https://github.com/idiomatic-sh/idiomatic/pull/899) published the version change for the [0.1.7 release](https://github.com/idiomatic-sh/idiomatic/releases/tag/idiomatic-sh-tastemaker-v0.1.7). |
+| Installed | Verified the commit and GitHub artifact digest for the Linux ARM64 [release build](https://github.com/idiomatic-sh/idiomatic/actions/runs/49272804060). The public archive passed the official checksum and its executable matched the tested build byte for byte. Its SHA-256 was `2380adc628f16a4985282ffdcfcf6d157bdc2e16a114af0e05bdc7854c1c6e25`. |
+| Local | All 319 shared and 391 Ryo definitions validated. The five example projects matched all 75 expected finding paths and rules with exact multiplicity. Each of the six [crate examples](specs/README.md) generated its selected children in one command. There were 274 files, 280 with six selected captures. Running the commands again preserved all 280 files including edits to 20 factories. All six also worked from empty parents. |
+| Cache | In an isolated workspace, add an unplaced source file during a 14-second scan. The completed report showed all four new diagnostics. Two warm runs of 0.11 seconds each and a full rebuild without the cache reproduced the same report byte for byte in that directory. Removing a service during a second scan made that in-flight report incomplete. The next two checks each reproduced the clean 993-finding result. A scan interrupted by edits must be repeated. |
+| Remote | The [benchmark migration](https://github.com/idiomatic-sh/idiomatic/actions/runs/49281593515) and this patch adoption each need a separate remote verdict. Claude Opus reviewed the pin changes and adoption documentation. |
+| Remaining | Full Ryo scans on 0.1.6 and 0.1.7 matched exactly by rule, path, message and multiplicity. **12,611 findings and 50 suppressions** remain. The Asymptote Tastemaker check still fails, reporting 12,580 introduced and 346 resolved against its saved comparison. Those are different comparisons. No baseline was reset. |
+
 ### Typed provider benchmarks · 2026-12-14
 
 | Evidence | Result |
