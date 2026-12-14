@@ -17,7 +17,7 @@ use ryo_operators::{
 };
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    LowerParts, LowerService,
+    LowerParts,
     lower::errors::PlanError,
     lower::interface::Lower,
     lower::types::{

@@ -329,8 +329,8 @@ fn caller_selects_nested_merge_and_normalization_recorders() {
     let outer_normalize = entered(&outer, NORMALIZE);
     assert_eq!(outer_merge, 1);
     assert!(outer_normalize > 0);
-    assert!(merge.events().is_empty());
-    assert!(normalization.events().is_empty());
+    assert_eq!(merge.events(), []);
+    assert_eq!(normalization.events(), []);
     check_merge(&alternate, &pack);
     assert_eq!(entered(&outer, MERGE), outer_merge);
     assert_eq!(entered(&outer, NORMALIZE), outer_normalize);
