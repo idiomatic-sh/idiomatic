@@ -15,6 +15,7 @@ rules = [
   { rule = "idiomatic.arch/component-construction-at-root@0.2.1", include = ["src/**/*.rs"], exclude = ["src/lib.rs", "**/*_test.rs", "**/*_test/**", "**/test.rs", "**/fixtures.rs", "**/fixtures/**", "**/cases.rs", "**/acceptance.rs"], params = { concrete = ["?*Service", "?*Adapter", "?*UseCaseImpl"] }, description = "Only the component factory constructs its own implementation. Public factories and edge composition call factories. The workspace checks library roots separately." },
   { rule = "idiomatic.arch/concrete-service-implementation@0.1.2", include = ["src/**/*.rs"], exclude = ["src/**/fixtures.rs", "src/**/fixtures/**", "src/**/*_test.rs", "src/**/*_test/**", "src/**/test.rs", "src/**/test/**", "src/**/tests.rs", "src/**/tests/**", "src/**/cases.rs", "src/**/acceptance.rs", "src/**/benches/**"], description = "Each service.rs owns a concrete service. Every production service implements a ServicePort with methods." },
   { rule = "idiomatic.arch/service-operations-on-traits@0.1.0", include = ["src/**/service.rs"], exclude = ["src/**/fixtures/**"], description = "Expose operations through the contract. Keep free helpers private." },
+  { rule = "idiomatic.ryo/service-takes-instruments@0.1.3", include = ["src/**/service.rs"], exclude = ["src/**/fixtures/**"], description = "Every production constructor in a service role must accept the selected instruments, including nested services." },
   { rule = "idiomatic.ryo/service-constructor-kit@0.1.0", include = ["src/**/service.rs"], exclude = ["src/**/fixtures/**"], description = "Construct measured services with the selected instruments." },
 ]
 
@@ -250,3 +251,18 @@ id = "port-fake"
 scenario = "A new fake owes an independent shared test even when no adapter changes."
 given.files.'src/outbound/files/fixtures/fake.rs' = 'struct FilesFake;'
 then.findings = [{ rule = "idiomatic.arch/port-contract-test", path = "src/outbound/files/fixtures/fake.rs" }]
+
+[[scenarios]]
+id = "every-service-constructor"
+scenario = "A measured sibling does not exempt another constructor in the same service or one in a nested role. Fixtures stay out of production."
+given.files."src/calculate/service.rs" = '''
+impl<I: Instruments> MeasureService<I> { fn new(kit: I) -> Self { Self(kit) } }
+impl Other { fn new() -> Self { Self } }
+'''
+given.files."src/calculate/concepts/precision/service.rs" = 'impl Round { fn new() -> Self { Self } }'
+given.files."src/calculate/fixtures/service.rs" = 'impl Stub { fn new() -> Self { Self } }'
+then.only = ["idiomatic.ryo/service-takes-instruments"]
+then.findings = [
+  { rule = "idiomatic.ryo/service-takes-instruments", path = "src/calculate/service.rs", line = 2 },
+  { rule = "idiomatic.ryo/service-takes-instruments", path = "src/calculate/concepts/precision/service.rs", line = 1 },
+]

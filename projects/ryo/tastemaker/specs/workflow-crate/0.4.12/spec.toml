@@ -729,7 +729,10 @@ pub(super) struct TrimService<I>(I);
 impl<I> TrimService<I> { pub(super) fn new(kit: I) -> Self { Self(kit) } }
 impl<I> TrimServicePort for TrimService<I> { fn trim(&self, value: Text) -> Text { Text(value.0.trim().to_owned()) } }
 '''
-then.findings = [{ rule = "idiomatic.ryo/service-constructor-kit", path = "flow/src/application/trim/service.rs", line = 3 }]
+then.findings = [
+  { rule = "idiomatic.ryo/service-constructor-kit", path = "flow/src/application/trim/service.rs", line = 3 },
+  { rule = "idiomatic.ryo/service-takes-instruments", path = "flow/src/application/trim/service.rs", line = 3 },
+]
 
 [[scenarios]]
 id = "distinct-trim-capture"
