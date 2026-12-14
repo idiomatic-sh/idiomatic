@@ -6,15 +6,15 @@ use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::{FileView, OpenFile as _};
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{GoFile, GoFillScratch, GoWalk, GoWalkFile};
+use crate::domain::file_view::types::{GoFile, GoFillScratch, GoWalkFile};
 use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS, UNKNOWN_REASONS};
 use crate::domain::language::types::GoFileKind;
 use crate::domain::modfile::interface::Modfile as _;
 use crate::domain::modfile::service::ModfileService;
 use crate::domain::modfile::types::GoTreeWriter;
 use crate::domain::nodes::types::Node;
+use crate::domain::roles::interface::Roles;
 use crate::domain::roles::{interface::ClassifyRoles as _, types::RoleClassifier};
-use crate::domain::roles::{interface::Roles as _, service::RolesService};
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::syntax::service::{kind_names, kind_of};
 use crate::domain::syntax::types::Kind;
@@ -39,6 +39,20 @@ use ryo_language::{
 };
 use strum::EnumCount as _;
 
+/// Worker that retains the caller's ports across files.
+pub(super) struct WalkProviderService<P> {
+    /// Parser, relation services and vocabulary selected at the provider edge.
+    ports: P,
+}
+
+impl<P> WalkProviderService<P> {
+    /// Bind the ports once when the provider opens a worker.
+    #[must_use = "the worker owns its bound ports"]
+    pub(super) const fn new(ports: P) -> Self {
+        Self { ports }
+    }
+}
+
 /// Collaborators lent together when a walk is asked for project notes.
 #[derive(Debug)]
 pub(crate) struct WalkNotes<N, F> {
@@ -50,12 +64,14 @@ pub(crate) struct WalkNotes<N, F> {
 
 /// Collaborators injected into the Go walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, N, I, L, F, R>
+pub(crate) struct WalkPorts<S, N, I, L, F, R, K>
 where
     I: Instruments,
 {
     /// Assigns grammar roles once the complete tree is available.
     pub(crate) fields: RoleClassifier<I>,
+    /// Publish the grammar field names in code order.
+    pub(crate) roles: K,
     /// Native file recognition, bound at provider construction.
     pub(crate) language: L,
     /// Parser for module manifests.
@@ -108,12 +124,14 @@ impl<S: WalkScratch> WalkScratch for GoScratch<S> {
     }
 }
 
-impl<S, N, I, L, F, R> WalkProviderServicePort for GoWalk<WalkPorts<S, N, I, L, F, R>>
+impl<S, N, I, L, F, R, K> WalkProviderServicePort
+    for WalkProviderService<WalkPorts<S, N, I, L, F, R, K>>
 where
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort + 'static,
     N: NotesPort + 'static,
     R: FillsServicePort<I>,
+    K: Roles + Send + Sync + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
 {
@@ -203,16 +221,17 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, N, I, L, F, R, V> WalkUseCase
-    for WalkUseCaseImpl<'_, '_, GoWalk<WalkPorts<S, N, I, L, F, R>>, V>
+impl<S, N, I, L, F, R, K, V> WalkUseCase
+    for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, N, I, L, F, R, K>>, V>
 where
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort + 'static,
     N: NotesPort + 'static,
     R: FillsServicePort<I>,
+    K: Roles + Send + Sync + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
-    V: ParsedVisitServicePort<GoWalk<WalkPorts<S, N, I, L, F, R>>>,
+    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, N, I, L, F, R, K>>>,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;
@@ -424,25 +443,26 @@ fn go_spells(kind: KindBits) -> TextCarriage {
 }
 
 /// Returns Go's static vocabulary: kinds, fields, and empty fixed names.
-fn go_vocabulary(kinds: ryo_language::WalkKinds) -> WalkVocabulary {
+fn go_vocabulary(kinds: ryo_language::WalkKinds, roles: &impl Roles) -> WalkVocabulary {
     WalkVocabulary {
         kinds,
         fields: FieldNames(
-            RolesService
+            roles
                 .fields()
-                .map(|field| RolesService.field_name(field))
+                .map(|field| roles.field_name(field))
                 .collect(),
         ),
         fixed: FixedNames(Vec::<NameText<'static>>::new()),
     }
 }
 
-impl<S, N, I, L, F, R> Fillers for GoWalk<WalkPorts<S, N, I, L, F, R>>
+impl<S, N, I, L, F, R, K> Fillers for WalkProviderService<WalkPorts<S, N, I, L, F, R, K>>
 where
     L: Send + Sync + 'static,
     S: Send + Sync + 'static,
     N: NotesPort + 'static,
     R: FillsServicePort<I>,
+    K: Roles + Send + Sync + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
 {
@@ -497,6 +517,6 @@ where
 
     /// Go's names for the run: every kind at its code and every field at its code, as the walk writes them into the tree.
     fn vocabulary(&self) -> WalkVocabulary {
-        go_vocabulary(kind_names(&self.ports.instruments))
+        go_vocabulary(kind_names(&self.ports.instruments), &self.ports.roles)
     }
 }

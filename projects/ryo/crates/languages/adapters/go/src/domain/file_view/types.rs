@@ -1,16 +1,8 @@
-//! The types of the `file_view` concept: the go language as the engine's walk and its fillers name it, the view of one walked file the
-//! fillers read, and the buffers a worker keeps from file to file.
+//! Per-file Go views and reusable relation buffers.
 
 use crate::domain::language::types::GoFileKind;
 use ryo_language::{ByteSlice, Dictionary, FileId, FileTree, Offset};
 use std::cell::RefCell;
-
-/// The Go worker owns the parser, note writer and relation readers.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct GoWalk<P> {
-    /// The ports the walk calls.
-    pub(crate) ports: P,
-}
 
 /// Reusable text buffer for assembling dotted Go names across relation fills without heap churn.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

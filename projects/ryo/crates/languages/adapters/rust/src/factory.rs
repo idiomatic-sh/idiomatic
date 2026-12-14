@@ -5,6 +5,7 @@ use crate::domain::conditions::service::ConditionsService;
 use crate::domain::declarations::service::DeclarationsService;
 use crate::domain::dependencies::interface::ReadDeclarations as _;
 use crate::domain::fields::{interface::Fields as _, service::FieldsService};
+use crate::domain::labels::service::LabelsService;
 use crate::domain::links::interface::MergeLinks as _;
 use crate::domain::links::{service::LinksService, types::LinkMerger};
 use crate::domain::numeric_literals::service::NumericLiteralsService;
@@ -499,6 +500,7 @@ where
 {
     let readers = relation_readers(instruments.clone(), view.clone(), elements, cells, scopes);
     walk::factory::new(WalkPorts {
+        labels: LabelsService,
         builders: ryo_language::BuildersService,
         expansion_marks: ryo_language::ExpansionMarksService,
         roles: FieldsService,

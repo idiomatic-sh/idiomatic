@@ -5,8 +5,7 @@
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::FileParts;
-use crate::domain::labels::interface::{Labels as _, Vocabulary as _};
-use crate::domain::labels::service::LabelsService;
+use crate::domain::labels::interface::{Labels, Vocabulary as _};
 use crate::domain::syntax::service::kind_names;
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, FileCompleteness, Fill, FillCompleteness, Fillers,
@@ -15,7 +14,7 @@ use ryo_language::{
 };
 
 use crate::domain::fields::types::TokenBitWord;
-use crate::domain::file_view::types::{RustFile, RustWalk};
+use crate::domain::file_view::types::RustFile;
 use crate::domain::language::constants::{COUNT_ELEMENTS, EMPTY_TEXT, SKIPS};
 
 use crate::domain::mention::constants::MENTION;
@@ -47,6 +46,20 @@ use ryo_language::{
 };
 use std::fmt::Write as _;
 use strum::EnumCount as _;
+
+/// Worker that retains the caller's ports across files.
+pub(crate) struct WalkProviderService<P> {
+    /// Parser, relation services and vocabulary selected at the provider edge.
+    ports: P,
+}
+
+impl<P> WalkProviderService<P> {
+    /// Bind the ports once when the provider opens a worker.
+    #[must_use = "the worker owns its bound ports"]
+    pub(super) const fn new(ports: P) -> Self {
+        Self { ports }
+    }
+}
 
 /// Open node frame kept while lazily hydrating `Elements` from `FileTree`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -248,7 +261,7 @@ impl<I: Instruments> Output for DirectSink<'_, '_, I> {
     }
 }
 
-impl<S, N, I, F, H, M, B, X, R, V, D, L, A> WalkPorts<S, N, I, F, H, M, B, X, R, V, D, L, A>
+impl<S, N, I, F, H, M, B, X, R, V, D, L, A, K> WalkPorts<S, N, I, F, H, M, B, X, R, V, D, L, A, K>
 where
     I: Instruments,
     B: ryo_language::Builders,
@@ -315,8 +328,8 @@ where
         }
     }
 }
-impl<S, N, I, F, H, M, B, X, R, V, D, L, A>
-    WalkFile<'_, WalkPorts<S, N, I, F, H, M, B, X, R, V, D, L, A>, I>
+impl<S, N, I, F, H, M, B, X, R, V, D, L, A, K>
+    WalkFile<'_, WalkPorts<S, N, I, F, H, M, B, X, R, V, D, L, A, K>, I>
 where
     B: ryo_language::Builders,
     X: ryo_language::ExpansionMarks,
@@ -402,7 +415,7 @@ pub(crate) struct WalkNotes<N, F> {
 
 /// Collaborators injected into the Rust walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, N, I, F, H, M, B, X, R, V, D, L, A>
+pub(crate) struct WalkPorts<S, N, I, F, H, M, B, X, R, V, D, L, A, K>
 where
     I: Instruments,
 {
@@ -422,6 +435,8 @@ where
     pub(crate) fills: H,
     /// Assigns grammar roles once the complete tree is available.
     pub(crate) fields: A,
+    /// Publishes the grammar field names in code order.
+    pub(crate) labels: K,
     /// Native file recognition, bound at provider construction.
     pub(crate) language: L,
     /// Syntax parser adapter.
@@ -432,8 +447,8 @@ where
     pub(crate) instruments: I,
 }
 
-impl<S, N, I, F, H, M, B, X, R, View, D, L, A> WalkProviderServicePort
-    for RustWalk<WalkPorts<S, N, I, F, H, M, B, X, R, View, D, L, A>>
+impl<S, N, I, F, H, M, B, X, R, View, D, L, A, K> WalkProviderServicePort
+    for WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, R, View, D, L, A, K>>
 where
     B: ryo_language::Builders + Send + Sync + 'static,
     X: ryo_language::ExpansionMarks + Send + Sync + 'static,
@@ -442,6 +457,7 @@ where
     D: crate::domain::model::interface::Model + Send + Sync + 'static,
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     A: crate::domain::fields::interface::ClassifyFields + Send + Sync + 'static,
+    K: Labels + Send + Sync + 'static,
     F: crate::domain::fact_extraction::interface::FactExtraction + Send + Sync + 'static,
     H: FillsServicePort<I>,
     M: crate::domain::mention::interface::MentionServicePort + Send + Sync + 'static,
@@ -615,8 +631,13 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, N, I, F, H, M, B, X, R, View, D, L, A, V> WalkUseCase
-    for WalkUseCaseImpl<'_, '_, RustWalk<WalkPorts<S, N, I, F, H, M, B, X, R, View, D, L, A>>, V>
+impl<S, N, I, F, H, M, B, X, R, View, D, L, A, K, V> WalkUseCase
+    for WalkUseCaseImpl<
+        '_,
+        '_,
+        WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, R, View, D, L, A, K>>,
+        V,
+    >
 where
     B: ryo_language::Builders + Send + Sync + 'static,
     X: ryo_language::ExpansionMarks + Send + Sync + 'static,
@@ -625,13 +646,16 @@ where
     D: crate::domain::model::interface::Model + Send + Sync + 'static,
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     A: crate::domain::fields::interface::ClassifyFields + Send + Sync + 'static,
+    K: Labels + Send + Sync + 'static,
     F: crate::domain::fact_extraction::interface::FactExtraction + Send + Sync + 'static,
     H: FillsServicePort<I>,
     M: crate::domain::mention::interface::MentionServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort + 'static,
     N: NotesPort + 'static,
     I: Instruments,
-    V: ParsedVisitServicePort<RustWalk<WalkPorts<S, N, I, F, H, M, B, X, R, View, D, L, A>>>,
+    V: ParsedVisitServicePort<
+        WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, R, View, D, L, A, K>>,
+    >,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;
@@ -748,8 +772,8 @@ macro_rules! absent {
     };
 }
 
-impl<S, N, I, F, H, M, B, X, R, V, D, L, A> Fillers
-    for RustWalk<WalkPorts<S, N, I, F, H, M, B, X, R, V, D, L, A>>
+impl<S, N, I, F, H, M, B, X, R, V, D, L, A, K> Fillers
+    for WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, R, V, D, L, A, K>>
 where
     B: ryo_language::Builders + Send + Sync + 'static,
     X: ryo_language::ExpansionMarks + Send + Sync + 'static,
@@ -758,6 +782,7 @@ where
     D: crate::domain::model::interface::Model + Send + Sync + 'static,
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     A: crate::domain::fields::interface::ClassifyFields + Send + Sync + 'static,
+    K: Labels + Send + Sync + 'static,
     F: crate::domain::fact_extraction::interface::FactExtraction + Send + Sync + 'static,
     H: FillsServicePort<I>,
     M: crate::domain::mention::interface::MentionServicePort + Send + Sync + 'static,
@@ -770,7 +795,7 @@ where
         &self.ports.instruments
     }
     type File<'f>
-        = WalkFile<'f, WalkPorts<S, N, I, F, H, M, B, X, R, V, D, L, A>, I>
+        = WalkFile<'f, WalkPorts<S, N, I, F, H, M, B, X, R, V, D, L, A, K>, I>
     where
         Self: 'f;
 
@@ -914,7 +939,11 @@ where
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
             kinds: kind_names(&self.ports.instruments),
-            fields: LabelsService.vocabulary(&self.ports.instruments).names(),
+            fields: self
+                .ports
+                .labels
+                .vocabulary(&self.ports.instruments)
+                .names(),
             fixed: FixedNames(Vec::<NameText<'static>>::new()),
         }
     }

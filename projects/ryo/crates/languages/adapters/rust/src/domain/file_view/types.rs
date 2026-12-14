@@ -1,15 +1,7 @@
-//! The types of the `file_view` concept: the Rust language walk wrapper, the per-file view lent
-//! to relation fillers, and the split borrows used while writing rows.
+//! Per-file Rust views and the split borrows used while writing rows.
 
 use crate::domain::model::types::ReadIndexes;
 use ryo_language::{ByteSlice, Elements, FileId, Symbols, Tree};
-
-/// The Rust language as the engine walks it, over the ports `P` its walk calls.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct RustWalk<P> {
-    /// The ports the walk calls.
-    pub(crate) ports: P,
-}
 
 /// One walked file as the fillers read it: the finished file tree, the file's syntax elements in
 /// preorder, and reusable indexes.
