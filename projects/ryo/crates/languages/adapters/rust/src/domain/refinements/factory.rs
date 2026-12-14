@@ -3,8 +3,11 @@
 use super::interface::RefinementsServicePort;
 
 /// Use the worker's recorder for all refinement lookups.
-pub(crate) fn new(
-    instruments: impl ryo_language::Instruments,
-) -> impl RefinementsServicePort + Clone + Send + Sync {
+pub(crate) fn new<I>(
+    instruments: I,
+) -> impl RefinementsServicePort<Instruments = I> + Clone + Send + Sync
+where
+    I: ryo_language::Instruments,
+{
     super::service::RefinementsService::new(instruments)
 }

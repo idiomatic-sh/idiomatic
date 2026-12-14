@@ -430,7 +430,7 @@ impl<
     C: ryo_language::Cells,
     T: Declarations,
     S: crate::domain::scopes::interface::Scopes,
-    R: RefinementsServicePort,
+    R: RefinementsServicePort<Instruments = I>,
 > super::interface::WriteDeclarations for DeclarationWriter<I, V, E, C, T, S, R>
 {
     /// The trait the `impl` at `at` implements, written before its `for`: what inherits it is the declaration of the type it is

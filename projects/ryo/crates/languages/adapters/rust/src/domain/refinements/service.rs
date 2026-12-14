@@ -76,6 +76,8 @@ impl<I> RefinementsService<I> {
 impl<I: ryo_language::Instruments> super::interface::RefinementsServicePort
     for RefinementsService<I>
 {
+    type Instruments = I;
+
     #[inline]
     fn refinement_name(&self, declared: Declared) -> ryo_language::NameText<'static> {
         self.instruments.measure_leaf(

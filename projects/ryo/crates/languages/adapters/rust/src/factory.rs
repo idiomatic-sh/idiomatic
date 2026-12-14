@@ -73,7 +73,7 @@ pub(crate) fn relation_readers<I>(
     elements: impl ryo_language::ElementReads + Copy + Send + Sync + 'static,
     cells: impl ryo_language::Cells + Copy + Send + Sync + 'static,
     scopes: impl crate::domain::scopes::interface::Scopes + Copy + Send + Sync + 'static,
-    refinements: impl crate::domain::refinements::interface::RefinementsServicePort
+    refinements: impl crate::domain::refinements::interface::RefinementsServicePort<Instruments = I>
     + Clone
     + Send
     + Sync
