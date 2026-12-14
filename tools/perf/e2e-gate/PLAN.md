@@ -27,6 +27,16 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Query pack byte ownership · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [483ab0942](https://github.com/idiomatic-sh/idiomatic/commit/483ab0942) on [#929](https://github.com/idiomatic-sh/idiomatic/pull/929). Each codec consumes a typed borrowed suffix or appends to the owned payload. PackWire still supplies the validation, depth and allocation limits. No extra cursor or copy of the unread bytes is needed. |
+| Review | Opus flagged possible cursor copies and requested tests for incomplete and excess input. Removed Copy and Clone from WireBytes. Checked fixed-width reads against literal little-endian bytes. Verified that a truncated string consumes only its length prefix and that adding a byte to a complete hand-authored program payload causes rejection. Preserved timing labels. |
+| Local | Strict all-target query Clippy and the full query test suite passed, including 147 unit tests and 14 scenarios. The replay checks selected 49 components and five workflows and verified 165 captures with changed-answer controls. |
+| Workspace | TM found 9,735 violations (280 net cleared since #929, 5,516 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 280 findings and added 0. Suppressions moved from 40 to 40. All 280 cleared findings concerned injected dependencies on operations. Six higher-order collection callbacks remain. Replacing the shared helpers with repeated handwritten loops added substantial duplication, so that experiment is excluded. |
+| Remote | [#929](https://github.com/idiomatic-sh/idiomatic/actions/runs/49352158795) started CI. Verify this head separately. |
+
 ### Native replay indexes for operators, plan and programs · 2026-12-14
 
 | Evidence | Result |
