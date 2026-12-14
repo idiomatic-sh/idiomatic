@@ -47,8 +47,8 @@ impl<I, T> SyntaxJsoncParserAdapter<I, T> {
     /// Bind the parser inputs selected by the provider.
     pub(super) const fn new(instruments: I, source: T) -> Self {
         Self {
-            instruments,
             source,
+            instruments,
         }
     }
 }

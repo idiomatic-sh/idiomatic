@@ -18,14 +18,12 @@ use crate::domain::grammar::types::{
 };
 use crate::domain::modfile::types::GoTreeWriter;
 use crate::domain::nodes::types::Node;
-use crate::domain::pieces::interface::ArrangePieces as _;
+use crate::domain::pieces::interface::ArrangePieces;
 use crate::domain::pieces::types::AstPieces;
-use crate::domain::pieces::types::PieceArranger;
 use crate::domain::syntax::interface::Output;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use crate::domain::tree_shapes::interface::TreeShapes as _;
-use crate::domain::tree_shapes::service::TreeShapesService;
+use crate::domain::tree_shapes::interface::TreeShapes;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 
@@ -38,25 +36,20 @@ use super::types::{Base, Misreading, Report, Said, TreeSitterScratch, WriteCurso
 
 /// The `tree_sitter_go` syntax adapter.
 #[derive(Debug)]
-pub(super) struct SyntaxTreeSitterGoAdapter<I, T> {
+pub(super) struct SyntaxTreeSitterGoAdapter<I, T, S, A> {
     /// The instrument kit supplied by the language composition root.
     instruments: I,
     /// Reads the valid UTF-8 prefix of the file.
     source: T,
     /// Concrete-to-Go syntax discovery.
-    shapes: TreeShapesService<I>,
+    shapes: S,
     /// Final nesting order of the completed file.
-    order: PieceArranger<I>,
+    order: A,
 }
 
-impl<I, T> SyntaxTreeSitterGoAdapter<I, T> {
+impl<I, T, S, A> SyntaxTreeSitterGoAdapter<I, T, S, A> {
     /// Bind the parser inputs selected by the provider.
-    pub(super) const fn new(
-        instruments: I,
-        source: T,
-        shapes: TreeShapesService<I>,
-        order: PieceArranger<I>,
-    ) -> Self {
+    pub(super) const fn new(instruments: I, source: T, shapes: S, order: A) -> Self {
         Self {
             instruments,
             source,
@@ -446,8 +439,12 @@ impl ryo_language::WalkScratch for TreeSitterScratch {
     }
 }
 
-impl<I: ryo_language::Instruments, T: Trees + Send + Sync> SyntaxOutboundPort
-    for SyntaxTreeSitterGoAdapter<I, T>
+impl<I, T, S, A> SyntaxOutboundPort for SyntaxTreeSitterGoAdapter<I, T, S, A>
+where
+    I: ryo_language::Instruments,
+    T: Trees + Send + Sync,
+    S: TreeShapes + Send + Sync,
+    A: ArrangePieces + Send + Sync,
 {
     type Scratch = TreeSitterScratch;
 

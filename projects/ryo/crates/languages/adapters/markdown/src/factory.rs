@@ -5,7 +5,6 @@ use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::MarkdownWalk;
 use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
-use crate::outbound::syntax::adapters::pulldown_cmark;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::Instruments;
 
@@ -14,7 +13,7 @@ pub(crate) fn build_syntax<I>(instruments: I) -> impl SyntaxOutboundPort<I>
 where
     I: Instruments,
 {
-    pulldown_cmark::factory::new(
+    crate::outbound::syntax::adapters::pulldown_cmark::factory::new(
         instruments.clone(),
         ryo_language::SourceTextService::owned(instruments),
     )

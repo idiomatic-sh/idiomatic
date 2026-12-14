@@ -5,7 +5,6 @@ use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::CssWalk;
 use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
-use crate::outbound::syntax::adapters::cssparser;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::Instruments;
 
@@ -42,7 +41,7 @@ where
         views: FileViewService.opener(instruments.clone()),
         ports: WalkPorts {
             language,
-            syntax: cssparser::factory::new(
+            syntax: crate::outbound::syntax::adapters::cssparser::factory::new(
                 instruments.clone(),
                 ryo_language::SourceTextService::owned(instruments.clone()),
             ),

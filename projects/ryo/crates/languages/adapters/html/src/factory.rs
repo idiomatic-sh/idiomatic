@@ -6,7 +6,6 @@ use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::HtmlWalk;
 use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
-use crate::outbound::syntax::adapters::swc_html_parser;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::Instruments;
 
@@ -39,7 +38,7 @@ where
         views: FileViewService.opener(instruments.clone()),
         ports: WalkPorts {
             language,
-            syntax: swc_html_parser::factory::new(
+            syntax: crate::outbound::syntax::adapters::swc_html_parser::factory::new(
                 instruments.clone(),
                 BasesService.reader(instruments.clone()),
                 ryo_language::SourceTextService::owned(instruments.clone()),

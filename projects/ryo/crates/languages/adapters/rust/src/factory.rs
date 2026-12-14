@@ -28,7 +28,6 @@ use crate::outbound::pattern_matching::factory::globset;
 use crate::outbound::pattern_matching::interface::PatternMatchingPort;
 use crate::outbound::repository::factory::native;
 use crate::outbound::repository::interface::RepositoryPort;
-use crate::outbound::syntax::adapters::ra_ap_syntax;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::OpaqueMacros;
 use ryo_language::ProjectContextService;
@@ -394,7 +393,10 @@ where
             mentions: mentions(instruments.clone()),
             shapes: rust_shapes(instruments.clone()),
             language,
-            syntax: ra_ap_syntax::factory::new(OpaqueMacros(&OPAQUE_MACROS), instruments.clone()),
+            syntax: crate::outbound::syntax::adapters::ra_ap_syntax::factory::new(
+                OpaqueMacros(&OPAQUE_MACROS),
+                instruments.clone(),
+            ),
             notes: WalkNotes {
                 facts: note_extractor(instruments.clone()),
                 codec: postcard(instruments.clone()),

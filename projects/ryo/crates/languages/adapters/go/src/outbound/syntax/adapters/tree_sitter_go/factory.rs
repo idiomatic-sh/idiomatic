@@ -7,8 +7,8 @@ use crate::outbound::syntax::interface::SyntaxOutboundPort;
 pub(crate) fn new<I>(
     instruments: I,
     source: impl ryo_language::Trees + Send + Sync,
-    shapes: crate::domain::tree_shapes::service::TreeShapesService<I>,
-    order: crate::domain::pieces::types::PieceArranger<I>,
+    shapes: impl crate::domain::tree_shapes::interface::TreeShapes + Send + Sync,
+    order: impl crate::domain::pieces::interface::ArrangePieces + Send + Sync,
 ) -> impl SyntaxOutboundPort
 where
     I: ryo_language::Instruments,

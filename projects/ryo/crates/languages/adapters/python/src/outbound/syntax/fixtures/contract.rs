@@ -51,12 +51,15 @@ pub(crate) fn elements_of(
 }
 
 /// Collect the written tree and diagnostic count from a configured syntax reader.
-pub(crate) fn observations<I: ryo_language::Instruments>(
+pub(crate) fn observations<I>(
     adapter: &impl SyntaxOutboundPort<I>,
     kit: I,
     source_kind: PythonSourceKind,
     source: &str,
-) -> (Vec<(Kind, String)>, usize) {
+) -> (Vec<(Kind, String)>, usize)
+where
+    I: ryo_language::Instruments,
+{
     use ryo_language::TreeText as _;
     let mut diagnostics = 0;
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(kit));

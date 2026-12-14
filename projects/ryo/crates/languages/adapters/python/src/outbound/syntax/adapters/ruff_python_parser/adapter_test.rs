@@ -103,8 +103,8 @@ impl Instruments for ParseLog {
     fn enter(&self, point: PointName) -> Self::Start {
         point
     }
-    fn leave(&self, point: Self::Start, _counts: &[MeasurementCount]) {
-        if point
+    fn leave(&self, start: Self::Start, _counts: &[MeasurementCount]) {
+        if start
             == PointName::from(
                 "ryo_python::outbound::syntax::adapters::ruff_python_parser::walk::service::RuffPasses.parse_module",
             )

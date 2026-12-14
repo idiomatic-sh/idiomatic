@@ -314,7 +314,7 @@ fn check_piggybacked_semantics() -> String {
 }
 
 /// Compare graph-only, full and nodes-only work with the standalone semantic pass.
-fn check_flow_passes<S: SyntaxOutboundPort<OxcPassLog>>(
+fn check_flow_passes<S>(
     adapter: &S,
     log: &OxcPassLog,
     dialect: Dialect,
@@ -322,7 +322,10 @@ fn check_flow_passes<S: SyntaxOutboundPort<OxcPassLog>>(
     finalized: &FileTree<OxcPassLog>,
     scratch: &mut S::Scratch,
     standalone: &SemanticFacts,
-) -> Result<(), String> {
+) -> Result<(), String>
+where
+    S: SyntaxOutboundPort<OxcPassLog>,
+{
     let pass = PointName::from(
         "ryo_typescript::outbound::syntax::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter.read_flow",
     );
