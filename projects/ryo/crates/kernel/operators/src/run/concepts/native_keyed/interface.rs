@@ -1,10 +1,10 @@
 //! Use indexed syntax rows for a bound select.
 use super::schema::BucketedScan;
 use crate::compare::types::Scalar;
-use crate::compare::types::SourceOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
+use crate::steps::types::SourceOrdinal;
 use ryo_table::Tables;
 
 /// Select syntax rows through kind or field postings.

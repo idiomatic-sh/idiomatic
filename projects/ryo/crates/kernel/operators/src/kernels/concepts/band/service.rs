@@ -172,7 +172,7 @@ const fn side_opposite(side: BandSide) -> BandSide {
 }
 
 /// Source ordinal corresponding to `side`.
-fn side_ordinal(side: BandSide) -> crate::compare::types::SourceOrdinal {
+fn side_ordinal(side: BandSide) -> crate::steps::types::SourceOrdinal {
     match side {
         BandSide::Left => 0.into(),
         BandSide::Right => 1.into(),

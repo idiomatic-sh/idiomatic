@@ -1,7 +1,7 @@
 //! Resolve authored column names and output schemas without depending on catalog dispatch.
-use crate::compare::types::SourceOrdinal;
 use crate::operands::types::{OutputColumn, Side, StepInputs};
 use crate::operator_catalog::errors::OperatorFault;
+use crate::steps::types::SourceOrdinal;
 use crate::steps::types::StepNumber;
 use ryo_table::table::service::columns;
 use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};

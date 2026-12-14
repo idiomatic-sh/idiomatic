@@ -1,6 +1,5 @@
 //! Wave C3d prefix fusion compilation for `Extend`, child-count `GroupCount`, and `Union`.
 
-use crate::compare::types::SourceOrdinal;
 use crate::compare::types::{Comparator, PlanConstant, PlanNumber};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountedRows, OptionalColumn};
@@ -30,6 +29,7 @@ use crate::prepare::concepts::prefix_probes::service::{
 };
 use crate::prepare::types::{BoundGraph, BoundNode, Producer};
 use crate::steps::types::RelationInput;
+use crate::steps::types::SourceOrdinal;
 use ryo_symbols::{Lookup, TextLookup};
 use ryo_table::{CellKind, CellWord, ColumnNumber, Shape};
 use ryo_tree::Presence;

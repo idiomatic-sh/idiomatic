@@ -1,10 +1,10 @@
 //! Worker operations for traversal readers and reusable scratch.
-use crate::compare::types::SourceOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OrderedDfsArguments;
 use crate::operator_catalog::types::SubtreeClassArguments;
 use crate::operator_catalog::types::WorklistArguments;
 use crate::prepare::types::BoundNode;
+use crate::steps::types::SourceOrdinal;
 use ryo_table::Tables;
 /// Dispatch the traversal operators over the supplied physical inputs.
 pub(crate) trait TraversalKernels {

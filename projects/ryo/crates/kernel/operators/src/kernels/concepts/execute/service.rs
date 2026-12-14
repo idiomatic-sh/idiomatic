@@ -1,6 +1,5 @@
 //! Pure kernel readiness checks, pull planning, and standard operator execution over opened readers.
 use super::schema::{KernelDispatch, PullKind, PullRequest};
-use crate::compare::types::SourceOrdinal;
 use crate::kernels::concepts::axis::interface::MaterializedAxis as _;
 use crate::kernels::concepts::axis::service as axis_kernel;
 use crate::kernels::concepts::execute::interface::StandardKernels;
@@ -25,6 +24,7 @@ use crate::run::interface::PlanInputs;
 use crate::run::service::{publish, publish_optional};
 use crate::run::types::{FileBuffers, NativeExtent, NodeTable};
 use crate::steps::types::PlanNodeId;
+use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments as _;
 use ryo_table::{RowHit, StoredRead as _, Tables};
 

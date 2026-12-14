@@ -428,7 +428,7 @@ pub(crate) struct StaticPartitionEntry {
     /// Plan node ID of the boundary `Select` entry inside the closed subgraph.
     pub entry_id: PlanNodeId,
     /// Input ordinal of `entry_id` reading the partitioned boundary source.
-    pub keyed_source: crate::compare::types::SourceOrdinal,
+    pub keyed_source: crate::steps::types::SourceOrdinal,
     /// Column on `keyed_source` restricted by the driving keys.
     pub keyed_col: ryo_table::ColumnNumber,
     /// External `Producer::Node` inputs read by the closed subgraph that must be ready first.

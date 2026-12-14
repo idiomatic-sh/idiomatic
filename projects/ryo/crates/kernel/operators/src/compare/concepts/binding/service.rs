@@ -606,7 +606,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct FoldColumn {
     /// Bound source ordinal.
-    source: crate::compare::types::SourceOrdinal,
+    source: crate::steps::types::SourceOrdinal,
     /// Column ordinal within `source`.
     column: ryo_table::ColumnNumber,
     /// Homogeneous cell domain (`Symbol` or `Number`).

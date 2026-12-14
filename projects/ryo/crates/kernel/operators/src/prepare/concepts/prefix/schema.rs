@@ -7,9 +7,9 @@ use super::types::{
     PrefixTextId, TreePattern, UnionBranch,
 };
 use crate::compare::types::LiteralWord;
-use crate::compare::types::SourceOrdinal;
 use crate::operands::types::ExistsMark;
 use crate::steps::types::RelationInput;
+use crate::steps::types::SourceOrdinal;
 use rustc_hash::FxHashMap;
 use ryo_tree::Presence;
 

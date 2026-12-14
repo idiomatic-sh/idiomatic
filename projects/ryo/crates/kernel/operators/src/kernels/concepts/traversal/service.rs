@@ -1,5 +1,4 @@
 //! Graph reachability, strongly-connected components, and traversal execution helpers.
-use crate::compare::types::SourceOrdinal;
 use crate::kernels::concepts::partitions::schema::GraphColumns;
 use crate::kernels::concepts::storage::schema::{
     Components, EdgeOffset, GraphFault, NodeSlot, PartitionedVertex, Vertex, Visit, VisitMark,
@@ -18,6 +17,7 @@ use crate::operator_catalog::types::WorklistArguments;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::writers::service::writer;
 use crate::run::service::publish;
+use crate::steps::types::SourceOrdinal;
 use ryo_table::{
     CellWord, ColumnName, ColumnNumber, ColumnRead as _, RowNumber, Shape, StoredRead as _,
     TableColumns, TableWrite as _, Tables, table::service::column_number,

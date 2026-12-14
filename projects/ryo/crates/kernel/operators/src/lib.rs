@@ -20,7 +20,7 @@ pub use compare::interface::Compare;
 pub use compare::types::{
     AliasName, Comparator, ConstantEntry, ConstantEntryKey, ExpressionColumn, ExpressionPair,
     FractionNumber, Function, FunctionCall, LiteralText, PlanConstant, PlanExpression, PlanNumber,
-    RegexReason, RowComparison, SharedExpression, SourceAlias, SourceOrdinal, WholeNumber,
+    RegexReason, RowComparison, SharedExpression, SourceAlias, WholeNumber,
 };
 pub use compare::types::{BoundComparison, PredicateOutcome};
 pub use operands::types::{
@@ -47,7 +47,7 @@ pub use operator_catalog::types::{
     SpanBetweenArguments, SpanBoundsArguments, SubtreeClassArguments, UnionArguments,
     WordsArguments, WorklistArguments,
 };
-pub use steps::types::{PlanNodeId, RelationInput, StepNumber};
+pub use steps::types::{PlanNodeId, RelationInput, SourceOrdinal, StepNumber};
 /// File-local reasons for an early empty result.
 pub mod stops;
 pub use prepare::interface::Prepare;

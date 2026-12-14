@@ -1,5 +1,4 @@
 //! Resolve non-node physical inputs, read stored tables, and fill provider relations without invoking collaborators.
-use crate::compare::types::SourceOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::types::{BoundSource, Demand, PreparedProgram, Producer, TreeForm};
@@ -13,6 +12,7 @@ use crate::run::types::{
     NodeTable, RunPhase, SlotDirty, TableHandle, WriterSlot,
 };
 use crate::steps::types::PlanNodeId;
+use crate::steps::types::SourceOrdinal;
 use ryo_table::{RowCount, StoredRead as _, Tables};
 
 /// Construct an empty [`FrameSlotEntry`] with sentinel owner.

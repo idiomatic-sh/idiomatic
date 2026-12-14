@@ -3,7 +3,6 @@
 use super::schema::{
     LinearProbeStep, ProbeLinkIdx, ResolvedAxisDomain, SiblingSide, UniversalAxisDomain,
 };
-use crate::compare::types::SourceOrdinal;
 use crate::compare::types::{Comparator, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{Direction, ProbeMark, RowCondition};
@@ -30,6 +29,7 @@ use crate::prepare::types::{
     BoundGraph, BoundNode, BoundSource, FaultRisk, Producer, StepScope, TreeForm,
 };
 use crate::steps::types::RelationInput;
+use crate::steps::types::SourceOrdinal;
 use ryo_table::{CellKind, ColumnNumber, Shape};
 use ryo_tree::Presence;
 

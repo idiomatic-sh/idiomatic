@@ -1,6 +1,5 @@
 //! Precomputation of static `StopFlags`, `StopDeps`, and frame-gate producer metadata.
 
-use crate::compare::types::SourceOrdinal;
 use crate::compare::types::{Comparator, Membership, Scalar};
 use crate::operands::types::FileDomain;
 use crate::operands::types::{CountMark, CountedRows};
@@ -13,6 +12,7 @@ use crate::prepare::types::{
     BoundNode, BoundSource, PreparedProgram, Producer, StepScope, StopDeps, StopFlags, TreeForm,
 };
 use crate::steps::types::PlanNodeId;
+use crate::steps::types::SourceOrdinal;
 use ryo_table::{CellKind, ColumnNumber};
 use ryo_tree::Presence;
 

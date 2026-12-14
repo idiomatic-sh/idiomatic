@@ -2,13 +2,13 @@
 use super::schema::{BucketedReader, BucketedScan};
 use crate::compare::types::Comparator;
 use crate::compare::types::Scalar;
-use crate::compare::types::SourceOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::Producer;
 use crate::prepare::types::{BoundSource, TreeForm};
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use crate::run::types::{NativeExtent, RunPhase};
+use crate::steps::types::SourceOrdinal;
 
 use ryo_table::{
     CellWord, ColumnNumber, ColumnRead as _, Position, StoredRead as _, TableColumns, Tables,

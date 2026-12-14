@@ -1,7 +1,7 @@
 //! Select the first reader for ordered pair workloads.
-use crate::compare::types::SourceOrdinal;
 use crate::prepare::types::{BoundNode, PreparedProgram};
 use crate::run::types::FileBuffers;
+use crate::steps::types::SourceOrdinal;
 use ryo_table::Tables;
 
 /// Choose evaluation order without changing which faults are observable.

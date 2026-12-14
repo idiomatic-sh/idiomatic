@@ -10,7 +10,6 @@ use crate::compare::service::ScalarFunctions;
 use crate::compare::service::{
     compare, compare_cells, matched, read_row_cell, spelling, spelling_id, test_scalar, verdict,
 };
-use crate::compare::types::SourceOrdinal;
 use crate::compare::types::{
     BoundComparison, Function, LiteralText, Membership, PredicateOutcome, Scalar,
 };
@@ -70,6 +69,7 @@ use crate::run::schema::ResolvedInput;
 use crate::run::service::{RunService, publish_optional};
 use crate::run::types::NodeTable;
 use crate::steps::types::PlanNodeId;
+use crate::steps::types::SourceOrdinal;
 use crate::stops::interface::Stops;
 use instrumentation::Instruments;
 use operators::interface::{OperatorBindings, OperatorRecipe};

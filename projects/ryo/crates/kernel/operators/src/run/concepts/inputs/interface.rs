@@ -1,10 +1,10 @@
 //! Resolve one physical source through the installed worker.
-use crate::compare::types::SourceOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use crate::run::schema::ResolvedInput;
 use crate::steps::types::PlanNodeId;
+use crate::steps::types::SourceOrdinal;
 use ryo_table::Tables;
 
 /// Resolve inputs before any upstream work or relation fill.

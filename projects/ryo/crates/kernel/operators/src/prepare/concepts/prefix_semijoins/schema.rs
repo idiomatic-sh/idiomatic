@@ -1,8 +1,8 @@
 //! Probed syntax join inputs.
-use crate::compare::types::SourceOrdinal;
 use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::prepare::concepts::prefix::schema::ChainState;
 use crate::steps::types::RelationInput;
+use crate::steps::types::SourceOrdinal;
 use ryo_tree::Presence;
 
 /// Kept and probed inputs with the resolved native relations.

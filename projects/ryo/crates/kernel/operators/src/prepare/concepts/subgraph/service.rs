@@ -1,5 +1,4 @@
 //! Static discovery and precomputation of closed partition-keyed subgraphs at `prepare` time.
-use crate::compare::types::SourceOrdinal;
 use crate::operands::types::{CountMark, ProbeMark};
 use crate::operator_catalog::collections::operators::select;
 use crate::operator_catalog::types::AntijoinArguments;
@@ -10,6 +9,7 @@ use crate::prepare::types::{
     StepScope,
 };
 use crate::steps::types::PlanNodeId;
+use crate::steps::types::SourceOrdinal;
 use ryo_table::ColumnNumber;
 
 /// Minimum static unique-DAG subgraph weight required before probing a shared node privately.

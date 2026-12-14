@@ -1,5 +1,4 @@
 //! Static per-file key-uniqueness and join-witness analysis for `Select` multiplicity elision.
-use crate::compare::types::SourceOrdinal;
 use crate::compare::types::{Comparator, Scalar};
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
 use crate::operator_catalog::types::OperatorCall as Call;
@@ -9,6 +8,7 @@ use crate::prepare::types::{
     StepScope, TreeForm,
 };
 use crate::steps::types::PlanNodeId;
+use crate::steps::types::SourceOrdinal;
 use ryo_table::{CellKind, ColumnName, ColumnNumber, Count, Shape};
 
 /// Whether a projection preserves uniqueness or may introduce duplicate rows.

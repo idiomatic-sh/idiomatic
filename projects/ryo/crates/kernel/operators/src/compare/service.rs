@@ -788,7 +788,7 @@ use super::concepts::binding::interface::ScalarWords;
 use super::constants::{FALSE, TRUE};
 use super::schema::{ScalarCell, WordSpelling};
 use super::types::{AnswerScope, Comparator, Scalar};
-use crate::compare::types::SourceOrdinal;
+use crate::steps::types::SourceOrdinal;
 use ryo_symbols::{Intern as _, Lookup as _};
 use ryo_table::{CellKind, CellWord, ColumnNumber, ColumnRead, RowNumber};
 use std::borrow::Cow;

@@ -149,7 +149,7 @@ where
         /// Authored arguments of this derived select.
         args: &'a SelectArguments,
         /// Companion input ordinal to resolve next.
-        other_source: crate::compare::types::SourceOrdinal,
+        other_source: crate::steps::types::SourceOrdinal,
         /// Restricted table for `keyed_source`, owned until unwind completes or aborts.
         filtered_source: S::Table,
     },

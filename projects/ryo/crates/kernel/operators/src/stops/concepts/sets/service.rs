@@ -1,11 +1,11 @@
 //! Single-pass membership tests against sparse `SymbolSet` bitmaps and open-file tree vocabularies.
 
 use crate::compare::service::MembershipHit;
-use crate::compare::types::SourceOrdinal;
 use crate::compare::types::{Comparator, Scalar, SymbolSet};
 use crate::prepare::types::{BoundNode, PreparedProgram, TreeForm};
 use crate::run::interface::PlanInputs;
 use crate::run::types::{FieldWords, FileBuffers, NativeExtent};
+use crate::steps::types::SourceOrdinal;
 use crate::stops::types::StopAnswer;
 use ryo_table::CellKind::Symbol;
 use ryo_table::{CellWord, ColumnNumber, Tables};

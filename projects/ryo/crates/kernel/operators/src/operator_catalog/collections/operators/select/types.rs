@@ -7,7 +7,7 @@ use ryo_table::{CellWord, ColumnNumber};
 #[derive(Clone, Copy)]
 pub(crate) struct ProjectedColumn {
     /// Input in the authored source list.
-    pub source: crate::compare::types::SourceOrdinal,
+    pub source: crate::steps::types::SourceOrdinal,
     /// Column in that input.
     pub column: ColumnNumber,
 }

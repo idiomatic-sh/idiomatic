@@ -3,7 +3,6 @@ use super::schema::{
     AntiStep, Form, PairEquijoinColumns, PairTarget, PendingAnti, PendingPairFrame,
     ProbeEligibility, ProbeTarget, RestrictedTarget, SelectedKey,
 };
-use crate::compare::types::SourceOrdinal;
 use crate::kernels::concepts::keyed::interface::KeyedKernels;
 use crate::kernels::concepts::ordered_sets::interface::SetKernels as _;
 use crate::operands::types::CountMark;
@@ -20,6 +19,7 @@ use crate::run::concepts::writers::service::{
 };
 use crate::run::types::{FileBuffers, NodeRows, RunPhase, WriterSlot};
 use crate::steps::types::PlanNodeId;
+use crate::steps::types::SourceOrdinal;
 use ryo_table::{ColumnNumber, StoredRead as _, TableRead, Tables};
 
 /// Resolve a key column through supported producer shapes.

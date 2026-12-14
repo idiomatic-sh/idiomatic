@@ -1,7 +1,6 @@
 //! Choose evaluation order for two-source `Select`, `AsOf`, and `OrderedMatch` steps so selective
 //! syntax-filtered producers run before unfiltered trees, heavy traversals, or unfilled relations.
 
-use crate::compare::types::SourceOrdinal;
 use crate::operands::types::ProbeMark;
 use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::types::{
@@ -9,6 +8,7 @@ use crate::prepare::types::{
     Producer, ScanSelectivity, SubgraphWeight, TraversalCost,
 };
 use crate::run::types::FileBuffers;
+use crate::steps::types::SourceOrdinal;
 use ryo_table::Tables;
 
 /// Whether a join producer reads directly from a raw unfiltered native syntax tree.

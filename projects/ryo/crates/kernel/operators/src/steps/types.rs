@@ -44,3 +44,17 @@ impl From<PlanNodeId> for u32 {
 
 /// Address of a node in a worker's or planner’s in-memory slice.
 pub(crate) struct NodeAddress(pub usize);
+
+/// A source's place among an operator's ordered inputs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SourceOrdinal(usize);
+impl From<usize> for SourceOrdinal {
+    fn from(value: usize) -> Self {
+        Self(value)
+    }
+}
+impl From<SourceOrdinal> for usize {
+    fn from(value: SourceOrdinal) -> Self {
+        value.0
+    }
+}

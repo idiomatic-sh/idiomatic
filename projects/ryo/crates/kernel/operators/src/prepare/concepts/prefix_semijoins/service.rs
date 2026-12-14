@@ -1,7 +1,6 @@
 //! Compilation of `ProbeMark::Probed` 2-source semijoins into unified host registers or probes.
 
 use super::schema::ProbedJoinSpec;
-use crate::compare::types::SourceOrdinal;
 use crate::compare::types::{Comparator, Scalar};
 use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::operator_catalog::concepts::select_execution::service::flatten_conjuncts;
@@ -21,6 +20,7 @@ use crate::prepare::concepts::prefix_predicates::service::{and_expr, extract_kin
 use crate::prepare::concepts::prefix_probes::interface::SiblingBinding as _;
 use crate::prepare::concepts::prefix_probes::schema::SiblingSide;
 use crate::prepare::concepts::prefix_probes::service::chain_to_existential_check;
+use crate::steps::types::SourceOrdinal;
 use ryo_symbols::Lookup;
 use ryo_tree::Presence;
 

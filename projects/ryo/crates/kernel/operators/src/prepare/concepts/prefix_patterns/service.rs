@@ -1,7 +1,6 @@
 //! Core multi-hop tree-pattern state construction, conjunct lowering, and connectivity helpers.
 
 use super::schema::{MergedRel, ResolvedInputChain};
-use crate::compare::types::SourceOrdinal;
 use crate::compare::types::{Comparator, Scalar};
 use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
 use crate::operator_catalog::concepts::select_execution::service::flatten_conjuncts;
@@ -25,6 +24,7 @@ use crate::prepare::concepts::prefix_predicates::service::{
 };
 use crate::prepare::types::{BoundGraph, BoundNode, BoundSource, Producer, StepScope, TreeForm};
 use crate::steps::types::RelationInput;
+use crate::steps::types::SourceOrdinal;
 use ryo_symbols::Lookup;
 use ryo_table::{CellKind, ColumnNumber, Shape};
 use ryo_tree::Presence;

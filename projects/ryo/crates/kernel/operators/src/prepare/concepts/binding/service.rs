@@ -485,13 +485,13 @@ struct ConsumerEdge {
     /// Consumer plan node reading the producer.
     consumer: PlanNodeId,
     /// Input ordinal on `consumer` at which the producer is read.
-    ordinal: crate::compare::types::SourceOrdinal,
+    ordinal: crate::steps::types::SourceOrdinal,
 }
 
 /// Classify whether `consumer` ignores duplicate rows received on input `ordinal`.
 fn consumer_multiplicity_view(
     consumer: &BoundNode,
-    ordinal: crate::compare::types::SourceOrdinal,
+    ordinal: crate::steps::types::SourceOrdinal,
 ) -> crate::prepare::types::MultiplicityBlindness {
     use crate::operands::types::{CountMark, CountedRows};
     use crate::prepare::types::MultiplicityBlindness;
@@ -576,8 +576,8 @@ fn consumer_multiplicity_view(
 
 /// Propagate `MultiplicityBlindness` backwards across declared-emission graphs.
 fn compute_multiplicity_blindness(graph: &mut PreparedProgram, logical: &LogicalProgram<'_>) {
-    use crate::compare::types::SourceOrdinal;
     use crate::prepare::types::{EmissionMode, MultiplicityBlindness};
+    use crate::steps::types::SourceOrdinal;
     if graph.as_ref().emission != EmissionMode::Declared {
         return;
     }

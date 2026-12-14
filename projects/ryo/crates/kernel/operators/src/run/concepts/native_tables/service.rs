@@ -78,7 +78,7 @@ pub(crate) struct BucketScan<'a> {
     /// Open file word written into file columns.
     pub file: CellWord,
     /// Source ordinal within the select predicate.
-    pub source_ordinal: crate::compare::types::SourceOrdinal,
+    pub source_ordinal: crate::steps::types::SourceOrdinal,
     /// Bound select condition to inspect for kind/field literal constraints.
     pub condition: &'a crate::compare::types::Scalar,
     /// Optional upper bound on total bucket rows when an upstream `Base` is already materialized.

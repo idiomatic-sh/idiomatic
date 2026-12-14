@@ -196,7 +196,7 @@ pub(crate) enum TreeDomainCoverage {
 fn direct_tree_input<'p>(
     program: &'p PreparedProgram,
     node: &'p BoundNode,
-    ordinal: crate::compare::types::SourceOrdinal,
+    ordinal: crate::steps::types::SourceOrdinal,
 ) -> Option<DirectTreeInput<'p>> {
     use crate::prepare::types::{Producer, StepScope};
     let idx = usize::from(ordinal);
