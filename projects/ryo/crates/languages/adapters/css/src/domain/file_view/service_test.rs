@@ -40,10 +40,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// Check the same decoded span and tree positions against a handwritten stylesheet.
-fn check<V>(view: &V)
-where
-    V: FileViewServicePort<QuietKit>,
-{
+fn check(view: &impl FileViewServicePort<QuietKit>) {
     let text = b"/* hi */";
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut scratch = CssScratch::default();
@@ -91,8 +88,8 @@ where
         source: ByteSlice::from(text.as_slice()),
         file: FileId::from(0_u32),
     };
-    let file =
-        V::Reader::from((view, &mut scratch)).open(ryo_language::finished(&mut sink), &request);
+    let file = crate::fixtures::reading::file_reader(view, &mut scratch)
+        .open(ryo_language::finished(&mut sink), &request);
     let syntax = file.syntax;
     assert_eq!(syntax.file, FileId::from(0_u32));
     assert_eq!(<&[u8]>::from(syntax.text), text);
@@ -124,7 +121,7 @@ where
     };
     let table = ryo_language::finished(&mut writer);
     ryo_language::walk::interface::WalkScratch::reset_after_file(&mut scratch);
-    let reopened = V::Reader::from((view, &mut scratch)).open(table, &another);
+    let reopened = crate::fixtures::reading::file_reader(view, &mut scratch).open(table, &another);
     assert_eq!(reopened.syntax.file, FileId::from(27_u32));
     assert_eq!(view.decoded(&reopened.syntax, root), None);
     let mut words = ryo_language::Dictionaries::layer(

@@ -225,10 +225,7 @@ impl ryo_language::Targets for ObservedTargets {
 }
 
 /// Compare the view with a two-level tree and a literal decoded marker.
-fn check<V>(service: &V)
-where
-    V: FileViewServicePort<QuietKit>,
-{
+fn check(service: &impl FileViewServicePort<QuietKit>) {
     use super::types::{DecodedTokenTexts, Modelled, TokenSpan};
     let start = Offset::from(0_u32);
     let end = Offset::from(2_u32);
@@ -275,7 +272,7 @@ where
         fields: ryo_language::FieldRequest::Wanted,
     };
     assert_eq!(
-        V::Reader::from((service, &mut scratch))
+        crate::fixtures::reading::file_reader(service, &mut scratch)
             .open(finished(&mut sink), &request)
             .modelled,
         Modelled::Waiting

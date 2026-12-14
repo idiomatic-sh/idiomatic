@@ -67,3 +67,15 @@ impl<W: WalkProviderServicePort<Instruments = I>, I: Instruments> Reader<W, I> {
         }
     }
 }
+
+/// Bind the file view returned by the factory to one test file.
+pub(crate) fn file_reader<'worker, 'f, I, V>(
+    worker: &'worker V,
+    scratch: &'f mut crate::domain::file_view::types::CssScratch,
+) -> V::Reader<'worker, 'f>
+where
+    I: Instruments,
+    V: crate::domain::file_view::interface::FileViewServicePort<I>,
+{
+    V::Reader::from((worker, scratch))
+}

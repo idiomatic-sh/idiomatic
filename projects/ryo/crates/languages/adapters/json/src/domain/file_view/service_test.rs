@@ -61,9 +61,8 @@ impl<I: ryo_language::Instruments> PartialEq<Opened<'_>> for JsonFile<'_, I> {
 }
 
 /// Check the open view, decoded text and relation cells with independent source bytes.
-fn check<I, V>(service: &V, storage: I)
+fn check<I>(service: &impl FileViewServicePort<I>, storage: I)
 where
-    V: FileViewServicePort<I>,
     I: ryo_language::Instruments + std::fmt::Debug,
 {
     let raw = r#""a\nb""#;
@@ -108,7 +107,8 @@ where
         fields: ryo_language::FieldRequest::Wanted,
     };
     assert_eq!(
-        V::Reader::from((service, &mut scratch)).open(finished(&mut sink), &request),
+        crate::fixtures::reading::file_reader(service, &mut scratch)
+            .open(finished(&mut sink), &request),
         Opened {
             source: raw.as_bytes(),
             file: FileId::from(2_u32),
