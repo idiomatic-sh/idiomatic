@@ -27,6 +27,18 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Returned service contracts · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | Based on [#908](https://github.com/idiomatic-sh/idiomatic/pull/908). The six crate designs and the kernel resolver now select [service-contract-test 0.1.2](../../../tastemaker/rules/service-contract-test/0.1.2/rule.toml) through the shared evidence and injected component specs. No manifest registration is required. |
+| Behavior | The checker must receive every consumed subject from the sibling factory in one call. It can prove an opaque returned port by comparing one of that port’s local, infallible value operations against an independent answer. The rule matches the implemented contract by crate and module path. Borrowed selectors and direct methods on the same service also have coverage. Unit and fallible operations retain their dedicated effect and result obligations. |
+| Negative controls | The prototype missed mixed fake and real constructors, an answer from a sibling, and a nested placeholder. Review found file-local assertion replacements, compound writes and two mutations in bindings. The corresponding scenarios now reject all of them. A third independently consumed subject works. A circular direct answer and a second implementation failed even before the additional guard tying both proofs to the same checker and service. |
+| Local | TM 0.1.7 validated 391 definitions, including 67 scenarios in the shared rule. All six fresh crate designs generated with 20 edited factories preserved. The real nested checker passed in isolation. All nine provider checks initially misclassified a helper calling assert_eq! as a replacement macro. A regression failed before restricting the check to the declared macro name, then passed alongside the nine real fill checkers. Root Asymptote checks covered TM, TOML formatting, editor configuration, spelling and merge markers. Claude Opus reviewed the changes and the first follow-up. |
+| Workspace | [Source at b9c6fa23f](https://github.com/idiomatic-sh/idiomatic/commit/b9c6fa23f) ran through the full workspace check. TM found 12,315 violations, down 2 from 12,317 on #908 and 2,936 from the original 15,251. Comparing rule, path, message and multiplicity cleared 2 findings and added 0. All 50 suppressions remain. |
+| Remote | [#906](https://github.com/idiomatic-sh/idiomatic/actions/runs/49290822830) failed architecture and the scheduler job wall clock in the Ruff query capture. No timing baseline changed. The checks on [#907](https://github.com/idiomatic-sh/idiomatic/actions/runs/49297934540) and [#908](https://github.com/idiomatic-sh/idiomatic/actions/runs/49303847906) were running at this checkpoint. This PR needs its own result. |
+| Next | Move the nested input constructor to the crate root. Give both selections their own independently measured replay. Keep direct service contracts and their downstream captures. |
+
 ### Private project inputs across all providers · 2026-12-14
 
 | Evidence | Result |
