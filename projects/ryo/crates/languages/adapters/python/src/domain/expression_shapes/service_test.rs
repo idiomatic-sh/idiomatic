@@ -1,8 +1,8 @@
 //! Unit tests for the `expression_shapes` service.
 
 use super::interface::ExpressionShapesServicePort;
-use super::types::ShapeToken;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::shape_facts::interface::ShapeFacts as _;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contracts::Projected;
 
@@ -40,7 +40,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Classifies whether `token` contributes to structural expression shape.
 fn subject(token: Input) -> Value {
-    Option::<ShapeToken>::from(token).map(|significant| significant.0)
+    crate::domain::shape_facts::service::ShapeFactsService::new(
+        crate::domain::node::factory::new(),
+        crate::fixtures::contract::QuietKit,
+    )
+    .shape_token(token)
+    .map(|significant| significant.0)
 }
 
 /// A module and expression statement precede the string, then its token follows.

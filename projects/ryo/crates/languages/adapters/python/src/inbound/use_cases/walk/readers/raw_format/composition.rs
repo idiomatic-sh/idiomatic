@@ -8,7 +8,7 @@ use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::node::interface::NodeServicePort;
 
-use crate::domain::raw_format::types::{RawFormatBody, RawSegment, SegmentOrdinal};
+use crate::domain::raw_format::types::{RawSegment, SegmentOrdinal};
 use crate::domain::relations::types::PythonFile;
 
 use crate::domain::format_syntax::types::{
@@ -75,10 +75,12 @@ where
                 ryo_language::TokenText::Decoded(text) => text,
                 ryo_language::TokenText::AsWritten => self.nodes.written(file, *token),
             };
-            Option::<RawFormatBody<'_>>::from(RawFormatToken(<&str>::from(spelling))).map(|raw| {
-                self.port
-                    .parse(FormatInput(raw.0), FormatDialect::PercentString)
-            })
+            self.literals
+                .raw_body(RawFormatToken(<&str>::from(spelling)))
+                .map(|raw| {
+                    self.port
+                        .parse(FormatInput(raw.0), FormatDialect::PercentString)
+                })
         }));
     }
 

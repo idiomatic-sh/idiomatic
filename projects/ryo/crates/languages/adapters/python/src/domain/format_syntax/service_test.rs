@@ -1,56 +1,26 @@
-//! The `format_syntax` service's cases: flag characters fed in order until one is no flag, and the spelling of the flags kept.
+//! Canonical spelling and row projection of parsed percent fields.
 
 use super::interface::FormatSyntaxServicePort;
 
-use super::types::{FlagSpelling, FormatCharacter, FormatFlag, FormatFlags};
+use super::types::{FlagSpelling, FormatFlag, FormatFlags};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contracts::Projected;
 
-/// The characters after a `%`, fed to the flag grammar in order.
-type Input = &'static str;
-/// How many characters the grammar consumed as flags, and the canonical spelling of the flags it kept.
-type Value = (usize, &'static str);
-/// Reading flags is never refused.
-type Failure = ();
-
-/// The rows of this concept's cases.
-const CASES: &[Case<Input, Value, Failure>] = &[
+/// Canonical spelling depends on the set of flags, independent of their order.
+const CASES: &[Case<&[FormatFlag], &str, ()>] = &[
     Case {
-        name: CaseName("no_flag_consumes_nothing"),
+        name: CaseName("empty_flags_have_empty_spelling"),
         word: Word::Succeeds,
-        input: || "d",
-        expect: Expect::Value((0, "")),
+        input: || &[],
+        expect: Expect::Value(""),
     },
     Case {
-        name: CaseName("flags_are_spelled_in_ascii_order"),
+        name: CaseName("repeated_flags_have_one_spelling"),
         word: Word::Succeeds,
-        input: || "0-+ #d",
-        expect: Expect::Value((5, " #+-0")),
-    },
-    Case {
-        name: CaseName("a_repeated_flag_is_kept_once"),
-        word: Word::Succeeds,
-        input: || "++-d",
-        expect: Expect::Value((3, "+-")),
-    },
-    Case {
-        name: CaseName("the_first_non_flag_stops_the_flags"),
-        word: Word::Succeeds,
-        input: || "#5-d",
-        expect: Expect::Value((1, "#")),
+        input: || &[FormatFlag::Left, FormatFlag::Sign, FormatFlag::Left],
+        expect: Expect::Value("+-"),
     },
 ];
-
-/// Feeds the input's characters to the flag grammar until one is no flag, then spells the flags kept.
-fn subject(input: Input) -> (usize, &'static str) {
-    let mut consumed = 0;
-    let flags: FormatFlags = input
-        .chars()
-        .map_while(|character| Option::<FormatFlag>::from(FormatCharacter(character)))
-        .inspect(|_| consumed += 1)
-        .collect();
-    (consumed, FlagSpelling::from(flags).0)
-}
 
 /// A module and expression statement precede the string, then its token follows.
 fn expected_projection() -> (
@@ -181,5 +151,8 @@ fn succeeds() {
         crate::domain::node::factory::new(),
         crate::fixtures::contract::QuietKit,
     ));
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    run(CASES, Word::Succeeds, |input| {
+        let flags: FormatFlags = input.iter().copied().collect();
+        Ok(FlagSpelling::from(flags).0)
+    });
 }

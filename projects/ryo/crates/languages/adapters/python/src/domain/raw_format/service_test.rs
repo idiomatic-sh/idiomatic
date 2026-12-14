@@ -1,9 +1,9 @@
 //! The `raw_format` service's cases: the body of a raw token.
 
 use super::interface::RawFormatServicePort;
-use super::types::RawFormatBody;
 use super::types::RawFormatToken;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::literal_facts::interface::WriteLiteralFacts as _;
 use crate::fixtures::contracts::Projected;
 
 /// A raw string token.
@@ -42,7 +42,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(token: Input) -> Value {
-    Option::<RawFormatBody<'_>>::from(RawFormatToken(token)).map(|body| body.0)
+    crate::domain::literal_facts::service::LiteralWriter::new(
+        crate::domain::node::factory::new(),
+        crate::fixtures::contract::QuietKit,
+    )
+    .raw_body(RawFormatToken(token))
+    .map(|body| body.0)
 }
 
 /// The module, statement, expression and string literal occupy indices zero through three.

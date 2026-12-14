@@ -28,7 +28,7 @@ pub(super) fn peek(cursor: &mut Cursor<'_>) -> Option<Character> {
 }
 
 /// Consume the next scalar, including any retained lookahead.
-pub(super) fn advance(cursor: &mut Cursor<'_>) -> Option<Character> {
+fn advance(cursor: &mut Cursor<'_>) -> Option<Character> {
     cursor.peeked.take().or_else(|| {
         cursor.characters.next().map(|(index, value)| Character {
             index: FormatScalarIndex(index),
@@ -116,20 +116,25 @@ fn quantity(cursor: &mut Cursor<'_>) -> Result<FormatQuantityMode, Failure> {
     }
 }
 
-/// Consume one complete conversion specification after the percent sign.
+/// Leave a non-flag in the cursor for the width or conversion grammar.
+fn flag(character: FormatCharacter) -> Option<FormatFlag> {
+    match character.0 {
+        ' ' => Some(FormatFlag::Space),
+        '#' => Some(FormatFlag::Alternate),
+        '+' => Some(FormatFlag::Sign),
+        '-' => Some(FormatFlag::Left),
+        '0' => Some(FormatFlag::Zero),
+        _ => None,
+    }
+}
+
+/// Finish a conversion specification after its optional mapping key and flags.
 fn parse_field(
     cursor: &mut Cursor<'_>,
     ordinal: FormatFieldOrdinal,
+    key: Option<FormatMappingKey>,
+    flags: FormatFlags,
 ) -> Result<ParsedField, Failure> {
-    let key = mapping_key(cursor)?;
-
-    let flags: FormatFlags = std::iter::from_fn(|| {
-        let flag = Option::<FormatFlag>::from(peek(cursor)?.value)?;
-        let _flag = advance(cursor);
-        Some(flag)
-    })
-    .collect();
-
     let width = quantity(cursor)?;
     let precision = if peek(cursor).is_some_and(|character| character.value.0 == '.') {
         let _dot = advance(cursor);
@@ -194,11 +199,23 @@ fn parse_field(
 
 /// Parse decoded percent strings before translating the grammar's failures.
 pub(super) trait ParsePercent {
+    /// Consume exactly the leading flag run of one specification.
+    fn flags(&self, cursor: &mut Cursor<'_>) -> FormatFlags;
+
     /// Parse all conversions and retain their ordered argument consumption summary.
     fn parse_percent_string(&self, input: FormatInput<'_>) -> Result<ParsedFormat, Failure>;
 }
 
 impl<I: ryo_language::Instruments> ParsePercent for super::types::PercentGrammar<'_, I> {
+    fn flags(&self, cursor: &mut Cursor<'_>) -> FormatFlags {
+        std::iter::from_fn(|| {
+            let flag = flag(peek(cursor)?.value)?;
+            let _flag = advance(cursor);
+            Some(flag)
+        })
+        .collect()
+    }
+
     fn parse_percent_string(&self, input: FormatInput<'_>) -> Result<ParsedFormat, Failure> {
         self.instruments.measure_leaf(
             ryo_language::PointName::from(concat!(
@@ -225,7 +242,10 @@ impl<I: ryo_language::Instruments> ParsePercent for super::types::PercentGrammar
                         let _escaped = advance(&mut cursor);
                         continue;
                     }
-                    let parsed = parse_field(&mut cursor, FormatFieldOrdinal(fields.len()))?;
+                    let key = mapping_key(&mut cursor)?;
+                    let flags = self.flags(&mut cursor);
+                    let parsed =
+                        parse_field(&mut cursor, FormatFieldOrdinal(fields.len()), key, flags)?;
                     if matches!(parsed.field.argument, FormatArgument::Mapping(_)) {
                         summary.mapping_present = FormatProperty::Present;
                     } else {

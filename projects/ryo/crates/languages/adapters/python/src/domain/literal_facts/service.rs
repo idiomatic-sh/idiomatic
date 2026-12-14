@@ -1,6 +1,5 @@
 //! The `literal_facts` service: value readers and batch writers over the literals of the parser's tree. Every answer comes from the parser's own
-//! decoded payload (a number's value, a string's parts), never from reading the source spelling again; only the exactness of a
-//! float compares the digits written with the value.
+//! decoded payload except when inspecting a token envelope or comparing a float with its written digits.
 
 use super::interface::LiteralFacts;
 
@@ -24,6 +23,7 @@ use crate::domain::node::interface::NodeServicePort;
 use ryo_language::TreeRead as _;
 
 use crate::domain::node::types::SyntaxFile;
+use crate::domain::raw_format::types::{RawFormatBody, RawFormatToken};
 use crate::domain::syntax::constants::{
     BOOLEAN_SCALAR, BYTES_SCALAR, COMPLEX_SCALAR, ELLIPSIS_SCALAR, FLOAT_SCALAR, INTEGER_SCALAR,
 };
@@ -237,6 +237,36 @@ impl<I, G> LiteralWriter<I, G> {
 impl<I: ryo_language::Instruments, G: NodeServicePort> super::interface::WriteLiteralFacts
     for LiteralWriter<I, G>
 {
+    fn raw_body<'a>(&self, RawFormatToken(token): RawFormatToken<'a>) -> Option<RawFormatBody<'a>> {
+        let bytes = token.as_bytes();
+        let prefix = usize::from(matches!(bytes.first(), Some(b'r' | b'R' | b'u' | b'U')));
+        let quoted = token.get(prefix..)?;
+        let quote = *quoted.as_bytes().first()?;
+        if !matches!(quote, b'\'' | b'"') {
+            return None;
+        }
+        let width = if quoted
+            .as_bytes()
+            .get(..3)
+            .is_some_and(|first| first.iter().all(|byte| *byte == quote))
+        {
+            3
+        } else {
+            1
+        };
+        let end = quoted.len().checked_sub(width)?;
+        if end < width
+            || !quoted
+                .as_bytes()
+                .get(end..)?
+                .iter()
+                .all(|byte| *byte == quote)
+        {
+            return None;
+        }
+        quoted.get(width..end).map(RawFormatBody)
+    }
+
     fn string_tokens(
         &self,
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,

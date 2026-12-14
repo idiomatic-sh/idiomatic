@@ -1,7 +1,6 @@
 //! Parse preserved logical token spellings without decoding or concatenating bodies.
 use super::constants::INCOMPLETE;
 
-use super::types::{RawFormatBody, RawFormatToken};
 use super::types::{RawSegment, SegmentOrdinal};
 use crate::domain::format_syntax::types::FormatParseResult;
 use crate::domain::format_syntax::types::{ArgumentSelection, FlagSpelling};
@@ -12,39 +11,6 @@ use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::SyntaxFile;
 use ryo_language::{Dictionary, RawFormatFieldRow, Rows, SyntaxCompleteness};
 use ryo_language::{Missing, ReportText};
-
-/// Check the ordinary string-token envelope and borrow its raw body unchanged.
-impl<'a> From<RawFormatToken<'a>> for Option<RawFormatBody<'a>> {
-    fn from(RawFormatToken(token): RawFormatToken<'a>) -> Self {
-        let bytes = token.as_bytes();
-        let prefix = usize::from(matches!(bytes.first(), Some(b'r' | b'R' | b'u' | b'U')));
-        let quoted = token.get(prefix..)?;
-        let quote = *quoted.as_bytes().first()?;
-        if !matches!(quote, b'\'' | b'"') {
-            return None;
-        }
-        let width = if quoted
-            .as_bytes()
-            .get(..3)
-            .is_some_and(|first| first.iter().all(|byte| *byte == quote))
-        {
-            3
-        } else {
-            1
-        };
-        let end = quoted.len().checked_sub(width)?;
-        if end < width
-            || !quoted
-                .as_bytes()
-                .get(end..)?
-                .iter()
-                .all(|byte| *byte == quote)
-        {
-            return None;
-        }
-        quoted.get(width..end).map(RawFormatBody)
-    }
-}
 
 /// Write rows with the syntax reader and recorder selected for this worker.
 pub(super) struct RawFormatService<I, N> {

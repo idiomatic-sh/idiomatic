@@ -7,9 +7,7 @@ use super::constants::{
     UNMATCHED_KEY_PARENTHESES, UNSUPPORTED_FORMAT_CHARACTER, WIDTH_OR_PRECISION_TOO_LARGE,
 };
 
-use super::types::{
-    ArgumentSelection, FlagSpelling, FormatCharacter, FormatFlag, FormatFlags, FormatProperty,
-};
+use super::types::{ArgumentSelection, FlagSpelling, FormatFlag, FormatFlags, FormatProperty};
 use super::types::{
     DynamicInput, ErrorParts, FormatArgument, FormatParseResult, FormatQuantityMode,
     PercentOutcome, Summarized,
@@ -99,20 +97,6 @@ impl<'a> From<&'a FormatArgument> for ArgumentSelection<'a> {
         Self {
             kind: ryo_language::NameText::from(kind),
             key: ryo_language::NameText::from(key),
-        }
-    }
-}
-
-/// A non-flag starts the next part of the conversion specification.
-impl From<FormatCharacter> for Option<FormatFlag> {
-    fn from(character: FormatCharacter) -> Self {
-        match character.0 {
-            ' ' => Some(FormatFlag::Space),
-            '#' => Some(FormatFlag::Alternate),
-            '+' => Some(FormatFlag::Sign),
-            '-' => Some(FormatFlag::Left),
-            '0' => Some(FormatFlag::Zero),
-            _ => None,
         }
     }
 }

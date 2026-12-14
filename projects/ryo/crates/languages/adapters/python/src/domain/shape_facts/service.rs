@@ -24,6 +24,7 @@ use crate::domain::syntax::constants::{
 };
 use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::Kind;
+use crate::domain::tokens::types::Token;
 use ruff_python_ast::{
     AnyNodeRef, FStringPartRef, InterpolatedStringElement, InterpolatedStringElements, Number,
 };
@@ -339,7 +340,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> ShapeFactsService<I, G> {
                     );
                 }
             } else if let Kind::Token(token) = kind_of(bits)
-                && Option::<ShapeToken>::from(token).is_some()
+                && self.shape_token(token).is_some()
             {
                 let spelling = match file.table.decoded_of(*child) {
                     TokenText::Decoded(decoded) => decoded,
@@ -358,6 +359,36 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> ShapeFactsService<I, G> {
 }
 
 impl<I: ryo_language::Instruments, G: NodeServicePort> ShapeFacts for ShapeFactsService<I, G> {
+    /// Operators are meaningful; separators, redundant parentheses and lexical trivia are not.
+    fn shape_token(&self, token: Token) -> Option<ShapeToken> {
+        matches!(
+            token,
+            Token::Name
+                | Token::Plus
+                | Token::Minus
+                | Token::Star
+                | Token::Slash
+                | Token::Vbar
+                | Token::Amper
+                | Token::Less
+                | Token::Greater
+                | Token::Percent
+                | Token::Eqequal
+                | Token::Notequal
+                | Token::Lessequal
+                | Token::Greaterequal
+                | Token::Tilde
+                | Token::Circumflex
+                | Token::Leftshift
+                | Token::Rightshift
+                | Token::Doublestar
+                | Token::Doubleslash
+                | Token::At
+                | Token::Ellipsis
+        )
+        .then_some(ShapeToken(token))
+    }
+
     fn shapes(
         &self,
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,

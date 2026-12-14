@@ -4,6 +4,7 @@ use super::types::{LiteralPiece, StringValue};
 use crate::domain::literal_facts::types::Properties;
 use crate::domain::model::types::TextBuffer;
 use crate::domain::node::types::SyntaxFile;
+use crate::domain::raw_format::types::{RawFormatBody, RawFormatToken};
 use ruff_python_ast::AnyNodeRef;
 use ryo_language::{Flag, Position};
 
@@ -34,6 +35,9 @@ pub(crate) trait LiteralFacts {
 
 /// Stream one literal relation in syntax order for a requested file.
 pub(crate) trait WriteLiteralFacts {
+    /// Borrow an ordinary string's original body without its prefix and delimiters.
+    fn raw_body<'a>(&self, token: RawFormatToken<'a>) -> Option<RawFormatBody<'a>>;
+
     /// The literal pieces of the f-string `node`, in the order they are written: its plain string parts and the literal text between
     /// the interpolations of its f-string parts (a format spec's pieces are its interpolation's, not the string's).
     fn fragments<'n>(&self, node: AnyNodeRef<'n>, on_piece: impl FnMut(LiteralPiece<'n>));
