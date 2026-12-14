@@ -6,7 +6,9 @@ use crate::connection::interface::{FactSource, Fillers};
 /// Receives a borrowed provider model while the parser's file state lives.
 pub trait ParsedVisitServicePort<W: Fillers> {
     /// Lend one parsed file. The borrow of the model can end before its contents expire.
-    fn visit(&mut self, file: ParsedFile<'_, '_, W>);
+    fn visit<'file>(&mut self, file: ParsedFile<'file, W::Instruments, &mut W::File<'file>>)
+    where
+        W: 'file;
 }
 
 /// Engine-facing consumer of a file with its lazy fact source bound.

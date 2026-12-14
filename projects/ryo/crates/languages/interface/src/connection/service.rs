@@ -78,7 +78,10 @@ where
     I: Instruments,
     V: FileVisit<Instruments = I>,
 {
-    fn visit(&mut self, file: ParsedFile<'_, '_, W>) {
+    fn visit<'file>(&mut self, file: ParsedFile<'file, W::Instruments, &mut W::File<'file>>)
+    where
+        W: 'file,
+    {
         let mut facts = FileSource::<W, I> {
             file: file.model,
             instruments: self.instruments,

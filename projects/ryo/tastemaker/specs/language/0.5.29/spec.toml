@@ -2064,7 +2064,7 @@ where
 {
     type Model<'a> = () where Self: 'a;
 
-    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError> {
         let bytes: &[u8] = request.source.into();
         let builder = &mut self.writer;
         builder.begin();
@@ -2500,7 +2500,7 @@ impl<W> SyntaxFake<W> {
 impl<I: ryo_language::Instruments, W: TreeWriteServicePort<I>> SyntaxOutboundPort<I> for SyntaxFake<W> {
     type Model<'a> = () where Self: 'a;
 
-    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError> {
         let bytes: &[u8] = request.source.into();
         let builder = &mut self.writer;
         builder.begin();
@@ -13573,7 +13573,7 @@ where
 {
     type Model<'a> = () where Self: 'a;
 
-    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError> {
         let bytes: &[u8] = request.source.into();
         let builder = &mut self.writer;
         builder.begin();
@@ -17044,7 +17044,7 @@ where
 {
     type Model<'a> = () where Self: 'a;
 
-    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError> {
         let bytes: &[u8] = request.source.into();
         let builder = &mut self.writer;
         builder.begin();
@@ -17194,7 +17194,7 @@ impl<W> SyntaxFake<W> {
 impl<I: ryo_language::Instruments, W: TreeWriteServicePort<I>> SyntaxOutboundPort<I> for SyntaxFake<W> {
     type Model<'a> = () where Self: 'a;
 
-    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError> {
         let bytes: &[u8] = request.source.into();
         let builder = &mut self.writer;
         builder.begin();
@@ -17882,7 +17882,7 @@ where
 {
     type Model<'a> = () where Self: 'a;
 
-    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError> {
         let bytes: &[u8] = request.source.into();
         let builder = &mut self.writer;
         builder.begin();
@@ -18032,7 +18032,7 @@ impl<W> SyntaxFake<W> {
 impl<I: ryo_language::Instruments, W: TreeWriteServicePort<I>> SyntaxOutboundPort<I> for SyntaxFake<W> {
     type Model<'a> = () where Self: 'a;
 
-    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError> {
         let bytes: &[u8] = request.source.into();
         let builder = &mut self.writer;
         builder.begin();
@@ -18562,7 +18562,7 @@ where
 {
     type Model<'a> = () where Self: 'a;
 
-    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError> {
         let bytes: &[u8] = request.source.into();
         let builder = &mut self.writer;
         builder.begin();
@@ -18712,7 +18712,7 @@ impl<W> SyntaxFake<W> {
 impl<I: ryo_language::Instruments, W: TreeWriteServicePort<I>> SyntaxOutboundPort<I> for SyntaxFake<W> {
     type Model<'a> = () where Self: 'a;
 
-    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError> {
         let bytes: &[u8] = request.source.into();
         let builder = &mut self.writer;
         builder.begin();
@@ -19399,7 +19399,7 @@ where
 {
     type Model<'a> = () where Self: 'a;
 
-    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError> {
         let bytes: &[u8] = request.source.into();
         let builder = &mut self.writer;
         builder.begin();
@@ -19549,7 +19549,7 @@ impl<W> SyntaxFake<W> {
 impl<I: ryo_language::Instruments, W: TreeWriteServicePort<I>> SyntaxOutboundPort<I> for SyntaxFake<W> {
     type Model<'a> = () where Self: 'a;
 
-    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError> {
         let bytes: &[u8] = request.source.into();
         let builder = &mut self.writer;
         builder.begin();
@@ -20236,7 +20236,7 @@ where
 {
     type Model<'a> = () where Self: 'a;
 
-    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError> {
         let bytes: &[u8] = request.source.into();
         let builder = &mut self.writer;
         builder.begin();
@@ -20386,7 +20386,7 @@ impl<W> SyntaxFake<W> {
 impl<I: ryo_language::Instruments, W: TreeWriteServicePort<I>> SyntaxOutboundPort<I> for SyntaxFake<W> {
     type Model<'a> = () where Self: 'a;
 
-    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError> {
         let bytes: &[u8] = request.source.into();
         let builder = &mut self.writer;
         builder.begin();

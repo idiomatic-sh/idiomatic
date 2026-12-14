@@ -24,7 +24,7 @@ impl<I, W> Syntax{{ library | pascal }}Adapter<I, W> {
 impl<I: Instruments, W: TreeWriteServicePort<I>> SyntaxOutboundPort<I> for Syntax{{ library | pascal }}Adapter<I, W> {
     type Model<'a> = compile_error!("TM: choose (), owned file data or borrowed file data without dependencies") where Self: 'a;
 
-    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError> {
         self.writer.begin();
         let result: Result<Self::Model<'a>, WalkError> = compile_error!(
             "TM: parse request.source with {{ library }} under the injected instruments, respecting request.path and request.fields. Write events and recoverable diagnostics to self.writer"
@@ -69,7 +69,7 @@ where
 {
     type Model<'a> = () where Self: 'a;
 
-    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError> {
         let bytes: &[u8] = request.source.into();
         let builder = &mut self.writer;
         builder.begin();
@@ -140,7 +140,7 @@ where
 {
     type Model<'a> = () where Self: 'a;
 
-    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError> {
         let bytes: &[u8] = request.source.into();
         let builder = &mut self.writer;
         builder.begin();
@@ -207,7 +207,7 @@ where
 {
     type Model<'a> = &'a [u8] where Self: 'a;
 
-    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError> {
         let bytes: &[u8] = request.source.into();
         let builder = &mut self.writer;
         builder.begin();
@@ -323,7 +323,7 @@ where
     I: ryo_language::Instruments,
     W: TreeWriteServicePort<I>,
 {
-    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> { todo!() }
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError> { todo!() }
 }
 '''
 then.findings = [

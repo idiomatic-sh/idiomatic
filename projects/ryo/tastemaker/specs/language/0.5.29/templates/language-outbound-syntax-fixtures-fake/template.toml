@@ -19,7 +19,7 @@ impl<W> SyntaxFake<W> {
 impl<I: Instruments, W: TreeWriteServicePort<I>> SyntaxOutboundPort<I> for SyntaxFake<W> {
     type Model<'a> = () where Self: 'a;
 
-    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError> {
         self.writer.begin();
         compile_error!("TM: write the test tree for this request through the supplied writer");
         Ok(ParsedFile { request, tree: self.writer.finished(), model: () })
@@ -55,7 +55,7 @@ impl<W> SyntaxFake<W> {
 impl<I: ryo_language::Instruments, W: TreeWriteServicePort<I>> SyntaxOutboundPort<I> for SyntaxFake<W> {
     type Model<'a> = () where Self: 'a;
 
-    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError> {
         let bytes: &[u8] = request.source.into();
         let builder = &mut self.writer;
         builder.begin();
@@ -106,7 +106,7 @@ impl<W> SyntaxFake<W> {
 impl<I: ryo_language::Instruments, W: TreeWriteServicePort<I>> SyntaxOutboundPort<I> for SyntaxFake<W> {
     type Model<'a> = () where Self: 'a;
 
-    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError> {
         let bytes: &[u8] = request.source.into();
         let builder = &mut self.writer;
         builder.begin();
@@ -153,7 +153,7 @@ impl<W> SyntaxFake<W> {
 impl<I: ryo_language::Instruments, W: TreeWriteServicePort<I>> SyntaxOutboundPort<I> for SyntaxFake<W> {
     type Model<'a> = () where Self: 'a;
 
-    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError> {
+    fn read<'a>(&'a mut self, request: WalkRequest<'a>) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError> {
         let bytes: &[u8] = request.source.into();
         let builder = &mut self.writer;
         builder.begin();
