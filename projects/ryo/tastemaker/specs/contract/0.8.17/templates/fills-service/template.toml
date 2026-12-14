@@ -125,7 +125,8 @@ where
     fn coverage(&self, relation: Relation) -> Coverage {
         match relation {
             Relation::Comment | Relation::Reference => Coverage::Answers,
-            Relation::WorkspaceMember => Coverage::Elsewhere,
+            Relation::AnalyzedSource | Relation::WorkspaceMember => Coverage::Elsewhere,
+            Relation::Visibility => Coverage::Absent(AbsenceCause::NotCode),
             _ => Coverage::Absent(AbsenceCause::NotYetRead),
         }
     }
@@ -199,7 +200,8 @@ where
     fn coverage(&self, relation: Relation) -> Coverage {
         match relation {
             Relation::Comment | Relation::Reference => Coverage::Answers,
-            Relation::WorkspaceMember => Coverage::Elsewhere,
+            Relation::AnalyzedSource | Relation::WorkspaceMember => Coverage::Elsewhere,
+            Relation::Visibility => Coverage::Absent(AbsenceCause::NotCode),
             _ => Coverage::Absent(AbsenceCause::NotYetRead),
         }
     }

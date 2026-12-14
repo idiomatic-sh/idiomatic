@@ -1,6 +1,5 @@
-description = "The walk use case owns the provider’s optional `Semantics` implementation."
-why = "The rule checks that any explicit implementation of `Semantics` lives in `src/inbound/use_cases/walk/semantics.rs`. This keeps optional file relations beside the walk that supplies them."
-
+description = "Typed relation readers own language semantics."
+why = "The old Semantics extension point is gone. A second dispatch path would bypass the worker and its evidence."
 query = '''
 let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
 let tree-tokens = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span", l."text" as "text" from "syntax-tree" as l where l."text" != "";
@@ -26,16 +25,13 @@ let trait-paths = select l."impl" as "impl", l."file" as "file", r."id" as "path
 let trait-names = select l."impl" as "impl", l."file" as "file", r."name" as "trait" from trait-paths as l join path-names as r on l."pathnode" = r."pathnode";
 let semantic-impls = select * from trait-names where trait = "Semantics";
 let semantic-files = project(from=semantic-impls, columns=["file"]);
-let placed = select * from semantic-files where glob_any(file, "{**/inbound/use_cases/walk/semantics.rs}");
-let misplaced = difference(left=semantic-files, right=placed);
-let misplaced-rows = extend(from=misplaced, values={"problem": "implements `Semantics` outside the parse contract's `semantics.rs`"});
-emit misplaced-rows subject "file" key("problem");
+emit semantic-files subject "file" key("file");
 '''
 
 [diagnostic]
 primary = "file"
-message = "this file {problem}"
-help = "Move the parse contract's `impl Semantics<…>` block, over the language's own model type, with the imports only it uses, into `src/inbound/use_cases/walk/semantics.rs`, declared `mod semantics;` in `contracts/parse.rs`; `Parse::semantics` answers `Some(self)`. An ignore is not legitimate here: the placement is the one shape every language has."
+message = "This provider still implements the obsolete Semantics contract."
+help = "Bind the typed relation reader to the worker through readers/fills/factory.rs."
 
 [given]
 include = ['**/*.rs']
@@ -47,6 +43,11 @@ edition = "2024"
 '''
 
 [[scenarios]]
+id = 'typed-reader'
+scenario = 'A typed reader owns a relation.'
+given.files.'src/inbound/use_cases/walk/use_case.rs' = 'impl Fillers for Worker {}'
+
+[[scenarios]]
 id = 'semantics-in-parse-semantics'
 scenario = 'The parse contract implements Semantics in its semantics.rs.'
 given.files.'src/inbound/use_cases/walk/semantics.rs' = '''
@@ -56,6 +57,7 @@ use super::use_case::WalkUseCaseImpl;
 
 impl ryo_language::Semantics<()> for WalkUseCaseImpl {}
 '''
+then.findings = [{ path = 'src/inbound/use_cases/walk/semantics.rs' }]
 
 [[scenarios]]
 id = 'semantics-in-contract'

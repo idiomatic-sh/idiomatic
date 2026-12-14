@@ -547,87 +547,36 @@ pub(crate) fn new<I: Instruments>(instruments: I) -> impl ProjectUseCase {
 // src/inbound/use_cases/walk/factory.rs
 pub(crate) fn new<I, S, L, V>(
     instruments: I,
-    parts: ryo_language::WalkWorkerParts<S, L, V>,
+    parts: (S, L, V),
 ) -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>
 where
     I: ryo_language::Instruments,
-    S: ryo_language::walk::interface::SyntaxOutboundPort<I>,
+    S: ryo_language::walk::interface::SyntaxOutboundPort<I> + 'static,
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    V: ryo_language::FillDispatch<Recorder = I, Syntax = S>,
+    V: super::readers::fills::interface::FillsServicePort<I>,
 {
-    let ryo_language::WalkWorkerParts { parser, language, fills } = parts;
+    let (parser, language, fills) = parts;
     let ports = super::use_case::WalkPorts { syntax: parser, instruments, language, fills };
     super::use_case::WalkProviderService::new(ports)
 }
 ```
 
-The consumer owns these contracts. `WalkDependenciesServicePort` describes the caller’s choices. Its associated `Bound` type uses Rust’s `From` constructor to bind those choices and a tuple of private factory functions once. No operation accepts another service. The provider passes function items under static dispatch. The concrete types never appear in the caller’s API.
+The provider offers four constructors to the caller. Three objects reach the walk. The syntax service is a dependency of the readers that need it. Construct it once and give those readers to the fills factory. The typed tuple is private to the construction step.
 
 ```rust
-pub struct WalkWorkerParts<P, L, F> {
-    pub parser: P,
-    pub language: L,
-    pub fills: F,
-}
-pub trait WalkDependenciesServicePort<I: Instruments>: Sized {
-    type Writer: TreeWriteServicePort<I>;
-    type Cells: Cells;
-    type Catalog: Catalog;
-    type Syntax<S: SyntaxServicePort>: SyntaxServicePort;
-    type Bound<B: WalkBuildersServicePort<I, Self>>: From<(Self, B)> + BoundWalkServicePort<I>;
-}
-
-pub trait WalkBuildersServicePort<I: Instruments, D: WalkDependenciesServicePort<I>> {
-    type Parser: walk::interface::SyntaxOutboundPort<I>;
-    type Language: walk::interface::LanguageServicePort + Send + Sync + 'static;
-    type Syntax: SyntaxServicePort;
-    type Fills: FillDispatch<Recorder = I, Syntax = Self::Parser>;
-    fn parser(&self) -> &impl Fn(I, D::Writer) -> Self::Parser;
-    fn language(&self) -> &impl Fn(I) -> Self::Language;
-    fn syntax(&self) -> &impl Fn(I, D::Cells) -> Self::Syntax;
-    fn fills(&self) -> &impl Fn(I, D::Catalog, D::Syntax<Self::Syntax>) -> Self::Fills;
-}
-
-pub trait BoundWalkServicePort<I: Instruments> {
-    type Parser: walk::interface::SyntaxOutboundPort<I>;
-    type Language: walk::interface::LanguageServicePort + Send + Sync + 'static;
-    type Fills: FillDispatch<Recorder = I, Syntax = Self::Parser>;
-    fn parts(&self) -> WalkWorkerParts<Self::Parser, Self::Language, Self::Fills>;
-}
-pub trait WalkFactoryServicePort: Send + Sync + 'static {
-    type Worker: WalkProviderServicePort;
-    fn worker(&self) -> Self::Worker;
-}
-impl<F, T> WalkFactoryServicePort for F
-where
-    F: Fn() -> T + Send + Sync + 'static,
-    T: WalkProviderServicePort,
-{
-    type Worker = T;
-    fn worker(&self) -> T {
-        self()
-    }
-}
-```
-
-The proposed shared implementation places the builders trait on the tuple in the order shown in `build_walk`. The edge can use all four factories or supply its own components. This example replaces the parser. The default fill factory fixes its parser type to the default builder’s output. The edge therefore also binds a reader factory for the selected parser type. This factory can reuse the generic reader implementation when it accepts that model. It creates no second parser. The caller owns the writer, cells, catalog, visit and scratch factories.
-
-```rust
-fn parts(&self) -> WalkWorkerParts<Self::Parser, Self::Language, Self::Fills> {
+// Inside the caller's proposed bound selector.
+fn parts(&self) -> (Self::Parser, Self::Language, Self::Fills) {
     let kit = self.kit.clone();
-    let parser = test_parser::factory::new(kit.clone(), self.writer.create());
+    let parser = (self.builders.parser())(kit.clone(), self.writer.create());
     let language = (self.builders.language())(kit.clone());
     let syntax = (self.builders.syntax())(kit.clone(), self.cells.create());
-    let fills = (self.reader_factory)(kit.clone(), self.catalog.create(), syntax);
-    WalkWorkerParts {
-        parser,
-        language,
-        fills,
-    }
+    let readers = self.readers.create(kit.clone(), syntax);
+    let fills = (self.builders.fills())(kit, readers);
+    (parser, language, fills)
 }
 ```
 
-The shared crate now owns `WalkFactoryServicePort`. The builder tuple and bound worker parts remain proposed contracts. The proof used a simplified catalog and operation bodies. The edge still needs to select the parser and related services through the worker dependencies.
+The shared crate provides [`WalkFactoryServicePort`](../../../../projects/ryo/crates/languages/interface/src/walk/interface.rs). The selector in this example and the shared parser contract remain proposals. A provider's private readers depend on its file view. A replacement parser must support that view or be paired with compatible readers.
 
 ## Fill dispatch
 
@@ -688,88 +637,45 @@ The walk requires `readers.rs`, `readers/fills.rs` and four files under `readers
 
 ### Target dispatch contract
 
-This sketch describes a proposed worker contract. The current [`FillDispatch`](../../../../projects/ryo/crates/languages/interface/src/connection/interface.rs) operates on individual relation items. The generated worker example still needs alignment with the existing `Fillers` methods before migration.
-
-The walk's `readers/fills` implements only the provider side of this contract. The project use case has no such dependency. The reader exposes `pub(crate) mod factory;` and keeps `mod service;` private. Here `Catalog` denotes the catalog contract supplied by the worker dependencies.
+The walk implements [`Fillers`](../../../../projects/ryo/crates/languages/interface/src/connection/interface.rs). Its reader service stores the kit and the set of typed readers selected at construction. `FillDispatch` and `KeyedFillDispatch` are the existing operations on individual reader items. The worker prepares a view only when the engine requests it.
 
 ```rust
-// Proposed shared language contract
-pub struct FillRequest<'visit, 'file: 'visit, I, M> {
-    pub file: &'visit ParsedFile<'file, I, M>,
-}
-pub trait FillDispatch {
-    type Recorder: Instruments;
-    type Syntax: SyntaxOutboundPort<Self::Recorder>;
-    type Index<'visit>: Default
-    where
-        Self: 'visit;
-    fn dispatch<'visit, 'file: 'visit>(
-        &mut self,
-        request: FillRequest<
-            'visit,
-            'file,
-            Self::Recorder,
-            <Self::Syntax as SyntaxOutboundPort<Self::Recorder>>::Model<'file>,
-        >,
-        demand: &RelationDemand,
-        index: &mut Self::Index<'visit>,
-    ) -> Result<FillRows, FillError>
-    where
-        Self: 'visit,
-        Self::Syntax: 'file;
-    fn reset_after_file(&mut self);
-}
-
-// src/inbound/use_cases/walk/readers/fills/interface.rs
-use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::{FillError, FillRequest, FillRows, RelationDemand};
-
-pub(crate) trait FillsServicePort: ryo_language::FillDispatch {
-    fn fill<'visit, 'file: 'visit>(
-        &mut self,
-        request: FillRequest<
-            'visit,
-            'file,
-            Self::Recorder,
-            <Self::Syntax as SyntaxOutboundPort<Self::Recorder>>::Model<'file>,
-        >,
-        demand: &RelationDemand,
-        index: &mut Self::Index<'visit>,
-    ) -> Result<FillRows, FillError>
-    where
-        Self: 'visit,
-        Self::Syntax: 'file;
-}
-
 // src/inbound/use_cases/walk/readers/fills/factory.rs
-pub(crate) fn new<P, I, C, S>(
-    instruments: I,
-    catalog: C,
-    syntax: S,
-) -> impl super::interface::FillsServicePort<Recorder = I, Syntax = P>
+//! Bind the worker's recorder and its typed relation readers.
+
+use super::interface::{FillsServicePort, RelationReadersServicePort};
+
+/// Construct a single dispatcher for the lifetime of this worker.
+pub(crate) fn new<I, R>(instruments: I, readers: R) -> impl FillsServicePort<I>
 where
-    P: ryo_language::walk::interface::SyntaxOutboundPort<I>,
     I: ryo_language::Instruments,
-    C: ryo_language::Catalog,
-    S: ryo_language::walk::interface::SyntaxServicePort,
+    R: RelationReadersServicePort<I>,
 {
-    super::service::FillsService::<P, I, C, S>::new(instruments, catalog, syntax)
+    super::service::FillsService::new(instruments, readers)
 }
 ```
 
-The engine visitor creates one empty index for this visit. The engine decides which demands survive screening. Each dispatch takes a short mutable borrow of that index and reads the same parsed file. A provider that has no use for an index sets `Index<'visit> = ()`. A provider that indexes borrowed syntax can use a lazily initialized index containing references to the model. The index drops before the model, even when a read fails. Neither can escape to the next visit.
+The [interface template](../../../../projects/ryo/tastemaker/specs/contract/0.8.17/templates/fills-interface/template.toml) declares the supported relations once. The following example expands the comment operation for a provider that reads comments. The caller supplies the current file view, dictionary, demand and row sink. The service owns recorder and reader selection.
 
 ```rust
-// Inside the engine visitor. F is the configured reader type.
-let mut index = F::Index::default();
-for demand in &self.pending {
-    let request = FillRequest { file: &file };
-    let rows = self.reader.dispatch(request, demand, &mut index)?;
-    self.output.record(rows);
+// Inside the implementation of FillsServicePort<I>.
+fn comment(
+    &self,
+    file: &mut RelationFile<'_, I>,
+    words: &mut Dictionary<I>,
+    demand: &Demand,
+    rows: &mut impl Rows<<ryo_language::Comment as RelationsItem>::Row>,
+) -> Fill {
+    let start = self.instruments.enter(PointName::from(concat!(module_path!(), "::comment")));
+    let answer = self.readers.comment().filled(file, words, demand, rows);
+    self.instruments.leave(start, &[]);
+    answer
 }
 ```
 
-The reader’s associated syntax type must match the selected parser exactly. A different model requires a reader that understands it. The engine does not inspect the model.
+A keyed reader uses `filled_keyed` to preserve indexed lookup and fallback. Return the reader's evidence unchanged. Stream rows directly to the existing sink. Keep needed scratch and temporary file views inside the visit. Avoid building a second parser, a second reader graph or an intermediate table.
+
+The [service test](../../../../projects/ryo/tastemaker/specs/contract/0.8.17/templates/fills-test/template.toml) checks the same coverage table against the service and the linked worker. The cases distinguish a supported relation, one delegated to another subsystem and an absent relation with an exact cause. A measured comment read checks every pinned row and requires a single dispatch on the worker's recorder and none on storage. The replay must attribute the measured call to the source that implements it.
 
 ## Additional services and readers
 

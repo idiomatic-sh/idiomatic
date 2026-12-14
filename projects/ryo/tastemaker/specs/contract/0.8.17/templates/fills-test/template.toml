@@ -7,7 +7,8 @@ content = '''
 use super::interface::FillsServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{Coverage, Relation};
+use crate::domain::relations::collections::relations::fixtures::contract::{Source, check_with};
+use ryo_language::{Comment, Coverage, Relation, RelationsItem as _};
 
 type Input = Relation;
 type Value = Coverage;
@@ -37,7 +38,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn check<I: ryo_language::Instruments>(service: &impl FillsServicePort<I>) {
-    assert_eq!(service.coverage(Relation::Comment), Coverage::Answers);
+    run(CASES, Word::Succeeds, |input| Ok(service.coverage(input)));
     assert_eq!(
         service.coverage(Relation::AnalyzedSource),
         Coverage::Elsewhere
@@ -62,18 +63,17 @@ fn measured_dispatch() {
         env!("CARGO_CRATE_NAME"),
         "::inbound::use_cases::walk::readers::fills::service::comment"
     ));
-    let expected = crate::fixtures::expected()
-        .relations
-        .into_iter()
-        .find(|fixture| fixture.relation == "comment")
-        .expect("the pinned comment fixture");
-    let bind =
-        compile_error!("TM: supply the production worker fixture that reads and decodes comments");
-    let reader = bind(point.worker(), point.storage());
-    let actual = point
-        .verify_once(|| reader.reading(expected.source))
-        .expect("one comment dispatch on the selected worker");
-    assert_eq!(actual, expected.reading);
+    let reader = crate::fixtures::reading::new(point.worker(), point.storage());
+    let source = Source::fixture(
+        compile_error!("TM: name the pinned comment fixture"),
+        compile_error!("TM: include the matching source bytes"),
+    );
+    let count = check_with(source, Comment::kinds(), |path, bytes| {
+        point
+            .verify_once(|| reader.read_at::<Comment>(path, bytes))
+            .expect("one comment dispatch on the selected worker")
+    });
+    assert_eq!(count, compile_error!("TM: supply the independent row count"));
 }
 {% else -%}
 fn check() {}
@@ -124,7 +124,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn check<I: ryo_language::Instruments>(service: &impl FillsServicePort<I>) {
-    assert_eq!(service.coverage(Relation::Comment), Coverage::Answers);
+    run(CASES, Word::Succeeds, |input| Ok(service.coverage(input)));
     assert_eq!(
         service.coverage(Relation::AnalyzedSource),
         Coverage::Elsewhere

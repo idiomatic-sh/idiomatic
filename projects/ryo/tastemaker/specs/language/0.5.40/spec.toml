@@ -1555,7 +1555,8 @@ where
     fn coverage(&self, relation: Relation) -> Coverage {
         match relation {
             Relation::Comment | Relation::Reference => Coverage::Answers,
-            Relation::WorkspaceMember => Coverage::Elsewhere,
+            Relation::AnalyzedSource | Relation::WorkspaceMember => Coverage::Elsewhere,
+            Relation::Visibility => Coverage::Absent(AbsenceCause::NotCode),
             _ => Coverage::Absent(AbsenceCause::NotYetRead),
         }
     }
@@ -1596,7 +1597,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn check<I: ryo_language::Instruments>(service: &impl FillsServicePort<I>) {
-    assert_eq!(service.coverage(Relation::Comment), Coverage::Answers);
+    run(CASES, Word::Succeeds, |input| Ok(service.coverage(input)));
     assert_eq!(
         service.coverage(Relation::AnalyzedSource),
         Coverage::Elsewhere

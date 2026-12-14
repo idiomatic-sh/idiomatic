@@ -16,7 +16,6 @@ templates = [
   { alias = "subconcept-module", template = "idiomatic.arch/part-module@0.1.0", file = "concepts/{subconcept:dir}.rs", count = { min = 0 }, description = "Module file of one private sub-concept." },
   { template = "contract", file = "use_case.rs", params = { lang = { param = "lang" }, trait = { param = "trait" } }, description = "The contract's body: the struct that implements the engine's trait, imported by its path." },
   { template = "contract-test", file = "use_case_test.rs", description = "The language's own cases of the contract, through the engine's current entry points, in the one test shape." },
-  { template = "semantics", file = "semantics.rs", count = { min = 0 }, params = { trait = { param = "trait" } }, description = "The walk use case may supply optional relation implementations in `semantics.rs`." },
   { template = "idiomatic.arch/constants@0.1.0", alias = "contract-constants", file = "constants.rs", count = { min = 0 }, description = "The words the contract's code uses: no literal sits in code." },
   { template = "reader-list", file = "readers.rs", params = { trait = { param = "trait" } }, count = { when = { condition = "readers" }, then = 1, else = 0 }, description = "The list of the contract's reader concepts, one module each, when it has readers." },
   { template = "reader-module", file = "readers/{concept:dir}.rs", exclude = ["readers/fills.rs"], count = { min = 0 }, description = "One reader concept's module file." },
@@ -33,6 +32,7 @@ templates = [
   { template = "reader-fixtures", file = "readers/{concept}/fixtures.rs", exclude = ["readers/fills/**"], count = { min = 0 }, description = "The concept's test support, declared under the fixtures gate." },
 ]
 rules = [
+  { rule = "measured-dispatch", include = ["readers/fills/service_test.rs"], description = "Prove the production read on the worker and compare independently pinned rows." },
   { alias = "reader-declarations", rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "reader-module" }, { placed-by = "fills-module" }], params = { case-table = "refused" }, description = "A reader module declares its roles only." },
   { alias = "fixture-group-rows", rule = "idiomatic.arch/unit-cases@0.2.0", include = [{ placed-by = "fixture-group-cases" }], description = "Require successful examples in every group." },
   { alias = "fixture-group-run", rule = "idiomatic.arch/test-runners-match-rows@0.1.0", include = [{ placed-by = "fixture-group-cases" }], description = "Run each kind of case in the group." },
@@ -44,7 +44,7 @@ rules = [
   { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = [{ placed-by = "additional-component-construction" }, { placed-by = "fills-factory" }], description = "Fill each additional service constructor." },
   { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["factory.rs", "readers/*/interface.rs", "readers/*/service.rs", "readers/*/service_test.rs", "use_case.rs", "use_case_test.rs"], description = "Fill each required Rust slot in this role." },
   { rule = "contract-implements", include = ["use_case.rs"], params = { trait = { param = "trait" } }, description = "The contract file imports the trait its `trait` param names and implements it in an `impl <Trait> for`." },
-  { rule = "semantics-in-parse", include = ["*.rs", "**/*.rs"], description = "A language implements `ryo_language::Semantics` only in the walk use case’s `semantics.rs`." },
+  { rule = "obsolete-semantics", include = ["*.rs", "**/*.rs"], description = "Typed relation readers own provider semantics." },
   { rule = "contract-fills-buffers", include = ["use_case.rs"], description = "A method of the contract that takes a file never returns an owned heap value: the engine owns the per-file buffers and the language fills them." },
   { rule = "idiomatic.arch/hollow-artifacts@0.1.0", include = ["*.rs"], description = "No file of a part is only comments and imports, and no type in it is an empty placeholder." },
   { rule = "idiomatic.arch/validation-at-edges@0.1.0", include = ["*.rs"], exclude = ["schemas.rs", "*_test.rs"], description = "A `TryFrom`, an `impl FromStr` or a fallible constructor is written only in a schemas.rs." },
@@ -245,7 +245,8 @@ where
     fn coverage(&self, relation: Relation) -> Coverage {
         match relation {
             Relation::Comment | Relation::Reference => Coverage::Answers,
-            Relation::WorkspaceMember => Coverage::Elsewhere,
+            Relation::AnalyzedSource | Relation::WorkspaceMember => Coverage::Elsewhere,
+            Relation::Visibility => Coverage::Absent(AbsenceCause::NotCode),
             _ => Coverage::Absent(AbsenceCause::NotYetRead),
         }
     }
@@ -286,7 +287,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn check<I: ryo_language::Instruments>(service: &impl FillsServicePort<I>) {
-    assert_eq!(service.coverage(Relation::Comment), Coverage::Answers);
+    run(CASES, Word::Succeeds, |input| Ok(service.coverage(input)));
     assert_eq!(
         service.coverage(Relation::AnalyzedSource),
         Coverage::Elsewhere
@@ -2532,3 +2533,20 @@ given.params = { lang = "sibling", trait = "ryo_language::project::interface::Pr
 given.files.'sibling/src/inbound/use_cases/project/readers/fills/service.rs' = 'pub(crate) struct FillsService;'
 then.only = ["idiomatic.ryo/contract/fills-service#count"]
 then.findings = [{ rule = "idiomatic.ryo/contract/fills-service#count", path = "sibling/src/inbound/use_cases/project" }]
+
+[[scenarios]]
+id = "obsolete-semantics-file"
+scenario = "A second optional dispatch module cannot bypass the typed worker readers."
+given.files.'src/inbound/use_cases/walk/semantics.rs' = 'pub(crate) struct SideChannel;'
+then.only = ["idiomatic.ryo/contract#closed"]
+then.findings = [{ rule = "idiomatic.ryo/contract#closed", path = "src/inbound/use_cases/walk/semantics.rs" }]
+
+[[scenarios]]
+id = "walk-rejects-empty-dispatch-test"
+scenario = "A test with the expected name must run a measured read and check the rows."
+given.files.'src/inbound/use_cases/walk/readers/fills/service_test.rs' = '''
+#[test]
+fn measured_dispatch() {}
+'''
+then.only = ["idiomatic.ryo/contract/measured-dispatch"]
+then.findings = [{ rule = "idiomatic.ryo/contract/measured-dispatch", path = "src/inbound/use_cases/walk/readers/fills/service_test.rs" }]

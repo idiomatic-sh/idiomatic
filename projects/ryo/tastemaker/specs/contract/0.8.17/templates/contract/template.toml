@@ -232,8 +232,6 @@ impl<I> ProjectUseCaseImpl<I> {
 }
 
 impl<I: Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
-    // A provider with specialized row policies binds its worker here and at registration.
-    type Worker<Kit: Instruments> = Kit;
     type Derived = compile_error!("TM: specify the derived project state");
     type PerFile = compile_error!("TM: specify the per-file project state");
 
@@ -257,7 +255,7 @@ impl<I: Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
         compile_error!("TM: resolve project entries and report consulted inputs and failures")
     }
 {% for relation in ["manifest_diagnostic", "module_identity", "project_namespace_membership", "package_dependency", "workspace_member", "source_dependency", "file_package", "analyzed_source"] %}
-    fn {{ relation }}<Worker: Instruments>(&self) -> Support<ManifestReader<{{ relation | pascal }}, Self::Derived, Self::Worker<Worker>>> {
+    fn {{ relation }}<Worker: Instruments>(&self) -> Support<ManifestReader<{{ relation | pascal }}, Self::Derived, Worker>> {
         compile_error!("TM: supply the {{ relation }} reader or document its reason for absence")
     }
 {% endfor %}
