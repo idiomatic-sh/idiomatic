@@ -30,17 +30,36 @@ pub enum Format {
 {%- if markdown == "offered" %}
     Markdown,
 {%- endif %}
+    #[value(skip)]
     Quiet,
 }
 
 #[derive(Clone, Copy, Debug, clap::Args)]
 pub{% if present["output-render"] | default(false) %}(crate){% endif %} struct FormatSwitch {
+    /// The format the answer is printed in.
+    #[arg(long, value_enum, default_value_t)]
     format: Format,
+    /// Print the answer as one JSON document: `--format json`.
+    #[arg(long, conflicts_with = "format")]
     json: bool,
+    /// Print no answer; the exit code says how the command ended, and errors still go to stderr.
+    #[arg(short, long, conflicts_with_all = ["format", "json"])]
     quiet: bool,
 }
 
-compile_error!("TM: bind format, JSON and quiet options to the parser");
+impl FormatSwitch {
+    /// The format chosen.
+    #[must_use]
+    pub const fn format(self) -> Format {
+        if self.quiet {
+            Format::Quiet
+        } else if self.json {
+            Format::Json
+        } else {
+            self.format
+        }
+    }
+}
 
 pub fn present(
     format: Format,
