@@ -51,8 +51,8 @@ timeout-seconds = 3600
 [[tools]]
 id = "clippy-benches"
 groups = ["pr", "pr-test"]
-target = "**/benches/**"
-# Clippy bench targets whenever a PR edits any benchmark file.
+# One Git glob covers both benches/ and benchmarks/ because Git does not expand braces.
+target = "**/bench*[ek]s/**"
 run = ["bash", "-c", "set -o pipefail; clippy-sarif --version </dev/null >&2 && CARGO_BUILD_JOBS=6 cargo clippy --workspace --benches --all-features --locked --message-format=json -- --cap-lints warn | python3 ../../ci/scripts/checks/cargo_diagnostics.py | clippy-sarif"]
 output = "sarif"
 timeout-seconds = 3600

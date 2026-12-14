@@ -789,7 +789,6 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
             assert "--benches" not in " ".join(pr_clippy_tools[0]["run"]), product
             assert "--lib --bins --tests --examples" in " ".join(pr_clippy_tools[0]["run"]), product
             benches_clippy = product_tools["clippy-benches"]
-            assert benches_clippy["target"] == "**/benches/**", product
             assert {"pr", "pr-test"} <= set(benches_clippy["groups"]), product
             assert "--benches" in " ".join(benches_clippy["run"]), product
     for small in ("tastemaker", "asymptote"):
@@ -799,6 +798,21 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
     asymptote_machete = {t["id"]: t for t in tomllib.loads(read(ROOT / "projects/asymptote/asymptote.toml"))["tools"]}["cargo-machete"]
     tastemaker_machete = {t["id"]: t for t in tomllib.loads(read(ROOT / "projects/tastemaker/asymptote.toml"))["tools"]}["cargo-machete"]
     assert tastemaker_machete["run"] == asymptote_machete["run"]
+
+
+@pytest.mark.parametrize("product", ["ryo", "tastemaker"])
+def test_pr_bench_clippy_selects_every_tracked_benchmark(product: str) -> None:
+    """Check both benchmark layouts with the same Git pathspec semantics as Asymptote."""
+    root = ROOT / "projects" / product
+    tools = tomllib.loads(read(root / "asymptote.toml"))["tools"]
+    target = next(tool["target"] for tool in tools if tool["id"] == "clippy-benches")
+
+    def tracked(*globs: str) -> set[str]:
+        command = ["git", "ls-files", "--", *(f":(glob){glob}" for glob in globs)]
+        return set(subprocess.run(command, cwd=root, check=True, capture_output=True, text=True).stdout.splitlines())
+
+    expected = tracked("**/benches/**", "**/benchmarks/**")
+    assert tracked(target) == expected
 
 
 def test_every_asymptote_target_glob_is_valid_git_pathspec_matching_tracked_files() -> None:
