@@ -241,7 +241,7 @@ impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: Instruments,
     F: ryo_language::Files + Send + Sync,
-    C: ryo_language::ProjectContext + Send + Sync,
+    C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = compile_error!("TM: specify the derived project state");
     type PerFile = compile_error!("TM: specify the per-file project state");
@@ -545,7 +545,7 @@ impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::Files + Send + Sync,
-    C: ryo_language::ProjectContext + Send + Sync,
+    C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
     type PerFile = NoPerFileProject;
@@ -1416,7 +1416,7 @@ impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::Files + Send + Sync,
-    C: ryo_language::ProjectContext + Send + Sync,
+    C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
     type PerFile = NoPerFileProject;
@@ -1526,7 +1526,7 @@ impl<E, F, C> ProjectUseCase for ProjectUseCaseImpl<E, F, C>
 where
     E: ryo_language::Instruments,
     F: ryo_language::Files + Send + Sync,
-    C: ryo_language::ProjectContext + Send + Sync,
+    C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
     type PerFile = NoPerFileProject;
@@ -2062,7 +2062,7 @@ impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::Files + Send + Sync,
-    C: ryo_language::ProjectContext + Send + Sync,
+    C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
     type PerFile = NoPerFileProject;
@@ -2135,7 +2135,7 @@ impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::Files + Send + Sync,
-    C: ryo_language::ProjectContext + Send + Sync,
+    C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
     type PerFile = NoPerFileProject;

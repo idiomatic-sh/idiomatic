@@ -342,7 +342,7 @@ pub(crate) fn new<I, F, C>(
 where
     I: ryo_language::Instruments,
     F: ryo_language::Files + Send + Sync,
-    C: ryo_language::ProjectContext + Send + Sync,
+    C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     super::use_case::ProjectUseCaseImpl::new(instruments, dependencies.files, dependencies.context)
 }
@@ -554,7 +554,7 @@ fn build_project<I, F, C>(
 where
     I: Instruments,
     F: ryo_language::Files + Send + Sync,
-    C: ryo_language::ProjectContext + Send + Sync,
+    C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     crate::inbound::use_cases::project::factory::new(instruments, dependencies)
 }
