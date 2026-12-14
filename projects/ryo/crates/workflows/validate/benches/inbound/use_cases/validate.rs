@@ -37,7 +37,6 @@ use ryo_ryoql::{
 use ryo_table::{CellKind, Count, ShapeColumn};
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
 use ryo_validate::inbound::use_cases::validate::service::ValidationLanguagesService;
-use ryo_validate::inbound::use_cases::validate::use_case::{ValidatePorts, ValidateUseCaseImpl};
 use ryo_validate::outbound::check::factory::ryoql as check_adapter;
 use ryo_validate::outbound::judge::factory::plan as judge_adapter;
 use ryo_validate::{ValidateError, ValidateReport, ValidateRequest};
@@ -671,7 +670,7 @@ impl<I: Instruments + 'static> ReplayCase<I> for ValidateReplay<I> {
         ) else {
             return Vec::new();
         };
-        let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
+        let validator = ryo_validate::factory::new(
             check_adapter(check, state.kit.clone()),
             judge_adapter(lower, state.kit.clone()),
             ValidationLanguagesService::new(language, state.kit.clone()),

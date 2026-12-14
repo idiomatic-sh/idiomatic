@@ -1,4 +1,4 @@
-//! Acceptance steps for the `validate` feature, driving [`ValidateUseCaseImpl`] over local fakes.
+//! Acceptance steps for the `validate` feature, driving the public validator over local fakes.
 
 #![expect(
     clippy::expect_used,
@@ -50,8 +50,9 @@ use ryo_ryoql::{
 use ryo_table::{CellKind, ColumnName};
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
 use ryo_validate::inbound::use_cases::validate::service::ValidationLanguagesService;
-use ryo_validate::inbound::use_cases::validate::use_case::{ValidateEnv, ValidateUseCaseImpl};
-use ryo_validate::{CheckPort, JudgePort, ValidateError, ValidateReport, ValidateRequest};
+use ryo_validate::{
+    CheckOutboundPort, JudgeOutboundPort, ValidateError, ValidateReport, ValidateRequest,
+};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -217,7 +218,7 @@ fn standalone_query(source: &str) -> RyoQlQuery {
     RyoQlQuery::try_from(QueryView::from(source)).expect("BDD query parses")
 }
 
-/// Scripted `CheckPort` fake for BDD scenarios.
+/// Scripted `CheckOutboundPort` fake for BDD scenarios.
 struct BddCheck {
     /// Shared cross-port call sequence log.
     log: Arc<Mutex<Vec<&'static str>>>,
@@ -229,7 +230,7 @@ struct BddCheck {
     place: Option<Attribution>,
 }
 
-impl CheckPort for BddCheck {
+impl CheckOutboundPort for BddCheck {
     fn check(&self, _request: QueryRequest) -> Result<CheckedQuery, CheckError> {
         self.log
             .lock()
@@ -266,7 +267,7 @@ impl CheckPort for BddCheck {
     }
 }
 
-/// Scripted or real `JudgePort` fake for BDD scenarios.
+/// Scripted or real `JudgeOutboundPort` fake for BDD scenarios.
 struct BddJudge {
     /// Shared cross-port call sequence log.
     log: Arc<Mutex<Vec<&'static str>>>,
@@ -278,7 +279,7 @@ struct BddJudge {
     observed: Arc<Mutex<Vec<(CheckedQuery, KindVocabularies)>>>,
 }
 
-impl JudgePort for BddJudge {
+impl JudgeOutboundPort for BddJudge {
     fn judge(
         &self,
         checked: &CheckedQuery,
@@ -361,15 +362,6 @@ impl LanguagePort for BddLanguage {
     }
 }
 
-/// Acceptance environment wiring the local BDD fakes.
-struct BddEnv;
-impl ValidateEnv for BddEnv {
-    type Check = BddCheck;
-    type Judge = BddJudge;
-    type Language = ValidationLanguagesService<BddLanguage, BddInstruments>;
-    type Instruments = BddInstruments;
-}
-
 /// Runs the configured scenario in `world` and captures verdict, log, and observed judge inputs.
 fn run_scenario(world: &mut Behavior) {
     let query = world
@@ -421,7 +413,7 @@ fn run_scenario(world: &mut Behavior) {
         log: Arc::clone(&log),
         kinds: KindVocabularies(world.kinds.clone()),
     };
-    let service = ValidateUseCaseImpl::<BddEnv>::new(
+    let service = ryo_validate::factory::new(
         check,
         judge,
         ValidationLanguagesService::new(language, BddInstruments),

@@ -6,7 +6,7 @@ engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
 image = "vec_rust"
 image_sha256 = "4831939a661d9f6b6c76b47b615864aefa4970633e5a1cafbff0ba9ad21bb96f"
 source = "crates/ruff_python_parser/src/parser/expression.rs"
-workload = "Validate ruff corpus rules through ValidateUseCase, CheckPort, and JudgePort."
+workload = "Validate ruff corpus rules through ValidateUseCase, CheckOutboundPort, and JudgeOutboundPort."
 
 [components]
 "validate.declarations" = "src/inbound/use_cases/validate/service.rs"

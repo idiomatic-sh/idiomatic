@@ -163,9 +163,7 @@ where
         instruments: kit.clone(),
     });
     let language = LanguagePortService::new(edge.registered.languages.clone(), kit.clone());
-    let validator = ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl::<
-        ryo_validate::inbound::use_cases::validate::use_case::ValidatePorts<_, _, _, I>,
-    >::new(
+    let validator = ryo_validate::factory::new(
         ryo_validate::outbound::check::factory::ryoql(check, kit.clone()),
         ryo_validate::outbound::judge::factory::plan(lower, kit.clone()),
         ValidationLanguagesService::new(language, kit.clone()),

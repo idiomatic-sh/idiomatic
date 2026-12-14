@@ -35,10 +35,9 @@ use ryo_ryoql::syntax::types::{Attribution, RyoQlQuery};
 use ryo_ryoql::{Check, CheckEnv, CheckService, CheckedQuery, QueryView, SyntaxEnv, SyntaxService};
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
 use ryo_validate::inbound::use_cases::validate::service::ValidationLanguagesService;
-use ryo_validate::inbound::use_cases::validate::use_case::{ValidatePorts, ValidateUseCaseImpl};
 use ryo_validate::outbound::check::factory::ryoql as check_adapter;
 use ryo_validate::outbound::judge::factory::plan as judge_adapter;
-use ryo_validate::{CheckPort, JudgePort, ValidateError, ValidateRequest};
+use ryo_validate::{CheckOutboundPort, JudgeOutboundPort, ValidateError, ValidateRequest};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -376,7 +375,7 @@ fn point_lower() -> LowerService<PointLowerEnv> {
 fn record_real_traces(kit: &TestInstruments, pts: &ExpectedPoints, all: &mut Vec<RecordedEvent>) {
     let check_svc = point_checker();
     let lower_svc = point_lower();
-    let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
+    let validator = ryo_validate::factory::new(
         check_adapter(check_svc, kit.clone()),
         judge_adapter(lower_svc, kit.clone()),
         ValidationLanguagesService::new(
@@ -474,7 +473,7 @@ fn record_scripted_traces(
         ]
         .into(),
     ));
-    let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
+    let validator = ryo_validate::factory::new(
         check_adapter(check_svc, kit.clone()),
         judge_adapter(scripted_lower, kit.clone()),
         ValidationLanguagesService::new(PointLanguage(KindVocabularies(Vec::new())), kit.clone()),
@@ -550,10 +549,10 @@ fn record_scripted_traces(
     all.extend(uncompilable_events);
 }
 
-/// Plain custom `CheckPort` with no instrumentation of its own, isolating validation and its resolver from adapter measurements.
+/// Plain custom `CheckOutboundPort` with no instrumentation of its own, isolating validation and its resolver from adapter measurements.
 struct PlainCheck(CheckService<PointCheckEnv>);
 
-impl CheckPort for PlainCheck {
+impl CheckOutboundPort for PlainCheck {
     fn check(&self, request: QueryRequest) -> Result<CheckedQuery, CheckError> {
         Check::check(&self.0, request)
     }
@@ -567,10 +566,10 @@ impl CheckPort for PlainCheck {
     }
 }
 
-/// Plain custom `JudgePort` with no instrumentation of its own.
+/// Plain custom `JudgeOutboundPort` with no instrumentation of its own.
 struct PlainJudge(Mutex<VecDeque<Result<JudgedQuery, PlanError>>>);
 
-impl JudgePort for PlainJudge {
+impl JudgeOutboundPort for PlainJudge {
     fn judge(
         &self,
         _checked: &CheckedQuery,
@@ -591,7 +590,7 @@ fn record_custom_port_traces(
     all: &mut Vec<RecordedEvent>,
 ) {
     let check_svc = point_checker();
-    let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
+    let validator = ryo_validate::factory::new(
         PlainCheck(check_svc),
         PlainJudge(Mutex::new(
             vec![
@@ -634,7 +633,7 @@ fn record_custom_port_traces(
     assert_eq!(
         ok_events.as_slice(),
         expected_ok.as_slice(),
-        "custom uninstrumented ports must still emit all success points via ValidateUseCaseImpl"
+        "custom uninstrumented ports must still emit all success points via the validator"
     );
     all.extend(ok_events);
 
@@ -665,7 +664,7 @@ fn record_custom_port_traces(
     assert_eq!(
         unknown_events.as_slice(),
         expected_unknown.as_slice(),
-        "custom uninstrumented ports must still emit locate via ValidateUseCaseImpl"
+        "custom uninstrumented ports must still emit locate via the validator"
     );
     all.extend(unknown_events);
 }
@@ -725,7 +724,7 @@ fn declaration_span_follows_the_resolver_recorder() {
     let root = Recorder::default();
     let detached = Recorder::default();
     let validate = |resolver_kit: Recorder| {
-        let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
+        let validator = ryo_validate::factory::new(
             PlainCheck(point_checker()),
             PlainJudge(Mutex::new(VecDeque::new())),
             ValidationLanguagesService::new(

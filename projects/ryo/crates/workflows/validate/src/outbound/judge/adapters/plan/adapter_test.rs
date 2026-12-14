@@ -5,7 +5,7 @@ use crate::outbound::check::fixtures::fake::NoopInstruments;
 use crate::outbound::judge::factory::plan as judge_factory;
 use crate::outbound::judge::fixtures::contract::check as check_contract;
 use crate::outbound::judge::fixtures::fake::{real_lower_service, sample_checked_query};
-use crate::outbound::judge::interface::JudgePort as _;
+use crate::outbound::judge::interface::JudgeOutboundPort as _;
 use ryo_operators::{LogicalProgram, OperatorFault, StepCount, StepNumber};
 use ryo_plan::{
     JudgedQuery, Lower, LowerRequest, Plan, PlanError, PlanLoweringError, StepNodes, UnknownKind,

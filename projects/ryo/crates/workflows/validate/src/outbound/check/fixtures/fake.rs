@@ -1,6 +1,6 @@
 //! The fake of the `check` port: what the core's tests stand in for it with.
 
-use super::super::interface::CheckPort;
+use super::super::interface::CheckOutboundPort;
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_operators::{OperatorCatalogService, OperatorName};
 use ryo_relations::{Catalog as _, CatalogService, NameRef, RelationLookup, RelationName};
@@ -100,13 +100,13 @@ pub(crate) enum CallStep {
     Kinds,
     /// `LanguagePort::connections`.
     Connections,
-    /// `CheckPort::check`.
+    /// `CheckOutboundPort::check`.
     Check,
-    /// `JudgePort::judge`.
+    /// `JudgeOutboundPort::judge`.
     Judge,
-    /// `CheckPort::locate`.
+    /// `CheckOutboundPort::locate`.
     Locate,
-    /// `CheckPort::summary`.
+    /// `CheckOutboundPort::summary`.
     Summary,
 }
 
@@ -168,7 +168,7 @@ pub(crate) enum LocatePolicy {
 
 /// Scripted fake together with handles for inspecting captured requests, locate counts, and words.
 pub(crate) struct ScriptedCheck {
-    /// The `CheckPort` fake instance.
+    /// The `CheckOutboundPort` fake instance.
     fake: CheckFake,
     /// Requests received by `check`.
     asked: Arc<Mutex<Vec<QueryRequest>>>,
@@ -373,7 +373,7 @@ pub(crate) struct CheckFake {
 }
 
 impl CheckFake {
-    /// Builds a genuine in-memory fake satisfying the `CheckPort` contract without `CheckService`.
+    /// Builds a genuine in-memory fake satisfying the `CheckOutboundPort` contract without `CheckService`.
     pub(crate) fn in_memory() -> Self {
         Self::in_memory_with_log(None)
     }
@@ -450,7 +450,7 @@ impl CheckFake {
     }
 }
 
-impl CheckPort for CheckFake {
+impl CheckOutboundPort for CheckFake {
     fn check(&self, request: QueryRequest) -> Result<CheckedQuery, CheckError> {
         match &self.mode {
             Mode::InMemory { log, records } => {

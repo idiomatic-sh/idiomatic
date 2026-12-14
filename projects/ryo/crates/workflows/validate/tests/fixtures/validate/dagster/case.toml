@@ -6,7 +6,7 @@ engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
 image = "vec"
 image_sha256 = "e7917459c05f1139e24f6b251d19e8ba34502f97b1773db91922484c0361d97d"
 source = "python_modules/dagster/dagster/_core/storage/event_log/sql_event_log.py"
-workload = "Validate dagster corpus rules through ValidateUseCase, CheckPort, and JudgePort."
+workload = "Validate dagster corpus rules through ValidateUseCase, CheckOutboundPort, and JudgeOutboundPort."
 
 [components]
 "validate.declarations" = "src/inbound/use_cases/validate/service.rs"

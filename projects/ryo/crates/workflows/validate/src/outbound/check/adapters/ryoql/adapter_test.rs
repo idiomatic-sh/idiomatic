@@ -4,7 +4,7 @@ use super::adapter::CheckRyoqlAdapter;
 use crate::outbound::check::factory::ryoql as check_factory;
 use crate::outbound::check::fixtures::contract::check as check_contract;
 use crate::outbound::check::fixtures::fake::{NoopInstruments, real_check_service};
-use crate::outbound::check::interface::CheckPort as _;
+use crate::outbound::check::interface::CheckOutboundPort as _;
 use ryo_operators::OperatorName;
 use ryo_relations::RelationName;
 use ryo_ryoql::{

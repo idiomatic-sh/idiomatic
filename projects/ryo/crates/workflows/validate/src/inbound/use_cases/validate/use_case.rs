@@ -1,72 +1,46 @@
-//! The `validate` use case implementation, environment trait, and default edge environment.
+//! The `validate` use case implementation.
 
 use super::errors::ValidateError;
 use super::interface::ValidateUseCase;
 use super::types::{
     AttributedOrigin, ValidateOutcome, ValidatePoint, ValidateReport, ValidateRequest,
 };
-use crate::domain::validation_languages::interface::ValidationLanguages;
-use crate::outbound::check::interface::CheckPort;
-use crate::outbound::judge::interface::JudgePort;
+use crate::domain::validation_languages::interface::ValidationLanguagesServicePort;
+use crate::outbound::check::interface::CheckOutboundPort;
+use crate::outbound::judge::interface::JudgeOutboundPort;
 use core::fmt;
-use core::marker::PhantomData;
 use instrumentation::{Instruments, OutcomeName, PointName};
 use ryo_plan::PlanError;
 use ryo_ryoql::syntax::service::root;
 use ryo_ryoql::{ByteOffset, CheckError, QueryRequest, QuerySpan, QueryView, RefusedQuery};
 
-/// Static collaborators supplied together so each request uses the same ports and kit.
-pub trait ValidateEnv: Send + Sync {
-    /// Query checker selected by the edge.
-    type Check: CheckPort;
-    /// Plan judge selected by the edge.
-    type Judge: JudgePort;
-    /// Declaration source selected by the edge.
-    type Language: ValidationLanguages<Instruments = Self::Instruments>;
-    /// Measurement kit selected by the edge.
-    type Instruments: Instruments;
-}
-
-/// Default zero-sized environment selecting four concrete collaborators for SDK and CLI compositions.
-pub struct ValidatePorts<C, J, L, I>(PhantomData<fn(C, J, L, I)>);
-
-impl<C, J, L, I> fmt::Debug for ValidatePorts<C, J, L, I> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct(stringify!(ValidatePorts))
-            .finish_non_exhaustive()
-    }
-}
-
-impl<C: CheckPort, J: JudgePort, L: ValidationLanguages<Instruments = I>, I: Instruments>
-    ValidateEnv for ValidatePorts<C, J, L, I>
-{
-    type Check = C;
-    type Judge = J;
-    type Language = L;
-    type Instruments = I;
-}
-
-/// Implements the one public query verdict over the injected environment.
-pub struct ValidateUseCaseImpl<E: ValidateEnv> {
+/// Implements the one public query verdict using the injected ports.
+pub(super) struct ValidateUseCaseImpl<
+    C: CheckOutboundPort,
+    J: JudgeOutboundPort,
+    L: ValidationLanguagesServicePort<Instruments = I>,
+    I: Instruments,
+> {
     /// Front check, summary, and unknown-kind locator.
-    check: E::Check,
+    check: C,
     /// Plan lowering and kind-check judge.
-    judge: E::Judge,
+    judge: J,
     /// Language declarations and worker kit shared by all calls.
-    language: E::Language,
+    language: L,
     /// Root measurements for validation.
-    instruments: E::Instruments,
+    instruments: I,
 }
 
-impl<E: ValidateEnv> ValidateUseCaseImpl<E> {
+impl<
+    C: CheckOutboundPort,
+    J: JudgeOutboundPort,
+    L: ValidationLanguagesServicePort<Instruments = I>,
+    I: Instruments,
+> ValidateUseCaseImpl<C, J, L, I>
+{
     /// Retains the collaborators across requests.
     #[must_use = "use the constructed validator to check queries"]
-    pub const fn new(
-        check: E::Check,
-        judge: E::Judge,
-        language: E::Language,
-        instruments: E::Instruments,
-    ) -> Self {
+    pub(super) const fn new(check: C, judge: J, language: L, instruments: I) -> Self {
         Self {
             check,
             judge,
@@ -168,14 +142,26 @@ impl<E: ValidateEnv> ValidateUseCaseImpl<E> {
     }
 }
 
-impl<E: ValidateEnv> fmt::Debug for ValidateUseCaseImpl<E> {
+impl<
+    C: CheckOutboundPort,
+    J: JudgeOutboundPort,
+    L: ValidationLanguagesServicePort<Instruments = I>,
+    I: Instruments,
+> fmt::Debug for ValidateUseCaseImpl<C, J, L, I>
+{
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(ValidateUseCaseImpl))
             .finish_non_exhaustive()
     }
 }
 
-impl<E: ValidateEnv> ValidateUseCase for ValidateUseCaseImpl<E> {
+impl<
+    C: CheckOutboundPort,
+    J: JudgeOutboundPort,
+    L: ValidationLanguagesServicePort<Instruments = I>,
+    I: Instruments,
+> ValidateUseCase for ValidateUseCaseImpl<C, J, L, I>
+{
     fn validate(&self, request: ValidateRequest) -> Result<ValidateReport, ValidateError> {
         let point = PointName::from(ValidatePoint::Validate);
         let start = self.instruments.enter(point);

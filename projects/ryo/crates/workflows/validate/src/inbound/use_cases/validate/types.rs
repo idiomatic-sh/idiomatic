@@ -52,13 +52,13 @@ pub(super) enum ValidatePoint {
     Kinds,
     /// Merge explicit and linked relation schemas.
     Declarations,
-    /// `validate.validate.check`: running front checks through `CheckPort::check`.
+    /// `validate.validate.check`: running front checks through `CheckOutboundPort::check`.
     Check,
-    /// `validate.validate.judge`: lowering and kind-checking through `JudgePort::judge`.
+    /// `validate.validate.judge`: lowering and kind-checking through `JudgeOutboundPort::judge`.
     Judge,
-    /// `validate.validate.locate`: locating an unknown kind through `CheckPort::locate`.
+    /// `validate.validate.locate`: locating an unknown kind through `CheckOutboundPort::locate`.
     Locate,
-    /// `validate.validate.summary`: collecting relations and operators through `CheckPort::summary`.
+    /// `validate.validate.summary`: collecting relations and operators through `CheckOutboundPort::summary`.
     Summary,
 }
 

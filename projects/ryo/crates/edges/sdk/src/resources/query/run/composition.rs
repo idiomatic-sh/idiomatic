@@ -1106,9 +1106,7 @@ impl<K: Instruments> RunComposer<K> {
                 self.kit.clone(),
             ),
         ));
-        let validator = ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl::<
-            ryo_validate::inbound::use_cases::validate::use_case::ValidatePorts<_, _, _, K>,
-        >::new(
+        let validator = ryo_validate::factory::new(
             ryo_validate::outbound::check::factory::ryoql(kernels.check.clone(), self.kit.clone()),
             ryo_validate::outbound::judge::factory::plan(kernels.lower.clone(), self.kit.clone()),
             ValidationLanguagesService::new(language.clone(), self.kit.clone()),

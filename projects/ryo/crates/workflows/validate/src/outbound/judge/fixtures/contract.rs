@@ -1,13 +1,13 @@
 //! What every judge adapter must pass.
 
-use super::super::interface::JudgePort;
+use super::super::interface::JudgeOutboundPort;
 use super::fake::{checked_query_from, sample_checked_query};
 use ryo_plan::PlanError;
 use ryo_relations::{KindVocabularies, KindVocabulary, KindWord, LanguageName};
 use ryo_ryoql::{StepIdentified, StepName, StepSpelling};
 
-/// Runs the shared behavioral contract against any `JudgePort` implementation.
-pub(crate) fn check(adapter: &impl JudgePort) {
+/// Runs the shared behavioral contract against any `JudgeOutboundPort` implementation.
+pub(crate) fn check(adapter: &impl JudgeOutboundPort) {
     let checked = sample_checked_query();
 
     let empty_kinds = KindVocabularies(Vec::new());

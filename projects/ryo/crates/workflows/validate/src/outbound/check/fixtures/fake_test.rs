@@ -1,6 +1,6 @@
 //! The `check` port's fake runs the port's contract.
 
-use super::super::super::interface::CheckPort as _;
+use super::super::super::interface::CheckOutboundPort as _;
 use super::super::contract::check;
 use super::{CheckFake, LocatePolicy, real_check_service};
 use ryo_ryoql::{

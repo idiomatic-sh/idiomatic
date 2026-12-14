@@ -1,6 +1,6 @@
 //! The `judge` port's fake runs the port's contract.
 
-use super::super::super::interface::JudgePort as _;
+use super::super::super::interface::JudgeOutboundPort as _;
 use super::super::contract::check;
 use super::{JudgeFake, sample_checked_query};
 use ryo_plan::PlanError;

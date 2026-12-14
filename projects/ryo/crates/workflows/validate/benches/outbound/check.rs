@@ -8,10 +8,10 @@ use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, Re
 use ryo_ryoql::{Attribution, CheckError, CheckService, QueryRequest, QuerySummary, QueryView};
 use ryo_validate::inbound::use_cases::validate::service::ValidationLanguagesService;
 use ryo_validate::outbound::check::factory::ryoql as check_adapter;
-use ryo_validate::outbound::check::interface::CheckPort as _;
+use ryo_validate::outbound::check::interface::CheckOutboundPort as _;
 use std::marker::PhantomData;
 
-/// Replay case measuring `CheckPort::check`, `summary`, and `locate` via `factory::ryoql`.
+/// Replay case measuring `CheckOutboundPort::check`, `summary`, and `locate` via `factory::ryoql`.
 pub(crate) struct CheckReplay<I, const SINGLE: bool = false>(PhantomData<I>);
 
 /// Prepared state for [`CheckReplay`], keeping the check service concrete for static dispatch.
@@ -160,7 +160,6 @@ use ryo_ryoql::{CheckedQuery, NamedRelationSchema};
 use ryo_table::{CellKind, ShapeColumn};
 use ryo_validate::ValidateRequest;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
-use ryo_validate::inbound::use_cases::validate::use_case::{ValidatePorts, ValidateUseCaseImpl};
 use ryo_validate::outbound::judge::factory::plan as judge_adapter;
 use std::sync::OnceLock;
 
@@ -172,8 +171,8 @@ struct ObservedCheck<'a, C> {
     received: &'a OnceLock<Vec<NamedRelationSchema>>,
 }
 
-impl<C: ryo_validate::outbound::check::interface::CheckPort>
-    ryo_validate::outbound::check::interface::CheckPort for ObservedCheck<'_, C>
+impl<C: ryo_validate::outbound::check::interface::CheckOutboundPort>
+    ryo_validate::outbound::check::interface::CheckOutboundPort for ObservedCheck<'_, C>
 {
     fn check(&self, request: QueryRequest) -> Result<CheckedQuery, CheckError> {
         assert!(
@@ -245,7 +244,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for DeclarationReplay {
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let (request, language, kit) = state.take()?;
         let received = OnceLock::new();
-        let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
+        let _report = ryo_validate::factory::new(
             ObservedCheck {
                 inner: check_adapter(check_service(), kit.clone()),
                 received: &received,
@@ -253,8 +252,9 @@ impl ReplayCase<ryo_replay::RecordingKit> for DeclarationReplay {
             judge_adapter(lower_service(), kit.clone()),
             ValidationLanguagesService::new(language, kit.clone()),
             kit,
-        );
-        let _report = validator.validate(request).ok()?;
+        )
+        .validate(request)
+        .ok()?;
         received.into_inner()
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)

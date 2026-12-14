@@ -4,7 +4,7 @@ use super::constants::ANONYMOUS_SOURCE;
 use super::errors::ValidateError;
 use super::service::ValidationLanguagesService;
 use super::types::AttributedOrigin;
-use crate::domain::validation_languages::interface::ValidationLanguages as _;
+use crate::domain::validation_languages::interface::ValidationLanguagesServicePort as _;
 use crate::outbound::check::fixtures::fake::NoopInstruments;
 use ryo_language::{
     AbsenceCause, Bytes, Coverage, Expansions, FileColumn, FileId, FileRelation, FileTree,

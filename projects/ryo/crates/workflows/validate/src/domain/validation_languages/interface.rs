@@ -5,7 +5,7 @@ use ryo_relations::KindVocabularies;
 use ryo_ryoql::NamedRelationSchema;
 
 /// Resolve query inputs against the selected languages.
-pub trait ValidationLanguages: Send + Sync {
+pub trait ValidationLanguagesServicePort: Send + Sync {
     /// The validator and resolver share a kit type. The root supplies the same recorder
     /// to both, which a type bound alone cannot guarantee.
     type Instruments: Instruments;

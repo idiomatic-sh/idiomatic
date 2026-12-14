@@ -1,12 +1,12 @@
 //! What every check adapter must pass.
 
-use super::super::interface::CheckPort;
+use super::super::interface::CheckOutboundPort;
 use ryo_operators::OperatorName;
 use ryo_relations::RelationName;
 use ryo_ryoql::{Attribution, CheckError, QueryRequest, QueryView, RyoQlQuery};
 
-/// Runs the shared behavioral contract against any `CheckPort` implementation.
-pub(crate) fn check(adapter: &impl CheckPort) {
+/// Runs the shared behavioral contract against any `CheckOutboundPort` implementation.
+pub(crate) fn check(adapter: &impl CheckOutboundPort) {
     let valid_text = RyoQlQuery::try_from(QueryView::from(
         "let nodes = select id, kind from \"syntax-tree\" where kind = \"function_item\";\nemit nodes subject id key(id);",
     ))

@@ -1,7 +1,7 @@
 //! Language vocabulary and declaration resolution for validation.
 
 use super::types::ValidatePoint;
-use crate::domain::validation_languages::interface::ValidationLanguages;
+use crate::domain::validation_languages::interface::ValidationLanguagesServicePort;
 use instrumentation::Instruments;
 use ryo_language::{LanguageConnection, LanguagePort};
 use ryo_relations::{KindVocabularies, RelationName};
@@ -28,7 +28,7 @@ impl<L: LanguagePort<Instruments = I>, I: Instruments> ValidationLanguagesServic
     }
 }
 
-impl<L: LanguagePort<Instruments = I>, I: Instruments> ValidationLanguages
+impl<L: LanguagePort<Instruments = I>, I: Instruments> ValidationLanguagesServicePort
     for ValidationLanguagesService<L, I>
 {
     type Instruments = I;

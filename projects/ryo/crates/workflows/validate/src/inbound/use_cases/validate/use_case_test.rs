@@ -1,4 +1,4 @@
-//! Behavioral and table-driven proofs for [`ValidateUseCaseImpl`].
+//! Behavioral and table-driven proofs for the public validation workflow.
 
 use super::constants::ANONYMOUS_SOURCE;
 use super::errors::ValidateError;
@@ -6,9 +6,8 @@ use super::interface::ValidateUseCase as _;
 use super::service::ValidationLanguagesService;
 use super::service_test::{connection_declaring, file_col, file_rel, named_schema};
 use super::types::{ValidateReport, ValidateRequest};
-use super::use_case::{ValidateEnv, ValidatePorts, ValidateUseCaseImpl};
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::validation_languages::interface::ValidationLanguages;
+use crate::domain::validation_languages::interface::ValidationLanguagesServicePort;
 use crate::outbound::check::factory::ryoql as check_adapter;
 use crate::outbound::check::fixtures::fake::{
     CallLog, CallStep, CheckFake, NoopInstruments, RootAnswer, real_check_service,
@@ -115,20 +114,12 @@ impl LanguagePort for ScriptedLanguage {
     }
 }
 
-struct TestEnv;
-impl ValidateEnv for TestEnv {
-    type Check = CheckFake;
-    type Judge = JudgeFake;
-    type Language = ValidationLanguagesService<ScriptedLanguage, NoopInstruments>;
-    type Instruments = NoopInstruments;
-}
-
 /// Standard root query text used across table cases.
 const SAMPLE_ROOT: &str =
     "let nodes = select id, kind from \"syntax-tree\";\nemit nodes subject id key(id);";
 
 /// Case input type for table-driven `CASES`.
-type Input = (ValidateUseCaseImpl<TestEnv>, ValidateRequest);
+type Input = (CheckFake, JudgeFake, ScriptedLanguage, ValidateRequest);
 /// Case success type.
 type Value = ValidateReport;
 /// Case failure type.
@@ -217,13 +208,7 @@ fn sample_input(
     let check = CheckFake::scripted(None, vec![check_answer], summaries, place).into_fake();
     let judge = JudgeFake::scripted(None, judge_answers).into_fake();
     let language = ScriptedLanguage::new(KindVocabularies(Vec::new()), Vec::new(), None);
-    let service = ValidateUseCaseImpl::new(
-        check,
-        judge,
-        ValidationLanguagesService::new(language, NoopInstruments),
-        NoopInstruments,
-    );
-    (service, plain_request(SAMPLE_ROOT))
+    (check, judge, language, plain_request(SAMPLE_ROOT))
 }
 
 /// Builds a standard `UnknownKind` plan error for `"bogus_kind"`.
@@ -234,9 +219,15 @@ fn bogus_unknown_kind() -> PlanError {
     })
 }
 
-/// Runs one table case against [`ValidateUseCaseImpl::validate`].
-fn subject((service, request): Input) -> Result<Value, Failure> {
-    service.validate(request)
+/// Runs one table case against `ValidateUseCase::validate`.
+fn subject((check, judge, language, request): Input) -> Result<Value, Failure> {
+    crate::factory::new(
+        check,
+        judge,
+        ValidationLanguagesService::new(language, NoopInstruments),
+        NoopInstruments,
+    )
+    .validate(request)
 }
 
 /// Builds a service + request pair for the `succeeds` table row.
@@ -531,7 +522,7 @@ fn assert_ab_and_ba_order(root_a: &str, root_b: &str, checked_b: &CheckedQuery) 
         .into_fake();
         let language =
             ScriptedLanguage::new(KindVocabularies(Vec::new()), Vec::new(), Some(log.clone()));
-        let service = ValidateUseCaseImpl::<TestEnv>::new(
+        let service = crate::factory::new(
             check,
             judge,
             ValidationLanguagesService::new(language, NoopInstruments),
@@ -605,7 +596,7 @@ fn succeeds() {
     );
     let observed = scripted_judge.observed();
     let language = ScriptedLanguage::new(kinds.clone(), Vec::new(), None);
-    let service = ValidateUseCaseImpl::<TestEnv>::new(
+    let service = crate::factory::new(
         scripted_check.into_fake(),
         scripted_judge.into_fake(),
         ValidationLanguagesService::new(language, NoopInstruments),
@@ -665,15 +656,13 @@ fn refuses() {
         span: origin.span,
         trace: origin.trace,
     };
-    let (service, request) = sample_input(
+    let input = sample_input(
         Ok(checked_sample(SAMPLE_ROOT)),
         Vec::new(),
         Attribution::Located(traced_anon.clone()),
         vec![Err(bogus_unknown_kind())],
     );
-    let error = service
-        .validate(request)
-        .expect_err("traced unknown kind is refused");
+    let error = subject(input).expect_err("traced unknown kind is refused");
     assert!(matches!(
         &error,
         ValidateError::UnknownKind { span, origin: Attribution::Located(found), .. }
@@ -702,7 +691,7 @@ fn no_language_linked_asks_no_kind() {
     let observed = scripted_judge.observed();
     let language =
         ScriptedLanguage::new(KindVocabularies(Vec::new()), Vec::new(), Some(log.clone()));
-    let service = ValidateUseCaseImpl::<TestEnv>::new(
+    let service = crate::factory::new(
         check,
         scripted_judge.into_fake(),
         ValidationLanguagesService::new(language, NoopInstruments),
@@ -734,7 +723,7 @@ fn no_language_linked_asks_no_kind() {
     assert_eq!(seen[0].kinds().0, Vec::new());
     drop(seen);
 
-    let real_validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
+    let real_validator = crate::factory::new(
         check_adapter(real_check_service(), NoopInstruments),
         judge_adapter(real_lower_service(), NoopInstruments),
         ValidationLanguagesService::new(
@@ -771,7 +760,7 @@ fn each_collaborator_is_crossed_once_per_request() {
         Vec::new(),
         Some(log_unknown.clone()),
     );
-    let svc_unknown = ValidateUseCaseImpl::<TestEnv>::new(
+    let svc_unknown = crate::factory::new(
         check_unknown,
         judge_unknown,
         ValidationLanguagesService::new(lang_unknown, NoopInstruments),
@@ -807,7 +796,7 @@ fn each_collaborator_is_crossed_once_per_request() {
         Vec::new(),
         Some(log_other.clone()),
     );
-    let svc_other = ValidateUseCaseImpl::<TestEnv>::new(
+    let svc_other = crate::factory::new(
         check_other,
         judge_other,
         ValidationLanguagesService::new(lang_other, NoopInstruments),
@@ -845,7 +834,7 @@ fn front_refusal_skips_judge() {
     let observed = scripted_judge.observed();
     let language =
         ScriptedLanguage::new(KindVocabularies(Vec::new()), Vec::new(), Some(log.clone()));
-    let service = ValidateUseCaseImpl::<TestEnv>::new(
+    let service = crate::factory::new(
         scripted_check.into_fake(),
         scripted_judge.into_fake(),
         ValidationLanguagesService::new(language, NoopInstruments),
@@ -899,7 +888,7 @@ fn judge_refusal_skips_summary() {
     .into_fake();
     let language =
         ScriptedLanguage::new(KindVocabularies(Vec::new()), Vec::new(), Some(log.clone()));
-    let service = ValidateUseCaseImpl::<TestEnv>::new(
+    let service = crate::factory::new(
         check,
         judge,
         ValidationLanguagesService::new(language, NoopInstruments),
@@ -928,31 +917,21 @@ fn judge_refusal_skips_summary() {
 
 #[test]
 fn validate_reports_each_verdict() {
-    let (svc_ok, req_ok) = input_valid_report();
-    let ok = svc_ok.validate(req_ok).expect("valid verdict");
+    let ok = subject(input_valid_report()).expect("valid verdict");
     assert_eq!(ok.steps, StepCount::from(5_u64));
     assert_eq!(ok.relations.len(), 2);
     assert_eq!(ok.operators.len(), 2);
 
-    let (svc_refused, req_refused) = input_check_refusal();
-    let refused = svc_refused
-        .validate(req_refused)
-        .expect_err("refused verdict");
+    let refused = subject(input_check_refusal()).expect_err("refused verdict");
     assert!(matches!(refused, ValidateError::Refused { .. }));
 
-    let (svc_uncomp, req_uncomp) = input_missing_emit();
-    let uncompilable = svc_uncomp
-        .validate(req_uncomp)
-        .expect_err("uncompilable verdict");
+    let uncompilable = subject(input_missing_emit()).expect_err("uncompilable verdict");
     assert!(matches!(
         &uncompilable,
         ValidateError::Uncompilable { error } if error.span == whole_sample_span()
     ));
 
-    let (svc_unknown, req_unknown) = input_unknown_kind_named();
-    let unknown = svc_unknown
-        .validate(req_unknown)
-        .expect_err("unknown kind verdict");
+    let unknown = subject(input_unknown_kind_named()).expect_err("unknown kind verdict");
     assert!(matches!(
         &unknown,
         ValidateError::UnknownKind {
@@ -964,38 +943,28 @@ fn validate_reports_each_verdict() {
 }
 
 #[test]
-fn validate_ports_env_and_debug() {
-    struct NoDebug;
-
-    fn assert_debug<T>()
-    where
-        T: core::fmt::Debug,
-    {
-    }
-    assert_debug::<ValidatePorts<NoDebug, NoDebug, NoDebug, NoDebug>>();
-
-    let service: ValidateUseCaseImpl<ValidatePorts<CheckFake, JudgeFake, _, NoopInstruments>> =
-        ValidateUseCaseImpl::new(
-            CheckFake::in_memory(),
-            JudgeFake::in_memory(),
-            ValidationLanguagesService::new(
-                ScriptedLanguage::new(KindVocabularies(Vec::new()), Vec::new(), None),
-                NoopInstruments,
-            ),
+fn validator_debug_hides_injected_collaborators() {
+    let service = crate::factory::new(
+        CheckFake::in_memory(),
+        JudgeFake::in_memory(),
+        ValidationLanguagesService::new(
+            ScriptedLanguage::new(KindVocabularies(Vec::new()), Vec::new(), None),
             NoopInstruments,
-        );
+        ),
+        NoopInstruments,
+    );
     let svc_debug = format!("{service:?}");
     assert_eq!(svc_debug, "ValidateUseCaseImpl { .. }");
     let report = service
         .validate(plain_request(SAMPLE_ROOT))
-        .expect("ValidatePorts environment validates sample query");
+        .expect("validator accepts sample query");
     assert!(u64::from(report.steps) > 0);
 }
 
 /// A fixture supplies the same declaration without a language connection.
 struct FixedDeclarations;
 
-impl ValidationLanguages for FixedDeclarations {
+impl ValidationLanguagesServicePort for FixedDeclarations {
     type Instruments = NoopInstruments;
 
     fn kind_vocabularies(&self) -> KindVocabularies {
@@ -1017,9 +986,9 @@ impl ValidationLanguages for FixedDeclarations {
 #[test]
 fn validator_accepts_interchangeable_declaration_sources() {
     fn exercise(
-        language: impl ValidationLanguages<Instruments = NoopInstruments>,
+        language: impl ValidationLanguagesServicePort<Instruments = NoopInstruments>,
     ) -> (ValidateReport, ValidateError) {
-        let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
+        let validator = crate::factory::new(
             check_adapter(real_check_service(), NoopInstruments),
             judge_adapter(real_lower_service(), NoopInstruments),
             language,
@@ -1095,7 +1064,7 @@ fn duplicate_named_declarations_resolve_first_match() {
             ("explicit_only", CellKind::Number),
         ],
     );
-    let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
+    let validator = crate::factory::new(
         check_adapter(real_check_service(), NoopInstruments),
         judge_adapter(real_lower_service(), NoopInstruments),
         ValidationLanguagesService::new(
@@ -1173,7 +1142,7 @@ fn multi_language_unknown_kind_lists_all_languages() {
         NoopInstruments,
     );
     assert_eq!(resolver.kind_vocabularies(), expected);
-    let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
+    let validator = crate::factory::new(
         check_adapter(real_check_service(), NoopInstruments),
         judge_adapter(real_lower_service(), NoopInstruments),
         resolver,
@@ -1202,7 +1171,7 @@ fn empty_root_is_rejected_and_zero_span_observation_refusal_is_preserved() {
         RyoQlQuery::try_from(QueryView::from("")),
         Err(QueryBundleError::BlankQuery)
     );
-    let (service, request) = sample_input(
+    let input = sample_input(
         Err(CheckError::ObservationInputs {
             message: RefusalMessage::from(String::from("empty observation schema")),
         }),
@@ -1210,9 +1179,7 @@ fn empty_root_is_rejected_and_zero_span_observation_refusal_is_preserved() {
         Attribution::Unlocated,
         Vec::new(),
     );
-    let err = service
-        .validate(request)
-        .expect_err("observation input refusal must preserve 0..0 span");
+    let err = subject(input).expect_err("observation input refusal must preserve 0..0 span");
     assert_eq!(
         err,
         ValidateError::Refused {

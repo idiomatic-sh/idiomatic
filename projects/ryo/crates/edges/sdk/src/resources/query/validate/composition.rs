@@ -20,9 +20,7 @@ use ryo_relations::description::service::DescriptionReader;
 use ryo_relations::terms::service::VocabularyReader;
 use ryo_relations::{CatalogService, DescriptionService};
 use ryo_ryoql::{CheckEnv, CheckService, SyntaxEnv, SyntaxService};
-use ryo_validate::domain::validation_languages::interface::ValidationLanguages;
 use ryo_validate::inbound::use_cases::validate::service::ValidationLanguagesService;
-use ryo_validate::{CheckPort, JudgePort};
 use std::sync::Arc;
 
 /// Static [`SyntaxEnv`] binding the SDK's injected measuring kit `I`.
@@ -80,31 +78,6 @@ where
         ),
         kit,
     )
-}
-
-/// Supplied collaborator parts wired by [`compose`].
-pub(crate) struct QueryValidateParts<C, J, L, K> {
-    /// Front RyoQL checker port.
-    pub(crate) check: C,
-    /// Plan lowering and typing judge port.
-    pub(crate) judge: J,
-    /// Linked language resolver.
-    pub(crate) language: L,
-    /// Measuring kit.
-    pub(crate) kit: K,
-}
-
-/// Wires a validator from its supplied check, judge, language, and measurement parts; it only
-/// constructs.
-pub(crate) fn compose<C, J, L, K, V, F>(parts: QueryValidateParts<C, J, L, K>, make: F) -> V
-where
-    C: CheckPort,
-    J: JudgePort,
-    L: ValidationLanguages<Instruments = K>,
-    K: Instruments,
-    F: FnOnce(C, J, L, K) -> V,
-{
-    make(parts.check, parts.judge, parts.language, parts.kit)
 }
 
 /// Builds a [`Validator`] wired once with silent instrumentation (`InstrumentsOff`).
@@ -168,20 +141,14 @@ where
         partition: PartitionService::new(kit.clone()),
         instruments: kit.clone(),
     });
-    let parts = QueryValidateParts {
-        check: ryo_validate::outbound::check::factory::ryoql(check, kit.clone()),
-        judge: ryo_validate::outbound::judge::factory::plan(lower, kit.clone()),
-        language: ValidationLanguagesService::new(
+    let inner = ryo_validate::factory::new(
+        ryo_validate::outbound::check::factory::ryoql(check, kit.clone()),
+        ryo_validate::outbound::judge::factory::plan(lower, kit.clone()),
+        ValidationLanguagesService::new(
             LanguagePortService::new(Languages(languages.connections), kit.clone()),
             kit.clone(),
         ),
-        kit: kit.clone(),
-    };
-    let inner = compose(
-        parts,
-        ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl::<
-            ryo_validate::inbound::use_cases::validate::use_case::ValidatePorts<_, _, _, I>,
-        >::new,
+        kit.clone(),
     );
     Validator {
         inner: ValidateEntryService {

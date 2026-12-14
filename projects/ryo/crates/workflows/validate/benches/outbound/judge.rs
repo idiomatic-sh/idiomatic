@@ -10,10 +10,10 @@ use ryo_relations::KindVocabularies;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::{Check as _, CheckedQuery};
 use ryo_validate::outbound::judge::factory::plan as judge_adapter;
-use ryo_validate::outbound::judge::interface::JudgePort as _;
+use ryo_validate::outbound::judge::interface::JudgeOutboundPort as _;
 use std::marker::PhantomData;
 
-/// Replay case measuring `JudgePort::judge` via `factory::plan`.
+/// Replay case measuring `JudgeOutboundPort::judge` via `factory::plan`.
 pub(crate) struct JudgeReplay<I, const SINGLE: bool = false>(PhantomData<I>);
 
 /// Prepared state for [`JudgeReplay`], keeping the lower service concrete for static dispatch.

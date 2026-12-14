@@ -6,7 +6,7 @@ engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
 image = "vec_ts"
 image_sha256 = "dd76ea3ec344357e8ad7a3f824f60a8da71165b4794de6676112dadbeee09b4d"
 source = "src/vs/editor/common/model/textModel.ts"
-workload = "Validate vscode corpus rules through ValidateUseCase, CheckPort, and JudgePort."
+workload = "Validate vscode corpus rules through ValidateUseCase, CheckOutboundPort, and JudgeOutboundPort."
 
 [components]
 "validate.declarations" = "src/inbound/use_cases/validate/service.rs"

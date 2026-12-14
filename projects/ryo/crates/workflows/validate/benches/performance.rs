@@ -35,7 +35,6 @@ use ryo_ryoql::{QueryView, RyoQlQuery};
 use ryo_validate::ValidateRequest;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
 use ryo_validate::inbound::use_cases::validate::service::ValidationLanguagesService;
-use ryo_validate::inbound::use_cases::validate::use_case::{ValidatePorts, ValidateUseCaseImpl};
 use ryo_validate::outbound::check::factory::ryoql as check_adapter;
 use ryo_validate::outbound::judge::factory::plan as judge_adapter;
 use std::hint::black_box;
@@ -52,7 +51,7 @@ const GROWTH_KINDS: &[&str] = &[
     "let_declaration",
 ];
 
-/// Measure [`ValidateUseCaseImpl::validate`] across `size` distinct queries for paired N/4N growth.
+/// Measure `ValidateUseCase::validate` across `size` distinct queries for paired N/4N growth.
 fn validate_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
     let mut template_requests = Vec::with_capacity(usize::from(size));
     for index in 0..usize::from(size) {
@@ -81,7 +80,7 @@ fn validate_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), Rep
         fields: Vec::new(),
         fixed: Vec::new(),
     }]);
-    let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
+    let validator = ryo_validate::factory::new(
         check_adapter(check_service(), Off),
         judge_adapter(lower_service(), Off),
         ValidationLanguagesService::new(CorpusLanguage::new(kinds, &[]), Off),

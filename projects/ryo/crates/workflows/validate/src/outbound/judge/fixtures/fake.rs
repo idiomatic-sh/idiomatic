@@ -1,6 +1,6 @@
 //! The fake of the `judge` port: what the core's tests stand in for it with.
 
-use super::super::interface::JudgePort;
+use super::super::interface::JudgeOutboundPort;
 use crate::outbound::check::fixtures::fake::{
     CallLog, CallStep, NoopInstruments, real_check_service,
 };
@@ -147,7 +147,7 @@ impl ObservedJudge {
 
 /// Scripted fake together with a handle for inspecting observed `judge` calls.
 pub(crate) struct ScriptedJudge {
-    /// The `JudgePort` fake instance.
+    /// The `JudgeOutboundPort` fake instance.
     fake: JudgeFake,
     /// Recorded `judge` invocations in call order.
     observed: Arc<Mutex<Vec<ObservedJudge>>>,
@@ -455,7 +455,7 @@ pub(crate) struct JudgeFake {
 }
 
 impl JudgeFake {
-    /// Builds a genuine in-memory fake satisfying the `JudgePort` contract without `LowerService`.
+    /// Builds a genuine in-memory fake satisfying the `JudgeOutboundPort` contract without `LowerService`.
     pub(crate) fn in_memory() -> Self {
         Self::in_memory_with_log(None).into_fake()
     }
@@ -489,7 +489,7 @@ impl JudgeFake {
     }
 }
 
-impl JudgePort for JudgeFake {
+impl JudgeOutboundPort for JudgeFake {
     fn judge(
         &self,
         checked: &CheckedQuery,
