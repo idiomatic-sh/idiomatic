@@ -30,9 +30,19 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
+fn subject(source: Input) -> Value {
+    check(
+        source,
+        crate::fixtures::reading::reading::<ExpressionShape>,
+        concat!(
+            "ryo_rust::domain::relations::collections::relations::expression_shape::item::",
+            stringify!(ExpressionShapeItem),
+            ".fill"
+        ),
+    )
+}
+
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |source| {
-        Ok(check::<ExpressionShape>(source))
-    });
+    run(CASES, Word::Succeeds, |source| Ok(subject(source)));
 }

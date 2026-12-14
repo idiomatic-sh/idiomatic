@@ -1,0 +1,58 @@
+//! Check `comment` through the same reader used by the worker.
+
+use super::super::fixtures::contract::{Source, check};
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::reading;
+use ryo_language::{Comment, FactAnswer, FillExtent};
+
+include!("../../../../../../tests/fixtures/relations/comment/expected.rs");
+
+type Input = Source;
+type Value = usize;
+type Failure = ();
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("comment_fixture_matches_the_pinned_rows"),
+        word: Word::Succeeds,
+        input: || Source {
+            answer: FactAnswer::Answered(FillExtent::Asked),
+            files: &[
+                (
+                    "input.js",
+                    include_str!("../../../../../../tests/fixtures/relations/comment/input.js"),
+                ),
+                (
+                    "input.mts",
+                    include_str!("../../../../../../tests/fixtures/relations/comment/input.mts"),
+                ),
+                (
+                    "input.ts",
+                    include_str!("../../../../../../tests/fixtures/relations/comment/input.ts"),
+                ),
+            ],
+            expected: expected(),
+        },
+        expect: Expect::Value(6),
+    },
+    Case {
+        name: CaseName("slashes_inside_a_string_are_not_a_comment"),
+        word: Word::Succeeds,
+        input: || Source {
+            answer: FactAnswer::Answered(FillExtent::Asked),
+            files: &[("boundary.ts", "const url = \"https://example.org\";")],
+            expected: expected_rows::<CommentExpectedRow>(&[]),
+        },
+        expect: Expect::Value(0),
+    },
+];
+
+/// Read this relation through the worker and verify its expected rows and coverage.
+fn subject(source: &Input) -> Value {
+    check(source, reading::<Comment, _>)
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |source| Ok(subject(&source)));
+}

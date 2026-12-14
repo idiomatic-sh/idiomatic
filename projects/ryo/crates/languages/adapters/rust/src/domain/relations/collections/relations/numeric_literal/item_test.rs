@@ -108,10 +108,20 @@ fn check_writer_selection() {
     );
 }
 
+fn subject(source: Input) -> Value {
+    check(
+        source,
+        crate::fixtures::reading::reading::<NumericLiteral>,
+        concat!(
+            "ryo_rust::domain::relations::collections::relations::numeric_literal::item::",
+            stringify!(NumericLiteralItem),
+            ".fill"
+        ),
+    )
+}
+
 #[test]
 fn succeeds() {
     check_writer_selection();
-    run(CASES, Word::Succeeds, |source| {
-        Ok(check::<NumericLiteral>(source))
-    });
+    run(CASES, Word::Succeeds, |source| Ok(subject(source)));
 }

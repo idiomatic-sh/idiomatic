@@ -1,10 +1,11 @@
 //! Local test-support contract types owned by the TypeScript language provider.
 
+use super::reading::{Cell, decode_columns, dfs_order_map, remap_nodes};
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, ColumnNumber, ColumnSet, Demand, Dictionary,
-    FactAnswer, FieldRequest, FileId, Instruments, KindBits, LanguageConnection, LanguageNaming,
-    MeasurementCount, NoteRequest, OutcomeName, PointName, RelationsItem, SourcePath, Symbols,
-    TableFill, VisitRequest, WalkError, WalkRequest, WordRequest,
+    FactAnswer, FieldRequest, FileId, Instruments, KindBits, LanguageNaming, MeasurementCount,
+    NoteRequest, OutcomeName, PointName, RelationsItem, SourcePath, Symbols, TableFill,
+    VisitRequest, WalkError, WalkRequest, WordRequest,
 };
 
 /// Quiet `Instruments` implementation for unit tests.
@@ -106,10 +107,12 @@ impl TableFill for ColumnSink {
 }
 
 /// Summary of rows and columns produced by reading one sample through a `FillItem`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Reading {
-    /// Number of rows written for the item's relation.
-    pub(crate) rows: usize,
+    /// Complete coverage or exact evidence for the missing rows.
+    pub(crate) answer: FactAnswer,
+    /// Decoded rows, including duplicates.
+    pub(crate) rows: Vec<Vec<Cell>>,
     /// Number of columns written for the item's relation.
     pub(crate) columns: usize,
 }
@@ -120,7 +123,6 @@ pub(crate) struct Reading {
 ///
 /// Returns `WalkError` if walking `source` fails.
 pub(crate) fn reading<R, I>(
-    language: &LanguageConnection<I>,
     kit: I,
     path: SourcePath<'_>,
     source: SampleText,
@@ -130,12 +132,18 @@ where
     I: Instruments,
     ryo_language::CatalogMembership: From<[R; 0]>,
 {
+    let language = super::contracts::linked_with(kit.clone()).expect("link TypeScript");
     let walk = language.walk();
+    assert_eq!(
+        walk.coverage(R::relation()),
+        ryo_language::Coverage::Answers
+    );
     let mut reader = walk.open();
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(kit));
     let mut symbols = Symbols::default();
     let relation = R::relation();
-    let width = CatalogService.kinds(relation).len();
+    let kinds = CatalogService.kinds(relation);
+    let width = kinds.len();
     let cols: Box<[ColumnNumber]> = (0..width)
         .map(|idx| ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
         .collect();
@@ -149,19 +157,32 @@ where
         },
         naming: LanguageNaming::Detected,
         notes: NoteRequest::Unwanted,
-        words: WordRequest::Unwanted,
+        words: WordRequest::Wanted,
     };
-    let mut summary = Reading::default();
+    let mut summary = None;
     reader.visit(request, &mut tree, &mut symbols, &mut |file, _symbols| {
         let mut sink = ColumnSink::default();
         let words: &mut Dictionary<I> = file.fact_words;
         let answer = file.facts.fill(relation, &demand, words, &mut sink);
-        assert!(
-            !matches!(answer, FactAnswer::Refused(_)),
-            "item relation {relation:?} refused sample: {answer:?}"
+        assert_eq!(width, R::columns().len());
+        assert_eq!(sink.columns.len(), width);
+        let count = sink.columns.first().map_or(0, Vec::len);
+        assert!(sink.columns.iter().all(|column| column.len() == count));
+        let lookup = ryo_language::share(words);
+        let decoded = decode_columns(
+            &sink.columns,
+            kinds,
+            &lookup,
+            source.0.as_bytes(),
+            path.as_ref(),
+            walk.unknown_reasons(),
         );
-        summary.columns = sink.columns.len();
-        summary.rows = sink.columns.first().map_or(0_usize, Vec::len);
+        assert!(summary.is_none(), "duplicate visit for {path:?}");
+        summary = Some(Reading {
+            answer,
+            columns: sink.columns.len(),
+            rows: remap_nodes(decoded, &dfs_order_map(file.tree)),
+        });
     })?;
-    Ok(summary)
+    Ok(summary.expect("the walk must visit the file"))
 }

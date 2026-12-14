@@ -8,7 +8,8 @@
 
 use super::contract::{
     Cell, Point, QuietKit, all_columns, decode_columns, decoded_collected_with_bytes,
-    load_unreachable_kinds, offset_to_point, record_spelled_kinds, verify_spelled_kind_coverage,
+    dfs_order_map, load_unreachable_kinds, offset_to_point, record_spelled_kinds, remap_nodes,
+    verify_spelled_kind_coverage,
 };
 use super::relations::catalog_fixtures;
 use super::tables_fake::{Collect, ColumnSink};
@@ -21,98 +22,6 @@ use ryo_language::{
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-
-/// Maps every `FileTree` position to its DFS pre-order index (matching `expected.rs` node numbering).
-fn dfs_order_map(tree: &FileTree<impl ryo_language::Instruments>) -> Vec<u32> {
-    let total = usize::from(tree.element_count());
-    let mut map = vec![0_u32; total];
-    let mut next = 0_u32;
-    let mut visited = vec![false; total];
-    let mut stack: Vec<Position> = Vec::new();
-    if total > 0 {
-        stack.push(Position::from(0_u32));
-    }
-    while let Some(pos) = stack.pop() {
-        let idx = usize::try_from(u32::from(pos)).unwrap_or(usize::MAX);
-        if idx >= total || visited.get(idx).copied().unwrap_or(true) {
-            continue;
-        }
-        if let Some(slot) = visited.get_mut(idx) {
-            *slot = true;
-        }
-        if let Some(slot) = map.get_mut(idx) {
-            *slot = next;
-        }
-        next = next.saturating_add(1);
-        for &child in tree.children_of(pos).iter().rev() {
-            stack.push(child);
-        }
-    }
-    for raw in 0..total {
-        if visited.get(raw).copied().unwrap_or(true) {
-            continue;
-        }
-        let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
-        let parent = tree.parent_of(pos);
-        let parent_idx = usize::try_from(u32::from(parent)).unwrap_or(usize::MAX);
-        if parent == pos || visited.get(parent_idx).copied().unwrap_or(false) {
-            stack.push(pos);
-            while let Some(cur) = stack.pop() {
-                let idx = usize::try_from(u32::from(cur)).unwrap_or(usize::MAX);
-                if idx >= total || visited.get(idx).copied().unwrap_or(true) {
-                    continue;
-                }
-                if let Some(slot) = visited.get_mut(idx) {
-                    *slot = true;
-                }
-                if let Some(slot) = map.get_mut(idx) {
-                    *slot = next;
-                }
-                next = next.saturating_add(1);
-                for &child in tree.children_of(cur).iter().rev() {
-                    stack.push(child);
-                }
-            }
-        }
-    }
-    map
-}
-
-/// Remaps `Cell::Node(pos)` cells in `rows` through `dfs_map` and sorts the resulting rows.
-fn remap_nodes(rows: Vec<Vec<Cell>>, dfs_map: &[u32]) -> Vec<Vec<Cell>> {
-    let mut out: Vec<Vec<Cell>> = rows
-        .into_iter()
-        .map(|row| {
-            row.into_iter()
-                .map(|cell| match cell {
-                    Cell::Node(pos) => {
-                        if pos & 0x8000_0000 != 0 {
-                            Cell::Node(pos)
-                        } else {
-                            let idx = usize::try_from(pos).unwrap_or(usize::MAX);
-                            assert!(
-                                idx < dfs_map.len(),
-                                "unmapped node position {pos} (tree has {} elements)",
-                                dfs_map.len()
-                            );
-                            let mapped = dfs_map.get(idx).copied().unwrap_or(pos);
-                            Cell::Node(mapped)
-                        }
-                    }
-                    Cell::Unlocated
-                    | Cell::Name(_)
-                    | Cell::Unknown(_)
-                    | Cell::File(_)
-                    | Cell::Span(_, _)
-                    | Cell::Number(_)
-                    | Cell::Flag(_) => cell,
-                })
-                .collect()
-        })
-        .collect();
-    out.sort();
-    out
-}
 
 /// Borrowed context for projecting native tree relations from a `FileTree`.
 struct TreeView<'a, I> {
@@ -321,8 +230,14 @@ impl<'a, I: ryo_language::Instruments> FixtureReader<'a, I> {
                         );
                         assert!(shape.is_ok(), "{shown}: {shape:?}");
                         let lookup = ryo_language::share(file.fact_words);
-                        let decoded =
-                            decode_columns(&self.sink, kinds, &lookup, bytes, shown, unknowns);
+                        let decoded = decode_columns(
+                            &self.sink.columns,
+                            kinds,
+                            &lookup,
+                            bytes,
+                            shown,
+                            unknowns,
+                        );
                         actual_rows = Some(remap_nodes(decoded, &dfs_map));
                     }
                 },

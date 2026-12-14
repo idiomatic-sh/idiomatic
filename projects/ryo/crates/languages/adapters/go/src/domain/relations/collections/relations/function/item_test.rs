@@ -1,13 +1,39 @@
 //! Check `function` through the worker's configured reader.
 
 use super::super::fixtures::contract::check;
-use crate::fixtures::reading::reading;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::reading::{fixture, reading};
 use ryo_language::Function;
+
+type Input = &'static str;
+type Value = usize;
+type Failure = ();
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("function_populated"),
+        word: Word::Succeeds,
+        input: || "package p\nfunc f(){}\n",
+        expect: Expect::Value(1),
+    },
+    Case {
+        name: CaseName("function_boundary"),
+        word: Word::Succeeds,
+        input: || "package p\n",
+        expect: Expect::Value(0),
+    },
+];
 
 #[test]
 fn succeeds() {
-    for (source, expected) in [("package p\nfunc f(){}\n", 1), ("package p\n", 0)] {
-        let summary = reading::<Function>("item.go", source);
-        check::<Function>(&summary, expected);
-    }
+    check(
+        &fixture::<Function>(
+            "function/input.go",
+            include_str!("../../../../../../tests/fixtures/relations/function/input.go"),
+        ),
+        "function",
+    );
+    run(CASES, Word::Succeeds, |source| {
+        Ok(usize::from(reading::<Function>("item.go", source).rows))
+    });
 }

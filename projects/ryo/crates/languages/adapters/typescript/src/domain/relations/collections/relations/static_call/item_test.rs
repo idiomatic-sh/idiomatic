@@ -1,0 +1,48 @@
+//! Check `static_call` through the same reader used by the worker.
+
+use super::super::fixtures::contract::{Source, check};
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::reading;
+use ryo_language::{FactAnswer, FillExtent, StaticCall};
+
+include!("../../../../../../tests/fixtures/relations/static_call/expected.rs");
+
+type Input = Source;
+type Value = usize;
+type Failure = ();
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("static_call_fixture_matches_the_pinned_rows"),
+        word: Word::Succeeds,
+        input: || Source {
+            answer: FactAnswer::Answered(FillExtent::Asked),
+            files: &[(
+                "input.ts",
+                include_str!("../../../../../../tests/fixtures/relations/static_call/input.ts"),
+            )],
+            expected: expected(),
+        },
+        expect: Expect::Value(1),
+    },
+    Case {
+        name: CaseName("property_access_does_not_call_a_method"),
+        word: Word::Succeeds,
+        input: || Source {
+            answer: FactAnswer::Answered(FillExtent::Asked),
+            files: &[("boundary.ts", "object.method;")],
+            expected: expected_rows::<StaticCallExpectedRow>(&[]),
+        },
+        expect: Expect::Value(0),
+    },
+];
+
+/// Read this relation through the worker and verify its expected rows and coverage.
+fn subject(source: &Input) -> Value {
+    check(source, reading::<StaticCall, _>)
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |source| Ok(subject(&source)));
+}

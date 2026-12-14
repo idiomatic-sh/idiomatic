@@ -369,9 +369,7 @@ fn succeeds() {
         "item.go",
         "package p\nfunc f() {}\n",
     );
-    crate::domain::relations::collections::relations::fixtures::contract::check::<
-        ryo_language::Function,
-    >(&summary, 1);
+    assert_eq!(usize::from(summary.rows), 1);
     run(CASES, Word::Succeeds, subject);
 }
 

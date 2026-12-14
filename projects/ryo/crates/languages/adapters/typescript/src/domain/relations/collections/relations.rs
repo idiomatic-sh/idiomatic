@@ -1,6 +1,9 @@
 //! One collection: each relation the language reads from a file's tree, in order.
 
 #[cfg(test)]
+use crate::fixtures::reading as contract;
+
+#[cfg(test)]
 pub(crate) mod fixtures;
 
 pub(crate) mod call_argument;

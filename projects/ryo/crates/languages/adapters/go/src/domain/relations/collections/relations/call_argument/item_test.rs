@@ -1,13 +1,39 @@
 //! Check `call_argument` through the worker's configured reader.
 
 use super::super::fixtures::contract::check;
-use crate::fixtures::reading::reading;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::reading::{fixture, reading};
 use ryo_language::CallArgument;
+
+type Input = &'static str;
+type Value = usize;
+type Failure = ();
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("call_argument_populated"),
+        word: Word::Succeeds,
+        input: || "package p\nfunc f(){ g(1,2) }\n",
+        expect: Expect::Value(2),
+    },
+    Case {
+        name: CaseName("call_argument_boundary"),
+        word: Word::Succeeds,
+        input: || "package p\n",
+        expect: Expect::Value(0),
+    },
+];
 
 #[test]
 fn succeeds() {
-    for (source, expected) in [("package p\nfunc f(){ g(1,2) }\n", 2), ("package p\n", 0)] {
-        let summary = reading::<CallArgument>("item.go", source);
-        check::<CallArgument>(&summary, expected);
-    }
+    check(
+        &fixture::<CallArgument>(
+            "call_argument/input.go",
+            include_str!("../../../../../../tests/fixtures/relations/call_argument/input.go"),
+        ),
+        "call_argument",
+    );
+    run(CASES, Word::Succeeds, |source| {
+        Ok(usize::from(reading::<CallArgument>("item.go", source).rows))
+    });
 }

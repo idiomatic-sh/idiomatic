@@ -25,5 +25,31 @@ where
     let Ok(summary) = result else {
         panic!("sample walk failed")
     };
+    assert_eq!(
+        summary.answer,
+        ryo_language::FactAnswer::Answered(ryo_language::FillExtent::Asked)
+    );
+    assert_eq!(usize::from(summary.columns), R::columns().len());
+    for column in &summary.sink.columns {
+        assert_eq!(column.len(), usize::from(summary.rows));
+    }
     summary
+}
+
+/// Decode every written cell using the same numbering as the pinned fixture.
+pub(crate) fn fixture<R>(path: &str, source: &str) -> Vec<Vec<super::decode::Cell>>
+where
+    R: RelationsItem,
+    CatalogMembership: From<[R; 0]>,
+{
+    let summary = reading::<R>(path, source);
+    let rows = super::decode::decode_columns(
+        &summary.sink.columns,
+        R::kinds(),
+        &summary.lookup,
+        source.as_bytes(),
+        path,
+        summary.unknowns,
+    );
+    super::decode::remap_nodes(rows, &summary.positions)
 }

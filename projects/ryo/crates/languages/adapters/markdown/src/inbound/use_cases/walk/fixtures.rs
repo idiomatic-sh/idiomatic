@@ -14,6 +14,12 @@ use ryo_language::{
 /// Summary of one filled catalog relation.
 #[derive(Debug)]
 pub(crate) struct FillSummary {
+    /// Fixture node numbers by tree storage position.
+    pub(crate) preorder: Vec<u32>,
+    /// Columns in catalog order, before decoding.
+    pub(crate) sink: ColumnSink,
+    /// Dictionary containing the symbols written during this fill.
+    pub(crate) lookup: FrozenDictionary,
     /// Fact answer returned by `fill`.
     pub(crate) answer: FactAnswer,
     /// Number of columns submitted to `TableFill`.
@@ -64,6 +70,9 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
             answer,
             columns: Count::from(sink.columns.len()),
             rows: Count::from(rows),
+            sink,
+            preorder: fixture_nodes(file.tree),
+            lookup: ryo_language::freeze(words),
         });
     }
 }
@@ -138,4 +147,26 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
             self.unsupported = Flag::Raised;
         }
     }
+}
+
+/// The typed references number nodes and tokens together in depth-first source order.
+fn fixture_nodes(tree: &ryo_language::FileTree<impl ryo_language::Instruments>) -> Vec<u32> {
+    use ryo_language::TreeRead as _;
+    let mut preorder = vec![u32::MAX; usize::from(tree.element_count())];
+    let mut stack = Vec::new();
+    if !preorder.is_empty() {
+        stack.push(ryo_language::Position::from(0_u32));
+    }
+    let mut next = 0_u32;
+    while let Some(position) = stack.pop() {
+        let index = usize::try_from(u32::from(position)).unwrap_or(usize::MAX);
+        let slot = preorder
+            .get_mut(index)
+            .unwrap_or_else(|| panic!("unknown position {index}"));
+        assert_eq!(*slot, u32::MAX, "node visited twice");
+        *slot = next;
+        next += 1;
+        stack.extend(tree.children_of(position).iter().rev().copied());
+    }
+    preorder
 }

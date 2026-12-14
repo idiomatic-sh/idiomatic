@@ -11,6 +11,12 @@ use ryo_language::{
 /// Result of running one walk and filling one relation.
 #[derive(Debug)]
 pub(crate) struct FillSummary {
+    /// Fixture node numbers by tree storage position.
+    pub(crate) preorder: Vec<u32>,
+    /// Columns in catalog order, before decoding.
+    pub(crate) sink: ColumnSink,
+    /// Dictionary containing the symbols written during this fill.
+    pub(crate) lookup: FrozenDictionary,
     /// Answer returned by `FactSource::fill`.
     pub(crate) answer: FactAnswer,
     /// Number of rows written into the first column.
@@ -55,7 +61,13 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
         let mut sink = ColumnSink::default();
         let answer = facts.fill(self.relation, &self.demand, &mut words, &mut sink);
         let row_count = sink.columns.first().map_or(0, Vec::len);
-        self.summary = Some(FillSummary { answer, row_count });
+        self.summary = Some(FillSummary {
+            answer,
+            row_count,
+            sink,
+            preorder: fixture_nodes(file.tree),
+            lookup: ryo_language::freeze(words),
+        });
     }
 }
 
@@ -94,5 +106,30 @@ where
     Ok(capture.summary.unwrap_or(FillSummary {
         answer: FactAnswer::Refused(ryo_language::AbsenceCause::NotYetRead),
         row_count: 0,
+        sink: ColumnSink::default(),
+        preorder: Vec::new(),
+        lookup: FrozenDictionary::default(),
     }))
+}
+
+/// The typed references number nodes and tokens together in depth-first source order.
+fn fixture_nodes(tree: &ryo_language::FileTree<impl ryo_language::Instruments>) -> Vec<u32> {
+    use ryo_language::TreeRead as _;
+    let mut preorder = vec![u32::MAX; usize::from(tree.element_count())];
+    let mut stack = Vec::new();
+    if !preorder.is_empty() {
+        stack.push(ryo_language::Position::from(0_u32));
+    }
+    let mut next = 0_u32;
+    while let Some(position) = stack.pop() {
+        let index = usize::try_from(u32::from(position)).unwrap_or(usize::MAX);
+        let slot = preorder
+            .get_mut(index)
+            .unwrap_or_else(|| panic!("unknown position {index}"));
+        assert_eq!(*slot, u32::MAX, "node visited twice");
+        *slot = next;
+        next += 1;
+        stack.extend(tree.children_of(position).iter().rev().copied());
+    }
+    preorder
 }

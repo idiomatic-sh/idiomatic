@@ -1,0 +1,65 @@
+//! Check `compiler_feature` through the same reader used by the worker.
+
+use super::super::fixtures::contract::{Source, check};
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::reading;
+use ryo_language::CompilerFeature;
+
+include!("../../../../../../tests/fixtures/relations/compiler_feature/expected.rs");
+
+type Input = Source;
+type Value = usize;
+type Failure = ();
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("compiler_feature_matches_the_pinned_rows"),
+        word: Word::Succeeds,
+        input: || {
+            Source::Fixture(
+                &[
+                    (
+                        "disabled.py",
+                        include_str!(
+                            "../../../../../../tests/fixtures/relations/compiler_feature/input.disabled.py"
+                        ),
+                    ),
+                    (
+                        "input.py",
+                        include_str!(
+                            "../../../../../../tests/fixtures/relations/compiler_feature/input.py"
+                        ),
+                    ),
+                ],
+                expected(),
+            )
+        },
+        expect: Expect::Value(2),
+    },
+    Case {
+        name: CaseName("module_without_future_directive"),
+        word: Word::Succeeds,
+        input: || {
+            Source::Sample(
+                "pass",
+                expected_rows(&[CompilerFeatureExpectedRow {
+                    file: file("item.py"),
+                    feature: name("python.future-annotations"),
+                    enabled: false,
+                }])
+                .rows,
+            )
+        },
+        expect: Expect::Value(1),
+    },
+];
+
+/// Read and compare every case through the selected catalog relation.
+fn subject(source: Input) -> Value {
+    check(reading::<CompilerFeature>, source)
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |source| Ok(subject(source)));
+}

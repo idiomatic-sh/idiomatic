@@ -26,13 +26,13 @@ pub(crate) fn expected() -> Fixtures {
 
 /// The rows each relation read from trees is held to.
 #[cfg(not(bless))]
-fn stated_relations() -> Vec<Expected> {
+pub(crate) fn stated_relations() -> Vec<Expected> {
     relations::expected()
 }
 
 /// The rows each relation read from trees is held to: none while they are written (`--bless`).
 #[cfg(bless)]
-fn stated_relations() -> Vec<Expected> {
+pub(crate) fn stated_relations() -> Vec<Expected> {
     Vec::new()
 }
 

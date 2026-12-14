@@ -1,0 +1,48 @@
+//! Check `pattern_child` through the same reader used by the worker.
+
+use super::super::fixtures::contract::{Source, check};
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::reading;
+use ryo_language::{FactAnswer, FillExtent, PatternChild};
+
+include!("../../../../../../tests/fixtures/relations/pattern_child/expected.rs");
+
+type Input = Source;
+type Value = usize;
+type Failure = ();
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("pattern_child_fixture_matches_the_pinned_rows"),
+        word: Word::Succeeds,
+        input: || Source {
+            answer: FactAnswer::Answered(FillExtent::Asked),
+            files: &[(
+                "input.ts",
+                include_str!("../../../../../../tests/fixtures/relations/pattern_child/input.ts"),
+            )],
+            expected: expected(),
+        },
+        expect: Expect::Value(8),
+    },
+    Case {
+        name: CaseName("division_has_no_pattern_children"),
+        word: Word::Succeeds,
+        input: || Source {
+            answer: FactAnswer::Answered(FillExtent::Asked),
+            files: &[("boundary.ts", "left / right;")],
+            expected: expected_rows::<PatternChildExpectedRow>(&[]),
+        },
+        expect: Expect::Value(0),
+    },
+];
+
+/// Read this relation through the worker and verify its expected rows and coverage.
+fn subject(source: &Input) -> Value {
+    check(source, reading::<PatternChild, _>)
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |source| Ok(subject(&source)));
+}

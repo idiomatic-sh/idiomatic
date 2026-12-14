@@ -28,9 +28,19 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
+fn subject(source: Input) -> Value {
+    check(
+        source,
+        crate::fixtures::reading::reading::<Decorates>,
+        concat!(
+            "ryo_rust::domain::relations::collections::relations::decorates::item::",
+            stringify!(DecoratesItem),
+            ".fill"
+        ),
+    )
+}
+
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |source| {
-        Ok(check::<Decorates>(source))
-    });
+    run(CASES, Word::Succeeds, |source| Ok(subject(source)));
 }

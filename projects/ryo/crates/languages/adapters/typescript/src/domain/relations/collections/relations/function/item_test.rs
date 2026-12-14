@@ -1,0 +1,48 @@
+//! Check `function` through the same reader used by the worker.
+
+use super::super::fixtures::contract::{Source, check};
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::reading;
+use ryo_language::{FactAnswer, FillExtent, Function};
+
+include!("../../../../../../tests/fixtures/relations/function/expected.rs");
+
+type Input = Source;
+type Value = usize;
+type Failure = ();
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("function_fixture_matches_the_pinned_rows"),
+        word: Word::Succeeds,
+        input: || Source {
+            answer: FactAnswer::Answered(FillExtent::Asked),
+            files: &[(
+                "input.tsx",
+                include_str!("../../../../../../tests/fixtures/relations/function/input.tsx"),
+            )],
+            expected: expected(),
+        },
+        expect: Expect::Value(3),
+    },
+    Case {
+        name: CaseName("class_without_methods_has_no_function"),
+        word: Word::Succeeds,
+        input: || Source {
+            answer: FactAnswer::Answered(FillExtent::Asked),
+            files: &[("boundary.ts", "class Empty {}")],
+            expected: expected_rows::<FunctionExpectedRow>(&[]),
+        },
+        expect: Expect::Value(0),
+    },
+];
+
+/// Read this relation through the worker and verify its expected rows and coverage.
+fn subject(source: &Input) -> Value {
+    check(source, reading::<Function, _>)
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |source| Ok(subject(&source)));
+}

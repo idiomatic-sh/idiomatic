@@ -432,7 +432,7 @@ define_expected_rows! {
 #[derive(Debug, Default)]
 pub(crate) struct ColumnSink {
     /// Columns pushed in order (stored as raw u64 words).
-    pub(crate) columns: Vec<Vec<u64>>,
+    pub(crate) columns: Vec<Vec<CellWord>>,
 }
 
 impl TableFill for ColumnSink {
@@ -441,7 +441,6 @@ impl TableFill for ColumnSink {
     }
 
     fn column(&mut self, cells: Vec<CellWord>) {
-        self.columns
-            .push(cells.into_iter().map(u64::from).collect());
+        self.columns.push(cells);
     }
 }

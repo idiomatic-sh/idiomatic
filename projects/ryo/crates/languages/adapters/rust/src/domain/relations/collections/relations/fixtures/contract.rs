@@ -1,46 +1,49 @@
 //! Unit assertions for items read through the Rust walk.
 
-use crate::fixtures::contract::decode_columns;
-use crate::fixtures::reading::{SHOWN, reading};
-use ryo_language::{CatalogMembership, FactAnswer, FillExtent, RelationsItem};
+use crate::fixtures::contract::{ScopeExpectedRow, expected_rows, file, node, span};
+use crate::fixtures::decode::Cell;
+use crate::fixtures::reading::SHOWN;
 
 /// A reference file with independent typed rows, or a short boundary example.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Source {
     /// Name of the fixture directory and its Rust source.
     Fixture(&'static str, &'static str),
-    /// A local case whose row count the caller checks.
+    /// A sample with no rows.
     Sample(&'static str),
+    /// A comment-only file whose module covers its entire source.
+    Module,
 }
 
-/// Verify complete coverage and compare each decoded cell to the pinned reference.
-pub(crate) fn check<Item>(input: Source) -> usize
-where
-    Item: RelationsItem,
-    CatalogMembership: From<[Item; 0]>,
-{
-    let (path, source) = match input {
-        Source::Fixture(folder, source) => (format!("{folder}/input.rs"), source),
-        Source::Sample(source) => (SHOWN.to_owned(), source),
+/// Require the worker to produce every expected cell at its own measurement point.
+pub(crate) fn check(
+    input: Source,
+    read: impl Fn(&str, &'static str, &'static str) -> Vec<Vec<Cell>>,
+    point: &'static str,
+) -> usize {
+    let (path, source, mut expected) = match input {
+        Source::Fixture(folder, source) => {
+            let reference = crate::fixtures::stated_relations()
+                .into_iter()
+                .find(|reference| reference.relation == folder)
+                .expect("typed reference rows for each relation");
+            (format!("{folder}/input.rs"), source, reference.rows)
+        }
+        Source::Sample(source) => (SHOWN.to_owned(), source, Vec::new()),
+        Source::Module => (
+            SHOWN.to_owned(),
+            "// no declarations",
+            expected_rows(&[ScopeExpectedRow {
+                parent: node(0),
+                child: node(0),
+                file: file(SHOWN),
+                span: span((1, 1), (1, 19)),
+            }])
+            .rows,
+        ),
     };
-    let result = reading::<Item>(&path, source);
-    assert_eq!(result.answer, FactAnswer::Answered(FillExtent::Asked));
-    assert_eq!(usize::from(result.columns), Item::columns().len());
-    if let Source::Fixture(folder, _) = input {
-        let mut expected = crate::fixtures::stated_relations()
-            .into_iter()
-            .find(|reference| reference.relation == folder)
-            .unwrap_or_else(|| panic!("missing reference rows for {folder}"));
-        expected.rows.sort();
-        let rows = decode_columns(
-            &result.sink,
-            Item::kinds(),
-            &result.lookup,
-            source.as_bytes(),
-            &path,
-            &[],
-        );
-        assert_eq!(rows, expected.rows, "{folder}");
-    }
-    usize::from(result.rows)
+    expected.sort();
+    let rows = read(&path, source, point);
+    assert_eq!(rows, expected, "{path}");
+    rows.len()
 }

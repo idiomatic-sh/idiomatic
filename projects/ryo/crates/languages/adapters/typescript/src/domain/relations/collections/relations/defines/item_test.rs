@@ -1,0 +1,48 @@
+//! Check `defines` through the same reader used by the worker.
+
+use super::super::fixtures::contract::{Source, check};
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::reading;
+use ryo_language::{Defines, FactAnswer, FillExtent};
+
+include!("../../../../../../tests/fixtures/relations/defines/expected.rs");
+
+type Input = Source;
+type Value = usize;
+type Failure = ();
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("defines_fixture_matches_the_pinned_rows"),
+        word: Word::Succeeds,
+        input: || Source {
+            answer: FactAnswer::Answered(FillExtent::Asked),
+            files: &[(
+                "input.ts",
+                include_str!("../../../../../../tests/fixtures/relations/defines/input.ts"),
+            )],
+            expected: expected(),
+        },
+        expect: Expect::Value(33),
+    },
+    Case {
+        name: CaseName("literal_expression_defines_no_names"),
+        word: Word::Succeeds,
+        input: || Source {
+            answer: FactAnswer::Answered(FillExtent::Asked),
+            files: &[("boundary.ts", "true;")],
+            expected: expected_rows::<DefinesExpectedRow>(&[]),
+        },
+        expect: Expect::Value(0),
+    },
+];
+
+/// Read this relation through the worker and verify its expected rows and coverage.
+fn subject(source: &Input) -> Value {
+    check(source, reading::<Defines, _>)
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |source| Ok(subject(&source)));
+}

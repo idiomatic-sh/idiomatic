@@ -469,7 +469,7 @@ fn check_sample_relations(
             "frozen route relation {sample_rel} {rel_name} unexpectedly refused: {refused:?}"
         );
         let lookup = ryo_language::share(file.fact_words);
-        let decoded = decode_columns(&sink, kinds, &lookup, bytes, sample_rel, unknowns);
+        let decoded = decode_columns(&sink.columns, kinds, &lookup, bytes, sample_rel, unknowns);
         let rendered = canonicalize_rows(Some(rel), file.tree, decoded);
         let (got_count, got_hex) = digest_with_refusal(rendered, &causes, refused.as_deref());
         assert_eq!(

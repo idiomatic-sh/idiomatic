@@ -96,8 +96,14 @@ pub(crate) fn failing_walk() -> HtmlWalk<
 }
 
 /// Summary of one relation fill produced by `FillProbe`.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct FillSummary {
+    /// Fixture node numbers by tree storage position.
+    pub(crate) preorder: Vec<u32>,
+    /// Columns in catalog order, before decoding.
+    pub(crate) sink: ColumnSink,
+    /// Dictionary containing the symbols written during this fill.
+    pub(crate) lookup: FrozenDictionary,
     /// Answer returned by `FactSource::fill`.
     pub(crate) answer: FactAnswer,
     /// Number of columns written into the sink.
@@ -118,10 +124,8 @@ pub(crate) struct DemandVisitor<'a, W, I> {
     pub(crate) demand: Demand,
     /// Observed answer returned by `facts.fill`.
     pub(crate) answer: Option<FactAnswer>,
-    /// Number of rows written into the column sink.
-    pub(crate) row_count: Count,
-    /// Number of columns written into the column sink.
-    pub(crate) column_count: Count,
+    /// The columns written by this visit.
+    sink: ColumnSink,
 }
 
 impl<I: Instruments, W: ryo_language::Fillers<Instruments = I>>
@@ -134,11 +138,8 @@ impl<I: Instruments, W: ryo_language::Fillers<Instruments = I>>
         W: 'file,
     {
         let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
-        let mut sink = ColumnSink::default();
-        let answer = facts.fill(self.relation, &self.demand, &mut self.words, &mut sink);
-        self.answer = Some(answer);
-        self.column_count = Count::from(sink.columns.len());
-        self.row_count = Count::from(sink.columns.first().map_or(0_usize, Vec::len));
+        self.answer =
+            Some(facts.fill(self.relation, &self.demand, &mut self.words, &mut self.sink));
     }
 }
 
@@ -180,8 +181,7 @@ impl<'a, W: WalkProviderServicePort<Instruments = I>, I: Instruments> FillProbe<
             relation,
             demand,
             answer: None,
-            row_count: Count::from(0_usize),
-            column_count: Count::from(0_usize),
+            sink: ColumnSink::default(),
         };
         let request = WalkRequest {
             path,
@@ -196,8 +196,11 @@ impl<'a, W: WalkProviderServicePort<Instruments = I>, I: Instruments> FillProbe<
             .unwrap_or(FactAnswer::Refused(AbsenceCause::NotYetRead));
         Ok(FillSummary {
             answer,
-            columns: visitor.column_count,
-            rows: visitor.row_count,
+            columns: Count::from(visitor.sink.columns.len()),
+            rows: Count::from(visitor.sink.columns.first().map_or(0, Vec::len)),
+            preorder: fixture_nodes(&self.tree),
+            sink: visitor.sink,
+            lookup: ryo_language::freeze(visitor.words),
         })
     }
 }
@@ -247,4 +250,26 @@ pub(crate) fn all_columns(count: Count) -> Demand {
     let limit = u32::try_from(usize::from(count)).unwrap_or(u32::MAX);
     let cols: Vec<ColumnNumber> = (0_u32..limit).map(ColumnNumber::from).collect();
     Demand::Columns(ColumnSet(cols.into_boxed_slice()))
+}
+
+/// The typed references number nodes and tokens together in depth-first source order.
+fn fixture_nodes(tree: &ryo_language::FileTree<impl Instruments>) -> Vec<u32> {
+    use ryo_language::TreeRead as _;
+    let mut preorder = vec![u32::MAX; usize::from(tree.element_count())];
+    let mut stack = Vec::new();
+    if !preorder.is_empty() {
+        stack.push(ryo_language::Position::from(0_u32));
+    }
+    let mut next = 0_u32;
+    while let Some(position) = stack.pop() {
+        let index = usize::try_from(u32::from(position)).unwrap_or(usize::MAX);
+        let slot = preorder
+            .get_mut(index)
+            .unwrap_or_else(|| panic!("unknown position {index}"));
+        assert_eq!(*slot, u32::MAX, "node visited twice");
+        *slot = next;
+        next += 1;
+        stack.extend(tree.children_of(position).iter().rev().copied());
+    }
+    preorder
 }

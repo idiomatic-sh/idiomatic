@@ -1,0 +1,42 @@
+//! Check `syntax_error` through the worker's production reader.
+
+use super::super::fixtures::contract::{Source, check_with};
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::reading::read_at;
+use ryo_language::{RelationsItem as _, SyntaxError};
+
+type Input = Source;
+type Value = usize;
+type Failure = ();
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("syntax_error_matches_the_typed_fixture"),
+        word: Word::Succeeds,
+        input: || {
+            Source::fixture(
+                "syntax_error/input.html",
+                include_bytes!(
+                    "../../../../../../tests/fixtures/relations/syntax_error/input.html"
+                ),
+            )
+        },
+        expect: Expect::Value(1),
+    },
+    Case {
+        name: CaseName("well_formed_document_has_no_diagnostic"),
+        word: Word::Succeeds,
+        input: || Source::sample(b"<!doctype html><title>ok</title><p>text</p>", Vec::new()),
+        expect: Expect::Value(0),
+    },
+];
+
+/// Run the typed reader against the case's full reference.
+fn subject(source: Input) -> Value {
+    check_with(source, SyntaxError::kinds(), read_at::<SyntaxError>)
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |source| Ok(subject(source)));
+}

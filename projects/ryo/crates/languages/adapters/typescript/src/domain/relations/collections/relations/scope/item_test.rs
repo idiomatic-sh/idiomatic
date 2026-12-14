@@ -1,0 +1,53 @@
+//! Check `scope` through the same reader used by the worker.
+
+use super::super::fixtures::contract::{Source, check};
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::reading;
+use ryo_language::{FactAnswer, FillExtent, Scope};
+
+include!("../../../../../../tests/fixtures/relations/scope/expected.rs");
+
+type Input = Source;
+type Value = usize;
+type Failure = ();
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("scope_fixture_matches_the_pinned_rows"),
+        word: Word::Succeeds,
+        input: || Source {
+            answer: FactAnswer::Answered(FillExtent::Asked),
+            files: &[(
+                "input.ts",
+                include_str!("../../../../../../tests/fixtures/relations/scope/input.ts"),
+            )],
+            expected: expected(),
+        },
+        expect: Expect::Value(3),
+    },
+    Case {
+        name: CaseName("empty_statement_keeps_only_the_module_scope"),
+        word: Word::Succeeds,
+        input: || Source {
+            answer: FactAnswer::Answered(FillExtent::Asked),
+            files: &[("boundary.ts", ";")],
+            expected: expected_rows::<ScopeExpectedRow>(&[ScopeExpectedRow {
+                parent: node(0),
+                child: node(0),
+                span: span((1, 1), (1, 2)),
+                file: file("scope/boundary.ts"),
+            }]),
+        },
+        expect: Expect::Value(1),
+    },
+];
+
+/// Read this relation through the worker and verify its expected rows and coverage.
+fn subject(source: &Input) -> Value {
+    check(source, reading::<Scope, _>)
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |source| Ok(subject(&source)));
+}

@@ -1,20 +1,35 @@
-//! What every item of the `relations` collection must pass: the rows owned by this provider.
+//! Compare each relation's complete answer to its independent fixture rows.
 
-/// Verifies the linked walk answers the relation declared by this item.
-#[cfg(test)]
-pub(crate) fn check<R>()
-where
-    R: ryo_language::RelationsItem,
-    ryo_language::CatalogMembership: From<[R; 0]>,
-{
-    let relation = R::relation();
-    let language = match crate::fixtures::contracts::linked() {
-        Ok(linked) => linked,
-        Err(error) => panic!("typescript language links cleanly for item check: {error}"),
-    };
-    assert_eq!(
-        language.walk().coverage(relation),
-        ryo_language::Coverage::Answers,
-        "item relation {relation:?} must be answered by typescript walk",
-    );
+use crate::fixtures::contract::{QuietKit, Reading, SampleText};
+use crate::fixtures::reading::Expected;
+use ryo_language::{FactAnswer, SourcePath, WalkError};
+
+/// Fixture files with paths relative to their relation folder.
+pub(crate) struct Source {
+    /// Each file has its own syntax tree, symbols and source coordinates.
+    pub(crate) files: &'static [(&'static str, &'static str)],
+    /// Typed rows for the complete group of files.
+    pub(crate) expected: Expected,
+    /// Exact coverage, including the cause and scope of partial answers.
+    pub(crate) answer: FactAnswer,
+}
+
+/// Read each file through the worker and compare the full multiset of rows.
+pub(crate) fn check(
+    source: &Source,
+    read_file: impl Fn(QuietKit, SourcePath<'_>, SampleText) -> Result<Reading, WalkError>,
+) -> usize {
+    let folder = source.expected.relation;
+    assert_ne!(source.files.len(), 0_usize);
+    let mut rows = Vec::new();
+    for &(name, text) in source.files {
+        let path = format!("{folder}/{name}");
+        let read = read_file(QuietKit, SourcePath::from(path.as_str()), SampleText(text))
+            .unwrap_or_else(|error| panic!("walk of {path} failed: {error:?}"));
+        assert_eq!(read.answer, source.answer, "{path}");
+        rows.extend(read.rows);
+    }
+    rows.sort();
+    assert_eq!(rows, source.expected.rows, "{folder}");
+    rows.len()
 }

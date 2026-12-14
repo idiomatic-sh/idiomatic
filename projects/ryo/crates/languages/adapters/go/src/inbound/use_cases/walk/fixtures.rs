@@ -10,8 +10,15 @@ use ryo_language::{
 };
 
 /// Summary of one relation fill produced by `fill_with`.
-#[derive(Clone, Debug)]
 pub(crate) struct FillSummary {
+    /// The actual columns written by the worker.
+    pub(crate) sink: ColumnSink,
+    /// Dictionary resolving the worker's symbols.
+    pub(crate) lookup: ryo_language::FrozenDictionary,
+    /// Node positions in the reference traversal order.
+    pub(crate) positions: Vec<u32>,
+    /// Unknown reasons from the worker.
+    pub(crate) unknowns: &'static [ryo_language::UnknownName],
     /// Answer returned by `FactSource::fill`.
     pub(crate) answer: FactAnswer,
     /// Number of columns written into the sink.
@@ -30,10 +37,10 @@ pub(crate) struct DemandVisitor<'a, W> {
     pub(crate) demand: Demand,
     /// Observed answer returned by `facts.fill`.
     pub(crate) answer: Option<FactAnswer>,
-    /// Number of rows written into the column sink.
-    pub(crate) row_count: Count,
-    /// Number of columns written into the column sink.
-    pub(crate) column_count: Count,
+    /// Worker-local symbols.
+    words: ryo_language::Dictionary<QuietKit>,
+    /// Written columns.
+    sink: ColumnSink,
 }
 
 impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
@@ -46,15 +53,9 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
         W: 'file,
     {
         let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
-        let mut words = ryo_language::Dictionaries::layer(
-            &ryo_language::DictionaryFactory::new(QuietKit),
-            &ryo_language::FrozenDictionary::default(),
-        );
-        let mut sink = ColumnSink::default();
-        let answer = facts.fill(self.relation, &self.demand, &mut words, &mut sink);
-        self.answer = Some(answer);
-        self.column_count = Count::from(sink.columns.len());
-        self.row_count = Count::from(sink.columns.first().map_or(0, Vec::len));
+        assert!(self.answer.is_none(), "one visit per file");
+        self.answer =
+            Some(facts.fill(self.relation, &self.demand, &mut self.words, &mut self.sink));
     }
 }
 
@@ -82,8 +83,11 @@ where
         relation,
         demand,
         answer: None,
-        row_count: Count::from(0_usize),
-        column_count: Count::from(0_usize),
+        words: ryo_language::Dictionaries::layer(
+            &ryo_language::DictionaryFactory::new(QuietKit),
+            &ryo_language::FrozenDictionary::default(),
+        ),
+        sink: ColumnSink::default(),
     };
     let request = WalkRequest {
         path,
@@ -97,8 +101,12 @@ where
         .unwrap_or(FactAnswer::Refused(AbsenceCause::NotYetRead));
     Ok(FillSummary {
         answer,
-        columns: visitor.column_count,
-        rows: visitor.row_count,
+        columns: Count::from(visitor.sink.columns.len()),
+        rows: Count::from(visitor.sink.columns.first().map_or(0, Vec::len)),
+        lookup: ryo_language::freeze(visitor.words),
+        sink: visitor.sink,
+        positions: crate::fixtures::decode::dfs_order_map(&file_tree),
+        unknowns: walk.unknown_reasons(),
     })
 }
 

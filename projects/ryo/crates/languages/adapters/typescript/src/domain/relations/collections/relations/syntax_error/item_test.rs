@@ -1,0 +1,48 @@
+//! Check `syntax_error` through the same reader used by the worker.
+
+use super::super::fixtures::contract::{Source, check};
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::reading;
+use ryo_language::{FactAnswer, FillExtent, SyntaxError};
+
+include!("../../../../../../tests/fixtures/relations/syntax_error/expected.rs");
+
+type Input = Source;
+type Value = usize;
+type Failure = ();
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("syntax_error_fixture_matches_the_pinned_rows"),
+        word: Word::Succeeds,
+        input: || Source {
+            answer: FactAnswer::Answered(FillExtent::Asked),
+            files: &[(
+                "input.ts",
+                include_str!("../../../../../../tests/fixtures/relations/syntax_error/input.ts"),
+            )],
+            expected: expected(),
+        },
+        expect: Expect::Value(1),
+    },
+    Case {
+        name: CaseName("valid_annotation_has_no_parse_error"),
+        word: Word::Succeeds,
+        input: || Source {
+            answer: FactAnswer::Answered(FillExtent::Asked),
+            files: &[("boundary.ts", "const flag: boolean = true;")],
+            expected: expected_rows::<SyntaxErrorExpectedRow>(&[]),
+        },
+        expect: Expect::Value(0),
+    },
+];
+
+/// Read this relation through the worker and verify its expected rows and coverage.
+fn subject(source: &Input) -> Value {
+    check(source, reading::<SyntaxError, _>)
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |source| Ok(subject(&source)));
+}

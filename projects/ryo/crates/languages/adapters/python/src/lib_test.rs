@@ -190,14 +190,12 @@ fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() {
     let slice = crate::fixtures::contract::bytes_of(text.as_ref());
     assert_eq!(<&[u8]>::from(slice).len(), raw.len());
     assert_ne!(crate::cases::Word::Fails, crate::cases::Word::Rejects);
-    let read = crate::fixtures::reading::reading::<ryo_language::Function>(
+    let read = crate::fixtures::contract::reading::<ryo_language::Function>(
+        "item.py",
         "def sample():\n    return 1\n",
     );
-    assert_eq!(read.rows, 1_usize);
-    assert_eq!(read.columns, 4_usize);
-    crate::domain::relations::collections::relations::fixtures::contract::check::<
-        ryo_language::Function,
-    >();
+    assert_eq!(read.rows.len(), 1_usize);
+    assert_eq!(read.rows.first().map(Vec::len), Some(4_usize));
     let walked = crate::outbound::syntax::fixtures::library::walk()("x = 1\n");
     assert_ne!(walked.len(), 0_usize);
     let diffs = crate::outbound::syntax::fixtures::library::oracle()("x = 1\n");

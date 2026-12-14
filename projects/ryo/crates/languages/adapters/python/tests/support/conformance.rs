@@ -338,28 +338,6 @@ fn collect_files(root: &Path, current: &Path, out: &mut Vec<(String, Vec<u8>)>) 
     }
 }
 
-/// Canonicalizes an equivalence-class representative column (`ExpressionShape` / `ConstantKey`) so
-/// each equivalence class is represented by the minimum `Cell::Node` id in that class.
-fn canonicalize_representative_column(rows: &mut [Vec<Cell>], rep_col: usize) {
-    let mut min_for_rep: BTreeMap<u32, u32> = BTreeMap::new();
-    for row in rows.iter() {
-        if let (Some(Cell::Node(id)), Some(Cell::Node(rep))) = (row.first(), row.get(rep_col)) {
-            let entry = min_for_rep.entry(*rep).or_insert(*id);
-            if *id < *entry {
-                *entry = *id;
-            }
-        }
-    }
-    for row in rows.iter_mut() {
-        if let Some(Cell::Node(rep)) = row.get_mut(rep_col)
-            && let Some(&canonical) = min_for_rep.get(rep)
-        {
-            *rep = canonical;
-        }
-    }
-    rows.sort();
-}
-
 /// Maps one catalog relation to its native `TreeRelation` projection when tree-backed.
 fn tree_relation_of(relation: Relation) -> Option<TreeRelation> {
     if relation == Relation::SyntaxTree {
@@ -460,7 +438,8 @@ fn check_one_catalog_relation<I>(
             );
             assert_eq!(sink.puts, sink.columns.len(), "every put column stored");
             let lookup = ryo_language::share(file.fact_words);
-            let decoded = decode_columns(&sink, col_kinds, &lookup, &bytes, &shown, unknowns);
+            let decoded =
+                decode_columns(&sink.columns, col_kinds, &lookup, &bytes, &shown, unknowns);
             actual_raw.extend(decoded.clone());
             actual_dfs.extend(remap_nodes(decoded, &dfs_map));
         });
@@ -483,13 +462,7 @@ fn check_one_catalog_relation<I>(
     );
 }
 
-/// Put decoded and authored rows in the order and representative numbering of conformance.
-pub(crate) fn normalize_rows(relation: Relation, rows: &mut [Vec<Cell>]) {
-    rows.sort();
-    if matches!(relation, Relation::ExpressionShape | Relation::ConstantKey) {
-        canonicalize_representative_column(rows, 1_usize);
-    }
-}
+pub(crate) use super::contract::normalize_rows;
 
 /// Verifies every catalog relation Python answers cell-for-cell against its `expected.rs`.
 fn check_catalog_relation_fixtures(
@@ -608,7 +581,14 @@ pub(super) fn read_indent_region_fixture(
                 "indent-region named fill must complete: {results:?}"
             );
             let lookup = ryo_language::share(file.named_words);
-            let decoded = decode_columns(&sink, &col_kinds, &lookup, indent_bytes, shown, unknowns);
+            let decoded = decode_columns(
+                &sink.columns,
+                &col_kinds,
+                &lookup,
+                indent_bytes,
+                shown,
+                unknowns,
+            );
             actual_rows = remap_nodes(decoded, &dfs_map);
         },
     );

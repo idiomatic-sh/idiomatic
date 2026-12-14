@@ -1,20 +1,52 @@
-//! What every item of the `relations` collection must pass: the rows owned by this provider.
+//! Compare every Python reader with independent typed rows through the production walk.
 
-/// Verifies the linked walk answers the relation declared by this item.
-#[cfg(test)]
-pub(crate) fn check<Item>()
-where
-    Item: ryo_language::RelationsItem,
-    ryo_language::CatalogMembership: From<[Item; 0]>,
-{
-    let relation = Item::relation();
-    let language = match crate::fixtures::contracts::linked() {
-        Ok(linked) => linked,
-        Err(error) => panic!("python language links cleanly for item check: {error}"),
+use crate::fixtures::contract::Reading;
+use crate::fixtures::reading::{Cell, Expected, normalize_rows};
+use ryo_language::{FactAnswer, FillExtent, PartialRows};
+
+/// A captured fixture or a boundary with its independently specified result.
+pub(crate) enum Source {
+    /// All source files contributing to one pinned table.
+    Fixture(&'static [(&'static str, &'static str)], Expected),
+    /// One complete table for a small local example.
+    Sample(&'static str, Vec<Vec<Cell>>),
+    /// An incomplete source with no rows and a specific cause and scope.
+    Partial(&'static str, PartialRows),
+}
+
+/// Assert the answer for every file and compare complete tables without dropping duplicates.
+pub(crate) fn check(read: impl Fn(&str, &str) -> Reading, source: Source) -> usize {
+    let complete = FactAnswer::Answered(FillExtent::Asked);
+    let (mut actual, mut expected) = match source {
+        Source::Fixture(files, reference) => {
+            let mut visits = files.iter().map(|&(name, text)| {
+                let shown = format!("{}/{name}", reference.relation);
+                let result = read(&shown, text);
+                assert_eq!(result.answer, complete, "{shown}");
+                result
+            });
+            let mut table = visits
+                .next()
+                .unwrap_or_else(|| panic!("missing fixture input"));
+            for result in visits {
+                assert_eq!(result.relation, table.relation);
+                table.rows.extend(result.rows);
+            }
+            (table, reference.rows)
+        }
+        Source::Sample(text, rows) => {
+            let result = read("item.py", text);
+            assert_eq!(result.answer, complete);
+            (result, rows)
+        }
+        Source::Partial(text, evidence) => {
+            let result = read("item.py", text);
+            assert_eq!(result.answer, FactAnswer::Partial(evidence));
+            (result, Vec::new())
+        }
     };
-    assert_eq!(
-        language.walk().coverage(relation),
-        ryo_language::Coverage::Answers,
-        "item relation {relation:?} must be answered by python walk",
-    );
+    normalize_rows(actual.relation, &mut expected);
+    normalize_rows(actual.relation, &mut actual.rows);
+    assert_eq!(actual.rows, expected, "{:?}", actual.relation);
+    actual.rows.len()
 }

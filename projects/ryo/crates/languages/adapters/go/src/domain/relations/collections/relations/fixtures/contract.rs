@@ -1,18 +1,12 @@
-//! Check a complete relation answer through the worker.
+//! Require every cell and preserve the multiplicity of identical rows.
+use crate::fixtures::decode::Cell;
 
-use crate::inbound::use_cases::walk::fixtures::FillSummary;
-use ryo_language::{CatalogMembership, RelationsItem};
-
-/// Require all columns and an independent row count.
-pub(crate) fn check<R>(summary: &FillSummary, expected: usize)
-where
-    R: RelationsItem,
-    CatalogMembership: From<[R; 0]>,
-{
-    assert_eq!(
-        summary.answer,
-        ryo_language::FactAnswer::Answered(ryo_language::FillExtent::Asked)
-    );
-    assert_eq!(usize::from(summary.columns), R::columns().len());
-    assert_eq!(usize::from(summary.rows), expected);
+/// Compare the full answer with the typed reference for this relation.
+pub(crate) fn check(rows: &[Vec<Cell>], folder: &str) {
+    let mut expected = crate::fixtures::stated_relations()
+        .into_iter()
+        .find(|reference| reference.relation == folder)
+        .expect("missing relation fixture");
+    expected.rows.sort();
+    assert_eq!(rows, expected.rows, "{folder}");
 }

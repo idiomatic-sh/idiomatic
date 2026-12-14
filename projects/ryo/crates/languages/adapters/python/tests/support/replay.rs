@@ -258,8 +258,14 @@ fn read_fill(
                 return;
             }
             let words = ryo_language::share(file.fact_words);
-            let decoded =
-                decode_columns(&sink, kinds, &words, bytes, shown, walk.unknown_reasons());
+            let decoded = decode_columns(
+                &sink.columns,
+                kinds,
+                &words,
+                bytes,
+                shown,
+                walk.unknown_reasons(),
+            );
             let mut rows = if relation == Relation::AnnotationEvaluation {
                 decoded
             } else {

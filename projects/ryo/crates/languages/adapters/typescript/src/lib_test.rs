@@ -217,15 +217,14 @@ fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() {
     let slice = crate::fixtures::contract::bytes_of(sample);
     assert_eq!(<&[u8]>::from(slice).len(), sample.len());
     assert_ne!(crate::cases::Word::Fails, crate::cases::Word::Rejects);
-    let read = crate::fixtures::reading::reading::<ryo_language::Function, _>(
+    let read = crate::fixtures::contract::reading::<ryo_language::Function, _>(
         crate::fixtures::contract::QuietKit,
-        sample,
-    );
-    assert_eq!(read.rows, 1_usize);
+        ryo_language::SourcePath::from("item.ts"),
+        crate::fixtures::contract::SampleText(sample),
+    )
+    .expect("read function");
+    assert_eq!(read.rows.len(), 1_usize);
     assert!(read.columns > 0_usize);
-    crate::domain::relations::collections::relations::fixtures::contract::check::<
-        ryo_language::Function,
-    >();
     let walked = crate::outbound::syntax::fixtures::library::walk()(sample);
     assert_ne!(walked.len(), 0_usize);
     let diffs = crate::outbound::syntax::fixtures::library::oracle()(sample);
@@ -266,16 +265,17 @@ fn an_invalid_host_stays_claimed_but_yields_no_partial_script() {
 
 #[test]
 fn function_reader_uses_the_workers_recorder() {
-    use crate::fixtures::contract::QuietKit;
-    use crate::fixtures::reading::reading;
+    use crate::fixtures::contract::{QuietKit, SampleText, reading};
     use ryo_language::Function;
 
     let sample = "function sample(): number { return 1; }\n";
     let trace = WorkerTrace::default();
-    let quiet = reading::<Function, _>(QuietKit, sample);
-    assert_eq!(quiet.rows, 1);
+    let path = ryo_language::SourcePath::from("item.ts");
+    let quiet = reading::<Function, _>(QuietKit, path, SampleText(sample)).expect("read function");
+    assert_eq!(quiet.rows.len(), 1);
     assert!(trace.0.lock().expect("trace lock").is_empty());
-    let recorded = reading::<Function, _>(trace.clone(), sample);
+    let recorded = reading::<Function, _>(trace.clone(), path, SampleText(sample))
+        .expect("read recorded function");
     assert_eq!(recorded, quiet);
     let calls: Vec<_> = trace
         .0

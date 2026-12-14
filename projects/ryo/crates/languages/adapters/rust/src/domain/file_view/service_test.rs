@@ -4,9 +4,6 @@ use super::interface::{FileViewServicePort, RelationScopeServicePort as _};
 use super::types::{FileParts, RustFile, VisitScope};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::ReadIndexes;
-use crate::domain::relations::collections::relations::fixtures::contract::{
-    Source, check as check_rows,
-};
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::fixtures::script::table_of;
 use crate::outbound::syntax::fixtures::trees::tree_of;
@@ -62,10 +59,6 @@ fn subject(scenario: Scenario) -> &'static str {
             };
             let FileParts { tree, .. } = view.split(&mut file);
             let count = view.visited(tree.elements, VisitScope::OwnOnly).count();
-            assert_eq!(
-                check_rows::<ryo_language::Function>(Source::Sample("fn f() {}")),
-                1
-            );
             if count > 0 { "nonempty" } else { "empty" }
         }
         Scenario::UnreadableSymbolBecomesNull => {

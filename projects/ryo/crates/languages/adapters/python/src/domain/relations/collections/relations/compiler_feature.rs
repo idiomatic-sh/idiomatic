@@ -4,3 +4,6 @@ pub(crate) mod factory;
 mod item;
 
 pub(super) use item::feature_flag;
+
+#[cfg(test)]
+mod item_test;

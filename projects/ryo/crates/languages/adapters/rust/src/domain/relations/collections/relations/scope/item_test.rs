@@ -23,12 +23,24 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("comment_only_file_retains_its_module_scope"),
         word: Word::Succeeds,
-        input: || Source::Sample("// no declarations"),
+        input: || Source::Module,
         expect: Expect::Value(1),
     },
 ];
 
+fn subject(source: Input) -> Value {
+    check(
+        source,
+        crate::fixtures::reading::reading::<Scope>,
+        concat!(
+            "ryo_rust::domain::relations::collections::relations::scope::item::",
+            stringify!(ScopeItem),
+            ".fill"
+        ),
+    )
+}
+
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |source| Ok(check::<Scope>(source)));
+    run(CASES, Word::Succeeds, |source| Ok(subject(source)));
 }

@@ -28,9 +28,19 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
+fn subject(source: Input) -> Value {
+    check(
+        source,
+        crate::fixtures::reading::reading::<CallArgument>,
+        concat!(
+            "ryo_rust::domain::relations::collections::relations::call_argument::item::",
+            stringify!(CallArgumentItem),
+            ".fill"
+        ),
+    )
+}
+
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |source| {
-        Ok(check::<CallArgument>(source))
-    });
+    run(CASES, Word::Succeeds, |source| Ok(subject(source)));
 }

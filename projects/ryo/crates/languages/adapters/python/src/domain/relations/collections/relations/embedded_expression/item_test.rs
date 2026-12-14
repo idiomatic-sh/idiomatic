@@ -1,0 +1,47 @@
+//! Check `embedded_expression` through the same reader used by the worker.
+
+use super::super::fixtures::contract::{Source, check};
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::reading;
+use ryo_language::EmbeddedExpression;
+
+include!("../../../../../../tests/fixtures/relations/embedded_expression/expected.rs");
+
+type Input = Source;
+type Value = usize;
+type Failure = ();
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("embedded_expression_matches_the_pinned_rows"),
+        word: Word::Succeeds,
+        input: || {
+            Source::Fixture(
+                &[(
+                    "input.py",
+                    include_str!(
+                        "../../../../../../tests/fixtures/relations/embedded_expression/input.py"
+                    ),
+                )],
+                expected(),
+            )
+        },
+        expect: Expect::Value(1),
+    },
+    Case {
+        name: CaseName("plain_text_outside_annotations"),
+        word: Word::Succeeds,
+        input: || Source::Sample("'T'", Vec::new()),
+        expect: Expect::Value(0),
+    },
+];
+
+/// Read and compare every case through the selected catalog relation.
+fn subject(source: Input) -> Value {
+    check(reading::<EmbeddedExpression>, source)
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |source| Ok(subject(source)));
+}

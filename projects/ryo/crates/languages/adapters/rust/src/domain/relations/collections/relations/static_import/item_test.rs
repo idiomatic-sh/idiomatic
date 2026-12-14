@@ -28,9 +28,19 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
+fn subject(source: Input) -> Value {
+    check(
+        source,
+        crate::fixtures::reading::reading::<StaticImport>,
+        concat!(
+            "ryo_rust::domain::relations::collections::relations::static_import::item::",
+            stringify!(StaticImportItem),
+            ".fill"
+        ),
+    )
+}
+
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |source| {
-        Ok(check::<StaticImport>(source))
-    });
+    run(CASES, Word::Succeeds, |source| Ok(subject(source)));
 }

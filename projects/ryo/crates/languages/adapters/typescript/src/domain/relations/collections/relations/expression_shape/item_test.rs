@@ -1,0 +1,55 @@
+//! Check `expression_shape` through the same reader used by the worker.
+
+use super::super::fixtures::contract::{Source, check};
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::reading;
+use ryo_language::{ExpressionShape, FactAnswer, FillExtent};
+
+include!("../../../../../../tests/fixtures/relations/expression_shape/expected.rs");
+
+type Input = Source;
+type Value = usize;
+type Failure = ();
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("expression_shape_fixture_matches_the_pinned_rows"),
+        word: Word::Succeeds,
+        input: || Source {
+            answer: FactAnswer::Answered(FillExtent::Asked),
+            files: &[(
+                "input.ts",
+                include_str!(
+                    "../../../../../../tests/fixtures/relations/expression_shape/input.ts"
+                ),
+            )],
+            expected: expected(),
+        },
+        expect: Expect::Value(12),
+    },
+    Case {
+        name: CaseName("invalid_declaration_reports_incomplete_shapes"),
+        word: Word::Succeeds,
+        input: || Source {
+            answer: FactAnswer::Partial(ryo_language::PartialRows {
+                cause: ryo_language::FillerSentence::from(
+                    "expression shapes require a complete syntax tree".to_owned(),
+                ),
+                missing: ryo_language::Missing::Any,
+            }),
+            files: &[("boundary.ts", "const = ;")],
+            expected: expected_rows::<ExpressionShapeExpectedRow>(&[]),
+        },
+        expect: Expect::Value(0),
+    },
+];
+
+/// Read this relation through the worker and verify its expected rows and coverage.
+fn subject(source: &Input) -> Value {
+    check(source, reading::<ExpressionShape, _>)
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |source| Ok(subject(&source)));
+}

@@ -19,17 +19,26 @@ where
     Item: RelationsItem,
     CatalogMembership: From<[Item; 0]>,
 {
+    read_at::<Item>(SHOWN, source.as_bytes()).answer
+}
+
+/// Keep the columns and dictionary alongside the production answer for a typed reference.
+pub(crate) fn read_at<Item>(shown: &str, source: &[u8]) -> FillSummary
+where
+    Item: RelationsItem,
+    CatalogMembership: From<[Item; 0]>,
+{
     let relation = Item::relation();
     let css_walk = walk();
     let count = Count::from(Item::columns().len());
     match fill_with(
         &css_walk,
-        SourcePath::from(SHOWN),
-        SyntaxSource(source.as_bytes()),
+        SourcePath::from(shown),
+        SyntaxSource(source),
         relation,
         all_columns(count),
     ) {
-        Ok(FillSummary { answer, .. }) => answer,
+        Ok(summary) => summary,
         Err(error) => panic!("reading sample failed: {error:?}"),
     }
 }
