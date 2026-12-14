@@ -365,11 +365,9 @@ pub(crate) fn decode_columns(
     shown: &str,
     unknowns: &[UnknownName],
 ) -> Vec<Vec<Cell>> {
-    assert_eq!(columns.len(), kinds.len());
+    assert_eq!(columns.len(), kinds.len(), "missing columns for {shown}");
     let row_count = columns.first().map_or(0_usize, Vec::len);
-    let mut rows: Vec<_> = (0..row_count)
-        .map(|_| Vec::with_capacity(kinds.len()))
-        .collect();
+    let mut rows = vec![Vec::new(); row_count];
     for (&kind, column) in kinds.iter().zip(columns) {
         assert_eq!(column.len(), row_count, "uneven columns for {shown}");
         for (row, &word) in rows.iter_mut().zip(column) {
