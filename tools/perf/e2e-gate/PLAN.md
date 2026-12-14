@@ -27,6 +27,16 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Python grammar and projection ownership · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [d7e0fce6f](https://github.com/idiomatic-sh/idiomatic/commit/d7e0fce6f) on [#925](https://github.com/idiomatic-sh/idiomatic/pull/925). Shape classification belongs to the injected shape service. The literal service extracts raw bodies and the percent parser consumes flags. The segment index is a typed ordinal. |
+| Review | Opus questioned a conversion to Option that duplicated validation outside the service. Replaced it with operations on the existing services and a private grammar helper. Added cases for empty and mismatched token envelopes, shape names and the actual format cursor after flags. Opus reviewed the revised implementation. |
+| Local | The Python adapter passed 148 unit tests, seven integration tests, one doctest, strict Clippy and formatting. The inventory retained every prior capture and positive point. |
+| Workspace | TM found 10,151 violations (10 net cleared since #925, 5,100 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 10 findings and added 0. Suppressions moved from 40 to 40. The ten cleared findings covered validation, discarded errors, untyped integers and service operations. |
+| Remote | [#925](https://github.com/idiomatic-sh/idiomatic/actions/runs/49346534186) queued CI. Verify this head separately. The length of the Python walk still needs a cohesion review. |
+
 ### Direct numbered-file handoff at the edges · 2026-12-14
 
 | Evidence | Result |
