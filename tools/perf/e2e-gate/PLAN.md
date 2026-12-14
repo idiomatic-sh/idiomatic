@@ -27,6 +27,17 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Collection fixture ownership · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Published | [Generic rule 0.2.1, language 0.5.35 and language-crate 0.4.21](https://github.com/idiomatic-sh/idiomatic/commit/96b808c10) build on [#893](https://github.com/idiomatic-sh/idiomatic/pull/893). Existing consumers remain pinned to 0.2.0. No provider source, suppression or benchmark changed. |
+| Local | TM 0.1.6 validated 391 versions from scratch. After adding five more scenarios it validated all 391 again, reusing 387. The 16 new scenarios cover declarations, gate inheritance, production siblings and redirects. The workspace scan removed exactly 30 fixture findings, from 13,450 to 13,420 overall, with 50 suppressions, zero undecided and zero additions. CSS, HTML, JSON, Markdown, Rust and TOML each cleared four. Go, Python and TypeScript each cleared two. |
+| Rejection | Repeated the six scaffolds and preserved 280 edited-tree hashes. In a Cargo workspace the new provider had zero fixture-rule findings. Removing the parent test gate produced two. Adding an import to an adjacent production item instead produced one, at that import. A workspace without Cargo metadata could not prove ownership. The [scaffold instructions](specs/language.md) explain the prerequisite. Other unfilled slots still fail. |
+| Review | Claude Opus flagged the scope of the redirect guard and missing scenarios. Covered custom crate roots, simultaneous local test roles, feature gates, literal includes, unrelated path overrides and production siblings. A production redirect in analyzed files still conservatively prevents the fixture exemption. |
+| Remote | [#893 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49256679548) passed root, PR, Asymptote and Tastemaker checks. Ryo was still running. The fixture rule needs its own remote checks. |
+| Next | Check keyed reader attribution separately from the whole-fill probes. Continue the architecture migration with the workspace and suppression totals visible. |
+
 ### Worker attribution for every provider reader · 2026-12-14
 
 | Evidence | Result |
