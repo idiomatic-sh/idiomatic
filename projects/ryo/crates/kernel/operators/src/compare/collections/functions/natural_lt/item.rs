@@ -1,8 +1,8 @@
 //! The natural lt comparison.
-use crate::compare::types::ScalarText;
+use crate::compare::types::NaturalKey;
 use std::cmp::Ordering;
 /// Read digit runs and non-whitespace Unicode characters without allocating site-local buffers.
-fn units(text: ScalarText<'_>) -> impl Iterator<Item = ScalarText<'_>> {
+fn units(text: NaturalKey<'_>) -> impl Iterator<Item = NaturalKey<'_>> {
     let mut rest = text.0;
     std::iter::from_fn(move || {
         rest = rest.trim_start();
@@ -17,18 +17,18 @@ fn units(text: ScalarText<'_>) -> impl Iterator<Item = ScalarText<'_>> {
         };
         let (unit, tail) = rest.split_at(width);
         rest = tail;
-        Some(ScalarText(unit))
+        Some(NaturalKey(unit))
     })
 }
 /// Compare the real natural-order units; a leading zero makes a numeric pair lexical.
-impl NaturalOrderServicePort for ScalarText<'_> {
-    fn natural_cmp(&self, right: ScalarText<'_>) -> Ordering {
+impl Ord for NaturalKey<'_> {
+    fn cmp(&self, other: &Self) -> Ordering {
         let mut left = units(*self);
-        let mut right = units(right);
+        let mut right = units(*other);
         loop {
             match (left.next(), right.next()) {
                 (Some(left_unit), Some(right_unit)) => {
-                    let numeric = |unit: ScalarText<'_>| {
+                    let numeric = |unit: NaturalKey<'_>| {
                         matches!(unit.0.as_bytes().first(), Some(b'1'..=b'9'))
                     };
                     let order = if numeric(left_unit) && numeric(right_unit) {
@@ -52,7 +52,6 @@ impl NaturalOrderServicePort for ScalarText<'_> {
     }
 }
 use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem};
-use crate::compare::interface::NaturalOrderServicePort;
 use crate::compare::types::{BoundComparison, BoundPredicate};
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
 use instrumentation::Instruments as _;
@@ -60,6 +59,7 @@ use instrumentation::Instruments as _;
 /// The scalar implementation registered for this function.
 pub(super) struct NaturalLessItem<Owner>(pub(super) Owner);
 impl<Owner: OperationInstruments> FunctionsItem for NaturalLessItem<Owner> {
+    const NAME: crate::compare::types::Function = crate::compare::types::Function::NaturalLess;
     fn apply(
         &self,
         input: FunctionInput<'_>,
@@ -68,30 +68,27 @@ impl<Owner: OperationInstruments> FunctionsItem for NaturalLessItem<Owner> {
         else {
             return Err(crate::operator_catalog::errors::OperatorFault::WrongBinding);
         };
-        self.0
-            .operation_observer()
-            .measure(concat!(module_path!(), "::bind").into(), || {
+        self.0.operation_observer().measure(
+            concat!(module_path!(), stringify!(::), stringify!(bind)).into(),
+            || {
                 Ok(FunctionResult::Bound(BoundComparison::from(
                     BoundPredicate::Natural(
                         String::from_utf8_lossy(right.into()).into_owned().into(),
                     ),
                 )))
-            })
+            },
+        )
     }
 }
 
-use crate::compare::interface::BoundPredicateServicePort;
-use crate::compare::types::LiteralText;
-use crate::compare::types::PredicateOutcome;
-impl BoundPredicateServicePort for LiteralText {
-    fn test(&self, text: ryo_symbols::TextBytes<'_>) -> PredicateOutcome {
-        if ScalarText(&String::from_utf8_lossy(text.into()))
-            .natural_cmp(ScalarText(self.as_ref()))
-            .is_lt()
-        {
-            PredicateOutcome::Holds
-        } else {
-            PredicateOutcome::Fails
-        }
+impl PartialOrd for NaturalKey<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
     }
 }
+impl PartialEq for NaturalKey<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+impl Eq for NaturalKey<'_> {}

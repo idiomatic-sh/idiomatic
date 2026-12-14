@@ -7,6 +7,7 @@ use instrumentation::Instruments as _;
 /// The scalar implementation registered for this function.
 pub(super) struct GlobAnyItem<Owner>(pub(super) Owner);
 impl<Owner: OperationInstruments> FunctionsItem for GlobAnyItem<Owner> {
+    const NAME: crate::compare::types::Function = crate::compare::types::Function::GlobAny;
     fn apply(
         &self,
         input: FunctionInput<'_>,
@@ -14,9 +15,9 @@ impl<Owner: OperationInstruments> FunctionsItem for GlobAnyItem<Owner> {
         let FunctionInput::Bind(input) = input else {
             return Err(crate::operator_catalog::errors::OperatorFault::WrongBinding);
         };
-        self.0
-            .operation_observer()
-            .measure(concat!(module_path!(), "::bind").into(), || {
+        self.0.operation_observer().measure(
+            concat!(module_path!(), stringify!(::), stringify!(bind)).into(),
+            || {
                 use super::super::interface::PredicateInput;
                 use crate::compare::concepts::glob_matching::interface::GlobBinding as _;
                 use crate::compare::concepts::glob_pattern::types::GlobText;
@@ -31,6 +32,7 @@ impl<Owner: OperationInstruments> FunctionsItem for GlobAnyItem<Owner> {
                 Ok(FunctionResult::Bound(BoundComparison::from(
                     BoundPredicate::Globs(compiled),
                 )))
-            })
+            },
+        )
     }
 }

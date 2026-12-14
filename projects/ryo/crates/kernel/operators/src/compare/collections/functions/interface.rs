@@ -45,6 +45,12 @@ pub(crate) enum PredicateMode {
 
 /// Each query function implements the same call contract.
 pub(crate) trait FunctionsItem {
+    /// Fixed query vocabulary identity used to verify the dispatch table.
+    const NAME: Function;
+    /// Validate a selected name before entering this item.
+    fn name(&self) -> Function {
+        Self::NAME
+    }
     /// Evaluate with the observer chosen at construction.
     fn apply(&self, input: FunctionInput<'_>) -> Result<FunctionResult, OperatorFault>;
 }

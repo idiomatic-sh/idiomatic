@@ -373,6 +373,27 @@ fn check_scalar_registration(name: Function, case: &ScalarCase<'_>, module: &str
     let points = &snapshot.threads[&std::thread::current().id()].points;
     let point = format!("operators.compare.bind.{member}");
     assert_eq!(points[point.as_str()].calls, 1);
+    if matches!(case, ScalarCase::Predicate { .. }) {
+        let member_bind = format!("{module}::bind");
+        assert_eq!(points[member_bind.as_str()].calls, 1);
+        if name == Function::GlobAny {
+            let alternatives = ["*.rs".to_owned().into(), "*.py".to_owned().into()];
+            let list = binder
+                .bind_globs(&alternatives)
+                .expect("two glob alternatives");
+            for (text, expected) in [
+                ("main.rs", PredicateOutcome::Holds),
+                ("main.py", PredicateOutcome::Holds),
+                ("main.c", PredicateOutcome::Fails),
+            ] {
+                assert_eq!(holds(&list, text.as_bytes().into()), expected);
+            }
+            let observed = kit.snapshot().expect("balanced list binding");
+            let calls = &observed.threads[&std::thread::current().id()].points;
+            assert_eq!(calls[point.as_str()].calls, 2);
+            assert_eq!(calls[member_bind.as_str()].calls, 2);
+        }
+    }
 }
 
 /// Exercise the member directly and via the production scalar dispatch table.
@@ -393,6 +414,7 @@ pub(crate) fn check_function<T>(
         .expect("member type")
         .rsplit_once("::")
         .expect("scalar owner");
+    assert_eq!(T::NAME, name);
     check_scalar_registration(name, case, module);
     for direct in [true, false] {
         let apply = |input: FunctionInput<'_>| {

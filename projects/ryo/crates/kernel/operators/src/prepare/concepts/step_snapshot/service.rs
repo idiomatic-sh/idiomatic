@@ -5,8 +5,8 @@ use crate::compare::concepts::glob_pattern::types::{
     AuthoredGlob, GlobIndex, OwnedGlobText, TextGlobProgram,
 };
 use crate::compare::types::{
-    AnswerScope, BoundComparison, BoundFinite, BoundNumeric, BoundPredicate, BoundPrefix,
-    BoundSuffix, LiteralWord, Membership, NumericValue, Scalar, SuccessorInteger, SymbolSet,
+    AnswerScope, BoundBytes, BoundComparison, BoundFinite, BoundNumeric, BoundPredicate,
+    BoundSuccessor, LiteralWord, Membership, NumericValue, Scalar, SuccessorInteger, SymbolSet,
 };
 use crate::kernels::concepts::recipe::types::{
     BoundOperation, PreparedStep, RecipeScope, StepRecipe,
@@ -322,6 +322,10 @@ fn check_prior_node(
 
 /// Convert a [`BoundPredicate`] into [`BoundPredicateSnapshot`].
 fn snap_predicate(pred: &BoundPredicate, pools: &mut PoolEncoder) -> BoundPredicateSnapshot {
+    let bits = |value: &Option<NumericValue>| match value {
+        None => OptionalFloatBits::Absent,
+        Some(num) => OptionalFloatBits::Bits(FloatBitPattern(num.0.to_bits())),
+    };
     match pred {
         BoundPredicate::Prefix(bytes) => {
             BoundPredicateSnapshot::Prefix(SnapshotBytes(bytes.0.to_vec()))
@@ -335,18 +339,14 @@ fn snap_predicate(pred: &BoundPredicate, pools: &mut PoolEncoder) -> BoundPredic
         )),
         BoundPredicate::Globs(globs) => BoundPredicateSnapshot::Globs(intern_glob(pools, globs)),
         BoundPredicate::Natural(text) => BoundPredicateSnapshot::Natural(text.clone()),
-        BoundPredicate::Numeric(BoundNumeric(val)) => BoundPredicateSnapshot::Numeric(match val {
-            None => OptionalFloatBits::Absent,
-            Some(num) => OptionalFloatBits::Bits(FloatBitPattern(num.0.to_bits())),
-        }),
-        BoundPredicate::Finite(BoundFinite(val)) => BoundPredicateSnapshot::Finite(match val {
-            None => OptionalFloatBits::Absent,
-            Some(num) => OptionalFloatBits::Bits(FloatBitPattern(num.0.to_bits())),
-        }),
-        BoundPredicate::Successor(val) => BoundPredicateSnapshot::Successor(match val {
-            None => OptionalSuccessor::Absent,
-            Some(num) => OptionalSuccessor::Value(SuccessorValue(num.0)),
-        }),
+        BoundPredicate::Numeric(value) => BoundPredicateSnapshot::Numeric(bits(&value.0)),
+        BoundPredicate::Finite(value) => BoundPredicateSnapshot::Finite(bits(&value.0)),
+        BoundPredicate::Successor(BoundSuccessor(val)) => {
+            BoundPredicateSnapshot::Successor(match val {
+                None => OptionalSuccessor::Absent,
+                Some(num) => OptionalSuccessor::Value(SuccessorValue(num.0)),
+            })
+        }
     }
 }
 
@@ -356,12 +356,8 @@ fn restore_predicate(
     pools: &RestoredPools,
 ) -> Result<BoundComparison, PreparedRestoreFault> {
     let inner = match pred {
-        BoundPredicateSnapshot::Prefix(bytes) => {
-            BoundPredicate::Prefix(BoundPrefix(bytes.0.into()))
-        }
-        BoundPredicateSnapshot::Suffix(bytes) => {
-            BoundPredicate::Suffix(BoundSuffix(bytes.0.into()))
-        }
+        BoundPredicateSnapshot::Prefix(bytes) => BoundPredicate::Prefix(BoundBytes(bytes.0.into())),
+        BoundPredicateSnapshot::Suffix(bytes) => BoundPredicate::Suffix(BoundBytes(bytes.0.into())),
         BoundPredicateSnapshot::Regex(pool_id) => {
             BoundPredicate::Regex(lookup_regex(pools, pool_id)?)
         }
@@ -388,10 +384,12 @@ fn restore_predicate(
             };
             BoundPredicate::Finite(BoundFinite(value))
         }
-        BoundPredicateSnapshot::Successor(val) => BoundPredicate::Successor(match val {
-            OptionalSuccessor::Absent => None,
-            OptionalSuccessor::Value(count) => Some(SuccessorInteger(count.0)),
-        }),
+        BoundPredicateSnapshot::Successor(val) => {
+            BoundPredicate::Successor(BoundSuccessor(match val {
+                OptionalSuccessor::Absent => None,
+                OptionalSuccessor::Value(count) => Some(SuccessorInteger(count.0)),
+            }))
+        }
     };
     Ok(BoundComparison::from(inner))
 }

@@ -60,18 +60,6 @@ pub trait ScalarSelectionServicePort {
     fn select(&self, function: Function) -> Function;
 }
 
-/// A prepared right operand can test a subject without binding again.
-pub(crate) trait BoundPredicateServicePort {
-    /// Test the left operand against this prepared value.
-    fn test(&self, text: TextBytes<'_>) -> crate::compare::types::PredicateOutcome;
-}
-
-/// Natural ordering shared by predicate evaluation and sorting.
-pub(crate) trait NaturalOrderServicePort {
-    /// Compare runs of digits and non-whitespace Unicode characters.
-    fn natural_cmp(&self, right: crate::compare::types::ScalarText<'_>) -> std::cmp::Ordering;
-}
-
 /// Worker operations on the scalar implementation chosen by the caller.
 pub(crate) trait ScalarDispatchServicePort {
     /// Check the selection against the authored result kind and calling convention.

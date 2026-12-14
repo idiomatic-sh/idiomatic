@@ -17,6 +17,7 @@ use instrumentation::Instruments as _;
 /// The scalar implementation registered for this function.
 pub(super) struct ConcatItem<Owner>(pub(super) Owner);
 impl<Owner: OperationInstruments> FunctionsItem for ConcatItem<Owner> {
+    const NAME: crate::compare::types::Function = crate::compare::types::Function::Concat;
     fn apply(
         &self,
         input: FunctionInput<'_>,
@@ -24,11 +25,12 @@ impl<Owner: OperationInstruments> FunctionsItem for ConcatItem<Owner> {
         let FunctionInput::Write(operands, scratch) = input else {
             return Err(crate::operator_catalog::errors::OperatorFault::WrongTest);
         };
-        self.0
-            .operation_observer()
-            .measure(concat!(module_path!(), "::write").into(), || {
+        self.0.operation_observer().measure(
+            concat!(module_path!(), stringify!(::), stringify!(write)).into(),
+            || {
                 make(operands.iter().copied(), scratch);
                 Ok(FunctionResult::Written)
-            })
+            },
+        )
     }
 }

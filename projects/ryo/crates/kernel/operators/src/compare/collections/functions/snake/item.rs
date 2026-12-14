@@ -14,6 +14,7 @@ use instrumentation::Instruments as _;
 /// The scalar implementation registered for this function.
 pub(super) struct SnakeItem<Owner>(pub(super) Owner);
 impl<Owner: OperationInstruments> FunctionsItem for SnakeItem<Owner> {
+    const NAME: crate::compare::types::Function = crate::compare::types::Function::Snake;
     fn apply(
         &self,
         input: FunctionInput<'_>,
@@ -21,9 +22,9 @@ impl<Owner: OperationInstruments> FunctionsItem for SnakeItem<Owner> {
         let FunctionInput::Write(operands, scratch) = input else {
             return Err(crate::operator_catalog::errors::OperatorFault::WrongTest);
         };
-        self.0
-            .operation_observer()
-            .measure(concat!(module_path!(), "::write").into(), || {
+        self.0.operation_observer().measure(
+            concat!(module_path!(), stringify!(::), stringify!(write)).into(),
+            || {
                 let [value] = operands else {
                     return Err(crate::operator_catalog::errors::OperatorFault::WrongBinding);
                 };
@@ -32,6 +33,7 @@ impl<Owner: OperationInstruments> FunctionsItem for SnakeItem<Owner> {
                 )))
                 .into_bytes();
                 Ok(FunctionResult::Written)
-            })
+            },
+        )
     }
 }

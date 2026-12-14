@@ -4,9 +4,8 @@ use std::cmp::Ordering;
 const SOURCE: &str = "crates/ryo/crates/operators/src/domain/comparing/collections/comparisons/ordering/item_test.rs";
 
 fn order(left: &str, right: &str) -> Ordering {
-    use crate::compare::interface::NaturalOrderServicePort as _;
-    use crate::compare::types::ScalarText;
-    ScalarText(left).natural_cmp(ScalarText(right))
+    use crate::compare::types::NaturalKey;
+    NaturalKey(left).cmp(&NaturalKey(right))
 }
 
 const LESS: &[(&str, &str)] = &[

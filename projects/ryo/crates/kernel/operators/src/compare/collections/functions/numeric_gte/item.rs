@@ -26,6 +26,8 @@ use instrumentation::Instruments as _;
 /// The scalar implementation registered for this function.
 pub(super) struct NumericGreaterOrEqualItem<Owner>(pub(super) Owner);
 impl<Owner: OperationInstruments> FunctionsItem for NumericGreaterOrEqualItem<Owner> {
+    const NAME: crate::compare::types::Function =
+        crate::compare::types::Function::NumericGreaterOrEqual;
     fn apply(
         &self,
         input: FunctionInput<'_>,
@@ -34,25 +36,20 @@ impl<Owner: OperationInstruments> FunctionsItem for NumericGreaterOrEqualItem<Ow
         else {
             return Err(crate::operator_catalog::errors::OperatorFault::WrongBinding);
         };
-        self.0
-            .operation_observer()
-            .measure(concat!(module_path!(), "::bind").into(), || {
+        self.0.operation_observer().measure(
+            concat!(module_path!(), stringify!(::), stringify!(bind)).into(),
+            || {
                 Ok(FunctionResult::Bound(BoundComparison::from(
-                    BoundPredicate::Numeric(BoundNumeric(number(right))),
+                    BoundPredicate::Numeric(BoundNumeric::from(right)),
                 )))
-            })
+            },
+        )
     }
 }
 
-use crate::compare::interface::BoundPredicateServicePort;
 use crate::compare::types::BoundNumeric;
-use crate::compare::types::PredicateOutcome;
-impl BoundPredicateServicePort for BoundNumeric {
-    fn test(&self, text: ryo_symbols::TextBytes<'_>) -> PredicateOutcome {
-        if matches!((number(text), self.0), (Some(left), Some(right)) if left >= right) {
-            PredicateOutcome::Holds
-        } else {
-            PredicateOutcome::Fails
-        }
+impl From<ryo_symbols::TextBytes<'_>> for BoundNumeric {
+    fn from(text: ryo_symbols::TextBytes<'_>) -> Self {
+        Self(number(text))
     }
 }

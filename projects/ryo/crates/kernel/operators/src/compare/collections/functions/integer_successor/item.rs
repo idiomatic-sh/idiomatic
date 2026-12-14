@@ -25,6 +25,7 @@ use instrumentation::Instruments as _;
 /// The scalar implementation registered for this function.
 pub(super) struct IntegerSuccessorItem<Owner>(pub(super) Owner);
 impl<Owner: OperationInstruments> FunctionsItem for IntegerSuccessorItem<Owner> {
+    const NAME: crate::compare::types::Function = crate::compare::types::Function::IntegerSuccessor;
     fn apply(
         &self,
         input: FunctionInput<'_>,
@@ -33,25 +34,20 @@ impl<Owner: OperationInstruments> FunctionsItem for IntegerSuccessorItem<Owner> 
         else {
             return Err(crate::operator_catalog::errors::OperatorFault::WrongBinding);
         };
-        self.0
-            .operation_observer()
-            .measure(concat!(module_path!(), "::bind").into(), || {
+        self.0.operation_observer().measure(
+            concat!(module_path!(), stringify!(::), stringify!(bind)).into(),
+            || {
                 Ok(FunctionResult::Bound(BoundComparison::from(
-                    BoundPredicate::Successor(integer(right)),
+                    BoundPredicate::Successor(BoundSuccessor::from(right)),
                 )))
-            })
+            },
+        )
     }
 }
 
-use crate::compare::interface::BoundPredicateServicePort;
-use crate::compare::types::PredicateOutcome;
-impl BoundPredicateServicePort for Option<SuccessorInteger> {
-    fn test(&self, text: ryo_symbols::TextBytes<'_>) -> PredicateOutcome {
-        if matches!((integer(text).and_then(|number| number.0.checked_add(1)), self), (Some(left), Some(next)) if left == next.0)
-        {
-            PredicateOutcome::Holds
-        } else {
-            PredicateOutcome::Fails
-        }
+use crate::compare::types::BoundSuccessor;
+impl From<ryo_symbols::TextBytes<'_>> for BoundSuccessor {
+    fn from(text: ryo_symbols::TextBytes<'_>) -> Self {
+        Self(integer(text))
     }
 }
