@@ -57,7 +57,7 @@ fn succeeds() {
 }
 
 fn check(service: &impl PatternsServicePort) {
-    use super::types::{Membership, WorkspaceEntry};
+    use super::types::{PackageMembership, WorkspaceEntry};
     let members = [Pattern("libs/*".into())];
     let excludes = [Pattern("libs/test".into())];
     let candidates: [WorkspaceEntry<'_, u32>; 4] = [
@@ -96,7 +96,7 @@ fn check(service: &impl PatternsServicePort) {
     );
     assert_eq!(
         service.members_of(candidates.into_iter()),
-        vec![Membership {
+        vec![PackageMembership {
             workspace: 1,
             package: 2
         }]

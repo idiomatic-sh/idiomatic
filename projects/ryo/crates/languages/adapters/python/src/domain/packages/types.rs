@@ -212,9 +212,6 @@ pub(crate) struct Dependency {
     pub replacement: Replacement,
 }
 
-/// The two manifests joined by a workspace declaration.
-pub(crate) type PackageMembership = crate::domain::patterns::types::Membership<ManifestPath>;
-
 /// What a requirement says: the name as written, the same normalized, and the marker.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Parsed {

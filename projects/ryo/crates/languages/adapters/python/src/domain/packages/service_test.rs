@@ -3,11 +3,12 @@
 use super::interface::PackagesServicePort;
 use super::types::{
     Cause, Declared, FilePlacement, ManifestPath, Marker, Naming, Normalized, Package,
-    PackageLocation, PackageMembership, PackageName, PackageSet, Parsed, PythonManifestRefusal,
-    Reason, Reference, Specifier, Wired, WorkspaceMembership, Written,
+    PackageLocation, PackageName, PackageSet, Parsed, PythonManifestRefusal, Reason, Reference,
+    Specifier, Wired, WorkspaceMembership, Written,
 };
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::dependencies::interface::DependenciesServicePort as _;
+use crate::domain::patterns::types::PackageMembership;
 use crate::domain::patterns::types::{Directory, Pattern, PatternPart};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::{DependencyOrigin, FileId, FilePath};

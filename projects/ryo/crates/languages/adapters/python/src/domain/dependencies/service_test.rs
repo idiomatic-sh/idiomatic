@@ -6,10 +6,11 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::packages::interface::PackagesServicePort;
 use crate::domain::packages::types::{
     Cause, Checkout, Declared, Dependency, FilePlacement, Interpreter, ManifestPath, Marker,
-    Naming, Normalized, Package, PackageLocation, PackageMembership, PackageName, PackageSet,
-    Parsed, Redirect, Reference, Replacement, Requirement, Revision, Specifier, Wired, Wiring,
-    WorkspaceMembership, Written,
+    Naming, Normalized, Package, PackageLocation, PackageName, PackageSet, Parsed, Redirect,
+    Reference, Replacement, Requirement, Revision, Specifier, Wired, Wiring, WorkspaceMembership,
+    Written,
 };
+use crate::domain::patterns::types::PackageMembership;
 use crate::domain::patterns::types::{Directory, Pattern, PatternPart};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::{
@@ -262,6 +263,9 @@ fn succeeds() {
         QuietKit,
     ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    run(WIRING_CASES, Word::Succeeds, |set| {
+        Ok(selected_wiring(&set))
+    });
 }
 
 fn repository() -> PackageSet {
@@ -387,7 +391,7 @@ impl<P: PackagesServicePort> PackagesServicePort for Vendored<P> {
     fn causes_of(&self, packages: &PackageSet) -> Vec<Cause> {
         self.0.causes_of(packages)
     }
-    fn members_of(&self, packages: &PackageSet) -> Vec<PackageMembership> {
+    fn members_of(&self, packages: &PackageSet) -> Vec<PackageMembership<ManifestPath>> {
         self.0.members_of(packages)
     }
     fn holdings_in(&self, files: &[FilePath], packages: &PackageSet) -> Wired<WorkspaceMembership> {
@@ -425,12 +429,19 @@ impl Instruments for WiringKit {
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
-#[test]
-fn selected_package_names_change_the_wired_manifest() {
+/// The selected package policy must change the target and balance the injected recorder.
+const WIRING_CASES: &[Case<PackageSet, usize, Failure>] = &[Case {
+    name: CaseName("selected_package_names_change_the_wired_manifest"),
+    word: Word::Succeeds,
+    input: repository,
+    expect: Expect::Value(2),
+}];
+
+fn selected_wiring(set: &PackageSet) -> usize {
     let kit = WiringKit::default();
     let service = super::factory::new(Vendored(crate::fixtures::contract::packages()), kit.clone());
     assert_eq!(
-        service.wirings_in(&files(), &repository()),
+        service.wirings_in(&files(), set),
         Wired {
             rows: vec![Wiring {
                 source: FileId::from(0),
@@ -440,5 +451,5 @@ fn selected_package_names_change_the_wired_manifest() {
             refused: vec![]
         }
     );
-    assert_eq!(kit.0.load(Ordering::SeqCst), 2);
+    kit.0.load(Ordering::SeqCst)
 }

@@ -8,11 +8,12 @@ use crate::domain::packages::interface::PackagesServicePort;
 use crate::domain::packages::types::Specifier;
 use crate::domain::patterns::constants::SEPARATOR;
 use crate::domain::patterns::types::Directory;
+use crate::domain::patterns::types::PackageMembership;
 use crate::domain::patterns::types::PatternPart;
 
 use crate::domain::packages::types::{
-    Checkout, Declared, Dependency, Marker, Naming, Normalized, Package, PackageLocation,
-    PackageMembership, PackageSet, PackageTarget, Parsed, Redirect, Reference, Replacement,
+    Checkout, Declared, Dependency, ManifestPath, Marker, Naming, Normalized, Package,
+    PackageLocation, PackageSet, PackageTarget, Parsed, Redirect, Reference, Replacement,
     Requirement, Revision, Wired, Wiring, Written,
 };
 
@@ -126,7 +127,7 @@ impl<P: PackagesServicePort, I: ryo_language::Instruments> DependenciesService<P
     fn replacement_of(
         &self,
         packages: &PackageSet,
-        members: &[PackageMembership],
+        members: &[PackageMembership<ManifestPath>],
         package: &Package,
         name: &Normalized,
     ) -> Replacement {

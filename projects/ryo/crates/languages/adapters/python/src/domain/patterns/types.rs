@@ -37,7 +37,7 @@ pub(crate) struct WorkspaceEntry<'a, M> {
 
 /// A membership retaining both manifest identities.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Membership<M> {
+pub(crate) struct PackageMembership<M> {
     /// Workspace manifest.
     pub workspace: M,
     /// Member manifest.

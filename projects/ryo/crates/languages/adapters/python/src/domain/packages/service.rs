@@ -7,7 +7,6 @@ use super::constants::{
 };
 use super::constants::{EXTRAS, EXTRAS_END, PARENTHESES};
 use super::interface::PackagesServicePort;
-use super::types::PackageMembership;
 use super::types::{
     Cause, FilePlacement, ManifestPath, Marker, Normalized, PackageLocation, PackageName,
     PackageSet, Parsed, Reference, Specifier, Wired, WorkspaceMembership, Written,
@@ -15,6 +14,7 @@ use super::types::{
 use crate::domain::patterns::constants::{HERE, SEPARATOR};
 use crate::domain::patterns::interface::PatternsServicePort;
 
+use crate::domain::patterns::types::PackageMembership;
 use crate::domain::patterns::types::{Directory, PatternPart, WorkspaceEntry};
 
 /// The directory above `directory`; the root above the root.
@@ -191,7 +191,7 @@ impl<P: PatternsServicePort, I: ryo_language::Instruments> PackagesServicePort
             .collect()
     }
 
-    fn members_of(&self, packages: &PackageSet) -> Vec<PackageMembership> {
+    fn members_of(&self, packages: &PackageSet) -> Vec<PackageMembership<ManifestPath>> {
         self.patterns
             .members_of(packages.packages.iter().map(|package| WorkspaceEntry {
                 manifest: &package.manifest,

@@ -1,9 +1,10 @@
 //! The `packages` concept's interface.
 
 use super::types::{
-    Cause, FilePlacement, ManifestPath, Normalized, PackageMembership, PackageName, PackageSet,
-    Parsed, Reference, Specifier, Wired, WorkspaceMembership, Written,
+    Cause, FilePlacement, ManifestPath, Normalized, PackageName, PackageSet, Parsed, Reference,
+    Specifier, Wired, WorkspaceMembership, Written,
 };
+use crate::domain::patterns::types::PackageMembership;
 use crate::domain::patterns::types::{Directory, PatternPart};
 
 /// The `packages` concept interface.
@@ -46,7 +47,7 @@ pub(crate) trait PackagesServicePort {
     fn causes_of(&self, packages: &PackageSet) -> Vec<Cause>;
 
     /// Manifest identities for applying overrides from the workspace root.
-    fn members_of(&self, packages: &PackageSet) -> Vec<PackageMembership>;
+    fn members_of(&self, packages: &PackageSet) -> Vec<PackageMembership<ManifestPath>>;
 
     /// The members of the workspaces, as the rows of `workspace_member`.
     #[must_use = "returns a value that should be used by the caller"]

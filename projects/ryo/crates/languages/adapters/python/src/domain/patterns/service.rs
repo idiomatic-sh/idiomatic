@@ -3,7 +3,7 @@
 
 use super::interface::PatternsServicePort;
 
-use super::types::{Membership, WorkspaceEntry};
+use super::types::{PackageMembership, WorkspaceEntry};
 use crate::domain::patterns::constants::{ANY_ONE, ANY_PARTS, ANY_RUN, HERE, SEPARATOR};
 use crate::domain::patterns::types::{Directory, Matching, Pattern, PatternPart};
 
@@ -101,7 +101,7 @@ impl<I: ryo_language::Instruments> PatternsServicePort for PatternsService<I> {
     fn members_of<'a, M>(
         &self,
         packages: impl Iterator<Item = WorkspaceEntry<'a, M>> + Clone,
-    ) -> Vec<Membership<M>>
+    ) -> Vec<PackageMembership<M>>
     where
         M: Eq + Clone + 'a,
     {
@@ -132,7 +132,7 @@ impl<I: ryo_language::Instruments> PatternsServicePort for PatternsService<I> {
                         .any(|pattern| self.matches_directory(pattern, inside) == Matching::Matches)
                 };
                 if named_by(workspace.members) && !named_by(workspace.excludes) {
-                    found.push(Membership {
+                    found.push(PackageMembership {
                         workspace: workspace.manifest.clone(),
                         package: member.manifest.clone(),
                     });

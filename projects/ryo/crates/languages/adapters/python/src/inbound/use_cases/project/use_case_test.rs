@@ -30,6 +30,8 @@ enum Ask {
     Files(&'static [(&'static str, &'static str)], Asked),
     /// One scenario of the contract's fixtures, which runs the contract over inputs of its own.
     Scenario(Scenario),
+    /// Reuse the production project with different file lists and selected relations.
+    PackageRows,
     /// Classify an explicit input using the production manifest registry.
     PrimaryRole(&'static str),
 }
@@ -42,6 +44,8 @@ enum Answer {
     Counts(usize, usize, usize, usize),
     /// What a scenario observed, each check in order, joined by `|`.
     Observed(&'static str),
+    /// Wiring, workspace, placement and membership calls for three successive requests.
+    PackageCalls([[usize; 4]; 3]),
     /// The primary role for an explicitly selected file.
     Role(ryo_language::PrimaryFileRole),
 }
@@ -52,6 +56,16 @@ type Failure = ProjectError;
 
 /// The rows of this part's cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("package_rows_follow_current_files_and_demand"),
+        word: Word::Succeeds,
+        input: || Ask::PackageRows,
+        expect: Expect::Value(Answer::PackageCalls([
+            [1, 0, 0, 1],
+            [1, 1, 0, 2],
+            [0, 0, 1, 0],
+        ])),
+    },
     Case {
         name: CaseName("names_one_manifest_and_a_repository_without_one_gives_no_package"),
         word: Word::Succeeds,
@@ -221,6 +235,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Runs the contract over the row's files, or the scenario the row names.
 fn subject(ask: Input) -> Result<Value, Failure> {
     let (files, asked) = match ask {
+        Ask::PackageRows => return package_rows_follow_current_files_and_demand(),
         Ask::PrimaryRole(path) => {
             return Ok(Answer::Role(
                 crate::fixtures::contracts::project().primary_role(SourcePath::from(path)),
@@ -351,9 +366,8 @@ impl ryo_language::Instruments for ProjectKit {
     fn outcome(&self, _point: ryo_language::PointName, _outcome: ryo_language::OutcomeName) {}
 }
 
-#[test]
-fn package_rows_follow_current_files_and_demand() -> Result<(), ProjectError> {
-    use crate::domain::packages::types::{FilePlacement, WorkspaceMembership};
+fn package_rows_follow_current_files_and_demand() -> Result<Value, Failure> {
+    use crate::domain::packages::types::{FilePlacement, Wiring, WorkspaceMembership};
     use crate::fixtures::contract::QuietKit;
     use ryo_language::{FileId, ProjectInputsServicePort as _};
 
@@ -392,19 +406,19 @@ fn package_rows_follow_current_files_and_demand() -> Result<(), ProjectError> {
         ["lib/pyproject.toml", "pyproject.toml"].map(|path| FilePath::from(path.to_owned()));
     let second = ["app.py", "lib/pyproject.toml", "pyproject.toml"]
         .map(|path| FilePath::from(path.to_owned()));
+    let edges = |rows: &[Wiring]| {
+        rows.iter()
+            .map(|row| (row.source, row.target))
+            .collect::<Vec<_>>()
+    };
     let initial = resolve(&first, &[Relation::PackageDependency])?.derived;
     assert_eq!(initial.placements.rows, vec![]);
     assert_eq!(initial.holdings.rows, vec![]);
     assert_eq!(
-        initial
-            .wirings
-            .rows
-            .iter()
-            .map(|row| (row.source, row.target))
-            .collect::<Vec<_>>(),
+        edges(&initial.wirings.rows),
         vec![(FileId::from(1), FileId::from(0))]
     );
-    assert_eq!(kit.take_calls(), [1, 0, 0, 1]);
+    let dependency_calls = kit.take_calls();
 
     let next = resolve(
         &second,
@@ -412,11 +426,7 @@ fn package_rows_follow_current_files_and_demand() -> Result<(), ProjectError> {
     )?
     .derived;
     assert_eq!(
-        next.wirings
-            .rows
-            .iter()
-            .map(|row| (row.source, row.target))
-            .collect::<Vec<_>>(),
+        edges(&next.wirings.rows),
         vec![(FileId::from(2), FileId::from(1))]
     );
     assert_eq!(next.placements.rows, vec![]);
@@ -427,7 +437,7 @@ fn package_rows_follow_current_files_and_demand() -> Result<(), ProjectError> {
             package: FileId::from(1)
         }]
     );
-    assert_eq!(kit.take_calls(), [1, 1, 0, 2]);
+    let combined_calls = kit.take_calls();
 
     let ownership = resolve(&second, &[Relation::FilePackage])?.derived;
     assert_eq!(ownership.wirings.rows, vec![]);
@@ -449,6 +459,9 @@ fn package_rows_follow_current_files_and_demand() -> Result<(), ProjectError> {
             }
         ]
     );
-    assert_eq!(kit.take_calls(), [0, 0, 1, 0]);
-    Ok(())
+    Ok(Answer::PackageCalls([
+        dependency_calls,
+        combined_calls,
+        kit.take_calls(),
+    ]))
 }
