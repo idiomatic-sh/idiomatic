@@ -6,8 +6,21 @@ use super::types::{FlagSpelling, FormatFlag, FormatFlags};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contracts::Projected;
 
+/// Flags in their original source order.
+type Input = &'static [FormatFlag];
+/// Canonical flag spelling.
+type Value = &'static str;
+/// All parsed flags have a spelling.
+type Failure = ();
+
 /// Canonical spelling depends on the set of flags, independent of their order.
-const CASES: &[Case<&[FormatFlag], &str, ()>] = &[
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("reverse_order_has_the_same_spelling"),
+        word: Word::Succeeds,
+        input: || &[FormatFlag::Sign, FormatFlag::Left],
+        expect: Expect::Value("+-"),
+    },
     Case {
         name: CaseName("empty_flags_have_empty_spelling"),
         word: Word::Succeeds,
@@ -21,6 +34,12 @@ const CASES: &[Case<&[FormatFlag], &str, ()>] = &[
         expect: Expect::Value("+-"),
     },
 ];
+
+/// Convert each flag sequence using the production canonicalizer.
+fn subject(input: Input) -> Value {
+    let flags: FormatFlags = input.iter().copied().collect();
+    FlagSpelling::from(flags).0
+}
 
 /// A module and expression statement precede the string, then its token follows.
 fn expected_projection() -> (
@@ -151,8 +170,5 @@ fn succeeds() {
         crate::domain::node::factory::new(),
         crate::fixtures::contract::QuietKit,
     ));
-    run(CASES, Word::Succeeds, |input| {
-        let flags: FormatFlags = input.iter().copied().collect();
-        Ok(FlagSpelling::from(flags).0)
-    });
+    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
