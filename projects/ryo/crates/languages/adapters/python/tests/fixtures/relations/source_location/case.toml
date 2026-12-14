@@ -13,14 +13,14 @@ roles = ["expected"]
 sha256 = "a58fe09e8baba4233a1e1526c416bbbd2b0b30be03d191f273562a9b0eab35bf"
 
 [components]
-"fill.source_location" = "src/inbound/use_cases/walk/readers/source_location/composition.rs"
+"fill.source_location" = "src/domain/relations/collections/relations/source_location/item.rs"
 
 [operations]
 "fill.source_location" = 1
 
 [[points]]
 operation = "fill.source_location"
-point = "ryo_python::inbound::use_cases::walk::readers::source_location::composition::SourceLocationItem.fill"
+point = "ryo_python::domain::relations::collections::relations::source_location::item::SourceLocationItem.fill"
 calls = 1
 counts = {}
 

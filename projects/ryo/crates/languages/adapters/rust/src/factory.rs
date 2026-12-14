@@ -25,7 +25,6 @@ use crate::domain::{
     scopes::service::ScopeWriter,
 };
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
-use crate::inbound::use_cases::walk::readers::source_location::composition::SourceLocationItem;
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::conditions::factory::cargo_platform;
@@ -212,7 +211,7 @@ where
             resolutions::factory::new(kit.clone(), view.clone(), elements, cells),
         ),
         scope: relations::scope::factory::new(kit.clone(), scope_rows),
-        source_location: SourceLocationItem::new(
+        source_location: relations::source_location::factory::new(
             kit.clone(),
             view.clone(),
             crate::domain::model::service::RustLineIndex::new(kit.clone()),

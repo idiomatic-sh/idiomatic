@@ -75,10 +75,6 @@ impl Cell {
 define_expected_rows! {
     SemanticChildExpectedRow("semantic_child") { parent: Node, child: Node, ordinal: Number, field: Symbol, file: File }
     SemanticSyntaxExpectedRow("semantic_syntax") { id: Node, kind: Symbol, text: Symbol, file: File, span: Span }
-    SourceLocationExpectedRow("source_location") {
-        id: Node, file: File, span: Span, start_line: Number, end_line: Number,
-        start_byte: Number, end_byte: Number, start_column: Number, end_column: Number
-    }
     SyntaxChildExpectedRow("syntax_child") { parent: Node, child: Node, ordinal: Number, field: Symbol, file: File }
     SyntaxTreeExpectedRow("syntax_tree") { id: Node, kind: Symbol, text: Symbol, file: File, span: Span }
 }

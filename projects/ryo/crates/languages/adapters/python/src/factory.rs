@@ -33,8 +33,6 @@ use crate::domain::model_view::types::ProviderWalk;
 use crate::domain::packages::types::MetadataDemand;
 use crate::inbound::use_cases::project::service::{ProjectPorts, ReaderFactory};
 use crate::inbound::use_cases::project::use_case::ProjectContract;
-use crate::inbound::use_cases::walk::readers::source_location::composition::SourceLocationItem;
-use crate::inbound::use_cases::walk::readers::token_link::composition::TokenLinkItem;
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::brace_format::factory::ruff_literal_braceformat;
@@ -159,7 +157,7 @@ where
             implicit_symbol: relations::implicit_symbol::factory::new(instruments.clone()),
             language_target: relations::language_target::factory::new(instruments.clone()),
             qualified_name: relations::qualified_name::factory::new(instruments.clone()),
-            source_location: SourceLocationItem::new(instruments.clone()),
+            source_location: relations::source_location::factory::new(instruments.clone(), nodes),
             syntax_error: relations::syntax_error::factory::new(instruments.clone()),
             binding_read: relations::binding_read::factory::new(instruments.clone()),
             binding_shadow: relations::binding_shadow::factory::new(instruments.clone()),
@@ -172,7 +170,12 @@ where
             reference: relations::reference::factory::new(instruments.clone()),
             resolves: relations::resolves::factory::new(instruments.clone()),
             scope: relations::scope::factory::new(instruments.clone()),
-            token_link: TokenLinkItem::new(instruments.clone()),
+            token_link: relations::token_link::factory::new(
+                instruments.clone(),
+                nodes,
+                ModelNamesService,
+                crate::domain::token_links::service::TokenLinksService,
+            ),
             annotates: relations::annotates::factory::new(instruments.clone(), nodes),
             assigns: relations::assigns::factory::new(instruments.clone(), nodes),
             static_call: relations::static_call::factory::new(instruments.clone(), nodes),

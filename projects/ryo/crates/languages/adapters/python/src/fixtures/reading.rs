@@ -275,6 +275,8 @@ define_expected_rows! {
     StaticCallExpectedRow("static_call") { occurrence: Node, owner: Node, target: Symbol, file: File, span: Span }
     StaticImportExpectedRow("static_import") { occurrence: Node, owner: Node, binding: Symbol, target: Symbol, file: File, span: Span }
     StringLiteralExpectedRow("string_literal") { occurrence: Node, owner: Node, value: Symbol, file: File, span: Span, import: Flag }
+    SourceLocationExpectedRow("source_location") { id: Node, file: File, span: Span, start_line: Number, end_line: Number, start_byte: Number, end_byte: Number, start_column: Number, end_column: Number }
+    TokenLinkExpectedRow("token_link") { source: Node, target: Node, link_kind: Symbol, file: File, span: Span }
     SyntaxErrorExpectedRow("syntax_error") { id: Node, message: Symbol, phase: Symbol, impact: Symbol, code: Symbol, file: File, span: Span }
 }
 

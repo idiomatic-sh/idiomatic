@@ -20,10 +20,8 @@ define_expected_rows! {
     RawFormatSegmentExpectedRow("raw_format_segment") { id: Node, segment: Node, segment_ordinal: Number, dialect: Symbol, outcome: Symbol, error_category: Symbol, error_character: Symbol, error_index: Number, positional_consumption: Number, mapping_present: Flag, dynamic_width: Flag, dynamic_precision: Flag, file: File, span: Span }
     SemanticChildExpectedRow("semantic_child") { parent: Node, child: Node, ordinal: Number, field: Symbol, file: File }
     SemanticSyntaxExpectedRow("semantic_syntax") { id: Node, kind: Symbol, text: Symbol, file: File, span: Span }
-    SourceLocationExpectedRow("source_location") { id: Node, file: File, span: Span, start_line: Number, end_line: Number, start_byte: Number, end_byte: Number, start_column: Number, end_column: Number }
     SyntaxChildExpectedRow("syntax_child") { parent: Node, child: Node, ordinal: Number, field: Symbol, file: File }
     SyntaxTreeExpectedRow("syntax_tree") { id: Node, kind: Symbol, text: Symbol, file: File, span: Span }
-    TokenLinkExpectedRow("token_link") { source: Node, target: Node, link_kind: Symbol, file: File, span: Span }
 }
 
 /// Borrowed context for projecting the four native tree relations from `FileTree`.

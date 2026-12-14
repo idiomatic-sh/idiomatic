@@ -18,7 +18,6 @@ use crate::domain::syntax::types::Stretch;
 use crate::inbound::use_cases::project::use_case::{
     ManifestReaders, ProjectContract, ProjectPorts,
 };
-use crate::inbound::use_cases::walk::readers::source_location::composition::SourceLocationItem;
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::inbound::use_cases::walk::use_case::{
     EmbeddedReaders, RelationReaders, RelationReadersServicePort, WalkPorts, blocks_to_stretches,
@@ -224,7 +223,7 @@ where
         pattern_syntax: relations::pattern_syntax::factory::new(instruments.clone()),
         pattern_child: relations::pattern_child::factory::new(instruments.clone()),
         pattern_parse: relations::pattern_parse::factory::new(instruments.clone()),
-        source_location: SourceLocationItem::new(instruments.clone()),
+        source_location: relations::source_location::factory::new(instruments.clone()),
     }
 }
 

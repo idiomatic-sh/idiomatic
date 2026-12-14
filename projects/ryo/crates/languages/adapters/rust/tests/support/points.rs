@@ -572,7 +572,7 @@ fn check_direct_readers() -> Result<(), String> {
             Relation::SourceLocation,
             "source_location/input.rs",
             include_bytes!("../fixtures/relations/source_location/input.rs").as_slice(),
-            "ryo_rust::inbound::use_cases::walk::readers::source_location::composition::SourceLocationItem.fill",
+            "ryo_rust::domain::relations::collections::relations::source_location::item::SourceLocationItem.fill",
             Some(LINES),
         ),
     ];
@@ -625,7 +625,7 @@ fn check_line_index_lifetime() -> Result<(), String> {
     const ADOPT: &str =
         "ryo_language::author::concepts::expansion_marks::service::ExpansionAdoptionService.adopt";
     const INDEX: &str = "ryo_rust::domain::model::service::RustLineIndex.line_starts";
-    const ITEM: &str = "ryo_rust::inbound::use_cases::walk::readers::source_location::composition::SourceLocationItem.fill";
+    const ITEM: &str = "ryo_rust::domain::relations::collections::relations::source_location::item::SourceLocationItem.fill";
     let log = PointLog::default();
     let linked =
         super::contract::provider(log.clone()).map_err(|err| format!("line reader link: {err}"))?;

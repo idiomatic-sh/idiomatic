@@ -1,7 +1,8 @@
 //! Unit assertions for items read through the Rust walk.
 
 use crate::fixtures::contract::{
-    FunctionExpectedRow, ScopeExpectedRow, expected_rows, file, name, node, span,
+    FunctionExpectedRow, ScopeExpectedRow, SourceLocationExpectedRow, expected_rows, file, name,
+    node, number, span,
 };
 use crate::fixtures::decode::Cell;
 use crate::fixtures::reading::SHOWN;
@@ -15,6 +16,8 @@ pub(crate) enum Source {
     Sample(&'static str),
     /// A comment-only file whose module covers its entire source.
     Module,
+    /// An empty file with one zero-width source location.
+    EmptyFile,
     /// A single top-level function with no parameters.
     Function,
 }
@@ -33,6 +36,22 @@ pub(crate) fn check(
             (format!("{folder}/input.rs"), source, reference.rows)
         }
         Source::Sample(source) => (SHOWN.to_owned(), source, Vec::new()),
+        Source::EmptyFile => (
+            SHOWN.to_owned(),
+            "",
+            expected_rows(&[SourceLocationExpectedRow {
+                id: node(0),
+                file: file(SHOWN),
+                span: span((1, 1), (1, 1)),
+                start_line: number(1),
+                end_line: number(1),
+                start_byte: number(0),
+                end_byte: number(0),
+                start_column: number(0),
+                end_column: number(0),
+            }])
+            .rows,
+        ),
         Source::Function => (
             SHOWN.to_owned(),
             "fn f() {}",
