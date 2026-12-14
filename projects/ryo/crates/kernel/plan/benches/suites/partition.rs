@@ -524,7 +524,7 @@ impl ReplayCase<RecordingKit> for FilterReplay {
         Self::Prepared: 'a,
     {
         use ryo_operators::compare::service::expression;
-        use ryo_operators::{Comparator, OperatorCall, PlanExpression, RowCondition, StepScope};
+        use ryo_operators::{Comparator, OperatorCall, PlanExpression, RowCondition};
         let mut found = Vec::new();
         if let [rule] = actual.rules.as_slice()
             && let RuleCut::Split(cut) = &rule.cut

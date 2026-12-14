@@ -548,7 +548,7 @@ impl ReplayCase<RecordingKit> for JoinSelectsReplay {
         use ryo_operators::compare::service::expression;
         use ryo_operators::operator_catalog::service::items;
         use ryo_operators::{
-            Comparator, OperatorCall, PlanExpression, RowCondition, SelectedColumns, SourceAlias,
+            Comparator, PlanExpression, RowCondition, SelectedColumns, SourceAlias,
         };
         let mut found = Vec::new();
         if let ([_], []) = (actual.rules.as_slice(), actual.unplanned.as_slice())
