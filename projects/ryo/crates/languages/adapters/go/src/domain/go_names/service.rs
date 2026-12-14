@@ -8,8 +8,7 @@ use crate::domain::file_view::types::{DottedBuffer, WalkWords, WalkedTree};
 use crate::domain::literals::interface::DecodeStrings;
 use crate::domain::literals::types::{StringOccurrence, Written};
 use crate::domain::nodes::types::Node;
-use crate::domain::scopes::interface::Scopes as _;
-use crate::domain::scopes::service::ScopesService;
+use crate::domain::scopes::interface::ScopesServicePort;
 use crate::domain::syntax::service::{
     child, children, decoded_at, end_at, first_token_text, is_token, kind, nodes, parent, start_at,
     token, word, written,
@@ -410,7 +409,9 @@ impl GoNames for GoNamesService {
 
 /// Worker-bound reader for Go names.
 #[derive(Debug)]
-pub(super) struct NameWriter<I, N, T, D> {
+pub(super) struct NameWriter<I, N, T, D, C> {
+    /// Worker-selected enclosing scope reader.
+    scopes: C,
     /// Recorder selected at worker construction.
     instruments: I,
     /// Worker-selected names.
@@ -420,10 +421,11 @@ pub(super) struct NameWriter<I, N, T, D> {
     /// Decoder bound at worker construction.
     decoder: D,
 }
-impl<I, N, T, D> NameWriter<I, N, T, D> {
+impl<I, N, T, D, C> NameWriter<I, N, T, D, C> {
     /// Bind this reader once for the worker.
-    pub(super) const fn new(instruments: I, names: N, tokens: T, decoder: D) -> Self {
+    pub(super) const fn new(instruments: I, names: N, tokens: T, decoder: D, scopes: C) -> Self {
         Self {
+            scopes,
             instruments,
             names,
             tokens,
@@ -431,7 +433,7 @@ impl<I, N, T, D> NameWriter<I, N, T, D> {
         }
     }
 }
-impl<I, N: GoNames, T: StringTokenServicePort, D> NameWriter<I, N, T, D> {
+impl<I, N: GoNames, T: StringTokenServicePort, D, C> NameWriter<I, N, T, D, C> {
     /// Resolve an import's target through the selected token reader.
     fn import_target(
         &self,
@@ -447,8 +449,13 @@ impl<I, N: GoNames, T: StringTokenServicePort, D> NameWriter<I, N, T, D> {
         Some(self.names.string_or_unknown(symbols, decoded))
     }
 }
-impl<I: ryo_language::Instruments, N: GoNames, T: StringTokenServicePort, D: DecodeStrings>
-    super::interface::WriteNames for NameWriter<I, N, T, D>
+impl<
+    I: ryo_language::Instruments,
+    N: GoNames,
+    T: StringTokenServicePort,
+    D: DecodeStrings,
+    C: ScopesServicePort,
+> super::interface::WriteNames for NameWriter<I, N, T, D, C>
 {
     fn static_import_rows(
         &self,
@@ -472,7 +479,7 @@ impl<I: ryo_language::Instruments, N: GoNames, T: StringTokenServicePort, D: Dec
             };
             rows.write(ryo_language::StaticImportRow {
                 occurrence: node_cell(tree, at),
-                owner: ScopesService.owner(tree, at),
+                owner: self.scopes.owner(tree, at),
                 binding: self.names.import_binding(tree, words, at),
                 target,
                 file: tree.file,
@@ -513,7 +520,7 @@ impl<I: ryo_language::Instruments, N: GoNames, T: StringTokenServicePort, D: Dec
             };
             rows.write(ryo_language::StaticCallRow {
                 occurrence: node_cell(tree, at),
-                owner: ScopesService.owner(tree, at),
+                owner: self.scopes.owner(tree, at),
                 target,
                 file: tree.file,
                 span: span_of(tree, callee),
@@ -584,7 +591,7 @@ impl<I: ryo_language::Instruments, N: GoNames, T: StringTokenServicePort, D: Dec
         self.decoder.decode_strings(strings, |at, decoded| {
             rows.write(ryo_language::StringLiteralRow {
                 occurrence: node_cell(tree, at),
-                owner: ScopesService.owner(tree, at),
+                owner: self.scopes.owner(tree, at),
                 value: self.names.string_or_unknown(words, decoded),
                 file: tree.file,
                 span: span_of(tree, at),

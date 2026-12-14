@@ -1,6 +1,6 @@
-//! Implementation of `Specs`.
+//! Implementation of `SpecsServicePort`.
 
-use super::interface::Specs;
+use super::interface::SpecsServicePort;
 use super::types::{Declares, Underlying};
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
 use crate::domain::go_names::interface::GoNames;
@@ -12,10 +12,6 @@ use crate::domain::tokens::types::Token;
 use ryo_language::TreeRead as _;
 use ryo_language::{Cells as _, CellsService, Count, NodeId, Position, Symbol};
 
-/// Stateless service implementing `Specs`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct SpecsService;
-
 /// How many names the `ValueSpec` at `spec` declares: one more than the commas before its `=`.
 fn name_count(tree: &WalkedTree<'_, impl ryo_language::Instruments>, spec: Position) -> Count {
     Count::from(
@@ -26,7 +22,7 @@ fn name_count(tree: &WalkedTree<'_, impl ryo_language::Instruments>, spec: Posit
     )
 }
 
-impl Specs for SpecsService {
+impl<I: ryo_language::Instruments, N: GoNames> SpecsServicePort for SpecsService<I, N> {
     fn declares(
         &self,
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
@@ -160,21 +156,21 @@ impl Specs for SpecsService {
 }
 
 /// Worker-bound reader for specs.
-#[derive(Debug)]
-pub(super) struct ResolutionWriter<I, N> {
+#[derive(Clone, Debug)]
+pub(super) struct SpecsService<I, N> {
     /// Recorder selected at worker construction.
     instruments: I,
     /// Worker-selected names.
     names: N,
 }
-impl<I, N> ResolutionWriter<I, N> {
+impl<I: ryo_language::Instruments, N> SpecsService<I, N> {
     /// Bind this reader once for the worker.
     pub(super) const fn new(instruments: I, names: N) -> Self {
         Self { instruments, names }
     }
 }
 impl<I: ryo_language::Instruments, N: GoNames> super::interface::WriteResolutions
-    for ResolutionWriter<I, N>
+    for SpecsService<I, N>
 {
     fn resolves_rows(
         &self,
@@ -190,7 +186,7 @@ impl<I: ryo_language::Instruments, N: GoNames> super::interface::WriteResolution
                 stringify!(ResolutionWriter.resolves_rows)
             )));
         for &at in tree.table.ids_of_kind(kind_bits(Kind::Node(Node::Ident))) {
-            let Some(typed) = SpecsService.written_as_type(tree, at) else {
+            let Some(typed) = self.written_as_type(tree, at) else {
                 continue;
             };
             let Some(name) = self.names.name_of(tree, words, typed) else {
@@ -201,7 +197,7 @@ impl<I: ryo_language::Instruments, N: GoNames> super::interface::WriteResolution
             };
             rows.write(ryo_language::ResolvesRow {
                 occurrence: node_cell(tree, at),
-                owner: SpecsService.holder(tree, at),
+                owner: self.holder(tree, at),
                 name,
                 definition: node_cell(tree, definition),
                 file: tree.file,
@@ -212,7 +208,7 @@ impl<I: ryo_language::Instruments, N: GoNames> super::interface::WriteResolution
     }
 }
 
-impl<I, N: GoNames> ResolutionWriter<I, N> {
+impl<I: ryo_language::Instruments, N: GoNames> SpecsService<I, N> {
     /// The name the `TypeSpec` at `spec` declares.
     fn name_of_spec(
         &self,
@@ -220,8 +216,7 @@ impl<I, N: GoNames> ResolutionWriter<I, N> {
         symbols: &WalkWords<'_, impl ryo_language::Instruments>,
         spec: Position,
     ) -> Option<Symbol> {
-        self.names
-            .name_of(tree, symbols, SpecsService.name(tree, spec)?)
+        self.names.name_of(tree, symbols, self.name(tree, spec)?)
     }
 
     /// The `type` spec of the declaration `declaration` that is named `name`.

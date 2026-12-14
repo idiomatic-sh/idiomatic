@@ -5,14 +5,12 @@ use super::fixtures::walk::{
     Acceptance, acceptance, differs, parsed, pinned, refused_files, walked,
 };
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::syntax::service::{kind_name, kind_of, kinds as syntax_kinds};
+use crate::domain::syntax::service::{kind_name, kind_of};
 use crate::fixtures::contract::{QuietKit, Walked};
+use crate::fixtures::reading::{parser_with, tree_of};
 use crate::outbound::syntax::fixtures::contract::check;
-use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
-use crate::outbound::syntax::types::SyntaxSource;
-use ryo_language::{
-    ElementForm, FileTree, Position, TreeRead as _, TreeText as _, count_from_le_bytes, finished,
-};
+
+use ryo_language::{ElementForm, FileTree, Position, TreeRead as _, TreeText as _};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -70,32 +68,6 @@ enum Seen {
     Pinned(&'static [&'static str]),
     /// The refused files that `go/parser` accepts or the language reads without a syntax error, by path below `tests/fixtures`.
     Refused(&'static [&'static str]),
-}
-
-/// Bind the parser and the same projections as the provider worker.
-fn parser_with(
-    source: impl ryo_language::Trees + Send + Sync,
-) -> impl crate::outbound::syntax::interface::SyntaxOutboundPort {
-    let grammar = crate::domain::grammar::factory::new(QuietKit);
-    let (shapes, order) = crate::factory::tree_shapes(
-        QuietKit,
-        grammar.clone(),
-        crate::domain::pieces::factory::new,
-    );
-    super::factory::new(QuietKit, source, grammar, shapes, order)
-}
-
-/// The file tree the adapter reads `bytes` into.
-fn tree_of(bytes: &[u8]) -> FileTree<QuietKit> {
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-    let mut scratch = Default::default();
-    let mut writer = ryo_language::writer(
-        &mut tree,
-        count_from_le_bytes(syntax_kinds().count().to_le_bytes()),
-    );
-    parser_with(ryo_language::TreesService).read(SyntaxSource(bytes), &mut scratch, &mut writer);
-    let _built = finished(&mut writer);
-    tree
 }
 
 /// Visits `tree` in pre-order (root, then children in source order), passing `(position, depth)` to `visit`.

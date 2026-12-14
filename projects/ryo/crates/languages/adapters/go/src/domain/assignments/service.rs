@@ -5,6 +5,7 @@ use super::types::Operator;
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::go_names::interface::StringTokenServicePort;
 use crate::domain::nodes::types::Node;
+use crate::domain::scopes::interface::ScopesServicePort;
 use crate::domain::syntax::service::{before, kind, nodes, tokens};
 use crate::domain::syntax::types::{Kind, SiblingOrder};
 use crate::domain::tokens::types::Token;
@@ -76,31 +77,32 @@ impl Assignments for AssignmentsService {
 
 /// Worker-bound reader for assignments.
 #[derive(Debug)]
-pub(super) struct StatementWriter<I, T> {
+pub(super) struct StatementWriter<I, T, C> {
+    /// Worker-selected enclosing scope reader.
+    scopes: C,
     /// Recorder selected at worker construction.
     instruments: I,
     /// Worker-selected tokens.
     tokens: T,
 }
-impl<I, T> StatementWriter<I, T> {
+impl<I, T, C> StatementWriter<I, T, C> {
     /// Bind this reader once for the worker.
-    pub(super) const fn new(instruments: I, tokens: T) -> Self {
+    pub(super) const fn new(instruments: I, tokens: T, scopes: C) -> Self {
         Self {
+            scopes,
             instruments,
             tokens,
         }
     }
 }
-impl<I: ryo_language::Instruments, T: StringTokenServicePort> super::interface::WriteStatements
-    for StatementWriter<I, T>
+impl<I: ryo_language::Instruments, T: StringTokenServicePort, C: ScopesServicePort>
+    super::interface::WriteStatements for StatementWriter<I, T, C>
 {
     fn statement_rows(
         &self,
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::AssignsRow>,
     ) {
-        use crate::domain::scopes::interface::Scopes as _;
-        use crate::domain::scopes::service::ScopesService;
         use crate::domain::syntax::service::{kind_bits, node_cell, span_of};
         use ryo_language::TreeRead as _;
         let start = self
@@ -133,7 +135,7 @@ impl<I: ryo_language::Instruments, T: StringTokenServicePort> super::interface::
                     occurrence: node_cell(tree, at),
                     binding: node_cell(tree, binding),
                     value: node_cell(tree, value),
-                    owner: ScopesService.owner(tree, at),
+                    owner: self.scopes.owner(tree, at),
                     file: tree.file,
                     span: span_of(tree, value),
                 });

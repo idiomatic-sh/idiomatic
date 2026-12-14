@@ -1,7 +1,6 @@
-//! Implementation of `Scopes`.
+//! Implementation of `ScopesServicePort`.
 
-use super::interface::Scopes;
-use super::types::ScopeWriter;
+use super::interface::ScopesServicePort;
 use super::types::Scopeness;
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::WalkedTree;
@@ -12,19 +11,21 @@ use crate::domain::syntax::types::{Kind, Rootness};
 use ryo_language::TreeRead as _;
 use ryo_language::{Cells as _, CellsService, NodeId, Position};
 
-/// Stateless service implementing `Scopes`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ScopesService;
+/// Traverse the concrete Go tree with the worker's measurement handle.
+#[derive(Clone, Debug)]
+pub(super) struct ScopesService<I> {
+    /// Worker recorder.
+    instruments: I,
+}
 
-impl Scopes for ScopesService {
-    type Writer<'i, I: ryo_language::Instruments + 'i> = ScopeWriter<'i, I>;
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        ScopeWriter { instruments }
+impl<I: ryo_language::Instruments> ScopesService<I> {
+    /// Bind once for the worker.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
+}
 
+impl<I: ryo_language::Instruments> ScopesServicePort for ScopesService<I> {
     fn scopeness(&self, kind: Kind) -> Scopeness {
         if matches!(kind, Kind::Node(Node::FuncDecl | Node::FuncLit)) {
             Scopeness::Scope
@@ -64,7 +65,7 @@ impl Scopes for ScopesService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::WriteScopes for ScopeWriter<'_, I> {
+impl<I: ryo_language::Instruments> super::interface::WriteScopes for ScopesService<I> {
     fn scope_rows(
         &self,
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
@@ -85,7 +86,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteScopes for ScopeWriter
         ] {
             for &at in tree.table.ids_of_kind(kind_bits(wanted)) {
                 rows.write(ryo_language::ScopeRow {
-                    parent: ScopesService.scope_owner(tree, at),
+                    parent: self.scope_owner(tree, at),
                     child: node_cell(tree, at),
                     file: tree.file,
                     span: span_of(tree, at),

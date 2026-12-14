@@ -70,7 +70,7 @@ pub(crate) trait Definitions {
     ) -> Option<Symbol>;
     /// Iterates type annotations attached to declarations at `at`.
     fn annotations<'a>(
-        &self,
+        &'a self,
         tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Annotation> + 'a;

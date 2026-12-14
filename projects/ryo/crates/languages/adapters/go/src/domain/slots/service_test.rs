@@ -56,7 +56,19 @@ fn subject(parent_kind: Input) -> Value {
         file: FileId::from(0_u32),
     };
     let ident = Position::from(1_u32);
-    let slots = super::factory::new(QuietKit, GoNamesService);
+    let slots = super::factory::new(
+        QuietKit,
+        GoNamesService,
+        crate::domain::definitions::types::DeclarationReaders {
+            roles: crate::domain::roles::factory::new(
+                QuietKit,
+                crate::domain::siblings::factory::new(QuietKit),
+            ),
+            scopes: crate::domain::scopes::factory::new(QuietKit),
+            signatures: crate::domain::signatures::factory::new(QuietKit, GoNamesService),
+            specs: crate::domain::specs::factory::new(QuietKit, GoNamesService),
+        },
+    );
     (slots.slot_of(&tree, ident), slots.referencing(&tree, ident))
 }
 

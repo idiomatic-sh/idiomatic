@@ -1,11 +1,12 @@
 //! Tests for `ScopesService`.
 
-use super::interface::Scopes as _;
-use super::service::ScopesService;
+use super::interface::ScopesServicePort;
 use super::types::Scopeness;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::reading::{position, tree_of, walked};
 
 type Input = Kind;
 type Value = Scopeness;
@@ -33,10 +34,35 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(kind: Input) -> Value {
-    ScopesService.scopeness(kind)
+    let service = super::factory::new(QuietKit);
+    service.scopeness(kind)
 }
 
 #[test]
 fn succeeds() {
+    check(&super::factory::new(QuietKit));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+fn check(service: &impl ScopesServicePort) {
+    use ryo_language::{Cells as _, CellsService, Position};
+    let source = b"package p\nfunc f(a, b int) {}\n";
+    let table = tree_of(source);
+    let tree = walked(&table, source);
+    let node = |kind, i| position(&tree, Kind::Node(kind), i);
+    let function = node(Node::FuncDecl, 0);
+    let body = node(Node::BlockStmt, 0);
+    assert_eq!(
+        service.scopeness(Kind::Node(Node::FuncDecl)),
+        Scopeness::Scope
+    );
+    assert_eq!(service.enclosing(&tree, body), function);
+    assert_eq!(
+        service.owner(&tree, body),
+        CellsService.node_id(tree.file, function)
+    );
+    assert_eq!(
+        service.scope_owner(&tree, function),
+        CellsService.node_id(tree.file, Position::from(0_u32))
+    );
 }

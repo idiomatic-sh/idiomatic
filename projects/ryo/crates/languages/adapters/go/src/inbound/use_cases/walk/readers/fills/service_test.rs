@@ -62,6 +62,10 @@ fn succeeds() {
         crate::domain::file_view::factory::new(QuietKit, |file, at| {
             ryo_language::CellsService.node_id(file, at)
         }),
+        crate::domain::roles::factory::new(
+            QuietKit,
+            crate::domain::siblings::factory::new(QuietKit),
+        ),
     );
     check(&super::factory::new(QuietKit, readers));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));

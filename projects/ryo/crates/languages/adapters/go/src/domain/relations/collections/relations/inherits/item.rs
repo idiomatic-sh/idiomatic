@@ -5,10 +5,8 @@ use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::go_names::interface::GoNames;
 use crate::domain::nodes::types::Node;
-use crate::domain::roles::interface::Roles as _;
-use crate::domain::roles::service::RolesService;
-use crate::domain::signatures::interface::Signatures as _;
-use crate::domain::signatures::service::SignaturesService;
+use crate::domain::roles::interface::RolesServicePort;
+use crate::domain::signatures::interface::SignaturesServicePort;
 use crate::domain::signatures::types::Listing;
 use crate::domain::syntax::service::{ancestors, kind, kind_bits, node_cell, parent, span_of};
 use crate::domain::syntax::types::Kind;
@@ -16,21 +14,27 @@ use ryo_language::FillItem;
 use ryo_language::{Inherits, Position, RelationsItem, TreeRead as _};
 
 /// The reader the `parse` contract hands the `inherits` relation to, which reads its rows from a file's tree.
-pub(super) struct InheritsItem<I, V, R> {
+pub(super) struct InheritsItem<I, V, R, F, S> {
     /// Worker recorder.
     instruments: I,
     /// File access selected by the worker.
     views: V,
     /// Bound domain reader.
     reader: R,
+    /// Field names and types.
+    roles: F,
+    /// Embedding list classifier.
+    signatures: S,
 }
-impl<I, V, R> InheritsItem<I, V, R> {
+impl<I, V, R, F, S> InheritsItem<I, V, R, F, S> {
     /// Bind the worker inputs.
-    pub(super) const fn new(instruments: I, views: V, reader: R) -> Self {
+    pub(super) const fn new(instruments: I, views: V, reader: R, roles: F, signatures: S) -> Self {
         Self {
             instruments,
             views,
             reader,
+            roles,
+            signatures,
         }
     }
 }
@@ -50,7 +54,9 @@ impl<
     I: ryo_language::Instruments,
     V: FileViewServicePort<I> + Send + Sync + 'static,
     R: GoNames + Send + Sync + 'static,
-> FillItem for InheritsItem<I, V, R>
+    F: RolesServicePort + Send + Sync + 'static,
+    S: SignaturesServicePort + Send + Sync + 'static,
+> FillItem for InheritsItem<I, V, R, F, S>
 {
     type Instruments = I;
     type File<'a> = crate::domain::file_view::types::GoFile<'a, I>;
@@ -68,15 +74,15 @@ impl<
             let words = self.views.words(words, file.scratch);
             for &at in tree.table.ids_of_kind(kind_bits(Kind::Node(Node::Field))) {
                 if !matches!(
-                    SignaturesService.listing(&tree, parent(&tree, at)),
+                    self.signatures.listing(&tree, parent(&tree, at)),
                     Some(Listing::Members | Listing::Methods)
                 ) {
                     continue;
                 }
-                if RolesService.field_names(&tree, at).next().is_some() {
+                if self.roles.field_names(&tree, at).next().is_some() {
                     continue;
                 }
-                let Some(base) = RolesService.field_type(&tree, at) else { continue };
+                let Some(base) = self.roles.field_type(&tree, at) else { continue };
                 let Some(target) = self.reader.base_of(&tree, &words, base) else { continue };
                 rows.write(Row {
                     occurrence: node_cell(&tree, base),

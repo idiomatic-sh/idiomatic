@@ -4,7 +4,7 @@
 use super::fixtures::{FillSummary, Reader, UnsupportedNamedVisitor, all_columns};
 use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
 use crate::domain::nodes::types::Node;
-use crate::domain::roles::{interface::Roles as _, types::AstField};
+use crate::domain::roles::{interface::RolesServicePort as _, types::AstField};
 use crate::domain::syntax::service::{kind_bits, kinds};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
@@ -210,7 +210,10 @@ fn probe_linked_naming(
         ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
         ryo_language::Symbols::default(),
     );
-    let roles = crate::domain::roles::service::RolesService;
+    let roles = crate::domain::roles::factory::new(
+        QuietKit,
+        crate::domain::siblings::factory::new(QuietKit),
+    );
     for (fields, field) in [
         (FieldRequest::Wanted, AstField::Package),
         (FieldRequest::Unwanted, AstField::None),

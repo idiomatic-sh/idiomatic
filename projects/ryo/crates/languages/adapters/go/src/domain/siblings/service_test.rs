@@ -1,13 +1,14 @@
 //! Tests for `SiblingsService`.
 
-use super::interface::Siblings as _;
-use super::service::SiblingsService;
+use super::interface::SiblingsServicePort;
 use super::types::{Match, Triviality, WantedSibling};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::reading::{position, tree_of, walked};
 
 type Input = (WantedSibling, Kind);
 type Value = (Triviality, Match);
@@ -40,13 +41,58 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject((wanted, kind): Input) -> Value {
-    (
-        SiblingsService.triviality(kind),
-        SiblingsService.matching(wanted, kind),
-    )
+    let service = super::factory::new(QuietKit);
+    (service.triviality(kind), service.matching(wanted, kind))
 }
 
 #[test]
 fn succeeds() {
+    check(&super::factory::new(QuietKit));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+fn check(service: &impl SiblingsServicePort) {
+    use super::types::{DeclarationPart, Standing};
+    use ryo_language::Count;
+    let source = b"package p\nvar a, /* comment */ b int\nfunc f() {}\n";
+    let table = tree_of(source);
+    let tree = walked(&table, source);
+    let node = |kind, i| position(&tree, Kind::Node(kind), i);
+    let first = node(Node::Ident, 1);
+    let second = node(Node::Ident, 2);
+    let int = node(Node::Ident, 3);
+    let comma = position(&tree, Kind::Token(Token::Comma), 0);
+    assert_eq!(
+        service.triviality(Kind::Token(Token::Comment)),
+        Triviality::Trivia
+    );
+    assert_eq!(
+        service.matching(WantedSibling::Node, Kind::Node(Node::Ident)),
+        Match::Wanted
+    );
+    assert_eq!(
+        service.siblings(&tree, second).collect::<Vec<_>>(),
+        [first, comma, second, int]
+    );
+    assert_eq!(
+        service.before(&tree, second, WantedSibling::Node),
+        Count::from(1_usize)
+    );
+    assert_eq!(
+        service.among(&tree, second, WantedSibling::Node),
+        Count::from(3_usize)
+    );
+    assert_eq!(service.nodes_after(&tree, second), Count::from(1_usize));
+    assert_eq!(
+        service.previous(&tree, second),
+        Some(Kind::Token(Token::Comma))
+    );
+    assert_eq!(service.first(&tree, first), Standing::Edge);
+    assert_eq!(service.last(&tree, int), Standing::Edge);
+    assert_eq!(
+        service.opening(&tree, node(Node::FieldList, 0)),
+        Some(Token::Lparen)
+    );
+    assert_eq!(service.name_or_type(&tree, second), DeclarationPart::Name);
+    assert_eq!(service.name_or_type(&tree, int), DeclarationPart::Type);
 }

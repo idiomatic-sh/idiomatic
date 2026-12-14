@@ -51,10 +51,3 @@ pub(crate) enum DeclarationPart {
     /// The type following the name list.
     Type,
 }
-
-/// Read value declaration siblings on the field classifier's worker.
-#[derive(Debug)]
-pub(crate) struct DeclarationReader<'i, I> {
-    /// The linked provider's kit.
-    pub(crate) instruments: &'i I,
-}

@@ -5,7 +5,7 @@ use crate::domain::file_view::types::{WalkWords, WalkedTree};
 use ryo_language::Position;
 
 /// Operations for reading Go function signatures, parameter lists, and callable owners.
-pub(crate) trait Signatures {
+pub(crate) trait SignaturesServicePort: WriteSignatures {
     /// Returns the parsed parts of a function declaration, literal, or interface method.
     fn signature(
         &self,

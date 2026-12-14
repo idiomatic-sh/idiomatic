@@ -85,3 +85,16 @@ pub(crate) struct Assignment {
     /// The string it binds it to.
     pub value: Position,
 }
+
+/// Shared Go traversal inputs for definition and reference readers.
+#[derive(Clone, Debug)]
+pub(crate) struct DeclarationReaders<R, C, H, P> {
+    /// Parameter names and field types.
+    pub(crate) roles: R,
+    /// Owners of the current declaration.
+    pub(crate) scopes: C,
+    /// Callable and parameter-list classification.
+    pub(crate) signatures: H,
+    /// Bindings in a declaration specification.
+    pub(crate) specs: P,
+}

@@ -1,7 +1,7 @@
-//! Implementation of `Signatures`.
+//! Implementation of `SignaturesServicePort`.
 
 use super::constants::{PARAMETER, RECEIVER, RESULT, VARIADIC};
-use super::interface::Signatures;
+use super::interface::SignaturesServicePort;
 use super::types::{Callable, Listing, Signature, SignatureParam};
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
 use crate::domain::go_names::interface::GoNames;
@@ -15,10 +15,6 @@ use crate::domain::tokens::types::Token;
 use ryo_language::NameText;
 use ryo_language::TreeRead as _;
 use ryo_language::{Count, Integer, ParameterKind, Position};
-
-/// Stateless service implementing `Signatures`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct SignaturesService;
 
 /// Whether the list at `list` is written between brackets: the type parameters of a function or a type.
 fn bracketed(
@@ -79,7 +75,7 @@ fn place(before: Count, offset: Count) -> Integer {
     Integer::from(i64::try_from(usize::from(before) + usize::from(offset)).unwrap_or(i64::MAX))
 }
 
-impl Signatures for SignaturesService {
+impl<I: ryo_language::Instruments, N: GoNames> SignaturesServicePort for SignaturesService<I, N> {
     fn signature(
         &self,
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
@@ -144,21 +140,21 @@ impl Signatures for SignaturesService {
 }
 
 /// Worker-bound reader for signatures.
-#[derive(Debug)]
-pub(super) struct SignatureWriter<I, N> {
+#[derive(Clone, Debug)]
+pub(super) struct SignaturesService<I, N> {
     /// Recorder selected at worker construction.
     instruments: I,
     /// Worker-selected names.
     names: N,
 }
-impl<I, N> SignatureWriter<I, N> {
+impl<I: ryo_language::Instruments, N> SignaturesService<I, N> {
     /// Bind this reader once for the worker.
     pub(super) const fn new(instruments: I, names: N) -> Self {
         Self { instruments, names }
     }
 }
 impl<I: ryo_language::Instruments, N: GoNames> super::interface::WriteSignatures
-    for SignatureWriter<I, N>
+    for SignaturesService<I, N>
 {
     fn function_rows(
         &self,
@@ -177,7 +173,7 @@ impl<I: ryo_language::Instruments, N: GoNames> super::interface::WriteSignatures
             .table
             .ids_of_kind(kind_bits(Kind::Node(Node::FuncDecl)))
         {
-            let Some(identifier) = SignaturesService.signature(tree, at).name else {
+            let Some(identifier) = self.signature(tree, at).name else {
                 continue;
             };
             let Some(name) = self.names.name_of(tree, words, identifier) else {
@@ -224,7 +220,7 @@ impl<I: ryo_language::Instruments, N: GoNames> super::interface::WriteSignatures
     }
 }
 
-impl<I, N: GoNames> SignatureWriter<I, N> {
+impl<I: ryo_language::Instruments, N: GoNames> SignaturesService<I, N> {
     /// Read the parameters for this declaration.
     fn parameters<'a>(
         &'a self,
@@ -233,9 +229,7 @@ impl<I, N: GoNames> SignatureWriter<I, N> {
         field: Position,
     ) -> impl Iterator<Item = SignatureParam> + 'a {
         let list = parent(tree, field);
-        let listed = SignaturesService
-            .listing(tree, list)
-            .zip(SignaturesService.callable(tree, list));
+        let listed = self.listing(tree, list).zip(self.callable(tree, list));
         let declared = named(tree, field);
         let declared_len = usize::from(declared);
         let rows = match listed.map(|(listing, _)| listing) {

@@ -4,18 +4,15 @@ use super::interface::Slots;
 use super::types::{FieldSlot, Referencing};
 use crate::domain::assignments::interface::Assignments as _;
 use crate::domain::assignments::service::AssignmentsService;
+use crate::domain::definitions::types::DeclarationReaders;
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
 use crate::domain::go_names::interface::GoNames;
 use crate::domain::go_names::types::{Dottedness, Unresolved};
 use crate::domain::nodes::types::Node;
-use crate::domain::roles::interface::Roles as _;
-use crate::domain::roles::service::RolesService;
-use crate::domain::scopes::interface::Scopes as _;
-use crate::domain::scopes::service::ScopesService;
-use crate::domain::signatures::interface::Signatures as _;
-use crate::domain::signatures::service::SignaturesService;
-use crate::domain::specs::interface::Specs as _;
-use crate::domain::specs::service::SpecsService;
+use crate::domain::roles::interface::RolesServicePort;
+use crate::domain::scopes::interface::ScopesServicePort;
+use crate::domain::signatures::interface::SignaturesServicePort;
+use crate::domain::specs::interface::SpecsServicePort;
 use crate::domain::syntax::service::{kind, nodes, parent};
 use crate::domain::syntax::service::{kind_bits, node_cell, span_of};
 use crate::domain::syntax::types::Kind;
@@ -25,27 +22,41 @@ use ryo_language::TreeRead as _;
 
 /// Worker-bound reader for slots.
 #[derive(Debug)]
-pub(super) struct SlotsService<I, N> {
+pub(super) struct SlotsService<I, N, R, C, H, P> {
+    /// Worker traversal shared with the other declaration readers.
+    readers: DeclarationReaders<R, C, H, P>,
     /// Recorder selected at worker construction.
     instruments: I,
     /// Worker-selected names.
     names: N,
 }
-impl<I, N> SlotsService<I, N> {
+impl<I, N, R: RolesServicePort, C: ScopesServicePort, H: SignaturesServicePort, P: SpecsServicePort>
+    SlotsService<I, N, R, C, H, P>
+{
     /// Bind this reader once for the worker.
-    pub(super) const fn new(instruments: I, names: N) -> Self {
-        Self { instruments, names }
+    pub(super) const fn new(
+        instruments: I,
+        names: N,
+        readers: DeclarationReaders<R, C, H, P>,
+    ) -> Self {
+        Self {
+            readers,
+            instruments,
+            names,
+        }
     }
-}
 
-/// The name of the function whose function type is at `function_type`.
-fn signature_name(
-    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-    function_type: Position,
-) -> Option<Position> {
-    SignaturesService
-        .signature(tree, parent(tree, function_type))
-        .name
+    /// The name of the function whose function type is at `function_type`.
+    fn signature_name(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        function_type: Position,
+    ) -> Option<Position> {
+        self.readers
+            .signatures
+            .signature(tree, parent(tree, function_type))
+            .name
+    }
 }
 
 /// Whether the assignment or `range` clause at `at` declares what it assigns to: it uses `:=`.
@@ -70,7 +81,15 @@ fn longest(
     .then_some(at)
 }
 
-impl<I: ryo_language::Instruments, N: GoNames> Slots for SlotsService<I, N> {
+impl<
+    I: ryo_language::Instruments,
+    N: GoNames,
+    R: RolesServicePort,
+    C: ScopesServicePort,
+    H: SignaturesServicePort,
+    P: SpecsServicePort,
+> Slots for SlotsService<I, N, R, C, H, P>
+{
     fn slot_of(
         &self,
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
@@ -83,26 +102,32 @@ impl<I: ryo_language::Instruments, N: GoNames> Slots for SlotsService<I, N> {
                 FieldSlot::Elsewhere
             }
             Kind::Node(Node::Field)
-                if RolesService
+                if self
+                    .readers
+                    .roles
                     .field_names(tree, holder)
                     .any(|each| each == ident) =>
             {
                 FieldSlot::Declares
             }
             Kind::Node(Node::ValueSpec)
-                if SpecsService.names(tree, holder).any(|each| each == ident) =>
+                if self
+                    .readers
+                    .specs
+                    .names(tree, holder)
+                    .any(|each| each == ident) =>
             {
                 FieldSlot::Declares
             }
             Kind::Node(Node::ImportSpec)
-                if SpecsService.import_name(tree, holder) == Some(ident) =>
+                if self.readers.specs.import_name(tree, holder) == Some(ident) =>
             {
                 FieldSlot::Declares
             }
-            Kind::Node(Node::TypeSpec) if SpecsService.name(tree, holder) == Some(ident) => {
+            Kind::Node(Node::TypeSpec) if self.readers.specs.name(tree, holder) == Some(ident) => {
                 FieldSlot::Declares
             }
-            Kind::Node(Node::FuncType) if signature_name(tree, holder) == Some(ident) => {
+            Kind::Node(Node::FuncType) if self.signature_name(tree, holder) == Some(ident) => {
                 FieldSlot::Declares
             }
             Kind::Node(Node::AssignStmt | Node::RangeStmt)
@@ -170,7 +195,7 @@ impl<I: ryo_language::Instruments, N: GoNames> Slots for SlotsService<I, N> {
                 };
                 rows.write(ryo_language::ReferenceRow {
                     occurrence: node_cell(tree, at),
-                    owner: ScopesService.owner(tree, at),
+                    owner: self.readers.scopes.owner(tree, at),
                     target,
                     file: tree.file,
                     span: span_of(tree, at),

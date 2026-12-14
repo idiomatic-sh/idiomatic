@@ -1,7 +1,6 @@
 //! Tests for `SpecsService`.
 
-use super::interface::Specs as _;
-use super::service::SpecsService;
+use super::interface::SpecsServicePort;
 use super::types::{Declares, Underlying};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::WalkedTree;
@@ -11,6 +10,8 @@ use crate::domain::syntax::interface::Output as _;
 use crate::domain::syntax::service::kinds;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::reading::{position, tree_of, walked};
 use ryo_language::{ByteSlice, Count, FileId, Offset, Position, finished, writer};
 
 type Input = Token;
@@ -25,9 +26,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 
 fn subject(keyword: Input) -> Value {
-    let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-        crate::fixtures::contract::QuietKit,
-    ));
+    let service = super::factory::new(QuietKit, crate::domain::go_names::service::GoNamesService);
+    let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut builder = writer(&mut table, Count::from(kinds().count()));
     let mut out = GoTreeWriter {
         builder: &mut builder,
@@ -56,12 +56,47 @@ fn subject(keyword: Input) -> Value {
     };
     let spec = Position::from(1_u32);
     (
-        SpecsService.declares(&tree, spec),
-        SpecsService.underlying(&tree, spec),
+        service.declares(&tree, spec),
+        service.underlying(&tree, spec),
     )
 }
 
 #[test]
 fn succeeds() {
+    check(&super::factory::new(
+        QuietKit,
+        crate::domain::go_names::service::GoNamesService,
+    ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+fn check(service: &impl SpecsServicePort) {
+    use ryo_language::{Cells as _, CellsService};
+    let source = b"package p\nimport alias \"net\"\ntype T = int\nvar x, y T\n";
+    let table = tree_of(source);
+    let tree = walked(&table, source);
+    let node = |kind, i| position(&tree, Kind::Node(kind), i);
+    let values = node(Node::ValueSpec, 0);
+    let alias = node(Node::TypeSpec, 0);
+    let import = node(Node::ImportSpec, 0);
+    let ident = |i| node(Node::Ident, i);
+    assert_eq!(service.declares(&tree, values), Some(Declares::Variables));
+    assert_eq!(
+        service.names(&tree, values).collect::<Vec<_>>(),
+        [ident(4), ident(5)]
+    );
+    assert_eq!(service.value_type(&tree, values), Some(ident(6)));
+    assert_eq!(service.declared_type(&tree, alias), Some(ident(3)));
+    assert_eq!(service.underlying(&tree, alias), Underlying::Alias);
+    assert_eq!(service.name(&tree, alias), Some(ident(2)));
+    assert_eq!(service.import_name(&tree, import), Some(ident(1)));
+    assert_eq!(
+        service.import_path(&tree, import),
+        Some(node(Node::BasicLit, 0))
+    );
+    assert_eq!(service.written_as_type(&tree, ident(6)), Some(ident(6)));
+    assert_eq!(
+        service.holder(&tree, ident(3)),
+        CellsService.node_id(tree.file, alias)
+    );
 }

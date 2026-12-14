@@ -9,6 +9,8 @@ pub(crate) fn new<I>(
     instruments: I,
     views: impl FileViewServicePort<I> + Send + Sync + 'static,
     reader: impl GoNames + Send + Sync + 'static,
+    roles: impl crate::domain::roles::interface::RolesServicePort + Send + Sync + 'static,
+    signatures: impl crate::domain::signatures::interface::SignaturesServicePort + Send + Sync + 'static,
 ) -> impl for<'a> FillItem<Instruments = I, Relation = ryo_language::Inherits, File<'a> = GoFile<'a, I>>
 + Send
 + Sync
@@ -16,5 +18,5 @@ pub(crate) fn new<I>(
 where
     I: ryo_language::Instruments,
 {
-    super::item::InheritsItem::new(instruments, views, reader)
+    super::item::InheritsItem::new(instruments, views, reader, roles, signatures)
 }

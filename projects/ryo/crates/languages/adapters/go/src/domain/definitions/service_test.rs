@@ -56,7 +56,20 @@ fn subject(node: Input) -> Value {
         QuietKit,
         GoNamesService,
         GoNamesService,
-        crate::domain::assignments::factory::new(QuietKit, GoNamesService),
+        crate::domain::assignments::factory::new(
+            QuietKit,
+            GoNamesService,
+            crate::domain::scopes::factory::new(QuietKit),
+        ),
+        crate::domain::definitions::types::DeclarationReaders {
+            roles: crate::domain::roles::factory::new(
+                QuietKit,
+                crate::domain::siblings::factory::new(QuietKit),
+            ),
+            scopes: crate::domain::scopes::factory::new(QuietKit),
+            signatures: crate::domain::signatures::factory::new(QuietKit, GoNamesService),
+            specs: crate::domain::specs::factory::new(QuietKit, GoNamesService),
+        },
     )
     .shape(&tree, Position::from(0_u32))
 }

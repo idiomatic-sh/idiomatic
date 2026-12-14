@@ -7,6 +7,7 @@ use crate::domain::go_names::interface::StringTokenServicePort;
 pub(crate) fn new(
     instruments: impl ryo_language::Instruments,
     tokens: impl StringTokenServicePort + Send + Sync + 'static,
+    scopes: impl crate::domain::scopes::interface::ScopesServicePort + Send + Sync + 'static,
 ) -> impl WriteStatements + Send + Sync + 'static {
-    super::service::StatementWriter::new(instruments, tokens)
+    super::service::StatementWriter::new(instruments, tokens, scopes)
 }

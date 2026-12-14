@@ -1,7 +1,6 @@
 //! Tests for `SignaturesService`.
 
-use super::interface::Signatures as _;
-use super::service::SignaturesService;
+use super::interface::SignaturesServicePort;
 use super::types::Listing;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::WalkedTree;
@@ -11,6 +10,8 @@ use crate::domain::syntax::interface::Output as _;
 use crate::domain::syntax::service::kinds;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::reading::{position, tree_of, walked};
 use ryo_language::{ByteSlice, Count, FileId, Offset, Position, finished, writer};
 
 type Input = ();
@@ -25,9 +26,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 
 fn subject((): Input) -> Value {
-    let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-        crate::fixtures::contract::QuietKit,
-    ));
+    let service = super::factory::new(QuietKit, crate::domain::go_names::service::GoNamesService);
+    let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut builder = writer(&mut table, Count::from(kinds().count()));
     let mut out = GoTreeWriter {
         builder: &mut builder,
@@ -48,10 +48,38 @@ fn subject((): Input) -> Value {
         source: ByteSlice::from(b"struct {}".as_slice()),
         file: FileId::from(0_u32),
     };
-    SignaturesService.listing(&tree, Position::from(1_u32))
+    service.listing(&tree, Position::from(1_u32))
 }
 
 #[test]
 fn succeeds() {
+    check(&super::factory::new(
+        QuietKit,
+        crate::domain::go_names::service::GoNamesService,
+    ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+fn check(service: &impl SignaturesServicePort) {
+    let source = b"package p\nfunc f(a, b int) {}\n";
+    let table = tree_of(source);
+    let tree = walked(&table, source);
+    let node = |kind, i| position(&tree, Kind::Node(kind), i);
+    let function = node(Node::FuncDecl, 0);
+    let list = node(Node::FieldList, 0);
+    assert_eq!(
+        service.signature(&tree, function),
+        super::types::Signature {
+            name: Some(node(Node::Ident, 1)),
+            parameters: Some(list),
+            body: Some(node(Node::BlockStmt, 0)),
+            ..Default::default()
+        }
+    );
+    assert_eq!(service.callable(&tree, Position::from(0_u32)), None);
+    assert_eq!(service.listing(&tree, list), Some(Listing::Parameters));
+    assert_eq!(
+        service.callable(&tree, list),
+        Some(super::types::Callable { callable: function })
+    );
 }
