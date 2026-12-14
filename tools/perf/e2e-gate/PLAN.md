@@ -27,6 +27,18 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### One provider factory and typed settings · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Published | [Provider changes](https://github.com/idiomatic-sh/idiomatic/commit/36ec2bf66) above [#871](https://github.com/idiomatic-sh/idiomatic/pull/871). Nine public `factory::new` functions replace 20 linking functions. Five point types are now private. Python also exposes its typed settings. This changes the caller API. See the [language example](specs/language.md). |
+| Local checks | The interface, nine providers, CLI and SDK passed 702 unit tests and all-target Clippy with warnings denied. All 45 allocation, conformance, numbered, point and route suites ran across the nine providers. The registry substitution test exercised every provider. Six checks of the end-to-end gate script passed. Asymptote reported zero new findings for formatting, doctests and the end-to-end gate. |
+| Replay | The audit ran 640 captures across the shared interface and nine providers. Each accepted its expected output and rejected the deliberately altered answer. No timing or memory improvement is claimed. |
+| Scaffolds | Hosted TM 0.1.6 validated 390 versions with cached proofs. The six first renders wrote 247 files. The [three extra workflow commands](specs/workflow.md) brought that to 274. Adding six capture manifests and editing 20 factories left all 280 file hashes unchanged on rerender. [#854](https://github.com/idiomatic-sh/idiomatic/pull/854) remains unreleased. |
+| Settings | The generated CLI forwarded an edge-selected value only to the configured provider. Moving the settings file moved the fifth argument. Rust rejected a bare number. Opus identified a function posing as a module and conversion into an unrelated type. Both now fail TM scenarios. The final conversion and generator review found no further material bug. |
+| Workspace | The complete scan at 36ec2bf66 reported 14,968 findings and 52 suppressions, down from 15,134 findings with the same suppressions. All nine fixture registration gaps and 25 provider root API findings cleared. Each provider now exposes two outstanding worker checks. The scan found four cycle reports in Python and TypeScript fixtures. [The follow-up](https://github.com/idiomatic-sh/idiomatic/commit/88a161f47) moved the checks into their collection contracts. All 175 affected unit and point tests, formatting and Clippy passed. The total predates that fix. |
+| Remaining | Migrate worker creation and benchmark registration together. The production provider still selects its native parser. The new factory makes registration and file classification replaceable. The full worker lifetime, reader and scratch changes remain open. Check hosted CI separately before treating any part as verified remotely. |
+
 ### Verify scheduled jobs and file walks independently · 2026-12-14
 
 | Evidence | Result |
