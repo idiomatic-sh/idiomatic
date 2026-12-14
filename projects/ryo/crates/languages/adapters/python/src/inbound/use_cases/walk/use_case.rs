@@ -1,5 +1,5 @@
 //! The provider recognizes Python files. The walk use case builds the syntax tree
-//! and lends the parsed file to `FileVisit`.
+//! and lends the parsed file to `ParsedVisitServicePort`.
 
 use super::constants::PYTHON_SOURCE_WORD_COLUMNS;
 use crate::domain::extras::types::Extra;
@@ -36,11 +36,11 @@ use crate::settings::Settings;
 use crate::types::PythonPoint;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkScratch, WalkUseCase};
 use ryo_language::{
-    Connection as _, ConnectionService, Count, CountName, Expansions, FieldRequest, FileFacts,
-    FileRelation, FileTreeWriter, FileVisit, FixedNames, IdentifierTest, Instruments,
-    MeasurementCount, NameText, OptionalCapability, ParseConfigurationIdentity, PointName,
-    Position, ProjectUse, Recognition, Relation, SkippedDirectory, SourcePath, SourceWords,
-    TreeRead as _, UnknownName, WalkError, WalkRequest, WordForm, count_from_le_bytes, finished,
+    Count, CountName, Expansions, FieldRequest, FileRelation, FileTreeWriter, FixedNames,
+    IdentifierTest, Instruments, MeasurementCount, NameText, OptionalCapability,
+    ParseConfigurationIdentity, ParsedFile, ParsedVisitServicePort, PointName, Position,
+    ProjectUse, Recognition, Relation, SkippedDirectory, SourcePath, SourceWords, TreeRead as _,
+    UnknownName, WalkError, WalkRequest, WordForm, count_from_le_bytes, finished,
 };
 use std::collections::HashSet;
 use strum::EnumCount as _;
@@ -280,7 +280,7 @@ where
     PythonSemantics: SemanticProvider<I, Builder = M>,
 {
     type Scratch = PythonWalkScratch;
-    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
+    type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<'a, 'tree, Self, V>;
 
     const KIND_COUNT: Count =
@@ -417,7 +417,7 @@ pub(crate) struct WalkUseCaseImpl<'a, 'tree, W: WalkProviderServicePort, V> {
     tree: &'a mut FileTreeWriter<'tree, W::Instruments>,
     /// Reusable per-file working storage.
     scratch: &'a mut W::Scratch,
-    /// Consumer of the completed tree and its facts.
+    /// Consumer of the completed tree and parsed model.
     visit: &'a mut V,
 }
 
@@ -458,7 +458,7 @@ where
     L: LiteralExpressionPort,
     M: crate::domain::model_view::interface::BuildModel<Instruments = I> + Send + Sync + 'static,
     PythonSemantics: SemanticProvider<I, Builder = M>,
-    V: FileVisit<Instruments = I>,
+    V: ParsedVisitServicePort<PythonWalk<WalkPorts<S, N, I, B, F, L, M, A>>>,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;
@@ -519,17 +519,10 @@ where
                     format_syntax: &provider.ports.format_syntax,
                     literal_expression: &provider.ports.literal_expression,
                 };
-                let mut source = ConnectionService
-                    .file_source::<PythonWalk<WalkPorts<S, N, I, B, F, L, M, A>>, I>(
-                        &mut walk_file,
-                        &provider.ports.instruments,
-                    );
-                self.visit.visit(FileFacts {
+                self.visit.visit(ParsedFile {
                     tree: finalized,
-                    source: request.source,
-                    file: request.file,
-                    path: request.path,
-                    facts: &mut source,
+                    request,
+                    model: &mut walk_file,
                 });
             }
         };

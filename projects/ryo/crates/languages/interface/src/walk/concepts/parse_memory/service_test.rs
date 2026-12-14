@@ -16,8 +16,8 @@ use super::types::{
 };
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::types::{ByteSlice, FixedNames, ManifestName, PrimaryFileRole, SourcePath};
-use crate::connection::concepts::file_visit::interface::FileVisit;
-use crate::connection::concepts::file_visit::types::FileFacts;
+use crate::connection::concepts::file_visit::interface::ParsedVisitServicePort;
+use crate::connection::concepts::file_visit::types::ParsedFile;
 use crate::connection::concepts::language_connection::types::LanguageConnection;
 use crate::connection::concepts::manifest::types::{
     ManifestReader, PerFileSupport, ProjectRequest, Resolved, Support,
@@ -27,8 +27,7 @@ use crate::connection::concepts::vocabulary::types::{
     FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary,
 };
 use crate::connection::errors::{ProjectError, WalkError};
-use crate::connection::interface::{Connection as _, Fillers, NoSyntaxRenderer};
-use crate::connection::service::ConnectionService;
+use crate::connection::interface::{Fillers, NoSyntaxRenderer};
 use crate::connection::types::{
     Coverage, FileCompleteness, FileRelation, FillCompleteness, ProjectUse, Recognition,
     RenderSupport, WalkRequest,
@@ -124,13 +123,12 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 }
 
 impl<I: instrumentation::Instruments> WalkProviderServicePort for FakeWalk<I> {
-    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
-        WalkUseCaseImpl<(
-            &'a Self,
-            &'a mut FileTreeWriter<'tree, Self::Instruments>,
-            &'a mut Self::Scratch,
-            &'a mut V,
-        )>;
+    type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
+        &'a Self,
+        &'a mut FileTreeWriter<'tree, Self::Instruments>,
+        &'a mut Self::Scratch,
+        &'a mut V,
+    )>;
 
     type Scratch = ();
     const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(1_usize.to_le_bytes());
@@ -179,7 +177,7 @@ impl<I: instrumentation::Instruments> WalkProviderServicePort for FakeWalk<I> {
     }
 }
 
-impl<I: instrumentation::Instruments, V: FileVisit<Instruments = I>> WalkUseCase
+impl<I: instrumentation::Instruments, V: ParsedVisitServicePort<FakeWalk<I>>> WalkUseCase
     for WalkUseCaseImpl<(&FakeWalk<I>, &mut FileTreeWriter<'_, I>, &mut (), &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
@@ -209,14 +207,10 @@ impl<I: instrumentation::Instruments, V: FileVisit<Instruments = I>> WalkUseCase
             syntax: provider.syntax,
             fills: provider.fills,
         };
-        let mut facts =
-            ConnectionService.file_source::<FakeWalk<I>, I>(&mut state, &provider.instruments);
-        visit.visit(FileFacts {
+        visit.visit(ParsedFile {
             tree: finished_tree,
-            source: request.source,
-            path: request.path,
-            file: request.file,
-            facts: &mut facts,
+            request,
+            model: &mut state,
         });
         Ok(())
     }

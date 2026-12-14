@@ -18,9 +18,9 @@ use ryo_engine::{
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
     AbsenceCause, Bytes, Cells as _, CellsService, Connection as _, ConnectionService, Coverage,
-    Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileFacts, FilePath,
-    FileRelation, FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness, Fillers, FixedNames,
-    Function, FunctionRow, Intern as _, KindBits, LanguageBuild, LanguageConnection, LanguageError,
+    Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FilePath,
+    FileRelation, FileTree, FileTreeWriter, Fill, FillCompleteness, Fillers, FixedNames, Function,
+    FunctionRow, Intern as _, KindBits, LanguageBuild, LanguageConnection, LanguageError,
     LanguageNumber, LanguagePort, LinkedName, LinkedNames, ManifestName, ManifestReading, NO_FIELD,
     NameText, NumberedWalk, ObservedEntries, Offset, OptionalCapability,
     ParseConfigurationIdentity, Position, PrimaryFileRole, ProjectAnswer, ProjectEngine,
@@ -382,7 +382,7 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 
 impl WalkProviderServicePort for ExtWalk {
     type Scratch = ();
-    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
+    type UseCase<'a, 'tree: 'a, V: ryo_language::ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<(
             &'a Self,
             &'a mut FileTreeWriter<'tree, Off>,
@@ -435,7 +435,7 @@ impl WalkProviderServicePort for ExtWalk {
     }
 }
 
-impl<V: FileVisit<Instruments = Off>> WalkUseCase
+impl<V: ryo_language::ParsedVisitServicePort<ExtWalk>> WalkUseCase
     for WalkUseCaseImpl<(&ExtWalk, &mut FileTreeWriter<'_, Off>, &mut (), &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
@@ -472,13 +472,10 @@ impl<V: FileVisit<Instruments = Off>> WalkUseCase
             file: request.file,
             source: raw,
         };
-        let mut facts = ConnectionService.file_source::<ExtWalk, Off>(&mut state, &Off);
-        visit.visit(FileFacts {
-            file: request.file,
-            path: request.path,
+        visit.visit(ryo_language::ParsedFile {
             tree: finished,
-            source: request.source,
-            facts: &mut facts,
+            request,
+            model: &mut state,
         });
         Ok(())
     }

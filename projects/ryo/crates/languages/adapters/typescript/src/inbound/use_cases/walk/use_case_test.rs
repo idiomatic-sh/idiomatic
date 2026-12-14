@@ -558,7 +558,7 @@ where
         walk,
         &mut writer(&mut tree, W::KIND_COUNT),
         &mut W::Scratch::default(),
-        &mut visitor,
+        &mut ryo_language::file_visit::factory::new(&QuietKit, &mut visitor),
     )
     .walk(WalkRequest {
         path,
@@ -610,14 +610,18 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
         relations,
         counts: Vec::new(),
     };
-    ryo_language::walk::factory::new(&walk, &mut tree_writer, &mut scratch, &mut visit).walk(
-        WalkRequest {
-            path: SourcePath::from("lazy.ts"),
-            file: FileId::from(0_u32),
-            source: ByteSlice::from(source.as_bytes()),
-            fields: FieldRequest::Wanted,
-        },
-    )?;
+    ryo_language::walk::factory::new(
+        &walk,
+        &mut tree_writer,
+        &mut scratch,
+        &mut ryo_language::file_visit::factory::new(&walk.ports.instruments, &mut visit),
+    )
+    .walk(WalkRequest {
+        path: SourcePath::from("lazy.ts"),
+        file: FileId::from(0_u32),
+        source: ByteSlice::from(source.as_bytes()),
+        fields: FieldRequest::Wanted,
+    })?;
     Ok(Outcome::LazyCounts {
         reads: walk.ports.syntax.reads.load(Ordering::Relaxed),
         semantics: walk.ports.syntax.semantics.load(Ordering::Relaxed),

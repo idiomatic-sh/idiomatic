@@ -8,8 +8,8 @@ use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
     AbsenceCause, CellKind, Cells as _, CellsService, Column, FileColumn, FileId, FilePath,
-    FileRelation, FileTreeWriter, FileVisit, ManifestName, ManifestReader, NodeId, Offset,
-    OptionalCapability, Position, PrimaryFileRole, ProjectError, ProjectRequest, ProjectUse,
+    FileRelation, FileTreeWriter, ManifestName, ManifestReader, NodeId, Offset, OptionalCapability,
+    ParsedVisitServicePort, Position, PrimaryFileRole, ProjectError, ProjectRequest, ProjectUse,
     Recognition, Relation, RenderOutcome, RenderReason, RenderRequest, Resolved, SourcePath,
     SourceWords, Support, TokenLink, TokenLinkColumn, TokenLinkRow, UnknownName, WalkError,
     WalkRequest, absent,
@@ -128,13 +128,12 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 }
 
 impl<I: instrumentation::Instruments> WalkProviderServicePort for ConnWalk<I> {
-    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
-        WalkUseCaseImpl<(
-            &'a Self,
-            &'a mut FileTreeWriter<'tree, Self::Instruments>,
-            &'a mut Self::Scratch,
-            &'a mut V,
-        )>;
+    type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
+        &'a Self,
+        &'a mut FileTreeWriter<'tree, Self::Instruments>,
+        &'a mut Self::Scratch,
+        &'a mut V,
+    )>;
 
     type Scratch = ();
 
@@ -177,7 +176,7 @@ impl<I: instrumentation::Instruments> WalkProviderServicePort for ConnWalk<I> {
     }
 }
 
-impl<I: instrumentation::Instruments, V: FileVisit<Instruments = I>> WalkUseCase
+impl<I: instrumentation::Instruments, V: ParsedVisitServicePort<ConnWalk<I>>> WalkUseCase
     for WalkUseCaseImpl<(&ConnWalk<I>, &mut FileTreeWriter<'_, I>, &mut (), &mut V)>
 {
     fn walk(&mut self, _request: WalkRequest<'_>) -> Result<(), WalkError> {
@@ -552,9 +551,7 @@ pub(crate) fn linked_grammars<const SINGLE: bool>(
     let numbered = link!(
         tree,
         walk: crate::numbered_fake::BatchWalkFactory::new(
-            std::collections::HashMap::new(),
-            kit.clone(),
-        ),
+            std::collections::HashMap::new()),
         project: ConnProject,
         dictionaries: DictionaryFactory::new(kit.clone()),
         instruments: kit.clone(),

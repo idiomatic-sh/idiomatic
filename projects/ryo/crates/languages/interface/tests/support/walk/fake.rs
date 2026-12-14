@@ -5,11 +5,11 @@ use crate::subject::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use crate::subject::{
     AbsenceCause, ByteSlice, Bytes, CellKind, CellWord, Cells as _, CellsService, Column,
     Connection as _, ConnectionService, Count, Coverage, Demand, Dictionary, ElementForm,
-    Expansions, FLOAT_TEXT_BYTES, FieldNames, FileColumn, FileCompleteness, FileFacts, FileId,
-    FilePath, FileProject, FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit, Fill,
-    FillCompleteness, FillExtent, Fillers, FixedNames, FixedWord, Function, FunctionRow,
-    Intern as _, KindBits, Missing, NO_FIELD, NameRef, NameText, NodeId, ObservedEntries,
-    ObservedEntryState, Offset, OptionalCapability, ParseConfigurationIdentity, Position,
+    Expansions, FLOAT_TEXT_BYTES, FieldNames, FileColumn, FileCompleteness, FileId, FilePath,
+    FileProject, FileRelation, FileRows, FileTree, FileTreeWriter, Fill, FillCompleteness,
+    FillExtent, Fillers, FixedNames, FixedWord, Function, FunctionRow, Intern as _, KindBits,
+    Missing, NO_FIELD, NameRef, NameText, NodeId, ObservedEntries, ObservedEntryState, Offset,
+    OptionalCapability, ParseConfigurationIdentity, ParsedFile, ParsedVisitServicePort, Position,
     ProjectSearchScope, ProjectUse, ReasonName, Recognition, Relation, ReportText, Rows,
     SkippedDirectory, SourcePath, SourceWords, Symbol, SyntaxCompleteness, SyntaxErrorRow,
     TextBytes, TextCarriage, TokenLink, TokenLinkColumn, TokenLinkRow, ToolMessage, TreeRead as _,
@@ -88,29 +88,23 @@ pub(crate) fn named_shape(relation: &FileRelation) -> Shape {
 /// Primary local fixture language walk supporting `Function`, keyed `TokenLink`, `SyntaxError`, and `fixture_tag`.
 #[derive(Clone)]
 pub(crate) struct FixtureWalk {
-    /// Measuring kit forwarded into `ConnectionService::file_source`.
-    instruments: PointLog,
     /// Optional forced refusal returned from `walk`.
     force_error: Option<WalkError>,
 }
 
 impl FixtureWalk {
-    /// Builds fresh workers sharing the test recorder.
-    pub(crate) fn factory(instruments: PointLog) -> impl Fn() -> Self {
-        move || Self::new(instruments.clone())
+    /// Builds a fresh fixture worker.
+    pub(crate) fn factory() -> impl Fn() -> Self {
+        Self::new
     }
 
-    /// Creates a healthy `FixtureWalk` instrumented with `instruments`.
-    pub(crate) const fn new(instruments: PointLog) -> Self {
-        Self {
-            instruments,
-            force_error: None,
-        }
+    /// Creates a healthy fixture worker.
+    pub(crate) const fn new() -> Self {
+        Self { force_error: None }
     }
     /// Creates workers that refuse every file with `error`.
-    pub(crate) fn refusing(instruments: PointLog, error: WalkError) -> impl Fn() -> Self {
+    pub(crate) fn refusing(error: WalkError) -> impl Fn() -> Self {
         move || Self {
-            instruments: instruments.clone(),
             force_error: Some(error),
         }
     }
@@ -317,13 +311,12 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 }
 
 impl WalkProviderServicePort for FixtureWalk {
-    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
-        WalkUseCaseImpl<(
-            &'a Self,
-            &'a mut FileTreeWriter<'tree, Self::Instruments>,
-            &'a mut Self::Scratch,
-            &'a mut V,
-        )>;
+    type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
+        &'a Self,
+        &'a mut FileTreeWriter<'tree, Self::Instruments>,
+        &'a mut Self::Scratch,
+        &'a mut V,
+    )>;
 
     type Scratch = ();
     const KIND_COUNT: Count = FLOAT_TEXT_BYTES;
@@ -347,7 +340,7 @@ impl WalkProviderServicePort for FixtureWalk {
     }
 }
 
-impl<V: FileVisit<Instruments = PointLog>> WalkUseCase
+impl<V: ParsedVisitServicePort<FixtureWalk>> WalkUseCase
     for WalkUseCaseImpl<(
         &FixtureWalk,
         &mut FileTreeWriter<'_, PointLog>,
@@ -391,14 +384,10 @@ impl<V: FileVisit<Instruments = PointLog>> WalkUseCase
             path: request.path,
             mark_partial: raw.contains(&b'?'),
         };
-        let mut facts = ConnectionService
-            .file_source::<FixtureWalk, PointLog>(&mut state, &provider.instruments);
-        visit.visit(FileFacts {
-            file: request.file,
-            path: request.path,
+        visit.visit(ParsedFile {
             tree: finished,
-            source: request.source,
-            facts: &mut facts,
+            request,
+            model: &mut state,
         });
         Ok(())
     }

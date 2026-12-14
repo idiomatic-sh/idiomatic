@@ -223,8 +223,13 @@ pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
         source: ByteSlice::from(text.as_bytes()),
         fields: FieldRequest::Unwanted,
     };
-    let result = ryo_language::walk::factory::new(&walker, &mut tree, &mut scratch, &mut capture)
-        .walk(request);
+    let result = ryo_language::walk::factory::new(
+        &walker,
+        &mut tree,
+        &mut scratch,
+        &mut ryo_language::file_visit::factory::new(&walker.ports.instruments, &mut capture),
+    )
+    .walk(request);
     match result {
         Ok(()) => capture.notes,
         Err(_) => Bytes::default(),

@@ -137,7 +137,13 @@ where
     V: FileVisit<Instruments = crate::fixtures::contract::QuietKit>,
 {
     let mut builder = writer(table, W::KIND_COUNT);
-    ryo_language::walk::factory::new(walk, &mut builder, scratch, visit).walk(WalkRequest {
+    ryo_language::walk::factory::new(
+        walk,
+        &mut builder,
+        scratch,
+        &mut ryo_language::file_visit::factory::new(&crate::fixtures::contract::QuietKit, visit),
+    )
+    .walk(WalkRequest {
         path: SourcePath::from(path),
         file: FileId::from(0_u32),
         source: ByteSlice::from(bytes),

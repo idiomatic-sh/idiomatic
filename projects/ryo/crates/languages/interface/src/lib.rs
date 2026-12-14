@@ -69,8 +69,9 @@ pub use author::types::{
 
 pub use connection::concepts::declared::types as declared;
 pub use connection::concepts::file_project::interface::FileProject;
-pub use connection::concepts::file_visit::interface::FileVisit;
-pub use connection::concepts::file_visit::types::FileFacts;
+pub use connection::concepts::file_visit;
+pub use connection::concepts::file_visit::interface::{FileVisit, ParsedVisitServicePort};
+pub use connection::concepts::file_visit::types::{FileFacts, ParsedFile};
 pub use connection::concepts::language_connection::interface::{NumberedReader, WalkEngine};
 pub use connection::concepts::language_connection::types::LanguageConnection;
 pub use connection::concepts::language_port::errors::LanguageError;

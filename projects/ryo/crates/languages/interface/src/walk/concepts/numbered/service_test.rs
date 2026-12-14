@@ -7,8 +7,8 @@ use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::errors::FixedNamesError;
 use crate::author::types::{ByteSlice, FixedNames, FixedWord, SourcePath};
-use crate::connection::concepts::file_visit::interface::FileVisit;
-use crate::connection::concepts::file_visit::types::FileFacts;
+use crate::connection::concepts::file_visit::interface::ParsedVisitServicePort;
+use crate::connection::concepts::file_visit::types::ParsedFile;
 use crate::connection::concepts::language_connection::interface::WalkEngine as _;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::vocabulary::types::{
@@ -97,13 +97,12 @@ macro_rules! stub_walk {
         }
 
         impl WalkProviderServicePort for $name {
-            type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
-                WalkUseCaseImpl<(
-                    &'a Self,
-                    &'a mut FileTreeWriter<'tree, Self::Instruments>,
-                    &'a mut Self::Scratch,
-                    &'a mut V,
-                )>;
+            type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
+                &'a Self,
+                &'a mut FileTreeWriter<'tree, Self::Instruments>,
+                &'a mut Self::Scratch,
+                &'a mut V,
+            )>;
 
             type Scratch = ();
             const KIND_COUNT: Count =
@@ -137,7 +136,7 @@ macro_rules! stub_walk {
             }
         }
 
-        impl<V: FileVisit<Instruments = Off>> WalkUseCase
+        impl<V: ParsedVisitServicePort<$name>> WalkUseCase
             for WalkUseCaseImpl<(&$name, &mut FileTreeWriter<'_, Off>, &mut (), &mut V)>
         {
             fn walk(&mut self, _: WalkRequest<'_>) -> Result<(), WalkError> {
@@ -299,7 +298,7 @@ fn a_walk_that_returns_ok_without_calling_visit_is_refused_as_unsupported() {
     assert_eq!(
         visited,
         Err(WalkError::Unsupported),
-        "walk returning Ok(()) without invoking FileVisit::visit fails with Unsupported"
+        "walk returning Ok(()) without invoking ParsedVisitServicePort::visit fails with Unsupported"
     );
 }
 
@@ -331,7 +330,6 @@ enum Metadata {
 struct GatedWalk {
     metadata: Metadata,
     configuration: ParseConfigurationIdentity<'static>,
-    instruments: Recorder,
     vocabulary_reads: AtomicUsize,
     observed_resets_before_walk: Arc<AtomicUsize>,
     observed_buf_cap_before_walk: Arc<AtomicUsize>,
@@ -393,13 +391,12 @@ impl Fillers for GatedWalk {
 }
 
 impl WalkProviderServicePort for GatedWalk {
-    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
-        WalkUseCaseImpl<(
-            &'a Self,
-            &'a mut FileTreeWriter<'tree, Self::Instruments>,
-            &'a mut Self::Scratch,
-            &'a mut V,
-        )>;
+    type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
+        &'a Self,
+        &'a mut FileTreeWriter<'tree, Self::Instruments>,
+        &'a mut Self::Scratch,
+        &'a mut V,
+    )>;
 
     type Scratch = TrackingScratch;
     const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(1_usize.to_le_bytes());
@@ -439,7 +436,7 @@ impl WalkProviderServicePort for GatedWalk {
     }
 }
 
-impl<V: FileVisit<Instruments = Recorder>> WalkUseCase
+impl<V: ParsedVisitServicePort<GatedWalk>> WalkUseCase
     for WalkUseCaseImpl<(
         &GatedWalk,
         &mut FileTreeWriter<'_, Recorder>,
@@ -463,14 +460,10 @@ impl<V: FileVisit<Instruments = Recorder>> WalkUseCase
         tree.leave_node(Offset::from(1_u32));
         let finished = tree_write::service::finished(tree);
         let mut state = ();
-        let mut facts =
-            ConnectionService.file_source::<GatedWalk, Recorder>(&mut state, &provider.instruments);
-        visit.visit(FileFacts {
+        visit.visit(ParsedFile {
             tree: finished,
-            source: request.source,
-            path: request.path,
-            file: request.file,
-            facts: &mut facts,
+            request,
+            model: &mut state,
         });
         Ok(())
     }
@@ -497,14 +490,12 @@ fn each_open_owns_one_worker_and_reuses_it_across_files() {
     let count = Arc::clone(&created);
     let resets = [(); 3].map(|()| Arc::new(AtomicUsize::new(usize::MAX)));
     let seen = resets.clone();
-    let worker_kit = kit.clone();
     let walk = NumberedWalk::new(
         move || {
             let slot = count.fetch_add(1, Ordering::SeqCst);
             GatedWalk {
                 metadata: Metadata::Words,
                 configuration: NO_CONFIGURATION,
-                instruments: worker_kit.clone(),
                 vocabulary_reads: AtomicUsize::default(),
                 observed_resets_before_walk: Arc::clone(&seen[slot]),
                 observed_buf_cap_before_walk: Arc::default(),
@@ -558,7 +549,6 @@ fn changed_worker_vocabulary_or_configuration_cannot_reach_a_file() {
         ),
     ] {
         let kit = Recorder::default();
-        let worker_kit = kit.clone();
         let calls = AtomicUsize::new(0);
         let observed = Arc::new(AtomicUsize::new(usize::MAX));
         let parsed = Arc::clone(&observed);
@@ -572,7 +562,6 @@ fn changed_worker_vocabulary_or_configuration_cannot_reach_a_file() {
                     } else {
                         configuration
                     },
-                    instruments: worker_kit.clone(),
                     vocabulary_reads: AtomicUsize::default(),
                     observed_resets_before_walk: Arc::clone(&parsed),
                     observed_buf_cap_before_walk: Arc::default(),
@@ -603,12 +592,10 @@ fn changed_worker_vocabulary_or_configuration_cannot_reach_a_file() {
 #[test]
 fn explicit_vocabulary_reads_still_execute_the_registered_provider() {
     let kit = Recorder::default();
-    let worker_kit = kit.clone();
     let walk = NumberedWalk::new(
         move || GatedWalk {
             metadata: Metadata::Words,
             configuration: NO_CONFIGURATION,
-            instruments: worker_kit.clone(),
             vocabulary_reads: AtomicUsize::default(),
             observed_resets_before_walk: Arc::default(),
             observed_buf_cap_before_walk: Arc::default(),
@@ -629,12 +616,10 @@ fn explicit_vocabulary_reads_still_execute_the_registered_provider() {
 fn numbered_metadata_belongs_to_the_selected_walk_instance() {
     let make = |metadata| {
         let kit = Recorder::default();
-        let worker_kit = kit.clone();
         NumberedWalk::new(
             move || GatedWalk {
                 configuration: NO_CONFIGURATION,
                 metadata,
-                instruments: worker_kit.clone(),
                 vocabulary_reads: AtomicUsize::default(),
                 observed_resets_before_walk: Arc::default(),
                 observed_buf_cap_before_walk: Arc::default(),
@@ -695,14 +680,12 @@ fn wrapper_gates_detected_by_recognizes_and_resets_scratch_after_every_file() {
     let kit = Recorder::default();
     let resets_seen = Arc::new(AtomicUsize::new(0_usize));
     let cap_seen = Arc::new(AtomicUsize::new(0_usize));
-    let worker_kit = kit.clone();
     let resets = Arc::clone(&resets_seen);
     let capacity = Arc::clone(&cap_seen);
     let walk = NumberedWalk::new(
         move || GatedWalk {
             configuration: NO_CONFIGURATION,
             metadata: Metadata::RecognitionOnly,
-            instruments: worker_kit.clone(),
             vocabulary_reads: AtomicUsize::default(),
             observed_resets_before_walk: Arc::clone(&resets),
             observed_buf_cap_before_walk: Arc::clone(&capacity),

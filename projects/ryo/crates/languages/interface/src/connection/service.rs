@@ -1,5 +1,7 @@
 //! `ConnectionService`, `FileSource`, and `link!`.
 
+use super::concepts::file_visit::interface::{FileVisit, ParsedVisitServicePort};
+use super::concepts::file_visit::types::{FileFacts, ParsedFile};
 use super::concepts::filler_writer::types::FillResult;
 use super::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoint};
 use super::constants::UNRENDERED_LANGUAGE_REASON;
@@ -41,6 +43,53 @@ impl<W: Fillers + ?Sized> SyntaxRenderer<W> for NoSyntaxRenderer {
         Ok(RenderOutcome::Unsupported(RenderReason::from(
             UNRENDERED_LANGUAGE_REASON,
         )))
+    }
+}
+
+/// Connect a provider's borrowed model to the reader's recorder and consumer.
+pub(crate) struct ParsedVisitService<'a, I, V> {
+    /// Recorder selected when the reader was linked.
+    instruments: &'a I,
+    /// Consumer borrowing the file for this visit only.
+    consumer: &'a mut V,
+}
+
+impl<I, V> core::fmt::Debug for ParsedVisitService<'_, I, V> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct(stringify!(ParsedVisitService))
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a, I, V> ParsedVisitService<'a, I, V> {
+    /// Bind the recorder and downstream visitor before parsing starts.
+    #[must_use = "pass this visitor to the scoped walk"]
+    pub(crate) const fn new(instruments: &'a I, consumer: &'a mut V) -> Self {
+        Self {
+            instruments,
+            consumer,
+        }
+    }
+}
+
+impl<W, I, V> ParsedVisitServicePort<W> for ParsedVisitService<'_, I, V>
+where
+    W: Fillers<Instruments = I>,
+    I: Instruments,
+    V: FileVisit<Instruments = I>,
+{
+    fn visit(&mut self, file: ParsedFile<'_, '_, W>) {
+        let mut facts = FileSource::<W, I> {
+            file: file.model,
+            instruments: self.instruments,
+        };
+        self.consumer.visit(FileFacts {
+            tree: file.tree,
+            source: file.request.source,
+            path: file.request.path,
+            file: file.request.file,
+            facts: &mut facts,
+        });
     }
 }
 

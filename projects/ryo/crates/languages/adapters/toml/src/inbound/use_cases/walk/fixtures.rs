@@ -137,6 +137,8 @@ impl<I: Instruments> FileVisit for DemandVisitor<I> {
 pub(crate) struct FillProbe<'a, W, I> {
     /// Walk under test.
     walk: &'a W,
+    /// Selected kit for the parsed file visitor.
+    kit: I,
     /// Tree storage for the worker.
     tree: ryo_language::FileTree<I>,
     /// Words for the fill.
@@ -148,6 +150,7 @@ impl<'a, W: WalkProviderServicePort<Instruments = I>, I: Instruments> FillProbe<
     pub(crate) fn new(walk: &'a W, kit: I) -> Self {
         Self {
             walk,
+            kit: kit.clone(),
             tree: ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(kit.clone())),
             words: ryo_language::Dictionaries::layer(
                 &ryo_language::DictionaryFactory::new(kit),
@@ -179,8 +182,13 @@ impl<'a, W: WalkProviderServicePort<Instruments = I>, I: Instruments> FillProbe<
             source: ByteSlice::from(source.0),
             fields: FieldRequest::Wanted,
         };
-        ryo_language::walk::factory::new(self.walk, &mut tree, &mut scratch, &mut visitor)
-            .walk(request)?;
+        ryo_language::walk::factory::new(
+            self.walk,
+            &mut tree,
+            &mut scratch,
+            &mut ryo_language::file_visit::factory::new(&self.kit, &mut visitor),
+        )
+        .walk(request)?;
         let answer = visitor
             .answer
             .unwrap_or(FactAnswer::Refused(AbsenceCause::NotYetRead));

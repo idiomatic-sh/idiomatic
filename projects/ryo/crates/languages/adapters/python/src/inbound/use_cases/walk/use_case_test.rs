@@ -499,7 +499,7 @@ where
         walk,
         &mut tree_writer,
         &mut W::Scratch::default(),
-        &mut numbering,
+        &mut ryo_language::file_visit::factory::new(&QuietKit, &mut numbering),
     )
     .walk(WalkRequest {
         path: SourcePath::from("module.py"),
@@ -534,7 +534,7 @@ where
         walk,
         &mut tree_writer,
         &mut W::Scratch::default(),
-        &mut numbering,
+        &mut ryo_language::file_visit::factory::new(&QuietKit, &mut numbering),
     )
     .walk(request)?;
     let connection = match crate::fixtures::contracts::linked() {

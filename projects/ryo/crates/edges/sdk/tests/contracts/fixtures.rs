@@ -13,10 +13,10 @@ use ryo_language::author::types::RootPath;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Cells as _, CellsService, Connection as _, ConnectionService,
-    Coverage, Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileFacts,
-    FilePackageRow, FileRelation, FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness,
-    Fillers, FixedNames, Function, FunctionRow, IdentifierTest, Intern as _, KindBits,
-    LanguageBuild, ManifestName, NO_FIELD, NameText, ObservedEntries, Offset, OptionalCapability,
+    Coverage, Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness,
+    FilePackageRow, FileRelation, FileTree, FileTreeWriter, Fill, FillCompleteness, Fillers,
+    FixedNames, Function, FunctionRow, IdentifierTest, Intern as _, KindBits, LanguageBuild,
+    ManifestName, NO_FIELD, NameText, ObservedEntries, Offset, OptionalCapability,
     ParseConfigurationIdentity, Position, PrimaryFileRole, ProjectContext as _,
     ProjectContextService, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows,
     ProjectRequest, ProjectUse, Recognition, Relation, Resolved, Rows, SkippedDirectory,
@@ -243,7 +243,7 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 
 impl<K: Instruments> WalkProviderServicePort for DemoWalk<K> {
     type Scratch = ();
-    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
+    type UseCase<'a, 'tree: 'a, V: ryo_language::ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<(
             &'a Self,
             &'a mut FileTreeWriter<'tree, K>,
@@ -303,7 +303,7 @@ impl<K: Instruments> WalkProviderServicePort for DemoWalk<K> {
     }
 }
 
-impl<K: Instruments, V: FileVisit<Instruments = K>> WalkUseCase
+impl<K: Instruments, V: ryo_language::ParsedVisitServicePort<DemoWalk<K>>> WalkUseCase
     for WalkUseCaseImpl<(&DemoWalk<K>, &mut FileTreeWriter<'_, K>, &mut (), &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
@@ -346,13 +346,10 @@ impl<K: Instruments, V: FileVisit<Instruments = K>> WalkUseCase
             source: raw,
             has_syntax_error,
         };
-        let mut facts = ConnectionService.file_source::<DemoWalk<K>, K>(&mut state, &provider.kit);
-        visit.visit(FileFacts {
-            file: request.file,
-            path: request.path,
+        visit.visit(ryo_language::ParsedFile {
             tree: finished,
-            source: request.source,
-            facts: &mut facts,
+            request,
+            model: &mut state,
         });
         Ok(())
     }
@@ -474,7 +471,7 @@ impl Fillers for BetaWalk {
 
 impl WalkProviderServicePort for BetaWalk {
     type Scratch = ();
-    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
+    type UseCase<'a, 'tree: 'a, V: ryo_language::ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<(
             &'a Self,
             &'a mut FileTreeWriter<'tree, Off>,
@@ -527,7 +524,7 @@ impl WalkProviderServicePort for BetaWalk {
     }
 }
 
-impl<V: FileVisit<Instruments = Off>> WalkUseCase
+impl<V: ryo_language::ParsedVisitServicePort<BetaWalk>> WalkUseCase
     for WalkUseCaseImpl<(&BetaWalk, &mut FileTreeWriter<'_, Off>, &mut (), &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
@@ -562,13 +559,10 @@ impl<V: FileVisit<Instruments = Off>> WalkUseCase
             file: request.file,
             source: raw,
         };
-        let mut facts = ConnectionService.file_source::<BetaWalk, Off>(&mut state, &Off);
-        visit.visit(FileFacts {
-            file: request.file,
-            path: request.path,
+        visit.visit(ryo_language::ParsedFile {
             tree: finished,
-            source: request.source,
-            facts: &mut facts,
+            request,
+            model: &mut state,
         });
         Ok(())
     }

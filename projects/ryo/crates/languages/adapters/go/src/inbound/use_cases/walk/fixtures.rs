@@ -87,7 +87,16 @@ where
         source: ByteSlice::from(source.0),
         fields: FieldRequest::Wanted,
     };
-    ryo_language::walk::factory::new(walk, &mut tree, &mut scratch, &mut visitor).walk(request)?;
+    ryo_language::walk::factory::new(
+        walk,
+        &mut tree,
+        &mut scratch,
+        &mut ryo_language::file_visit::factory::new(
+            &crate::fixtures::contract::QuietKit,
+            &mut visitor,
+        ),
+    )
+    .walk(request)?;
     let answer = visitor
         .answer
         .unwrap_or(FactAnswer::Refused(AbsenceCause::NotYetRead));

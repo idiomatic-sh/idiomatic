@@ -98,8 +98,16 @@ where
         demand,
         summary: None,
     };
-    ryo_language::walk::factory::new(walk, &mut builder, &mut scratch, &mut visitor)
-        .walk(request)?;
+    ryo_language::walk::factory::new(
+        walk,
+        &mut builder,
+        &mut scratch,
+        &mut ryo_language::file_visit::factory::new(
+            &crate::fixtures::contract::QuietKit,
+            &mut visitor,
+        ),
+    )
+    .walk(request)?;
     visitor.summary.ok_or(WalkError::Unsupported)
 }
 

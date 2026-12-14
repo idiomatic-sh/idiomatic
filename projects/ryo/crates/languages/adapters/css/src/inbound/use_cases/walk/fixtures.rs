@@ -81,14 +81,21 @@ where
         demand,
         summary: None,
     };
-    ryo_language::walk::factory::new(walk, &mut builder, &mut scratch, &mut capture).walk(
-        WalkRequest {
-            path,
-            file: FileId::from(0_u32),
-            source: ByteSlice::from(source.0),
-            fields: FieldRequest::Wanted,
-        },
-    )?;
+    ryo_language::walk::factory::new(
+        walk,
+        &mut builder,
+        &mut scratch,
+        &mut ryo_language::file_visit::factory::new(
+            &crate::fixtures::contract::QuietKit,
+            &mut capture,
+        ),
+    )
+    .walk(WalkRequest {
+        path,
+        file: FileId::from(0_u32),
+        source: ByteSlice::from(source.0),
+        fields: FieldRequest::Wanted,
+    })?;
     Ok(capture.summary.unwrap_or(FillSummary {
         answer: FactAnswer::Refused(ryo_language::AbsenceCause::NotYetRead),
         row_count: 0,

@@ -18,8 +18,8 @@ use ryo_language::connection::concepts::vocabulary::types::{
 };
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
-    Expansions, FileFacts, FileRelation, FileVisit, OptionalCapability, ProjectUse, Recognition,
-    SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+    Expansions, FileRelation, OptionalCapability, ParsedFile, ParsedVisitServicePort, ProjectUse,
+    Recognition, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
 };
 use ryo_table::Count;
 use ryo_tree::tree_write;
@@ -82,21 +82,21 @@ macro_rules! walk_no_fillers_except_token_link {
     };
 }
 
-/// Creates workers sharing the immutable corpus and the replay recorder.
+/// Creates workers sharing the immutable corpus.
 #[derive(Clone)]
 pub(crate) struct BatchWalkFactory<I> {
     /// Corpus indexed once before opening any readers.
     files: Arc<HashMap<u32, FixtureFile>>,
-    /// Recorder for this replay.
-    instruments: I,
+    /// Type of the recorder selected by the reader.
+    recorder: std::marker::PhantomData<I>,
 }
 
 impl<I> BatchWalkFactory<I> {
     /// Retain the captured files for all workers.
-    pub(crate) fn new(files: HashMap<u32, FixtureFile>, instruments: I) -> Self {
+    pub(crate) fn new(files: HashMap<u32, FixtureFile>) -> Self {
         Self {
             files: Arc::new(files),
-            instruments,
+            recorder: std::marker::PhantomData,
         }
     }
 }
@@ -107,7 +107,7 @@ impl<I: Instruments> ryo_language::WalkFactoryServicePort for BatchWalkFactory<I
     fn worker(&self) -> Self::Worker {
         BatchWalk {
             files: Arc::clone(&self.files),
-            instruments: self.instruments.clone(),
+            recorder: self.recorder,
         }
     }
 }
@@ -116,8 +116,8 @@ impl<I: Instruments> ryo_language::WalkFactoryServicePort for BatchWalkFactory<I
 pub(crate) struct BatchWalk<I> {
     /// Pre-indexed corpus file records keyed by file ordinal.
     files: Arc<HashMap<u32, FixtureFile>>,
-    /// Measuring kit forwarded into `ConnectionService::file_source`.
-    instruments: I,
+    /// Type of the recorder selected by the reader.
+    recorder: std::marker::PhantomData<I>,
 }
 
 impl<I: Instruments> Fillers for BatchWalk<I> {
@@ -330,13 +330,12 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 }
 
 impl<I: Instruments> WalkProviderServicePort for BatchWalk<I> {
-    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
-        WalkUseCaseImpl<(
-            &'a Self,
-            &'a mut FileTreeWriter<'tree, Self::Instruments>,
-            &'a mut Self::Scratch,
-            &'a mut V,
-        )>;
+    type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
+        &'a Self,
+        &'a mut FileTreeWriter<'tree, Self::Instruments>,
+        &'a mut Self::Scratch,
+        &'a mut V,
+    )>;
 
     type Scratch = BatchScratch;
 
@@ -380,7 +379,7 @@ impl<I: Instruments> WalkProviderServicePort for BatchWalk<I> {
     }
 }
 
-impl<I: Instruments, V: FileVisit<Instruments = I>> WalkUseCase
+impl<I: Instruments, V: ParsedVisitServicePort<BatchWalk<I>>> WalkUseCase
     for WalkUseCaseImpl<(
         &BatchWalk<I>,
         &mut FileTreeWriter<'_, I>,
@@ -401,14 +400,10 @@ impl<I: Instruments, V: FileVisit<Instruments = I>> WalkUseCase
             links: &record.links,
             note_bytes: record.path.as_bytes(),
         };
-        let mut facts =
-            ConnectionService.file_source::<BatchWalk<I>, I>(&mut state, &provider.instruments);
-        visit.visit(FileFacts {
+        visit.visit(ParsedFile {
             tree: finished,
-            source: request.source,
-            facts: &mut facts,
-            file: request.file,
-            path: request.path,
+            request,
+            model: &mut state,
         });
         Ok(())
     }

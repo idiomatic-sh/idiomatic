@@ -45,14 +45,14 @@ type ScanSvc<I> = ScanService<BenchScanEnv<I>>;
 /// Operator runner alias for `ScanEnv`.
 type BenchRunner = RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off>;
 
-/// Shares the immutable corpus and instruments across replay workers.
-struct ScanWalkFactory<I>(Arc<HashMap<u32, FixtureFile>>, I);
+/// Shares the immutable corpus across replay workers.
+struct ScanWalkFactory<I>(Arc<HashMap<u32, FixtureFile>>, PhantomData<I>);
 
 impl<I: Instruments> ryo_language::WalkFactoryServicePort for ScanWalkFactory<I> {
     type Worker = ScanWalk<I>;
 
     fn worker(&self) -> Self::Worker {
-        ScanWalk(Arc::clone(&self.0), self.1.clone())
+        ScanWalk(Arc::clone(&self.0), PhantomData)
     }
 }
 
@@ -206,14 +206,14 @@ where
     let shared_map = Arc::new(map);
     let walk_arc = Arc::new(
         NumberedWalk::new(
-            ScanWalkFactory(Arc::clone(&shared_map), kit.clone()),
+            ScanWalkFactory(Arc::clone(&shared_map), PhantomData),
             ryo_symbols::DictionaryFactory::new(kit.clone()),
             kit.clone(),
         )
         .map_err(|err| ReplayError::new(err.to_string()))?,
     );
     let conn_walk = NumberedWalk::new(
-        ScanWalkFactory(shared_map, kit.clone()),
+        ScanWalkFactory(shared_map, PhantomData),
         ryo_symbols::DictionaryFactory::new(kit.clone()),
         kit.clone(),
     )

@@ -8,8 +8,8 @@ use crate::WalkFactoryServicePort;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{ByteSlice, FixedNames, ManifestName, PrimaryFileRole, SourcePath};
-use crate::connection::concepts::file_visit::interface::FileVisit;
-use crate::connection::concepts::file_visit::types::FileFacts;
+use crate::connection::concepts::file_visit::interface::ParsedVisitServicePort;
+use crate::connection::concepts::file_visit::types::ParsedFile;
 use crate::connection::concepts::language_connection::interface::WalkEngine as _;
 use crate::connection::concepts::manifest::interface::ProjectEngine;
 use crate::connection::concepts::manifest::types::{
@@ -62,7 +62,7 @@ impl LanguageServicePort for NativeExtension {
 struct CountingWalk<I> {
     language: NativeExtension,
     parses: Arc<AtomicUsize>,
-    instruments: I,
+    recorder: std::marker::PhantomData<I>,
 }
 
 struct CountingState<'f, I> {
@@ -154,13 +154,12 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 }
 
 impl<I: Instruments> WalkProviderServicePort for CountingWalk<I> {
-    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
-        WalkUseCaseImpl<(
-            &'a Self,
-            &'a mut FileTreeWriter<'tree, Self::Instruments>,
-            &'a mut Self::Scratch,
-            &'a mut V,
-        )>;
+    type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
+        &'a Self,
+        &'a mut FileTreeWriter<'tree, Self::Instruments>,
+        &'a mut Self::Scratch,
+        &'a mut V,
+    )>;
 
     type Scratch = ();
     const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(3_usize.to_le_bytes());
@@ -178,7 +177,7 @@ impl<I: Instruments> WalkProviderServicePort for CountingWalk<I> {
     }
 }
 
-impl<I: Instruments, V: FileVisit<Instruments = I>> WalkUseCase
+impl<I: Instruments, V: ParsedVisitServicePort<CountingWalk<I>>> WalkUseCase
     for WalkUseCaseImpl<(
         &CountingWalk<I>,
         &mut FileTreeWriter<'_, I>,
@@ -200,14 +199,10 @@ impl<I: Instruments, V: FileVisit<Instruments = I>> WalkUseCase
             tree: finished,
             file: request.file,
         };
-        let mut facts =
-            ConnectionService.file_source::<CountingWalk<I>, I>(&mut state, &provider.instruments);
-        visit.visit(FileFacts {
+        visit.visit(ParsedFile {
             tree: finished,
-            source: request.source,
-            file: request.file,
-            path: request.path,
-            facts: &mut facts,
+            request,
+            model: &mut state,
         });
         Ok(())
     }
@@ -314,16 +309,18 @@ fn syntax_error_shape() -> Shape {
 
 #[test]
 fn visit_parses_once_per_file() {
+    let registered = instrumentation::recording::Recorder::default();
+    let storage = instrumentation::recording::Recorder::default();
     let parses = Arc::new(AtomicUsize::new(0_usize));
     let observed = Arc::clone(&parses);
     let walk = NumberedWalk::new(
         move || CountingWalk {
             language: NativeExtension(".src"),
             parses: Arc::clone(&observed),
-            instruments: Off,
+            recorder: std::marker::PhantomData,
         },
-        DictionaryFactory::new(Off),
-        Off,
+        DictionaryFactory::new(storage.clone()),
+        registered.clone(),
     );
     let Ok(walk) = walk else {
         panic!("CountingWalk constructs NumberedWalk");
@@ -336,7 +333,10 @@ fn visit_parses_once_per_file() {
     let mut store = open_worker(Off);
     let prepared = store.prepare(&syntax_error_shape());
     let mut reader = walk.open();
-    let (mut tree, mut symbols) = (FileTreeFactory::new(Off).empty(), Symbols::default());
+    let (mut tree, mut symbols) = (
+        FileTreeFactory::new(storage.clone()).empty(),
+        Symbols::default(),
+    );
     let request = WalkRequest {
         path: SourcePath::from("file.src"),
         file: FileId::from(1_u32),
@@ -406,6 +406,26 @@ fn visit_parses_once_per_file() {
         seen_notes, b"note",
         "notes written when NoteRequest::Wanted"
     );
+    assert_lazy_fill_attribution(&registered, &storage);
+}
+
+fn assert_lazy_fill_attribution(
+    registered: &instrumentation::recording::Recorder,
+    storage: &instrumentation::recording::Recorder,
+) {
+    let thread = std::thread::current().id();
+    let snapshot = registered.snapshot().expect("closed reader points");
+    let points = &snapshot.threads[&thread].points;
+    assert_eq!(points["language.fill.function"].calls, 1);
+    assert_eq!(points["language.fill.function"].outcomes["absent"], 1);
+    let other = storage.snapshot().expect("closed storage points");
+    assert!(
+        other
+            .threads
+            .values()
+            .all(|log| !log.points.contains_key("language.fill.function")),
+        "the reader owns lazy fill attribution even with a different tree and dictionary recorder"
+    );
 }
 
 #[test]
@@ -418,7 +438,7 @@ fn detected_visits_use_the_same_recognition_policy_as_registration() {
             NativeExtension(".other")
         },
         parses: Arc::default(),
-        instruments: Off,
+        recorder: std::marker::PhantomData,
     };
     let walk =
         NumberedWalk::new(factory, DictionaryFactory::new(Off), Off).expect("checked provider");
@@ -462,7 +482,7 @@ fn word_request_controls_token_word_population() {
         move || CountingWalk {
             language: NativeExtension(".src"),
             parses: Arc::clone(&parses),
-            instruments: Off,
+            recorder: std::marker::PhantomData,
         },
         DictionaryFactory::new(Off),
         Off,
@@ -517,7 +537,7 @@ fn word_request_controls_token_word_population() {
 fn link_macro_and_unavailable_capability_constant() {
     let (name, build) = crate::link!(
         "sample",
-        walk: || CountingWalk { language: NativeExtension(".src"), parses: Arc::new(AtomicUsize::new(0_usize)), instruments: Off },
+        walk: || CountingWalk { language: NativeExtension(".src"), parses: Arc::new(AtomicUsize::new(0_usize)), recorder: std::marker::PhantomData },
         project: StubProjectUseCase,
         dictionaries: DictionaryFactory::new(Off),
         instruments: Off,
@@ -532,7 +552,7 @@ fn link_macro_and_unavailable_capability_constant() {
     assert!(!build.as_ref().is_empty(), "records crate package version");
     let ordinary = crate::link!(
         "sample",
-        walk: || CountingWalk { language: NativeExtension(".src"), parses: Arc::new(AtomicUsize::new(0_usize)), instruments: Off },
+        walk: || CountingWalk { language: NativeExtension(".src"), parses: Arc::new(AtomicUsize::new(0_usize)), recorder: std::marker::PhantomData },
         project: StubProjectUseCase,
         dictionaries: DictionaryFactory::new(Off),
         instruments: Off,
@@ -705,12 +725,11 @@ impl crate::Dictionaries for RegistrationDictionaries {
 #[test]
 fn binding_a_language_does_not_publish_it_before_registration() {
     let kit = RegistrationProbe::default();
-    let worker_kit = kit.clone();
     let walk = NumberedWalk::new(
         move || CountingWalk {
             language: NativeExtension(".src"),
             parses: Arc::new(AtomicUsize::new(0)),
-            instruments: worker_kit.clone(),
+            recorder: std::marker::PhantomData,
         },
         DictionaryFactory::new(kit.clone()),
         kit.clone(),
@@ -735,9 +754,8 @@ fn binding_a_language_does_not_publish_it_before_registration() {
 fn ordinary_registration_uses_the_numbered_walk_kit_once_and_preserves_the_engines() {
     let kit = RegistrationProbe::default();
     let layers = Arc::new(AtomicUsize::new(0));
-    let worker_kit = kit.clone();
     let original = crate::link!("registered",
-        walk: move || CountingWalk{language:NativeExtension(".src"),parses:Arc::new(AtomicUsize::new(0)),instruments:worker_kit.clone()},
+        walk: move || CountingWalk{language:NativeExtension(".src"),parses:Arc::new(AtomicUsize::new(0)),recorder: std::marker::PhantomData},
         project:StubProjectUseCase,
         dictionaries: RegistrationDictionaries {
             factory: DictionaryFactory::new(kit.clone()),

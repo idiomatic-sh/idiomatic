@@ -1,5 +1,5 @@
 //! The provider recognizes TypeScript files. The walk use case builds the syntax tree
-//! and lends the parsed file to `FileVisit`.
+//! and lends the parsed file to `ParsedVisitServicePort`.
 //! Embedded readers locate TypeScript regions before parsing.
 
 use crate::domain::extras::types::Extra;
@@ -25,9 +25,9 @@ use ryo_language::walk::interface::{
     LanguageServicePort, WalkProviderServicePort, WalkScratch, WalkUseCase,
 };
 use ryo_language::{
-    ByteSlice, Connection as _, ConnectionService, Count, CountName, Expansions, FileFacts,
-    FileRelation, FileTreeWriter, FileVisit, Instruments, MeasurementCount, OptionalCapability,
-    ParseConfigurationIdentity, PointName, ProjectUse, Recognition, Relation, SkippedDirectory,
+    ByteSlice, Count, CountName, Expansions, FileRelation, FileTreeWriter, Instruments,
+    MeasurementCount, OptionalCapability, ParseConfigurationIdentity, ParsedFile,
+    ParsedVisitServicePort, PointName, ProjectUse, Recognition, Relation, SkippedDirectory,
     SourcePath, SourceWords, UnknownName, WalkError, WalkRequest, count_from_le_bytes,
 };
 use strum::EnumCount as _;
@@ -188,7 +188,7 @@ where
     I: Instruments,
 {
     type Scratch = TypeScriptScratch<S::Scratch>;
-    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
+    type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<'a, 'tree, Self, V>;
 
     const KIND_COUNT: Count = count_from_le_bytes(
@@ -329,7 +329,7 @@ pub(crate) struct WalkUseCaseImpl<'a, 'tree, W: WalkProviderServicePort, V> {
     tree: &'a mut FileTreeWriter<'tree, W::Instruments>,
     /// Reusable per-file working storage.
     scratch: &'a mut W::Scratch,
-    /// Consumer of the completed tree and its facts.
+    /// Consumer of the completed tree and parsed model.
     visit: &'a mut V,
 }
 
@@ -366,7 +366,7 @@ where
     E: EmbeddedReaders,
     N: NotesPort + 'static,
     I: Instruments,
-    V: FileVisit<Instruments = I>,
+    V: ParsedVisitServicePort<TypeScriptWalk<WalkPorts<S, E, N, I, L>>>,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;
@@ -455,17 +455,10 @@ where
                 syntax: &provider.ports.syntax,
                 notes: &provider.ports.notes,
             };
-            let mut source = ConnectionService
-                .file_source::<TypeScriptWalk<WalkPorts<S, E, N, I, L>>, I>(
-                    &mut file,
-                    &provider.ports.instruments,
-                );
-            self.visit.visit(FileFacts {
+            self.visit.visit(ParsedFile {
                 tree: table,
-                source: request.source,
-                file: request.file,
-                path: request.path,
-                facts: &mut source,
+                request,
+                model: &mut file,
             });
         }
         Ok(())

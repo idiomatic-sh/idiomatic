@@ -15,15 +15,15 @@ use ryo_language::connection::concepts::vocabulary::types::{
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
     AbsenceCause, Bytes, Cells as _, CellsService, Connection as _, ConnectionService, Coverage,
-    Demand, ElementForm, Expansions, FactSource as _, FileCompleteness, FileFacts, FilePath,
-    FileProject, FileRelation, FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness,
-    FillItem, Fillers, FixedNames, Function, FunctionRow, Intern as _, KindBits, LanguageNaming,
-    LanguageNumber, ManifestName, ManifestText, NameText, NoteRequest, ObservedEntries,
-    ObservedEntryState, OptionalCapability, PrimaryFileRole, ProjectEngine, ProjectEntries,
-    ProjectError, ProjectFileRows, ProjectRequest, ProjectSearchScope, ProjectUse, Recognition,
-    Relation, RenderContext, RenderRequest, Resolved, RootPath, Rows, SourcePath, SourceWords,
-    Symbol, Symbols, SyntaxCompleteness, TableFill, TextBytes, TextCarriage, TokenLink,
-    TokenLinkRow, TreeRead as _, UnknownName, WalkError, WalkRequest, WalkVocabulary,
+    Demand, ElementForm, Expansions, FactSource as _, FileCompleteness, FilePath, FileProject,
+    FileRelation, FileTree, FileTreeWriter, Fill, FillCompleteness, FillItem, Fillers, FixedNames,
+    Function, FunctionRow, Intern as _, KindBits, LanguageNaming, LanguageNumber, ManifestName,
+    ManifestText, NameText, NoteRequest, ObservedEntries, ObservedEntryState, OptionalCapability,
+    PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest,
+    ProjectSearchScope, ProjectUse, Recognition, Relation, RenderContext, RenderRequest, Resolved,
+    RootPath, Rows, SourcePath, SourceWords, Symbol, Symbols, SyntaxCompleteness, TableFill,
+    TextBytes, TextCarriage, TokenLink, TokenLinkRow, TreeRead as _, UnknownName, WalkError,
+    WalkRequest, WalkVocabulary,
 };
 use ryo_operators::{ColumnSet, FileBuffers, HostedNumber};
 use ryo_relations::{FileId, RowWriter};
@@ -148,7 +148,7 @@ macro_rules! fill_only_bench_relations {
     };
 }
 
-/// Per-file state `(file_id, token_links, tree, source)` held during one `ScanWalk::walk` visit.
+/// Per-file state `(file_id, token_links, tree, source)` held during one `ScanWalk` visit.
 pub(crate) struct WalkFile<'f, I>(FileId, &'f [(u32, u32)], Option<&'f FileTree<I>>, &'f [u8]);
 /// Function filler for [`ScanWalk`] emitting one [`FunctionRow`] per token in the corpus tree.
 struct FunctionFill<I>(std::marker::PhantomData<I>);
@@ -271,7 +271,10 @@ pub(crate) fn fill_functions(
 
 /// Corpus-backed [`WalkProviderServicePort`] replaying file trees, `function`, and `token-link` rows.
 #[derive(Clone)]
-pub(crate) struct ScanWalk<I>(pub Arc<HashMap<u32, FixtureFile>>, pub I);
+pub(crate) struct ScanWalk<I>(
+    pub Arc<HashMap<u32, FixtureFile>>,
+    pub core::marker::PhantomData<I>,
+);
 impl<I: Instruments> Fillers for ScanWalk<I> {
     type Instruments = I;
     type File<'f> = WalkFile<'f, I>;
@@ -354,7 +357,7 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 
 impl<I: Instruments> WalkProviderServicePort for ScanWalk<I> {
     type Scratch = ();
-    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
+    type UseCase<'a, 'tree: 'a, V: ryo_language::ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<(
             &'a Self,
             &'a mut FileTreeWriter<'tree, I>,
@@ -392,7 +395,7 @@ impl<I: Instruments> WalkProviderServicePort for ScanWalk<I> {
     }
 }
 
-impl<I: Instruments, V: FileVisit<Instruments = I>> WalkUseCase
+impl<I: Instruments, V: ryo_language::ParsedVisitServicePort<ScanWalk<I>>> WalkUseCase
     for WalkUseCaseImpl<(&ScanWalk<I>, &mut FileTreeWriter<'_, I>, &mut (), &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
@@ -404,13 +407,10 @@ impl<I: Instruments, V: FileVisit<Instruments = I>> WalkUseCase
         let finished = tree_write::service::finished(tree);
         let raw_bytes: &[u8] = request.source.into();
         let mut state = WalkFile(request.file, &rec.links, Some(finished), raw_bytes);
-        let mut facts = ConnectionService.file_source::<ScanWalk<I>, I>(&mut state, &provider.1);
-        visit.visit(FileFacts {
+        visit.visit(ryo_language::ParsedFile {
             tree: finished,
-            source: request.source,
-            facts: &mut facts,
-            file: request.file,
-            path: request.path,
+            request,
+            model: &mut state,
         });
         Ok(())
     }

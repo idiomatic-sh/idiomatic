@@ -5,16 +5,15 @@ use instrumentation::Instruments;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
     AbsenceCause, Bytes, Cells as _, CellsService, Connection as _, ConnectionService, Coverage,
-    Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileFacts, FilePath,
-    FileProject, FileRelation, FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness,
-    Fillers, FixedNames, Function, FunctionRow, IdentifierTest as _, Intern as _, KindBits,
-    LanguageBuild, LanguageConnection, ManifestName, Missing, NO_FIELD, NameText, NumberedWalk,
-    ObservedEntries, ObservedEntryState, Offset, OptionalCapability, ParseConfigurationIdentity,
-    Position, PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows,
-    ProjectRequest, ProjectSearchScope, ProjectUse, Recognition, Relation, ReportText, Resolved,
-    Rows, SkippedDirectory, SourcePath, SourceWords, Symbol, SyntaxCompleteness, TextBytes,
-    TextCarriage, TreeRead as _, TreeWrite as _, UnknownName, WalkError, WalkKinds, WalkRequest,
-    WalkVocabulary,
+    Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FilePath,
+    FileProject, FileRelation, FileTree, FileTreeWriter, Fill, FillCompleteness, Fillers,
+    FixedNames, Function, FunctionRow, IdentifierTest as _, Intern as _, KindBits, LanguageBuild,
+    LanguageConnection, ManifestName, Missing, NO_FIELD, NameText, NumberedWalk, ObservedEntries,
+    ObservedEntryState, Offset, OptionalCapability, ParseConfigurationIdentity, Position,
+    PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest,
+    ProjectSearchScope, ProjectUse, Recognition, Relation, ReportText, Resolved, Rows,
+    SkippedDirectory, SourcePath, SourceWords, Symbol, SyntaxCompleteness, TextBytes, TextCarriage,
+    TreeRead as _, TreeWrite as _, UnknownName, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
 use ryo_relations::{
     Description as _, DescriptionService, FileId, LanguageName, Provenance, RowWriter,
@@ -34,16 +33,16 @@ pub(crate) const FIELD_NAME: u16 = 1;
 
 /// Local language walk double supporting complete, syntax-recovered, partial, duplicate, and faulted files.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct DemoWalk<I>(pub(crate) I);
+pub(crate) struct DemoWalk<I>(core::marker::PhantomData<I>);
 
-/// Creates a demo walk for each scan worker with the shared instruments.
-pub(crate) struct DemoWalkFactory<I>(pub(crate) I);
+/// Creates a demo walk for each scan worker with the shared instrument type.
+pub(crate) struct DemoWalkFactory<I>(pub(crate) core::marker::PhantomData<I>);
 
 impl<I: Instruments> ryo_language::WalkFactoryServicePort for DemoWalkFactory<I> {
     type Worker = DemoWalk<I>;
 
     fn worker(&self) -> Self::Worker {
-        DemoWalk(self.0.clone())
+        DemoWalk(core::marker::PhantomData)
     }
 }
 
@@ -220,7 +219,7 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 
 impl<I: Instruments> WalkProviderServicePort for DemoWalk<I> {
     type Scratch = ();
-    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
+    type UseCase<'a, 'tree: 'a, V: ryo_language::ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<(
             &'a Self,
             &'a mut FileTreeWriter<'tree, I>,
@@ -261,11 +260,11 @@ impl<I: Instruments> WalkProviderServicePort for DemoWalk<I> {
     }
 }
 
-impl<I: Instruments, V: FileVisit<Instruments = I>> WalkUseCase
+impl<I: Instruments, V: ryo_language::ParsedVisitServicePort<DemoWalk<I>>> WalkUseCase
     for WalkUseCaseImpl<(&DemoWalk<I>, &mut FileTreeWriter<'_, I>, &mut (), &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
-        let (provider, tree, (), visit) = &mut self.0;
+        let (_, tree, (), visit) = &mut self.0;
         let raw: &[u8] = request.source.into();
         let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
         tree.enter_node(KindBits::from(KIND_ROOT), NO_FIELD, Offset::from(0_u32));
@@ -300,13 +299,10 @@ impl<I: Instruments, V: FileVisit<Instruments = I>> WalkUseCase
             source: raw,
             path: request.path.as_ref(),
         };
-        let mut facts = ConnectionService.file_source::<DemoWalk<I>, I>(&mut state, &provider.0);
-        visit.visit(FileFacts {
-            file: request.file,
-            path: request.path,
+        visit.visit(ryo_language::ParsedFile {
             tree: finished,
-            source: request.source,
-            facts: &mut facts,
+            request,
+            model: &mut state,
         });
         Ok(())
     }
@@ -368,7 +364,7 @@ where
     I: Instruments,
 {
     let walk = NumberedWalk::new(
-        DemoWalkFactory(kit.clone()),
+        DemoWalkFactory(core::marker::PhantomData),
         ryo_symbols::DictionaryFactory::new(kit.clone()),
         kit,
     )

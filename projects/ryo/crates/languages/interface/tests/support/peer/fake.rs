@@ -3,12 +3,12 @@
 use crate::recorder::PointLog;
 use crate::subject::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use crate::subject::{
-    AbsenceCause, Connection as _, ConnectionService, Count, Coverage, Expansions,
-    FLOAT_TEXT_BYTES, FieldNames, FileCompleteness, FileFacts, FileRelation, FileTreeWriter,
-    FileVisit, FillCompleteness, Fillers, FixedNames, KindBits, NO_FIELD, NameText, Offset,
-    OptionalCapability, ParseConfigurationIdentity, ProjectUse, ReasonName, Recognition, Relation,
-    SkippedDirectory, SourcePath, SourceWords, SyntaxCompleteness, TextCarriage, TreeWrite as _,
-    UnknownName, UnknownReason, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
+    AbsenceCause, Count, Coverage, Expansions, FLOAT_TEXT_BYTES, FieldNames, FileCompleteness,
+    FileRelation, FileTreeWriter, FillCompleteness, Fillers, FixedNames, KindBits, NO_FIELD,
+    NameText, Offset, OptionalCapability, ParseConfigurationIdentity, ParsedFile,
+    ParsedVisitServicePort, ProjectUse, ReasonName, Recognition, Relation, SkippedDirectory,
+    SourcePath, SourceWords, SyntaxCompleteness, TextCarriage, TreeWrite as _, UnknownName,
+    UnknownReason, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
 use crate::walk_fixture::{SECOND_SKIP, SHARED_SKIP};
 use std::path::Path;
@@ -32,12 +32,12 @@ fn second_reasons() -> &'static [UnknownName] {
 }
 
 /// Second language double with its own vocabulary, shared `.cache` skip, and distinct fixed words.
-pub(crate) struct SecondWalk(pub(crate) PointLog);
+pub(crate) struct SecondWalk;
 
 impl SecondWalk {
-    /// Builds fresh workers sharing the test recorder.
-    pub(crate) fn factory(instruments: PointLog) -> impl Fn() -> Self {
-        move || Self(instruments.clone())
+    /// Builds a fresh second-language worker.
+    pub(crate) fn factory() -> impl Fn() -> Self {
+        || Self
     }
 }
 
@@ -94,13 +94,12 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 }
 
 impl WalkProviderServicePort for SecondWalk {
-    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
-        WalkUseCaseImpl<(
-            &'a Self,
-            &'a mut FileTreeWriter<'tree, Self::Instruments>,
-            &'a mut Self::Scratch,
-            &'a mut V,
-        )>;
+    type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
+        &'a Self,
+        &'a mut FileTreeWriter<'tree, Self::Instruments>,
+        &'a mut Self::Scratch,
+        &'a mut V,
+    )>;
 
     type Scratch = ();
 
@@ -142,7 +141,7 @@ impl WalkProviderServicePort for SecondWalk {
     }
 }
 
-impl<V: FileVisit<Instruments = PointLog>> WalkUseCase
+impl<V: ParsedVisitServicePort<SecondWalk>> WalkUseCase
     for WalkUseCaseImpl<(
         &SecondWalk,
         &mut FileTreeWriter<'_, PointLog>,
@@ -151,19 +150,15 @@ impl<V: FileVisit<Instruments = PointLog>> WalkUseCase
     )>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
-        let (provider, tree, (), visit) = &mut self.0;
+        let (_, tree, (), visit) = &mut self.0;
         tree.enter_node(KindBits::from(1_u16), NO_FIELD, Offset::from(0_u32));
         tree.leave_node(Offset::from(0_u32));
         let finished = ryo_tree::tree_write::service::finished(tree);
         let mut state = ();
-        let mut facts =
-            ConnectionService.file_source::<SecondWalk, PointLog>(&mut state, &provider.0);
-        visit.visit(FileFacts {
-            file: request.file,
-            path: request.path,
+        visit.visit(ParsedFile {
             tree: finished,
-            source: request.source,
-            facts: &mut facts,
+            request,
+            model: &mut state,
         });
         Ok(())
     }

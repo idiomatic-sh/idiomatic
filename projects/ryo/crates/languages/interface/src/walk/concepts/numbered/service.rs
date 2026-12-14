@@ -425,9 +425,11 @@ where
                 elements: CountAmount::from(0_u64),
                 visits: Count::from(0_usize),
             };
-            let outcome =
-                crate::walk::factory::new(walk, &mut writer, &mut self.scratch, &mut lend)
-                    .walk(request);
+            let outcome = {
+                let mut visitor = crate::file_visit::factory::new(instruments, &mut lend);
+                crate::walk::factory::new(walk, &mut writer, &mut self.scratch, &mut visitor)
+                    .walk(request)
+            };
             (outcome, lend.elements, lend.visits)
         };
 

@@ -42,7 +42,7 @@ impl NumberedConsumer for WordCollector<'_> {
 /// Walks `samples` through `FixtureWalk` and returns `(declared_carries_kinds, observed_with_text_kinds)`.
 fn observe_spelling_coverage(samples: &[(&str, &[u8])]) -> (BTreeSet<String>, BTreeSet<String>) {
     let kit = PointLog::default();
-    let factory = FixtureWalk::factory(kit.clone());
+    let factory = FixtureWalk::factory();
     let provider = factory();
     let vocab = provider.vocabulary();
     let spelled: BTreeSet<String> = vocab

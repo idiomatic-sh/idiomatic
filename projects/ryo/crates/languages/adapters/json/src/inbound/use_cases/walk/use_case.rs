@@ -1,5 +1,5 @@
 //! The provider recognizes JSON and JSONC files. The walk use case builds the syntax tree
-//! and lends the parsed file to `FileVisit`.
+//! and lends the parsed file to `ParsedVisitServicePort`.
 
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::OpenFile as _;
@@ -17,8 +17,8 @@ use ryo_language::walk::interface::{
     LanguageServicePort, WalkProviderServicePort, WalkScratch, WalkUseCase,
 };
 use ryo_language::{
-    Connection as _, ConnectionService, Count, Expansions, FileFacts, FileRelation, FileTreeWriter,
-    FileVisit, Instruments, OptionalCapability, ParseConfigurationIdentity, PointName, ProjectUse,
+    Count, Expansions, FileRelation, FileTreeWriter, Instruments, OptionalCapability,
+    ParseConfigurationIdentity, ParsedFile, ParsedVisitServicePort, PointName, ProjectUse,
     Recognition, Relation, SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError,
     WalkRequest,
 };
@@ -88,7 +88,7 @@ where
     I: Instruments,
 {
     type Scratch = JsonScratch;
-    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
+    type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<'a, 'tree, Self, V>;
 
     const KIND_COUNT: Count = ryo_language::count_from_le_bytes(
@@ -223,7 +223,7 @@ pub(crate) struct WalkUseCaseImpl<'a, 'tree, W: WalkProviderServicePort, V> {
     tree: &'a mut FileTreeWriter<'tree, W::Instruments>,
     /// Reusable per-file working storage.
     scratch: &'a mut W::Scratch,
-    /// Consumer of the completed tree and its facts.
+    /// Consumer of the completed tree and parsed model.
     visit: &'a mut V,
 }
 
@@ -257,7 +257,7 @@ where
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxPort<I> + 'static,
     I: Instruments,
-    V: FileVisit<Instruments = I>,
+    V: ParsedVisitServicePort<JsonWalk<WalkPorts<S, I, L>, I>>,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;
@@ -283,16 +283,10 @@ where
         {
             let mut file = provider.views.open(tree, &request, scratch);
             let finished_tree = file.syntax.table;
-            let mut source = ConnectionService.file_source::<JsonWalk<WalkPorts<S, I, L>, I>, I>(
-                &mut file,
-                &provider.ports.instruments,
-            );
-            self.visit.visit(FileFacts {
+            self.visit.visit(ParsedFile {
                 tree: finished_tree,
-                source: request.source,
-                file: request.file,
-                path: request.path,
-                facts: &mut source,
+                request,
+                model: &mut file,
             });
         }
         // Clear while the model still holds this visit's lazy indexes. The reader's

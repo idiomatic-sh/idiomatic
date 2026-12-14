@@ -5,11 +5,11 @@ use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
     AbsenceCause, Count, Coverage, Expansions, FLOAT_TEXT_BYTES, FileCompleteness, FileRelation,
-    FileTreeWriter, FileVisit, FillCompleteness, Fillers, KindBits, ManifestName, ManifestReader,
-    OptionalCapability, ParseConfigurationIdentity, PrimaryFileRole, ProjectError, ProjectRequest,
-    ProjectUse, Recognition, Relation, Resolved, SkippedDirectory, SourcePath, SourceWords,
-    Support, SyntaxCompleteness, TextCarriage, UnknownName, WalkError, WalkRequest, WalkVocabulary,
-    absent,
+    FileTreeWriter, FillCompleteness, Fillers, KindBits, ManifestName, ManifestReader,
+    OptionalCapability, ParseConfigurationIdentity, ParsedVisitServicePort, PrimaryFileRole,
+    ProjectError, ProjectRequest, ProjectUse, Recognition, Relation, Resolved, SkippedDirectory,
+    SourcePath, SourceWords, Support, SyntaxCompleteness, TextCarriage, UnknownName, WalkError,
+    WalkRequest, WalkVocabulary, absent,
 };
 
 macro_rules! no_manifests {
@@ -83,13 +83,12 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 }
 
 impl WalkProviderServicePort for WordsWalk {
-    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
-        WalkUseCaseImpl<(
-            &'a Self,
-            &'a mut FileTreeWriter<'tree, Self::Instruments>,
-            &'a mut Self::Scratch,
-            &'a mut V,
-        )>;
+    type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
+        &'a Self,
+        &'a mut FileTreeWriter<'tree, Self::Instruments>,
+        &'a mut Self::Scratch,
+        &'a mut V,
+    )>;
 
     type Scratch = ();
 
@@ -132,7 +131,7 @@ impl WalkProviderServicePort for WordsWalk {
     }
 }
 
-impl<V: FileVisit<Instruments = Off>> WalkUseCase
+impl<V: ParsedVisitServicePort<WordsWalk>> WalkUseCase
     for WalkUseCaseImpl<(&WordsWalk, &mut FileTreeWriter<'_, Off>, &mut (), &mut V)>
 {
     fn walk(&mut self, _: WalkRequest<'_>) -> Result<(), WalkError> {

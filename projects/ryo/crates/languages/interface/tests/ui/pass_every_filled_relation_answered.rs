@@ -4,12 +4,12 @@ use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use ryo_language::{
     AbsenceCause, Connection as _, ConnectionService, Count, Coverage, Demand, Dictionary,
-    Expansions, FLOAT_TEXT_BYTES, FileCompleteness, FileRelation, FileTreeWriter, FileVisit, Fill,
+    Expansions, FLOAT_TEXT_BYTES, FileCompleteness, FileRelation, FileTreeWriter, Fill,
     FillCompleteness, Fillers, Function, FunctionRow, KindBits, ManifestName, ManifestReader,
-    OptionalCapability, ParseConfigurationIdentity, PrimaryFileRole, ProjectError, ProjectRequest,
-    ProjectUse, Recognition, Relation, Resolved, Rows, SkippedDirectory, SourcePath, SourceWords,
-    Support, SyntaxCompleteness, TextCarriage, UnknownName, WalkError, WalkRequest, WalkVocabulary,
-    absent,
+    OptionalCapability, ParseConfigurationIdentity, ParsedVisitServicePort, PrimaryFileRole,
+    ProjectError, ProjectRequest, ProjectUse, Recognition, Relation, Resolved, Rows,
+    SkippedDirectory, SourcePath, SourceWords, Support, SyntaxCompleteness, TextCarriage,
+    UnknownName, WalkError, WalkRequest, WalkVocabulary, absent,
 };
 
 macro_rules! all_but_function_entry {
@@ -116,13 +116,12 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 }
 
 impl WalkProviderServicePort for CompleteLanguage {
-    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
-        WalkUseCaseImpl<(
-            &'a Self,
-            &'a mut FileTreeWriter<'tree, Self::Instruments>,
-            &'a mut Self::Scratch,
-            &'a mut V,
-        )>;
+    type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
+        &'a Self,
+        &'a mut FileTreeWriter<'tree, Self::Instruments>,
+        &'a mut Self::Scratch,
+        &'a mut V,
+    )>;
 
     type Scratch = ();
 
@@ -165,7 +164,7 @@ impl WalkProviderServicePort for CompleteLanguage {
     }
 }
 
-impl<V: FileVisit<Instruments = instrumentation::Off>> WalkUseCase
+impl<V: ParsedVisitServicePort<CompleteLanguage>> WalkUseCase
     for WalkUseCaseImpl<(
         &CompleteLanguage,
         &mut FileTreeWriter<'_, instrumentation::Off>,

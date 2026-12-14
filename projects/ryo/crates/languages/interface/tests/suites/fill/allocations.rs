@@ -7,14 +7,14 @@ use crate::subject::{
     AbsenceCause, ByteSlice, CellWord, Cells as _, CellsService, Column, ColumnNumber,
     ColumnRead as _, Connection as _, ConnectionService, Count, Coverage, Demand, Dictionary,
     ElementForm, Expansions, FactAnswer, FactSource, FieldNames, FieldRequest, FileCompleteness,
-    FileFacts, FileId, FileRelation, FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness,
-    FillExtent, Fillers, FixedNames, Function, FunctionRow, KindBits, LanguageNaming, Missing,
-    NO_FIELD, NameText, NodeId, NoteRequest, NumberedConsumer, NumberedFile, NumberedWalk, Offset,
-    OptionalCapability, ParseConfigurationIdentity, Position, ProjectUse, Recognition, Relation,
-    ReportText, RowNumber, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol, Symbols,
-    SyntaxCompleteness, TextCarriage, TokenLink, TokenLinkColumn, TokenLinkRow, TreeRead as _,
-    TreeWrite as _, TypedReader as _, UnknownName, VisitRequest, WalkError, WalkKinds, WalkRequest,
-    WalkVocabulary, WordRequest,
+    FileId, FileRelation, FileTree, FileTreeWriter, Fill, FillCompleteness, FillExtent, Fillers,
+    FixedNames, Function, FunctionRow, KindBits, LanguageNaming, Missing, NO_FIELD, NameText,
+    NodeId, NoteRequest, NumberedConsumer, NumberedFile, NumberedWalk, Offset, OptionalCapability,
+    ParseConfigurationIdentity, ParsedFile, ParsedVisitServicePort, Position, ProjectUse,
+    Recognition, Relation, ReportText, RowNumber, Rows, SkippedDirectory, SourcePath, SourceWords,
+    Symbol, Symbols, SyntaxCompleteness, TextCarriage, TokenLink, TokenLinkColumn, TokenLinkRow,
+    TreeRead as _, TreeWrite as _, TypedReader as _, UnknownName, VisitRequest, WalkError,
+    WalkKinds, WalkRequest, WalkVocabulary, WordRequest,
 };
 use crate::{blocks, isolated, live_bytes};
 use instrumentation::Off;
@@ -188,13 +188,12 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 }
 
 impl WalkProviderServicePort for PooledFillWalk {
-    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
-        WalkUseCaseImpl<(
-            &'a Self,
-            &'a mut FileTreeWriter<'tree, Self::Instruments>,
-            &'a mut Self::Scratch,
-            &'a mut V,
-        )>;
+    type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
+        &'a Self,
+        &'a mut FileTreeWriter<'tree, Self::Instruments>,
+        &'a mut Self::Scratch,
+        &'a mut V,
+    )>;
 
     type Scratch = ();
     const KIND_COUNT: Count = ryo_table::count_from_le_bytes(3_usize.to_le_bytes());
@@ -212,7 +211,7 @@ impl WalkProviderServicePort for PooledFillWalk {
     }
 }
 
-impl<V: FileVisit<Instruments = Off>> WalkUseCase
+impl<V: ParsedVisitServicePort<PooledFillWalk>> WalkUseCase
     for WalkUseCaseImpl<(
         &PooledFillWalk,
         &mut FileTreeWriter<'_, Off>,
@@ -245,13 +244,10 @@ impl<V: FileVisit<Instruments = Off>> WalkUseCase
             file: request.file,
             extra_partials,
         };
-        let mut facts = ConnectionService.file_source::<PooledFillWalk, Off>(&mut state, &Off);
-        visit.visit(FileFacts {
-            file: request.file,
-            path: request.path,
+        visit.visit(ParsedFile {
             tree: finished,
-            source: request.source,
-            facts: &mut facts,
+            request,
+            model: &mut state,
         });
         Ok(())
     }

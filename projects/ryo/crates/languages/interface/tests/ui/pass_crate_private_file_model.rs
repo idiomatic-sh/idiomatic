@@ -6,12 +6,12 @@ mod private_language {
     use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
     use ryo_language::{
         AbsenceCause, Count, Coverage, Expansions, FLOAT_TEXT_BYTES, FileCompleteness,
-        FileRelation, FileTree, FileTreeWriter, FileVisit, FillCompleteness, Fillers, KindBits,
+        FileRelation, FileTree, FileTreeWriter, FillCompleteness, Fillers, KindBits,
         LanguageConnection, ManifestName, ManifestReader, OptionalCapability,
-        ParseConfigurationIdentity, PrimaryFileRole, ProjectError, ProjectRequest, ProjectUse,
-        Recognition, Relation, Resolved, SkippedDirectory, SourcePath, SourceWords, Support,
-        SyntaxCompleteness, TextCarriage, UnknownName, WalkError, WalkRequest, WalkVocabulary,
-        absent,
+        ParseConfigurationIdentity, ParsedVisitServicePort, PrimaryFileRole, ProjectError,
+        ProjectRequest, ProjectUse, Recognition, Relation, Resolved, SkippedDirectory, SourcePath,
+        SourceWords, Support, SyntaxCompleteness, TextCarriage, UnknownName, WalkError,
+        WalkRequest, WalkVocabulary, absent,
     };
 
     macro_rules! no_manifests {
@@ -89,13 +89,12 @@ mod private_language {
     }
 
     impl WalkProviderServicePort for HiddenWalk {
-        type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a> =
-            WalkUseCaseImpl<(
-                &'a Self,
-                &'a mut FileTreeWriter<'tree, Self::Instruments>,
-                &'a mut Self::Scratch,
-                &'a mut V,
-            )>;
+        type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
+            &'a Self,
+            &'a mut FileTreeWriter<'tree, Self::Instruments>,
+            &'a mut Self::Scratch,
+            &'a mut V,
+        )>;
 
         type Scratch = ();
 
@@ -138,7 +137,7 @@ mod private_language {
         }
     }
 
-    impl<V: FileVisit<Instruments = instrumentation::Off>> WalkUseCase
+    impl<V: ParsedVisitServicePort<HiddenWalk>> WalkUseCase
         for WalkUseCaseImpl<(
             &HiddenWalk,
             &mut FileTreeWriter<'_, instrumentation::Off>,

@@ -1,9 +1,15 @@
-//! Walked file handoff trait received by `WalkUseCase::walk`.
+//! The provider lends its file data. The engine binds lazy fact access.
 
-use super::types::FileFacts;
-use crate::connection::interface::FactSource;
+use super::types::{FileFacts, ParsedFile};
+use crate::connection::interface::{FactSource, Fillers};
 
-/// Receives a walked file from `WalkUseCase::walk` while the parse lives.
+/// Receives a borrowed provider model while the parser's file state lives.
+pub trait ParsedVisitServicePort<W: Fillers> {
+    /// Lend one parsed file. The borrow of the model can end before its contents expire.
+    fn visit(&mut self, file: ParsedFile<'_, '_, W>);
+}
+
+/// Engine-facing consumer of a file with its lazy fact source bound.
 pub trait FileVisit {
     /// Instruments selected for the worker’s tree and dictionary layers.
     type Instruments: instrumentation::Instruments;

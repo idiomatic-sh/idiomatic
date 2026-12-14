@@ -1,7 +1,7 @@
 //! Registration metadata, reusable provider state and the request-only walk contract.
 
 use crate::author::types::SourcePath;
-use crate::connection::concepts::file_visit::interface::FileVisit;
+use crate::connection::concepts::file_visit::interface::ParsedVisitServicePort;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::vocabulary::types::{
     ParseConfigurationIdentity, SkippedDirectory,
@@ -47,7 +47,7 @@ pub trait WalkFactoryServicePort: Send + Sync + 'static {
 /// for the lifetime of the borrowed output tree and downstream consumer.
 pub trait WalkProviderServicePort: Fillers + Sized {
     /// Bound operation. The tree storage can outlive the shorter visit that writes it.
-    type UseCase<'a, 'tree: 'a, V: FileVisit<Instruments = Self::Instruments> + 'a>: WalkUseCase
+    type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a>: WalkUseCase
         + From<(
             &'a Self,
             &'a mut FileTreeWriter<'tree, Self::Instruments>,
