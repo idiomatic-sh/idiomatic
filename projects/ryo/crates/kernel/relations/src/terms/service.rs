@@ -1,6 +1,8 @@
 //! Stable term numbers and names.
 
-use crate::terms::collections::vocabularies;
+use crate::terms::collections::vocabularies::interface::{
+    CollectWords, VocabulariesItem, VocabularyPoint, VocabularyProjectionServicePort,
+};
 use crate::terms::interface::{Term, Terms};
 use crate::terms::types::{
     AbsenceCause, DeclarationKind, DeclaredTerm, DependencyKind, DependencyOrigin, MappingKind,
@@ -61,13 +63,13 @@ impl Terms for TermsService {
         };
         let ordinal = u32::from(number).into();
         let text = match within / BLOCK_SIZE {
-            0 => vocabularies::declaration_kind::item::spelling_at(ordinal),
-            1 => vocabularies::parameter_kind::item::spelling_at(ordinal),
-            2 => vocabularies::value_kind::item::spelling_at(ordinal),
-            3 => vocabularies::mapping_kind::item::spelling_at(ordinal),
-            4 => vocabularies::dependency_kind::item::spelling_at(ordinal),
+            0 => CollectWords::<DeclarationKind>::vocabulary(self).spelling_at(ordinal),
+            1 => CollectWords::<ParameterKind>::vocabulary(self).spelling_at(ordinal),
+            2 => CollectWords::<ValueKind>::vocabulary(self).spelling_at(ordinal),
+            3 => CollectWords::<MappingKind>::vocabulary(self).spelling_at(ordinal),
+            4 => CollectWords::<DependencyKind>::vocabulary(self).spelling_at(ordinal),
             5 => return SymbolMeaning::Unknown(number.into()),
-            6 => vocabularies::dependency_origin::item::spelling_at(ordinal),
+            6 => CollectWords::<DependencyOrigin>::vocabulary(self).spelling_at(ordinal),
             _ => None,
         };
         text.map_or(SymbolMeaning::Unassigned, SymbolMeaning::Word)
@@ -101,12 +103,16 @@ impl Terms for TermsService {
     }
     fn words_of(&self, block: WordBlock) -> Vec<NameText<'static>> {
         match block {
-            WordBlock::Declaration => vocabularies::declaration_kind::item::ordered_words(),
-            WordBlock::Parameter => vocabularies::parameter_kind::item::ordered_words(),
-            WordBlock::Value => vocabularies::value_kind::item::ordered_words(),
-            WordBlock::Mapping => vocabularies::mapping_kind::item::ordered_words(),
-            WordBlock::Dependency => vocabularies::dependency_kind::item::ordered_words(),
-            WordBlock::Origin => vocabularies::dependency_origin::item::ordered_words(),
+            WordBlock::Declaration => {
+                CollectWords::<DeclarationKind>::vocabulary(self).ordered_words()
+            }
+            WordBlock::Parameter => CollectWords::<ParameterKind>::vocabulary(self).ordered_words(),
+            WordBlock::Value => CollectWords::<ValueKind>::vocabulary(self).ordered_words(),
+            WordBlock::Mapping => CollectWords::<MappingKind>::vocabulary(self).ordered_words(),
+            WordBlock::Dependency => {
+                CollectWords::<DependencyKind>::vocabulary(self).ordered_words()
+            }
+            WordBlock::Origin => CollectWords::<DependencyOrigin>::vocabulary(self).ordered_words(),
             WordBlock::Unknown => Vec::new(),
         }
     }
@@ -152,8 +158,8 @@ pub const fn reason_name_literal<const N: usize>(bytes: &'static ReasonTextBytes
     super::types::wrap_reason_name(crate::catalog::service::checked_spelling(bytes))
 }
 
-impl From<super::types::VocabularyPoint> for instrumentation::PointName {
-    fn from(value: super::types::VocabularyPoint) -> Self {
+impl From<VocabularyPoint> for instrumentation::PointName {
+    fn from(value: VocabularyPoint) -> Self {
         Self::from(<&'static str>::from(value))
     }
 }
@@ -170,15 +176,25 @@ impl<I: instrumentation::Instruments> VocabularyReader<I> {
     pub const fn new(instruments: I) -> Self {
         Self { instruments }
     }
+}
 
-    /// Collect the selected vocabulary while preserving the declaring item's source location.
+impl VocabularyProjectionServicePort for &TermsService {
+    fn project<V>(&self, words: impl Iterator<Item = NameText<'static>>) -> Vec<NameText<'static>>
+    where
+        V: VocabulariesItem,
+    {
+        words.collect()
+    }
+}
+
+impl<I: instrumentation::Instruments> VocabularyProjectionServicePort for &VocabularyReader<I> {
     #[track_caller]
-    pub(in crate::terms) fn project(
-        &self,
-        point: super::types::VocabularyPoint,
-        collect: impl FnOnce() -> Vec<NameText<'static>>,
-    ) -> Vec<NameText<'static>> {
-        self.instruments.measure(point.into(), collect)
+    fn project<V>(&self, words: impl Iterator<Item = NameText<'static>>) -> Vec<NameText<'static>>
+    where
+        V: VocabulariesItem,
+    {
+        self.instruments
+            .measure(V::POINT.into(), || words.collect())
     }
 }
 
@@ -208,21 +224,26 @@ impl<I: instrumentation::Instruments> Terms for VocabularyReader<I> {
         TermsService.reason_name(cause)
     }
     fn words_of(&self, block: WordBlock) -> Vec<NameText<'static>> {
-        use vocabularies::interface::CollectWords;
         if block == WordBlock::Unknown {
             return Vec::new();
         }
-        self.instruments.measure(
-            super::types::VocabularyPoint::Words.into(),
-            || match block {
-                WordBlock::Declaration => CollectWords::<DeclarationKind>::collect_words(self),
-                WordBlock::Parameter => CollectWords::<ParameterKind>::collect_words(self),
-                WordBlock::Value => CollectWords::<ValueKind>::collect_words(self),
-                WordBlock::Mapping => CollectWords::<MappingKind>::collect_words(self),
-                WordBlock::Dependency => CollectWords::<DependencyKind>::collect_words(self),
-                WordBlock::Origin => CollectWords::<DependencyOrigin>::collect_words(self),
+        self.instruments
+            .measure(VocabularyPoint::Words.into(), || match block {
+                WordBlock::Declaration => {
+                    CollectWords::<DeclarationKind>::vocabulary(self).ordered_words()
+                }
+                WordBlock::Parameter => {
+                    CollectWords::<ParameterKind>::vocabulary(self).ordered_words()
+                }
+                WordBlock::Value => CollectWords::<ValueKind>::vocabulary(self).ordered_words(),
+                WordBlock::Mapping => CollectWords::<MappingKind>::vocabulary(self).ordered_words(),
+                WordBlock::Dependency => {
+                    CollectWords::<DependencyKind>::vocabulary(self).ordered_words()
+                }
+                WordBlock::Origin => {
+                    CollectWords::<DependencyOrigin>::vocabulary(self).ordered_words()
+                }
                 WordBlock::Unknown => Vec::new(),
-            },
-        )
+            })
     }
 }

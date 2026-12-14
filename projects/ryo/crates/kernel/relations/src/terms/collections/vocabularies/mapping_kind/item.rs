@@ -1,36 +1,10 @@
 //! The mapping kind vocabulary.
-use super::super::interface::{Term, WordBlock};
+use super::super::interface::{Term, VocabulariesItem, WordBlock};
 use ryo_table::NameText;
 use ryo_tree::ChildOrdinal;
 
-/// How a mapping of a data document is written.
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    strum::IntoStaticStr,
-    strum::EnumCount,
-    strum::EnumIter,
-)]
-#[strum(serialize_all = "kebab-case")]
-#[repr(u8)]
-pub enum MappingKind {
-    /// Opened by its own header.
-    Standard,
-    /// Never written, only implied by a longer header.
-    Implicit,
-    /// Opened by a dotted key.
-    Dotted,
-    /// Written inline as a value.
-    Inline,
-    /// One member of a list of mappings.
-    SequenceMember,
-}
+/// The mapping kind codec and its caller's projection policy.
+pub(super) struct MappingKind<P>(pub(super) P);
 
 vocabulary_ordinals! {
     MappingKind, Mapping;

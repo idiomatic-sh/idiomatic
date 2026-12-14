@@ -141,10 +141,9 @@ fn declared_terms_and_reserved_reasons_retain_their_wire_spellings() {
 
 #[test]
 fn typing_and_stateless_vocabularies_agree_at_every_wire_ordinal() {
-    use super::service::VocabularyReader;
     use crate::WordBlock;
     let kit = instrumentation::recording::Recorder::default();
-    let reader = VocabularyReader::new(kit.clone());
+    let reader = crate::factory::new(kit.clone());
     let input = include_str!("../../tests/fixtures/terms/closed-vocabularies/expected.capture");
     let blocks = [
         WordBlock::Declaration,
@@ -178,6 +177,86 @@ fn typing_and_stateless_vocabularies_agree_at_every_wire_ordinal() {
         "relations.words.dependency",
         "relations.words.origin",
     ] {
+        assert_eq!(points[point].calls, 1);
+    }
+}
+
+/// Verify both the measurement identity and the component that opened each span.
+#[derive(Clone)]
+struct AttributedWords {
+    point: &'static str,
+    member: &'static str,
+    recorder: instrumentation::recording::Recorder,
+}
+
+impl instrumentation::Instruments for AttributedWords {
+    type Start = <instrumentation::recording::Recorder as instrumentation::Instruments>::Start;
+
+    #[track_caller]
+    fn enter(&self, point: instrumentation::PointName) -> Self::Start {
+        let name = <&str>::from(point);
+        if name != "relations.terms.words" {
+            assert_eq!(name, self.point);
+            let caller = std::path::Path::new(std::panic::Location::caller().file());
+            assert!(
+                caller.ends_with(std::path::Path::new(self.member).join("item.rs")),
+                "{caller:?}"
+            );
+        }
+        self.recorder.enter(point)
+    }
+
+    fn leave(&self, start: Self::Start, counts: &[instrumentation::MeasurementCount]) {
+        self.recorder.leave(start, counts);
+    }
+
+    fn outcome(&self, point: instrumentation::PointName, outcome: instrumentation::OutcomeName) {
+        self.recorder.outcome(point, outcome);
+    }
+}
+
+#[test]
+fn each_projection_records_its_own_member_and_point() {
+    use crate::WordBlock;
+    for (block, member, point) in [
+        (
+            WordBlock::Declaration,
+            "declaration_kind",
+            "relations.words.declaration",
+        ),
+        (
+            WordBlock::Parameter,
+            "parameter_kind",
+            "relations.words.parameter",
+        ),
+        (WordBlock::Value, "value_kind", "relations.words.value"),
+        (
+            WordBlock::Mapping,
+            "mapping_kind",
+            "relations.words.mapping",
+        ),
+        (
+            WordBlock::Dependency,
+            "dependency_kind",
+            "relations.words.dependency",
+        ),
+        (
+            WordBlock::Origin,
+            "dependency_origin",
+            "relations.words.origin",
+        ),
+    ] {
+        let recorder = instrumentation::recording::Recorder::default();
+        let reader = crate::factory::new(AttributedWords {
+            point,
+            member,
+            recorder: recorder.clone(),
+        });
+        assert_eq!(reader.words_of(block), TermsService.words_of(block));
+        let snapshot = recorder.snapshot().expect("closed vocabulary spans");
+        let points = &snapshot.threads[&std::thread::current().id()].points;
+        assert_eq!(points.len(), 2);
+        assert_eq!(points["relations.terms.words"].calls, 1);
         assert_eq!(points[point].calls, 1);
     }
 }

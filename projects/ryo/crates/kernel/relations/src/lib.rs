@@ -7,6 +7,7 @@ mod cases;
 pub mod catalog;
 pub mod cells;
 pub mod description;
+pub mod factory;
 pub mod form;
 pub mod row_writer;
 pub mod terms;
