@@ -907,10 +907,9 @@ fn check_field_names() -> Result<(), String> {
 
 /// A single worker pass classifies function names, sibling expressions and operator tokens.
 fn check_field_classification() -> Result<(), String> {
-    use ryo_language::TreeRead as _;
     const WALK: &str = "rust.walk.tree";
     const FIELDS: &str = "ryo_rust::domain::fields::service::FieldClassifier.classify";
-    const SOURCE: &[u8] = b"fn main() { items[3..=5]; 1 + 2 }";
+    const SOURCE: &[u8] = b"impl Collect for Store {} impl Reader {} fn main() { if yes { a(); } else { b(); } while ready { c(); } for n in ns { d(); } items[3..=5]; 1 + 2 }";
     let log = PointLog::default();
     let linked = super::contract::provider(log.clone()).map_err(|err| err.to_string())?;
     let mut reader = linked.walk().open();
@@ -959,46 +958,63 @@ fn check_field_classification() -> Result<(), String> {
             ],
             "one classification span inside the worker walk"
         );
-        for (role, expected) in [
-            ("name", &["main"][..]),
-            ("lhs", &["1"][..]),
-            ("op", &["..=", "+"][..]),
-            ("rhs", &["2"][..]),
-            ("base", &["items"][..]),
-            ("index", &["3..=5"][..]),
-            ("start", &["3"][..]),
-            ("end", &["5"][..]),
-            ("tail-expr", &["1 + 2"][..]),
-        ] {
-            let code = include_str!("../fixtures/field_names/expected.txt")
-                .lines()
-                .position(|spelling| spelling == role)
-                .ok_or_else(|| format!("unknown fixture field {role}"))?;
-            let field = ryo_language::field_code_from_le_bytes(
-                u16::try_from(code)
-                    .map_err(|error| error.to_string())?
-                    .to_le_bytes(),
-            );
-            let found = tree
-                .ids_of_field(field)
+        check_field_spans(&tree, SOURCE)?;
+    }
+    Ok(())
+}
+
+/// Exact spellings and source order for the nested expressions in the walk fixture.
+fn check_field_spans<I>(tree: &FileTree<I>, source: &[u8]) -> Result<(), String>
+where
+    I: Instruments,
+{
+    use ryo_language::TreeRead as _;
+    for (role, expected) in [
+        ("name", &["main", "n"][..]),
+        ("lhs", &["1"][..]),
+        ("op", &["..=", "+"][..]),
+        ("rhs", &["2"][..]),
+        ("base", &["items"][..]),
+        ("index", &["3..=5"][..]),
+        ("start", &["3"][..]),
+        ("end", &["5"][..]),
+        ("tail-expr", &["1 + 2"][..]),
+        ("condition", &["yes", "ready"][..]),
+        ("then-branch", &["{ a(); }"][..]),
+        ("else-branch", &["{ b(); }"][..]),
+        ("loop-body", &["{ c(); }", "{ d(); }"][..]),
+        ("iterable", &["ns"][..]),
+        ("trait", &["Collect"][..]),
+        ("self-ty", &["Store", "Reader"][..]),
+    ] {
+        let code = include_str!("../fixtures/field_names/expected.txt")
+            .lines()
+            .position(|spelling| spelling == role)
+            .ok_or_else(|| format!("unknown fixture field {role}"))?;
+        let field = ryo_language::field_code_from_le_bytes(
+            u16::try_from(code)
+                .map_err(|error| error.to_string())?
+                .to_le_bytes(),
+        );
+        let found = tree
+            .ids_of_field(field)
+            .iter()
+            .map(|at| {
+                let span = tree.span_of(*at);
+                source.get(
+                    usize::try_from(u32::from(span.start)).ok()?
+                        ..usize::try_from(u32::from(span.end)).ok()?,
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            found,
+            expected
                 .iter()
-                .map(|at| {
-                    let span = tree.span_of(*at);
-                    SOURCE.get(
-                        usize::try_from(u32::from(span.start)).ok()?
-                            ..usize::try_from(u32::from(span.end)).ok()?,
-                    )
-                })
-                .collect::<Vec<_>>();
-            assert_eq!(
-                found,
-                expected
-                    .iter()
-                    .map(|word| Some(word.as_bytes()))
-                    .collect::<Vec<_>>(),
-                "{role}"
-            );
-        }
+                .map(|word| Some(word.as_bytes()))
+                .collect::<Vec<_>>(),
+            "{role}"
+        );
     }
     Ok(())
 }

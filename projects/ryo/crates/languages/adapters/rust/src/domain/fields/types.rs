@@ -10,8 +10,8 @@ pub(crate) struct TokenBitWord(pub(crate) u64);
 pub(crate) struct WrittenFieldTree<'a, I> {
     /// Completed file tree structure.
     pub(crate) tree: &'a FileTree<I>,
-    /// Parent of the element being classified.
-    pub(crate) parent: ryo_language::Position,
+    /// Position of the element being classified.
+    pub(crate) at: ryo_language::Position,
     /// Bitset distinguishing token leaves from nodes (including `ERROR` nodes).
     pub(crate) token_bits: &'a [TokenBitWord],
 }
