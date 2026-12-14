@@ -21,6 +21,7 @@ pub struct ScaffoldArguments {
     #[arg(long, default_value = ".")]
     pub(super) at: std::path::PathBuf,
     /// A capture or param the files read, `name=value`; repeat for more. A name no file reads is refused.
+    /// Naming an optional file or directory includes it and its required contents when its path is complete and allowed.
     #[arg(long = "set", value_name = "NAME=VALUE")]
     pub(super) set: Vec<String>,
 }
