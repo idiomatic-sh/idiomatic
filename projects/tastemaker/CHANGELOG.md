@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.7](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-tastemaker-v0.1.6...idiomatic-sh-tastemaker-v0.1.7) - 2026-12-14
+
+### Bug fixes
+
+- *(tastemaker)* scaffold explicitly selected child specs in one command ([#854](https://github.com/idiomatic-sh/idiomatic/pull/854))
+- *(tastemaker)* skip caching reports when files change during analysis ([#889](https://github.com/idiomatic-sh/idiomatic/pull/889))
+
 ## [0.1.6](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-tastemaker-v0.1.5...idiomatic-sh-tastemaker-v0.1.6) - 2026-12-13
 
 ### Bug fixes
