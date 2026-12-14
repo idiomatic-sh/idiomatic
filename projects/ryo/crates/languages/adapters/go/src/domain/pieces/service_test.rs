@@ -11,7 +11,6 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use crate::domain::tree_shapes::interface::TreeShapesServicePort as _;
 use crate::fixtures::contract::QuietKit;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 /// What a row finds.
 #[derive(Clone, Copy, Debug)]
@@ -92,43 +91,25 @@ fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
-/// Observe the selected grammar without changing its source positions.
+/// Translate every span so an uninstrumented path cannot produce the expected rows.
 #[derive(Clone)]
-struct ResultSpans<'a, G> {
-    /// Worker navigation over the parsed fixture.
-    grammar: G,
-    /// Observes requests for the opening boundary.
-    read_start: &'a AtomicBool,
-    /// Observes requests for the closing boundary.
-    read_end: &'a AtomicBool,
-}
+struct ResultSpans<G>(G);
 
-impl<G: GrammarServicePort> GrammarSpanServicePort for ResultSpans<'_, G> {
+impl<G: GrammarServicePort> GrammarSpanServicePort for ResultSpans<G> {
     fn start(&self, tree: &Concrete<'_>, at: Index) -> ByteIndex {
-        self.read_start.store(true, Ordering::Relaxed);
-        self.grammar.start(tree, at)
+        ByteIndex(self.0.start(tree, at).0.saturating_add(1))
     }
 
     fn ending(&self, tree: &Concrete<'_>, at: Index) -> ByteIndex {
-        self.read_end.store(true, Ordering::Relaxed);
-        self.grammar.ending(tree, at)
+        ByteIndex(self.0.ending(tree, at).0.saturating_add(1))
     }
 }
 
-/// The writer and the declaration reader receive the same worker grammar.
+/// Both result nodes must use the selected writer's start and end on each file.
 fn discovery_uses_the_selected_result_spans() {
     let grammar = crate::domain::grammar::factory::new(QuietKit);
-    let read_start = AtomicBool::default();
-    let read_end = AtomicBool::default();
     let (shapes, _) = crate::factory::tree_shapes(QuietKit, grammar, |kit, selected| {
-        super::factory::new(
-            kit,
-            ResultSpans {
-                grammar: selected,
-                read_start: &read_start,
-                read_end: &read_end,
-            },
-        )
+        super::factory::new(kit, ResultSpans(selected))
     });
     let mut pending = Vec::new();
     for (source, start, end) in [
@@ -151,10 +132,11 @@ fn discovery_uses_the_selected_result_spans() {
             .collect::<Vec<_>>();
         assert_eq!(
             results,
-            [(Node::FieldList, start, end), (Node::Field, start, end)]
+            [
+                (Node::FieldList, start + 1, end + 1),
+                (Node::Field, start + 1, end + 1)
+            ]
         );
-        assert!(read_start.swap(false, Ordering::Relaxed));
-        assert!(read_end.swap(false, Ordering::Relaxed));
     }
 }
 

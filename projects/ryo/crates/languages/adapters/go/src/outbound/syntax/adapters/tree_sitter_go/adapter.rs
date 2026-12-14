@@ -125,11 +125,12 @@ pub(super) fn records<'a>(
     tree: &'a tree_sitter::Tree,
     open: &'a mut Vec<Index>,
     reports: &'a mut Vec<Report>,
-) -> impl Iterator<Item = (Index, Raw)> + 'a {
+) -> impl Iterator<Item = Raw> + 'a {
     open.clear();
     let mut cursor = tree.walk();
     let mut complete = false;
-    // The same preorder position identifies the record and all links to it.
+    // map_while emits exactly one record per cursor position until traversal ends.
+    // Only the parent links need a position here. The assembler owns table offsets.
     let positions = std::iter::successors(Some(Index(0)), |at| Some(Index(at.0.saturating_add(1))));
     positions.map_while(move |at| {
         if complete {
@@ -170,7 +171,7 @@ pub(super) fn records<'a>(
                 }
             }
         }
-        Some((at, record))
+        Some(record)
     })
 }
 

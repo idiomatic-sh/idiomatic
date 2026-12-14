@@ -35,7 +35,7 @@ pub(crate) fn found_by(
         .join(" ")
 }
 
-/// Locate the innermost matching construct in a small Go contract fixture.
+/// Locate the last matching construct in preorder in a small Go contract fixture.
 pub(crate) fn construct(source: &'static str, form: GrammarForm) -> (Concrete<'static>, Index) {
     let Some(tree) = crate::outbound::syntax::fixtures::library::concreted(source) else {
         panic!("cannot parse {source}")

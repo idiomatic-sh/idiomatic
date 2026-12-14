@@ -81,7 +81,13 @@ fn check(service: &impl super::interface::NameBatchServicePort) {
     );
     let mut known = super::types::FixedWords::default();
     let labels = ["import", "local", "import", ""].map(NameText::from);
-    let expected = [0_u32, 1, 0, 0].map(ryo_language::Symbol::from);
+    // Empty input uses the protocol sentinel even when the first interned word has id zero.
+    let expected = [
+        ryo_language::Symbol::from(0_u32),
+        ryo_language::Symbol::from(1_u32),
+        ryo_language::Symbol::from(0_u32),
+        super::constants::EMPTY_WORD,
+    ];
     assert_eq!(
         service.fixed_words(&mut words, &mut known, labels),
         expected

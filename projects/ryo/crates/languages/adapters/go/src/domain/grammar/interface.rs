@@ -55,7 +55,7 @@ pub(crate) trait GrammarAssemblyServicePort {
         &self,
         text: GoText<'t>,
         nodes: &mut Vec<Raw>,
-        records: impl Iterator<Item = (Index, Raw)>,
+        records: impl Iterator<Item = Raw>,
     ) -> Concrete<'t>;
 }
 

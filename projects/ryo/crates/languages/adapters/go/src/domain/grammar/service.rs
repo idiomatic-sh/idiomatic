@@ -164,7 +164,7 @@ impl<I: Instruments> super::interface::GrammarAssemblyServicePort for GrammarSer
         &self,
         text: GoText<'t>,
         nodes: &mut Vec<Raw>,
-        records: impl Iterator<Item = (Index, Raw)>,
+        records: impl Iterator<Item = Raw>,
     ) -> Concrete<'t> {
         // Preserve the published replay point for this file-wide pass.
         let mark = self
@@ -175,9 +175,8 @@ impl<I: Instruments> super::interface::GrammarAssemblyServicePort for GrammarSer
                 stringify!(GrammarAssembler.assemble)
             )));
         nodes.clear();
-        for (position, mut raw) in records {
+        for mut raw in records {
             let at = Index(u32::try_from(nodes.len()).unwrap_or(u32::MAX));
-            assert_eq!(position, at, "preorder index drift");
             let link = std::num::NonZeroU32::new(at.0.saturating_add(1_u32)).map(NodeLink);
             if let Some(parent) = raw.parent.and_then(|each| linked_node(nodes, each)) {
                 raw.previous = parent.last;

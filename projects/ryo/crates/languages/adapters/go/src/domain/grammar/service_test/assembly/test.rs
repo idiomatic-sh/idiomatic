@@ -1,6 +1,6 @@
 //! Check the assembly operation with the production service.
 
-use super::super::{GoText, GrammarAssemblyServicePort, Index, Raw, tree};
+use super::super::{GoText, GrammarAssemblyServicePort, Raw, tree};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
 
@@ -30,23 +30,13 @@ fn subject(input: Input) -> Value {
 
 fn check(service: &impl GrammarAssemblyServicePort) {
     let input = tree();
-    let records = input
-        .nodes
-        .iter()
-        .copied()
-        .enumerate()
-        .map(|(position, node)| {
-            (
-                Index(u32::try_from(position).unwrap_or(u32::MAX)),
-                Raw {
-                    first: None,
-                    last: None,
-                    next: None,
-                    previous: None,
-                    ..node
-                },
-            )
-        });
+    let records = input.nodes.iter().copied().map(|node| Raw {
+        first: None,
+        last: None,
+        next: None,
+        previous: None,
+        ..node
+    });
     assert_eq!(
         service.assemble(input.text, &mut Vec::new(), records),
         input

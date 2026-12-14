@@ -78,8 +78,9 @@ where
     builder.leave_node(end);
     builder.leave_node(end);
     assert_eq!(service.open(&mut builder).elements, Count::from(2_usize));
+    let opened = service.open(&mut builder);
     let input = TypeScriptFile {
-        table: &table,
+        table: opened.table,
         source: b" x".as_slice().into(),
         file: FileId::from(7_u32),
         model: &mut ReadIndexes::default(),
