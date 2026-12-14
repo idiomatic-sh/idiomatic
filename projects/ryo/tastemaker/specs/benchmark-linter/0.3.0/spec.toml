@@ -629,8 +629,8 @@ then.findings = [
 ]
 
 [[scenarios]]
-id = "sharing-fixtures-part-does-not-authorize-neighbours"
-scenario = "A fixtures part does not place a nested directory or a file outside the fixtures directory."
+id = "reject-nested-sharing-helpers"
+scenario = "The sharing proof cannot grow helper files at its root or nested under fixtures."
 given.files.'sharing/fixtures/nested/part.rs' = 'pub fn run() {}'
 given.files.'sharing/helper.rs' = 'pub fn run() {}'
 then.only = ['idiomatic.ryo/benchmark-linter#closed']

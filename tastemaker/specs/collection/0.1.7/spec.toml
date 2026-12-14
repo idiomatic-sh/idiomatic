@@ -715,7 +715,7 @@ then.findings = [{ rule = "idiomatic.arch/test-group-namespace", path = "src/dom
 
 [[scenarios]]
 id = "no-executable-collection-namespace"
-scenario = "A collection namespace may declare its children but cannot contain an operation."
+scenario = "The collection fixtures namespace may declare its contract but cannot contain an operation."
 given.files.'src/domain/polite/collections/shapes/fixtures.rs' = 'pub fn misplaced() -> u8 { 1 }'
 then.only = ["idiomatic.arch/test-group-namespace"]
 then.findings = [{ rule = "idiomatic.arch/test-group-namespace", path = "src/domain/polite/collections/shapes/fixtures.rs", line = 1 }]
