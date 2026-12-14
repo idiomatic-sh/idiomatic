@@ -27,6 +27,20 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Provider service contracts and outbound factories · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [86f8540d1](https://github.com/idiomatic-sh/idiomatic/commit/86f8540d1) on [#923](https://github.com/idiomatic-sh/idiomatic/pull/923). Go separates lookup ports from row projections. Python’s six projections have one port each and fixtures use the worker’s associated node type. Rust uses one fields port with borrowed file data. TypeScript has a word assembly port and a factory per outbound adapter. |
+| Review | Opus reviewed all four migrations. Removed a second source of Go lookup selection and added leaf recorder checks. Python seeds fixture symbols independently. The Rust input now carries the element position so the parent and element cannot disagree. The expanded parsed-source test checks order and spans, including both operators, the loop binding and both forms of impl. TypeScript checks fresh and existing dotted targets. |
+| Failures and fixes | A Python expected token missed one syntax node. Corrected its test coordinates. Go replay caught incorrect component paths and extra spans. Restored the original writer paths and use opt-in leaf measurements inside them. In an isolated mutation, changing the TypeScript separator to a hyphen kept the point count at one but failed `words.selection` on the decoded target. Restored the separator, then verified the replay and wrong-answer audit. |
+| Local | 863 unit tests across the providers, language interface, engine and SDK passed. All 45 provider test targets ran successfully, with 31 tests, plus 22 SDK tests and the benchmark runner check. Asymptote 0.2.4 passed formatting, strict PR Clippy, component replays, replay audit, port and collection contracts and allocation checks. Twelve allocation measurements held. The final Go relation assertion passed 78 unit tests and strict Clippy. |
+| Coverage | The 24-package inventory grew from 930 to 936 operations and 1,584 to 1,590 operation and capture pairs. All 3,663 previously positive measurement observations still fired. Five new Go lookups and TypeScript word selection run independently. Three existing TypeScript cases now time a different body and need new comparisons. No speedup claimed. |
+| Regression | Added each Go lookup to the unit fixture registry. The production lookup must return the catalog relation and decoded rows expected for that file. Opus flagged the missing relation identity check. The registry covers 28 fixtures across 23 distinct relations. |
+| Workspace | TM found 10,174 violations (267 net cleared since #923, 5,077 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 279 findings and added 12. Suppressions moved from 49 to 49. TypeScript cleared 121 net, Python 95, Go 45 and Rust six. No component-replay finding remains. Of the 12 additions, Python accounts for six validation placement findings, two discarded errors, one bare integer and a soft file length finding. Go needs a service implementation and TypeScript returns an owned buffer. Keep these visible for the next pass. |
+| Remote | [The earlier check on #918](https://github.com/idiomatic-sh/idiomatic/actions/runs/49326512729) failed workspace enforcement, both consumer and signature configurations and eight timing comparisons in prepare-union and prepare.graph. [#921](https://github.com/idiomatic-sh/idiomatic/actions/runs/49337215545), [#922](https://github.com/idiomatic-sh/idiomatic/actions/runs/49337431218) and [#923](https://github.com/idiomatic-sh/idiomatic/actions/runs/49340962430) were running. Verify this head separately. |
+| Remaining | The shared structural key service still needs a worker-owned factory and removal of the per-call batch constructor. Keep the role match on Rust’s cross-file `Field::Base` visible pending verified owner resolution. Continue the unproved service behaviors and construction fixes before performance work. |
+
 ### Discover a constructor for each outbound provider adapter · 2026-12-14
 
 | Evidence | Result |
