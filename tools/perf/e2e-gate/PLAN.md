@@ -27,6 +27,18 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### File policies and symbol visibility · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Published | [#868](https://github.com/idiomatic-sh/idiomatic/pull/868) keeps five history helpers private. [#869](https://github.com/idiomatic-sh/idiomatic/pull/869) injects native recognition across all nine providers and binds manifest classifiers during worker assembly. Python fixtures use the same assembly as production. |
+| Structural checks | The [migration baseline](specs/inventory.md) had 15,251 findings and 52 suppressions. The [combined scan](https://github.com/idiomatic-sh/idiomatic/commit/fa5d22dc2) found 15,126 and 52, with zero undecided checks. A subsequent focused scan confirmed the Rust case runner fix. The nine recognition modules went from 112 findings to zero. The new calls still trigger root placement checks. |
+| Local execution | Symbols passed 54 unit tests, ten integration tests, three doctests and six replays. The nine providers and shared interface passed 630 unit tests, 29 instrumentation tests, all-target Clippy with warnings denied and 30 selected replays with 270 assertions. Format and workspace doctests passed. |
+| Review | Opus identified a TypeScript path accepted by the injected recognizer and rejected by the embedded reader. The regression reproduced `Unsupported` for a selected `.vue` path without blocks. The selected path now yields facts. Go and JSON have real visit assertions too. |
+| Open failure | The Rust allocation test reported 16 retained bytes on `crlf.rs`. The failure reproduced on the unchanged parent. The full package passed on retry. Isolate the allocation before calling this stable. Keep the budget unchanged. |
+| Remote | [The updated TM run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49208031519) passed for #854. It remains unreleased. Ryo checks for #868 and #869 are separate and pending. |
+| Next | Extract the ordinary registrar now local to the link macro. Move provider assembly out of `lib.rs` and into the single `factory::new` path, preserving direct linking and typed registration. Resolve the shared classifier boundary. Keep the global migration, replay audit and whole-program measurement ahead of performance work. |
+
 ### Six fresh crate designs · 2026-12-14
 
 | Evidence | Result |

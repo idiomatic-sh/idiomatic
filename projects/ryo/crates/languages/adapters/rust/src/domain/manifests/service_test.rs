@@ -51,19 +51,21 @@ fn check(service: &impl ManifestsServicePort, expected: PrimaryFileRole) {
     );
 }
 
+fn subject(path: Input) -> Value {
+    let files = ryo_language::author::concepts::files::factory::new(QuietKit);
+    super::factory::new(QuietKit, files).primary_role(SourcePath::from(path))
+}
+
 #[test]
 fn succeeds() {
-    let files = || ryo_language::author::concepts::files::factory::new(QuietKit);
+    let files = ryo_language::author::concepts::files::factory::new(QuietKit);
     check(
-        &super::factory::new(QuietKit, files()),
+        &super::factory::new(QuietKit, files),
         PrimaryFileRole::Configuration,
     );
     check(
         &super::factory::new(QuietKit, SourceOnly),
         PrimaryFileRole::Source,
     );
-    let service = super::factory::new(QuietKit, files());
-    run(CASES, Word::Succeeds, |path| {
-        Ok(service.primary_role(SourcePath::from(path)))
-    });
+    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

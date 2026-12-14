@@ -82,6 +82,28 @@ The first render leaves Cargo dependency bindings to the author. It derives pars
 
 The path classifier receives its instruments through `domain::language::factory::new`. The walk delegates recognition to that classifier. The engine visitor retains its own request buffers. Fill in parser capabilities, reader scratch cleanup and project relation support. The benchmark’s `BenchmarkService::new` receives a reader bound before timing. The generated benchmark registers a typed visitor and resets its reader after each attempt. Supply supported relations, the generated source and the pinned allocation fixtures.
 
+## What the worker receives
+
+The [recognition migration](https://github.com/idiomatic-sh/idiomatic/pull/869) uses one contract across all nine providers. A recognizer receives the worker’s instruments at construction. Only the path crosses its operation boundary.
+
+```rust
+// Shared walk interface
+pub trait LanguageServicePort {
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition;
+}
+
+// In the walk implementation
+fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+    self.ports.language.recognizes(path)
+}
+```
+
+The project worker separately receives a classifier for manifest basenames. For example, Python accepts `.py`, `.pyi` and `.pyw` as native source. It treats a nested `pyproject.toml` as configuration and `pyproject.toml.py` as source. Replacing recognition leaves the manifest registry unchanged.
+
+A provider may have extra syntax decisions. JSON still chooses the appropriate dialect. TypeScript also accepts embedded scripts. An injected native claim takes priority over embedded detection. Exercise a real visit when those policies can overlap, including a path with no embedded blocks.
+
+The production crate roots still need to move to the single factory described below. The direct recognizer and classifier tests do not establish that the final edge can replace every provider dependency.
+
 ## Discovering provider parts
 
 The provider name, domain concepts and collection members are directory names. A directory declaration can contain only the module declarations for its roles. A part with an implementation and a test always has a directory. A flat file per instance is appropriate only for a role whose entire design consists of one file. Parser inputs and reference corpora preserve their original filenames.
@@ -354,7 +376,12 @@ Each domain service and use case also has one local constructor. The parent modu
 
 ```rust
 // src/domain/language/factory.rs
-pub(crate) fn new<I: Instruments>(instruments: I) -> impl LanguageServicePort + Send + Sync + 'static {
+pub(crate) fn new<I>(
+    instruments: I,
+) -> impl LanguageServicePort + Send + Sync + 'static
+where
+    I: Instruments,
+{
     super::service::LanguageService::new(instruments)
 }
 
