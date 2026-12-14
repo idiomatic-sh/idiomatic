@@ -27,6 +27,20 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Bind catalog reads to the selected worker across all nine providers · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Published | [Worker dispatch](https://github.com/idiomatic-sh/idiomatic/commit/7eb5743c2), [recorder assertions](https://github.com/idiomatic-sh/idiomatic/commit/a9b7d9ff1) and [file binding](https://github.com/idiomatic-sh/idiomatic/commit/654a1f33c) follow [#886](https://github.com/idiomatic-sh/idiomatic/pull/886). The factory borrows the chosen worker and model. It has no second recorder input. See [the shared contract](specs/language.md#migration-from-static-relation-calls). |
+| Behavior | Go selects 19 readers on the worker. Python binds 15 projections and five grammar readers. Rust uses the worker for 21 relation readers. The shared test separates the dictionary recorder and verifies two whole reads and one keyed read on the worker. Python tests compare the 15 projections for whole, existence and undeclared key requests and exercise the version-dependent catalog. |
+| Review | Claude Opus identified a Go string literal path that bypassed token selection. The substitution test failed before the fix and passed after it. Opus also flagged an unnecessary blanket implementation. The file visit now uses the borrowing factory directly. The worker and registration can still be built with different recorder instances. The returned source is opaque, but the public factory placement still fails TM. |
+| Verified locally | 1,112 unit tests in 14 packages, 45 provider suites, 71 integration and allocation cases, 27 language compile cases, strict Clippy in those packages and the all-target, all-feature workspace build passed. Asymptote ran formatting, documentation, gate tests, allocations and port and collection contracts. Zero new results and 12 held metrics. |
+| Replays | All **1,795** saved entries across **24** crates passed through the production replay harness and rejected a changed answer. This audit covers registered cases. Reconciliation with every discovered role and comparison against native tools remain open. |
+| Scaffold | Released TM 0.1.6 wrote 106 language files and 45 CLI files from fresh examples. Selecting a language replay added one manifest. A rerender preserved all 107 hashes. The author still supplies real inputs and independently checked outputs. |
+| TM | Against #886, 14,595 → **14,441 findings**, with **50 suppressions** unchanged. Rule, path and message counts including duplicates show 488 removed and 334 added. Distinct concrete construction sites fell from 2,856 to 2,750. Provider receiver findings went from 25 to five. The [macro identity issue](TASTEMAKER.md) and six new module cycles cleared before publication. Nineteen earlier cycles remain. |
+| Outstanding | 19 Go and 15 Python readers implement local contracts. Both collection membership and executable role checks flag the same 34 items. Go also has 19 new factory placement findings and 19 shared item test omissions. Migrate them to the shared instance contract. Resolve static fill paths, worker and registration recorder identity, Rust hydration and notes, and spelling selection at registration. |
+| Remote | [#880](https://github.com/idiomatic-sh/idiomatic/actions/runs/49227318903/job/151442836267) failed with 3,435 public contract findings, 14 factory findings, 4,523 external signature references and four timing flags. [#881](https://github.com/idiomatic-sh/idiomatic/actions/runs/49228159947/job/151445585975) still failed the public boundary checks. The runs for #882 through #886 were in progress at the last check. No remote pass, full workload comparison or whole-program profile is claimed. |
+
 ### Select the Go import reader and verify all four provider changes · 2026-12-14
 
 | Evidence | Result |
