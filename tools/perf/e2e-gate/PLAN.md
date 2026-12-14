@@ -27,6 +27,18 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Bind code readers to one file · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [cfbcc1585](https://github.com/idiomatic-sh/idiomatic/commit/cfbcc1585) on [#953](https://github.com/idiomatic-sh/idiomatic/pull/953). Go, Python, Rust and TypeScript complete the shared parser migration across nine providers. Python lends the parsed module once. TypeScript binds host dialects to one reader. Rust accepts a single read per writer. |
+| Local | All four crate suites passed, including 419 unit tests. Opus flagged repeat reads, script selection, byte recovery and measurement lifetime. The Rust real and fake tests both failed before the error correction. Python checks genuine replacement characters and invalid bytes together on both readers. Valid Python source still incurs a second UTF-8 check to borrow the original request. |
+| Replay | Inventory across 24 packages stayed at 938 components, 61 workflows, 1,592 component and case pairs and 3,680 positive point expectations. No saved fixture manifests changed. |
+| Workspace | TM found 9,066 violations (43 net cleared since #953, 6,185 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 91 findings and added 48. Suppressions moved from 33 to 33. The final scan adds no cycle or validation placement findings. The first combined scan flagged Python and Rust cycles. Python now keeps the parsed module and annotation buffers with the semantic model view. Rust keeps token bits with parser scratch. TypeScript resolves the optional dialect before returning a walk error at the reader boundary. Concrete type references, outer engine visitor wiring and whole-program measurement remain open. |
+| Added | 18 `role-construction-at-root`, 6 `kind-suffix`, 5 `interface-shape`, 3 `behavior-implementation-name`, 3 `component-factory-shape`, 3 `service-operations-on-traits`, 3 `no-bare-tuples`, 2 `contract-operation-receiver`, 2 `file-length`, 1 `no-bare-text`, 1 `behavior-role-name`, 1 `component-construction-at-root`. |
+| Checks | Asymptote passed cargo-fmt, cargo-clippy, operator-baseline, component-replays, replay-audit, port-contracts, collection-contracts and memory-allocation. All 12 allocation measurements held. From #951 through this batch, 189 findings cleared and 64 appeared, a net reduction of 125. |
+| Remote | [#953 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49387491632) is pending. No timing win is claimed. The timing failures on #942 remain open. |
+
 ### Bind document readers to one file · 2026-12-14
 
 | Evidence | Result |
