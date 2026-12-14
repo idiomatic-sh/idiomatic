@@ -316,6 +316,47 @@ where
 }
 ```
 
+### Project construction in the providers
+
+Every provider binds the classifier selected by the edge when it builds the project reader. For example, the [JSON provider](../../../../projects/ryo/crates/languages/adapters/json/src/factory.rs) supplies its instruments and classifier to the [project factory](../../../../projects/ryo/crates/languages/adapters/json/src/inbound/use_cases/project/factory.rs).
+
+```rust
+// src/inbound/use_cases/project.rs
+pub(crate) mod factory;
+mod use_case;
+
+#[cfg(test)]
+mod use_case_test;
+```
+
+```rust
+// src/inbound/use_cases/project/factory.rs
+pub(crate) fn new<I: ryo_language::Instruments>(
+    instruments: I,
+    files: impl ryo_language::Files + Send + Sync,
+) -> impl ryo_language::project::interface::ProjectUseCase {
+    super::use_case::ProjectUseCaseImpl::new(instruments, files)
+}
+```
+
+```rust
+// src/inbound/use_cases/project/use_case.rs
+pub(super) struct ProjectUseCaseImpl<I, F> {
+    instruments: I,
+    files: F,
+}
+
+impl<I, F> ProjectUseCaseImpl<I, F> {
+    pub(super) const fn new(instruments: I, files: F) -> Self {
+        Self { instruments, files }
+    }
+}
+```
+
+The [implementation](../../../../projects/ryo/crates/languages/adapters/json/src/inbound/use_cases/project/use_case.rs) receives just the path in `primary_role`. It calls the bound classifier under its own recorder. The [CLI test](../../../../projects/ryo/crates/edges/cli/src/languages_test.rs) changes just the classifier for every registered provider. It checks both the path whose classification should change and one that should stay the same.
+
+Providers that read manifests bind additional collaborators at the same boundary. Their factory can expose a constraint such as `impl ProjectUseCase<Derived = Linked>` so the compiler can check the selected manifest readers against the provider’s model. The concrete use case stays private. The nine existing replays retain the historical `ProjectContract.primary_role` clock name so comparisons across the rename keep the same measurement.
+
 ### What registration runs today
 
 Every provider exposes one public function, `factory::new`. Supply the instruments, project classifier, dictionary factory and registrar. A provider with caller-selectable settings takes those values last. For example, this caller selects Python 3.7 and asks for an ordinary connection.
