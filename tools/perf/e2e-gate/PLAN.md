@@ -27,6 +27,15 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Bind document readers to one file · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [201e28f78](https://github.com/idiomatic-sh/idiomatic/commit/201e28f78) on [#952](https://github.com/idiomatic-sh/idiomatic/pull/952). CSS, HTML, Markdown and TOML now use the same syntax port as JSON. A short-lived reader borrows the writer and parser scratch. The request carries file data. |
+| Local | All 104 unit tests and the four crates’ integration and doc tests passed. Opus review led to checks for failure timing, reuse after a rejected file and mixed UTF-8. The earlier TOML assertion failed on both real and fake parsers because the expected integer text was empty. Both now require the decimal value. Asymptote passed formatting, strict Clippy, port and collection contracts before the last Markdown test change. The new first-child assertion for rejected files also passed the Markdown suite and strict Clippy. |
+| Workspace | TM found 9,109 violations (66 net cleared since #952, 6,142 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 82 findings and added 16. Suppressions moved from 33 to 33. The new role findings include concrete adapter references in reader fields, conversions and associated types. Keep these open for the ownership work. No fixture manifests or suppressions changed. |
+| Remote | [#952 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49385051336) is pending. The timing failures on #942 remain open. |
+
 ### Share an immutable factory result between service tests · 2026-12-14
 
 | Evidence | Result |
