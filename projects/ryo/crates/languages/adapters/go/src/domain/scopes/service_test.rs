@@ -30,16 +30,18 @@ fn succeeds() {
         QuietKit,
         crate::domain::scope_lookup::factory::new(QuietKit),
     ));
+    run(CASES, Word::Succeeds, |source| Ok(subject(source)));
+}
+
+fn subject(source: Input) -> Value {
     let service = super::factory::new(
         QuietKit,
         crate::domain::scope_lookup::factory::new(QuietKit),
     );
-    run(CASES, Word::Succeeds, |source| {
-        let table = tree_of(source);
-        let tree = walked(&table, source);
+    let table = tree_of(source);
+    let tree = walked(&table, source);
 
-        Ok(service.scope_rows(&tree).count())
-    });
+    service.scope_rows(&tree).count()
 }
 
 fn check(service: &impl ScopesServicePort) {

@@ -4,10 +4,10 @@ use super::interface::SpecLookupServicePort;
 use super::types::{Declares, Underlying};
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{before, kind, nodes, parent, token, tokens};
+use crate::domain::syntax::service::{before, kind, node_cell, nodes, parent, token, tokens};
 use crate::domain::syntax::types::{Kind, SiblingOrder};
 use crate::domain::tokens::types::Token;
-use ryo_language::{Cells as _, CellsService, Count, NodeId, Position};
+use ryo_language::{Count, NodeId, Position};
 
 /// How many names the `ValueSpec` at `spec` declares: one more than the commas before its `=`.
 fn name_count(tree: &WalkedTree<'_, impl ryo_language::Instruments>, spec: Position) -> Count {
@@ -139,7 +139,11 @@ impl<I: ryo_language::Instruments> SpecLookupServicePort for SpecLookupService<I
         at: Position,
     ) -> NodeId {
         self.instruments.measure_leaf(
-            ryo_language::PointName::from(concat!(module_path!(), "::SpecLookupService.holder")),
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(SpecLookupService.holder)
+            )),
             || {
                 let mut above = at;
                 while parent(tree, above) != above {
@@ -148,10 +152,10 @@ impl<I: ryo_language::Instruments> SpecLookupServicePort for SpecLookupService<I
                         kind(tree, above),
                         Kind::Node(Node::TypeSpec | Node::FuncDecl)
                     ) {
-                        return CellsService.node_id(tree.file, above);
+                        return node_cell(tree, above);
                     }
                 }
-                CellsService.node_id(tree.file, above)
+                node_cell(tree, above)
             },
         )
     }

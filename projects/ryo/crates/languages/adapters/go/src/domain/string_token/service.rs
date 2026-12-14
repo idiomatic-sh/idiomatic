@@ -29,7 +29,8 @@ impl<I: ryo_language::Instruments> StringTokenServicePort for StringTokenService
         self.instruments.measure_leaf(
             ryo_language::PointName::from(concat!(
                 module_path!(),
-                "::StringTokenService.string_token"
+                stringify!(::),
+                stringify!(StringTokenService.string_token)
             )),
             || child(tree, at, Kind::Token(Token::String)),
         )

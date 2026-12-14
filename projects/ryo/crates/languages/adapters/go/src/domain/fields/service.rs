@@ -25,7 +25,11 @@ impl<I: ryo_language::Instruments> FieldsServicePort for FieldsService<I> {
         field: Position,
     ) -> Option<Position> {
         self.instruments.measure_leaf(
-            ryo_language::PointName::from(concat!(module_path!(), "::FieldsService.field_type")),
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(FieldsService.field_type)
+            )),
             || {
                 let (mut last, mut before) = (None, None);
                 for each in nodes(tree, field) {

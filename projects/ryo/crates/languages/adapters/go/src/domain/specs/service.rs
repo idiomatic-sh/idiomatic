@@ -10,21 +10,21 @@ use crate::domain::syntax::types::Kind;
 use ryo_language::TreeRead as _;
 use ryo_language::{Position, Symbol};
 
-/// Project rows using the worker's chosen reader.
+/// Project rows using the worker's specs lookup.
 pub(super) struct SpecsService<I, R, N> {
     /// Recorder for delivery through the last row.
     instruments: I,
     /// Syntax lookup.
-    reader: R,
+    specs: R,
     /// Name resolution.
     names: N,
 }
 impl<I: ryo_language::Instruments, R: SpecLookupServicePort, N: GoNames> SpecsService<I, R, N> {
     /// Bind once per worker.
-    pub(super) const fn new(instruments: I, reader: R, names: N) -> Self {
+    pub(super) const fn new(instruments: I, specs: R, names: N) -> Self {
         Self {
             instruments,
-            reader,
+            specs,
             names,
         }
     }
@@ -36,7 +36,7 @@ impl<I: ryo_language::Instruments, R: SpecLookupServicePort, N: GoNames> SpecsSe
         spec: Position,
     ) -> Option<Symbol> {
         self.names
-            .name_of(tree, symbols, self.reader.name(tree, spec)?)
+            .name_of(tree, symbols, self.specs.name(tree, spec)?)
     }
 
     /// The `type` spec of the declaration `declaration` that is named `name`.
@@ -109,12 +109,12 @@ impl<I: ryo_language::Instruments, R: SpecLookupServicePort, N: GoNames>
             .iter()
             .filter_map(move |&at| {
                 let _span = &measurement;
-                let typed = self.reader.written_as_type(tree, at)?;
+                let typed = self.specs.written_as_type(tree, at)?;
                 let name = self.names.name_of(tree, words, typed)?;
                 let definition = self.binding_of(tree, words, at, name)?;
                 Some(ryo_language::ResolvesRow {
                     occurrence: node_cell(tree, at),
-                    owner: self.reader.holder(tree, at),
+                    owner: self.specs.holder(tree, at),
                     name,
                     definition: node_cell(tree, definition),
                     file: tree.file,

@@ -57,7 +57,8 @@ impl<I: ryo_language::Instruments> SignatureLookupServicePort for SignatureLooku
         self.instruments.measure_leaf(
             ryo_language::PointName::from(concat!(
                 module_path!(),
-                "::SignatureLookupService.signature"
+                stringify!(::),
+                stringify!(SignatureLookupService.signature)
             )),
             || {
                 let Some(function_type) = nodes(tree, function)

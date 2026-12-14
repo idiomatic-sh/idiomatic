@@ -60,6 +60,33 @@ fixture_module!(
 );
 fixture_module!(syntax_tree, "../fixtures/relations/syntax_tree/expected.rs");
 
+fixture_module!(fields, "../fixtures/relations/fields/expected.rs");
+fixture_module!(
+    scope_lookup,
+    "../fixtures/relations/scope_lookup/expected.rs"
+);
+fixture_module!(
+    signature_lookup,
+    "../fixtures/relations/signature_lookup/expected.rs"
+);
+fixture_module!(spec_lookup, "../fixtures/relations/spec_lookup/expected.rs");
+fixture_module!(
+    string_token,
+    "../fixtures/relations/string_token/expected.rs"
+);
+
+/// The independent answer for each single-lookup input.
+pub(super) fn lookup_expected(relation: Relation, file: &str) -> Option<Expected> {
+    match (relation, file) {
+        (Relation::Defines, "fields/input.go") => Some(fields::expected()),
+        (Relation::Scope, "scope_lookup/input.go") => Some(scope_lookup::expected()),
+        (Relation::Function, "signature_lookup/input.go") => Some(signature_lookup::expected()),
+        (Relation::Resolves, "spec_lookup/input.go") => Some(spec_lookup::expected()),
+        (Relation::StringLiteral, "string_token/input.go") => Some(string_token::expected()),
+        _ => None,
+    }
+}
+
 /// One catalog relation fixture: its `Relation` and decoded expected rows.
 pub(crate) struct RelationFixture {
     /// Catalog relation variant.

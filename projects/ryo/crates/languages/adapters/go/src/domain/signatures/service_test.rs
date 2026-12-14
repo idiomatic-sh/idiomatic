@@ -34,24 +34,26 @@ fn succeeds() {
         crate::domain::signature_lookup::factory::new(QuietKit),
         crate::domain::go_names::service::GoNamesService,
     ));
+    run(CASES, Word::Succeeds, |source| Ok(subject(source)));
+}
+
+fn subject(source: Input) -> Value {
     let service = super::factory::new(
         QuietKit,
         crate::domain::signature_lookup::factory::new(QuietKit),
         crate::domain::go_names::service::GoNamesService,
     );
-    run(CASES, Word::Succeeds, |source| {
-        let table = tree_of(source);
-        let tree = walked(&table, source);
+    let table = tree_of(source);
+    let tree = walked(&table, source);
 
-        let mut dictionary = ryo_language::Dictionaries::layer(
-            &ryo_language::DictionaryFactory::new(QuietKit),
-            &ryo_language::FrozenDictionary::default(),
-        );
-        let mut scratch = crate::domain::file_view::types::GoFillScratch::default();
-        let words = crate::fixtures::reading::words(&mut dictionary, &mut scratch);
+    let mut dictionary = ryo_language::Dictionaries::layer(
+        &ryo_language::DictionaryFactory::new(QuietKit),
+        &ryo_language::FrozenDictionary::default(),
+    );
+    let mut scratch = crate::domain::file_view::types::GoFillScratch::default();
+    let words = crate::fixtures::reading::words(&mut dictionary, &mut scratch);
 
-        Ok(service.function_rows(&tree, &words).count())
-    });
+    service.function_rows(&tree, &words).count()
 }
 
 fn check(projection: &impl SignaturesServicePort) {

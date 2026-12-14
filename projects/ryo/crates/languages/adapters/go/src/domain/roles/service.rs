@@ -594,7 +594,7 @@ impl<I: ryo_language::Instruments, S: SiblingsServicePort> RolesServicePort for 
                 stringify!(RoleClassifier.classify)
             )));
         let classified = std::cell::Cell::new(Count::from(0_usize));
-        ryo_language::classify_written_fields(tree, |table, at| {
+        let classify = |table: &ryo_language::FileTree<_>, at: Position| {
             classified.set(Count::from(usize::from(classified.get()).saturating_add(1)));
             self.field_bits(self.field_of(
                 &WalkedTree {
@@ -604,7 +604,8 @@ impl<I: ryo_language::Instruments, S: SiblingsServicePort> RolesServicePort for 
                 },
                 at,
             ))
-        });
+        };
+        ryo_language::classify_written_fields(tree, classify);
         let total = classified.get();
         self.instruments.leave(start, &[]);
         total

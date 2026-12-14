@@ -27,15 +27,17 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 #[test]
 fn succeeds() {
     check(&super::factory::new(QuietKit));
-    let service = super::factory::new(QuietKit);
-    run(CASES, Word::Succeeds, |source| {
-        let table = tree_of(source);
-        let tree = walked(&table, source);
+    run(CASES, Word::Succeeds, |source| Ok(subject(source)));
+}
 
-        Ok(service
-            .field_names(&tree, position(&tree, Kind::Node(Node::Field), 0))
-            .count())
-    });
+fn subject(source: Input) -> Value {
+    let service = super::factory::new(QuietKit);
+    let table = tree_of(source);
+    let tree = walked(&table, source);
+
+    service
+        .field_names(&tree, position(&tree, Kind::Node(Node::Field), 0))
+        .count()
 }
 
 fn check(service: &impl FieldsServicePort) {

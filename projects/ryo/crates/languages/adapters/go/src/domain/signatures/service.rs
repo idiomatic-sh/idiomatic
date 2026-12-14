@@ -35,13 +35,13 @@ fn place(before: Count, offset: Count) -> Integer {
     Integer::from(i64::try_from(usize::from(before) + usize::from(offset)).unwrap_or(i64::MAX))
 }
 
-/// Project rows using the worker's chosen reader.
+/// Project rows using the worker's signatures lookup.
 #[derive(Clone)]
 pub(super) struct SignaturesService<I, R, N> {
     /// Recorder for delivery through the last row.
     instruments: I,
     /// Syntax lookup.
-    reader: R,
+    signatures: R,
     /// Name resolution.
     names: N,
 }
@@ -49,10 +49,10 @@ impl<I: ryo_language::Instruments, R: SignatureLookupServicePort, N: GoNames>
     SignaturesService<I, R, N>
 {
     /// Bind once per worker.
-    pub(super) const fn new(instruments: I, reader: R, names: N) -> Self {
+    pub(super) const fn new(instruments: I, signatures: R, names: N) -> Self {
         Self {
             instruments,
-            reader,
+            signatures,
             names,
         }
     }
@@ -65,9 +65,9 @@ impl<I: ryo_language::Instruments, R: SignatureLookupServicePort, N: GoNames>
     ) -> impl Iterator<Item = SignatureParam> + 'a {
         let list = parent(tree, field);
         let listed = self
-            .reader
+            .signatures
             .listing(tree, list)
-            .zip(self.reader.callable(tree, list));
+            .zip(self.signatures.callable(tree, list));
         let declared = named(tree, field);
         let declared_len = usize::from(declared);
         let rows = match listed.map(|(listing, _)| listing) {
@@ -135,7 +135,7 @@ impl<I: ryo_language::Instruments, R: SignatureLookupServicePort, N: GoNames>
             .iter()
             .filter_map(move |&at| {
                 let _span = &measurement;
-                let identifier = self.reader.signature(tree, at).name?;
+                let identifier = self.signatures.signature(tree, at).name?;
                 let name = self.names.name_of(tree, words, identifier)?;
                 Some(ryo_language::FunctionRow {
                     id: node_cell(tree, at),

@@ -4,9 +4,9 @@ use super::interface::ScopeLookupServicePort;
 use super::types::Scopeness;
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{is_root, kind, parent};
+use crate::domain::syntax::service::{is_root, kind, node_cell, parent};
 use crate::domain::syntax::types::{Kind, Rootness};
-use ryo_language::{Cells as _, CellsService, NodeId, Position};
+use ryo_language::{NodeId, Position};
 
 /// Read scopes from a Go syntax tree.
 #[derive(Clone, Debug)]
@@ -44,7 +44,7 @@ impl<I: ryo_language::Instruments> ScopeLookupServicePort for ScopeLookupService
     }
 
     fn owner(&self, tree: &WalkedTree<'_, impl ryo_language::Instruments>, at: Position) -> NodeId {
-        CellsService.node_id(tree.file, self.enclosing(tree, at))
+        node_cell(tree, self.enclosing(tree, at))
     }
 
     fn scope_owner(
@@ -55,11 +55,12 @@ impl<I: ryo_language::Instruments> ScopeLookupServicePort for ScopeLookupService
         self.instruments.measure_leaf(
             ryo_language::PointName::from(concat!(
                 module_path!(),
-                "::ScopeLookupService.scope_owner"
+                stringify!(::),
+                stringify!(ScopeLookupService.scope_owner)
             )),
             || {
                 if is_root(tree, at) == Rootness::Root {
-                    CellsService.node_id(tree.file, at)
+                    node_cell(tree, at)
                 } else {
                     self.owner(tree, at)
                 }

@@ -14,7 +14,12 @@ impl RowProvider for Provider {
         crate::support::contract::FixtureLanguage::linked(kit)
             .map_err(|error| ReplayError::new(error.to_string()))
     }
-    fn expected(selection: Relation, _file: Option<&str>) -> Result<Vec<Vec<Cell>>, ReplayError> {
+    fn expected(selection: Relation, file: Option<&str>) -> Result<Vec<Vec<Cell>>, ReplayError> {
+        if let Some(shown) = file
+            && let Some(expected) = super::relations::lookup_expected(selection, shown)
+        {
+            return Ok(expected.rows);
+        }
         catalog_fixtures()
             .into_iter()
             .find(|fixture| fixture.relation == selection)
@@ -83,6 +88,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         "ryo_go::domain::fact_notes::service::FactNotesService.noted"
     );
     register_file_rows(&mut suite, &root)?;
+    register_lookups(&mut suite, &root)?;
     register_syntax_passes(&mut suite, &root)?;
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         Entry at "ryo_go::domain::modfile::service::ModfileService.read" => ("modfile.read", "entry", "input.go.mod", "entry/go.mod"),
@@ -193,6 +199,18 @@ fn register_file_rows(suite: &mut Suite, root: &Path) -> Result<(), ReplayError>
         ScopeRows as Scope at "ryo_go::domain::scopes::service::ScopeWriter.scope_rows" => ("rows.scope", "scope", "input.go"),
         ReferenceRows as Reference at "ryo_go::domain::slots::service::SlotsService.reference_rows" => ("rows.reference", "reference", "input.go"),
         ResolvesRows as Resolves at "ryo_go::domain::specs::service::ResolutionWriter.resolves_rows" => ("rows.resolves", "resolves", "input.go"),
+    );
+    Ok(())
+}
+
+/// Select one leaf through its production relation and compare complete decoded rows.
+fn register_lookups(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
+    ryo_replay::row_cases!(suite,root,Provider,Relation;
+        FieldsService as Defines at "ryo_go::domain::fields::service::FieldsService.field_type" => ("fields.field_type", "fields", "input.go"),
+        ScopeLookupService as Scope at "ryo_go::domain::scope_lookup::service::ScopeLookupService.scope_owner" => ("scope_lookup.scope_owner", "scope_lookup", "input.go"),
+        SignatureLookupService as Function at "ryo_go::domain::signature_lookup::service::SignatureLookupService.signature" => ("signature_lookup.signature", "signature_lookup", "input.go"),
+        SpecLookupService as Resolves at "ryo_go::domain::spec_lookup::service::SpecLookupService.holder" => ("spec_lookup.holder", "spec_lookup", "input.go"),
+        StringTokenService as StringLiteral at "ryo_go::domain::string_token::service::StringTokenService.string_token" => ("string_token.string_token", "string_token", "input.go"),
     );
     Ok(())
 }

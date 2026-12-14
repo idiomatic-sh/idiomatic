@@ -1,0 +1,31 @@
+corpus_revision = "8d6390c794e925d319cd70ebb251a6aa98572ab3"
+engine_revision = "8d6390c794e925d319cd70ebb251a6aa98572ab3"
+producer = "Hand-authored Go traversal fixture. An interface declares one method with no result or parameter fields."
+
+[[files]]
+path = "input.go"
+roles = ["input"]
+sha256 = "4ec008a9e84c60cd6e49afea664c08231c6695067c22b49bb35392c622257073"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "0f6230c652298b4607d3e965ba60c2e19b04a703e77dee4353fad93a793a84cc"
+
+[components]
+"fields.field_type" = "src/domain/fields/service.rs"
+
+[operations]
+"fields.field_type" = 1
+
+[entry_clocks]
+"fields.field_type" = "ryo_go::domain::fields::service::FieldsService.field_type"
+
+[expected_outputs]
+"fields.field_type" = ["decoded-rows"]
+
+[[points]]
+operation = "fields.field_type"
+point = "ryo_go::domain::fields::service::FieldsService.field_type"
+calls = 1
+counts = {}

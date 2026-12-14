@@ -27,13 +27,15 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 #[test]
 fn succeeds() {
     check(&super::factory::new(QuietKit));
+    run(CASES, Word::Succeeds, |source| Ok(subject(source)));
+}
+
+fn subject(source: Input) -> Value {
     let service = super::factory::new(QuietKit);
-    run(CASES, Word::Succeeds, |source| {
-        let table = tree_of(source);
-        let tree = walked(&table, source);
-        let literal = position(&tree, Kind::Node(Node::BasicLit), 0);
-        Ok(service.string_token(&tree, literal).is_some())
-    });
+    let table = tree_of(source);
+    let tree = walked(&table, source);
+    let literal = position(&tree, Kind::Node(Node::BasicLit), 0);
+    service.string_token(&tree, literal).is_some()
 }
 
 fn check(service: &impl StringTokenServicePort) {
