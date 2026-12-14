@@ -11,8 +11,7 @@ use crate::domain::manifests::collections::manifests::manifest_diagnostic::item:
 use crate::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem;
 use crate::domain::manifests::collections::manifests::source_dependency::item::SourceDependencyItem;
 use crate::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem;
-use crate::domain::manifests::interface::{GoManifests, LinksDemand, Manifests as _};
-use crate::domain::manifests::service::ManifestsService;
+use crate::domain::manifests::interface::{LinksDemand, Manifests};
 use crate::domain::modules::interface::{AssembleModules as _, Modules as _};
 use crate::domain::modules::service::ModulesService;
 use crate::domain::modules::types::{
@@ -22,6 +21,7 @@ use crate::domain::modules::types::{
 use crate::outbound::manifest_reading::interface::ManifestReadingPort;
 use crate::outbound::notes::errors::NotesError;
 use crate::outbound::notes::interface::NotesPort;
+use crate::types::GoManifests;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
     AbsenceCause, AnalyzedSource, FilePackage, FilePath, ManifestDiagnostic, ManifestName,
@@ -33,9 +33,9 @@ use ryo_language::{
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
 #[derive(Debug)]
-pub(super) struct ProjectUseCaseImpl<M, N, I, F> {
+pub(super) struct ProjectUseCaseImpl<D, M, N, I, F> {
     /// Source link demand and declared project basenames.
-    manifests: ManifestsService<I>,
+    manifests: D,
     /// Project link resolution over decoded notes.
     links: LinkResolver<I>,
     /// Assembly of ordered manifest lists.
@@ -50,8 +50,9 @@ pub(super) struct ProjectUseCaseImpl<M, N, I, F> {
     files: F,
 }
 
-impl<M, N, I: ryo_language::Instruments, F> ProjectUseCaseImpl<M, N, I, F>
+impl<D, M, N, I: ryo_language::Instruments, F> ProjectUseCaseImpl<D, M, N, I, F>
 where
+    D: Manifests + Send + Sync,
     M: ManifestReadingPort,
     N: NotesPort,
     F: ryo_language::Files + Send + Sync,
@@ -61,7 +62,7 @@ where
     pub(super) const fn new(
         instruments: I,
         files: F,
-        manifests: ManifestsService<I>,
+        manifests: D,
         links: LinkResolver<I>,
         assembler: ModuleAssembler<I>,
         manifest: M,
@@ -121,8 +122,9 @@ where
     }
 }
 
-impl<M, N, I: ryo_language::Instruments, F> ProjectUseCase for ProjectUseCaseImpl<M, N, I, F>
+impl<D, M, N, I: ryo_language::Instruments, F> ProjectUseCase for ProjectUseCaseImpl<D, M, N, I, F>
 where
+    D: Manifests + Send + Sync,
     M: ManifestReadingPort,
     N: NotesPort,
     F: ryo_language::Files + Send + Sync,
@@ -249,7 +251,10 @@ where
     }
 }
 
-impl<P: ProjectUseCase<Derived = Linked>> ryo_language::ManifestPlan<P> for GoManifests {
+impl<P> ryo_language::ManifestPlan<P> for GoManifests
+where
+    P: ProjectUseCase<Derived = Linked, PerFile = NoPerFileProject>,
+{
     type AnalyzedSource = AnalyzedSourceItem;
     type FilePackage = FilePackageItem;
     type ManifestDiagnostic = ManifestDiagnosticItem;

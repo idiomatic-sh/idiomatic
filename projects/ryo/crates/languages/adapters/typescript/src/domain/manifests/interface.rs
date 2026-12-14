@@ -18,9 +18,6 @@ pub(crate) trait Manifests {
     fn links_demand(&self, wanted: &[Relation]) -> LinksDemand;
 }
 
-/// Compile each manifest dispatch against the TypeScript project model.
-pub(crate) struct TypeScriptManifests;
-
 /// Static dispatch over the manifest adapters of one TypeScript project request.
 pub(crate) trait ManifestReaders: Send + Sync + 'static {
     /// Returns the static list of manifest file basenames claimed by these readers.

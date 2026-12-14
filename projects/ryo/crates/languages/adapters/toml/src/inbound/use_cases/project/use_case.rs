@@ -24,7 +24,7 @@ pub(super) struct ProjectUseCaseImpl<I, F> {
 impl<I, F> ProjectUseCaseImpl<I, F> {
     /// Bind the manifest classifier and instruments to the TOML project reader.
     #[must_use = "constructs the TOML project contract"]
-    pub(super) fn new(instruments: I, files: F) -> Self {
+    pub(super) const fn new(instruments: I, files: F) -> Self {
         Self { instruments, files }
     }
 }

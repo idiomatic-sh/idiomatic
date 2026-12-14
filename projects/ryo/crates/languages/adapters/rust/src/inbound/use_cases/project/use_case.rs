@@ -17,7 +17,6 @@ use crate::domain::manifests::collections::manifests::{
     package_dependency::item::PackageDependencyItem, workspace_member::item::WorkspaceMemberItem,
 };
 use crate::domain::manifests::interface::ManifestsServicePort;
-use crate::domain::manifests::interface::RustManifests;
 use crate::domain::module_tree::types::ModuleSegment;
 use crate::domain::package_index::interface::PackageIndex;
 use crate::domain::package_index::types::{IndexedProject, ListIndex};
@@ -37,6 +36,7 @@ use crate::outbound::notes::errors::NotesError;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::pattern_matching::interface::PatternMatchingPort;
 use crate::outbound::repository::interface::RepositoryPort;
+use crate::types::RustManifests;
 use crate::types::{ProjectInputs, RustPoint};
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{

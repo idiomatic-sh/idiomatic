@@ -23,3 +23,6 @@ impl From<GoPoint> for PointName {
         }
     }
 }
+
+/// Dispatch manifest readers for the Go project model.
+pub(crate) struct GoManifests;

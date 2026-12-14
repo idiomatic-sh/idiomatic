@@ -27,9 +27,6 @@ pub(crate) trait ReaderFactory: Send + Sync {
     );
 }
 
-/// Static manifest dispatch for the Python project model.
-pub(crate) struct PythonManifests;
-
 /// Collaborator ports injected into the Python project use case.
 pub(crate) struct ProjectPorts<R, C, N, I, F> {
     /// Determines whether the request needs source links.

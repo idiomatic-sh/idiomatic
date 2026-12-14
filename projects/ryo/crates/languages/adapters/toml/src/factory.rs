@@ -70,7 +70,10 @@ where
 pub(crate) fn build_project<I>(
     instruments: I,
     files: impl ryo_language::Files + Send + Sync + 'static,
-) -> impl ryo_language::project::interface::ProjectUseCase
+) -> impl ryo_language::project::interface::ProjectUseCase<
+    Derived = (),
+    PerFile = ryo_language::NoPerFileProject,
+>
 where
     I: Instruments,
 {

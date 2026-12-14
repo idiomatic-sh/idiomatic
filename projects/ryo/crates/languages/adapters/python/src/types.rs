@@ -136,3 +136,6 @@ impl From<Settings> for ParseConfigurationIdentity<'static> {
         }
     }
 }
+
+/// Dispatch manifest readers for the Python project model.
+pub(crate) struct PythonManifests;

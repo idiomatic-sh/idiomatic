@@ -341,6 +341,7 @@ pub(crate) fn build_project<I>(
     instruments: I,
     files: impl ryo_language::Files + Send + Sync + 'static,
 ) -> impl ProjectUseCase<Derived = crate::domain::links::types::Linked>
++ ryo_language::project::interface::PerFileProject
 where
     I: Instruments,
 {
@@ -496,7 +497,7 @@ where
         crate::domain::language::constants::NAME,
         walk: walk,
         project: project,
-        manifests: crate::inbound::use_cases::project::service::PythonManifests,
+        manifests: crate::types::PythonManifests,
         dictionaries: dictionaries,
         instruments: instruments,
         register: registrar,

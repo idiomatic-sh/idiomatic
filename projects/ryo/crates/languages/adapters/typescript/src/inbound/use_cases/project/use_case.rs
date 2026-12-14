@@ -10,12 +10,13 @@ use crate::domain::manifests::collections::manifests::{
     package_dependency::item::PackageDependencyItem, source_dependency::item::SourceDependencyItem,
     workspace_member::item::WorkspaceMemberItem,
 };
+use crate::domain::manifests::interface::ManifestReaders;
 use crate::domain::manifests::interface::{LinksDemand, Manifests};
-use crate::domain::manifests::interface::{ManifestReaders, TypeScriptManifests};
 use crate::domain::packages::interface::AssemblePackages;
 use crate::domain::packages::types::PackageSet;
 use crate::outbound::notes::interface::NotesPort;
 use crate::types::ProjectPorts;
+use crate::types::TypeScriptManifests;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
     AbsenceCause, FilePath, ManifestName, ManifestReader, NoPerFileProject, PrimaryFileRole,

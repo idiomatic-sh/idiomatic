@@ -342,7 +342,7 @@ where
         NAME,
         walk: walk,
         project: project,
-        manifests: crate::domain::manifests::interface::TypeScriptManifests,
+        manifests: crate::types::TypeScriptManifests,
         dictionaries: dictionaries,
         instruments: instruments,
         register: registrar,

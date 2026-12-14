@@ -46,3 +46,6 @@ pub(crate) struct ProjectPorts<R, N, M, P, C, L, X, F> {
     /// Worker-bound manifest classifier.
     pub(crate) files: F,
 }
+
+/// Dispatch manifest readers for the TypeScript project model.
+pub(crate) struct TypeScriptManifests;

@@ -1,10 +1,11 @@
 //! The `project` use case implementing `ryo_language::project::interface::ProjectUseCase`.
 
-use super::service::{ProjectPorts, PythonManifests, ReadPackages, ReaderFactory};
+use super::service::{ProjectPorts, ReadPackages, ReaderFactory};
 use crate::domain::fact_notes::types::Note;
 use crate::domain::links::interface::ResolveLinks as _;
 use crate::domain::manifests::interface::{LinksDemand, Manifests as _};
 use crate::domain::project_namespace::interface::ProjectNamespace as _;
+use crate::types::PythonManifests;
 
 use crate::domain::links::types::Linked;
 use crate::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem;
@@ -503,7 +504,7 @@ where
 
 impl<P> ryo_language::ManifestPlan<P> for PythonManifests
 where
-    P: ProjectUseCase<Derived = Linked>,
+    P: ProjectUseCase<Derived = Linked> + PerFileProject,
 {
     type AnalyzedSource = AnalyzedSourceItem;
     type FilePackage = FilePackageItem;

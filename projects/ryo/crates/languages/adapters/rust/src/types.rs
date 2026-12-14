@@ -82,3 +82,6 @@ pub(crate) struct ProjectInputs<
     /// Open a repository for the requested root.
     pub(crate) open_repository: Open,
 }
+
+/// Dispatch manifest readers for the Rust project model.
+pub(crate) struct RustManifests;

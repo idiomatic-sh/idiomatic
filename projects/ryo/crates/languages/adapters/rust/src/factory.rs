@@ -451,7 +451,7 @@ where
         crate::domain::language::constants::NAME,
         walk: walk,
         project: project,
-        manifests: crate::domain::manifests::interface::RustManifests,
+        manifests: crate::types::RustManifests,
         dictionaries: dictionaries,
         instruments: instruments,
         register: registrar,

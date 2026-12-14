@@ -151,7 +151,7 @@ where
 pub(crate) fn build_project<I>(
     instruments: I,
     files: impl ryo_language::Files + Send + Sync + 'static,
-) -> impl ProjectUseCase<Derived = Linked>
+) -> impl ProjectUseCase<Derived = Linked, PerFile = ryo_language::NoPerFileProject>
 where
     I: Instruments,
 {
@@ -193,7 +193,7 @@ where
         crate::domain::language::constants::NAME,
         walk: walk,
         project: project,
-        manifests: crate::domain::manifests::interface::GoManifests,
+        manifests: crate::types::GoManifests,
         dictionaries: dictionaries,
         instruments: instruments,
         register: registrar,
