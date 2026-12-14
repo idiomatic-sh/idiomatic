@@ -67,6 +67,7 @@ fn check(service: &impl NodeCategoriesServicePort) {
 #[test]
 fn succeeds() {
     check(&super::factory::new(crate::fixtures::contract::QuietKit));
+    measures_child_selection_on_each_worker();
     run(CASES, Word::Succeeds, |node| Ok(subject(node)));
 }
 
@@ -118,7 +119,7 @@ where
     assert_eq!(storage.0.load(Ordering::SeqCst), 0);
 }
 
-#[test]
+/// Each linked item must use its worker recorder for child selection.
 fn measures_child_selection_on_each_worker() {
     verify_selection::<ryo_language::Assigns>(
         "assigns",

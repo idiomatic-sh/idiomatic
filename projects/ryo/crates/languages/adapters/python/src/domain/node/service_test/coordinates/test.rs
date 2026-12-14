@@ -32,10 +32,11 @@ fn subject(service: &impl NodeIndexServicePort, field: Input) -> Value {
 fn check(service: &impl NodeIndexServicePort) {
     assert_eq!(service.index_of(Position::from(3)), Count::from(3_usize));
     assert_eq!(service.field_code(Field::Targets), FieldCode::from(10_u16));
-    run(CASES, Word::Succeeds, |field| Ok(subject(service, field)));
 }
 
 #[test]
 fn succeeds() {
     check(&super::super::super::factory::new());
+    let service = super::super::super::factory::new();
+    run(CASES, Word::Succeeds, |field| Ok(subject(&service, field)));
 }
