@@ -6,6 +6,17 @@ use crate::domain::patterns::types::Pattern;
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ManifestPath(pub Box<str>);
 
+/// Borrow the parent directory, including the empty repository root.
+impl<'a> From<&'a ManifestPath> for crate::domain::patterns::types::Directory<'a> {
+    fn from(path: &'a ManifestPath) -> Self {
+        Self(
+            path.0
+                .rsplit_once(crate::domain::patterns::constants::SEPARATOR)
+                .map_or(super::constants::ROOT, |(directory, _)| directory),
+        )
+    }
+}
+
 /// A package's name, as the manifest writes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PackageName(pub Box<str>);

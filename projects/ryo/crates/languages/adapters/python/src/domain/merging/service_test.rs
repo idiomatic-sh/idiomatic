@@ -1,7 +1,6 @@
 //! The `merging` service's cases: the manifests of one directory are one package.
 
-use super::interface::Merging as _;
-use super::service::MergingService;
+use super::interface::MergingServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::packages::types::{
     Declared, ManifestPath, Naming, Package, PackageName, Reference, Requirement, Written,
@@ -46,8 +45,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-fn subject(manifests: Input) -> Value {
-    let found = manifests
+fn packages(manifests: Input) -> Vec<Package> {
+    manifests
         .iter()
         .map(|(path, name, requirements)| Package {
             manifest: ManifestPath((*path).into()),
@@ -77,8 +76,12 @@ fn subject(manifests: Input) -> Value {
                 overrides: Vec::new(),
             },
         })
-        .collect();
-    let lines: Vec<String> = MergingService::new(crate::fixtures::contract::QuietKit)
+        .collect()
+}
+
+fn subject(manifests: Input) -> Value {
+    let found = packages(manifests);
+    let lines: Vec<String> = super::factory::new(crate::fixtures::contract::QuietKit)
         .merged(found)
         .iter()
         .map(|package| {
@@ -101,5 +104,21 @@ fn subject(manifests: Input) -> Value {
 
 #[test]
 fn succeeds() {
+    check(&super::factory::new(crate::fixtures::contract::QuietKit));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// A named declaration takes precedence even when its path sorts after an anonymous one.
+fn check(service: &impl MergingServicePort) {
+    let inputs = packages(&[
+        ("z/pyproject.toml", "other", &["c"]),
+        ("a/Pipfile", "", &["a", "b"]),
+        ("a/pyproject.toml", "app", &["b"]),
+        ("empty/pyproject.toml", "", &[]),
+    ]);
+    let expected = packages(&[
+        ("a/pyproject.toml", "app", &["b", "a"]),
+        ("z/pyproject.toml", "other", &["c"]),
+    ]);
+    assert_eq!(service.merged(inputs), expected);
 }

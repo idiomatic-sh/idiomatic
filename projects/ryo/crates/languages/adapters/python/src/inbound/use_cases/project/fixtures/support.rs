@@ -1,6 +1,6 @@
 //! Shared test fixtures for `project` use case tests: zero-erasure reader factories and row collectors.
 
-use crate::domain::links::{interface::Links as _, service::LinksService, types::Linked};
+use crate::domain::links::types::Linked;
 use crate::domain::packages::types::MetadataDemand;
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::project::factory as project_factory;
@@ -86,61 +86,41 @@ impl ReaderFactory for EmptyReaders {
     }
 }
 
-/// Builds the project use case using the PEP 621 adapter alone.
-pub(in crate::inbound::use_cases::project) fn pep_contract()
--> impl ProjectUseCase<Derived = Linked> + PerFileProject {
+/// Bind the selected manifest readers and import resolver through the project factory.
+pub(super) fn project_contract(
+    readers: impl ReaderFactory,
+    links: impl crate::domain::links::interface::LinksServicePort + Send + Sync,
+) -> impl ProjectUseCase<Derived = Linked> + PerFileProject {
     project_factory::new(ProjectPorts {
-        manifests: crate::domain::manifests::service::ManifestsService::new(QuietKit),
-        links: LinksService.resolver(QuietKit),
-        namespace: crate::domain::project_namespace::service::ProjectNamespaceService::new(
-            QuietKit,
-        ),
-        merging: crate::domain::merging::service::MergingService::new(QuietKit),
+        manifests: crate::domain::manifests::factory::new(QuietKit),
+        links,
+        namespace: crate::domain::project_namespace::factory::new(QuietKit),
+        merging: crate::domain::merging::factory::new(QuietKit),
         files: ryo_language::factory::new(QuietKit).files(),
         project_context: ryo_language::factory::new(QuietKit).context(),
-        readers: PepReaders,
+        readers,
         module_context: filesystem(QuietKit),
         notes: postcard(QuietKit),
         instruments: QuietKit,
     })
+}
+
+/// Builds the project use case using the PEP 621 adapter alone.
+pub(in crate::inbound::use_cases::project) fn pep_contract()
+-> impl ProjectUseCase<Derived = Linked> + PerFileProject {
+    project_contract(PepReaders, crate::domain::links::factory::new(QuietKit))
 }
 
 /// Builds the project use case using `ManifestReadingFake` alone.
 pub(in crate::inbound::use_cases::project) fn fake_contract()
 -> impl ProjectUseCase<Derived = Linked> + PerFileProject {
-    project_factory::new(ProjectPorts {
-        manifests: crate::domain::manifests::service::ManifestsService::new(QuietKit),
-        links: LinksService.resolver(QuietKit),
-        namespace: crate::domain::project_namespace::service::ProjectNamespaceService::new(
-            QuietKit,
-        ),
-        merging: crate::domain::merging::service::MergingService::new(QuietKit),
-        files: ryo_language::factory::new(QuietKit).files(),
-        project_context: ryo_language::factory::new(QuietKit).context(),
-        readers: FakeReaders,
-        module_context: filesystem(QuietKit),
-        notes: postcard(QuietKit),
-        instruments: QuietKit,
-    })
+    project_contract(FakeReaders, crate::domain::links::factory::new(QuietKit))
 }
 
 /// Builds the project use case with no manifest readers.
 pub(in crate::inbound::use_cases::project) fn empty_contract()
 -> impl ProjectUseCase<Derived = Linked> + PerFileProject {
-    project_factory::new(ProjectPorts {
-        manifests: crate::domain::manifests::service::ManifestsService::new(QuietKit),
-        links: LinksService.resolver(QuietKit),
-        namespace: crate::domain::project_namespace::service::ProjectNamespaceService::new(
-            QuietKit,
-        ),
-        merging: crate::domain::merging::service::MergingService::new(QuietKit),
-        files: ryo_language::factory::new(QuietKit).files(),
-        project_context: ryo_language::factory::new(QuietKit).context(),
-        readers: EmptyReaders,
-        module_context: filesystem(QuietKit),
-        notes: postcard(QuietKit),
-        instruments: QuietKit,
-    })
+    project_contract(EmptyReaders, crate::domain::links::factory::new(QuietKit))
 }
 
 /// Counts emitted rows and collects partial causes.

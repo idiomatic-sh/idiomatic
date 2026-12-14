@@ -1,7 +1,7 @@
 //! Manifest reading for the Python project use case, from classifying demand through collecting adapter results.
 
 use crate::domain::links::types::Linked;
-use crate::domain::merging::interface::Merging as _;
+use crate::domain::merging::interface::MergingServicePort;
 use crate::domain::packages::types::{
     FileValidation, ManifestPath, ManifestValidations, MetadataDemand, Package, PackageSet,
     PythonManifestRefusal, Reason as Said,
@@ -28,15 +28,15 @@ pub(crate) trait ReaderFactory: Send + Sync {
 }
 
 /// Collaborator ports injected into the Python project use case.
-pub(crate) struct ProjectPorts<R, C, N, I, F, P> {
+pub(crate) struct ProjectPorts<R, C, N, I, F, P, M, L, S, G> {
     /// Determines whether the request needs source links.
-    pub(crate) manifests: crate::domain::manifests::service::ManifestsService<I>,
+    pub(crate) manifests: M,
     /// Project link resolution over decoded notes.
-    pub(crate) links: crate::domain::links::types::LinkResolver<I>,
+    pub(crate) links: L,
     /// Resolves namespace memberships for grouped and per-file project requests.
-    pub(crate) namespace: crate::domain::project_namespace::service::ProjectNamespaceService<I>,
+    pub(crate) namespace: S,
     /// Groups declarations by manifest directory.
-    pub(crate) merging: crate::domain::merging::service::MergingService<I>,
+    pub(crate) merging: G,
     /// File classification, bound at provider construction.
     pub(crate) files: F,
     /// Looks up observed paths and supplies the corresponding receipt.
@@ -60,9 +60,10 @@ pub(super) struct ReadPackages {
     pub(super) consulted: Vec<ProjectDependency>,
 }
 
-impl<R, C, N, I, F, P> ProjectPorts<R, C, N, I, F, P>
+impl<R, C, N, I, F, P, M, L, S, G> ProjectPorts<R, C, N, I, F, P, M, L, S, G>
 where
     F: ryo_language::FilesServicePort + Send + Sync,
+    G: MergingServicePort + Send + Sync,
     R: ReaderFactory,
     I: Instruments,
 {

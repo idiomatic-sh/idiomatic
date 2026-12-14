@@ -3,7 +3,7 @@
 use super::constants::{
     DIRECTORY_SUFFIX, INIT_SUFFIX, MODULE_SUFFIX, STUB_INIT_SUFFIX, STUB_SUFFIX,
 };
-use super::interface::ProjectNamespace;
+use super::interface::ProjectNamespaceServicePort;
 use std::collections::{BTreeMap, BTreeSet};
 
 use ryo_language::{FileId, FilePath, NameText};
@@ -161,20 +161,20 @@ fn classify(
 
 /// The `project_namespace` concept's implementation.
 #[derive(Debug)]
-pub(crate) struct ProjectNamespaceService<I> {
+pub(super) struct ProjectNamespaceService<I> {
     /// Kit bound to the linked project.
     instruments: I,
 }
 
-impl<I> ProjectNamespaceService<I> {
+impl<I: ryo_language::Instruments> ProjectNamespaceService<I> {
     /// Bind the project kit before either file or project resolution.
     #[must_use = "returns the namespace resolver"]
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectNamespace for ProjectNamespaceService<I> {
+impl<I: ryo_language::Instruments> ProjectNamespaceServicePort for ProjectNamespaceService<I> {
     fn imported_roots(&self, notes: &[Option<Note>]) -> Vec<ImportedRoot> {
         let mut roots = BTreeSet::new();
         for (number, note) in notes.iter().enumerate() {

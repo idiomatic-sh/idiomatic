@@ -1,6 +1,12 @@
 //! Scenarios covering source-link resolution, batched entry observations, and per-file row parity.
 
-use super::support::{empty_contract, fake_contract};
+use super::support::{FakeReaders, empty_contract, fake_contract, project_contract};
+use crate::domain::fact_notes::types::{ImportSpelling, Note};
+use crate::domain::links::{
+    interface::LinksServicePort,
+    types::{Link, Linked},
+};
+use crate::domain::packages::types::PackageSet;
 use crate::domain::project_namespace::types::{EntryKind, MembershipState};
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::projects::notes_of;
@@ -115,6 +121,51 @@ fn shown_namespace_rows(
     out
 }
 
+/// Count resolutions without changing the Python import policy.
+struct RecordingLinks<'a, L> {
+    /// The selected import resolver.
+    inner: L,
+    /// Calls observed by the project test.
+    calls: &'a AtomicUsize,
+}
+
+impl<L: LinksServicePort> LinksServicePort for RecordingLinks<'_, L> {
+    fn linked(&self, files: &[FilePath], notes: &[Option<Note>], packages: PackageSet) -> Linked {
+        let _previous = self.calls.fetch_add(1, Ordering::Relaxed);
+        self.inner.linked(files, notes, packages)
+    }
+}
+
+/// Both graphs must link the written alias to the second file with the original byte span.
+fn check_links(
+    contract: &impl ryo_language::project::interface::ProjectUseCase<Derived = Linked>,
+    request: &ProjectRequest<'_>,
+) -> String {
+    let resolved = match contract.resolve(request) {
+        Ok(resolved) => resolved,
+        Err(error) => return format!("err:{error:?}"),
+    };
+    assert_eq!(
+        resolved.derived.analyzed,
+        [FileId::from(0), FileId::from(1)]
+    );
+    assert_eq!(
+        resolved.derived.dependencies,
+        [Link {
+            source: FileId::from(0),
+            target: FileId::from(1),
+            start: ryo_language::Offset::from(7),
+            end: ryo_language::Offset::from(8),
+            written: ImportSpelling("b".into()),
+        }]
+    );
+    format!(
+        "{}|{}",
+        resolved.derived.analyzed.len(),
+        resolved.derived.dependencies.len()
+    )
+}
+
 /// Verifies Python files are examined when a link relation is requested.
 pub(in super::super) fn python_files_examined_for_links() -> String {
     let contract = fake_contract();
@@ -144,15 +195,19 @@ pub(in super::super) fn python_files_examined_for_links() -> String {
         notes: &notes,
         wanted: &wanted,
     };
-    let resolved = match contract.resolve(&request) {
-        Ok(resolved) => resolved,
-        Err(error) => return format!("err:{error:?}"),
-    };
-    format!(
-        "{}|{}",
-        resolved.derived.analyzed.len(),
-        resolved.derived.dependencies.len()
-    )
+    let calls = AtomicUsize::new(0);
+    let observed = project_contract(
+        FakeReaders,
+        RecordingLinks {
+            inner: crate::domain::links::factory::new(QuietKit),
+            calls: &calls,
+        },
+    );
+    let ordinary = check_links(&contract, &request);
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    assert_eq!(check_links(&observed, &request), "2|1");
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    ordinary
 }
 
 /// Verifies batched namespace observations match the project receipt and `file_entries`.

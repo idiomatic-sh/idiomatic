@@ -2,11 +2,10 @@
 
 use super::service::{ProjectPorts, ReadPackages, ReaderFactory};
 use crate::domain::fact_notes::types::Note;
-use crate::domain::links::interface::ResolveLinks as _;
-use crate::domain::manifests::interface::{LinksDemand, Manifests as _};
-use crate::domain::project_namespace::interface::ProjectNamespace as _;
+use crate::domain::manifests::interface::LinksDemand;
 use crate::types::PythonManifests;
 
+use crate::domain::links::interface::LinksServicePort;
 use crate::domain::links::types::Linked;
 use crate::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem;
 use crate::domain::manifests::collections::manifests::file_package::item::FilePackageItem;
@@ -16,6 +15,9 @@ use crate::domain::manifests::collections::manifests::package_dependency::item::
 use crate::domain::manifests::collections::manifests::project_namespace_membership::item::ProjectNamespaceMembershipItem;
 use crate::domain::manifests::collections::manifests::source_dependency::item::SourceDependencyItem;
 use crate::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem;
+use crate::domain::manifests::interface::ManifestsServicePort;
+use crate::domain::merging::interface::MergingServicePort;
+use crate::domain::project_namespace::interface::ProjectNamespaceServicePort;
 use crate::domain::project_namespace::types::{
     EntryKind, EntryPresence, EntryShape, MembershipState,
 };
@@ -33,15 +35,19 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(super) struct ProjectUseCaseImpl<R, C, N, I, F, P> {
+pub(super) struct ProjectUseCaseImpl<R, C, N, I, F, P, M, L, S, G> {
     /// Injected collaborators for manifest reading, module context, notes, and measurement.
-    ports: ProjectPorts<R, C, N, I, F, P>,
+    ports: ProjectPorts<R, C, N, I, F, P, M, L, S, G>,
 }
 
-impl<R, C, N, I, F, P> ProjectUseCaseImpl<R, C, N, I, F, P>
+impl<R, C, N, I, F, P, M, L, S, G> ProjectUseCaseImpl<R, C, N, I, F, P, M, L, S, G>
 where
     F: ryo_language::FilesServicePort + Send + Sync,
     P: ryo_language::ProjectContextServicePort + Send + Sync,
+    L: LinksServicePort + Send + Sync,
+    M: ManifestsServicePort + Send + Sync,
+    S: ProjectNamespaceServicePort + Send + Sync,
+    G: MergingServicePort + Send + Sync,
     R: ReaderFactory,
     C: ModuleContextPort,
     N: NotesPort,
@@ -49,7 +55,7 @@ where
 {
     /// Builds `ProjectUseCaseImpl` from its injected ports.
     #[must_use = "returns a value that should be used by the caller"]
-    pub(super) const fn new(ports: ProjectPorts<R, C, N, I, F, P>) -> Self {
+    pub(super) const fn new(ports: ProjectPorts<R, C, N, I, F, P, M, L, S, G>) -> Self {
         Self { ports }
     }
 
@@ -168,10 +174,15 @@ fn search_roots(scope: &ProjectSearchScope) -> Option<&[FilePath]> {
     }
 }
 
-impl<R, C, N, I, F, P> PerFileProject for ProjectUseCaseImpl<R, C, N, I, F, P>
+impl<R, C, N, I, F, P, M, L, S, G> PerFileProject
+    for ProjectUseCaseImpl<R, C, N, I, F, P, M, L, S, G>
 where
     F: ryo_language::FilesServicePort + Send + Sync,
     P: ryo_language::ProjectContextServicePort + Send + Sync,
+    L: LinksServicePort + Send + Sync,
+    M: ManifestsServicePort + Send + Sync,
+    S: ProjectNamespaceServicePort + Send + Sync,
+    G: MergingServicePort + Send + Sync,
     R: ReaderFactory,
     C: ModuleContextPort,
     N: NotesPort,
@@ -290,10 +301,15 @@ where
     }
 }
 
-impl<R, C, N, I, F, P> ProjectUseCase for ProjectUseCaseImpl<R, C, N, I, F, P>
+impl<R, C, N, I, F, P, M, L, S, G> ProjectUseCase
+    for ProjectUseCaseImpl<R, C, N, I, F, P, M, L, S, G>
 where
     F: ryo_language::FilesServicePort + Send + Sync,
     P: ryo_language::ProjectContextServicePort + Send + Sync,
+    L: LinksServicePort + Send + Sync,
+    M: ManifestsServicePort + Send + Sync,
+    S: ProjectNamespaceServicePort + Send + Sync,
+    G: MergingServicePort + Send + Sync,
     R: ReaderFactory,
     C: ModuleContextPort,
     N: NotesPort,

@@ -171,5 +171,67 @@ fn subject(given: Input) -> &'static str {
 
 #[test]
 fn succeeds() {
+    check(&super::super::super::factory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// Grouped and per-file imports retain file identity through candidate pruning and observation.
+fn check(service: &impl super::super::super::interface::ProjectNamespaceServicePort) {
+    use crate::domain::fact_notes::types::{
+        DottedPath, ImportForm, ImportNote, ImportSpelling, Level, Note,
+    };
+    use crate::domain::project_namespace::types::{
+        EntryKind, EntryPresence, EntryShape, MembershipState, NamespaceMembership,
+        NamespaceMemberships,
+    };
+    use ryo_language::{FileId, Offset};
+    use std::collections::BTreeSet;
+    let note = Note {
+        imports: vec![ImportNote {
+            form: ImportForm::Module,
+            level: Level(0),
+            path: DottedPath("pkg".into()),
+            start: Offset::from(7),
+            end: Offset::from(10),
+            text: ImportSpelling("pkg".into()),
+        }],
+    };
+    let file = FileId::from(1);
+    let roots = [super::fixtures::root(1, "pkg")];
+    assert_eq!(
+        service.imported_roots_of(file, &note),
+        BTreeSet::from(roots.clone())
+    );
+    assert_eq!(service.imported_roots(&[None, Some(note)]), roots);
+    let search = [super::fixtures::path("src")];
+    let candidates = ["src/pkg", "src/pkg.py", "src/pkg.pyi"].map(super::fixtures::path);
+    assert_eq!(
+        service.candidates(Some(&search), &roots, |_| Some(EntryPresence::Absent)),
+        candidates
+    );
+    let expected = NamespaceMemberships {
+        rows: vec![NamespaceMembership {
+            file,
+            root: "pkg".into(),
+            path: "pkg".into(),
+            state: MembershipState::Present,
+            kind: EntryKind::Module,
+        }],
+        incomplete_notes: vec![FileId::from(0)],
+    };
+    assert_eq!(
+        service.memberships(
+            Some(&search),
+            &roots,
+            vec![FileId::from(0)],
+            |path, shape| {
+                Some(EntryPresence::from(
+                    shape == EntryShape::File && path.as_ref() == "src/pkg.pyi",
+                ))
+            }
+        ),
+        expected
+    );
 }

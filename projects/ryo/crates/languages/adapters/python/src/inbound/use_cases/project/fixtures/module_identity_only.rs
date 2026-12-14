@@ -2,7 +2,6 @@
 //!
 //! The case `module_identity_only_preserves_inputs_without_projecting_or_validating`.
 
-use crate::domain::links::{interface::Links as _, service::LinksService};
 use crate::domain::packages::types::MetadataDemand;
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::project::factory as project_factory;
@@ -66,12 +65,10 @@ pub(crate) fn module_identity_only_preserves_inputs_without_projecting_or_valida
         crate::outbound::module_context::factory::filesystem(QuietKit),
     );
     let contract = project_factory::new(ProjectPorts {
-        manifests: crate::domain::manifests::service::ManifestsService::new(QuietKit),
-        links: LinksService.resolver(QuietKit),
-        namespace: crate::domain::project_namespace::service::ProjectNamespaceService::new(
-            QuietKit,
-        ),
-        merging: crate::domain::merging::service::MergingService::new(QuietKit),
+        manifests: crate::domain::manifests::factory::new(QuietKit),
+        links: crate::domain::links::factory::new(QuietKit),
+        namespace: crate::domain::project_namespace::factory::new(QuietKit),
+        merging: crate::domain::merging::factory::new(QuietKit),
         files: ryo_language::factory::new(QuietKit).files(),
         project_context: ryo_language::factory::new(QuietKit).context(),
         readers: NoProjectionFactory {

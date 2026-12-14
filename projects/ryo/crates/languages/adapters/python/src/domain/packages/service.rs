@@ -127,15 +127,6 @@ impl Packages for PackagesService {
         Specifier(rest.trim_matches(PARENTHESES).trim().into())
     }
 
-    fn directory_of<'a>(&self, manifest: &'a ManifestPath) -> Directory<'a> {
-        Directory(
-            manifest
-                .0
-                .rsplit_once(SEPARATOR)
-                .map_or(ROOT, |(directory, _)| directory),
-        )
-    }
-
     fn locating(&self, directory: Directory<'_>, relative: PatternPart<'_>) -> Reference {
         let mut parts: Vec<&str> = directory
             .0
@@ -257,19 +248,20 @@ impl<I: ryo_language::Instruments> super::interface::ReadPackages
         let mut rows = Vec::new();
         for (place, file) in files.iter().enumerate() {
             let path = ManifestPath(file.as_ref().into());
-            let mut directory = PackagesService.directory_of(&path);
-            let owner =
-                loop {
-                    if let Some(package) = packages.packages.iter().find(|package| {
-                        PackagesService.directory_of(&package.manifest) == directory
-                    }) {
-                        break Some(package);
-                    }
-                    if directory.0.is_empty() {
-                        break None;
-                    }
-                    directory = above(directory);
-                };
+            let mut directory = Directory::from(&path);
+            let owner = loop {
+                if let Some(package) = packages
+                    .packages
+                    .iter()
+                    .find(|package| Directory::from(&package.manifest) == directory)
+                {
+                    break Some(package);
+                }
+                if directory.0.is_empty() {
+                    break None;
+                }
+                directory = above(directory);
+            };
             if let Some(package) = owner
                 && let Some(manifest) = PackagesService.file_of(files, &package.manifest)
             {
@@ -296,7 +288,7 @@ impl crate::domain::patterns::interface::WorkspaceEntry for Package {
         &self.manifest
     }
     fn directory(&self) -> Directory<'_> {
-        PackagesService.directory_of(&self.manifest)
+        Directory::from(&self.manifest)
     }
     fn members(&self) -> &[Pattern] {
         &self.declared.members

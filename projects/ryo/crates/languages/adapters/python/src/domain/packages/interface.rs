@@ -37,10 +37,6 @@ pub(crate) trait Packages {
     #[must_use = "returns a value that should be used by the caller"]
     fn specifier_of(&self, requirement: &Written) -> Specifier;
 
-    /// The directory of a manifest: all of its path but the last part; empty for a manifest at the root.
-    #[must_use = "returns a value that should be used by the caller"]
-    fn directory_of<'a>(&self, manifest: &'a ManifestPath) -> Directory<'a>;
-
     /// The directory `relative` names from `directory`, as a requirement's reference: located when it stays inside the repository, else
     /// unresolvable.
     #[must_use = "returns a value that should be used by the caller"]

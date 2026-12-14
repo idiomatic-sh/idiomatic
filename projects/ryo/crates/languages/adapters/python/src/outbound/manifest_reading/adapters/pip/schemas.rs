@@ -299,7 +299,7 @@ fn collect(
         return;
     }
     state.seen.push(path.clone());
-    let directory = PackagesService.directory_of(path);
+    let directory = Directory::from(path);
     let kind = kind_of(path);
     for line in logical(text) {
         let line_text = NameText::from(line.0.as_str());

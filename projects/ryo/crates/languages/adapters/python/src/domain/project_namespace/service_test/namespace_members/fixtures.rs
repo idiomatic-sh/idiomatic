@@ -1,14 +1,13 @@
 //! The support of the group's tests.
 
-use super::super::super::interface::ProjectNamespace as _;
-use super::super::super::service::ProjectNamespaceService;
+use super::super::super::interface::ProjectNamespaceServicePort;
 use crate::domain::project_namespace::types::{
     EntryKind, EntryPresence, EntryShape, ImportedRoot, MembershipState,
 };
 use ryo_language::{FileId, FilePath};
 
-fn namespace() -> ProjectNamespaceService<crate::fixtures::contract::QuietKit> {
-    ProjectNamespaceService::new(crate::fixtures::contract::QuietKit)
+fn namespace() -> impl ProjectNamespaceServicePort {
+    crate::domain::project_namespace::factory::new(crate::fixtures::contract::QuietKit)
 }
 
 /// Adapt an observation written over booleans (is it a file, does it exist) to the typed callback.

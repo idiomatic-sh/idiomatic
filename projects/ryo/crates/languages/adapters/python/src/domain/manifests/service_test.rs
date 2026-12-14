@@ -1,7 +1,6 @@
 //! Unit cases for `ManifestsService`.
 
-use super::interface::{LinksDemand, Manifests as _};
-use super::service::ManifestsService;
+use super::interface::{LinksDemand, ManifestsServicePort};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use ryo_language::Relation;
 
@@ -31,10 +30,31 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(wanted: Input) -> Value {
-    ManifestsService::new(crate::fixtures::contract::QuietKit).links_demand(wanted)
+    super::factory::new(crate::fixtures::contract::QuietKit).links_demand(wanted)
 }
 
 #[test]
 fn succeeds() {
+    check(&super::factory::new(crate::fixtures::contract::QuietKit));
     run(CASES, Word::Succeeds, |wanted| Ok(subject(wanted)));
+}
+
+/// Request order and unrelated project relations cannot suppress a source request.
+fn check(service: &impl ManifestsServicePort) {
+    assert_eq!(
+        service.links_demand(&[Relation::FilePackage, Relation::SourceDependency]),
+        LinksDemand::Needed
+    );
+    assert_eq!(
+        service.links_demand(&[Relation::AnalyzedSource, Relation::ManifestDiagnostic]),
+        LinksDemand::Needed
+    );
+    assert_eq!(
+        service.links_demand(&[
+            Relation::ProjectNamespaceMembership,
+            Relation::ManifestDiagnostic
+        ]),
+        LinksDemand::Unneeded
+    );
+    assert_eq!(service.links_demand(&[]), LinksDemand::Unneeded);
 }

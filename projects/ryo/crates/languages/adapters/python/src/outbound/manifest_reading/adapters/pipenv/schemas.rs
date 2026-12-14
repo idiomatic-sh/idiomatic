@@ -177,7 +177,7 @@ pub(super) fn declared(
         }
     })?;
     Declared::try_from(ManifestSchema {
-        directory: PipenvDirectorySchema(PackagesService.directory_of(manifest).0.into()),
+        directory: PipenvDirectorySchema(Directory::from(manifest).0.into()),
         pipfile,
     })
 }

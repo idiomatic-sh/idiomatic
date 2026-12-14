@@ -11,6 +11,7 @@ use crate::domain::packages::types::Specifier;
 use crate::domain::patterns::constants::SEPARATOR;
 use crate::domain::patterns::interface::{MatchWorkspaces as _, Patterns as _};
 use crate::domain::patterns::service::PatternsService;
+use crate::domain::patterns::types::Directory;
 use crate::domain::patterns::types::PatternPart;
 
 use crate::domain::packages::types::{
@@ -38,8 +39,7 @@ fn targets_of<'a>(
 ) -> Vec<PackageTarget<'a>> {
     let in_directory = |location: &PackageLocation| {
         packages.packages.iter().find(|other| {
-            other.manifest != package.manifest
-                && PackagesService.directory_of(&other.manifest).0 == &*location.0
+            other.manifest != package.manifest && Directory::from(&other.manifest).0 == &*location.0
         })
     };
     let by_name = || {

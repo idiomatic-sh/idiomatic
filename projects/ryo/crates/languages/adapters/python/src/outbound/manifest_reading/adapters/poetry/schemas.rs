@@ -265,7 +265,7 @@ pub(super) fn declared(
         None => PoetrySchema::default(),
     };
     Declared::try_from(ManifestSchema {
-        directory: PoetryDirectorySchema(PackagesService.directory_of(manifest).0.into()),
+        directory: PoetryDirectorySchema(Directory::from(manifest).0.into()),
         poetry,
     })
 }

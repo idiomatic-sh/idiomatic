@@ -1,23 +1,23 @@
 //! The `manifests` service: the implementation of the concept's interface, with no IO and no ports.
 
-use super::interface::{LinksDemand, Manifests};
+use super::interface::{LinksDemand, ManifestsServicePort};
 use ryo_language::Relation;
 
 /// The `manifests` concept's implementation.
 #[derive(Clone, Debug)]
-pub(crate) struct ManifestsService<I> {
+pub(super) struct ManifestsService<I> {
     /// Kit chosen at project construction.
     instruments: I,
 }
 
-impl<I> ManifestsService<I> {
+impl<I: ryo_language::Instruments> ManifestsService<I> {
     /// Bind the kit selected by the project composition root.
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> Manifests for ManifestsService<I> {
+impl<I: ryo_language::Instruments> ManifestsServicePort for ManifestsService<I> {
     fn links_demand(&self, wanted: &[Relation]) -> LinksDemand {
         let mark = self
             .instruments

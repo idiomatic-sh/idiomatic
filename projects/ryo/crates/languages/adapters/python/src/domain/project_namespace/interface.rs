@@ -6,7 +6,7 @@ use ryo_language::{FileId, FilePath};
 use std::collections::BTreeSet;
 
 /// The `project_namespace` concept interface.
-pub(crate) trait ProjectNamespace {
+pub(crate) trait ProjectNamespaceServicePort {
     /// First components of absolute imports, retaining the importing file's identity.
     #[must_use = "returns a value that should be used by the caller"]
     fn imported_roots(&self, notes: &[Option<Note>]) -> Vec<ImportedRoot>;

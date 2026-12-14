@@ -32,7 +32,6 @@ use std::sync::Arc;
 
 use crate::types::{PythonSemantics, SemanticProvider};
 
-use crate::domain::links::{interface::Links as _, service::LinksService};
 use crate::domain::packages::types::MetadataDemand;
 use crate::inbound::use_cases::project::factory as project_factory;
 use crate::inbound::use_cases::project::service::{ProjectPorts, ReaderFactory};
@@ -462,12 +461,10 @@ where
     C: ryo_language::ProjectContextServicePort + Send + Sync + 'static,
 {
     project_factory::new(ProjectPorts {
-        manifests: crate::domain::manifests::service::ManifestsService::new(instruments.clone()),
-        links: LinksService.resolver(instruments.clone()),
-        namespace: crate::domain::project_namespace::service::ProjectNamespaceService::new(
-            instruments.clone(),
-        ),
-        merging: crate::domain::merging::service::MergingService::new(instruments.clone()),
+        manifests: crate::domain::manifests::factory::new(instruments.clone()),
+        links: crate::domain::links::factory::new(instruments.clone()),
+        namespace: crate::domain::project_namespace::factory::new(instruments.clone()),
+        merging: crate::domain::merging::factory::new(instruments.clone()),
         files: dependencies.files,
         project_context: dependencies.context,
         readers: PythonReaderFactory {

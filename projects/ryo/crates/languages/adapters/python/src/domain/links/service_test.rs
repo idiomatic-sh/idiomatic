@@ -1,9 +1,8 @@
 //! The `links` service's cases: where an import leads as Python's import system finds it, the module before a name, the package's own
 //! directories before the others', and a namespace package or a module outside the repository is no file and no doubt.
 
-use super::interface::{Links as _, ResolveLinks as _};
-use super::service::LinksService;
-use super::types::{FilePlace, ImportOutcome, Listing};
+use super::interface::LinksServicePort;
+use super::types::{FilePlace, ImportOutcome};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::fact_notes::types::{
     DottedPath, ImportForm, ImportNote, ImportSpelling, Level, Note,
@@ -121,19 +120,13 @@ fn subject((path, form, level, dotted): Input) -> Value {
         .iter()
         .map(|each| FilePath::from((*each).to_owned()))
         .collect();
-    let directories = LinksService.python_directories(&files);
-    let listing = Listing {
-        files: &files,
-        directories: &directories,
-    };
     let packages: Vec<PackageLocation> = PACKAGES
         .iter()
         .map(|each| PackageLocation((*each).into()))
         .collect();
-    let roots = LinksService.roots_for(listing, &packages, FilePlace(path));
-    LinksService.outcome(
-        listing,
-        &roots,
+    super::service::import_outcome(
+        &files,
+        &packages,
         FilePlace(path),
         &ImportNote {
             form,
@@ -148,6 +141,7 @@ fn subject((path, form, level, dotted): Input) -> Value {
 
 #[test]
 fn succeeds() {
+    check(&super::factory::new(crate::fixtures::contract::QuietKit));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 
     // Only the file with a decoded note counts as analyzed, even when it has no imports.
@@ -155,7 +149,7 @@ fn succeeds() {
         FilePath::from("missing.py".to_owned()),
         FilePath::from("empty.py".to_owned()),
     ];
-    let resolver = LinksService.resolver(crate::fixtures::contract::QuietKit);
+    let resolver = super::factory::new(crate::fixtures::contract::QuietKit);
     let found = resolver.linked(
         &files,
         &[None, Some(Note::default())],
@@ -164,4 +158,52 @@ fn succeeds() {
     assert_eq!(found.analyzed, [FileId::from(1_u32)]);
     assert_eq!(found.dependencies, []);
     assert_eq!(found.unresolved, []);
+}
+
+/// Keep alias spans and report only missing imports that belong to this project.
+fn check(service: &impl LinksServicePort) {
+    use super::types::{Link, Linked, UnlinkedImport, WrittenImport};
+    let files = ["app.py", "lib.py"].map(|path| FilePath::from(path.to_owned()));
+    let notes = [
+        Some(Note {
+            imports: vec![
+                ImportNote {
+                    form: ImportForm::Module,
+                    level: Level(0),
+                    path: DottedPath("lib".into()),
+                    start: Offset::from(7),
+                    end: Offset::from(15),
+                    text: ImportSpelling("lib as x".into()),
+                },
+                ImportNote {
+                    form: ImportForm::Module,
+                    level: Level(0),
+                    path: DottedPath("lib.gone".into()),
+                    start: Offset::from(23),
+                    end: Offset::from(31),
+                    text: ImportSpelling("lib.gone".into()),
+                },
+            ],
+        }),
+        None,
+    ];
+    let expected = Linked {
+        analyzed: vec![FileId::from(0)],
+        dependencies: vec![Link {
+            source: FileId::from(0),
+            target: FileId::from(1),
+            start: Offset::from(7),
+            end: Offset::from(15),
+            written: ImportSpelling("lib as x".into()),
+        }],
+        unresolved: vec![UnlinkedImport {
+            file: FileId::from(0),
+            written: WrittenImport("lib.gone".into()),
+        }],
+        ..Linked::default()
+    };
+    assert_eq!(
+        service.linked(&files, &notes, PackageSet::default()),
+        expected
+    );
 }

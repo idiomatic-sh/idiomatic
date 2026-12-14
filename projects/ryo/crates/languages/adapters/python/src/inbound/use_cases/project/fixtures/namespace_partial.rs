@@ -4,8 +4,7 @@
 
 use super::support::ReaderOutcome;
 use crate::domain::project_namespace::constants::UNKNOWN_CONTEXT;
-use crate::domain::project_namespace::interface::ProjectNamespace as _;
-use crate::domain::project_namespace::service::ProjectNamespaceService;
+use crate::domain::project_namespace::interface::ProjectNamespaceServicePort as _;
 use crate::domain::project_namespace::types::{
     EntryKind, EntryPresence, EntryShape, ImportedRoot, MembershipState,
 };
@@ -29,19 +28,20 @@ fn run_namespace_case(
         ryo_language::FilePath::from(String::from("src")),
         ryo_language::FilePath::from(String::from("lib")),
     ];
-    let namespace_memberships = ProjectNamespaceService::new(crate::fixtures::contract::QuietKit)
-        .memberships(Some(&search), &roots, vec![], |candidate, shape| {
-            let file = shape == EntryShape::File;
-            if candidate.as_ref().starts_with("lib/") && incomplete {
-                None
-            } else {
-                Some(EntryPresence::from(match candidate.as_ref() {
-                    "src/acme.py" => module && file,
-                    "src/acme" => directory && !file,
-                    _ => false,
-                }))
-            }
-        });
+    let namespace_memberships =
+        crate::domain::project_namespace::factory::new(crate::fixtures::contract::QuietKit)
+            .memberships(Some(&search), &roots, vec![], |candidate, shape| {
+                let file = shape == EntryShape::File;
+                if candidate.as_ref().starts_with("lib/") && incomplete {
+                    None
+                } else {
+                    Some(EntryPresence::from(match candidate.as_ref() {
+                        "src/acme.py" => module && file,
+                        "src/acme" => directory && !file,
+                        _ => false,
+                    }))
+                }
+            });
     let derived = crate::domain::links::types::Linked {
         namespace_memberships,
         ..Default::default()

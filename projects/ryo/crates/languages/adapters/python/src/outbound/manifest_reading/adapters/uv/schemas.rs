@@ -207,7 +207,7 @@ pub(super) fn declared(
         None => UvSchema::default(),
     };
     Ok(ManifestSchema {
-        directory: UvDirectorySchema(PackagesService.directory_of(manifest).0.into()),
+        directory: UvDirectorySchema(Directory::from(manifest).0.into()),
         uv,
     }
     .into())
