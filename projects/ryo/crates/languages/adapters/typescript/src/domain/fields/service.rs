@@ -1,4 +1,4 @@
-//! The `fields` service: implements `Fields` for TypeScript-ESTree property roles.
+//! Publish the names of TypeScript-ESTree property roles through `FieldsServicePort`.
 
 use super::interface::FieldsServicePort;
 use super::types::Field;
@@ -131,6 +131,7 @@ where
     I: Instruments,
 {
     fn names(&self) -> ryo_language::FieldNames {
+        // Keep the stable replay point used by saved field-name captures.
         let start = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
