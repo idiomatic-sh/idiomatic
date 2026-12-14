@@ -98,15 +98,17 @@ fn measured_dispatch() {
 #[test]
 fn supplied_readers_own_their_clocks() {
     assert_eq!(
-        measured_rows("package p\ntype T int\nvar x T\nfunc f(a int) {}\n"),
-        [2, 1, 1, 1]
+        measured_rows(
+            "//go:build linux\n\npackage p\ntype T int\nvar x T\nfunc f(a int) { y := \"a\"; y = a }\n"
+        ),
+        [2, 1, 1, 1, 1, 1, 5]
     );
-    assert_eq!(measured_rows("package p\n"), [1, 0, 0, 0]);
+    assert_eq!(measured_rows("package p\n"), [1, 0, 0, 0, 0, 0, 0]);
 }
 
-fn measured_rows(input: &str) -> [usize; 4] {
+fn measured_rows(input: &str) -> [usize; 7] {
     use crate::inbound::use_cases::walk::fixtures::Reader;
-    use ryo_language::{Function, Parameter, Resolves, Scope};
+    use ryo_language::{Assigns, Directive, Function, Parameter, Reference, Resolves, Scope};
     let scopes = ryo_replay::PointProbe::new(concat!(
         env!("CARGO_CRATE_NAME"),
         "::domain::scopes::service::ScopeWriter.scope_rows"
@@ -163,5 +165,38 @@ fn measured_rows(input: &str) -> [usize; 4] {
     let parameter = parameters
         .verify_once(|| production.reading::<Parameter>("input.go", input))
         .expect("production parameter writer");
-    [scope.rows, function.rows, resolves.rows, parameter.rows].map(usize::from)
+    let assignments = ryo_replay::PointProbe::new(concat!(
+        env!("CARGO_CRATE_NAME"),
+        "::domain::assignments::service::StatementWriter.statement_rows"
+    ));
+    let assignment_reader = reader(assignments.worker());
+    let assigns = assignments
+        .verify_once(|| assignment_reader.reading::<Assigns>("input.go", input))
+        .expect("selected assignment reader");
+    let constraints = ryo_replay::PointProbe::new(concat!(
+        env!("CARGO_CRATE_NAME"),
+        "::domain::constraints::service::DirectiveWriter.directive_rows"
+    ));
+    let directive_reader = reader(constraints.worker());
+    let directive = constraints
+        .verify_once(|| directive_reader.reading::<Directive>("input.go", input))
+        .expect("selected build constraint reader");
+    let slots = ryo_replay::PointProbe::new(concat!(
+        env!("CARGO_CRATE_NAME"),
+        "::domain::slots::service::SlotsService.reference_rows"
+    ));
+    let reference_reader = reader(slots.worker());
+    let reference = slots
+        .verify_once(|| reference_reader.reading::<Reference>("input.go", input))
+        .expect("selected reference reader");
+    [
+        scope.rows,
+        function.rows,
+        resolves.rows,
+        parameter.rows,
+        assigns.rows,
+        directive.rows,
+        reference.rows,
+    ]
+    .map(usize::from)
 }

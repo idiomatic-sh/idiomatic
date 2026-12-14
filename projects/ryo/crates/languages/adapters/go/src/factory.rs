@@ -200,11 +200,14 @@ where
         traversal.signatures.clone(),
         names.clone(),
     );
-    let resolutions =
-        crate::domain::specs::factory::new(projection_kit, traversal.specs.clone(), names.clone());
+    let resolutions = crate::domain::specs::factory::new(
+        projection_kit.clone(),
+        traversal.specs.clone(),
+        names.clone(),
+    );
     let assignments = || {
         assignments::factory::new(
-            instruments.clone(),
+            projection_kit.clone(),
             tokens.clone(),
             traversal.scopes.clone(),
         )
@@ -235,7 +238,7 @@ where
         directive: relations::directive::factory::new(
             instruments.clone(),
             views.clone(),
-            crate::domain::constraints::factory::new(instruments.clone()),
+            crate::domain::constraints::factory::new(projection_kit.clone()),
         ),
         entry: relations::entry::factory::new(instruments.clone(), views.clone(), names.clone()),
         function: function::factory::new(
@@ -256,7 +259,7 @@ where
             instruments.clone(),
             views.clone(),
             crate::domain::slots::factory::new(
-                instruments.clone(),
+                projection_kit.clone(),
                 names.clone(),
                 assignments(),
                 traversal,
