@@ -489,7 +489,7 @@ impl<E: LowerEnv> Lower for LowerService<E> {
 ///
 /// Two bindings can share a node in the merged plan.
 ///
-/// ```rust
+/// ```
 /// use ryo_operators::{PlanNodeId, StepNumber};
 /// use ryo_plan::{BindingNumber, lower::service::{node, step_nodes}};
 ///
