@@ -3,7 +3,7 @@
 use ryo_language::{ManifestName, PrimaryFileRole, SourcePath};
 
 /// Operations exposing the manifest names recognized by Rust.
-pub(crate) trait Manifests {
+pub(crate) trait ManifestsServicePort {
     /// Returns the manifest basenames recognized by the Rust project reader.
     fn names(&self) -> &'static [ManifestName];
     /// Classify an explicit file path against the manifest names this provider owns.

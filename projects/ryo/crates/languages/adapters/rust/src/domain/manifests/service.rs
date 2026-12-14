@@ -1,26 +1,26 @@
-//! Implementation of `Manifests`.
+//! Implementation of `ManifestsServicePort`.
 
-use super::interface::Manifests;
+use super::interface::ManifestsServicePort;
 use crate::domain::package_index::constants::MANIFESTS;
 use ryo_language::{Files, Instruments, ManifestName, PointName, PrimaryFileRole, SourcePath};
 
 /// Project manifest recognition bound to the selected worker.
 #[derive(Debug)]
-pub(crate) struct ManifestsService<'i, I, F> {
+pub(super) struct ManifestsService<I, F> {
     /// The kit selected by the provider.
-    instruments: &'i I,
+    instruments: I,
     /// Classifier selected by the project root.
     files: F,
 }
 
-impl<'i, I: Instruments, F: Files> ManifestsService<'i, I, F> {
+impl<I: Instruments, F: Files> ManifestsService<I, F> {
     /// Bind the project's measurements and the selected manifest file reader.
-    pub(crate) const fn new(instruments: &'i I, files: F) -> Self {
+    pub(super) const fn new(instruments: I, files: F) -> Self {
         Self { instruments, files }
     }
 }
 
-impl<I: Instruments, F: Files> Manifests for ManifestsService<'_, I, F> {
+impl<I: Instruments, F: Files> ManifestsServicePort for ManifestsService<I, F> {
     fn names(&self) -> &'static [ManifestName] {
         MANIFESTS
     }

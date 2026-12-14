@@ -34,7 +34,7 @@ pub(crate) struct Wrote {
 }
 
 /// In-memory project environment using `RepositoryFake` and `JobSchedulingFake`.
-pub(crate) struct FakeProjectPorts<M, P, C, N> {
+pub(crate) struct FakeProjectPorts<M, P, C, N, R> {
     /// Indexes retained repository files before linking.
     indexer: crate::CargoIndex<QuietKit>,
     /// Decides which project phases the request requires.
@@ -51,6 +51,8 @@ pub(crate) struct FakeProjectPorts<M, P, C, N> {
     context: ProjectContextService,
     /// Serial project link merger.
     merger: crate::CargoLinker<QuietKit>,
+    /// Classifier for Cargo manifest paths.
+    manifest_roles: R,
     /// Manifest parser adapter.
     pub(crate) manifest: M,
     /// In-memory files served by `RepositoryFake`.
@@ -67,13 +69,15 @@ pub(crate) struct FakeProjectPorts<M, P, C, N> {
     pub(crate) instruments: QuietKit,
 }
 
-impl<M, P, C, N> ProjectPorts for FakeProjectPorts<M, P, C, N>
+impl<M, P, C, N, R> ProjectPorts for FakeProjectPorts<M, P, C, N, R>
 where
+    R: crate::domain::manifests::interface::ManifestsServicePort + Send + Sync,
     M: ManifestPort,
     P: PatternMatchingPort,
     C: ConditionsPort,
     N: NotesPort,
 {
+    type ManifestRoles = R;
     type Manifest = M;
     type Matching = P;
     type Scheduler = JobSchedulingFake;
@@ -115,12 +119,10 @@ where
         &self.selector
     }
 
-    fn manifest_roles(&self) -> impl crate::domain::manifests::interface::Manifests {
-        crate::domain::manifests::service::ManifestsService::new(
-            self.instruments(),
-            ryo_language::FilesService::new(self.instruments()),
-        )
+    fn manifest_roles(&self) -> &Self::ManifestRoles {
+        &self.manifest_roles
     }
+
     type Paths = PathsService;
     fn paths(&self) -> &Self::Paths {
         &self.paths
@@ -422,6 +424,10 @@ pub(crate) fn project_ports(held: Vec<(&'static str, &'static str)>) -> impl Pro
         context: ProjectContextService,
         package_reader: crate::package_reader(QuietKit),
         merger: crate::link_merger(QuietKit),
+        manifest_roles: crate::domain::manifests::factory::new(
+            QuietKit,
+            ryo_language::author::concepts::files::factory::new(QuietKit),
+        ),
         manifest: toml(QuietKit),
         files,
         matching: globset(QuietKit),

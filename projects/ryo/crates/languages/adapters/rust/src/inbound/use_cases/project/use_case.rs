@@ -16,7 +16,7 @@ use crate::domain::manifests::collections::manifests::{
     manifest_diagnostic::item::ManifestDiagnosticItem,
     package_dependency::item::PackageDependencyItem, workspace_member::item::WorkspaceMemberItem,
 };
-use crate::domain::manifests::interface::Manifests as _;
+use crate::domain::manifests::interface::ManifestsServicePort;
 use crate::domain::module_tree::types::ModuleSegment;
 use crate::domain::package_index::interface::PackageIndex;
 use crate::domain::package_index::types::{IndexedProject, ListIndex};
@@ -74,8 +74,10 @@ struct ConsultedRead {
 
 /// Collaborator environment injected into `ProjectContract`.
 pub(crate) trait ProjectPorts: Send + Sync {
-    /// Classify manifests using the caller’s measuring kit.
-    fn manifest_roles(&self) -> impl crate::domain::manifests::interface::Manifests;
+    /// Classify manifests using the caller's measuring kit.
+    type ManifestRoles: ManifestsServicePort + Send + Sync;
+    /// Borrow the classifier bound when the project was linked.
+    fn manifest_roles(&self) -> &Self::ManifestRoles;
     /// Repository path semantics.
     type Paths: crate::domain::paths::interface::Paths + Send + Sync;
     /// Repository path semantics.

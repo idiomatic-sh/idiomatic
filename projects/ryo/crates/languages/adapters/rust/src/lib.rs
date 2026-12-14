@@ -239,7 +239,7 @@ where
 
 /// Production project environment wiring all Rust outbound adapters and the injected kit.
 #[derive(Debug)]
-struct RustProjectPorts<M, P, S, C, N, I>
+struct RustProjectPorts<M, P, S, C, N, I, R>
 where
     I: Instruments,
 {
@@ -259,6 +259,8 @@ where
     context: ProjectContextService,
     /// Serial project link merger.
     merger: CargoLinker<I>,
+    /// Classifier for Cargo manifest paths.
+    manifest_roles: R,
     /// Cargo manifest parser.
     manifest: M,
     /// Workspace glob matcher.
@@ -273,8 +275,9 @@ where
     instruments: I,
 }
 
-impl<M, P, S, C, N, I> ProjectPorts for RustProjectPorts<M, P, S, C, N, I>
+impl<M, P, S, C, N, I, R> ProjectPorts for RustProjectPorts<M, P, S, C, N, I, R>
 where
+    R: domain::manifests::interface::ManifestsServicePort + Send + Sync,
     M: ManifestPort,
     P: PatternMatchingPort,
     S: JobSchedulingPort,
@@ -282,6 +285,7 @@ where
     N: NotesPort,
     I: Instruments,
 {
+    type ManifestRoles = R;
     type Manifest = M;
     type Matching = P;
     type Scheduler = S;
@@ -321,12 +325,10 @@ where
         &self.selector
     }
 
-    fn manifest_roles(&self) -> impl domain::manifests::interface::Manifests {
-        domain::manifests::service::ManifestsService::new(
-            self.instruments(),
-            ryo_language::FilesService::new(self.instruments()),
-        )
+    fn manifest_roles(&self) -> &Self::ManifestRoles {
+        &self.manifest_roles
     }
+
     type Paths = PathsService;
     fn paths(&self) -> &Self::Paths {
         &self.paths
@@ -414,6 +416,10 @@ where
             context: ProjectContextService,
             package_reader: package_reader(instruments.clone()),
             merger: link_merger(instruments.clone()),
+            manifest_roles: domain::manifests::factory::new(
+                instruments.clone(),
+                ryo_language::author::concepts::files::factory::new(instruments.clone()),
+            ),
             manifest: toml(instruments.clone()),
             matching: globset(instruments.clone()),
             scheduler: job_scheduler(instruments.clone()),

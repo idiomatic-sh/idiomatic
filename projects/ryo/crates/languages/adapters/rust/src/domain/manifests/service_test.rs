@@ -1,14 +1,32 @@
 //! Unit tests for the `manifests` domain service.
 
-use super::interface::Manifests as _;
-use super::service::ManifestsService;
+use super::interface::ManifestsServicePort as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::{Files, ManifestName, PrimaryFileRole, SourcePath};
+
+/// Treat even Cargo manifests as source to prove the caller chooses classification.
+struct SourceOnly;
+
+impl Files for SourceOnly {
+    fn primary_role_from_manifests(
+        &self,
+        path: SourcePath<'_>,
+        names: impl Iterator<Item = ManifestName>,
+    ) -> PrimaryFileRole {
+        assert_eq!(<&str>::from(path), "packages/app/Cargo.toml");
+        assert!(names.map(<&str>::from).eq(["Cargo.toml"]));
+        PrimaryFileRole::Source
+    }
+}
 
 /// Scenarios exercising `ManifestsService`.
 #[derive(Clone, Copy)]
 enum Scenario {
     /// Lists the manifest filenames owned by Rust.
     Names,
+    /// Use the caller's classifier instead of native Cargo recognition.
+    Override,
     /// Classify a repository path.
     Path(&'static str),
 }
@@ -35,6 +53,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value("configuration"),
     },
     Case {
+        name: CaseName("caller_can_override_cargo_classification"),
+        word: Word::Succeeds,
+        input: || Scenario::Override,
+        expect: Expect::Value("source"),
+    },
+    Case {
         name: CaseName("manifest_suffix_is_not_a_manifest"),
         word: Word::Succeeds,
         input: || Scenario::Path("src/NotCargo.toml"),
@@ -44,17 +68,24 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Runs one `manifests` test scenario.
 fn subject(scenario: Scenario) -> &'static str {
-    let service = ManifestsService::new(
-        &crate::fixtures::contract::QuietKit,
-        ryo_language::FilesService::new(&crate::fixtures::contract::QuietKit),
-    );
+    let native = || {
+        super::factory::new(
+            QuietKit,
+            ryo_language::author::concepts::files::factory::new(QuietKit),
+        )
+    };
+    let role = |answer| match answer {
+        PrimaryFileRole::Configuration => "configuration",
+        PrimaryFileRole::Source => "source",
+    };
     match scenario {
-        Scenario::Path(path) => match service.primary_role(ryo_language::SourcePath::from(path)) {
-            ryo_language::PrimaryFileRole::Configuration => "configuration",
-            ryo_language::PrimaryFileRole::Source => "source",
-        },
+        Scenario::Path(path) => role(native().primary_role(SourcePath::from(path))),
+        Scenario::Override => role(
+            super::factory::new(QuietKit, SourceOnly)
+                .primary_role(SourcePath::from("packages/app/Cargo.toml")),
+        ),
         Scenario::Names => {
-            let names: Vec<&str> = service
+            let names: Vec<&str> = native()
                 .names()
                 .iter()
                 .map(|each| <&str>::from(*each))

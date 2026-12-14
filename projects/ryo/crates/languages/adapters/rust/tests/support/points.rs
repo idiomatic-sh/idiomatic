@@ -747,6 +747,8 @@ fn check_project_selection(request: ProjectRequest<'_>) -> Result<(), String> {
 fn check_manifest_roles() -> Result<(), String> {
     use ryo_language::PrimaryFileRole;
     const POINT: &str = "ryo_rust::domain::manifests::service::ManifestsService.primary_role";
+    const FILES: &str =
+        "ryo_language::author::concepts::files::service::FilesService.primary_role_from_manifests";
     let log = PointLog::default();
     let linked = ryo_rust::linked(log.clone()).map_err(|err| err.to_string())?;
     for (path, expected) in [
@@ -759,10 +761,15 @@ fn check_manifest_roles() -> Result<(), String> {
             expected,
             "role for {path}"
         );
-        let observed = log.selected(offset, |name| name == POINT)?;
+        let observed = log.selected(offset, |name| name == POINT || name == FILES)?;
         assert_eq!(
             observed,
-            [Event::Enter(POINT), Event::Leave(POINT, 0)],
+            [
+                Event::Enter(POINT),
+                Event::Enter(FILES),
+                Event::Leave(FILES, 0),
+                Event::Leave(POINT, 0),
+            ],
             "{path}"
         );
     }
