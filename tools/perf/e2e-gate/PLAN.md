@@ -27,6 +27,15 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Match borrowed Rust members in the collection verifier · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [ec3ce0c23](https://github.com/idiomatic-sh/idiomatic/commit/ec3ce0c23) on [#933](https://github.com/idiomatic-sh/idiomatic/pull/933). The operator migration produced real libtest receipts with an anonymous lifetime on the private item. CI previously rejected the type before it checked the receipt. The verifier now accepts this Rust spelling and requires the same full type on both sides. |
+| Local | The regression case failed before the change. All 61 verifier tests passed after it. Opus requested reverse mismatches and coverage of both function and method checkers. Both cases now reject a borrowed subject paired with a non-borrowed checker or vice versa. Both repository Asymptote groups passed. In an integration checkout with the pending operators, the production gate verified 48 compiled receipts after restoring the typed NAME used to discover their checker. The operator migration still needs structural corrections before publication. |
+| Workspace | Ryo source, manifests, fixtures and TM definitions are unchanged. The last Ryo enforcement scan found 9,681 findings and 40 suppressions. |
+| Remote | [#933](https://github.com/idiomatic-sh/idiomatic/actions/runs/49356670318) restarted CI after the formatting correction. Verify this verifier change separately. |
+
 ### Distinguish marked identifiers from ambiguous prose · 2026-12-14
 
 | Evidence | Result |
