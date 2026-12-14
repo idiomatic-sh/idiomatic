@@ -4,8 +4,6 @@ use crate::domain::bindings::service::BindingsService;
 use crate::domain::conditions::service::ConditionsService;
 use crate::domain::declarations::service::DeclarationsService;
 use crate::domain::dependencies::interface::ReadDeclarations as _;
-use crate::domain::fields::{interface::Fields as _, service::FieldsService};
-use crate::domain::labels::service::LabelsService;
 use crate::domain::links::interface::MergeLinks as _;
 use crate::domain::links::{service::LinksService, types::LinkMerger};
 use crate::domain::numeric_literals::service::NumericLiteralsService;
@@ -382,12 +380,13 @@ where
         scopes,
         refinements,
     );
+    let labels = crate::domain::labels::factory::new(instruments.clone());
     walk::factory::new(WalkPorts {
         builders: ryo_language::BuildersService,
         expansion_marks: ryo_language::ExpansionMarksService,
         files: view.clone(),
         model: crate::domain::model::service::ModelService,
-        fields: FieldsService::new(LabelsService).classifier(instruments.clone()),
+        fields: crate::domain::fields::factory::new(instruments.clone(), labels),
         mentions: crate::domain::mention::factory::new(
             instruments.clone(),
             view,

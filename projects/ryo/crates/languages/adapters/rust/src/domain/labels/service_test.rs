@@ -1,12 +1,12 @@
 //! The `labels` service's cases, on values alone: what an element is, and the role its kind alone gives it.
 
-use super::types::Category;
+use super::interface::LabelsServicePort;
+use super::types::{Category, Field};
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::labels::interface::Labels as _;
-use crate::domain::labels::service::LabelsService;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
+use crate::fixtures::contract::QuietKit;
 
 /// What a row of the cases asks of the service.
 #[derive(Clone, Copy)]
@@ -96,14 +96,11 @@ const fn shown(what: Category) -> &'static str {
 }
 
 fn subject(given: Input) -> Value {
+    let labels = super::factory::new(QuietKit);
     match given {
         Scenario::Vocabulary => {
-            use super::interface::Vocabulary as _;
-            use super::types::Field;
             use strum::EnumCount as _;
-            let names = LabelsService
-                .vocabulary(&crate::fixtures::contract::QuietKit)
-                .names();
+            let names = labels.names();
             if names.0.len() == Field::COUNT
                 && names.0.iter().enumerate().all(|(index, name)| {
                     let Ok(code) = u16::try_from(index) else {
@@ -118,13 +115,34 @@ fn subject(given: Input) -> Value {
                 "wrong order"
             }
         }
-        Scenario::Category(element) => shown(LabelsService.category(element)),
-        Scenario::Kind(element) => LabelsService.kind_role(element).into(),
-        Scenario::Token(parent, element) => LabelsService.token_role(parent, element).into(),
+        Scenario::Category(element) => shown(labels.category(element)),
+        Scenario::Kind(element) => labels.kind_role(element).into(),
+        Scenario::Token(parent, element) => labels.token_role(parent, element).into(),
     }
+}
+
+fn check(service: &impl LabelsServicePort) {
+    let expected = ryo_language::FieldNames(
+        include_str!("../../../tests/fixtures/field_names/expected.txt")
+            .lines()
+            .map(ryo_language::NameText::from)
+            .collect(),
+    );
+    assert_eq!(service.names(), expected);
+    assert_eq!(
+        service.field_name(Field::NameRef),
+        ryo_language::NameText::from("name-ref")
+    );
+    assert_eq!(service.category(Kind::Node(Node::Fn)), Category::Item);
+    assert_eq!(
+        service.token_role(Kind::Node(Node::BinExpr), Kind::Token(Token::Plus)),
+        Field::Op
+    );
+    assert_eq!(service.kind_role(Kind::Node(Node::Name)), Field::Name);
 }
 
 #[test]
 fn succeeds() {
+    check(&super::factory::new(QuietKit));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

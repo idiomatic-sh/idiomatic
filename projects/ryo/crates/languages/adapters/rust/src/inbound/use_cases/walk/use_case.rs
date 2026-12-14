@@ -4,7 +4,7 @@
 
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;
-use crate::domain::fields::interface::ClassifyFields;
+use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::file_view::types::FileParts;
 use crate::domain::syntax::service::kind_names;
 use ryo_language::{
@@ -266,7 +266,7 @@ where
     I: Instruments,
     B: ryo_language::Builders,
     X: ryo_language::ExpansionMarks,
-    A: ClassifyFields,
+    A: FieldsServicePort<Instruments = I>,
 {
     /// Replays one contiguous preorder slice `[start..end)` of `tree` into `table_builder`.
     fn hydrate_segment(
@@ -333,7 +333,7 @@ impl<S, N, I, F, H, M, B, X, V, D, L, A>
 where
     B: ryo_language::Builders,
     X: ryo_language::ExpansionMarks,
-    A: ClassifyFields,
+    A: FieldsServicePort<Instruments = I>,
     I: Instruments,
 {
     /// Lazily hydrates `self.view.elements` and `self.view.symbols` from `self.tree` on the first
@@ -451,7 +451,7 @@ where
     View: crate::domain::file_view::interface::FileViewServicePort + Send + Sync + 'static,
     D: crate::domain::model::interface::Model + Send + Sync + 'static,
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    A: ClassifyFields + Send + Sync + 'static,
+    A: FieldsServicePort<Instruments = I> + Send + Sync + 'static,
     F: crate::domain::fact_extraction::interface::FactExtraction + Send + Sync + 'static,
     H: FillsServicePort<I>,
     M: crate::domain::mention::interface::MentionServicePort + Send + Sync + 'static,
@@ -638,7 +638,7 @@ where
     View: crate::domain::file_view::interface::FileViewServicePort + Send + Sync + 'static,
     D: crate::domain::model::interface::Model + Send + Sync + 'static,
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    A: ClassifyFields + Send + Sync + 'static,
+    A: FieldsServicePort<Instruments = I> + Send + Sync + 'static,
     F: crate::domain::fact_extraction::interface::FactExtraction + Send + Sync + 'static,
     H: FillsServicePort<I>,
     M: crate::domain::mention::interface::MentionServicePort + Send + Sync + 'static,
@@ -683,7 +683,10 @@ where
                 .instruments
                 .enter(PointName::from(RustPoint::WalkTree));
             if request.fields == FieldRequest::Wanted {
-                provider.ports.fields.classify(tree, &scratch.token_bits);
+                ryo_language::classify_written_fields(
+                    tree,
+                    provider.ports.fields.classify(&scratch.token_bits),
+                );
             }
             provider.ports.instruments.leave(
                 start,
@@ -772,7 +775,7 @@ where
     V: crate::domain::file_view::interface::FileViewServicePort + Send + Sync + 'static,
     D: crate::domain::model::interface::Model + Send + Sync + 'static,
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    A: ClassifyFields + Send + Sync + 'static,
+    A: FieldsServicePort<Instruments = I> + Send + Sync + 'static,
     F: crate::domain::fact_extraction::interface::FactExtraction + Send + Sync + 'static,
     H: FillsServicePort<I>,
     M: crate::domain::mention::interface::MentionServicePort + Send + Sync + 'static,

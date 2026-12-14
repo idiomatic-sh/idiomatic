@@ -1,46 +1,30 @@
-//! Implementation of `Fields`: says the grammar role of an element under its parent.
+//! Implementation of `FieldsServicePort`: says the grammar role of an element under its parent.
 
-use super::interface::{ClassifyFields, FieldTree, Fields};
-use super::types::{FieldClassifier, TokenBitWord, WrittenFieldTree};
-use crate::domain::labels::interface::{Labels, Vocabulary as _};
+use super::interface::{FieldTree, FieldsServicePort};
+use super::types::{TokenBitWord, WrittenFieldTree};
+use crate::domain::labels::interface::LabelsServicePort;
 use crate::domain::labels::types::{Category, Closing, Field, Following, Precedence};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{is_token, kind, kind_of, parent};
+use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::{Kind, Leaf};
 use crate::domain::tokens::types::Token;
-use ryo_language::{
-    ElementReads as _, ElementReadsService, FieldCode, FileTreeWriter, Position, Tree,
-    TreeRead as _, field_code_from_le_bytes,
-};
+use ryo_language::{FieldCode, Position, TreeRead as _, field_code_from_le_bytes};
 
-/// Assign field roles using the same grammar that names their codes.
-pub(crate) struct FieldsService<L> {
+/// Bind the grammar and recorder once per worker.
+pub(super) struct FieldsService<I, L> {
+    /// Worker recorder for the full pass.
+    instruments: I,
     /// Kind, token and vocabulary decisions made by the selected grammar.
     labels: L,
 }
 
-impl<L> FieldsService<L> {
-    /// Select one grammar for the worker's field pass.
-    pub(crate) const fn new(labels: L) -> Self {
-        Self { labels }
-    }
-}
-
-impl FieldTree for Tree<'_> {
-    fn parent(&self, at: Position) -> Position {
-        parent(self, at)
-    }
-
-    fn kind(&self, at: Position) -> Kind {
-        kind(self, at)
-    }
-
-    fn leaf(&self, at: Position) -> Leaf {
-        is_token(self, at)
-    }
-
-    fn children(&self, at: Position) -> impl Iterator<Item = Position> + '_ {
-        ElementReadsService.children(self.elements, at)
+impl<I: ryo_language::Instruments, L> FieldsService<I, L> {
+    /// Retain the caller's labels across files.
+    pub(super) const fn new(instruments: I, labels: L) -> Self {
+        Self {
+            instruments,
+            labels,
+        }
     }
 }
 
@@ -121,49 +105,6 @@ field_codes! {
     DefaultType = 62_u16,
     DefaultVal = 63_u16,
     Keyword = 64_u16,
-}
-
-impl<L> Fields for FieldsService<L>
-where
-    L: Labels,
-{
-    type Classifier<I: ryo_language::Instruments> = FieldClassifier<I, Self>;
-
-    fn classifier<I>(self, instruments: I) -> Self::Classifier<I>
-    where
-        I: ryo_language::Instruments,
-    {
-        FieldClassifier {
-            fields: self,
-            instruments,
-        }
-    }
-
-    fn field_bits(&self, field: Field) -> FieldCode {
-        field_code_of(field)
-    }
-
-    fn field_of(&self, tree: &impl FieldTree, at: Position) -> Field {
-        if tree.parent(at) == at {
-            return Field::None;
-        }
-        let (parent_kind, element) = (tree.kind(tree.parent(at)), tree.kind(at));
-        if tree.leaf(at) == Leaf::Token {
-            return self.labels.token_role(parent_kind, element);
-        }
-        let role = positional_role(
-            tree,
-            at,
-            parent_kind,
-            element,
-            self.labels.category(element),
-        );
-        if matches!(role, Field::None) {
-            self.labels.kind_role(element)
-        } else {
-            role
-        }
-    }
 }
 
 /// Whether `at` comes after the first token of kind `marker` among the children of its parent.
@@ -582,40 +523,60 @@ impl<I: ryo_language::Instruments> FieldTree for WrittenFieldTree<'_, I> {
     }
 }
 
-impl<I, L> ClassifyFields for FieldClassifier<I, FieldsService<L>>
+impl<I, L> FieldsServicePort for FieldsService<I, L>
 where
     I: ryo_language::Instruments,
-    L: Labels,
+    L: LabelsServicePort<Instruments = I>,
 {
+    type Instruments = I;
+
+    fn field_bits(&self, field: Field) -> FieldCode {
+        field_code_of(field)
+    }
+
     fn leaf_at(&self, token_bits: &[TokenBitWord], at: Position) -> Leaf {
         is_token_bit(token_bits, at)
     }
 
     fn vocabulary(&self) -> ryo_language::FieldNames {
-        self.fields.labels.vocabulary(&self.instruments).names()
+        self.labels.names()
     }
 
-    fn classify(
-        &self,
-        tree: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
-        token_bits: &[TokenBitWord],
-    ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(FieldClassifier.classify)
-            )));
-        ryo_language::classify_written_fields(tree, |table, at| {
-            self.fields.field_bits(self.fields.field_of(
-                &WrittenFieldTree {
-                    tree: table,
-                    token_bits,
-                },
+    fn classify<'a>(
+        &'a self,
+        token_bits: &'a [TokenBitWord],
+    ) -> impl Fn(&ryo_language::FileTree<I>, Position) -> FieldCode + 'a {
+        let pass = self.instruments.span(ryo_language::PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(FieldClassifier.classify)
+        )));
+        move |table, at| {
+            // The tree owner drops this callback after the last field is written.
+            let _scope = &pass;
+            let tree = &WrittenFieldTree {
+                tree: table,
+                token_bits,
+            };
+            if tree.parent(at) == at {
+                return self.field_bits(Field::None);
+            }
+            let (parent_kind, element) = (tree.kind(tree.parent(at)), tree.kind(at));
+            if tree.leaf(at) == Leaf::Token {
+                return self.field_bits(self.labels.token_role(parent_kind, element));
+            }
+            let role = positional_role(
+                tree,
                 at,
-            ))
-        });
-        self.instruments.leave(start, &[]);
+                parent_kind,
+                element,
+                self.labels.category(element),
+            );
+            self.field_bits(if matches!(role, Field::None) {
+                self.labels.kind_role(element)
+            } else {
+                role
+            })
+        }
     }
 }

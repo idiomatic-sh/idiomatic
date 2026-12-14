@@ -195,10 +195,3 @@ pub(crate) enum Precedence {
     /// One or more do.
     Preceded,
 }
-
-/// The field vocabulary bound to the walk worker.
-#[derive(Debug)]
-pub(crate) struct OrderedLabels<'i, I> {
-    /// Instruments selected by the provider.
-    pub(crate) instruments: &'i I,
-}

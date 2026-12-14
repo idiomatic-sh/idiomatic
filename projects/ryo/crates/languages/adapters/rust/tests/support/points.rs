@@ -178,6 +178,7 @@ where
 /// Runs the Rust instrumentation check across both walk and project phases.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     check_field_names()?;
+    check_field_classification()?;
     check_manifest_roles()?;
     check_direct_readers()?;
     check_relation_writers()?;
@@ -899,6 +900,82 @@ fn check_field_names() -> Result<(), String> {
             ]
         {
             return Err(format!("unexpected Rust grammar sequence {selected:?}"));
+        }
+    }
+    Ok(())
+}
+
+/// A single worker pass classifies function names, sibling expressions and operator tokens.
+fn check_field_classification() -> Result<(), String> {
+    use ryo_language::TreeRead as _;
+    const WALK: &str = "rust.walk.tree";
+    const FIELDS: &str = "ryo_rust::domain::fields::service::FieldClassifier.classify";
+    const SOURCE: &[u8] = b"fn main() { 1 + 2 }";
+    let log = PointLog::default();
+    let linked = super::contract::provider(log.clone()).map_err(|err| err.to_string())?;
+    let mut reader = linked.walk().open();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
+    let mut symbols = Symbols::default();
+    for fields in [
+        FieldRequest::Wanted,
+        FieldRequest::Unwanted,
+        FieldRequest::Wanted,
+    ] {
+        let offset = log.snapshot()?.len();
+        reader
+            .visit(
+                VisitRequest {
+                    request: WalkRequest {
+                        path: SourcePath::from("src/main.rs"),
+                        file: FileId::from(1_u32),
+                        source: ByteSlice::from(SOURCE),
+                        fields,
+                    },
+                    naming: LanguageNaming::Detected,
+                    notes: NoteRequest::Unwanted,
+                    words: WordRequest::Unwanted,
+                },
+                &mut tree,
+                &mut symbols,
+                &mut |_, _| {},
+            )
+            .map_err(|err| format!("field walk: {err:?}"))?;
+        let events = log.selected(offset, |name| matches!(name, WALK | FIELDS))?;
+        if fields == FieldRequest::Unwanted {
+            assert_eq!(events, [Event::Enter(WALK), Event::Leave(WALK, 1)]);
+            continue;
+        }
+        assert_eq!(
+            events,
+            [
+                Event::Enter(WALK),
+                Event::Enter(FIELDS),
+                Event::Leave(FIELDS, 0),
+                Event::Leave(WALK, 1)
+            ]
+        );
+        for (role, expected) in [("name", "main"), ("lhs", "1"), ("op", "+"), ("rhs", "2")] {
+            let code = include_str!("../fixtures/field_names/expected.txt")
+                .lines()
+                .position(|s| s == role)
+                .ok_or_else(|| format!("unknown fixture field {role}"))?;
+            let field = ryo_language::field_code_from_le_bytes(
+                u16::try_from(code)
+                    .map_err(|e| e.to_string())?
+                    .to_le_bytes(),
+            );
+            let found = tree
+                .ids_of_field(field)
+                .iter()
+                .map(|at| {
+                    let span = tree.span_of(*at);
+                    SOURCE.get(
+                        usize::try_from(u32::from(span.start)).ok()?
+                            ..usize::try_from(u32::from(span.end)).ok()?,
+                    )
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(found, [Some(expected.as_bytes())], "{role}");
         }
     }
     Ok(())

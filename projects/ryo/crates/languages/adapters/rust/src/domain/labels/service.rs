@@ -1,6 +1,6 @@
-//! Implementation of `Labels`: grammar categories and kind-determined field roles.
+//! Implementation of `LabelsServicePort`: grammar categories and kind-determined field roles.
 
-use super::interface::Labels;
+use super::interface::LabelsServicePort;
 use super::types::{Category, Field};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
@@ -166,18 +166,21 @@ const fn as_item(node: Node) -> Option<Category> {
     }
 }
 
-/// Stateless service implementing `Labels`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct LabelsService;
+/// Classify grammar roles and publish their spellings in field-code order.
+pub(super) struct LabelsService<I> {
+    /// Recorder chosen by the provider.
+    instruments: I,
+}
 
-impl Labels for LabelsService {
-    type Vocabulary<'i, I: ryo_language::Instruments + 'i> = super::types::OrderedLabels<'i, I>;
-    fn vocabulary<'i, I>(&self, instruments: &'i I) -> Self::Vocabulary<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::OrderedLabels { instruments }
+impl<I: ryo_language::Instruments> LabelsService<I> {
+    /// Bind the vocabulary to the worker.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
+}
+
+impl<I: ryo_language::Instruments> LabelsServicePort for LabelsService<I> {
+    type Instruments = I;
 
     fn field_name(&self, field: Field) -> ryo_language::NameText<'static> {
         ryo_language::NameText::from(<&'static str>::from(field))
@@ -261,11 +264,7 @@ impl Labels for LabelsService {
             .find_map(|(kind, field)| (*kind == node).then_some(*field))
             .unwrap_or(Field::None)
     }
-}
 
-impl<I: ryo_language::Instruments> super::interface::Vocabulary
-    for super::types::OrderedLabels<'_, I>
-{
     fn names(&self) -> ryo_language::FieldNames {
         use strum::IntoEnumIterator as _;
         let mark = self
@@ -275,11 +274,8 @@ impl<I: ryo_language::Instruments> super::interface::Vocabulary
                 stringify!(::),
                 stringify!(OrderedLabels.names)
             )));
-        let names = ryo_language::FieldNames(
-            Field::iter()
-                .map(|field| LabelsService.field_name(field))
-                .collect(),
-        );
+        let names =
+            ryo_language::FieldNames(Field::iter().map(|field| self.field_name(field)).collect());
         self.instruments.leave(mark, &[]);
         names
     }
