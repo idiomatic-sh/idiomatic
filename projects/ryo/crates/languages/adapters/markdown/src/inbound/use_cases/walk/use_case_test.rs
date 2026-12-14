@@ -12,7 +12,6 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::{selected_walk, walk};
-use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
     AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldRequest, FileId,
@@ -289,7 +288,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         Given::DemandColumns => {
             let summary = FillProbe::new(&instance, QuietKit).fill(
                 SourcePath::from("sample.md"),
-                SyntaxSource(b"<!-- hi -->\n"),
+                ByteSlice::from(b"<!-- hi -->\n".as_slice()),
                 Relation::Comment,
                 &all_columns(Count::from(5_usize)),
             )?;
@@ -298,7 +297,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         Given::DemandExists => {
             let summary = FillProbe::new(&instance, QuietKit).fill(
                 SourcePath::from("sample.md"),
-                SyntaxSource(b"<!-- hi -->\n"),
+                ByteSlice::from(b"<!-- hi -->\n".as_slice()),
                 Relation::Comment,
                 &Demand::Exists,
             )?;

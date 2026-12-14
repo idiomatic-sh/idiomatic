@@ -2,13 +2,12 @@
 
 use super::walk::{Shape, shape};
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{Decodings, WalkBuffers};
+use crate::domain::file_view::types::ParserScratch;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{kind_name, kind_of};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
-use crate::outbound::syntax::types::SyntaxSource;
+use crate::outbound::syntax::fixtures::contract::read;
 use ryo_language::{Count, ElementForm, FileTree, Position, TreeRead as _, finished, writer};
 
 /// The nodes under `at`, each written `kind(held held)`, its tokens left out.
@@ -210,19 +209,17 @@ pub(in super::super) fn walked_table(text: &str) -> FileTree<crate::fixtures::co
     let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
         crate::fixtures::contract::QuietKit,
     ));
-    let mut decodings = Decodings::default();
-    let mut walk = WalkBuffers::default();
     {
         let mut builder = writer(&mut table, Count::from(64_usize));
-        crate::factory::build_syntax(
+        let adapter = crate::factory::build_syntax(
             crate::fixtures::contract::QuietKit,
             crate::factory::build_view(crate::fixtures::contract::QuietKit),
-        )
-        .read(
-            SyntaxSource(text.as_bytes()),
-            &mut decodings,
-            &mut walk,
+        );
+        read(
+            &adapter,
+            text.as_bytes(),
             &mut builder,
+            &mut ParserScratch::default(),
         );
         let _: &FileTree<crate::fixtures::contract::QuietKit> = finished(&mut builder);
     }

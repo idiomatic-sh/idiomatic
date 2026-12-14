@@ -13,18 +13,14 @@ use super::types::{Closing, MarkdownText, Stretch, Within};
 use super::writer::NumberedWriter;
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::{
-    Decodings, DefinitionRecord, OpenSection, PendingCarry, TextSlice, WalkBuffers,
-};
+use crate::domain::file_view::types::ParserScratch;
+use crate::domain::file_view::types::{DefinitionRecord, OpenSection, PendingCarry, TextSlice};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind, Level};
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use crate::outbound::syntax::types::SyntaxSource;
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
-use ryo_language::{
-    ByteSlice, Count, FileTreeWriter, NameText, Offset, SyntaxAcceptance, TreeWrite as _,
-};
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
+use ryo_language::{Count, FileTreeWriter, NameText, Offset, SyntaxAcceptance, TreeWrite as _};
 
 /// The `pulldown_cmark` syntax adapter.
 #[derive(Debug)]
@@ -221,17 +217,62 @@ fn handle_event<I>(
     }
 }
 
+impl<
+    I: ryo_language::Instruments,
+    S: ryo_language::Trees + Send + Sync + 'static,
+    V: FileViewServicePort<I>,
+> SyntaxOutboundPort<I> for SyntaxPulldownCmarkAdapter<I, S, V>
+{
+    type Scratch = ParserScratch;
+    type Reader<'a, 'tree: 'a> = SyntaxPulldownCmarkReader<'a, 'tree, I, S, V>;
+}
+
+/// A single file's output and reusable event buffers, bound before parsing.
+pub(super) struct SyntaxPulldownCmarkReader<'a, 'tree, I, S, V> {
+    /// Selected source and token services.
+    parser: &'a SyntaxPulldownCmarkAdapter<I, S, V>,
+    /// Output for this visit.
+    builder: &'a mut FileTreeWriter<'tree, I>,
+    /// Worker-owned parsing buffers.
+    scratch: &'a mut ParserScratch,
+}
+
+impl<'a, 'tree, I, S, V>
+    From<(
+        &'a SyntaxPulldownCmarkAdapter<I, S, V>,
+        &'a mut FileTreeWriter<'tree, I>,
+        &'a mut ParserScratch,
+    )> for SyntaxPulldownCmarkReader<'a, 'tree, I, S, V>
+{
+    fn from(
+        (parser, builder, scratch): (
+            &'a SyntaxPulldownCmarkAdapter<I, S, V>,
+            &'a mut FileTreeWriter<'tree, I>,
+            &'a mut ParserScratch,
+        ),
+    ) -> Self {
+        Self {
+            parser,
+            builder,
+            scratch,
+        }
+    }
+}
+
 impl<I: ryo_language::Instruments, S: ryo_language::Trees + Send + Sync, V: FileViewServicePort<I>>
-    SyntaxOutboundPort<I> for SyntaxPulldownCmarkAdapter<I, S, V>
+    SyntaxReadServicePort for SyntaxPulldownCmarkReader<'_, '_, I, S, V>
 {
     fn read(
-        &self,
-        text: SyntaxSource<'_>,
-        decodings: &mut Decodings,
-        walk: &mut WalkBuffers,
-        builder: &mut FileTreeWriter<'_, I>,
-    ) {
+        &mut self,
+        request: &ryo_language::WalkRequest<'_>,
+    ) -> Result<(), ryo_language::WalkError> {
+        let ParserScratch { decodings, walk } = &mut *self.scratch;
+        decodings.places.clear();
+        decodings.text.0.clear();
+        let builder = &mut *self.builder;
+        let bytes: &[u8] = request.source.into();
         let mark = self
+            .parser
             .instruments
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
@@ -239,7 +280,7 @@ impl<I: ryo_language::Instruments, S: ryo_language::Trees + Send + Sync, V: File
                 stringify!(SyntaxPulldownCmarkAdapter.read)
             )));
         let content = MarkdownText(<&str>::from(
-            self.source.readable_text(ByteSlice::from(text.0)).0,
+            self.parser.source.readable_text(request.source).0,
         ));
         builder.enter_node(
             kind_bits(Kind::Node(Node::Root)),
@@ -267,13 +308,8 @@ impl<I: ryo_language::Instruments, S: ryo_language::Trees + Send + Sync, V: File
         walk.sections.clear();
         walk.pending_state = PendingCarry::Empty;
 
-        let mut writer = NumberedWriter::new(
-            &self.view,
-            builder,
-            ByteSlice::from(text.0),
-            decodings,
-            walk,
-        );
+        let mut writer =
+            NumberedWriter::new(&self.parser.view, builder, request.source, decodings, walk);
         let mut within = Within::Prose;
         for (each, range) in parser.into_offset_iter() {
             let stretch = Stretch {
@@ -293,13 +329,13 @@ impl<I: ryo_language::Instruments, S: ryo_language::Trees + Send + Sync, V: File
             );
         }
         close_sections(&mut writer, Closing::Every);
-        writer.finish(offset(read), offset(Count::from(text.0.len())));
+        writer.finish(offset(read), offset(Count::from(bytes.len())));
 
-        let accepted = content.0.len() == text.0.len();
+        let accepted = content.0.len() == bytes.len();
         if !accepted {
             writer.builder.diagnose(
                 offset(read),
-                offset(Count::from(text.0.len())),
+                offset(Count::from(bytes.len())),
                 NameText::from(NOT_UTF8),
             );
         }
@@ -308,6 +344,7 @@ impl<I: ryo_language::Instruments, S: ryo_language::Trees + Send + Sync, V: File
         } else {
             SyntaxAcceptance::Rejected
         });
-        self.instruments.leave(mark, &[]);
+        self.parser.instruments.leave(mark, &[]);
+        Ok(())
     }
 }

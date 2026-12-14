@@ -143,13 +143,20 @@ pub(crate) struct WalkBuffers {
     pub(crate) pending_state: PendingCarry,
 }
 
-/// The buffers a worker keeps from file to file: refilled for each file, never reallocated.
+/// Decodings and event stacks reused by the worker's syntax reader.
 #[derive(Debug, Default)]
-pub(crate) struct MarkdownScratch {
+pub(crate) struct ParserScratch {
     /// What the library decoded of the tokens of the file in hand.
     pub(crate) decodings: Decodings,
     /// Reusable event-walking buffers for the parser adapter.
     pub(crate) walk: WalkBuffers,
+}
+
+/// The buffers a worker keeps from file to file: refilled for each file, never reallocated.
+#[derive(Debug, Default)]
+pub(crate) struct MarkdownScratch {
+    /// Buffers lent only to the bound parser.
+    pub(crate) parser: ParserScratch,
     /// The sections.
     pub(crate) sections: Sections,
     /// The text a filler builds for one row.

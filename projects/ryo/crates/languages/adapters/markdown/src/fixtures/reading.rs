@@ -2,7 +2,6 @@
 
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::walk::fixtures::{FillProbe, FillSummary, all_columns};
-use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{CatalogMembership, Count, FactAnswer, Instruments, RelationsItem, SourcePath};
 
@@ -60,7 +59,7 @@ impl<W: WalkProviderServicePort<Instruments = I>, I: Instruments> Reader<W, I> {
         let count = Count::from(Item::columns().len());
         match FillProbe::new(&self.walk, self.storage).fill(
             SourcePath::from(shown),
-            SyntaxSource(source),
+            ryo_language::ByteSlice::from(source),
             relation,
             &all_columns(count),
         ) {

@@ -5,6 +5,7 @@ use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;
 
 use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::types::ParserScratch;
 use crate::domain::file_view::types::{MarkdownFile, MarkdownScratch, PendingCarry};
 use crate::domain::language::constants::SKIPS;
 use crate::domain::nodes::types::Node;
@@ -12,10 +13,9 @@ use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::syntax::service::{field_name, fields, kind_names, kind_of};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use crate::outbound::syntax::types::SyntaxSource;
 use crate::types::MarkdownPoint;
 use ryo_language::walk::interface::LanguageServicePort;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkScratch, WalkUseCase};
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, FieldNames, FileCompleteness, Fill,
@@ -89,22 +89,26 @@ fn clear_and_shrink_vec<T>(vec: &mut Vec<T>, cap: Count) {
 
 impl WalkScratch for MarkdownScratch {
     fn reset_after_file(&mut self) {
-        self.decodings.places.clear();
-        if self.decodings.places.capacity() > SOFT_CAP_DECODINGS {
-            self.decodings.places.shrink_to(SOFT_CAP_DECODINGS);
+        self.parser.decodings.places.clear();
+        if self.parser.decodings.places.capacity() > SOFT_CAP_DECODINGS {
+            self.parser.decodings.places.shrink_to(SOFT_CAP_DECODINGS);
         }
-        self.decodings.text.0.clear();
-        if self.decodings.text.0.capacity() > SOFT_CAP_DECODED_BYTES {
-            self.decodings.text.0.shrink_to(SOFT_CAP_DECODED_BYTES);
+        self.parser.decodings.text.0.clear();
+        if self.parser.decodings.text.0.capacity() > SOFT_CAP_DECODED_BYTES {
+            self.parser
+                .decodings
+                .text
+                .0
+                .shrink_to(SOFT_CAP_DECODED_BYTES);
         }
         let stacks_cap = Count::from(SOFT_CAP_STACKS);
-        clear_and_shrink_vec(&mut self.walk.open, stacks_cap);
-        clear_and_shrink_vec(&mut self.walk.sections, stacks_cap);
-        clear_and_shrink_vec(&mut self.walk.numbered_open, stacks_cap);
-        clear_and_shrink_vec(&mut self.walk.definitions, stacks_cap);
+        clear_and_shrink_vec(&mut self.parser.walk.open, stacks_cap);
+        clear_and_shrink_vec(&mut self.parser.walk.sections, stacks_cap);
+        clear_and_shrink_vec(&mut self.parser.walk.numbered_open, stacks_cap);
+        clear_and_shrink_vec(&mut self.parser.walk.definitions, stacks_cap);
         for buf in [
-            &mut self.walk.definition_labels.0,
-            &mut self.walk.pending_text.0,
+            &mut self.parser.walk.definition_labels.0,
+            &mut self.parser.walk.pending_text.0,
             &mut self.text.0,
             &mut self.target_joined.0,
         ] {
@@ -113,7 +117,7 @@ impl WalkScratch for MarkdownScratch {
                 buf.shrink_to(SOFT_CAP_TEXT_BYTES);
             }
         }
-        self.walk.pending_state = PendingCarry::Empty;
+        self.parser.walk.pending_state = PendingCarry::Empty;
         clear_and_shrink_vec(&mut self.sections.0, stacks_cap);
         clear_and_shrink_vec(&mut self.target_parts, stacks_cap);
         clear_and_shrink_vec(&mut self.line_starts, Count::from(SOFT_CAP_LINE_STARTS));
@@ -125,7 +129,7 @@ where
     F: FileViewServicePort<I>,
     R: FillsServicePort<I>,
     L: LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = ParserScratch> + 'static,
     I: Instruments,
 {
     type Scratch = MarkdownScratch;
@@ -299,7 +303,7 @@ where
     F: FileViewServicePort<I>,
     R: FillsServicePort<I>,
     L: LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = ParserScratch> + 'static,
     I: Instruments,
     V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, F, R>>>,
 {
@@ -307,21 +311,15 @@ where
         let provider = self.provider;
         let tree = &mut *self.tree;
         let scratch = &mut *self.scratch;
-        scratch.decodings.places.clear();
-        scratch.decodings.text.0.clear();
-        let bytes: &[u8] = request.source.into();
         {
             let start = provider
                 .ports
                 .instruments
                 .enter(PointName::from(MarkdownPoint::WalkSyntax));
-            provider.ports.syntax.read(
-                SyntaxSource(bytes),
-                &mut scratch.decodings,
-                &mut scratch.walk,
-                tree,
-            );
+            let answer = S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.parser))
+                .read(&request);
             provider.ports.instruments.leave(start, &[]);
+            answer?;
         }
         let mut file = {
             let _finish = provider
@@ -380,7 +378,7 @@ macro_rules! absent {
 impl<S, I, L, F, R> Fillers for WalkProviderService<WalkPorts<S, I, L, F, R>>
 where
     I: Instruments,
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = ParserScratch> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     F: FileViewServicePort<I>,
     R: FillsServicePort<I>,

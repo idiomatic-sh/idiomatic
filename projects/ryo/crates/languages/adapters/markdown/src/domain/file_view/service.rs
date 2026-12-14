@@ -225,7 +225,7 @@ impl<
                 text: request.source,
                 file: request.file,
                 path: request.path,
-                decodings: &scratch.decodings,
+                decodings: &scratch.parser.decodings,
             },
             sections: &mut scratch.sections,
             text: &mut scratch.text,

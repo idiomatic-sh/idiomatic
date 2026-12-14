@@ -208,5 +208,6 @@ impl<'b, 'w, 'd, 's, I: ryo_language::Instruments, V: FileViewServicePort<I>>
             self.end = length;
         }
         self.builder.leave_node(length);
+        let _: Option<Kind> = self.walk.numbered_open.pop();
     }
 }

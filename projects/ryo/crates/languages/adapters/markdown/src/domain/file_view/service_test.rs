@@ -264,7 +264,7 @@ fn check(service: &impl FileViewServicePort<QuietKit>) {
     assert_ne!(decoded, expected);
     service.record(&mut decoded, start, end, NameText::from("2"));
     assert_eq!(decoded, expected);
-    scratch.decodings = decoded;
+    scratch.parser.decodings = decoded;
     let request = ryo_language::WalkRequest {
         source: ByteSlice::from(&b"##"[..]),
         file: FileId::from(4_u32),
@@ -282,7 +282,7 @@ fn check(service: &impl FileViewServicePort<QuietKit>) {
         text: request.source,
         file: request.file,
         path: request.path,
-        decodings: &scratch.decodings,
+        decodings: &scratch.parser.decodings,
     };
     let heading = Position::from(1_u32);
     let marker = Position::from(2_u32);
@@ -440,7 +440,6 @@ where
     ryo_language::CatalogMembership: From<[Item; 0]>,
 {
     use crate::inbound::use_cases::walk::fixtures::{FillProbe, all_columns};
-    use crate::outbound::syntax::types::SyntaxSource;
     let worker = crate::factory::build_worker(
         QuietKit,
         crate::domain::language::factory::new(QuietKit),
@@ -450,7 +449,7 @@ where
         let summary = FillProbe::new(&worker, QuietKit)
             .fill(
                 SourcePath::from(shown),
-                SyntaxSource(bytes),
+                ByteSlice::from(bytes),
                 Item::relation(),
                 &all_columns(Count::from(Item::columns().len())),
             )

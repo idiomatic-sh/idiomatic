@@ -305,9 +305,11 @@ fn check_source_reader() {
 }
 
 /// Parse the same nonempty document with a separately observed parser kit.
-fn parse_with(reader: impl ryo_language::Trees + Send + Sync) -> ryo_language::FileTree<PrefixLog> {
-    use crate::domain::file_view::types::{Decodings, WalkBuffers};
-    use crate::outbound::syntax::{interface::SyntaxOutboundPort as _, types::SyntaxSource};
+fn parse_with(
+    reader: impl ryo_language::Trees + Send + Sync + 'static,
+) -> ryo_language::FileTree<PrefixLog> {
+    use crate::domain::file_view::types::ParserScratch;
+    use crate::outbound::syntax::fixtures::contract::read;
     use ryo_language::{Count, FileTreeFactory, FileTrees as _, finished, writer};
 
     let parser = PrefixLog::default();
@@ -318,11 +320,11 @@ fn parse_with(reader: impl ryo_language::Trees + Send + Sync) -> ryo_language::F
     );
     let mut tree = FileTreeFactory::new(parser.clone()).empty();
     let mut sink = writer(&mut tree, Count::from(64_usize));
-    adapter.read(
-        SyntaxSource(b"# Heading\n\nSome *text*.\n"),
-        &mut Decodings::default(),
-        &mut WalkBuffers::default(),
+    read(
+        &adapter,
+        b"# Heading\n\nSome *text*.\n",
         &mut sink,
+        &mut ParserScratch::default(),
     );
     let _finished = finished(&mut sink);
     assert_eq!(parser.0.load(Ordering::Relaxed), 0);

@@ -1,12 +1,32 @@
 //! What every `syntax` adapter must pass.
 
-use super::super::interface::SyntaxOutboundPort;
-use super::super::types::SyntaxSource;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::file_view::types::{Decodings, WalkBuffers};
+use crate::domain::file_view::types::ParserScratch;
 use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::Kind;
-use ryo_language::{Count, FileTree, Position, TreeRead as _, finished, writer};
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
+use ryo_language::{Count, FileTree, Position, TreeRead as _, TreeText as _, finished, writer};
+
+/// Bind a reader to one fixture and lend it the worker's buffers.
+pub(crate) fn read<I, S>(
+    adapter: &S,
+    source: &[u8],
+    builder: &mut ryo_language::FileTreeWriter<'_, I>,
+    scratch: &mut ParserScratch,
+) where
+    I: ryo_language::Instruments,
+    S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
+{
+    let request = ryo_language::WalkRequest {
+        path: ryo_language::SourcePath::from("fixture.md"),
+        source: source.into(),
+        file: ryo_language::FileId::from(0_u32),
+        fields: ryo_language::FieldRequest::Wanted,
+    };
+    S::Reader::from((adapter, builder, scratch))
+        .read(&request)
+        .expect("recoverable Markdown");
+}
 
 /// What a row of the contract is given: Markdown text.
 type Input = &'static str;
@@ -34,14 +54,15 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 /// Whether `table` is a tree: the first element is its own parent, and every other element has a parent among the elements.
 fn well_formed(table: &FileTree<crate::fixtures::contract::QuietKit>) -> bool {
     let count = u32::try_from(usize::from(table.element_count())).unwrap_or(u32::MAX);
-    (0..count).map(Position::from).all(|at| {
-        let parent = table.parent_of(at);
-        if at == Position::from(0_u32) {
-            parent == at
-        } else {
-            parent != at && u32::from(parent) < count
-        }
-    })
+    count > 0
+        && (0..count).map(Position::from).all(|at| {
+            let parent = table.parent_of(at);
+            if at == Position::from(0_u32) {
+                parent == at
+            } else {
+                parent != at && u32::from(parent) < count
+            }
+        })
 }
 
 /// Runs the contract's rows against one implementation: the fake, or an adapter.
@@ -49,30 +70,31 @@ fn well_formed(table: &FileTree<crate::fixtures::contract::QuietKit>) -> bool {
 /// # Panics
 ///
 /// When the implementation breaks the contract.
-pub(crate) fn check(adapter: &impl SyntaxOutboundPort<crate::fixtures::contract::QuietKit>) {
+pub(crate) fn check(
+    adapter: &impl SyntaxOutboundPort<crate::fixtures::contract::QuietKit, Scratch = ParserScratch>,
+) {
     run(CASES, Word::Succeeds, |text| {
         Ok(with_table(adapter, text, well_formed))
     });
+    reuse(adapter);
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }
 
 /// What `look` says of the file tree the adapter walks `text` into.
 fn with_table<T>(
-    adapter: &impl SyntaxOutboundPort<crate::fixtures::contract::QuietKit>,
+    adapter: &impl SyntaxOutboundPort<crate::fixtures::contract::QuietKit, Scratch = ParserScratch>,
     text: &str,
     look: impl FnOnce(&FileTree<crate::fixtures::contract::QuietKit>) -> T,
 ) -> T {
     let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
         crate::fixtures::contract::QuietKit,
     ));
-    let mut decodings = Decodings::default();
-    let mut walk = WalkBuffers::default();
     let mut builder = writer(&mut table, Count::from(64_usize));
-    adapter.read(
-        SyntaxSource(text.as_bytes()),
-        &mut decodings,
-        &mut walk,
+    read(
+        adapter,
+        text.as_bytes(),
         &mut builder,
+        &mut ParserScratch::default(),
     );
     look(finished(&mut builder))
 }
@@ -81,7 +103,7 @@ fn with_table<T>(
 /// text it spans.
 #[must_use = "discarding the returned value drops computed elements"]
 pub(crate) fn elements_of(
-    adapter: &impl SyntaxOutboundPort<crate::fixtures::contract::QuietKit>,
+    adapter: &impl SyntaxOutboundPort<crate::fixtures::contract::QuietKit, Scratch = ParserScratch>,
     source: &str,
 ) -> Vec<(Kind, String)> {
     with_table(adapter, source, |table| {
@@ -99,4 +121,57 @@ pub(crate) fn elements_of(
         }
         found
     })
+}
+
+/// The same writer storage handles a malformed file between two valid documents.
+fn reuse(
+    adapter: &impl SyntaxOutboundPort<crate::fixtures::contract::QuietKit, Scratch = ParserScratch>,
+) {
+    use crate::domain::extras::types::Extra;
+    use crate::domain::nodes::types::Node;
+    use crate::fixtures::contract::QuietKit;
+    use ryo_language::SyntaxAcceptance::{Accepted, Rejected};
+    let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut scratch = ParserScratch::default();
+    for (bytes, acceptance, leaf, errors) in [
+        ("café".as_bytes(), Accepted, Kind::Node(Node::Text), 0_usize),
+        (&b"\xff"[..], Rejected, Kind::Extra(Extra::Error), 1),
+        (&b"x"[..], Accepted, Kind::Node(Node::Text), 0),
+    ] {
+        scratch.decodings.text.0.push_str("prior file");
+        let mut builder = writer(&mut table, Count::from(64_usize));
+        read(adapter, bytes, &mut builder, &mut scratch);
+        let tree = finished(&mut builder);
+        assert_eq!(tree.acceptance_of(), acceptance);
+        assert_eq!(usize::from(tree.syntax_error_count()), errors);
+        let last = if errors == 0 { 2_u32 } else { 1 };
+        assert_eq!(
+            usize::from(tree.element_count()),
+            usize::try_from(last + 1).expect("small tree")
+        );
+        if errors == 0 {
+            assert_eq!(
+                kind_of(tree.kind_of(Position::from(1_u32))),
+                Kind::Node(Node::Paragraph)
+            );
+        }
+        for n in 0..=last {
+            let at = Position::from(n);
+            assert_eq!(u32::from(tree.parent_of(at)), n.saturating_sub(1));
+            let span = tree.span_of(at);
+            assert_eq!(
+                (u32::from(span.start), u32::from(span.end)),
+                (0, u32::try_from(bytes.len()).expect("small fixture"))
+            );
+        }
+        assert_eq!(
+            kind_of(tree.kind_of(Position::from(0_u32))),
+            Kind::Node(Node::Root)
+        );
+        assert_eq!(kind_of(tree.kind_of(Position::from(last))), leaf);
+        assert_eq!(scratch.decodings.text.0, "");
+        assert_eq!(scratch.walk.numbered_open.len(), 0);
+        assert_eq!(scratch.walk.sections.len(), 0);
+        assert_eq!(scratch.walk.open.len(), 0);
+    }
 }

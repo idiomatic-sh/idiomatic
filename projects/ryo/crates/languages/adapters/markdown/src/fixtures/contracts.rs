@@ -75,16 +75,12 @@ pub(crate) fn parse<I>(
 where
     I: ryo_language::Instruments,
 {
-    use crate::outbound::syntax::{interface::SyntaxOutboundPort as _, types::SyntaxSource};
+    use crate::outbound::syntax::fixtures::contract::read;
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(kit.clone()));
     let mut scratch = MarkdownScratch::default();
     let mut sink = ryo_language::writer(&mut tree, ryo_language::Count::from(64_usize));
-    crate::factory::build_syntax(kit.clone(), crate::factory::build_view(kit)).read(
-        SyntaxSource(source),
-        &mut scratch.decodings,
-        &mut scratch.walk,
-        &mut sink,
-    );
+    let adapter = crate::factory::build_syntax(kit.clone(), crate::factory::build_view(kit));
+    read(&adapter, source, &mut sink, &mut scratch.parser);
     let _table = ryo_language::finished(&mut sink);
-    (tree, scratch.decodings)
+    (tree, scratch.parser.decodings)
 }

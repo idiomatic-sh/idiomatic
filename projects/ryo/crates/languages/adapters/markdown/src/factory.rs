@@ -2,8 +2,9 @@
 
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::MarkdownScratch;
+use crate::domain::file_view::types::ParserScratch;
 use crate::inbound::use_cases::walk::{self, readers::fills};
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
+use ryo_language::walk::interface::SyntaxOutboundPort;
 use ryo_language::{Cells as _, Instruments};
 
 /// Bind the worker's file operations to the catalog cell codec and target policy.
@@ -22,7 +23,7 @@ where
 pub(crate) fn build_syntax<I>(
     instruments: I,
     view: impl FileViewServicePort<I>,
-) -> impl SyntaxOutboundPort<I>
+) -> impl SyntaxOutboundPort<I, Scratch = ParserScratch>
 where
     I: Instruments,
 {
