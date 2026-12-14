@@ -208,6 +208,16 @@ impl<'b, 'w, 'd, 's, I: ryo_language::Instruments, V: FileViewServicePort<I>>
             self.end = length;
         }
         self.builder.leave_node(length);
-        let _: Option<Kind> = self.walk.numbered_open.pop();
+        let root = self.walk.numbered_open.pop();
+        debug_assert_eq!(
+            root,
+            Some(Kind::Node(Node::Root)),
+            "the final construct must be the document root"
+        );
+        debug_assert_eq!(
+            self.walk.numbered_open.len(),
+            0,
+            "all nested constructs must close before the root"
+        );
     }
 }

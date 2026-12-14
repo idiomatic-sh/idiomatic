@@ -77,6 +77,7 @@ pub(crate) fn check(
         Ok(with_table(adapter, text, well_formed))
     });
     reuse(adapter);
+    valid_prefix(adapter);
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }
 
@@ -139,6 +140,18 @@ fn reuse(
         (&b"x"[..], Accepted, Kind::Node(Node::Text), 0),
     ] {
         scratch.decodings.text.0.push_str("prior file");
+        scratch.walk.definition_labels.0.push_str("prior label");
+        scratch.walk.pending_state = crate::domain::file_view::types::PendingCarry::Carrying;
+        let _old = scratch.decodings.places.insert(
+            crate::domain::file_view::types::TokenSpan {
+                start: 0_u32.into(),
+                end: 5_u32.into(),
+            },
+            crate::domain::file_view::types::TextSlice {
+                start: 0_usize.into(),
+                end: 5_usize.into(),
+            },
+        );
         let mut builder = writer(&mut table, Count::from(64_usize));
         read(adapter, bytes, &mut builder, &mut scratch);
         let tree = finished(&mut builder);
@@ -170,8 +183,57 @@ fn reuse(
         );
         assert_eq!(kind_of(tree.kind_of(Position::from(last))), leaf);
         assert_eq!(scratch.decodings.text.0, "");
+        assert_eq!(scratch.decodings.places.len(), 0);
+        assert_eq!(scratch.walk.definition_labels.0, "");
+        assert_eq!(
+            scratch.walk.pending_state,
+            crate::domain::file_view::types::PendingCarry::Empty
+        );
         assert_eq!(scratch.walk.numbered_open.len(), 0);
         assert_eq!(scratch.walk.sections.len(), 0);
         assert_eq!(scratch.walk.open.len(), 0);
+    }
+}
+
+/// A bad byte must not erase the complete text before it.
+fn valid_prefix(
+    adapter: &impl SyntaxOutboundPort<crate::fixtures::contract::QuietKit, Scratch = ParserScratch>,
+) {
+    use crate::fixtures::contract::QuietKit;
+    let mut storage = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut builder = writer(&mut storage, Count::from(64_usize));
+    read(
+        adapter,
+        b"ab\xff",
+        &mut builder,
+        &mut ParserScratch::default(),
+    );
+    let tree = finished(&mut builder);
+    assert_eq!(usize::from(tree.element_count()), 4);
+    assert_eq!(
+        tree.acceptance_of(),
+        ryo_language::SyntaxAcceptance::Rejected
+    );
+    for (n, start, end, parent, kind) in [
+        (
+            2_u32,
+            0,
+            2,
+            1,
+            Kind::Node(crate::domain::nodes::types::Node::Text),
+        ),
+        (
+            3_u32,
+            2,
+            3,
+            0,
+            Kind::Extra(crate::domain::extras::types::Extra::Error),
+        ),
+    ] {
+        let at = Position::from(n);
+        assert_eq!(kind_of(tree.kind_of(at)), kind);
+        assert_eq!(u32::from(tree.parent_of(at)), parent);
+        let span = tree.span_of(at);
+        assert_eq!((u32::from(span.start), u32::from(span.end)), (start, end));
     }
 }

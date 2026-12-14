@@ -94,6 +94,19 @@ pub(crate) fn check(adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ()>) {
             (root_kind, start, end, token)
         })
     });
+    let mut storage = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    for (source, end) in [("café", 5_u32), ("", 0), ("a", 1)] {
+        let mut builder = ryo_language::writer(&mut storage, Count::from(64_usize));
+        read(
+            adapter,
+            &mut builder,
+            &request("page.html", source.as_bytes()),
+        )
+        .expect("fixture parses");
+        let tree = ryo_language::finished(&mut builder);
+        assert!(well_formed(tree));
+        assert_eq!(u32::from(tree.span_of(Position::from(0_u32)).end), end);
+    }
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }
 

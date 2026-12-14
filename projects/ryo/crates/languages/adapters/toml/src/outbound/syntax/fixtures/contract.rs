@@ -162,6 +162,10 @@ fn check_reuse(
         (Kind::Token(Token::KeyvalSep), 1, 1, 2),
         (Kind::Token(Token::BasicString), 1, 2, 5),
     ];
+    let mut integer = assignment;
+    integer[0].3 = 3;
+    integer[1].3 = 3;
+    integer[5] = (Kind::Token(Token::Integer), 1, 2, 3);
     let malformed = [
         (Kind::Node(Node::Toml), 0, 0, 1),
         (Kind::Extra(Extra::Error), 0, 0, 1),
@@ -179,6 +183,13 @@ fn check_reuse(
             malformed.as_slice(),
             SyntaxAcceptance::Rejected,
             1,
+            "",
+        ),
+        (
+            b"a=1",
+            integer.as_slice(),
+            SyntaxAcceptance::Accepted,
+            0,
             "",
         ),
         (

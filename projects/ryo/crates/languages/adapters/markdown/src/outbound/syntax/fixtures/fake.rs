@@ -56,6 +56,9 @@ impl<I: ryo_language::Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_
     ) -> Result<(), ryo_language::WalkError> {
         self.scratch.decodings.places.clear();
         self.scratch.decodings.text.0.clear();
+        self.scratch.walk.definition_labels.0.clear();
+        self.scratch.walk.definitions.clear();
+        self.scratch.walk.pending_state = crate::domain::file_view::types::PendingCarry::Empty;
         let builder = &mut *self.builder;
         let text: &[u8] = request.source.into();
         let end = Offset::from(u32::try_from(text.len()).expect("small fixture"));
@@ -64,6 +67,11 @@ impl<I: ryo_language::Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_
         builder.enter_node(kind_bits(Kind::Node(Node::Root)), none, start);
         if let Err(err) = std::str::from_utf8(text) {
             let bad = Offset::from(u32::try_from(err.valid_up_to()).expect("small fixture"));
+            if bad > start {
+                builder.enter_node(kind_bits(Kind::Node(Node::Paragraph)), none, start);
+                builder.token(kind_bits(Kind::Node(Node::Text)), none, start, bad);
+                builder.leave_node(bad);
+            }
             builder.token(
                 kind_bits(Kind::Extra(crate::domain::extras::types::Extra::Error)),
                 none,
