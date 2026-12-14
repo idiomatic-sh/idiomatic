@@ -165,6 +165,26 @@ fn capacity_checked_before_append() {
     }
 }
 
+/// A full dictionary can still serve existing names, but neither kind of insertion may mutate it.
+#[test]
+fn exhaustion_rejects_new_slots_before_mutation() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    let mut words = DictionaryFactory::new(instrumentation::Off).layer(&vocabulary());
+    let existing = words.intern(b"print".as_slice().into());
+    let missing = TextBytes::from(b"overflow".as_slice());
+    for end in [u64::from(u32::MAX) + 1, u64::MAX] {
+        words.next = end.into();
+        assert_eq!(words.intern(b"print".as_slice().into()), existing);
+        let _intern = catch_unwind(AssertUnwindSafe(|| words.intern(missing)))
+            .expect_err("intern must reject an exhausted dictionary");
+        let _reserve = catch_unwind(AssertUnwindSafe(|| words.reserve(missing)))
+            .expect_err("reserve must reject an exhausted dictionary");
+        assert_eq!(words.count(), end.into());
+        assert!(words.own.is_none(), "overflow allocated a writable suffix");
+        assert_eq!(words.find(missing), TextLookup::Missing);
+    }
+}
+
 #[test]
 fn stream_keeps_prefix_on_error() {
     use core::cell::RefCell;

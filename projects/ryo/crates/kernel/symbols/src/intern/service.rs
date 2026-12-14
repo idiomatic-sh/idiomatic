@@ -266,18 +266,18 @@ pub fn freeze(dictionary: Dictionary<impl instrumentation::Instruments>) -> Froz
 
 /// Check the combined slot number before mutating any buffer.
 pub(super) fn checked_id(next: TextCount, operation: SlotOperation) -> TextId {
-    match u32::try_from(u64::from(next)) {
-        Ok(id) => TextId::from(id),
-        // ignore: idiomatic.arch/no-lint-suppressions - Intern::intern returns TextId infallibly so u32::MAX overflow must abort rather than silently alias TextId(0)
-        #[expect(
-            clippy::panic,
-            reason = "dictionary ID overflow cannot be recovered without aliasing TextId(0)"
-        )]
-        Err(error) => match operation {
-            SlotOperation::Intern => panic!("word ID: {error:?}"),
-            SlotOperation::Reserve => panic!("word id: {error:?}"),
-        },
-    }
+    let slot = u64::from(next);
+    let candidate = u32::try_from(slot).unwrap_or(u32::MAX);
+    // The final ID is valid exactly once. Never publish a saturated ID for a later slot.
+    assert!(
+        u64::from(candidate) == slot,
+        "{}: slot {slot} exceeds the dictionary capacity",
+        match operation {
+            SlotOperation::Intern => "word ID",
+            SlotOperation::Reserve => "word id",
+        }
+    );
+    TextId::from(candidate)
 }
 
 /// Append one spelling without changing its ordinary membership.
