@@ -33,6 +33,7 @@ templates = [
   { template = "bench-workload", file = "benches/performance/{workload}/bench.rs", count = { min = 0 }, description = "Optional split benchmark workload." },
 ]
 rules = [
+  { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["benches/performance.rs"], description = "Bind the executable benchmark target to its actual workloads." },
   { rule = "cargo-manifest-shape", include = ["Cargo.toml", "README.md", "benches/performance.rs", "tests/bdd.rs"], description = "Cargo manifest inherits workspace lints, sets autobenches = false, registers bench/bdd targets, and matches README.md top heading." },
   { rule = "idiomatic.arch/orphan-rust-files@0.1.0", include = ["**"], exclude = ["**/tests/fixtures/**", "**/tests/ui/**"], description = "Every Rust file of the crate is reachable from a crate root." },
   { rule = "idiomatic.arch/bdd-members@0.1.0", include = ["src/inbound/use_cases/*.rs", "src/inbound/contracts/*.rs", "src/inbound/use_cases/*/acceptance.*", "src/inbound/contracts/*/acceptance.*", "tests/bdd.rs"], description = "Acceptance pairs have an owner and harness registration." },
@@ -126,3 +127,15 @@ then.findings = [
   { rule = 'idiomatic.arch/rust-crate/cargo-manifest-shape', path = 'app/Cargo.toml' },
   { rule = 'idiomatic.arch/rust-crate/cargo-manifest-shape', path = 'app/README.md' },
 ]
+
+[[scenarios]]
+id = "unfinished-performance-target"
+scenario = "A generated entry point cannot silently succeed before it runs a workload."
+given.at = "app"
+given.files.'app/benches/performance.rs' = '''
+fn main() {
+    compile_error!("TM: dispatch the declared workloads and return failure when a check fails");
+}
+'''
+then.only = ["idiomatic.arch/unfilled-scaffold"]
+then.findings = [{ rule = "idiomatic.arch/unfilled-scaffold", path = "app/benches/performance.rs", line = 2 }]

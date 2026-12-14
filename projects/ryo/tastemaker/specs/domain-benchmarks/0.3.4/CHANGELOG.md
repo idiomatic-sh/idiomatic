@@ -1,6 +1,6 @@
 ## 0.3.4
 
-Use the crate-owned capture template for replay manifests.
+Use the crate-owned capture template for replay manifests. Render service replays, contracts and allocation tests. Check Cargo selection and module wiring.
 
 # 0.3.3
 

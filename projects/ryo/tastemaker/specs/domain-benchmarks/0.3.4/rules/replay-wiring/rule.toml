@@ -1,0 +1,76 @@
+description = "Each domain replay is reachable through the performance target’s suites module."
+why = "A replay file and a manifest can both exist while the compiler never sees the replay. The runtime audit separately checks the selector, operation, production point and answer."
+query = '''
+let files = project(from="filesystem.file", columns=["path"]);
+let nested = capture(from=files, path="path", pattern="{*lead}benches/suites/{subject}.rs", captures=["lead","subject"]);
+let direct = capture(from=files, path="path", pattern="benches/suites/{subject}.rs", captures=["subject"]);
+let root = extend(from=direct, values={"lead": "/"});
+let leaves = union(left=nested, right=root);
+let nested-targets = capture(from=files, path="path", pattern="{*lead}benches/{role}.rs", captures=["lead","role"]);
+let direct-targets = capture(from=files, path="path", pattern="benches/{role}.rs", captures=["role"]);
+let top-targets = extend(from=direct-targets, values={"lead": "/"});
+let targets = union(left=nested-targets, right=top-targets);
+let nodes = select id, file, kind from "syntax-tree" where text = "";
+let modules = select * from nodes where kind = "module";
+let module-children = select m.id as module, m.file as file, e.child as child from modules as m join "syntax-child" as e on m.id = e.parent;
+let names = select id from nodes where kind = "name";
+let module-names = select m.module as module, m.file as file, n.id as name from module-children as m join names as n on m.child = n.id;
+let name-children = select m.module as module, m.file as file, e.child as child from module-names as m join "syntax-child" as e on m.name = e.parent;
+let identifiers = select id, text from "syntax-tree" where kind = "ident";
+let named = select m.module as id, m.file as file, i.text as name from name-children as m join identifiers as i on m.child = i.id;
+let lists = select id from nodes where kind = "item-list";
+let bodies = select m.module as parent, l.id as body from module-children as m join lists as l on m.child = l.id;
+let items = select b.parent as parent, e.child as child from bodies as b join "syntax-child" as e on b.body = e.parent;
+let external = antijoin(left=named, right=bodies, left-on=["id"], right-on=["parent"]);
+let top = select id from nodes where kind = "source-file";
+let top-items = select e.child as child from top as t join "syntax-child" as e on t.id = e.parent;
+let declarations = select m.id as id, m.file as file, m.name as name from external as m join top-items as t on m.id = t.child;
+let redirected = select declaration as id from "decorates" where target = "path";
+let native = antijoin(left=declarations, right=redirected, left-on=["id"], right-on=["id"]);
+let declared = select t.lead as lead, t.role as role, m.name as subject from targets as t join native as m on t.path=m.file;
+let runners = select lead from declared where role="performance" and subject="suites";
+let indexes = select lead, subject from declared where role="suites";
+let linked = select i.lead as lead, i.subject as subject from indexes as i join runners as r on i.lead=r.lead;
+let missing = antijoin(left=leaves, right=linked, left-on=["lead","subject"], right-on=["lead","subject"]);
+emit missing subject "path" key("subject");
+'''
+[diagnostic]
+primary = "path"
+message = "replay {subject} must be declared through the performance target’s suites module"
+help = "Declare mod suites in benches/performance.rs and mod {subject} in benches/suites.rs. Register the operation with the replay runner."
+
+[given]
+include = ["**/benches/**/*.rs"]
+
+[[scenarios]]
+id = "connected"
+scenario = "Each module resolves through its own package."
+given.files.'one/benches/performance.rs' = 'mod suites;'
+given.files.'one/benches/suites.rs' = 'pub(crate) mod seed;'
+given.files.'one/benches/suites/seed.rs' = 'struct SeedReplay;'
+
+[[scenarios]]
+id = "wrong-target"
+scenario = "Another package cannot complete the chain."
+given.files.'one/benches/performance.rs' = 'mod suites;'
+given.files.'other/benches/suites.rs' = 'pub(crate) mod seed;'
+given.files.'one/benches/suites/seed.rs' = 'struct SeedReplay;'
+then.findings = [{ path = "one/benches/suites/seed.rs" }]
+
+[[scenarios]]
+id = "shadow"
+scenario = "Inline modules, nested declarations and alternate paths do not load the replay."
+given.files.'benches/performance.rs' = 'mod suites;'
+given.files.'benches/suites.rs' = 'mod seed {} mod nested { mod seed; } #[path="different.rs"] mod seed;'
+given.files.'benches/suites/seed.rs' = 'struct SeedReplay;'
+then.findings = [{ path = "benches/suites/seed.rs" }]
+
+[[scenarios]]
+id = "separate-subjects"
+scenario = "A missing declaration in two packages produces two independent findings."
+given.files.'one/benches/suites/read.rs' = 'struct ReadReplay;'
+given.files.'two/benches/suites/read.rs' = 'struct ReadReplay;'
+then.findings = [
+  { path = "one/benches/suites/read.rs" },
+  { path = "two/benches/suites/read.rs" },
+]

@@ -127,6 +127,41 @@ sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 '''
 files.'store/tests/fixtures/pool/small/answer.capture' = ''
 
+files.'store/tests/contracts.rs' = '''
+//! External contracts.
+#[path = "suites/contracts.rs"]
+mod suites;
+'''
+files.'store/tests/suites/contracts.rs' = '''
+#[path = "pool/contracts_suite.rs"]
+mod pool;
+'''
+files.'store/tests/suites/pool/contracts_suite.rs' = '''
+//! Suite.
+mod contract;
+'''
+files.'store/tests/suites/pool/contract.rs' = '''
+//! pool contracts.
+#[test] fn checks_pool() { assert_eq!(observed(), expected()); }
+'''
+files.'store/tests/allocations.rs' = '''
+//! External allocations.
+#[path = "suites/allocations.rs"]
+mod suites;
+'''
+files.'store/tests/suites/allocations.rs' = '''
+#[path = "pool/allocations_suite.rs"]
+mod pool;
+'''
+files.'store/tests/suites/pool/allocations_suite.rs' = '''
+//! Suite.
+mod allocations;
+'''
+files.'store/tests/suites/pool/allocations.rs' = '''
+//! pool allocations.
+#[test] fn checks_pool() { assert!(measured_blocks() <= budget()); }
+'''
+
 [[scenarios]]
 id = 'clean-domain-adapter-crate-passes'
 scenario = 'The adapter constructs a service behind its port with the selected instruments.'

@@ -30,6 +30,65 @@ engine/src/
 
 The commands add the concept module, interface, component factory, service and test. Add the public types and error below. Each crate has one public constructor, `factory::new`. Add further concepts to the same crate without adding another constructor or manifest entry.
 
+## Executable evidence
+
+In a Ryo domain or domain adapter crate the service at `src/ledger/service.rs` owns a contract suite, an allocation suite and a selectable replay. Run from the product workspace. Use the same subject as the service directory.
+
+```sh
+tm scaffold domain-benchmarks --at engine --set subject=ledger
+tm scaffold replay-case --at engine --set case=ledger/boundary
+tm scaffold crate-bench --at engine
+```
+
+```text
+engine/
+├── benches/
+│   ├── performance.rs
+│   ├── suites.rs
+│   └── suites/ledger.rs
+└── tests/
+    ├── allocations.rs
+    ├── contracts.rs
+    ├── fixtures/ledger/boundary/case.toml
+    └── suites/
+        ├── allocations.rs
+        ├── contracts.rs
+        └── ledger/
+            ├── allocations_suite.rs
+            ├── allocations.rs
+            ├── contracts_suite.rs
+            └── contract.rs
+```
+
+Bind the replay runner and DHAT as development dependencies. Give Cargo an explicit `[[bench]]` named `performance` at `benches/performance.rs` with `harness = false`. Register both `[[test]]` targets, `contracts` and `allocations`. The allocation target sets the global allocator and provides the `isolated` helper. When extending an authored target, retain its existing code and check that the helper matches the generated cases. Its generated cases run in separate processes so concurrent test threads cannot share a profiler.
+
+For the first subject, fill the performance entry point. When adding a sibling, retain the existing registrations. TM preserves authored indexes. Add any missing module declarations to the benchmark and both test indexes.
+
+```rust
+// benches/performance.rs
+mod suites;
+
+fn main() -> Result<(), ryo_replay::ReplayError> {
+    let mut suite = ryo_replay::Suite::from_env(std::io::stdout())?;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let fixture = root.join("tests/fixtures/ledger/boundary");
+    suite.run::<suites::ledger::LedgerReplay>(ryo_replay::Capture::manifest(&fixture))?;
+    suite.finish()
+}
+```
+
+In `LedgerReplay`, decode the checked input and independent answer in `prepare`. Bind the supplied recorder to the production point. Run the operation through the public service port. Compare the result in `verify` using the manifest’s comparison names. Keep allocations for restoring the input outside the measured workload. Supply captured files, hashes and provenance next to the manifest.
+
+From the repository root, select the package and operation as declared. For example, a package named `demo-engine` exposing `ledger.boundary` would run these checks.
+
+```sh
+cargo test --locked --manifest-path projects/ryo/Cargo.toml -p demo-engine --test contracts --test allocations
+python3 ci/scripts/checks/component_replays.py --package demo-engine --case ledger.boundary
+python3 ci/scripts/checks/replay_audit.py --package demo-engine --case ledger.boundary
+```
+
+The first replay command checks the operation in isolation. The audit repeats it with a changed decoded answer. A missing selector, disconnected production point or accepted wrong answer fails verification.
+
 ## Filled example
 
 The caller chooses a `Debit` and an instrumentation kit once. Each request supplies a `Balance`. The two quantities have distinct Rust types so the compiler catches a balance passed as a debit. Only the contract, values and error cross the crate boundary.

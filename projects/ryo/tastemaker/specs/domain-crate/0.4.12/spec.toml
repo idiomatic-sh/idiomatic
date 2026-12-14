@@ -143,6 +143,41 @@ sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 '''
 files.'alpha/tests/fixtures/widget/small/answer.capture' = ''
 
+files.'alpha/tests/contracts.rs' = '''
+//! External contracts.
+#[path = "suites/contracts.rs"]
+mod suites;
+'''
+files.'alpha/tests/suites/contracts.rs' = '''
+#[path = "widget/contracts_suite.rs"]
+mod widget;
+'''
+files.'alpha/tests/suites/widget/contracts_suite.rs' = '''
+//! Suite.
+mod contract;
+'''
+files.'alpha/tests/suites/widget/contract.rs' = '''
+//! widget contracts.
+#[test] fn checks_widget() { assert_eq!(observed(), expected()); }
+'''
+files.'alpha/tests/allocations.rs' = '''
+//! External allocations.
+#[path = "suites/allocations.rs"]
+mod suites;
+'''
+files.'alpha/tests/suites/allocations.rs' = '''
+#[path = "widget/allocations_suite.rs"]
+mod widget;
+'''
+files.'alpha/tests/suites/widget/allocations_suite.rs' = '''
+//! Suite.
+mod allocations;
+'''
+files.'alpha/tests/suites/widget/allocations.rs' = '''
+//! widget allocations.
+#[test] fn checks_widget() { assert!(measured_blocks() <= budget()); }
+'''
+
 [[scenarios]]
 id = 'clean-domain-crate-passes'
 scenario = 'A clean domain crate with matching Cargo.toml, README, concept, and replay passes.'

@@ -117,7 +117,11 @@ fn generated_every_relation(bencher: divan::Bencher<'_, '_>, lines: usize) {
 mod {{ workload }};
 {%- endfor %}
 
-fn main() {}
+fn main() {
+{%- if scaffold | default(false) %}
+    compile_error!("TM: dispatch the declared workloads and return failure when a check fails");
+{%- endif %}
+}
 {%- endif %}
 '''
 

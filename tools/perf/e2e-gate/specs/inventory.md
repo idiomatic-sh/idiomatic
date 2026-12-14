@@ -6,16 +6,18 @@ The same-source scan moved from **12,749 to 12,819 findings across 2,088 paths**
 
 ## Hosted 0.1.6 checkpoint
 
-The [pin change](https://github.com/idiomatic-sh/idiomatic/pull/825) reproduced 12,826 findings and 98 suppressions on 24 crates. The composed scaffold corrections add 99 findings with no removals or suppression changes. The current total is 12,925. The earlier per-crate comparison below is historical.
+The [pin change](https://github.com/idiomatic-sh/idiomatic/pull/825) reproduced 12,826 findings and 98 suppressions on 24 crates. The composed scaffold corrections add 99 findings with no removals or suppression changes. The [domain proof requirements](domain.md#executable-evidence) add another 113 with no removals. The total is **13,038 findings and 98 suppressions**. The earlier per-crate comparison below is historical.
 
 | Crate design | Findings |
 |---|---:|
 | CLI | 387 |
-| Domain adapter | 1,770 |
-| Domain | 2,791 |
+| Domain adapter | 1,788 |
+| Domain | 2,886 |
 | Language provider | 6,466 |
 | SDK | 535 |
 | Workflow | 976 |
+
+The new findings cover 58 missing allocation suites, 48 missing contract suites, six operator replay modules registered through direct path attributes instead of the package index and one contract target in RyoQL that lacks the canonical suite declaration. The six modules already exist. The wiring findings alone cannot establish whether a replay ran.
 
 The local relation template now checks every captured relation. Python has 52 missing local declarations, TypeScript 36 and Rust two. This measures missing wiring in the local fixture module. Separate conformance tests have their own coverage. The other nine additions are six walk module declarations and three reader list declarations.
 

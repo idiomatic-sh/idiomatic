@@ -1,6 +1,6 @@
 ## 0.2.4
 
-Declare the registry and its tests when the product owns linked providers.
+Declare the registry and its tests when the product owns linked providers. Require an explicit benchmark dispatch implementation before the target can pass.
 
 ## 0.2.3
 

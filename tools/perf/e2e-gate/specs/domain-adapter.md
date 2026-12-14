@@ -13,6 +13,8 @@ tm scaffold service-test --at store/src/ledger
 tm scaffold concept-module --at store --set concept=ledger
 ```
 
+Follow the [domain contract, allocation and replay instructions](domain.md#executable-evidence) with `--at store` and the same subject. Bind the adapter through the public factory and verify the consumer’s contract against the independently recorded answer.
+
 ## Filled example
 
 ```rust
