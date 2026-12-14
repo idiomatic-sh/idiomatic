@@ -1,7 +1,7 @@
 //! Implementation of `SyntaxReadingServicePort` over `TypeScriptFile` and `WordSink`.
 
 use super::interface::SyntaxReadingServicePort;
-use super::types::{NameMark, WordSink};
+use super::types::WordSink;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{TokenOrdinal, TypeScriptFile};
 use crate::domain::model::types::WordBuffer;
@@ -13,9 +13,8 @@ use crate::domain::syntax::service::exactness_of;
 use crate::domain::syntax::service::{kind_name, kind_of};
 use crate::domain::syntax::types::{Kind, Leaf};
 use ryo_language::{
-    ByteSlice, Dictionary, Flag, Intern as _, KindBits, Lookup as _, NameText, Offset,
-    ParameterKind, Position, PropertyId, PropertyText, Symbol, TextBytes, TextId, TreeRead as _,
-    TreeText as _,
+    Dictionary, Flag, Intern as _, KindBits, Lookup as _, NameText, Offset, ParameterKind,
+    Position, PropertyId, PropertyText, Symbol, TextBytes, TextId, TreeRead as _, TreeText as _,
 };
 
 /// Reads syntax reading with the dependencies selected for this worker.
@@ -297,45 +296,6 @@ where
         }
     }
 
-    fn begin_name(&self, words: &mut WordSink<'_, impl ryo_language::Instruments>) -> NameMark {
-        NameMark(words.built.0.len())
-    }
-
-    fn push_text(
-        &self,
-        words: &mut WordSink<'_, impl ryo_language::Instruments>,
-        text: NameText<'_>,
-    ) {
-        words.built.0.push_str(<&str>::from(text));
-    }
-
-    fn push_span(
-        &self,
-        words: &mut WordSink<'_, impl ryo_language::Instruments>,
-        source: ByteSlice<'_>,
-        start: Offset,
-        end: Offset,
-    ) {
-        self.push_text(words, source.row_text(start, end));
-    }
-
-    fn push_name(&self, words: &mut WordSink<'_, impl ryo_language::Instruments>, symbol: Symbol) {
-        let bytes = words.words.text(TextId::from(u32::from(symbol)));
-        if let Ok(spelling) = std::str::from_utf8(<&[u8]>::from(bytes)) {
-            words.built.0.push_str(spelling);
-        }
-    }
-
-    fn end_name(
-        &self,
-        words: &mut WordSink<'_, impl ryo_language::Instruments>,
-        from: NameMark,
-    ) -> Symbol {
-        let text = words.built.0.get(from.0..).unwrap_or_default();
-        let id = words.words.intern(TextBytes::from(text.as_bytes()));
-        words.built.0.truncate(from.0);
-        Symbol::from(u32::from(id))
-    }
     fn numeric_literal_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,

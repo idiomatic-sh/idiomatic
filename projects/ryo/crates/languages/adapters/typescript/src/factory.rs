@@ -125,7 +125,8 @@ where
     let kit = || instruments.clone();
     let view = || views.clone();
     let tree = || syntax.clone();
-    let names = domain::name_facts::factory::new(kit(), view(), tree());
+    let assembly = domain::word_assembly::factory::new(kit());
+    let names = domain::name_facts::factory::new(kit(), view(), tree(), assembly.clone());
     let facts = || names.clone();
     let scopes = domain::scopes::factory::new(kit(), view(), tree(), facts());
     let bindings = domain::bindings::factory::new(kit(), tree(), facts(), scopes.clone());
@@ -140,8 +141,9 @@ where
         model.clone(),
         keys,
     );
-    let decorations = domain::decorations::factory::new(kit(), view(), tree(), facts());
-    let visibilities = domain::visibilities::factory::new(kit(), view(), tree(), facts());
+    let decorations =
+        domain::decorations::factory::new(kit(), view(), tree(), facts(), assembly.clone());
+    let visibilities = domain::visibilities::factory::new(kit(), view(), tree(), facts(), assembly);
     let resolutions =
         domain::resolutions::factory::new(kit(), view(), tree(), facts(), bindings.clone());
     let patterns = domain::patterns::factory::new(kit(), view(), tree());

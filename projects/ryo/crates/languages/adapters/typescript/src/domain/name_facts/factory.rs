@@ -7,9 +7,10 @@ pub(crate) fn new<I>(
     instruments: I,
     views: impl crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
     syntax: impl crate::domain::syntax_reading::interface::SyntaxReadingServicePort<Instruments = I>,
+    assembly: impl crate::domain::word_assembly::interface::WordAssemblyServicePort<Instruments = I>,
 ) -> impl NameFactsServicePort<Instruments = I>
 where
     I: ryo_language::Instruments,
 {
-    super::service::NameFactsService::new(instruments, views, syntax)
+    super::service::NameFactsService::new(instruments, views, syntax, assembly)
 }

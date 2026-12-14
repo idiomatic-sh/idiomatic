@@ -29,3 +29,4 @@ pub(crate) mod syntax;
 pub(crate) mod syntax_reading;
 pub(crate) mod tokens;
 pub(crate) mod visibilities;
+pub(crate) mod word_assembly;

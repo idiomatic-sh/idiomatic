@@ -32,3 +32,9 @@ operation = "fill.static_call"
 point = "symbols.intern"
 calls = 3
 counts = {}
+
+[[points]]
+operation = "fill.static_call"
+point = "ryo_typescript::domain::word_assembly::service::WordAssemblyService.selection"
+calls = 1
+counts = {}

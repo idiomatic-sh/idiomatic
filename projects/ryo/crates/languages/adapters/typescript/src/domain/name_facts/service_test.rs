@@ -37,12 +37,14 @@ fn subject(service: &impl NameFactsServicePort, raw: Input) -> Value {
 #[test]
 fn succeeds() {
     let (views, syntax) = crate::factory::tree_readers(QuietKit);
+    let assembly = crate::domain::word_assembly::factory::new(QuietKit);
     check(&super::factory::new(
         QuietKit,
         views.clone(),
         syntax.clone(),
+        assembly.clone(),
     ));
-    let service = super::factory::new(QuietKit, views, syntax);
+    let service = super::factory::new(QuietKit, views, syntax, assembly);
     run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }
 

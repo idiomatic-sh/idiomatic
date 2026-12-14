@@ -1,5 +1,7 @@
 //! Unit cases for `crate::factory::tree_readers(QuietKit).1` and `WordSink`.
 
+use crate::domain::word_assembly::interface::WordAssemblyServicePort as _;
+
 use super::interface::SyntaxReadingServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
@@ -38,6 +40,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 fn subject(scenario: Scenario) -> String {
     let service = super::factory::new(QuietKit, crate::domain::file_view::factory::new(QuietKit));
+    let assembly = crate::domain::word_assembly::factory::new(QuietKit);
     match scenario {
         Scenario::CompositeName => {
             let mut words = ryo_language::Dictionaries::layer(
@@ -47,10 +50,10 @@ fn subject(scenario: Scenario) -> String {
             let mut buf = WordBuffer::default();
             let mut sink = service.word_sink(&mut words, &mut buf);
             let src = ByteSlice::from(&b"alpha.beta"[..]);
-            let mark = service.begin_name(&mut sink);
-            service.push_text(&mut sink, NameText::from("pre:"));
-            service.push_span(&mut sink, src, Offset::from(0_u32), Offset::from(5_u32));
-            let sym = service.end_name(&mut sink, mark);
+            let mark = assembly.begin_name(&mut sink);
+            assembly.push_text(&mut sink, NameText::from("pre:"));
+            assembly.push_span(&mut sink, src, Offset::from(0_u32), Offset::from(5_u32));
+            let sym = assembly.end_name(&mut sink, mark);
             let got = service.text_of(&sink, sym).map(<&str>::from);
             assert_eq!(got, Some("pre:alpha"), "composite name must match");
             assert!(sink.built.0.is_empty(), "end_name must truncate buffer");
@@ -80,10 +83,6 @@ fn succeeds() {
             );
         })
         .expect("one projection recorded by the worker");
-    check_assembly(&super::factory::new(
-        QuietKit,
-        crate::domain::file_view::factory::new(QuietKit),
-    ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
     check_call_specifiers(b"require('dep','other')", 7, Flag::Raised);
     check_call_specifiers(b"resolve('dep','other')", 7, Flag::Lowered);
@@ -93,6 +92,7 @@ fn succeeds() {
         &FrozenDictionary::default(),
     );
     let service = super::factory::new(QuietKit, crate::domain::file_view::factory::new(QuietKit));
+    let assembly = crate::domain::word_assembly::factory::new(QuietKit);
     let bad = Symbol::from(u32::from(
         words.intern(TextBytes::from(b"part\xff".as_slice())),
     ));
@@ -101,8 +101,8 @@ fn succeeds() {
     let empty = service.derived(&mut sink, NameText::from(""));
     assert_eq!(service.text_of(&sink, empty), Some(NameText::from("")));
     assert_eq!(service.text_of(&sink, bad), None);
-    service.push_text(&mut sink, NameText::from("known"));
-    service.push_name(&mut sink, bad);
+    assembly.push_text(&mut sink, NameText::from("known"));
+    assembly.push_name(&mut sink, bad);
     assert_eq!(sink.built.0, "known");
 }
 
@@ -169,8 +169,8 @@ fn check<I>(service: &impl SyntaxReadingServicePort, storage: I)
 where
     I: ryo_language::Instruments,
 {
-    use super::types::NameMark;
     use crate::domain::syntax::{constants::NUMERIC_VALUE, types::Leaf};
+    use crate::domain::word_assembly::types::NameMark;
     use ryo_language::ParameterKind;
     let mut table = ryo_language::FileTreeFactory::new(storage.clone()).empty();
     let mut builder = literal(&mut table);
@@ -239,10 +239,11 @@ where
         service.text_of(&sink, Symbol::from(1_u32)),
         Some(NameText::from("10"))
     );
-    assert_eq!(service.begin_name(&mut sink), NameMark(0));
-    service.push_text(&mut sink, NameText::from("10"));
+    let assembly = crate::domain::word_assembly::factory::new(QuietKit);
+    assert_eq!(assembly.begin_name(&mut sink), NameMark(0));
+    assembly.push_text(&mut sink, NameText::from("10"));
     assert_eq!(
-        service.end_name(&mut sink, NameMark(0)),
+        assembly.end_name(&mut sink, NameMark(0)),
         Symbol::from(1_u32)
     );
     let mut out = Written {
@@ -265,30 +266,4 @@ where
     assert_ne!(out, expected);
     service.numeric_literal_rows(&input, &mut words, &mut out);
     assert_eq!(out, expected);
-}
-
-/// Verify each mutation independently before interning the complete name.
-fn check_assembly(service: &impl SyntaxReadingServicePort) {
-    use super::types::NameMark;
-    use crate::fixtures::contracts::dictionary;
-    let mut words = dictionary(QuietKit, &["10", "n=1_010"]);
-    let mut buffer = WordBuffer::default();
-    let mut sink = service.word_sink(&mut words, &mut buffer);
-    let source = ByteSlice::from(b"1_0".as_slice());
-    let start = 0_u32.into();
-    let end = 3_u32.into();
-    assert_ne!(sink.built.0, "n=");
-    service.push_text(&mut sink, NameText::from("n="));
-    assert_eq!(sink.built.0, "n=");
-    assert_ne!(sink.built.0, "n=1_0");
-    service.push_span(&mut sink, source, start, end);
-    assert_eq!(sink.built.0, "n=1_0");
-    assert_ne!(sink.built.0, "n=1_010");
-    service.push_name(&mut sink, Symbol::from(0_u32));
-    assert_eq!(sink.built.0, "n=1_010");
-    assert_eq!(
-        service.end_name(&mut sink, NameMark(0)),
-        Symbol::from(1_u32)
-    );
-    assert_eq!(sink.built.0, "");
 }

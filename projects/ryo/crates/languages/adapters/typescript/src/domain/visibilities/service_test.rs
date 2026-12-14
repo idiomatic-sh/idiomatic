@@ -32,13 +32,15 @@ fn subject(service: &impl VisibilitiesServicePort, (): Input) -> Value {
 #[test]
 fn succeeds() {
     let (views, syntax, names) = fixture::names();
+    let assembly = crate::domain::word_assembly::factory::new(QuietKit);
     check(&super::factory::new(
         QuietKit,
         views.clone(),
         syntax.clone(),
         names.clone(),
+        assembly.clone(),
     ));
-    let service = super::factory::new(QuietKit, views, syntax, names);
+    let service = super::factory::new(QuietKit, views, syntax, names, assembly);
     run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }
 

@@ -32,3 +32,9 @@ operation = "fill.reference"
 point = "symbols.intern"
 calls = 12
 counts = {}
+
+[[points]]
+operation = "fill.reference"
+point = "ryo_typescript::domain::word_assembly::service::WordAssemblyService.selection"
+calls = 1
+counts = {}

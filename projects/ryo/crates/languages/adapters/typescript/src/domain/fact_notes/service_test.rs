@@ -12,7 +12,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::{Kind, Leaf, PatternNode};
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
-use crate::domain::syntax_reading::types::{NameMark, WordSink};
+use crate::domain::syntax_reading::types::WordSink;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::projects::notes_of;
@@ -317,32 +317,6 @@ impl<S: SyntaxReadingServicePort> SyntaxReadingServicePort for TracedSyntax<S> {
         symbol: Symbol,
     ) -> Option<NameText<'a>> {
         self.reader.text_of(words, symbol)
-    }
-
-    fn begin_name(&self, words: &mut WordSink<'_, impl Instruments>) -> NameMark {
-        self.reader.begin_name(words)
-    }
-
-    fn push_text(&self, words: &mut WordSink<'_, impl Instruments>, text: NameText<'_>) {
-        self.reader.push_text(words, text);
-    }
-
-    fn push_span(
-        &self,
-        words: &mut WordSink<'_, impl Instruments>,
-        source: ByteSlice<'_>,
-        start: Offset,
-        end: Offset,
-    ) {
-        self.reader.push_span(words, source, start, end);
-    }
-
-    fn push_name(&self, words: &mut WordSink<'_, impl Instruments>, symbol: Symbol) {
-        self.reader.push_name(words, symbol);
-    }
-
-    fn end_name(&self, words: &mut WordSink<'_, impl Instruments>, from: NameMark) -> Symbol {
-        self.reader.end_name(words, from)
     }
 }
 

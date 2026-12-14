@@ -237,6 +237,7 @@ fn register_writers(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         StaticImport at "ryo_typescript::domain::imports::service::ImportsService.static_import_rows" => ("rows.static_import", "static_import", "input.ts"),
         CallArgument at "ryo_typescript::domain::call_argument_reader::service::CallArgumentReaderService.call_argument_rows" => ("rows.call_argument", "call_argument", "input.ts"),
+        Selection as Decorates at "ryo_typescript::domain::word_assembly::service::WordAssemblyService.selection" => ("words.selection", "decorates", "input.ts"),
         Decorates at "ryo_typescript::domain::decorations::service::DecorationsService.decorates_rows" => ("rows.decorates", "decorates", "input.ts"),
         Visibility at "ryo_typescript::domain::visibilities::service::VisibilitiesService.visibility_rows" => ("rows.visibility", "visibility", "input.ts"),
         Directive at "ryo_typescript::domain::prologues::service::ProloguesService.directive_rows" => ("rows.directive", "directive", "input.ts"),

@@ -1,12 +1,11 @@
 //! Contract for reading a walked TypeScript file's syntax tree and interning row text cells.
 
-use super::types::{NameMark, WordSink};
+use super::types::WordSink;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::model::types::WordBuffer;
 use crate::domain::syntax::types::{Kind, Leaf};
 use ryo_language::{
-    ByteSlice, Dictionary, Flag, KindBits, NameText, Offset, ParameterKind, Position, PropertyId,
-    Symbol,
+    Dictionary, Flag, KindBits, NameText, Offset, ParameterKind, Position, PropertyId, Symbol,
 };
 
 /// Operations for reading a walked `TypeScriptFile`'s syntax tree and interning words into `WordSink`.
@@ -154,35 +153,6 @@ pub(crate) trait SyntaxReadingServicePort: Clone + Send + Sync + 'static {
         words: &'a WordSink<'_, impl ryo_language::Instruments>,
         symbol: Symbol,
     ) -> Option<NameText<'a>>;
-
-    /// Begins a name made of parts: where its parts start.
-    fn begin_name(&self, words: &mut WordSink<'_, impl ryo_language::Instruments>) -> NameMark;
-
-    /// Adds a text to the name being made.
-    fn push_text(
-        &self,
-        words: &mut WordSink<'_, impl ryo_language::Instruments>,
-        text: NameText<'_>,
-    );
-
-    /// Adds the bytes `start..end` of `source` to the name being made.
-    fn push_span(
-        &self,
-        words: &mut WordSink<'_, impl ryo_language::Instruments>,
-        source: ByteSlice<'_>,
-        start: Offset,
-        end: Offset,
-    );
-
-    /// Adds the text of a cell to the name being made.
-    fn push_name(&self, words: &mut WordSink<'_, impl ryo_language::Instruments>, symbol: Symbol);
-
-    /// The cell of the name made from the parts since `from`.
-    fn end_name(
-        &self,
-        words: &mut WordSink<'_, impl ryo_language::Instruments>,
-        from: NameMark,
-    ) -> Symbol;
 
     /// Emit the file's numeric literal rows in their original order.
     fn numeric_literal_rows(

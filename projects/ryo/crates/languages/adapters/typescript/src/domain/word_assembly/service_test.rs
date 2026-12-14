@@ -1,0 +1,116 @@
+//! Check text, source spans and dictionary words as distinct mutations.
+
+use super::interface::WordAssemblyServicePort;
+use super::types::NameMark;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::model::types::WordBuffer;
+use crate::domain::syntax_reading::types::WordSink;
+use crate::fixtures::contract::QuietKit;
+use ryo_language::{ByteSlice, NameText, Symbol};
+
+type Input = &'static str;
+type Value = u32;
+type Failure = ();
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("joined_name_matches_interned_text"),
+        word: Word::Succeeds,
+        input: || "n=",
+        expect: Expect::Value(1),
+    },
+    Case {
+        name: CaseName("different_prefix_creates_a_distinct_name"),
+        word: Word::Succeeds,
+        input: || "x=",
+        expect: Expect::Value(2),
+    },
+];
+
+#[test]
+fn succeeds() {
+    check(&super::factory::new(QuietKit));
+    let point = ryo_replay::PointProbe::new(concat!(
+        env!("CARGO_CRATE_NAME"),
+        "::domain::word_assembly::service::WordAssemblyService.selection"
+    ));
+    point
+        .verify_once(|| check(&super::factory::new(point.worker())))
+        .expect("one dotted target recorded by the selected worker");
+    let service = super::factory::new(QuietKit);
+    run(CASES, Word::Succeeds, |prefix| {
+        Ok(subject(&service, prefix))
+    });
+}
+
+/// Intern a composite name against a dictionary with a known complete entry.
+fn subject(service: &impl WordAssemblyServicePort, prefix: Input) -> Value {
+    let mut parts = crate::fixtures::contracts::dictionary(QuietKit, &["10", "n=1_010"]);
+    let mut buffer = WordBuffer::default();
+    let mut sink = WordSink {
+        words: &mut parts,
+        built: &mut buffer,
+    };
+    let mark = service.begin_name(&mut sink);
+    service.push_text(&mut sink, NameText::from(prefix));
+    service.push_span(
+        &mut sink,
+        ByteSlice::from(b"x1_0y".as_slice()),
+        1_u32.into(),
+        4_u32.into(),
+    );
+    service.push_name(&mut sink, Symbol::from(0_u32));
+    u32::from(service.end_name(&mut sink, mark))
+}
+
+/// Independently observe the pending text around each mutation.
+fn check(service: &impl WordAssemblyServicePort) {
+    let mut parts = crate::fixtures::contracts::dictionary(QuietKit, &["10", "n=1_010"]);
+    let mut buffer = WordBuffer::default();
+    let mut assembly = WordSink {
+        words: &mut parts,
+        built: &mut buffer,
+    };
+    let source = ByteSlice::from(b"1_0".as_slice());
+    let start = 0_u32.into();
+    let end = 3_u32.into();
+    assert_eq!(service.begin_name(&mut assembly), NameMark(0));
+    let prefix = Assembled("n=");
+    let digits = Assembled("n=1_0");
+    let complete = Assembled("n=1_010");
+    assert_ne!(assembly, prefix);
+    service.push_text(&mut assembly, NameText::from("n="));
+    assert_eq!(assembly, prefix);
+    assert_ne!(assembly, digits);
+    service.push_span(&mut assembly, source, start, end);
+    assert_eq!(assembly, digits);
+    assert_ne!(assembly, complete);
+    service.push_name(&mut assembly, Symbol::from(0_u32));
+    assert_eq!(assembly, complete);
+    assert_eq!(
+        service.end_name(&mut assembly, NameMark(0)),
+        Symbol::from(1_u32)
+    );
+    assert_eq!(assembly.built.0, "");
+    let mut names = crate::fixtures::contracts::dictionary(QuietKit, &["a", "b", "a.b"]);
+    let mut outer = WordBuffer(String::from("keep:"));
+    let mut joined = WordSink {
+        words: &mut names,
+        built: &mut outer,
+    };
+    assert_eq!(
+        service.selection(&mut joined, Symbol::from(0_u32), Symbol::from(1_u32)),
+        Symbol::from(2_u32)
+    );
+    assert_eq!(joined.built.0, "keep:");
+}
+
+/// Expected pending text before the name is interned.
+#[derive(Debug)]
+struct Assembled(&'static str);
+
+impl<I> PartialEq<Assembled> for WordSink<'_, I> {
+    fn eq(&self, other: &Assembled) -> bool {
+        self.built.0 == other.0
+    }
+}

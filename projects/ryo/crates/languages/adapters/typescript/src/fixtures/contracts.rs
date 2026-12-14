@@ -244,7 +244,12 @@ pub(crate) fn names() -> (
     impl crate::domain::name_facts::interface::NameFactsServicePort<Instruments = QuietKit>,
 ) {
     let (views, syntax) = crate::factory::tree_readers(QuietKit);
-    let names = crate::domain::name_facts::factory::new(QuietKit, views.clone(), syntax.clone());
+    let names = crate::domain::name_facts::factory::new(
+        QuietKit,
+        views.clone(),
+        syntax.clone(),
+        crate::domain::word_assembly::factory::new(QuietKit),
+    );
     (views, syntax, names)
 }
 

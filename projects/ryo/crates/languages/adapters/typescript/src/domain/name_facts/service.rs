@@ -2,7 +2,7 @@
 
 use super::constants::{
     BLOCK_COMMENT, BLOCK_END, CLOSE_PARAMETERS, CONSTANT, EXTENDS, HASHBANG, LINE_COMMENT,
-    OPEN_COMPUTED, OPEN_PARAMETERS, SELECTION, USING,
+    OPEN_COMPUTED, OPEN_PARAMETERS, USING,
 };
 use super::interface::NameFactsServicePort;
 use super::types::{Assignment, NameReference, TokenSpelling};
@@ -13,6 +13,7 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::domain::syntax_reading::types::WordSink;
 use crate::domain::tokens::types::Token;
+use crate::domain::word_assembly::interface::WordAssemblyServicePort;
 use ryo_language::Integer;
 use ryo_language::{
     DeclarationKind, NameText, Position, Symbol, Terms as _, TermsService,
@@ -21,33 +22,37 @@ use ryo_language::{
 
 /// Reads name facts with the dependencies selected for this worker.
 #[derive(Clone, Debug)]
-pub(super) struct NameFactsService<I, V, S> {
+pub(super) struct NameFactsService<I, V, S, A> {
     /// Recorder selected when constructing the worker.
     instruments: I,
     /// Worker-bound file view operations.
     views: V,
     /// Worker-bound syntax reading operations.
     syntax: S,
+    /// Composite name operations for this worker.
+    assembly: A,
 }
 
-impl<I, V, S> NameFactsService<I, V, S>
+impl<I, V, S, A> NameFactsService<I, V, S, A>
 where
     I: ryo_language::Instruments,
 {
     /// Bind the worker's inputs without touching file storage.
-    pub(super) const fn new(instruments: I, views: V, syntax: S) -> Self {
+    pub(super) const fn new(instruments: I, views: V, syntax: S, assembly: A) -> Self {
         Self {
             instruments,
             views,
             syntax,
+            assembly,
         }
     }
 }
 
-impl<I, V, S> NameFactsService<I, V, S>
+impl<I, V, S, A> NameFactsService<I, V, S, A>
 where
     I: ryo_language::Instruments,
     V: FileViewServicePort<Instruments = I>,
+    A: WordAssemblyServicePort<Instruments = I>,
     S: SyntaxReadingServicePort<Instruments = I>,
 {
     /// No-substitution template literal's cooked value, decoded on its token.
@@ -68,10 +73,11 @@ where
             .map(|value| self.syntax.derived(symbols, value))
     }
 }
-impl<I, V, S> NameFactsServicePort for NameFactsService<I, V, S>
+impl<I, V, S, A> NameFactsServicePort for NameFactsService<I, V, S, A>
 where
     I: ryo_language::Instruments,
     V: FileViewServicePort<Instruments = I>,
+    A: WordAssemblyServicePort<Instruments = I>,
     S: SyntaxReadingServicePort<Instruments = I>,
 {
     type Instruments = I;
@@ -225,11 +231,7 @@ where
             if left == unknown || right == unknown {
                 return unknown;
             }
-            let mark = self.syntax.begin_name(symbols);
-            self.syntax.push_name(symbols, left);
-            self.syntax.push_text(symbols, NameText::from(SELECTION));
-            self.syntax.push_name(symbols, right);
-            return self.syntax.end_name(symbols, mark);
+            return self.assembly.selection(symbols, left, right);
         }
         if matches!(
             element_kind,

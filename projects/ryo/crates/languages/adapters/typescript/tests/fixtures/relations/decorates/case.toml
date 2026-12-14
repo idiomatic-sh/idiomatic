@@ -13,10 +13,12 @@ roles = ["expected"]
 sha256 = "8ba548ebf38230730ac96e7b07b66e5a00b0e7752be85294c66e5ec298d1ebe7"
 
 [components]
+"words.selection" = "src/domain/word_assembly/service.rs"
 "rows.decorates" = "src/domain/decorations/service.rs"
 "fill.decorates" = "src/domain/relations/collections/relations/decorates/item.rs"
 
 [operations]
+"words.selection" = 1
 "rows.decorates" = 1
 "fill.decorates" = 1
 
@@ -27,10 +29,12 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"words.selection" = ["decoded-rows"]
 "rows.decorates" = ["decoded-rows"]
 "fill.decorates" = ["decoded-rows"]
 
 [entry_clocks]
+"words.selection" = "ryo_typescript::domain::word_assembly::service::WordAssemblyService.selection"
 "rows.decorates" = "ryo_typescript::domain::decorations::service::DecorationsService.decorates_rows"
 
 [[points]]
@@ -49,4 +53,16 @@ counts = {}
 operation = "fill.decorates"
 point = "symbols.intern"
 calls = 22
+counts = {}
+
+[[points]]
+operation = "words.selection"
+point = "ryo_typescript::domain::word_assembly::service::WordAssemblyService.selection"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.decorates"
+point = "ryo_typescript::domain::word_assembly::service::WordAssemblyService.selection"
+calls = 1
 counts = {}

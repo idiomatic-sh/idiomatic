@@ -1,5 +1,6 @@
 //! Unit tests for the public `ryo_typescript` factory and point vocabulary.
 
+use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
 use crate::types::TypescriptPoint;
 use ryo_language::ProjectInputsServicePort as _;
@@ -9,6 +10,7 @@ use ryo_language::{
     Instruments, LanguageBuild, LanguageName, LanguageRegistration, MeasurementCount, NumberedWalk,
     OutcomeName, PointName, ProjectUse, WalkEngine as _, WalkFactoryServicePort,
 };
+use std::borrow::Cow;
 
 /// Quiet `Instruments` implementation for root entry tests.
 #[derive(Clone, Copy, Debug, Default)]
@@ -103,7 +105,7 @@ impl WorkerTrace {
         }
     }
 
-    fn assert_complete(&self) {
+    fn assert_complete(&self) -> usize {
         let outer = "language.vocabulary";
         let inner = "OrderedFields.names";
         let recorded = std::mem::take(&mut *self.0.lock().expect("trace lock"));
@@ -111,6 +113,7 @@ impl WorkerTrace {
             recorded,
             [(outer, true), (inner, true), (inner, false), (outer, false)]
         );
+        recorded.len()
     }
 }
 
@@ -128,8 +131,107 @@ impl Instruments for WorkerTrace {
     fn outcome(&self, _: PointName, _: OutcomeName) {}
 }
 
+/// Cases at the public provider boundary.
+#[derive(Clone, Copy, Debug)]
+enum Scenario {
+    /// Measure the vocabulary on both registration paths.
+    Vocabulary,
+    /// Read the language name of the linked provider.
+    Linked,
+    /// Capture the registered walk and project.
+    Registration,
+    /// Check the distinct names of walk measurements.
+    Points,
+    /// Read the expected bundle and compare the parser oracle.
+    Fixtures,
+    /// Check both host formats against malformed bytes.
+    MalformedHost,
+    /// Observe the function reader on the worker recorder.
+    Function,
+    /// Observe the nested line index and fill measurements.
+    Location,
+}
+
+/// Observable result after the finer checks inside each case.
+#[derive(Debug, PartialEq, Eq)]
+enum Answer {
+    /// Language name published by the provider.
+    Name(Cow<'static, str>),
+    /// Number of observed names, registrations, differences, scripts or events.
+    Count(usize),
+}
+
+const CASES: &[Case<Scenario, Answer, ()>] = &[
+    Case {
+        name: CaseName("both_registrars_record_field_names_inside_the_walk_vocabulary_span"),
+        word: Word::Succeeds,
+        input: || Scenario::Vocabulary,
+        expect: Expect::Value(Answer::Count(8)),
+    },
+    Case {
+        name: CaseName("linked_succeeds"),
+        word: Word::Succeeds,
+        input: || Scenario::Linked,
+        expect: Expect::Value(Answer::Name(Cow::Borrowed("typescript"))),
+    },
+    Case {
+        name: CaseName("register_delivers_typescript_walk"),
+        word: Word::Succeeds,
+        input: || Scenario::Registration,
+        expect: Expect::Value(Answer::Count(1)),
+    },
+    Case {
+        name: CaseName("typescript_point_maps_every_variant_to_distinct_point_name"),
+        word: Word::Succeeds,
+        input: || Scenario::Points,
+        expect: Expect::Value(Answer::Count(3)),
+    },
+    Case {
+        name: CaseName("fixtures_bundle_covers_every_kind_and_reads_fixture_bytes"),
+        word: Word::Succeeds,
+        input: || Scenario::Fixtures,
+        expect: Expect::Value(Answer::Count(0)),
+    },
+    Case {
+        name: CaseName("an_invalid_host_stays_claimed_but_yields_no_partial_script"),
+        word: Word::Succeeds,
+        input: || Scenario::MalformedHost,
+        expect: Expect::Value(Answer::Count(2)),
+    },
+    Case {
+        name: CaseName("function_reader_uses_the_workers_recorder"),
+        word: Word::Succeeds,
+        input: || Scenario::Function,
+        expect: Expect::Value(Answer::Count(2)),
+    },
+    Case {
+        name: CaseName("line_index_uses_the_workers_recorder_inside_the_location_fill"),
+        word: Word::Succeeds,
+        input: || Scenario::Location,
+        expect: Expect::Value(Answer::Count(4)),
+    },
+];
+
 #[test]
-fn both_registrars_record_field_names_inside_the_walk_vocabulary_span() {
+fn succeeds() {
+    run(CASES, Word::Succeeds, |case| {
+        Ok(match case {
+            Scenario::Vocabulary => {
+                both_registrars_record_field_names_inside_the_walk_vocabulary_span()
+            }
+            Scenario::Linked => linked_succeeds(),
+            Scenario::Registration => register_delivers_typescript_walk(),
+            Scenario::Points => typescript_point_maps_every_variant_to_distinct_point_name(),
+            Scenario::Fixtures => fixtures_bundle_covers_every_kind_and_reads_fixture_bytes(),
+            Scenario::MalformedHost => an_invalid_host_stays_claimed_but_yields_no_partial_script(),
+            Scenario::Function => function_reader_uses_the_workers_recorder(),
+            Scenario::Location => line_index_uses_the_workers_recorder_inside_the_location_fill(),
+        })
+    });
+}
+
+/// Measure the vocabulary on both registration paths.
+fn both_registrars_record_field_names_inside_the_walk_vocabulary_span() -> Answer {
     let trace = WorkerTrace::default();
     let _connection = crate::factory::new(
         trace.clone(),
@@ -141,7 +243,7 @@ fn both_registrars_record_field_names_inside_the_walk_vocabulary_span() {
         &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
     )
     .expect("link TypeScript");
-    trace.assert_complete();
+    let linked = trace.assert_complete();
     let _name = crate::factory::new(
         trace.clone(),
         ryo_language::ProjectDependencies {
@@ -152,11 +254,12 @@ fn both_registrars_record_field_names_inside_the_walk_vocabulary_span() {
         &mut RootCapturingRegistrar::default(),
     )
     .expect("register TypeScript");
-    trace.assert_complete();
+    let registered = trace.assert_complete();
+    Answer::Count(linked + registered)
 }
 
-#[test]
-fn linked_succeeds() {
+/// Read the language name of the linked provider.
+fn linked_succeeds() -> Answer {
     let connection = crate::factory::new(
         RootQuietInstruments,
         ryo_language::ProjectDependencies {
@@ -168,10 +271,11 @@ fn linked_succeeds() {
     )
     .expect("factory::new must succeed");
     assert_eq!(connection.name().as_ref(), "typescript");
+    Answer::Name(Cow::Owned(connection.name().as_ref().to_owned()))
 }
 
-#[test]
-fn register_delivers_typescript_walk() {
+/// Capture the registered walk and project.
+fn register_delivers_typescript_walk() -> Answer {
     let mut registrar = RootCapturingRegistrar::default();
     let registered = crate::factory::new(
         RootQuietInstruments,
@@ -186,10 +290,11 @@ fn register_delivers_typescript_walk() {
     assert_eq!(registered.as_ref(), "typescript");
     assert_eq!(registrar.names.len(), 1_usize);
     assert_eq!(registrar.project_uses, vec![ProjectUse::Ignores]);
+    Answer::Count(registrar.names.len())
 }
 
-#[test]
-fn typescript_point_maps_every_variant_to_distinct_point_name() {
+/// Check the distinct names of walk measurements.
+fn typescript_point_maps_every_variant_to_distinct_point_name() -> Answer {
     let names = [
         PointName::from(TypescriptPoint::Recognize),
         PointName::from(TypescriptPoint::Syntax),
@@ -203,10 +308,11 @@ fn typescript_point_maps_every_variant_to_distinct_point_name() {
             );
         }
     }
+    Answer::Count(names.len())
 }
 
-#[test]
-fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() {
+/// Read the expected bundle and compare the parser oracle.
+fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() -> Answer {
     use ryo_language::walk::interface::WalkProviderServicePort as _;
     let bundle = crate::fixtures::expected();
     assert!(
@@ -261,7 +367,7 @@ fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() {
     let sample = "function sample(): number { return 1; }\n";
     let slice = crate::fixtures::contract::bytes_of(sample);
     assert_eq!(<&[u8]>::from(slice).len(), sample.len());
-    assert_ne!(crate::cases::Word::Fails, crate::cases::Word::Rejects);
+    assert_ne!(Word::Fails, Word::Rejects);
     let read = crate::fixtures::contracts::probe(QuietKit, QuietKit)
         .reading::<ryo_language::Function>(
             ryo_language::SourcePath::from("item.ts"),
@@ -274,16 +380,18 @@ fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() {
     assert_ne!(walked.len(), 0_usize);
     let diffs = crate::outbound::syntax::fixtures::library::oracle()(sample);
     assert_eq!(diffs.len(), 0_usize);
+    Answer::Count(diffs.len())
 }
 
-#[test]
-fn an_invalid_host_stays_claimed_but_yields_no_partial_script() {
+/// Check both host formats against malformed bytes.
+fn an_invalid_host_stays_claimed_but_yields_no_partial_script() -> Answer {
     use crate::inbound::use_cases::walk::use_case::EmbeddedReaders as _;
     use ryo_language::{ByteSlice, SourcePath};
     let readers = crate::factory::TypeScriptEmbeddedReaders {
         vue: crate::outbound::embedded::factory::vue(RootQuietInstruments),
         svelte: crate::outbound::embedded::factory::svelte(RootQuietInstruments),
     };
+    let mut recognized = 0_usize;
     let malformed = ByteSlice::from(b"<script>let a;</script>\xff".as_slice());
     for path in ["view.vue", "view.svelte"] {
         let claimed = SourcePath::from(path);
@@ -294,6 +402,7 @@ fn an_invalid_host_stays_claimed_but_yields_no_partial_script() {
             )
             .expect("recognized component");
         assert_eq!(valid.len(), 1);
+        recognized += valid.len();
         assert_eq!(
             readers
                 .stretches(claimed, malformed)
@@ -306,10 +415,11 @@ fn an_invalid_host_stays_claimed_but_yields_no_partial_script() {
             .stretches(SourcePath::from("file.ts"), malformed)
             .is_none()
     );
+    Answer::Count(recognized)
 }
 
-#[test]
-fn function_reader_uses_the_workers_recorder() {
+/// Observe the function reader on the worker recorder.
+fn function_reader_uses_the_workers_recorder() -> Answer {
     use crate::fixtures::contract::SampleText;
     use ryo_language::Function;
 
@@ -346,10 +456,11 @@ fn function_reader_uses_the_workers_recorder() {
         calls,
         [("FunctionItem.fill", true), ("FunctionItem.fill", false)]
     );
+    Answer::Count(calls.len())
 }
 
-#[test]
-fn line_index_uses_the_workers_recorder_inside_the_location_fill() {
+/// Observe the nested line index and fill measurements.
+fn line_index_uses_the_workers_recorder_inside_the_location_fill() -> Answer {
     use crate::fixtures::contract::SampleText;
     let worker = WorkerTrace::default();
     let storage = WorkerTrace::default();
@@ -380,4 +491,5 @@ fn line_index_uses_the_workers_recorder_inside_the_location_fill() {
         [(fill, true), (lines, true), (lines, false), (fill, false)]
     );
     assert_eq!(selected(&storage), Vec::<(&str, bool)>::new());
+    Answer::Count(selected(&worker).len())
 }

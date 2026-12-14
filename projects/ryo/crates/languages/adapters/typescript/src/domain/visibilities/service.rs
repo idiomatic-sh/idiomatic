@@ -12,11 +12,12 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::domain::syntax_reading::types::WordSink;
 use crate::domain::tokens::types::Token;
+use crate::domain::word_assembly::interface::WordAssemblyServicePort;
 use ryo_language::{ByteSpan, NameText, Position, Symbol};
 
 /// Reads visibilities with the dependencies selected for this worker.
 #[derive(Clone, Debug)]
-pub(super) struct VisibilitiesService<I, V, S, N> {
+pub(super) struct VisibilitiesService<I, V, S, N, A> {
     /// Recorder selected when constructing the worker.
     instruments: I,
     /// Worker-bound file view operations.
@@ -25,27 +26,31 @@ pub(super) struct VisibilitiesService<I, V, S, N> {
     syntax: S,
     /// Worker-bound name facts operations.
     names: N,
+    /// Composite name operations for this worker.
+    assembly: A,
 }
 
-impl<I, V, S, N> VisibilitiesService<I, V, S, N>
+impl<I, V, S, N, A> VisibilitiesService<I, V, S, N, A>
 where
     I: ryo_language::Instruments,
 {
     /// Bind the worker's inputs without touching file storage.
-    pub(super) const fn new(instruments: I, views: V, syntax: S, names: N) -> Self {
+    pub(super) const fn new(instruments: I, views: V, syntax: S, names: N, assembly: A) -> Self {
         Self {
             instruments,
             views,
             syntax,
             names,
+            assembly,
         }
     }
 }
 
-impl<I, V, S, N> VisibilitiesService<I, V, S, N>
+impl<I, V, S, N, A> VisibilitiesService<I, V, S, N, A>
 where
     I: ryo_language::Instruments,
     V: FileViewServicePort<Instruments = I>,
+    A: WordAssemblyServicePort<Instruments = I>,
     S: SyntaxReadingServicePort<Instruments = I>,
     N: NameFactsServicePort<Instruments = I>,
 {
@@ -139,10 +144,11 @@ where
         })
     }
 }
-impl<I, V, S, N> VisibilitiesServicePort for VisibilitiesService<I, V, S, N>
+impl<I, V, S, N, A> VisibilitiesServicePort for VisibilitiesService<I, V, S, N, A>
 where
     I: ryo_language::Instruments,
     V: FileViewServicePort<Instruments = I>,
+    A: WordAssemblyServicePort<Instruments = I>,
     S: SyntaxReadingServicePort<Instruments = I>,
     N: NameFactsServicePort<Instruments = I>,
 {
@@ -230,18 +236,18 @@ where
         symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
         visible: &Visible,
     ) -> Symbol {
-        let begun = self.syntax.begin_name(symbols);
+        let begun = self.assembly.begin_name(symbols);
         for (place, keyword) in self.keywords(tree, visible.holder).enumerate() {
             if place > 0 {
-                self.syntax.push_text(symbols, NameText::from(SPACE));
+                self.assembly.push_text(symbols, NameText::from(SPACE));
             }
-            self.syntax.push_span(
+            self.assembly.push_span(
                 symbols,
                 tree.source,
                 self.syntax.start_of(tree, keyword),
                 self.syntax.end_of(tree, keyword),
             );
         }
-        self.syntax.end_name(symbols, begun)
+        self.assembly.end_name(symbols, begun)
     }
 }
