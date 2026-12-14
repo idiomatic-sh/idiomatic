@@ -27,6 +27,17 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Bind Go name projection to the worker · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [5b59422a8](https://github.com/idiomatic-sh/idiomatic/commit/5b59422a8) on [#927](https://github.com/idiomatic-sh/idiomatic/pull/927). The worker binds terms, token lookup, string decoding, enclosing scopes and instruments once. One private GoNamesService implements the port used by the walk. Relation readers drain the projections into the supplied output. |
+| Review | Opus flagged timing label continuity and the separate project path. Keep the four existing NameWriter labels so replay comparisons retain their original keys. The original spans included writing each row. The new spans last until the iterator drops, and production drains each iterator immediately. |
+| Remaining | The Go provider factory still selects TermsService. The shared reads! declaration still builds static manifest readers. Project-level name interning still selects SymbolTableService inside LinksService. Move this decision to the edge when the shared manifest contract can own injected collaborators. This PR covers the per-file walk. |
+| Local | 78 Go unit tests, the adapter integrations and doctest, formatting and strict Clippy passed. Combined local run passed 863 unit tests across 12 crates, 31 provider and 22 SDK integration tests, plus the locked end-to-end runner check. Asymptote 0.2.4 passed the seven selected tools for formatting, component replays, replay audit, port and collection contracts, allocations and PR Clippy. Twelve metrics held. All 1,590 capture pairs and 3,672 positive observations remained in the inventory. The full suite and workload matrix are outstanding. |
+| Workspace | TM found 10,123 violations (26 net cleared since #927, 5,128 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 28 findings and added 2. Suppressions moved from 40 to 40. Ten per-operation dependency findings cleared. The two newly reported construction findings identify the TermsService and SymbolTableService selections above. Of 40 remaining workspace suppressions, 20 cover dynamic dispatch, 16 file length, two static domain interfaces, one collaborator parameter and one validation rule. |
+| Remote | [#927](https://github.com/idiomatic-sh/idiomatic/actions/runs/49346675621) queued CI. Verify this head separately. Do not begin tuning before the remaining enforcement and full workload checks. |
+
 ### Verify borrowed script blocks before parsing embedded TypeScript · 2026-12-14
 
 | Evidence | Result |
