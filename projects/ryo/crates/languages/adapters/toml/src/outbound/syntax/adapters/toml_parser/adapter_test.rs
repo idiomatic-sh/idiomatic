@@ -510,11 +510,11 @@ impl<T: FileViewServicePort<PrefixLog>> FileViewServicePort<PrefixLog> for Count
     }
     fn open<'f>(
         &self,
-        writer: &'f mut ryo_language::FileTreeWriter<'_, PrefixLog>,
+        table: &'f FileTree<PrefixLog>,
         request: &ryo_language::WalkRequest<'f>,
         scratch: &'f mut TomlScratch,
     ) -> TomlFile<'f, PrefixLog> {
-        self.inner.open(writer, request, scratch)
+        self.inner.open(table, request, scratch)
     }
 
     fn record(

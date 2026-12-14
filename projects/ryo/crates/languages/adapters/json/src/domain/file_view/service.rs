@@ -103,17 +103,20 @@ where
 
     fn open<'f>(
         &self,
-        writer: &'f mut ryo_language::FileTreeWriter<'_, I>,
+        table: &'f ryo_language::FileTree<I>,
         request: &ryo_language::WalkRequest<'f>,
         scratch: &'f mut JsonScratch,
     ) -> JsonFile<'f, I> {
-        let start = self.instruments.enter(ryo_language::PointName::from(
-            crate::types::JsonPoint::WalkFinished,
-        ));
-        let finished_tree = ryo_language::finished(writer);
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(FileViewService.open)
+            )));
         let view = JsonFile {
             syntax: JsonSyntax {
-                table: finished_tree,
+                table,
                 text: request.source,
                 file: request.file,
                 decodings: &scratch.decodings,

@@ -165,7 +165,7 @@ where
         source: ByteSlice::from(source.as_slice()),
         fields: ryo_language::FieldRequest::Wanted,
     };
-    let mut file = view.open(&mut writer, &request, &mut scratch);
+    let mut file = view.open(ryo_language::finished(&mut writer), &request, &mut scratch);
     let mut words = ryo_language::Dictionaries::layer(
         &ryo_language::DictionaryFactory::new(storage.clone()),
         &ryo_language::FrozenDictionary::default(),

@@ -210,14 +210,17 @@ impl<
     }
     fn open<'f>(
         &self,
-        writer: &'f mut ryo_language::FileTreeWriter<'_, I>,
+        table: &'f ryo_language::FileTree<I>,
         request: &ryo_language::WalkRequest<'f>,
         scratch: &'f mut MarkdownScratch,
     ) -> MarkdownFile<'f, I> {
-        let start = self.instruments.enter(ryo_language::PointName::from(
-            crate::types::MarkdownPoint::WalkFinished,
-        ));
-        let table = ryo_language::finished(writer);
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(FileViewService.open)
+            )));
         let view = MarkdownFile {
             syntax: MarkdownSyntax {
                 table,

@@ -66,6 +66,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         Comment at "css.walk.finished" => ("walk.finished", "comment", "input.css"),
+        Comment at "ryo_css::domain::file_view::service::FileViewService.open" => ("view.open", "comment", "input.css"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         Comment => ("fill.comment", "comment", "input.css"),

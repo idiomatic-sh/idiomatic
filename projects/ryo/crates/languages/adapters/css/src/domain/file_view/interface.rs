@@ -38,10 +38,10 @@ pub(crate) trait FileViewServicePort<I: ryo_language::Instruments>:
     /// Records the decoded `text` for the token spanning `start..end` in `decodings`.
     fn record(&self, decodings: &mut Decodings, start: Offset, end: Offset, text: NameText<'_>);
 
-    /// Commit the syntax tree and bind the file's reusable side tables.
+    /// Bind the completed syntax tree to the file's reusable side tables.
     fn open<'f>(
         &self,
-        writer: &'f mut ryo_language::FileTreeWriter<'_, I>,
+        table: &'f ryo_language::FileTree<I>,
         request: &ryo_language::WalkRequest<'f>,
         scratch: &'f mut CssScratch,
     ) -> CssFile<'f, I>;

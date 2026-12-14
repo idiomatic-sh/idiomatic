@@ -168,7 +168,7 @@ fn check(service: &impl WalkedValuesServicePort<QuietKit>) {
         path: ryo_language::SourcePath::from("a.jsonc"),
         fields: ryo_language::FieldRequest::Wanted,
     };
-    let mut file = view.open(&mut sink, &request, &mut scratch);
+    let mut file = view.open(finished(&mut sink), &request, &mut scratch);
     let syntax = &file.syntax;
     let ids = |kind| syntax.table.ids_of_kind(kind_bits(kind));
     let [root] = <[_; 1]>::try_from(ids(Kind::Node(Node::JsonText))).expect("one document");
@@ -324,7 +324,7 @@ fn measured_places() {
             path: ryo_language::SourcePath::from("array.json"),
             fields: ryo_language::FieldRequest::Wanted,
         };
-        let mut file = view.open(&mut sink, &request, &mut scratch);
+        let mut file = view.open(finished(&mut sink), &request, &mut scratch);
         let number = *file
             .syntax
             .table

@@ -8,7 +8,11 @@ use ryo_language::{
 use std::sync::{Arc, Mutex};
 
 /// Expected CSS measurement point names.
-const EXPECTED_POINTS: &[&str] = &["css.walk.syntax", "css.walk.finished"];
+const EXPECTED_POINTS: &[&str] = &[
+    "css.walk.syntax",
+    "css.walk.finished",
+    "ryo_css::domain::file_view::service::FileViewService.open",
+];
 
 /// One recorded enter or leave event.
 #[derive(Clone, Debug)]

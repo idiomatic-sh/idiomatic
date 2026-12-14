@@ -323,7 +323,16 @@ where
             );
             provider.ports.instruments.leave(start, &[]);
         }
-        let mut file = provider.ports.views.open(tree, &request, scratch);
+        let mut file = {
+            let _finish = provider
+                .ports
+                .instruments
+                .span(PointName::from(MarkdownPoint::WalkFinished));
+            provider
+                .ports
+                .views
+                .open(ryo_language::finished(tree), &request, scratch)
+        };
         let table = file.syntax.table;
         self.visit.visit(ParsedFile {
             tree: table,

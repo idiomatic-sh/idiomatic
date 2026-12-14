@@ -174,7 +174,7 @@ where
         source: ByteSlice::from(source.as_slice()),
         fields: ryo_language::FieldRequest::Wanted,
     };
-    let mut file = view.open(&mut writer, &request, &mut scratch);
+    let mut file = view.open(ryo_language::finished(&mut writer), &request, &mut scratch);
     let key = Position::from(3_u32);
     assert_eq!(file.modelled, Modelled::Waiting);
     assert_eq!(service.key_text(&file.syntax, key), KeyText("a"));

@@ -9,7 +9,11 @@ use ryo_language::{
 use std::sync::{Arc, Mutex};
 
 /// Expected JSON measurement point names.
-const EXPECTED_POINTS: &[&str] = &["json.walk.syntax", "json.walk.finished"];
+const EXPECTED_POINTS: &[&str] = &[
+    "json.walk.syntax",
+    "json.walk.finished",
+    "ryo_json::domain::file_view::service::FileViewService.open",
+];
 
 /// One recorded enter or leave event.
 #[derive(Clone, Debug)]

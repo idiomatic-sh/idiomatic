@@ -65,6 +65,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         Comment at "markdown.walk.finished" => ("walk.finished", "comment", "input.md"),
+        Comment at "ryo_markdown::domain::file_view::service::FileViewService.open" => ("view.open", "comment", "input.md"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         Comment => ("fill.comment", "comment", "input.md"),

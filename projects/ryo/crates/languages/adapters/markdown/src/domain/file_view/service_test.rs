@@ -268,7 +268,9 @@ fn check(service: &impl FileViewServicePort<QuietKit>) {
         fields: ryo_language::FieldRequest::Wanted,
     };
     assert_eq!(
-        service.open(&mut sink, &request, &mut scratch).modelled,
+        service
+            .open(finished(&mut sink), &request, &mut scratch)
+            .modelled,
         Modelled::Waiting
     );
     let syntax = &MarkdownSyntax {
@@ -413,12 +415,12 @@ impl<V: FileViewServicePort<QuietKit>> FileViewServicePort<QuietKit> for Observe
     }
     fn open<'f>(
         &self,
-        writer: &'f mut ryo_language::FileTreeWriter<'_, QuietKit>,
+        table: &'f FileTree<QuietKit>,
         request: &ryo_language::WalkRequest<'f>,
         scratch: &'f mut MarkdownScratch,
     ) -> MarkdownFile<'f, QuietKit> {
         let _prior = self.calls.opens.fetch_add(1, Ordering::Relaxed);
-        self.inner.open(writer, request, scratch)
+        self.inner.open(table, request, scratch)
     }
 }
 

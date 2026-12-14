@@ -8,10 +8,11 @@ use ryo_language::{
 use std::sync::{Arc, Mutex};
 
 /// Walk and source-reader points expected once per accepted file.
-const PROVIDER_POINTS: [&str; 3] = [
+const PROVIDER_POINTS: [&str; 4] = [
     "toml.walk.syntax",
     "language.source.prefix",
     "toml.walk.finished",
+    "ryo_toml::domain::file_view::service::FileViewService.open",
 ];
 
 /// One recorded enter or leave event.

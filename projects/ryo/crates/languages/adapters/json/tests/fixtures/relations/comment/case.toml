@@ -16,7 +16,8 @@ sha256 = "ac14434b37b85e9184a0362c70ef961fb3e17bcc08a861121f767d03abeb4489"
 "walk.comment" = "src/inbound/use_cases/walk/readers/fills/service.rs"
 "syntax.read" = "src/outbound/syntax/adapters/jsonc_parser/adapter.rs"
 "walk.syntax" = "src/inbound/use_cases/walk/use_case.rs"
-"walk.finished" = "src/domain/file_view/service.rs"
+"walk.finished" = "src/inbound/use_cases/walk/use_case.rs"
+"view.open" = "src/domain/file_view/service.rs"
 "fill.comment" = "src/domain/relations/collections/relations/comment/item.rs"
 
 [operations]
@@ -24,6 +25,7 @@ sha256 = "ac14434b37b85e9184a0362c70ef961fb3e17bcc08a861121f767d03abeb4489"
 "syntax.read" = 1
 "walk.syntax" = 1
 "walk.finished" = 1
+"view.open" = 1
 "fill.comment" = 1
 
 [[points]]
@@ -37,6 +39,7 @@ counts = {}
 "syntax.read" = "ryo_json::outbound::syntax::adapters::jsonc_parser::adapter::SyntaxJsoncParserAdapter.read"
 "walk.syntax" = "json.walk.syntax"
 "walk.finished" = "json.walk.finished"
+"view.open" = "ryo_json::domain::file_view::service::FileViewService.open"
 
 [[points]]
 operation = "walk.syntax"
@@ -57,6 +60,12 @@ calls = 1
 counts = {}
 
 [[points]]
+operation = "view.open"
+point = "ryo_json::domain::file_view::service::FileViewService.open"
+calls = 1
+counts = {}
+
+[[points]]
 operation = "walk.finished"
 point = "json.walk.finished"
 calls = 1
@@ -67,6 +76,7 @@ counts = {}
 "syntax.read" = ["decoded-rows"]
 "walk.syntax" = ["decoded-rows"]
 "walk.finished" = ["decoded-rows"]
+"view.open" = ["decoded-rows"]
 "fill.comment" = ["decoded-rows"]
 
 [[points]]

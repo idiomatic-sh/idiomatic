@@ -145,7 +145,10 @@ where
         fields: ryo_language::FieldRequest::Wanted,
     };
     assert_eq!(
-        service.open(&mut sink, &request, &mut scratch).syntax.file,
+        service
+            .open(ryo_language::finished(&mut sink), &request, &mut scratch)
+            .syntax
+            .file,
         FileId::from(2_u32)
     );
     let syntax = &TomlSyntax {

@@ -17,7 +17,8 @@ sha256 = "d41de6a2f45c260abed8e46a31a3029f31767a39cef6c8a964846fe6c1556d22"
 "syntax.read" = "src/outbound/syntax/adapters/cssparser/adapter.rs"
 "css.sheet" = "src/outbound/syntax/adapters/cssparser/writer/service.rs"
 "walk.syntax" = "src/inbound/use_cases/walk/use_case.rs"
-"walk.finished" = "src/domain/file_view/service.rs"
+"walk.finished" = "src/inbound/use_cases/walk/use_case.rs"
+"view.open" = "src/domain/file_view/service.rs"
 "fill.comment" = "src/domain/relations/collections/relations/comment/item.rs"
 
 [operations]
@@ -26,6 +27,7 @@ sha256 = "d41de6a2f45c260abed8e46a31a3029f31767a39cef6c8a964846fe6c1556d22"
 "css.sheet" = 1
 "walk.syntax" = 1
 "walk.finished" = 1
+"view.open" = 1
 "fill.comment" = 1
 
 [[points]]
@@ -40,6 +42,7 @@ counts = {}
 "css.sheet" = "ryo_css::outbound::syntax::adapters::cssparser::writer::service::SheetWriter.sheet_into"
 "walk.syntax" = "css.walk.syntax"
 "walk.finished" = "css.walk.finished"
+"view.open" = "ryo_css::domain::file_view::service::FileViewService.open"
 
 [[points]]
 operation = "walk.syntax"
@@ -60,6 +63,12 @@ calls = 1
 counts = {}
 
 [[points]]
+operation = "view.open"
+point = "ryo_css::domain::file_view::service::FileViewService.open"
+calls = 1
+counts = {}
+
+[[points]]
 operation = "walk.finished"
 point = "css.walk.finished"
 calls = 1
@@ -71,6 +80,7 @@ counts = {}
 "css.sheet" = ["decoded-rows"]
 "walk.syntax" = ["decoded-rows"]
 "walk.finished" = ["decoded-rows"]
+"view.open" = ["decoded-rows"]
 "fill.comment" = ["decoded-rows"]
 
 [[points]]

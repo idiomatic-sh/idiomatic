@@ -88,17 +88,20 @@ impl<I: ryo_language::Instruments, C: Cells + Send + Sync + 'static> FileViewSer
 
     fn open<'f>(
         &self,
-        writer: &'f mut ryo_language::FileTreeWriter<'_, I>,
+        table: &'f ryo_language::FileTree<I>,
         request: &ryo_language::WalkRequest<'f>,
         scratch: &'f mut CssScratch,
     ) -> CssFile<'f, I> {
-        let start = self.instruments.enter(ryo_language::PointName::from(
-            crate::types::CssPoint::WalkFinished,
-        ));
-        let finished_tree = ryo_language::finished(writer);
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(FileViewService.open)
+            )));
         let view = CssFile {
             syntax: Syntax {
-                table: finished_tree,
+                table,
                 text: request.source,
                 file: request.file,
                 decodings: &scratch.decodings,

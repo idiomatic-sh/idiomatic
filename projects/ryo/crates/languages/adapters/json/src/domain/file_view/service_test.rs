@@ -106,7 +106,7 @@ where
         fields: ryo_language::FieldRequest::Wanted,
     };
     assert_eq!(
-        service.open(&mut sink, &request, &mut scratch),
+        service.open(finished(&mut sink), &request, &mut scratch),
         Opened {
             source: raw.as_bytes(),
             file: FileId::from(2_u32),
@@ -177,7 +177,7 @@ fn subject(raw: Input) -> Value {
         path: ryo_language::SourcePath::from("a.json"),
         fields: ryo_language::FieldRequest::Wanted,
     };
-    let file = service.open(&mut sink, &request, &mut scratch);
+    let file = service.open(finished(&mut sink), &request, &mut scratch);
     service
         .decoded(&file.syntax, Position::from(1_u32))
         .map(|text| std::borrow::Cow::Owned(text.0.to_owned()))

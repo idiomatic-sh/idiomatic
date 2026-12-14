@@ -333,7 +333,16 @@ where
             syntax_result?;
         }
         {
-            let mut file = provider.ports.views.open(tree, &request, scratch);
+            let mut file = {
+                let _finish = provider
+                    .ports
+                    .instruments
+                    .span(PointName::from(TomlPoint::WalkFinished));
+                provider
+                    .ports
+                    .views
+                    .open(ryo_language::finished(tree), &request, scratch)
+            };
             let finished_tree = file.syntax.table;
             self.visit.visit(ParsedFile {
                 tree: finished_tree,

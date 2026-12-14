@@ -16,7 +16,8 @@ sha256 = "ed14310976915a05f83651befdbb1be20cfd8d6751023c9236887bdfc76703fa"
 "walk.comment" = "src/inbound/use_cases/walk/readers/fills/service.rs"
 "syntax.read" = "src/outbound/syntax/adapters/pulldown_cmark/adapter.rs"
 "walk.syntax" = "src/inbound/use_cases/walk/use_case.rs"
-"walk.finished" = "src/domain/file_view/service.rs"
+"walk.finished" = "src/inbound/use_cases/walk/use_case.rs"
+"view.open" = "src/domain/file_view/service.rs"
 "fill.comment" = "src/domain/relations/collections/relations/comment/item.rs"
 
 [operations]
@@ -24,6 +25,7 @@ sha256 = "ed14310976915a05f83651befdbb1be20cfd8d6751023c9236887bdfc76703fa"
 "syntax.read" = 1
 "walk.syntax" = 1
 "walk.finished" = 1
+"view.open" = 1
 "fill.comment" = 1
 
 [[points]]
@@ -37,6 +39,7 @@ counts = {}
 "syntax.read" = "ryo_markdown::outbound::syntax::adapters::pulldown_cmark::adapter::SyntaxPulldownCmarkAdapter.read"
 "walk.syntax" = "markdown.walk.syntax"
 "walk.finished" = "markdown.walk.finished"
+"view.open" = "ryo_markdown::domain::file_view::service::FileViewService.open"
 
 [[points]]
 operation = "walk.syntax"
@@ -57,6 +60,12 @@ calls = 1
 counts = {}
 
 [[points]]
+operation = "view.open"
+point = "ryo_markdown::domain::file_view::service::FileViewService.open"
+calls = 1
+counts = {}
+
+[[points]]
 operation = "walk.finished"
 point = "markdown.walk.finished"
 calls = 1
@@ -67,6 +76,7 @@ counts = {}
 "syntax.read" = ["decoded-rows"]
 "walk.syntax" = ["decoded-rows"]
 "walk.finished" = ["decoded-rows"]
+"view.open" = ["decoded-rows"]
 "fill.comment" = ["decoded-rows"]
 
 [[points]]

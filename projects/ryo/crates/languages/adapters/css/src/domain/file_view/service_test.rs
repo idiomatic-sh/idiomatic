@@ -88,7 +88,7 @@ fn check(view: &impl FileViewServicePort<QuietKit>) {
         source: ByteSlice::from(text.as_slice()),
         file: FileId::from(0_u32),
     };
-    let file = view.open(&mut sink, &request, &mut scratch);
+    let file = view.open(ryo_language::finished(&mut sink), &request, &mut scratch);
     let syntax = file.syntax;
     assert_eq!(syntax.file, FileId::from(0_u32));
     assert_eq!(<&[u8]>::from(syntax.text), text);
@@ -118,8 +118,9 @@ fn check(view: &impl FileViewServicePort<QuietKit>) {
         file: FileId::from(27_u32),
         ..request
     };
+    let table = ryo_language::finished(&mut writer);
     assert_eq!(
-        view.open(&mut writer, &another, &mut CssScratch::default())
+        view.open(table, &another, &mut CssScratch::default())
             .syntax
             .file,
         FileId::from(27_u32)

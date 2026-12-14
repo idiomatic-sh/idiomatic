@@ -436,11 +436,11 @@ where
     }
     fn open<'f>(
         &self,
-        writer: &'f mut ryo_language::FileTreeWriter<'_, I>,
+        table: &'f FileTree<I>,
         request: &ryo_language::WalkRequest<'f>,
         scratch: &'f mut JsonScratch,
     ) -> JsonFile<'f, I> {
-        self.inner.open(writer, request, scratch)
+        self.inner.open(table, request, scratch)
     }
 }
 

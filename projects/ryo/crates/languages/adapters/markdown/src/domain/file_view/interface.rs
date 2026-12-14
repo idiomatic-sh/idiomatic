@@ -64,10 +64,10 @@ pub(crate) trait FileViewServicePort<I: ryo_language::Instruments>:
         joined: &mut JoinedTarget,
         parts: &mut Vec<TextSlice>,
     );
-    /// Commit the syntax tree and bind the file's reusable side tables.
+    /// Bind the completed syntax tree to the file's reusable side tables.
     fn open<'f>(
         &self,
-        writer: &'f mut ryo_language::FileTreeWriter<'_, I>,
+        table: &'f ryo_language::FileTree<I>,
         request: &ryo_language::WalkRequest<'f>,
         scratch: &'f mut MarkdownScratch,
     ) -> MarkdownFile<'f, I>;

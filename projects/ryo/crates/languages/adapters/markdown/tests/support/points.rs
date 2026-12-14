@@ -8,10 +8,11 @@ use ryo_language::{
 use std::sync::{Arc, Mutex};
 
 /// Walk and source-reader points expected once per accepted file.
-const MARKDOWN_POINTS: [&str; 3] = [
+const MARKDOWN_POINTS: [&str; 4] = [
     "markdown.walk.syntax",
     "language.source.prefix",
     "markdown.walk.finished",
+    "ryo_markdown::domain::file_view::service::FileViewService.open",
 ];
 
 /// One recorded enter or leave event.
