@@ -27,6 +27,16 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Distinguish Rust trait bounds from concrete role choices · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Published | [Role rule 0.3.2 and workspace 0.3.14](https://github.com/idiomatic-sh/idiomatic/commit/24b84ea78) above [#878](https://github.com/idiomatic-sh/idiomatic/pull/878). |
+| Defect | A kernel operator and a language sink trait both use the name Rust spells as `Rows`. A trait bound was counted as a choice of that operator across 125 files. |
+| Local | The minimized 151-file scan retained 48 of 291 original matches. The full workspace changed from 14,834 to **14,591 findings and 50 suppressions**. All 243 removals were the same mistaken concrete selection. No finding was added. This corrects the inventory without migrating production code. |
+| Safeguards | Tested trait aliases and qualified bounds, plus rejection of concrete arguments, associated type bindings and defaults. The composed workspace still rejects a dependency in an operation parameter. The two TM definitions validated, a fresh factory scaffold compiled, and Opus found no material issue. |
+| Remote | [#878](https://github.com/idiomatic-sh/idiomatic/actions/runs/49224878173/job/151434909640) was pending at 06:18 UTC. Provider factories, visitor tests and replay attribution remain separate changes. |
+
 ### Propagate worker scan errors · 2026-12-14
 
 | Evidence | Result |
