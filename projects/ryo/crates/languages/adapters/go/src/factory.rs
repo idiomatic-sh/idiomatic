@@ -202,16 +202,19 @@ where
     );
     let resolutions =
         crate::domain::specs::factory::new(projection_kit, traversal.specs.clone(), names.clone());
+    let assignments = || {
+        assignments::factory::new(
+            instruments.clone(),
+            tokens.clone(),
+            traversal.scopes.clone(),
+        )
+    };
     let definitions = || {
         definitions::factory::new(
             instruments.clone(),
             names.clone(),
             tokens.clone(),
-            assignments::factory::new(
-                instruments.clone(),
-                tokens.clone(),
-                traversal.scopes.clone(),
-            ),
+            assignments(),
             traversal.clone(),
         )
     };
@@ -229,7 +232,11 @@ where
             names.clone(),
         ),
         defines: defines::factory::new(instruments.clone(), views.clone(), definitions()),
-        directive: relations::directive::factory::new(instruments.clone(), views.clone()),
+        directive: relations::directive::factory::new(
+            instruments.clone(),
+            views.clone(),
+            crate::domain::constraints::factory::new(instruments.clone()),
+        ),
         entry: relations::entry::factory::new(instruments.clone(), views.clone(), names.clone()),
         function: function::factory::new(
             instruments.clone(),
@@ -248,7 +255,12 @@ where
         reference: relations::reference::factory::new(
             instruments.clone(),
             views.clone(),
-            crate::domain::slots::factory::new(instruments.clone(), names.clone(), traversal),
+            crate::domain::slots::factory::new(
+                instruments.clone(),
+                names.clone(),
+                assignments(),
+                traversal,
+            ),
         ),
         resolves: resolves::factory::new(instruments.clone(), views.clone(), resolutions),
         scope: relations::scope::factory::new(instruments.clone(), scope_rows),

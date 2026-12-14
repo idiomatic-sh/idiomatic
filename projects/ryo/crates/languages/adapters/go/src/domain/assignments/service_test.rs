@@ -1,15 +1,18 @@
 //! Tests for `AssignmentsService`.
 
-use super::interface::Assignments as _;
-use super::service::AssignmentsService;
+use super::interface::AssignmentsServicePort;
+use super::types::Operator;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::modfile::types::GoTreeWriter;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::interface::Output as _;
 use crate::domain::syntax::service::kinds;
+use crate::domain::syntax::service::{node_cell, span_of};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::reading::{position, tree_of, walked};
 use ryo_language::{ByteSlice, Count, FileId, Offset, Position, finished, writer};
 
 type Input = Token;
@@ -24,9 +27,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 
 fn subject(op: Input) -> Value {
-    let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-        crate::fixtures::contract::QuietKit,
-    ));
+    let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut builder = writer(&mut table, Count::from(kinds().count()));
     let mut out = GoTreeWriter {
         builder: &mut builder,
@@ -61,14 +62,68 @@ fn subject(op: Input) -> Value {
         source: ByteSlice::from(b"x := 1".as_slice()),
         file: FileId::from(0_u32),
     };
+    let service = super::factory::new(
+        QuietKit,
+        crate::domain::string_token::factory::new(QuietKit),
+        crate::domain::scope_lookup::factory::new(QuietKit),
+    );
     let root = Position::from(0_u32);
     (
-        AssignmentsService.left(&tree, root).count(),
-        AssignmentsService.right(&tree, root).count(),
+        service.left(&tree, root).count(),
+        service.right(&tree, root).count(),
     )
 }
 
 #[test]
 fn succeeds() {
+    check(&super::factory::new(
+        QuietKit,
+        crate::domain::string_token::factory::new(QuietKit),
+        crate::domain::scope_lookup::factory::new(QuietKit),
+    ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+fn check(service: &impl AssignmentsServicePort) {
+    let source = b"package p\nfunc f() { x, y := 1, \"two\"; x += 2; y = \"end\" }\n";
+    let table = tree_of(source);
+    let tree = walked(&table, source);
+    let node = |kind, index| position(&tree, Kind::Node(kind), index);
+    let statement = node(Node::AssignStmt, 0);
+    let operator = Operator {
+        at: position(&tree, Kind::Token(Token::Define), 0),
+        token: Token::Define,
+    };
+    let x = node(Node::Ident, 2);
+    let y = node(Node::Ident, 3);
+    let number = node(Node::BasicLit, 0);
+    let text = node(Node::BasicLit, 1);
+    let end = node(Node::BasicLit, 3);
+    let owner = node_cell(&tree, node(Node::FuncDecl, 0));
+    let declaration = ryo_language::AssignsRow {
+        occurrence: node_cell(&tree, statement),
+        binding: node_cell(&tree, y),
+        value: node_cell(&tree, text),
+        owner,
+        file: tree.file,
+        span: span_of(&tree, text),
+    };
+    let update = ryo_language::AssignsRow {
+        occurrence: node_cell(&tree, node(Node::AssignStmt, 2)),
+        binding: node_cell(&tree, node(Node::Ident, 5)),
+        value: node_cell(&tree, end),
+        owner,
+        file: tree.file,
+        span: span_of(&tree, end),
+    };
+    assert_eq!(service.operator(&tree, statement), Some(operator));
+    assert_eq!(service.left(&tree, statement).collect::<Vec<_>>(), [x, y]);
+    assert_eq!(
+        service.right(&tree, statement).collect::<Vec<_>>(),
+        [number, text]
+    );
+    assert_eq!(
+        service.statement_rows(&tree).collect::<Vec<_>>(),
+        [declaration, update]
+    );
 }

@@ -5,7 +5,7 @@ use crate::domain::file_view::types::{WalkWords, WalkedTree};
 use ryo_language::Position;
 
 /// Operations for classifying Go identifier slots and references.
-pub(crate) trait Slots {
+pub(crate) trait SlotsServicePort {
     /// Classifies the syntactic slot of an identifier node.
     fn slot_of(
         &self,
@@ -19,10 +19,9 @@ pub(crate) trait Slots {
         at: Position,
     ) -> Referencing;
     /// Stream reference rows from one Go file.
-    fn reference_rows(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        words: &WalkWords<'_, impl ryo_language::Instruments>,
-        rows: &mut impl ryo_language::Rows<ryo_language::ReferenceRow>,
-    );
+    fn reference_rows<'a>(
+        &'a self,
+        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
+        words: &'a WalkWords<'_, impl ryo_language::Instruments>,
+    ) -> impl Iterator<Item = ryo_language::ReferenceRow> + 'a;
 }

@@ -1,9 +1,8 @@
-//! Implementation of `Slots`.
+//! Implementation of `SlotsServicePort`.
 
-use super::interface::Slots;
+use super::interface::SlotsServicePort;
 use super::types::{FieldSlot, Referencing};
-use crate::domain::assignments::interface::Assignments as _;
-use crate::domain::assignments::service::AssignmentsService;
+use crate::domain::assignments::interface::AssignmentsServicePort;
 use crate::domain::definitions::types::DeclarationReaders;
 use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
@@ -22,33 +21,38 @@ use ryo_language::TreeRead as _;
 
 /// Worker-bound reader for slots.
 #[derive(Debug)]
-pub(super) struct SlotsService<I, N, R, C, H, P> {
+pub(super) struct SlotsService<I, N, A, R, C, H, P> {
     /// Worker traversal shared with the other declaration readers.
     readers: DeclarationReaders<R, C, H, P>,
     /// Recorder selected at worker construction.
     instruments: I,
     /// Worker-selected names.
     names: N,
+    /// Reader for short declarations and range targets.
+    assignments: A,
 }
 impl<
-    I,
+    I: ryo_language::Instruments,
     N,
+    A: AssignmentsServicePort,
     R: FieldsServicePort,
     C: ScopeLookupServicePort,
     H: SignatureLookupServicePort,
     P: SpecLookupServicePort,
-> SlotsService<I, N, R, C, H, P>
+> SlotsService<I, N, A, R, C, H, P>
 {
     /// Bind this reader once for the worker.
     pub(super) const fn new(
         instruments: I,
         names: N,
+        assignments: A,
         readers: DeclarationReaders<R, C, H, P>,
     ) -> Self {
         Self {
             readers,
             instruments,
             names,
+            assignments,
         }
     }
 
@@ -65,17 +69,6 @@ impl<
     }
 }
 
-/// Whether the assignment or `range` clause at `at` declares what it assigns to: it uses `:=`.
-fn defines(
-    tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-    at: Position,
-) -> Option<Position> {
-    AssignmentsService
-        .operator(tree, at)
-        .filter(|each| each.token == Token::Define)
-        .map(|each| each.at)
-}
-
 /// The selection at `at` when it is the longest dotted name there: it is no operand of another selection.
 fn longest(
     tree: &WalkedTree<'_, impl ryo_language::Instruments>,
@@ -90,11 +83,12 @@ fn longest(
 impl<
     I: ryo_language::Instruments,
     N: GoNamesServicePort,
+    A: AssignmentsServicePort,
     R: FieldsServicePort,
     C: ScopeLookupServicePort,
     H: SignatureLookupServicePort,
     P: SpecLookupServicePort,
-> Slots for SlotsService<I, N, R, C, H, P>
+> SlotsServicePort for SlotsService<I, N, A, R, C, H, P>
 {
     fn slot_of(
         &self,
@@ -137,8 +131,12 @@ impl<
                 FieldSlot::Declares
             }
             Kind::Node(Node::AssignStmt | Node::RangeStmt)
-                if defines(tree, holder).is_some()
-                    && AssignmentsService
+                if self
+                    .assignments
+                    .operator(tree, holder)
+                    .is_some_and(|each| each.token == Token::Define)
+                    && self
+                        .assignments
                         .left(tree, holder)
                         .any(|each| each == ident) =>
             {
@@ -174,40 +172,34 @@ impl<
             FieldSlot::Declares | FieldSlot::Elsewhere => Referencing::Other,
         }
     }
-    fn reference_rows(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        words: &WalkWords<'_, impl ryo_language::Instruments>,
-        rows: &mut impl ryo_language::Rows<ryo_language::ReferenceRow>,
-    ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(SlotsService.reference_rows)
-            )));
-        for wanted in [Kind::Node(Node::Ident), Kind::Node(Node::SelectorExpr)] {
-            for &at in tree.table.ids_of_kind(kind_bits(wanted)) {
+
+    fn reference_rows<'a>(
+        &'a self,
+        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
+        words: &'a WalkWords<'_, impl ryo_language::Instruments>,
+    ) -> impl Iterator<Item = ryo_language::ReferenceRow> + 'a {
+        let measurement = self.instruments.span(ryo_language::PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(SlotsService.reference_rows)
+        )));
+        [Kind::Node(Node::Ident), Kind::Node(Node::SelectorExpr)]
+            .into_iter()
+            .flat_map(move |wanted| tree.table.ids_of_kind(kind_bits(wanted)))
+            .filter_map(move |&at| {
+                let _span = &measurement;
                 let target = match self.referencing(tree, at) {
-                    Referencing::Used => {
-                        let Some(target) = self.names.dotted(tree, words, at) else {
-                            continue;
-                        };
-                        target
-                    }
+                    Referencing::Used => self.names.dotted(tree, words, at)?,
                     Referencing::Unclear => self.names.unknown(Unresolved::AmbiguousKey),
-                    Referencing::Other => continue,
+                    Referencing::Other => return None,
                 };
-                rows.write(ryo_language::ReferenceRow {
+                Some(ryo_language::ReferenceRow {
                     occurrence: node_cell(tree, at),
                     owner: self.readers.scopes.owner(tree, at),
                     target,
                     file: tree.file,
                     span: span_of(tree, at),
-                });
-            }
-        }
-        self.instruments.leave(start, &[]);
+                })
+            })
     }
 }

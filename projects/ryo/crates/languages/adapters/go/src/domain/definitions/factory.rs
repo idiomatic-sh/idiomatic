@@ -1,7 +1,7 @@
 //! Bind the worker's definitions reader once.
 
 use super::interface::Definitions;
-use crate::domain::assignments::interface::WriteStatements;
+use crate::domain::assignments::interface::AssignmentsServicePort;
 use crate::domain::definitions::types::DeclarationReaders;
 use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::go_names::interface::GoNamesServicePort;
@@ -15,7 +15,7 @@ pub(crate) fn new(
     instruments: impl ryo_language::Instruments,
     names: impl GoNamesServicePort + Send + Sync + 'static,
     tokens: impl StringTokenServicePort + Send + Sync + 'static,
-    statements: impl WriteStatements + Send + Sync + 'static,
+    statements: impl AssignmentsServicePort + Send + Sync + 'static,
     readers: DeclarationReaders<
         impl FieldsServicePort + Send + Sync + 'static,
         impl ScopeLookupServicePort + Send + Sync + 'static,

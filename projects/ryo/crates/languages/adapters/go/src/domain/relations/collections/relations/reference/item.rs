@@ -5,7 +5,7 @@
 
 use crate::domain::file_view::interface::FileViewServicePort;
 
-use crate::domain::slots::interface::Slots;
+use crate::domain::slots::interface::SlotsServicePort;
 use ryo_language::FillItem;
 use ryo_language::Reference;
 
@@ -32,7 +32,7 @@ impl<I, V, R> ReferenceItem<I, V, R> {
 impl<
     I: ryo_language::Instruments,
     V: FileViewServicePort<I> + Send + Sync + 'static,
-    R: Slots + Send + Sync + 'static,
+    R: SlotsServicePort + Send + Sync + 'static,
 > FillItem for ReferenceItem<I, V, R>
 {
     type Instruments = I;
@@ -46,7 +46,7 @@ impl<
             rows: &mut impl ryo_language::Rows<ryo_language::ReferenceRow>,
         ) {
             let words = self.views.words(words, file.scratch);
-            self.reader.reference_rows(&file.tree, &words, rows);
+            for row in self.reader.reference_rows(&file.tree, &words) { rows.write(row); }
         }
     }
 }

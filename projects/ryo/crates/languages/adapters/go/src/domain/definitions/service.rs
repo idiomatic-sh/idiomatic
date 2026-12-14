@@ -9,8 +9,7 @@ use super::interface::Definitions;
 use super::types::{
     Annotation, Assignment, Declaration, DeclarationShape, Defined, Meaning, NameSpelling,
 };
-use crate::domain::assignments::interface::{Assignments as _, WriteStatements};
-use crate::domain::assignments::service::AssignmentsService;
+use crate::domain::assignments::interface::AssignmentsServicePort;
 use crate::domain::definitions::types::DeclarationReaders;
 use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
@@ -140,7 +139,7 @@ impl<
     I: ryo_language::Instruments,
     N: GoNamesServicePort,
     T: StringTokenServicePort,
-    S: WriteStatements,
+    S: AssignmentsServicePort,
     R: FieldsServicePort,
     C: ScopeLookupServicePort,
     H: SignatureLookupServicePort,
@@ -202,7 +201,9 @@ impl<
                 stringify!(::),
                 stringify!(DefinitionsService.assigns_rows)
             )));
-        self.statements.statement_rows(tree, rows);
+        for row in self.statements.statement_rows(tree) {
+            rows.write(row);
+        }
         for &at in tree
             .table
             .ids_of_kind(kind_bits(Kind::Node(Node::ValueSpec)))
@@ -428,7 +429,8 @@ impl<
         tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Declaration> + 'a {
-        let declares = AssignmentsService
+        let declares = self
+            .statements
             .operator(tree, at)
             .is_some_and(|each| each.token == Token::Define);
         let word = if kind(tree, at) == Kind::Node(Node::RangeStmt) {
@@ -439,7 +441,7 @@ impl<
             SHORT_VARIABLE
         };
         let owner = self.readers.scopes.enclosing(tree, at);
-        AssignmentsService
+        self.statements
             .left(tree, at)
             .filter(move |each| {
                 declares

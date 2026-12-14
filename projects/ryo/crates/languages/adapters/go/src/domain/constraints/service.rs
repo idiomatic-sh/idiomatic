@@ -1,17 +1,26 @@
-//! Implementation of `Constraints`: classifies Go `//go:build` and `// +build` build constraint lines.
+//! Implementation of `ConstraintsServicePort`: classifies Go `//go:build` and `// +build` build constraint lines.
 
 use super::constants::{
     GO_BUILD, GO_BUILD_KIND, NEWLINE, PLUS_BUILD, SLASH_SLASH, SLASH_STAR, STAR_SLASH,
 };
-use super::interface::Constraints;
+use super::interface::ConstraintsServicePort;
 use super::types::{At, BlockComment, Constraint, ConstraintBytes, Content, Ending};
-use crate::domain::file_view::types::WalkedTree;
+use crate::domain::file_view::types::{WalkWords, WalkedTree};
 use crate::domain::syntax::service::{end_at, start_at};
 use ryo_language::{NameText, Position};
 
-/// Stateless service implementing `Constraints`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ConstraintsService;
+/// Classifies build constraints for the worker.
+pub(super) struct ConstraintsService<I> {
+    /// Worker recorder.
+    instruments: I,
+}
+
+impl<I: ryo_language::Instruments> ConstraintsService<I> {
+    /// Bind before projecting any files.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
 /// `text` without the white space at its ends, as Go's `bytes.TrimSpace` and `strings.TrimSpace` read it.
 fn trimmed(text: ConstraintBytes<'_>) -> ConstraintBytes<'_> {
@@ -74,15 +83,7 @@ fn content(line: ConstraintBytes<'_>, block: &mut BlockComment) -> Content {
     Content::Comments
 }
 
-impl Constraints for ConstraintsService {
-    type Writer<'i, I: ryo_language::Instruments + 'i> = super::types::DirectiveWriter<'i, I>;
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::DirectiveWriter { instruments }
-    }
-
+impl<I: ryo_language::Instruments> ConstraintsServicePort for ConstraintsService<I> {
     fn written(&self, line: ConstraintBytes<'_>) -> Constraint {
         let line = trimmed(line).0;
         if let Some(rest) = line.strip_prefix(GO_BUILD.as_bytes())
@@ -179,44 +180,37 @@ impl Constraints for ConstraintsService {
         }
         self.constraint(ConstraintBytes(source), At(start))
     }
-}
 
-impl<I: ryo_language::Instruments> super::interface::WriteDirectives
-    for super::types::DirectiveWriter<'_, I>
-{
-    fn directive_rows(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        words: &crate::domain::file_view::types::WalkWords<'_, impl ryo_language::Instruments>,
-        rows: &mut impl ryo_language::Rows<ryo_language::DirectiveRow>,
-    ) {
+    fn directive_rows<'a>(
+        &'a self,
+        tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
+        words: &'a WalkWords<'_, impl ryo_language::Instruments>,
+    ) -> impl Iterator<Item = ryo_language::DirectiveRow> + 'a {
         use crate::domain::syntax::service::{kind_bits, span_of, word, written};
         use crate::domain::syntax::types::Kind;
         use crate::domain::tokens::types::Token;
         use ryo_language::TreeRead as _;
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(DirectiveWriter.directive_rows)
-            )));
-        for &at in tree
-            .table
+        let measurement = self.instruments.span(ryo_language::PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(DirectiveWriter.directive_rows)
+        )));
+        tree.table
             .ids_of_kind(kind_bits(Kind::Token(Token::Comment)))
-        {
-            if ConstraintsService.constraint_at(tree, at) == Constraint::Other {
-                continue;
-            }
-            let line = written(tree, at).0;
-            let kind = ConstraintsService.written(ConstraintBytes(line.as_bytes()));
-            rows.write(ryo_language::DirectiveRow {
-                file: tree.file,
-                span: span_of(tree, at),
-                kind: word(words, ConstraintsService.kind_of(kind)),
-                text: word(words, ConstraintsService.argument(NameText::from(line))),
-            });
-        }
-        self.instruments.leave(start, &[]);
+            .iter()
+            .filter_map(move |&at| {
+                let _span = &measurement;
+                let kind = self.constraint_at(tree, at);
+                if kind == Constraint::Other {
+                    return None;
+                }
+                let line = written(tree, at).0;
+                Some(ryo_language::DirectiveRow {
+                    file: tree.file,
+                    span: span_of(tree, at),
+                    kind: word(words, self.kind_of(kind)),
+                    text: word(words, self.argument(NameText::from(line))),
+                })
+            })
     }
 }
