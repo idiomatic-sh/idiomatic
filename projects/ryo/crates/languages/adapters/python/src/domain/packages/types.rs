@@ -181,6 +181,20 @@ pub(crate) struct PackageSet {
     pub refused: Vec<PythonManifestRefusal>,
 }
 
+/// Written and normalized spellings are either both known or share one unknown term.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum DependencyName {
+    /// A named distribution.
+    Named {
+        /// The spelling from the requirement or the located package.
+        binding: PackageName,
+        /// The canonical distribution name.
+        package: Normalized,
+    },
+    /// A path or URL without a distribution name.
+    Unnamed(ryo_language::Symbol),
+}
+
 /// A requirement of a package, on another package of the repository or on one outside it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Dependency {
@@ -188,10 +202,8 @@ pub(crate) struct Dependency {
     pub source: ManifestPath,
     /// The manifest of the package needed; none when the repository does not hold it.
     pub target: Option<ManifestPath>,
-    /// The name as the manifest writes it; none for a requirement that writes no name.
-    pub binding: Option<PackageName>,
-    /// The name, normalized; none for a requirement that writes no name.
-    pub package: Option<Normalized>,
+    /// Distribution identity, including an explicit unnamed requirement.
+    pub name: DependencyName,
     /// Where the manifest says the package comes from.
     pub origin: ryo_language::DependencyOrigin,
     /// How it is needed.
@@ -240,8 +252,6 @@ pub(crate) struct PackageTarget<'a> {
 /// A requirement between two manifests the run lists, as the relation `package_dependency` writes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Wiring {
-    /// Vocabulary term for absent names on direct paths and URLs.
-    pub unnamed: ryo_language::Symbol,
     /// The file of the manifest of the package that needs.
     pub source: ryo_language::FileId,
     /// The file of the manifest of the package needed.

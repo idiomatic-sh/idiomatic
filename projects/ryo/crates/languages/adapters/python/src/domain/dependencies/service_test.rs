@@ -5,10 +5,10 @@ use super::interface::DependenciesServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::packages::interface::PackagesServicePort;
 use crate::domain::packages::types::{
-    Cause, Checkout, Declared, Dependency, FilePlacement, Interpreter, ManifestPath, Marker,
-    Naming, Normalized, Package, PackageLocation, PackageName, PackageSet, Parsed, Redirect,
-    Reference, Replacement, Requirement, Revision, Specifier, Wired, Wiring, WorkspaceMembership,
-    Written,
+    Cause, Checkout, Declared, Dependency, DependencyName, FilePlacement, Interpreter,
+    ManifestPath, Marker, Naming, Normalized, Package, PackageLocation, PackageName, PackageSet,
+    Parsed, Redirect, Reference, Replacement, Requirement, Revision, Specifier, Wired, Wiring,
+    WorkspaceMembership, Written,
 };
 use crate::domain::patterns::types::PackageMembership;
 use crate::domain::patterns::types::{Directory, Pattern, PatternPart};
@@ -260,7 +260,7 @@ fn subject((text, directory, redirects, overrides, holding): Input) -> Value {
 fn succeeds() {
     check(&super::factory::new(
         crate::fixtures::contract::packages(),
-        ryo_language::Symbol::from(41_u32),
+        crate::fixtures::contract::unnamed_requirement(),
         QuietKit,
     ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
@@ -305,8 +305,10 @@ fn expected(target: &str) -> Dependency {
     Dependency {
         source: ManifestPath("app/pyproject.toml".into()),
         target: Some(ManifestPath(target.into())),
-        binding: Some(PackageName("Lib_One".into())),
-        package: Some(Normalized("lib-one".into())),
+        name: DependencyName::Named {
+            binding: PackageName("Lib_One".into()),
+            package: Normalized("lib-one".into()),
+        },
         origin: DependencyOrigin::Registry,
         kind: DependencyKind::Normal,
         condition: Marker("".into()),
@@ -320,6 +322,28 @@ fn expected(target: &str) -> Dependency {
 }
 
 fn check(service: &impl DependenciesServicePort) {
+    let mut unnamed = repository();
+    let requirement = &mut unnamed.packages[0].declared.requirements[0];
+    requirement.written = Written("".into());
+    requirement.reference = Reference::Unresolvable;
+    requirement.origin = DependencyOrigin::Path;
+    requirement.specifier = Specifier("".into());
+    requirement.exact = Flag::Lowered;
+    let term = ryo_language::Terms::unknown_symbol(
+        &ryo_language::TermsService,
+        ryo_language::unknown_reason_from_le_bytes([22]),
+    );
+    assert_eq!(
+        service.dependencies_of(&unnamed),
+        vec![Dependency {
+            target: None,
+            name: DependencyName::Unnamed(term),
+            origin: DependencyOrigin::Path,
+            requirement: Specifier("".into()),
+            exact: Flag::Lowered,
+            ..expected("lib/pyproject.toml")
+        }]
+    );
     assert_eq!(
         service.url_revision(PatternPart("git+ssh://user@host/lib@main#egg=lib")),
         Revision("main".into())
@@ -348,7 +372,6 @@ fn check(service: &impl DependenciesServicePort) {
         service.wirings_in(&files(), &set),
         Wired {
             rows: vec![Wiring {
-                unnamed: ryo_language::Symbol::from(41_u32),
                 source: FileId::from(0),
                 target: FileId::from(1),
                 dependency: expected("lib/pyproject.toml")
@@ -443,14 +466,13 @@ fn selected_wiring(set: &PackageSet) -> usize {
     let kit = WiringKit::default();
     let service = super::factory::new(
         Vendored(crate::fixtures::contract::packages()),
-        ryo_language::Symbol::from(41_u32),
+        crate::fixtures::contract::unnamed_requirement(),
         kit.clone(),
     );
     assert_eq!(
         service.wirings_in(&files(), set),
         Wired {
             rows: vec![Wiring {
-                unnamed: ryo_language::Symbol::from(41_u32),
                 source: FileId::from(0),
                 target: FileId::from(2),
                 dependency: expected("vendor/pyproject.toml")
