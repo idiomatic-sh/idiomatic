@@ -10,6 +10,19 @@ let plan = atlas::factory::new(operation, kit);
 let result = plan.plan(request)?;
 ```
 
+## What one command generates
+
+On TM 0.1.6 the top-level crate spec writes the following files for one selected example. Repeat the command to keep existing files. Additional real data, references, domain decisions and bindings are still required. These counts measure the generated tree only.
+
+| Crate spec | Selected example | Files on first render | Nested result |
+|---|---|---:|---|
+| [Domain](domain.md) | Ledger with one operation | 19 | Service, interface, factory and test |
+| [Domain adapter](domain-adapter.md) | Vault with one operation | 17 | Service, factory and test against the owner’s interface |
+| [Workflow](workflow.md) | Atlas with one use case, application service, port and adapter | 13 | The three nested commands bring the total to 40 |
+| [Language](language.md) | Grove with one syntax adapter and one relation | 106 | Both use cases, adapter and relation factories, proof and registry |
+| [CLI](cli.md) | One command | 44 | Command, interface, composition, factory and tests |
+| [SDK](sdk.md) | One entry | 17 | Entry, interface, composition, factory and tests |
+
 ## What each spec must prove
 
 The spec owns the behavior, its boundary and the evidence for both. Discover the implementation once. Every new sibling must inherit the same checks. The [testing skill](../../../../.agents/skills/testing-contracts/SKILL.md) describes the checks and the [tooling skill](../../../../.agents/skills/enforce-with-tools/SKILL.md) describes how to prove the spec rejects omissions.

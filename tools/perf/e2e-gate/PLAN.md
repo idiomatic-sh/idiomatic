@@ -27,6 +27,17 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Selected relation scaffold · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Local | Hosted TM 0.1.6 validated 385 definitions. The [language command](specs/language.md) generated 106 files twice. The selected relation has a linked module, factory, implementation, local test, unit oracle and central registration. The [six-spec comparison](specs/README.md#what-one-command-generates) records the workflow exception. |
+| Controls | Removing any of the four relation source roles failed. A wrong registration in a second provider failed only there. An engine-only fixture required an oracle without adding a provider implementation. The rendered reader, factory, runner and test compiled against stand-ins. Changing the expected answer or breaking the selected implementation failed the same Rust test. |
+| Existing providers | The [inventory](specs/inventory.md) records **15,043 findings and 52 suppressions** on unchanged production sources. There are 143 missing factories now reported by the relation-specific role. They were already counted under the general constructor. The net increase is 90 missing local oracle modules. A missing module does not establish whether expected rows exist elsewhere. |
+| Review and CI | Opus caught inconsistent expected row shapes. Both suites now consume the same nested reading. Checks for #847–850 were still running at 03:08 UTC. |
+| Remaining | A new provider still owes its dependencies, author-supplied domain logic, README example, real inputs, independent references and seven replay selections. Prove the production integration. Resolve the [workflow selection gap](TASTEMAKER.md#improvements-after-ryo) before relying on one command for every family. |
+
+
 ### Shared checker formatting · 2026-12-14
 
 A newline before a checker’s first parameter caused a false finding. The rule now identifies that parameter by its order among parameters. All 23 scenarios passed, including the negative control with the expected port in second position. Opus reviewed the rule. Hosted TM validated 385 definitions. Asymptote repository checks passed. The workspace finding set was identical to [#849](https://github.com/idiomatic-sh/idiomatic/pull/849), with 14,953 findings and 52 suppressions. Remote checks on #847–849 were still in progress at 02:59 UTC.

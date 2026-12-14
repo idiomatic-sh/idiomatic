@@ -1,5 +1,7 @@
 ## 0.5.29
 
+Generate each selected relation with its module, private reader, injected factory, local contract and measured registration. Leave independent reference data to the author.
+
 Forward the parser result to the engine visitor and propagate fatal parse failures. Keep the writer on the adapter and expose a borrowed tree view to syntax readers.
 
 Bind the worker to caller-selected implementations through shared, statically dispatched contracts. Scaffold the shared syntax checker and run it inside the case runner for both the parser and the fake. Route selected replays through conformance, declare the test selector and require a provider suite that registers a case and returns its verdict. Assert the allocation result in the standalone executable so it passes the workspace Clippy policy.

@@ -6,7 +6,7 @@ This proposal covers the first render of `idiomatic.ryo/language`, `file-recogni
 tm scaffold language-crate --at providers/grove --set library=willow --set relation=paths --set sample=sample.grove
 ```
 
-This first render groups related modules and omits their declaration files. TM leaves the six evidence files listed below for the author to supply.
+On TM 0.1.6 this command writes 106 files. The tree groups related modules and omits their declaration files. TM leaves the six evidence files listed below for the author to supply.
 
 ```text
 providers/grove/
@@ -26,9 +26,12 @@ providers/grove/
 │   │   ├── language/{constants,factory,service,service_test}.rs
 │   │   ├── nodes/
 │   │   ├── relations/collections/relations/
+│   │   │   ├── fixtures/contract.rs
+│   │   │   ├── paths.rs
+│   │   │   └── paths/{factory,item,item_test}.rs
 │   │   ├── syntax/{constants,factory,service,service_test,types}.rs
 │   │   └── tokens/
-│   ├── fixtures/
+│   ├── fixtures/relations/paths.rs
 │   ├── inbound/use_cases/
 │   │   ├── project/{factory,use_case,use_case_test}.rs
 │   │   └── walk/
@@ -101,6 +104,16 @@ mod item;
 #[cfg(test)]
 mod item_test;
 ```
+
+The provider command writes the selected relation and registers it in both suites. The item factory takes the worker’s instruments and the dependencies that relation uses. The checker and the local cases exercise the same instance. The following excerpt assumes the author has filled in the specific dependencies.
+
+```rust
+let mut item = super::factory::new(kit, dependencies);
+check(&mut item);
+run(CASES, Word::Succeeds, |source| Ok(reading(&mut item, source)));
+```
+
+The source and integration modules both load `tests/fixtures/relations/paths/expected.rs`. The central runner calls `check_item_contracts` with the registered fixtures and the production row provider. A fixture can also describe a fact the engine computes. It needs an oracle, but its presence alone cannot require another provider implementation. The collection rule requires the sibling module as soon as the item exists.
 
 The local proof exercises the collection contract and checks the member's expected rows. The production replay and its independent oracle remain separate obligations. An unknown sibling, a missing local proof and a constructor returning the concrete item fail separate checks.
 
