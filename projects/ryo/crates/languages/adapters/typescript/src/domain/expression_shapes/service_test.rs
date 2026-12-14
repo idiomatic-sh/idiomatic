@@ -1,7 +1,6 @@
 //! Unit cases for `ExpressionShapesService`.
 
-use super::interface::ExpressionShapes as _;
-use super::service::ExpressionShapesService;
+use super::interface::ExpressionShapesServicePort as _;
 use super::types::{KeyCompleteness, ShapeKeyBuffer};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
@@ -10,8 +9,7 @@ use crate::domain::model::types::{ReadIndexes, ShapeTable, WordBuffer};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::{Kind, PatternNode};
-use crate::domain::syntax_reading::interface::SyntaxReading as _;
-use crate::domain::syntax_reading::service::SyntaxReadingService;
+use crate::domain::syntax_reading::interface::SyntaxReadingServicePort as _;
 use crate::domain::tokens::types::Token;
 use ryo_language::{
     ByteSlice, Count, FieldCode, FileId, FrozenDictionary, Offset, Position, TreeWrite as _,
@@ -60,14 +58,16 @@ fn subject((): ()) -> bool {
         &FrozenDictionary::default(),
     );
     let mut buf = WordBuffer::default();
-    let mut sink = SyntaxReadingService.word_sink(&mut dict, &mut buf);
+    let mut sink = crate::factory::tree_readers(crate::fixtures::contract::QuietKit)
+        .1
+        .word_sink(&mut dict, &mut buf);
     let mut shapes = ShapeTable::default();
     let mut key_buf = ShapeKeyBuffer {
         index: &mut shapes.index,
         classes: &shapes.classes,
         completeness: KeyCompleteness::Whole,
     };
-    ExpressionShapesService::new(&crate::fixtures::contract::QuietKit)
+    reader()
         .words(&file, Position::from(0_u32), &mut sink, &mut key_buf)
         .is_some()
         && key_buf.completeness == KeyCompleteness::Whole
@@ -76,4 +76,13 @@ fn subject((): ()) -> bool {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// Construct the reader with its production dependencies.
+fn reader() -> impl super::interface::ExpressionShapesServicePort {
+    let instruments = crate::fixtures::contract::QuietKit;
+    let views = crate::domain::file_view::factory::new(instruments);
+    let syntax = crate::domain::syntax_reading::factory::new(instruments, views.clone());
+    let names = crate::domain::name_facts::factory::new(instruments, views.clone(), syntax.clone());
+    super::factory::new(instruments, views, syntax, names)
 }

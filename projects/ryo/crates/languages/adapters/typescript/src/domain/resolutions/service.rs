@@ -1,34 +1,51 @@
-//! Implementation of `Resolutions`: finds plain type names and enclosing declaration holders.
+//! Implementation of `ResolutionsServicePort`: finds plain type names and enclosing declaration holders.
 
-use super::interface::Resolutions;
-use crate::domain::bindings::interface::Bindings as _;
-use crate::domain::bindings::service::BindingsService;
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use super::interface::ResolutionsServicePort;
+use crate::domain::bindings::interface::BindingsServicePort;
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
-use crate::domain::name_facts::interface::NameFacts as _;
-use crate::domain::name_facts::service::NameFactsService;
+use crate::domain::name_facts::interface::NameFactsServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
-use crate::domain::syntax_reading::interface::SyntaxReading as _;
-use crate::domain::syntax_reading::service::SyntaxReadingService;
+use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use ryo_language::{Cells as _, CellsService, NodeId, Position};
 
-/// Whole-file resolves projection bound to the requesting worker.
-#[derive(Debug)]
-pub(crate) struct ResolutionsService<'i, I> {
-    /// Kit selected when linking the provider.
-    instruments: &'i I,
+/// Reads resolutions with the dependencies selected for this worker.
+#[derive(Clone, Debug)]
+pub(super) struct ResolutionsService<I, V, S, N, B> {
+    /// Recorder selected when constructing the worker.
+    instruments: I,
+    /// Worker-bound file view operations.
+    views: V,
+    /// Worker-bound syntax reading operations.
+    syntax: S,
+    /// Worker-bound name facts operations.
+    names: N,
+    /// Worker-bound bindings operations.
+    bindings: B,
 }
 
-impl<'i, I> ResolutionsService<'i, I> {
-    /// Borrow the worker kit for a requested file batch.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+impl<I, V, S, N, B> ResolutionsService<I, V, S, N, B> {
+    /// Bind the worker's inputs without touching file storage.
+    pub(super) const fn new(instruments: I, views: V, syntax: S, names: N, bindings: B) -> Self {
+        Self {
+            instruments,
+            views,
+            syntax,
+            names,
+            bindings,
+        }
     }
 }
 
-impl<I: ryo_language::Instruments> Resolutions for ResolutionsService<'_, I> {
+impl<I, V, S, N, B> ResolutionsServicePort for ResolutionsService<I, V, S, N, B>
+where
+    I: ryo_language::Instruments,
+    V: FileViewServicePort,
+    S: SyntaxReadingServicePort,
+    N: NameFactsServicePort,
+    B: BindingsServicePort,
+{
     fn resolves_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
@@ -43,25 +60,28 @@ impl<I: ryo_language::Instruments> Resolutions for ResolutionsService<'_, I> {
                 stringify!(ResolutionsService.resolves_rows)
             )));
         {
-            let bindings = BindingsService::new(self.instruments);
+            let bindings = &self.bindings;
             let mut word_buf = file.model.word_buf.borrow_mut();
-            let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
-            for at in FileViewService.of_kinds(file, &[Kind::Node(Node::TSTypeReference)]) {
+            let mut words = self.syntax.word_sink(words, &mut word_buf);
+            for at in self
+                .views
+                .of_kinds(file, &[Kind::Node(Node::TSTypeReference)])
+            {
                 let Some(written) = self.plain_type_name(file, at) else {
                     continue;
                 };
-                let name = NameFactsService.identifier(file, &mut words, written);
+                let name = self.names.identifier(file, &mut words, written);
                 let index = bindings.indexed(file, &file.model.bindings);
                 let Some(definition) = bindings.declaration(file, &index, written) else {
                     continue;
                 };
                 rows.write(ryo_language::ResolvesRow {
-                    occurrence: FileViewService.node_cell(file, at),
+                    occurrence: self.views.node_cell(file, at),
                     owner: self.holder(file, at),
                     name,
-                    definition: FileViewService.node_cell(file, definition),
+                    definition: self.views.node_cell(file, definition),
                     file: file.file,
-                    span: FileViewService.span_at(file, at),
+                    span: self.views.span_at(file, at),
                 });
             }
         }
@@ -73,13 +93,13 @@ impl<I: ryo_language::Instruments> Resolutions for ResolutionsService<'_, I> {
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Option<Position> {
-        if SyntaxReadingService.kind(tree, at) != Kind::Node(Node::TSTypeReference) {
+        if self.syntax.kind(tree, at) != Kind::Node(Node::TSTypeReference) {
             return None;
         }
-        NameFactsService
+        self.names
             .nodes(tree, at)
             .next()
-            .filter(|name| SyntaxReadingService.kind(tree, *name) == Kind::Node(Node::Identifier))
+            .filter(|name| self.syntax.kind(tree, *name) == Kind::Node(Node::Identifier))
     }
 
     fn holder(
@@ -88,10 +108,10 @@ impl<I: ryo_language::Instruments> Resolutions for ResolutionsService<'_, I> {
         at: Position,
     ) -> NodeId {
         let mut above = at;
-        while SyntaxReadingService.parent(tree, above) != above {
-            above = SyntaxReadingService.parent(tree, above);
+        while self.syntax.parent(tree, above) != above {
+            above = self.syntax.parent(tree, above);
             if matches!(
-                SyntaxReadingService.kind(tree, above),
+                self.syntax.kind(tree, above),
                 Kind::Node(
                     Node::ClassDeclaration
                         | Node::TSInterfaceDeclaration

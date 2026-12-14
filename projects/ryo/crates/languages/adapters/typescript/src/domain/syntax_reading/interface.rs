@@ -10,14 +10,7 @@ use ryo_language::{
 };
 
 /// Operations for reading a walked `TypeScriptFile`'s syntax tree and interning words into `WordSink`.
-pub(crate) trait SyntaxReading: Send + Sync + 'static {
-    /// Numeric projection bound to the requesting worker.
-    type Numbers<'i, I: ryo_language::Instruments + 'i>: WriteNumbers;
-    /// Borrow the worker's kit to read numeric literals.
-    fn numbers<'i, I>(&self, instruments: &'i I) -> Self::Numbers<'i, I>
-    where
-        I: ryo_language::Instruments;
-
+pub(crate) trait SyntaxReadingServicePort: Clone + Send + Sync + 'static {
     /// Builds a `WordSink` borrowing `words` and clearing `built` while retaining its capacity.
     fn word_sink<'w, K>(
         &self,
@@ -54,7 +47,7 @@ pub(crate) trait SyntaxReading: Send + Sync + 'static {
 
     /// The children of the element at `at`, nodes and tokens in source order.
     fn children<'a>(
-        &self,
+        &'a self,
         file: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a;
@@ -102,7 +95,7 @@ pub(crate) trait SyntaxReading: Send + Sync + 'static {
         property: PropertyId,
     ) -> Option<NameText<'a>>;
 
-    /// The last element below the element at `at`, in pre-order; `at` itself when it has none.
+    /// The last node in preorder below `at`, or `at` itself when it has no child nodes.
     fn last(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
@@ -111,7 +104,7 @@ pub(crate) trait SyntaxReading: Send + Sync + 'static {
 
     /// Every element of the file.
     fn positions<'a>(
-        &self,
+        &'a self,
         file: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
     ) -> impl Iterator<Item = Position> + 'a;
 
@@ -187,10 +180,7 @@ pub(crate) trait SyntaxReading: Send + Sync + 'static {
         words: &mut WordSink<'_, impl ryo_language::Instruments>,
         from: NameMark,
     ) -> Symbol;
-}
 
-/// Whole-file numeric literal projection.
-pub(crate) trait WriteNumbers {
     /// Emit the file's numeric literal rows in their original order.
     fn numeric_literal_rows(
         &self,

@@ -11,8 +11,7 @@ use crate::domain::model::types::{ReadIndexes, WordBuffer};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::{Kind, Leaf, PatternNode};
-use crate::domain::syntax_reading::interface::SyntaxReading;
-use crate::domain::syntax_reading::service::SyntaxReadingService;
+use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::domain::syntax_reading::types::{NameMark, WordSink};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
@@ -111,7 +110,10 @@ fn subject(Given(path, text): Input) -> Result<Value, Failure> {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
-    check(&super::factory::new(SyntaxReadingService, QuietKit));
+    check(&super::factory::new(
+        crate::factory::tree_readers(QuietKit).1,
+        QuietKit,
+    ));
     check_reader_selection();
 }
 
@@ -169,6 +171,7 @@ fn check(service: &impl FactNotesServicePort) {
 }
 
 /// Records the decoded module strings requested by the worker's note extractor.
+#[derive(Clone)]
 struct TracedSyntax<S> {
     /// Use real parser data for every operation.
     reader: S,
@@ -176,16 +179,15 @@ struct TracedSyntax<S> {
     decodes: Arc<AtomicUsize>,
 }
 
-impl<S: SyntaxReading> SyntaxReading for TracedSyntax<S> {
-    type Numbers<'i, I: Instruments + 'i> = S::Numbers<'i, I>;
-
-    fn numbers<'i, I>(&self, instruments: &'i I) -> Self::Numbers<'i, I>
-    where
-        I: Instruments,
-    {
-        self.reader.numbers(instruments)
+impl<S: SyntaxReadingServicePort> SyntaxReadingServicePort for TracedSyntax<S> {
+    fn numeric_literal_rows(
+        &self,
+        file: &TypeScriptFile<'_, impl Instruments>,
+        words: &mut Dictionary<impl Instruments>,
+        rows: &mut impl ryo_language::Rows<ryo_language::NumericLiteralRow>,
+    ) {
+        self.reader.numeric_literal_rows(file, words, rows);
     }
-
     fn word_sink<'w, K>(
         &self,
         words: &'w mut Dictionary<K>,
@@ -214,7 +216,7 @@ impl<S: SyntaxReading> SyntaxReading for TracedSyntax<S> {
     }
 
     fn children<'a>(
-        &self,
+        &'a self,
         file: &'a TypeScriptFile<'_, impl Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
@@ -264,7 +266,7 @@ impl<S: SyntaxReading> SyntaxReading for TracedSyntax<S> {
     }
 
     fn positions<'a>(
-        &self,
+        &'a self,
         file: &'a TypeScriptFile<'_, impl Instruments>,
     ) -> impl Iterator<Item = Position> + 'a {
         self.reader.positions(file)
@@ -391,13 +393,20 @@ where
 fn check_reader_selection() {
     let decodes = Arc::new(AtomicUsize::new(0));
     let observed = Arc::clone(&decodes);
-    let traced =
-        crate::factory::build_walk(QuietKit, crate::domain::language::factory::new, move || {
-            TracedSyntax {
-                reader: SyntaxReadingService,
-                decodes: Arc::clone(&observed),
-            }
-        });
+    let traced = crate::factory::build_walk(
+        QuietKit,
+        crate::domain::language::factory::new,
+        move |kit| {
+            let (views, reader) = crate::factory::tree_readers(kit);
+            (
+                views,
+                TracedSyntax {
+                    reader,
+                    decodes: Arc::clone(&observed),
+                },
+            )
+        },
+    );
     assert_eq!(
         read_note(&crate::fixtures::contracts::walk()),
         ["./a 0..13"]

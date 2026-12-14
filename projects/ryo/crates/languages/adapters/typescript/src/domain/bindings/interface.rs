@@ -8,10 +8,10 @@ use ryo_language::{Position, Symbol};
 use std::cell::{Ref, RefCell};
 
 /// Operations over lexical bindings and semantic resolutions in a TypeScript syntax tree.
-pub(crate) trait Bindings {
+pub(crate) trait BindingsServicePort: Clone + Send + Sync + 'static {
     /// Definitions bound by declaration `at`.
     fn definitions<'a>(
-        &self,
+        &'a self,
         tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Definition> + 'a;

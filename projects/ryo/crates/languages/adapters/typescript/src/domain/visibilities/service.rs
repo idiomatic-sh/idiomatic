@@ -1,120 +1,148 @@
-//! Implementation of `Visibilities`: reads `export` and class member accessibility modifiers.
+//! Implementation of `VisibilitiesServicePort`: reads `export` and class member accessibility modifiers.
 
 use super::constants::{ACCESSIBILITIES, SPACE};
-use super::interface::Visibilities;
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use super::interface::VisibilitiesServicePort;
+use crate::domain::file_view::interface::FileViewServicePort;
 
 use super::types::{Declaring, Visible};
 use crate::domain::file_view::types::TypeScriptFile;
-use crate::domain::name_facts::interface::NameFacts as _;
-use crate::domain::name_facts::service::NameFactsService;
+use crate::domain::name_facts::interface::NameFactsServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
-use crate::domain::syntax_reading::interface::SyntaxReading as _;
-use crate::domain::syntax_reading::service::SyntaxReadingService;
+use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::domain::syntax_reading::types::WordSink;
 use crate::domain::tokens::types::Token;
 use ryo_language::{ByteSpan, NameText, Position, Symbol};
 
-/// Whole-file visibility writer and its syntax readers.
-#[derive(Debug)]
-pub(crate) struct VisibilitiesService<'i, I> {
-    /// Kit selected when linking the provider.
-    instruments: &'i I,
+/// Reads visibilities with the dependencies selected for this worker.
+#[derive(Clone, Debug)]
+pub(super) struct VisibilitiesService<I, V, S, N> {
+    /// Recorder selected when constructing the worker.
+    instruments: I,
+    /// Worker-bound file view operations.
+    views: V,
+    /// Worker-bound syntax reading operations.
+    syntax: S,
+    /// Worker-bound name facts operations.
+    names: N,
 }
 
-impl<'i, I> VisibilitiesService<'i, I> {
-    /// Borrow the worker kit for a requested file batch.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+impl<I, V, S, N> VisibilitiesService<I, V, S, N> {
+    /// Bind the worker's inputs without touching file storage.
+    pub(super) const fn new(instruments: I, views: V, syntax: S, names: N) -> Self {
+        Self {
+            instruments,
+            views,
+            syntax,
+            names,
+        }
     }
 }
 
-/// Whether node `at` produces a `defines` row of its own.
-fn defined(tree: &TypeScriptFile<'_, impl ryo_language::Instruments>, at: Position) -> Declaring {
-    if NameFactsService.declared(tree, at).next().is_some() {
-        Declaring::Declares
-    } else {
-        Declaring::Silent
+impl<I, V, S, N> VisibilitiesService<I, V, S, N>
+where
+    I: ryo_language::Instruments,
+    V: FileViewServicePort,
+    S: SyntaxReadingServicePort,
+    N: NameFactsServicePort,
+{
+    /// Whether node `at` produces a `defines` row of its own.
+    fn defined(
+        &self,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Declaring {
+        if self.names.declared(tree, at).next().is_some() {
+            Declaring::Declares
+        } else {
+            Declaring::Silent
+        }
     }
-}
 
-/// Whether node `at` is a declaration an export can hold with its own `defines` row.
-fn declaration(
-    tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-    at: Position,
-) -> Declaring {
-    let is_decl = matches!(
-        SyntaxReadingService.kind(tree, at),
-        Kind::Node(
-            Node::FunctionDeclaration
-                | Node::TSDeclareFunction
-                | Node::ClassDeclaration
-                | Node::TSInterfaceDeclaration
-                | Node::TSTypeAliasDeclaration
-                | Node::TSEnumDeclaration
-                | Node::TSModuleDeclaration
-        )
-    );
-    if is_decl {
-        defined(tree, at)
-    } else {
-        Declaring::Silent
-    }
-}
-
-/// Declarations held by an export statement.
-fn exported<'a>(
-    tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
-    at: Position,
-) -> impl Iterator<Item = Position> + 'a {
-    let held = NameFactsService
-        .nodes(tree, at)
-        .find(|child| SyntaxReadingService.kind(tree, *child) != Kind::Node(Node::Decorator));
-    let variables = held.filter(|each| {
-        SyntaxReadingService.kind(tree, *each) == Kind::Node(Node::VariableDeclaration)
-    });
-    let own =
-        held.filter(|each| variables.is_none() && declaration(tree, *each) == Declaring::Declares);
-    own.into_iter()
-        .chain(variables.into_iter().flat_map(move |list| {
-            NameFactsService.nodes(tree, list).filter(move |each| {
-                SyntaxReadingService.kind(tree, *each) == Kind::Node(Node::VariableDeclarator)
-                    && defined(tree, *each) == Declaring::Declares
-            })
-        }))
-}
-
-/// Keyword tokens forming the visibility modifier(s) of `at`.
-fn keywords<'a>(
-    tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
-    at: Position,
-) -> impl Iterator<Item = Position> + 'a {
-    let export = matches!(
-        SyntaxReadingService.kind(tree, at),
-        Kind::Node(Node::ExportNamedDeclaration | Node::ExportDefaultDeclaration)
-    );
-    let held = NameFactsService
-        .nodes(tree, at)
-        .find(|child| SyntaxReadingService.kind(tree, *child) != Kind::Node(Node::Decorator))
-        .map_or_else(
-            || SyntaxReadingService.end_of(tree, at),
-            |child| SyntaxReadingService.start_of(tree, child),
+    /// Whether node `at` is a declaration an export can hold with its own `defines` row.
+    fn declaration(
+        &self,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Declaring {
+        let is_decl = matches!(
+            self.syntax.kind(tree, at),
+            Kind::Node(
+                Node::FunctionDeclaration
+                    | Node::TSDeclareFunction
+                    | Node::ClassDeclaration
+                    | Node::TSInterfaceDeclaration
+                    | Node::TSTypeAliasDeclaration
+                    | Node::TSEnumDeclaration
+                    | Node::TSModuleDeclaration
+            )
         );
-    SyntaxReadingService
-        .children(tree, at)
-        .filter(move |child| {
-            SyntaxReadingService.kind(tree, *child) == Kind::Token(Token::Keyword)
+        if is_decl {
+            self.defined(tree, at)
+        } else {
+            Declaring::Silent
+        }
+    }
+
+    /// Declarations held by an export statement.
+    fn exported<'a>(
+        &'a self,
+        tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> impl Iterator<Item = Position> + 'a {
+        let held = self
+            .names
+            .nodes(tree, at)
+            .find(|child| self.syntax.kind(tree, *child) != Kind::Node(Node::Decorator));
+        let variables = held
+            .filter(|each| self.syntax.kind(tree, *each) == Kind::Node(Node::VariableDeclaration));
+        let own = held.filter(|each| {
+            variables.is_none() && self.declaration(tree, *each) == Declaring::Declares
+        });
+        own.into_iter()
+            .chain(variables.into_iter().flat_map(move |list| {
+                self.names.nodes(tree, list).filter(move |each| {
+                    self.syntax.kind(tree, *each) == Kind::Node(Node::VariableDeclarator)
+                        && self.defined(tree, *each) == Declaring::Declares
+                })
+            }))
+    }
+
+    /// Keyword tokens forming the visibility modifier(s) of `at`.
+    fn keywords<'a>(
+        &'a self,
+        tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> impl Iterator<Item = Position> + 'a {
+        let export = matches!(
+            self.syntax.kind(tree, at),
+            Kind::Node(Node::ExportNamedDeclaration | Node::ExportDefaultDeclaration)
+        );
+        let held = self
+            .names
+            .nodes(tree, at)
+            .find(|child| self.syntax.kind(tree, *child) != Kind::Node(Node::Decorator))
+            .map_or_else(
+                || self.syntax.end_of(tree, at),
+                |child| self.syntax.start_of(tree, child),
+            );
+        self.syntax.children(tree, at).filter(move |child| {
+            self.syntax.kind(tree, *child) == Kind::Token(Token::Keyword)
                 && if export {
-                    SyntaxReadingService.end_of(tree, *child) <= held
+                    self.syntax.end_of(tree, *child) <= held
                 } else {
-                    ACCESSIBILITIES.contains(&NameFactsService.text(tree, *child).0)
+                    ACCESSIBILITIES.contains(&self.names.text(tree, *child).0)
                 }
         })
+    }
 }
-
-impl<I: ryo_language::Instruments> Visibilities for VisibilitiesService<'_, I> {
+impl<I, V, S, N> VisibilitiesServicePort for VisibilitiesService<I, V, S, N>
+where
+    I: ryo_language::Instruments,
+    V: FileViewServicePort,
+    S: SyntaxReadingServicePort,
+    N: NameFactsServicePort,
+{
     fn visibility_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
@@ -130,8 +158,8 @@ impl<I: ryo_language::Instruments> Visibilities for VisibilitiesService<'_, I> {
             )));
         {
             let mut word_buf = file.model.word_buf.borrow_mut();
-            let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
-            for at in FileViewService.of_kinds(
+            let mut words = self.syntax.word_sink(words, &mut word_buf);
+            for at in self.views.of_kinds(
                 file,
                 &[
                     Kind::Node(Node::ExportNamedDeclaration),
@@ -143,8 +171,8 @@ impl<I: ryo_language::Instruments> Visibilities for VisibilitiesService<'_, I> {
             ) {
                 for visible in self.visible(file, at) {
                     rows.write(ryo_language::VisibilityRow {
-                        occurrence: FileViewService.node_cell(file, visible.occurrence),
-                        declaration: FileViewService.node_cell(file, visible.declaration),
+                        occurrence: self.views.node_cell(file, visible.occurrence),
+                        declaration: self.views.node_cell(file, visible.declaration),
                         text: self.written(file, &mut words, &visible),
                         file: file.file,
                         span: self.span(&visible),
@@ -156,19 +184,19 @@ impl<I: ryo_language::Instruments> Visibilities for VisibilitiesService<'_, I> {
     }
 
     fn visible<'a>(
-        &self,
+        &'a self,
         tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Visible> + 'a {
-        let first = keywords(tree, at).next();
-        let last = keywords(tree, at).last();
+        let first = self.keywords(tree, at).next();
+        let last = self.keywords(tree, at).last();
         let export = matches!(
-            SyntaxReadingService.kind(tree, at),
+            self.syntax.kind(tree, at),
             Kind::Node(Node::ExportNamedDeclaration | Node::ExportDefaultDeclaration)
         );
-        let member = (!export && defined(tree, at) == Declaring::Declares).then_some(at);
+        let member = (!export && self.defined(tree, at) == Declaring::Declares).then_some(at);
         let declarations = export
-            .then(|| exported(tree, at))
+            .then(|| self.exported(tree, at))
             .into_iter()
             .flatten()
             .chain(member);
@@ -178,8 +206,8 @@ impl<I: ryo_language::Instruments> Visibilities for VisibilitiesService<'_, I> {
                 holder: at,
                 occurrence: opening,
                 declaration,
-                from: SyntaxReadingService.start_of(tree, opening),
-                to: SyntaxReadingService.end_of(tree, closing),
+                from: self.syntax.start_of(tree, opening),
+                to: self.syntax.end_of(tree, closing),
             })
         })
     }
@@ -197,18 +225,18 @@ impl<I: ryo_language::Instruments> Visibilities for VisibilitiesService<'_, I> {
         symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
         visible: &Visible,
     ) -> Symbol {
-        let begun = SyntaxReadingService.begin_name(symbols);
-        for (place, keyword) in keywords(tree, visible.holder).enumerate() {
+        let begun = self.syntax.begin_name(symbols);
+        for (place, keyword) in self.keywords(tree, visible.holder).enumerate() {
             if place > 0 {
-                SyntaxReadingService.push_text(symbols, NameText::from(SPACE));
+                self.syntax.push_text(symbols, NameText::from(SPACE));
             }
-            SyntaxReadingService.push_span(
+            self.syntax.push_span(
                 symbols,
                 tree.source,
-                SyntaxReadingService.start_of(tree, keyword),
-                SyntaxReadingService.end_of(tree, keyword),
+                self.syntax.start_of(tree, keyword),
+                self.syntax.end_of(tree, keyword),
             );
         }
-        SyntaxReadingService.end_name(symbols, begun)
+        self.syntax.end_name(symbols, begun)
     }
 }

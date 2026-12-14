@@ -1,35 +1,49 @@
 //! TypeScript defines rows.
 
-use crate::domain::bindings::interface::Bindings as _;
-use crate::domain::bindings::service::BindingsService;
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::bindings::interface::BindingsServicePort;
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
-use crate::domain::name_facts::interface::NameFacts as _;
-use crate::domain::name_facts::service::NameFactsService;
+use crate::domain::name_facts::interface::NameFactsServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
-use crate::domain::syntax_reading::interface::SyntaxReading as _;
-use crate::domain::syntax_reading::service::SyntaxReadingService;
+use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// Reads the `defines` rows of one TypeScript file from its syntax tree.
-pub(super) struct DefinesItem<I> {
+pub(super) struct DefinesItem<I, V, S, N, B> {
     /// Recorder selected by the worker.
     instruments: I,
+    /// Worker-bound file view operations.
+    views: V,
+    /// Worker-bound syntax reading operations.
+    syntax: S,
+    /// Worker-bound name facts operations.
+    names: N,
+    /// Worker-bound bindings operations.
+    bindings: B,
 }
 
-impl<I> DefinesItem<I> {
+impl<I, V, S, N, B> DefinesItem<I, V, S, N, B> {
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) const fn new(instruments: I, views: V, syntax: S, names: N, bindings: B) -> Self {
+        Self {
+            instruments,
+            views,
+            syntax,
+            names,
+            bindings,
+        }
     }
 }
 
 // The engine fills `defines` from the walked file: every row of the file, once.
-impl<I> FillItem for DefinesItem<I>
+impl<I, V, S, N, B> FillItem for DefinesItem<I, V, S, N, B>
 where
     I: Instruments,
+    V: FileViewServicePort,
+    S: SyntaxReadingServicePort,
+    N: NameFactsServicePort,
+    B: BindingsServicePort,
 {
     type Instruments = I;
     type Relation = ryo_language::Defines;
@@ -45,10 +59,10 @@ where
             /// One row of the relation.
             type Row = <ryo_language::Defines as RelationsItem>::Row;
             let file = &*file;
-            let bindings = BindingsService::new(kit);
+            let bindings = &self.bindings;
             let mut word_buf = file.model.word_buf.borrow_mut();
-            let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
-            for at in FileViewService.of_kinds(
+            let mut words = self.syntax.word_sink(words, &mut word_buf);
+            for at in self.views.of_kinds(
                 file,
                 &[
                     Kind::Node(Node::FunctionDeclaration),
@@ -79,13 +93,13 @@ where
             ) {
                 for definition in bindings.definitions(file, at) {
                     rows.write(Row {
-                        id: FileViewService.node_cell(file, definition.id),
+                        id: self.views.node_cell(file, definition.id),
                         kind: definition.kind,
-                        refinement: SyntaxReadingService.kind_symbol(file, &mut words, definition.id),
-                        name: NameFactsService.identifier(file, &mut words, definition.binding),
-                        owner: FileViewService.node_cell(file, definition.owner),
+                        refinement: self.syntax.kind_symbol(file, &mut words, definition.id),
+                        name: self.names.identifier(file, &mut words, definition.binding),
+                        owner: self.views.node_cell(file, definition.owner),
                         file: file.file,
-                        span: FileViewService.span_at(file, definition.binding),
+                        span: self.views.span_at(file, definition.binding),
                     });
                 }
             }

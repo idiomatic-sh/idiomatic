@@ -3,6 +3,7 @@
 /// Bind the worker's instruments to the reader.
 pub(crate) fn new<I>(
     instruments: I,
+    patterns: impl crate::domain::patterns::interface::PatternsServicePort,
 ) -> impl for<'f> ryo_language::FillItem<
     Instruments = I,
     Relation = ryo_language::PatternSyntax,
@@ -13,5 +14,5 @@ pub(crate) fn new<I>(
 where
     I: ryo_language::Instruments,
 {
-    super::item::PatternSyntaxItem::new(instruments)
+    super::item::PatternSyntaxItem::new(instruments, patterns)
 }

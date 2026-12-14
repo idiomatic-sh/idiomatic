@@ -1,27 +1,32 @@
 //! TypeScript `pattern_child` rows: the edges of the regular-expression patterns the file carries, in pattern order.
 
 use crate::domain::file_view::types::TypeScriptFile;
-use crate::domain::patterns::interface::Patterns as _;
-use crate::domain::patterns::service::PatternsService;
+use crate::domain::patterns::interface::PatternsServicePort;
 use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// Reads the `pattern-child` rows of one TypeScript file from its lazily parsed regex patterns.
-pub(super) struct PatternChildItem<I> {
+pub(super) struct PatternChildItem<I, T> {
     /// Recorder selected by the worker.
     instruments: I,
+    /// Worker-bound patterns operations.
+    patterns: T,
 }
 
-impl<I> PatternChildItem<I> {
+impl<I, T> PatternChildItem<I, T> {
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) const fn new(instruments: I, patterns: T) -> Self {
+        Self {
+            instruments,
+            patterns,
+        }
     }
 }
 
 // The engine fills `pattern-child` from the walked file: every element of a pattern under another of its own.
-impl<I> FillItem for PatternChildItem<I>
+impl<I, T> FillItem for PatternChildItem<I, T>
 where
     I: Instruments,
+    T: PatternsServicePort,
 {
     type Instruments = I;
     type Relation = ryo_language::PatternChild;
@@ -34,7 +39,7 @@ where
             words: &mut Dictionary<I>,
             rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
         ) {
-            PatternsService::new(kit).pattern_child_rows(file,words,rows);
+            self.patterns.pattern_child_rows(file,words,rows);
         }
     }
 }

@@ -6,7 +6,7 @@ use crate::domain::syntax_reading::types::WordSink;
 use ryo_language::Symbol;
 
 /// Operations over lazily parsed regular-expression pattern elements.
-pub(crate) trait Patterns {
+pub(crate) trait PatternsServicePort: Clone + Send + Sync + 'static {
     /// Project all `pattern_parse` rows of one file.
     fn pattern_parse_rows(
         &self,

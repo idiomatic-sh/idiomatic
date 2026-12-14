@@ -4,7 +4,7 @@ use crate::domain::file_view::types::TypeScriptFile;
 use ryo_language::{NodeId, Position};
 
 /// Operations for type-reference name extraction and holder lookup.
-pub(crate) trait Resolutions {
+pub(crate) trait ResolutionsServicePort: Clone + Send + Sync + 'static {
     /// Stream the requested rows for one complete file.
     fn resolves_rows(
         &self,

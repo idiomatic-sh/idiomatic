@@ -1,35 +1,47 @@
-//! Implementation of `Patterns`: reads lazily parsed regular-expression pattern elements.
+//! Implementation of `PatternsServicePort`: reads lazily parsed regular-expression pattern elements.
 
 use super::constants::{BODY, MALFORMED, MALFORMED_FLAGS, MAX, MIN, PARSED};
-use super::interface::Patterns;
+use super::interface::PatternsServicePort;
 use super::types::PatternRole;
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{PatternElementFact, PatternParentKind, TypeScriptFile};
 use crate::domain::file_view::types::{PatternFlagStatus, PatternNesting};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_name;
 use crate::domain::syntax::types::Kind;
-use crate::domain::syntax_reading::interface::SyntaxReading as _;
-use crate::domain::syntax_reading::service::SyntaxReadingService;
+use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::domain::syntax_reading::types::WordSink;
 use ryo_language::{Integer, NO_SYMBOL};
 use ryo_language::{NameText, Symbol};
 
-/// Whole-file pattern projection bound to the requesting worker.
-#[derive(Debug)]
-pub(crate) struct PatternsService<'i, I> {
-    /// Kit selected when linking the provider.
-    instruments: &'i I,
+/// Reads patterns with the dependencies selected for this worker.
+#[derive(Clone, Debug)]
+pub(super) struct PatternsService<I, V, S> {
+    /// Recorder selected when constructing the worker.
+    instruments: I,
+    /// Worker-bound file view operations.
+    views: V,
+    /// Worker-bound syntax reading operations.
+    syntax: S,
 }
 
-impl<'i, I> PatternsService<'i, I> {
-    /// Borrow the worker kit for a requested file batch.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+impl<I, V, S> PatternsService<I, V, S> {
+    /// Bind the worker's inputs without touching file storage.
+    pub(super) const fn new(instruments: I, views: V, syntax: S) -> Self {
+        Self {
+            instruments,
+            views,
+            syntax,
+        }
     }
 }
-impl<I: ryo_language::Instruments> Patterns for PatternsService<'_, I> {
+
+impl<I, V, S> PatternsServicePort for PatternsService<I, V, S>
+where
+    I: ryo_language::Instruments,
+    V: FileViewServicePort,
+    S: SyntaxReadingServicePort,
+{
     fn pattern_parse_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
@@ -45,9 +57,9 @@ impl<I: ryo_language::Instruments> Patterns for PatternsService<'_, I> {
             )));
         if let Some(patterns) = file.patterns {
             let mut word_buf = file.model.word_buf.borrow_mut();
-            let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
+            let mut words = self.syntax.word_sink(words, &mut word_buf);
             for fact in &patterns.carriers {
-                if SyntaxReadingService.kind(file, fact.host) != Kind::Node(Node::Literal) {
+                if self.syntax.kind(file, fact.host) != Kind::Node(Node::Literal) {
                     continue;
                 }
                 let outcome = match (&fact.refusal, fact.flag_status) {
@@ -56,17 +68,19 @@ impl<I: ryo_language::Instruments> Patterns for PatternsService<'_, I> {
                     (Some(_), PatternFlagStatus::Refused) => MALFORMED_FLAGS,
                 };
                 rows.write(ryo_language::PatternParseRow {
-                    carrier: FileViewService.node_cell(file, fact.host),
-                    flags: SyntaxReadingService
+                    carrier: self.views.node_cell(file, fact.host),
+                    flags: self
+                        .syntax
                         .derived(&mut words, NameText::from(fact.flags.0.as_str())),
-                    outcome: SyntaxReadingService.derived(&mut words, NameText::from(outcome)),
+                    outcome: self.syntax.derived(&mut words, NameText::from(outcome)),
                     error: fact.refusal.as_ref().map_or(NO_SYMBOL, |message| {
-                        SyntaxReadingService.derived(&mut words, NameText::from(message.0.as_str()))
+                        self.syntax
+                            .derived(&mut words, NameText::from(message.0.as_str()))
                     }),
                     file: file.file,
                     span: fact
                         .place
-                        .unwrap_or_else(|| FileViewService.span_at(file, fact.host)),
+                        .unwrap_or_else(|| self.views.span_at(file, fact.host)),
                 });
             }
         }
@@ -88,14 +102,15 @@ impl<I: ryo_language::Instruments> Patterns for PatternsService<'_, I> {
             )));
         if let Some(patterns) = file.patterns {
             let mut word_buf = file.model.word_buf.borrow_mut();
-            let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
+            let mut words = self.syntax.word_sink(words, &mut word_buf);
             for element in &patterns.elements {
-                let kind = SyntaxReadingService
+                let kind = self
+                    .syntax
                     .derived(&mut words, kind_name(Kind::Pattern(element.kind)));
                 let text = self.text(file, &mut words, element);
                 rows.write(ryo_language::PatternSyntaxRow {
-                    id: FileViewService.node_cell(file, element.id),
-                    carrier: FileViewService.node_cell(file, element.carrier),
+                    id: self.views.node_cell(file, element.id),
+                    carrier: self.views.node_cell(file, element.carrier),
                     kind,
                     text,
                     value: element.value,
@@ -122,14 +137,14 @@ impl<I: ryo_language::Instruments> Patterns for PatternsService<'_, I> {
             )));
         if let Some(patterns) = file.patterns {
             let mut word_buf = file.model.word_buf.borrow_mut();
-            let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
+            let mut words = self.syntax.word_sink(words, &mut word_buf);
             for element in &patterns.elements {
                 if element.nesting != PatternNesting::Nested {
                     continue;
                 }
                 rows.write(ryo_language::PatternChildRow {
-                    parent: FileViewService.node_cell(file, element.parent),
-                    child: FileViewService.node_cell(file, element.id),
+                    parent: self.views.node_cell(file, element.parent),
+                    child: self.views.node_cell(file, element.id),
                     ordinal: Integer::from(i64::from(u32::from(element.ordinal))),
                     field: self.field(&mut words, element),
                     file: file.file,
@@ -145,7 +160,7 @@ impl<I: ryo_language::Instruments> Patterns for PatternsService<'_, I> {
         symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
         element: &PatternElementFact,
     ) -> Symbol {
-        SyntaxReadingService.derived(
+        self.syntax.derived(
             symbols,
             tree.source.row_text(element.span.start, element.span.end),
         )
@@ -173,6 +188,6 @@ impl<I: ryo_language::Instruments> Patterns for PatternsService<'_, I> {
             PatternRole::Min => MIN,
             PatternRole::Max => MAX,
         };
-        SyntaxReadingService.derived(symbols, NameText::from(name))
+        self.syntax.derived(symbols, NameText::from(name))
     }
 }

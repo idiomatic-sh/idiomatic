@@ -3,6 +3,7 @@
 /// Bind the worker's instruments to the reader.
 pub(crate) fn new<I>(
     instruments: I,
+    shapes: impl crate::domain::expression_shapes::interface::ExpressionShapesServicePort,
 ) -> impl for<'f> ryo_language::FillItem<
     Instruments = I,
     Relation = ryo_language::ExpressionShape,
@@ -13,5 +14,5 @@ pub(crate) fn new<I>(
 where
     I: ryo_language::Instruments,
 {
-    super::item::ExpressionShapeItem::new(instruments)
+    super::item::ExpressionShapeItem::new(instruments, shapes)
 }

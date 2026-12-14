@@ -1,7 +1,6 @@
 //! Unit cases for `VisibilitiesService`.
 
-use super::interface::Visibilities as _;
-use super::service::VisibilitiesService;
+use super::interface::VisibilitiesServicePort as _;
 use super::types::Visible;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use ryo_language::{ByteSpan, Offset, Position};
@@ -25,12 +24,20 @@ fn subject((): Input) -> Value {
         from: Offset::from(4_u32),
         to: Offset::from(10_u32),
     };
-    let ByteSpan { start, end } =
-        VisibilitiesService::new(&crate::fixtures::contract::QuietKit).span(&visible);
+    let ByteSpan { start, end } = reader().span(&visible);
     (u32::from(start), u32::from(end))
 }
 
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// Construct the reader with its production dependencies.
+fn reader() -> impl super::interface::VisibilitiesServicePort {
+    let instruments = crate::fixtures::contract::QuietKit;
+    let views = crate::domain::file_view::factory::new(instruments);
+    let syntax = crate::domain::syntax_reading::factory::new(instruments, views.clone());
+    let names = crate::domain::name_facts::factory::new(instruments, views.clone(), syntax.clone());
+    super::factory::new(instruments, views, syntax, names)
 }

@@ -1,33 +1,44 @@
 //! TypeScript assigns rows.
 
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
-use crate::domain::name_facts::interface::NameFacts as _;
-use crate::domain::name_facts::service::NameFactsService;
+use crate::domain::name_facts::interface::NameFactsServicePort;
 use crate::domain::nodes::types::Node;
-use crate::domain::scopes::interface::Scopes as _;
-use crate::domain::scopes::service::ScopesService;
+use crate::domain::scopes::interface::ScopesServicePort;
 use crate::domain::syntax::types::Kind;
 use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// Reads the `assigns` rows of one TypeScript file from its syntax tree.
-pub(super) struct AssignsItem<I> {
+pub(super) struct AssignsItem<I, V, N, L> {
     /// Recorder selected by the worker.
     instruments: I,
+    /// Worker-bound file view operations.
+    views: V,
+    /// Worker-bound name facts operations.
+    names: N,
+    /// Worker-bound scopes operations.
+    scopes: L,
 }
 
-impl<I> AssignsItem<I> {
+impl<I, V, N, L> AssignsItem<I, V, N, L> {
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) const fn new(instruments: I, views: V, names: N, scopes: L) -> Self {
+        Self {
+            instruments,
+            views,
+            names,
+            scopes,
+        }
     }
 }
 
 // The engine fills `assigns` from the walked file: every row of the file, once.
-impl<I> FillItem for AssignsItem<I>
+impl<I, V, N, L> FillItem for AssignsItem<I, V, N, L>
 where
     I: Instruments,
+    V: FileViewServicePort,
+    N: NameFactsServicePort,
+    L: ScopesServicePort,
 {
     type Instruments = I;
     type Relation = ryo_language::Assigns;
@@ -43,23 +54,23 @@ where
             /// One row of the relation.
             type Row = <ryo_language::Assigns as RelationsItem>::Row;
             let file = &*file;
-            for at in FileViewService.of_kinds(
+            for at in self.views.of_kinds(
                 file,
                 &[
                     Kind::Node(Node::VariableDeclarator),
                     Kind::Node(Node::AssignmentExpression),
                 ],
             ) {
-                let Some(assigned) = NameFactsService.assignment(file, at) else {
+                let Some(assigned) = self.names.assignment(file, at) else {
                     continue;
                 };
                 rows.write(Row {
-                    occurrence: FileViewService.node_cell(file, at),
-                    binding: FileViewService.node_cell(file, assigned.binding),
-                    value: FileViewService.node_cell(file, assigned.value),
-                    owner: ScopesService.owner(file, at),
+                    occurrence: self.views.node_cell(file, at),
+                    binding: self.views.node_cell(file, assigned.binding),
+                    value: self.views.node_cell(file, assigned.value),
+                    owner: self.scopes.owner(file, at),
                     file: file.file,
-                    span: FileViewService.span_at(file, assigned.value),
+                    span: self.views.span_at(file, assigned.value),
                 });
             }
         }

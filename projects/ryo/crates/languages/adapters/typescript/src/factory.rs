@@ -5,13 +5,10 @@ use crate::domain::catalogs::{
     service::CatalogsService,
     types::{CatalogResolver, RequirementReader},
 };
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
 use crate::domain::language::constants::NAME;
 use crate::domain::links::{interface::Links, service::LinksService, types::LinkResolver};
 use crate::domain::packages::types::PackageAssembler;
 use crate::domain::packages::{interface::Packages, service::PackagesService};
-use crate::domain::relations::collections::relations;
 use crate::domain::syntax::types::Stretch;
 use crate::inbound::use_cases::project;
 use crate::inbound::use_cases::walk::readers::fills;
@@ -72,64 +69,122 @@ impl<V: EmbeddedPort + 'static, S: EmbeddedPort + 'static> EmbeddedReaders
 }
 
 /// Bind the selected inputs once and construct a walk for each reader.
-pub(crate) fn build_walk<I, L, S>(
+pub(crate) fn build_walk<I, L, S, V>(
     instruments: I,
     language: impl Fn(I) -> L + Send + Sync + 'static,
-    syntax_reader: impl Fn() -> S + Send + Sync + 'static,
+    tree_readers: impl Fn(I) -> (V, S) + Send + Sync + 'static,
 ) -> impl ryo_language::WalkFactoryServicePort<
     Worker: ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>,
 >
 where
     I: Instruments,
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    S: crate::domain::syntax_reading::interface::SyntaxReading,
+    V: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
+    S: crate::domain::syntax_reading::interface::SyntaxReadingServicePort,
 {
     move || {
         build_worker(
             instruments.clone(),
             language(instruments.clone()),
-            syntax_reader(),
+            tree_readers(instruments.clone()),
         )
     }
 }
 
-/// Bind the readers shared by every file visited on this worker.
-pub(crate) fn relation_readers<I>(instruments: &I) -> impl RelationReadersServicePort<I> + use<I>
+/// Bind a single file view for both opening the tree and reading it.
+pub(crate) fn tree_readers<I>(
+    instruments: I,
+) -> (
+    impl crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
+    impl crate::domain::syntax_reading::interface::SyntaxReadingServicePort,
+)
 where
     I: Instruments,
 {
+    let views = crate::domain::file_view::factory::new(instruments.clone());
+    let syntax = crate::domain::syntax_reading::factory::new(instruments, views.clone());
+    (views, syntax)
+}
+
+/// Bind the readers shared by every file visited on this worker.
+pub(crate) fn relation_readers<I, V, S>(
+    instruments: &I,
+    (views, syntax): (V, S),
+) -> impl RelationReadersServicePort<I> + use<I, V, S>
+where
+    I: Instruments,
+    V: crate::domain::file_view::interface::FileViewServicePort,
+    S: crate::domain::syntax_reading::interface::SyntaxReadingServicePort,
+{
+    use crate::domain;
+    use crate::domain::relations::collections::relations as rows;
+    let kit = || instruments.clone();
+    let view = || views.clone();
+    let tree = || syntax.clone();
+    let names = domain::name_facts::factory::new(kit(), view(), tree());
+    let facts = || names.clone();
+    let scopes = domain::scopes::factory::new(kit(), view(), tree(), facts());
+    let bindings = domain::bindings::factory::new(kit(), tree(), facts(), scopes.clone());
+    let arguments = domain::call_argument_reader::factory::new(kit(), view(), tree(), facts());
+    let imports = domain::imports::factory::new(kit(), view(), tree(), facts(), scopes.clone());
+    let prologues = domain::prologues::factory::new(kit(), view(), tree(), facts());
+    let shapes = domain::expression_shapes::factory::new(kit(), view(), tree(), facts());
+    let decorations = domain::decorations::factory::new(kit(), view(), tree(), facts());
+    let visibilities = domain::visibilities::factory::new(kit(), view(), tree(), facts());
+    let resolutions =
+        domain::resolutions::factory::new(kit(), view(), tree(), facts(), bindings.clone());
+    let patterns = domain::patterns::factory::new(kit(), view(), tree());
     Readers {
-        comment: relations::comment::factory::new(instruments.clone()),
-        numeric_literal: relations::numeric_literal::factory::new(instruments.clone()),
-        string_literal: relations::string_literal::factory::new(instruments.clone()),
-        parameter: relations::parameter::factory::new(instruments.clone()),
-        call_argument: relations::call_argument::factory::new(instruments.clone()),
-        function: relations::function::factory::new(instruments.clone()),
-        compiler_feature: relations::compiler_feature::factory::new(instruments.clone()),
-        decorates: relations::decorates::factory::new(instruments.clone()),
-        static_import: relations::static_import::factory::new(instruments.clone()),
-        defines: relations::defines::factory::new(instruments.clone()),
-        reference: relations::reference::factory::new(instruments.clone()),
-        scope: relations::scope::factory::new(instruments.clone()),
-        annotates: relations::annotates::factory::new(instruments.clone()),
-        assigns: relations::assigns::factory::new(instruments.clone()),
-        directive: relations::directive::factory::new(instruments.clone()),
-        static_call: relations::static_call::factory::new(instruments.clone()),
-        visibility: relations::visibility::factory::new(instruments.clone()),
-        inherits: relations::inherits::factory::new(instruments.clone()),
-        expression_shape: relations::expression_shape::factory::new(instruments.clone()),
-        resolves: relations::resolves::factory::new(instruments.clone()),
-        binding_read: relations::binding_read::factory::new(instruments.clone()),
-        binding_use: relations::binding_use::factory::new(instruments.clone()),
-        syntax_error: relations::syntax_error::factory::new(instruments.clone()),
-        flow_block: relations::flow_block::factory::new(instruments.clone()),
-        flow_edge: relations::flow_edge::factory::new(instruments.clone()),
-        flow_member: relations::flow_member::factory::new(instruments.clone()),
-        flow_step: relations::flow_step::factory::new(instruments.clone()),
-        pattern_syntax: relations::pattern_syntax::factory::new(instruments.clone()),
-        pattern_child: relations::pattern_child::factory::new(instruments.clone()),
-        pattern_parse: relations::pattern_parse::factory::new(instruments.clone()),
-        source_location: relations::source_location::factory::new(instruments.clone()),
+        comment: rows::comment::factory::new(kit(), view(), facts()),
+        numeric_literal: rows::numeric_literal::factory::new(kit(), tree()),
+        string_literal: rows::string_literal::factory::new(
+            kit(),
+            view(),
+            tree(),
+            facts(),
+            scopes.clone(),
+        ),
+        parameter: rows::parameter::factory::new(kit(), facts()),
+        call_argument: rows::call_argument::factory::new(kit(), arguments),
+        function: rows::function::factory::new(kit(), scopes.clone()),
+        compiler_feature: rows::compiler_feature::factory::new(kit(), view(), tree()),
+        decorates: rows::decorates::factory::new(kit(), decorations),
+        static_import: rows::static_import::factory::new(kit(), imports),
+        defines: rows::defines::factory::new(kit(), view(), tree(), facts(), bindings.clone()),
+        reference: rows::reference::factory::new(kit(), view(), tree(), facts(), scopes.clone()),
+        scope: rows::scope::factory::new(kit(), scopes.clone()),
+        annotates: rows::annotates::factory::new(kit(), facts()),
+        assigns: rows::assigns::factory::new(kit(), view(), facts(), scopes.clone()),
+        directive: rows::directive::factory::new(kit(), prologues),
+        static_call: rows::static_call::factory::new(
+            kit(),
+            view(),
+            tree(),
+            facts(),
+            scopes.clone(),
+        ),
+        visibility: rows::visibility::factory::new(kit(), visibilities),
+        inherits: rows::inherits::factory::new(kit(), facts()),
+        expression_shape: rows::expression_shape::factory::new(kit(), shapes),
+        resolves: rows::resolves::factory::new(kit(), resolutions),
+        binding_read: rows::binding_read::factory::new(
+            kit(),
+            view(),
+            tree(),
+            names,
+            scopes.clone(),
+            bindings.clone(),
+        ),
+        binding_use: rows::binding_use::factory::new(kit(), view(), tree(), scopes, bindings),
+        syntax_error: rows::syntax_error::factory::new(kit(), view()),
+        flow_block: rows::flow_block::factory::new(kit()),
+        flow_edge: rows::flow_edge::factory::new(kit(), tree()),
+        flow_member: rows::flow_member::factory::new(kit(), view()),
+        flow_step: rows::flow_step::factory::new(kit(), view(), syntax),
+        pattern_syntax: rows::pattern_syntax::factory::new(kit(), patterns.clone()),
+        pattern_child: rows::pattern_child::factory::new(kit(), patterns.clone()),
+        pattern_parse: rows::pattern_parse::factory::new(kit(), patterns),
+        source_location: rows::source_location::factory::new(kit(), views),
     }
 }
 
@@ -137,16 +192,22 @@ where
 fn build_worker<I>(
     instruments: I,
     language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    syntax_reader: impl crate::domain::syntax_reading::interface::SyntaxReading,
+    (views, syntax_reader): (
+        impl crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
+        impl crate::domain::syntax_reading::interface::SyntaxReadingServicePort,
+    ),
 ) -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>
 where
     I: Instruments,
 {
     crate::inbound::use_cases::walk::factory::new(WalkPorts {
         fields: crate::domain::fields::factory::new(instruments.clone()),
-        fills: fills::factory::new(instruments.clone(), relation_readers(&instruments)),
+        fills: fills::factory::new(
+            instruments.clone(),
+            relation_readers(&instruments, (views.clone(), syntax_reader.clone())),
+        ),
         language,
-        views: FileViewService.opener(instruments.clone()),
+        views,
         syntax: crate::outbound::syntax::adapters::oxc_parser::factory::new(
             instruments.clone(),
             ryo_language::SourceTextService::owned(instruments.clone()),
@@ -240,7 +301,7 @@ where
     let walk = build_walk(
         instruments.clone(),
         crate::domain::language::factory::new,
-        || crate::domain::syntax_reading::service::SyntaxReadingService,
+        tree_readers,
     );
     let project = build_project(instruments.clone(), dependencies);
     ryo_language::link!(

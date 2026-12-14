@@ -1,7 +1,6 @@
 //! Lexical scopes exclude ordinary value expressions.
 
-use super::interface::Scopes as _;
-use super::service::ScopesService;
+use super::interface::ScopesServicePort as _;
 use super::types::LexicalScope;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::nodes::types::Node;
@@ -34,10 +33,19 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Whether the row's kind opens a scope.
 fn subject(input: Input) -> Value {
-    ScopesService.opens(input)
+    reader().opens(input)
 }
 
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// Construct the reader with its production dependencies.
+fn reader() -> impl super::interface::ScopesServicePort {
+    let instruments = crate::fixtures::contract::QuietKit;
+    let views = crate::domain::file_view::factory::new(instruments);
+    let syntax = crate::domain::syntax_reading::factory::new(instruments, views.clone());
+    let names = crate::domain::name_facts::factory::new(instruments, views.clone(), syntax.clone());
+    super::factory::new(instruments, views, syntax, names)
 }

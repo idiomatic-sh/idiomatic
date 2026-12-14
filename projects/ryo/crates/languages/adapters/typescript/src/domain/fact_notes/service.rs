@@ -5,7 +5,7 @@ use super::types::{ImportNote, ImportSpelling, Note, Specifier};
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
-use crate::domain::syntax_reading::interface::SyntaxReading;
+use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::domain::tokens::types::Token;
 use ryo_language::{NameText, Offset, Position};
 
@@ -18,7 +18,7 @@ pub(super) struct FactNotesService<S, I> {
     instruments: I,
 }
 
-impl<S: SyntaxReading, I: ryo_language::Instruments> FactNotesService<S, I> {
+impl<S: SyntaxReadingServicePort, I: ryo_language::Instruments> FactNotesService<S, I> {
     /// Bind collaborators once per worker.
     pub(super) const fn new(syntax: S, instruments: I) -> Self {
         Self {
@@ -94,7 +94,7 @@ fn spelled(
     ImportSpelling(text.split_whitespace().collect::<String>().into())
 }
 
-impl<S: SyntaxReading, I: ryo_language::Instruments> FactNotesServicePort
+impl<S: SyntaxReadingServicePort, I: ryo_language::Instruments> FactNotesServicePort
     for FactNotesService<S, I>
 {
     fn noted(&self, tree: &TypeScriptFile<'_, impl ryo_language::Instruments>) -> Note {

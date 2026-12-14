@@ -5,8 +5,6 @@
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;
 use crate::domain::fields::interface::FieldsServicePort;
-use crate::domain::file_view::interface::{FileView, OpenFile as _};
-use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{PassState, TypeScriptFile, TypeScriptWalkFile};
 use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS, UNKNOWN_REASONS};
 use crate::domain::model::interface::Model as _;
@@ -85,7 +83,7 @@ pub(crate) struct WalkNotes<N, F> {
 
 /// Collaborators injected into the TypeScript walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, E, N, I, L, F, R, K>
+pub(crate) struct WalkPorts<S, E, N, I, L, F, R, K, T>
 where
     I: Instruments,
 {
@@ -96,7 +94,7 @@ where
     /// Native file recognition, bound at provider construction.
     pub(crate) language: L,
     /// Opens the shared tree for all lazy relation views.
-    pub(crate) views: <FileViewService as FileView>::Opener<I>,
+    pub(crate) views: T,
     /// The parser that reads TypeScript text into the tree.
     pub(crate) syntax: S,
     /// The adapters that find TypeScript blocks in files of other formats, such as `.vue` and `.svelte`.
@@ -199,13 +197,14 @@ impl<P> WalkProviderService<P> {
 }
 
 /// Walk provider for TypeScript.
-impl<S, E, N, I, L, F, R, K> WalkProviderServicePort
-    for WalkProviderService<WalkPorts<S, E, N, I, L, F, R, K>>
+impl<S, E, N, I, L, F, R, K, T> WalkProviderServicePort
+    for WalkProviderService<WalkPorts<S, E, N, I, L, F, R, K, T>>
 where
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,
     E: EmbeddedReaders,
     R: FillsServicePort<I>,
+    T: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
     K: FieldsServicePort + Send + Sync + 'static,
     N: NotesPort + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
@@ -382,18 +381,19 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, E, N, I, L, F, R, K, V> WalkUseCase
-    for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, E, N, I, L, F, R, K>>, V>
+impl<S, E, N, I, L, F, R, K, T, V> WalkUseCase
+    for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, E, N, I, L, F, R, K, T>>, V>
 where
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,
     E: EmbeddedReaders,
     R: FillsServicePort<I>,
+    T: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
     K: FieldsServicePort + Send + Sync + 'static,
     N: NotesPort + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
-    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, E, N, I, L, F, R, K>>>,
+    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, E, N, I, L, F, R, K, T>>>,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;
@@ -636,12 +636,14 @@ fn vocabulary_of(kinds: ryo_language::WalkKinds, fields: FieldNames) -> WalkVoca
     }
 }
 
-impl<S, E, N, I, L, F, R, K> Fillers for WalkProviderService<WalkPorts<S, E, N, I, L, F, R, K>>
+impl<S, E, N, I, L, F, R, K, T> Fillers
+    for WalkProviderService<WalkPorts<S, E, N, I, L, F, R, K, T>>
 where
     L: Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,
     E: EmbeddedReaders,
     R: FillsServicePort<I>,
+    T: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
     K: FieldsServicePort + Send + Sync + 'static,
     N: NotesPort + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,

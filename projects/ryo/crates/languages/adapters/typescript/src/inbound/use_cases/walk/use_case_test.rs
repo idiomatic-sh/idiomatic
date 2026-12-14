@@ -3,8 +3,6 @@
 use super::fixtures::fake_walk;
 use super::use_case::{EmbeddedReaders, WalkPorts};
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FlowFacts, PatternFacts, SemanticFacts, TokenSpellings};
 use crate::domain::syntax::types::{Dialect, Stretch};
 use crate::fixtures::contract::{ColumnSink, QuietKit};
@@ -639,15 +637,15 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
         fields: crate::domain::fields::factory::new(QuietKit),
         fills: super::readers::fills::factory::new(
             QuietKit,
-            crate::factory::relation_readers(&QuietKit),
+            crate::factory::relation_readers(&QuietKit, crate::factory::tree_readers(QuietKit)),
         ),
-        views: FileViewService.opener(QuietKit),
+        views: crate::domain::file_view::factory::new(QuietKit),
         language: crate::domain::language::factory::new(QuietKit),
         syntax,
         embedded: NoEmbedded,
         notes: WalkNotes {
             facts: crate::domain::fact_notes::factory::new(
-                crate::domain::syntax_reading::service::SyntaxReadingService,
+                crate::factory::tree_readers(QuietKit).1,
                 QuietKit,
             ),
             codec: NotesFake,

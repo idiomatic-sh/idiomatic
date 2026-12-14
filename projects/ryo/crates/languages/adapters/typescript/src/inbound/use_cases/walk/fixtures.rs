@@ -1,8 +1,6 @@
 //! Test fixtures for the `walk` use case: fake ports and silent instruments.
 
 use super::use_case::{EmbeddedReaders, WalkPorts};
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
 
 use crate::domain::syntax::types::Stretch;
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
@@ -61,15 +59,18 @@ pub(crate) fn fake_walk()
         fields: SelectedFields,
         fills: super::readers::fills::factory::new(
             WalkQuietInstruments,
-            crate::factory::relation_readers(&WalkQuietInstruments),
+            crate::factory::relation_readers(
+                &WalkQuietInstruments,
+                crate::factory::tree_readers(WalkQuietInstruments),
+            ),
         ),
         language: crate::domain::language::factory::new(WalkQuietInstruments),
-        views: FileViewService.opener(WalkQuietInstruments),
+        views: crate::domain::file_view::factory::new(WalkQuietInstruments),
         syntax: SyntaxFake,
         embedded: EmptyEmbeddedReaders,
         notes: WalkNotes {
             facts: crate::domain::fact_notes::factory::new(
-                crate::domain::syntax_reading::service::SyntaxReadingService,
+                crate::factory::tree_readers(WalkQuietInstruments).1,
                 WalkQuietInstruments,
             ),
             codec: NotesFake,

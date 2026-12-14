@@ -1,7 +1,7 @@
-//! The `file_view` service: implements `FileView` over a walked file's `FileTree`.
+//! The `file_view` service: implements `FileViewServicePort` over a walked file's `FileTree`.
 
-use super::interface::{FileView, OpenFile};
-use super::types::{DiagnosticWriter, FileViews, OpenedTree, TypeScriptFile};
+use super::interface::FileViewServicePort;
+use super::types::{OpenedTree, TypeScriptFile};
 use crate::domain::syntax::constants::{
     DIAGNOSTIC_CODE_UNSPECIFIED, DIAGNOSTIC_IMPACT_INCOMPLETE, DIAGNOSTIC_PHASE_PARSE,
 };
@@ -13,28 +13,25 @@ use ryo_language::{
 };
 use ryo_language::{ChildOrdinal, DiagnosticRows as _, DiagnosticRowsService, TreeText as _};
 
-/// Stateless service implementing `FileView`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct FileViewService;
+/// Reads file view with the dependencies selected for this worker.
+#[derive(Clone, Debug)]
+pub(super) struct FileViewService<I> {
+    /// Recorder selected when constructing the worker.
+    instruments: I,
+}
 
-impl FileView for FileViewService {
-    type Diagnostics<'i, I: ryo_language::Instruments + 'i> = DiagnosticWriter<'i, I>;
-    fn diagnostics<'i, I>(&self, instruments: &'i I) -> Self::Diagnostics<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        DiagnosticWriter { instruments }
+impl<I> FileViewService<I> {
+    /// Bind the worker's inputs without touching file storage.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
+}
 
-    type Opener<I: ryo_language::Instruments> = FileViews<I>;
-
-    fn opener<I>(&self, instruments: I) -> Self::Opener<I>
-    where
-        I: ryo_language::Instruments,
-    {
-        FileViews { instruments }
-    }
-
+impl<I> FileViewServicePort for FileViewService<I>
+where
+    I: ryo_language::Instruments,
+{
+    type Instruments = I;
     fn of_kinds<'f>(
         &self,
         file: &'f TypeScriptFile<'_, impl ryo_language::Instruments>,
@@ -78,9 +75,6 @@ impl FileView for FileViewService {
         let id = words.intern(TextBytes::from(<&str>::from(text).as_bytes()));
         Symbol::from(u32::from(id))
     }
-}
-
-impl<I: ryo_language::Instruments> OpenFile<I> for FileViews<I> {
     fn open<'f>(&self, writer: &'f mut ryo_language::FileTreeWriter<'_, I>) -> OpenedTree<'f, I> {
         let start = self.instruments.enter(ryo_language::PointName::from(
             crate::types::TypescriptPoint::Finished,
@@ -93,9 +87,6 @@ impl<I: ryo_language::Instruments> OpenFile<I> for FileViews<I> {
         self.instruments.leave(start, &[]);
         view
     }
-}
-
-impl<I: ryo_language::Instruments> super::interface::WriteDiagnostics for DiagnosticWriter<'_, I> {
     fn syntax_error_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
@@ -109,7 +100,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteDiagnostics for Diagno
                 stringify!(::),
                 stringify!(DiagnosticWriter.syntax_error_rows)
             )));
-        DiagnosticRowsService::new(self.instruments)
+        DiagnosticRowsService::new(&self.instruments)
             .write_diagnostics(file.table, file.file, words, rows);
         if let Some(semantics) = file.semantics {
             let base = usize::from(file.table.syntax_error_count());

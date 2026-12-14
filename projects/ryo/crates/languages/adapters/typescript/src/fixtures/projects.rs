@@ -170,6 +170,7 @@ pub(crate) fn request(files: &[(&str, &str)], wanted: Vec<Relation>) -> OwnedPro
 }
 
 /// A sink for the rows a manifest relation writes, which keeps them and counts the partial answers.
+#[derive(Debug, PartialEq)]
 pub(crate) struct Written<Row> {
     /// The rows written, in order.
     pub(crate) rows: Vec<Row>,

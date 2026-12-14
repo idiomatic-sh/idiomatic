@@ -5,22 +5,9 @@ use crate::domain::syntax::types::Kind;
 use ryo_language::{ByteSpan, Dictionary, NameText, NodeId, Position, Symbol};
 
 /// Helper reads over a walked `TypeScriptFile`.
-pub(crate) trait FileView {
-    /// Diagnostics from the file's parser and semantic pass.
-    type Diagnostics<'i, I: ryo_language::Instruments + 'i>: WriteDiagnostics;
-    /// Borrow the worker's kit to project diagnostics.
-    fn diagnostics<'i, I>(&self, instruments: &'i I) -> Self::Diagnostics<'i, I>
-    where
-        I: ryo_language::Instruments;
-
-    /// File completion bound to the provider's measuring kit.
-    type Opener<I: ryo_language::Instruments>: OpenFile<I>;
-
-    /// Bind a handle for opening files throughout the linked provider's lifetime.
-    fn opener<I>(&self, instruments: I) -> Self::Opener<I>
-    where
-        I: ryo_language::Instruments;
-
+pub(crate) trait FileViewServicePort: Clone + Send + Sync + 'static {
+    /// Recorder used by the tree writer.
+    type Instruments: ryo_language::Instruments;
     /// Iterates elements whose kind is in `kinds`, in tree order per kind.
     fn of_kinds<'f>(
         &self,
@@ -55,16 +42,13 @@ pub(crate) trait FileView {
         words: &mut Dictionary<impl ryo_language::Instruments>,
         text: NameText<'_>,
     ) -> Symbol;
-}
 
-/// Opens the shared numbered tree for the lazy TypeScript views.
-pub(crate) trait OpenFile<I: ryo_language::Instruments> {
     /// Commit the writer and report the final size of the view.
-    fn open<'f>(&self, writer: &'f mut ryo_language::FileTreeWriter<'_, I>) -> OpenedTree<'f, I>;
-}
+    fn open<'f>(
+        &self,
+        writer: &'f mut ryo_language::FileTreeWriter<'_, Self::Instruments>,
+    ) -> OpenedTree<'f, Self::Instruments>;
 
-/// Whole-file syntax error projection.
-pub(crate) trait WriteDiagnostics {
     /// Emit the file's syntax error rows in their original order.
     fn syntax_error_rows(
         &self,

@@ -1,7 +1,6 @@
 //! Unit cases for `PatternsService`.
 
-use super::interface::Patterns as _;
-use super::service::PatternsService;
+use super::interface::PatternsServicePort as _;
 use super::types::PatternRole;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::{PatternElementFact, PatternNesting, PatternParentKind};
@@ -48,10 +47,18 @@ fn subject((parent_kind, ordinal): (PatternParentKind, ChildOrdinal)) -> Pattern
         nesting: PatternNesting::Nested,
         parent_kind,
     };
-    PatternsService::new(&crate::fixtures::contract::QuietKit).role(&element)
+    reader().role(&element)
 }
 
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// Construct the reader with its production dependencies.
+fn reader() -> impl super::interface::PatternsServicePort {
+    let instruments = crate::fixtures::contract::QuietKit;
+    let views = crate::domain::file_view::factory::new(instruments);
+    let syntax = crate::domain::syntax_reading::factory::new(instruments, views.clone());
+    super::factory::new(instruments, views, syntax)
 }

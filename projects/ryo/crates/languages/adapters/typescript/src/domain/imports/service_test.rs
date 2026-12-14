@@ -1,7 +1,6 @@
 //! Unit cases for `ImportsService`.
 
-use super::interface::Imports as _;
-use super::service::ImportsService;
+use super::interface::ImportsServicePort as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{TokenSpellings, TypeScriptFile};
@@ -9,8 +8,7 @@ use crate::domain::model::types::{ReadIndexes, WordBuffer};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::{Kind, PatternNode};
-use crate::domain::syntax_reading::interface::SyntaxReading as _;
-use crate::domain::syntax_reading::service::SyntaxReadingService;
+use crate::domain::syntax_reading::interface::SyntaxReadingServicePort as _;
 use crate::domain::tokens::types::Token;
 use ryo_language::{
     ByteSlice, Count, FieldCode, FileId, FrozenDictionary, Offset, Position, TreeWrite as _,
@@ -59,8 +57,10 @@ fn subject((): ()) -> bool {
         &FrozenDictionary::default(),
     );
     let mut buf = WordBuffer::default();
-    let mut sink = SyntaxReadingService.word_sink(&mut dict, &mut buf);
-    ImportsService::new(&crate::fixtures::contract::QuietKit)
+    let mut sink = crate::factory::tree_readers(crate::fixtures::contract::QuietKit)
+        .1
+        .word_sink(&mut dict, &mut buf);
+    reader()
         .import_source(&file, &mut sink, Position::from(0_u32))
         .is_none()
 }
@@ -68,4 +68,19 @@ fn subject((): ()) -> bool {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// Construct the reader with its production dependencies.
+fn reader() -> impl super::interface::ImportsServicePort {
+    let instruments = crate::fixtures::contract::QuietKit;
+    let views = crate::domain::file_view::factory::new(instruments);
+    let syntax = crate::domain::syntax_reading::factory::new(instruments, views.clone());
+    let names = crate::domain::name_facts::factory::new(instruments, views.clone(), syntax.clone());
+    let scopes = crate::domain::scopes::factory::new(
+        instruments,
+        views.clone(),
+        syntax.clone(),
+        names.clone(),
+    );
+    super::factory::new(instruments, views, syntax, names, scopes)
 }

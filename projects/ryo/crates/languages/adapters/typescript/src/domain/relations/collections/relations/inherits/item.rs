@@ -1,27 +1,29 @@
 //! TypeScript inherits rows.
 
 use crate::domain::file_view::types::TypeScriptFile;
-use crate::domain::name_facts::interface::{NameFacts as _, WriteNameFacts as _};
-use crate::domain::name_facts::service::NameFactsService;
+use crate::domain::name_facts::interface::NameFactsServicePort;
 use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// Reads the `inherits` rows of one TypeScript file from its syntax tree.
-pub(super) struct InheritsItem<I> {
+pub(super) struct InheritsItem<I, N> {
     /// Recorder selected by the worker.
     instruments: I,
+    /// Worker-bound name facts operations.
+    names: N,
 }
 
-impl<I> InheritsItem<I> {
+impl<I, N> InheritsItem<I, N> {
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) const fn new(instruments: I, names: N) -> Self {
+        Self { instruments, names }
     }
 }
 
 // The engine fills `inherits` from the walked file: every row of the file, once.
-impl<I> FillItem for InheritsItem<I>
+impl<I, N> FillItem for InheritsItem<I, N>
 where
     I: Instruments,
+    N: NameFactsServicePort,
 {
     type Instruments = I;
     type Relation = ryo_language::Inherits;
@@ -34,7 +36,7 @@ where
             words: &mut Dictionary<I>,
             rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
         ) {
-            NameFactsService.writer(kit).inherits_rows(file, words, rows);
+            self.names.inherits_rows(file, words, rows);
         }
     }
 }

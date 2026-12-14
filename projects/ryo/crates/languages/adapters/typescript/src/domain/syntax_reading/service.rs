@@ -1,9 +1,8 @@
-//! Implementation of `SyntaxReading` over `TypeScriptFile` and `WordSink`.
+//! Implementation of `SyntaxReadingServicePort` over `TypeScriptFile` and `WordSink`.
 
-use super::interface::SyntaxReading;
-use super::types::{NameMark, NumericWriter, WordSink};
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use super::interface::SyntaxReadingServicePort;
+use super::types::{NameMark, WordSink};
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{TokenOrdinal, TypeScriptFile};
 use crate::domain::model::types::WordBuffer;
 use crate::domain::nodes::types::Node;
@@ -19,19 +18,27 @@ use ryo_language::{
     TreeText as _,
 };
 
-/// Stateless service implementing `SyntaxReading`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct SyntaxReadingService;
+/// Reads syntax reading with the dependencies selected for this worker.
+#[derive(Clone, Debug)]
+pub(super) struct SyntaxReadingService<I, V> {
+    /// Recorder selected when constructing the worker.
+    instruments: I,
+    /// Worker-bound file view operations.
+    views: V,
+}
 
-impl SyntaxReading for SyntaxReadingService {
-    type Numbers<'i, I: ryo_language::Instruments + 'i> = NumericWriter<'i, I>;
-    fn numbers<'i, I>(&self, instruments: &'i I) -> Self::Numbers<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        NumericWriter { instruments }
+impl<I, V> SyntaxReadingService<I, V> {
+    /// Bind the worker's inputs without touching file storage.
+    pub(super) const fn new(instruments: I, views: V) -> Self {
+        Self { instruments, views }
     }
+}
 
+impl<I, V> SyntaxReadingServicePort for SyntaxReadingService<I, V>
+where
+    I: ryo_language::Instruments,
+    V: FileViewServicePort,
+{
     fn word_sink<'w, K>(
         &self,
         words: &'w mut Dictionary<K>,
@@ -83,7 +90,7 @@ impl SyntaxReading for SyntaxReadingService {
     }
 
     fn children<'a>(
-        &self,
+        &'a self,
         file: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
@@ -202,7 +209,7 @@ impl SyntaxReading for SyntaxReadingService {
     }
 
     fn positions<'a>(
-        &self,
+        &'a self,
         file: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
     ) -> impl Iterator<Item = Position> + 'a {
         (0..usize::from(file.table.element_count()))
@@ -324,9 +331,6 @@ impl SyntaxReading for SyntaxReadingService {
         words.built.0.truncate(from.0);
         Symbol::from(u32::from(id))
     }
-}
-
-impl<I: ryo_language::Instruments> super::interface::WriteNumbers for NumericWriter<'_, I> {
     fn numeric_literal_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
@@ -340,7 +344,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteNumbers for NumericWri
                 stringify!(::),
                 stringify!(NumericWriter.numeric_literal_rows)
             )));
-        for at in FileViewService.of_kinds(file, &[Kind::Node(Node::Literal)]) {
+        for at in self.views.of_kinds(file, &[Kind::Node(Node::Literal)]) {
             let (PropertyText::Recorded(kind), PropertyText::Recorded(value)) = (
                 file.table.property_of(at, NUMERIC_KIND),
                 file.table.property_of(at, NUMERIC_VALUE),
@@ -348,16 +352,12 @@ impl<I: ryo_language::Instruments> super::interface::WriteNumbers for NumericWri
                 continue;
             };
             rows.write(ryo_language::NumericLiteralRow {
-                id: FileViewService.node_cell(file, at),
-                kind: FileViewService.word(words, kind),
-                value: FileViewService.word(words, value),
-                exact_digits: exactness_of(
-                    Some(kind),
-                    Some(value),
-                    FileViewService.written(file, at),
-                ),
+                id: self.views.node_cell(file, at),
+                kind: self.views.word(words, kind),
+                value: self.views.word(words, value),
+                exact_digits: exactness_of(Some(kind), Some(value), self.views.written(file, at)),
                 file: file.file,
-                span: FileViewService.span_at(file, at),
+                span: self.views.span_at(file, at),
             });
         }
 

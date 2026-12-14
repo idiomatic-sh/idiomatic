@@ -2,7 +2,6 @@
 
 use super::contract::QuietKit;
 use crate::domain::links::types::Linked;
-use crate::domain::syntax_reading::service::SyntaxReadingService;
 use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::WalkFactoryServicePort as _;
 use ryo_language::project::interface::ProjectUseCase;
@@ -38,9 +37,11 @@ where
 #[must_use = "caller walks TypeScript files through this use case"]
 pub(crate) fn walk()
 -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = QuietKit> {
-    crate::factory::build_walk(QuietKit, crate::domain::language::factory::new, || {
-        SyntaxReadingService
-    })
+    crate::factory::build_walk(
+        QuietKit,
+        crate::domain::language::factory::new,
+        crate::factory::tree_readers,
+    )
     .worker()
 }
 
@@ -72,7 +73,7 @@ impl ryo_language::walk::interface::LanguageServicePort for SelectedFile {
 /// Keep the production walk's parser, file views and instruments while replacing recognition.
 pub(crate) fn selected_walk()
 -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = QuietKit> {
-    crate::factory::build_walk(QuietKit, |_| SelectedFile, || SyntaxReadingService).worker()
+    crate::factory::build_walk(QuietKit, |_| SelectedFile, crate::factory::tree_readers).worker()
 }
 
 /// Bind the worker separately from tree and dictionary storage.

@@ -1,38 +1,52 @@
-//! Implementation of `Decorations`: reads arguments passed by a TypeScript decorator.
+//! Implementation of `DecorationsServicePort`: reads arguments passed by a TypeScript decorator.
 
-use super::interface::Decorations;
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use super::interface::DecorationsServicePort;
+use crate::domain::file_view::interface::FileViewServicePort;
 use ryo_language::Integer;
 
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::constants::{
     BLOCK_COMMENT, BLOCK_END, CLOSE_PARAMETERS, LINE_COMMENT, OPEN_PARAMETERS,
 };
-use crate::domain::name_facts::interface::NameFacts as _;
-use crate::domain::name_facts::service::NameFactsService;
+use crate::domain::name_facts::interface::NameFactsServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
-use crate::domain::syntax_reading::interface::SyntaxReading as _;
-use crate::domain::syntax_reading::service::SyntaxReadingService;
+use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::domain::syntax_reading::types::WordSink;
 use ryo_language::{ByteSlice, Offset, Position, Symbol};
 
-/// Whole-file decorates writer and its syntax readers.
-#[derive(Debug)]
-pub(crate) struct DecorationsService<'i, I> {
-    /// Kit selected when linking the provider.
-    instruments: &'i I,
+/// Reads decorations with the dependencies selected for this worker.
+#[derive(Clone, Debug)]
+pub(super) struct DecorationsService<I, V, S, N> {
+    /// Recorder selected when constructing the worker.
+    instruments: I,
+    /// Worker-bound file view operations.
+    views: V,
+    /// Worker-bound syntax reading operations.
+    syntax: S,
+    /// Worker-bound name facts operations.
+    names: N,
 }
 
-impl<'i, I> DecorationsService<'i, I> {
-    /// Borrow the worker kit for a requested file batch.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+impl<I, V, S, N> DecorationsService<I, V, S, N> {
+    /// Bind the worker's inputs without touching file storage.
+    pub(super) const fn new(instruments: I, views: V, syntax: S, names: N) -> Self {
+        Self {
+            instruments,
+            views,
+            syntax,
+            names,
+        }
     }
 }
 
-impl<I: ryo_language::Instruments> Decorations for DecorationsService<'_, I> {
+impl<I, V, S, N> DecorationsServicePort for DecorationsService<I, V, S, N>
+where
+    I: ryo_language::Instruments,
+    V: FileViewServicePort,
+    S: SyntaxReadingServicePort,
+    N: NameFactsServicePort,
+{
     fn decorates_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
@@ -48,29 +62,28 @@ impl<I: ryo_language::Instruments> Decorations for DecorationsService<'_, I> {
             )));
         {
             let mut word_buf = file.model.word_buf.borrow_mut();
-            let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
-            for at in FileViewService.of_kinds(file, &[Kind::Node(Node::Decorator)]) {
-                let declaration = SyntaxReadingService.parent(file, at);
+            let mut words = self.syntax.word_sink(words, &mut word_buf);
+            for at in self.views.of_kinds(file, &[Kind::Node(Node::Decorator)]) {
+                let declaration = self.syntax.parent(file, at);
                 rows.write(ryo_language::DecoratesRow {
-                    occurrence: FileViewService.node_cell(file, at),
-                    declaration: FileViewService.node_cell(file, declaration),
+                    occurrence: self.views.node_cell(file, at),
+                    declaration: self.views.node_cell(file, declaration),
                     ordinal: Integer::from(
                         i64::try_from(
-                            NameFactsService
+                            self.names
                                 .nodes(file, declaration)
                                 .take_while(|child| *child != at)
                                 .filter(|child| {
-                                    SyntaxReadingService.kind(file, *child)
-                                        == Kind::Node(Node::Decorator)
+                                    self.syntax.kind(file, *child) == Kind::Node(Node::Decorator)
                                 })
                                 .count(),
                         )
                         .unwrap_or(i64::MAX),
                     ),
-                    target: NameFactsService.target(file, &mut words, at),
+                    target: self.names.target(file, &mut words, at),
                     arguments: self.arguments(file, &mut words, at),
                     file: file.file,
-                    span: FileViewService.span_at(file, at),
+                    span: self.views.span_at(file, at),
                 });
             }
         }
@@ -83,20 +96,20 @@ impl<I: ryo_language::Instruments> Decorations for DecorationsService<'_, I> {
         symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Symbol {
-        let call = NameFactsService.nodes(tree, at).find(|child| {
-            SyntaxReadingService.kind(tree, *child) == Kind::Node(Node::CallExpression)
-        });
+        let call = self
+            .names
+            .nodes(tree, at)
+            .find(|child| self.syntax.kind(tree, *child) == Kind::Node(Node::CallExpression));
         let between = call.and_then(|call| {
-            let mut parts = NameFactsService.nodes(tree, call);
+            let mut parts = self.names.nodes(tree, call);
             let callee = parts.next()?;
-            let mut after = SyntaxReadingService.end_of(tree, callee);
+            let mut after = self.syntax.end_of(tree, callee);
             if let Some(generic) = parts.next()
-                && SyntaxReadingService.kind(tree, generic)
-                    == Kind::Node(Node::TSTypeParameterInstantiation)
+                && self.syntax.kind(tree, generic) == Kind::Node(Node::TSTypeParameterInstantiation)
             {
-                after = SyntaxReadingService.end_of(tree, generic);
+                after = self.syntax.end_of(tree, generic);
             }
-            let close = usize::try_from(u32::from(SyntaxReadingService.end_of(tree, call)))
+            let close = usize::try_from(u32::from(self.syntax.end_of(tree, call)))
                 .unwrap_or(usize::MAX)
                 .checked_sub(1)?;
             let from = usize::try_from(u32::from(after)).unwrap_or(usize::MAX);
@@ -114,11 +127,11 @@ impl<I: ryo_language::Instruments> Decorations for DecorationsService<'_, I> {
                 Offset::from(u32::try_from(close).unwrap_or(u32::MAX)),
             ))
         });
-        let begun = SyntaxReadingService.begin_name(symbols);
+        let begun = self.syntax.begin_name(symbols);
         if let Some((from, to)) = between {
-            SyntaxReadingService.push_span(symbols, tree.source, from, to);
+            self.syntax.push_span(symbols, tree.source, from, to);
         }
-        SyntaxReadingService.end_name(symbols, begun)
+        self.syntax.end_name(symbols, begun)
     }
 }
 

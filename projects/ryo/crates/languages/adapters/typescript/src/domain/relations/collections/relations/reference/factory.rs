@@ -3,6 +3,10 @@
 /// Bind the worker's instruments to the reader.
 pub(crate) fn new<I>(
     instruments: I,
+    views: impl crate::domain::file_view::interface::FileViewServicePort,
+    syntax: impl crate::domain::syntax_reading::interface::SyntaxReadingServicePort,
+    names: impl crate::domain::name_facts::interface::NameFactsServicePort,
+    scopes: impl crate::domain::scopes::interface::ScopesServicePort,
 ) -> impl for<'f> ryo_language::FillItem<
     Instruments = I,
     Relation = ryo_language::Reference,
@@ -13,5 +17,5 @@ pub(crate) fn new<I>(
 where
     I: ryo_language::Instruments,
 {
-    super::item::ReferenceItem::new(instruments)
+    super::item::ReferenceItem::new(instruments, views, syntax, names, scopes)
 }

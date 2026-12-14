@@ -1,7 +1,6 @@
 //! The filler of `source-location`: where every element of a walked file is, by its lines, its columns and its bytes.
 
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::model::interface::{IndexLines as _, Model as _};
 use crate::domain::model::service::ModelService;
@@ -11,15 +10,17 @@ use ryo_language::{
 };
 
 /// Fills the `source-location` rows of one TypeScript file from its file tree.
-pub(super) struct SourceLocationItem<I> {
+pub(super) struct SourceLocationItem<I, V> {
     /// Recorder selected by the worker.
     instruments: I,
+    /// Worker-bound file view operations.
+    views: V,
 }
 
-impl<I> SourceLocationItem<I> {
+impl<I, V> SourceLocationItem<I, V> {
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) const fn new(instruments: I, views: V) -> Self {
+        Self { instruments, views }
     }
 }
 
@@ -45,9 +46,10 @@ fn place(starts: &[Offset], offset: Offset) -> LineColumn {
     }
 }
 
-impl<I> FillItem for SourceLocationItem<I>
+impl<I, V> FillItem for SourceLocationItem<I, V>
 where
     I: Instruments,
+    V: FileViewServicePort,
 {
     type Instruments = I;
     type Relation = ryo_language::SourceLocation;
@@ -67,7 +69,7 @@ where
             ModelService.line_index(kit).line_starts(file.source, &mut starts);
             let count = u32::try_from(usize::from(file.table.element_count())).unwrap_or(u32::MAX);
             for id in (0..count).map(Position::from) {
-                let span = FileViewService.span_at(file, id);
+                let span = self.views.span_at(file, id);
                 let start_u32 = u32::from(span.start);
                 let end_u32 = u32::from(span.end);
                 if start_u32 > end_u32 || usize::try_from(end_u32).unwrap_or(usize::MAX) > bytes.len() {
@@ -76,7 +78,7 @@ where
                 let start_pos = place(&starts, span.start);
                 let end_pos = place(&starts, span.end);
                 rows.write(Row {
-                    id: FileViewService.node_cell(file, id),
+                    id: self.views.node_cell(file, id),
                     file: file.file,
                     span,
                     start_line: start_pos.line,
@@ -100,7 +102,7 @@ where
                     let start_pos = place(&starts, span.start);
                     let end_pos = place(&starts, span.end);
                     rows.write(Row {
-                        id: FileViewService.node_cell(file, element.id),
+                        id: self.views.node_cell(file, element.id),
                         file: file.file,
                         span,
                         start_line: start_pos.line,

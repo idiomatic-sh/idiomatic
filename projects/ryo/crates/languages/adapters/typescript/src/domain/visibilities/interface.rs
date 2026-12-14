@@ -6,7 +6,7 @@ use crate::domain::syntax_reading::types::WordSink;
 use ryo_language::{ByteSpan, Position, Symbol};
 
 /// Operations extracting visibility modifiers from a TypeScript syntax tree.
-pub(crate) trait Visibilities {
+pub(crate) trait VisibilitiesServicePort: Clone + Send + Sync + 'static {
     /// Stream all visibility rows for the requested file.
     fn visibility_rows(
         &self,
@@ -17,7 +17,7 @@ pub(crate) trait Visibilities {
 
     /// Iterates every visibility entry emitted for declaration/export node `at`.
     fn visible<'a>(
-        &self,
+        &'a self,
         tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Visible> + 'a;

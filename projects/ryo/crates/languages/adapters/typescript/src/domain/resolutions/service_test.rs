@@ -1,7 +1,6 @@
 //! Unit cases for `ResolutionsService`.
 
-use super::interface::Resolutions as _;
-use super::service::ResolutionsService;
+use super::interface::ResolutionsServicePort as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{TokenSpellings, TypeScriptFile};
@@ -63,7 +62,7 @@ fn subject((): ()) -> Option<u32> {
         patterns: None,
         decoded: &decoded,
     };
-    ResolutionsService::new(&crate::fixtures::contract::QuietKit)
+    reader()
         .plain_type_name(&file, Position::from(1_u32))
         .map(u32::from)
 }
@@ -71,4 +70,21 @@ fn subject((): ()) -> Option<u32> {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// Construct the reader with its production dependencies.
+fn reader() -> impl super::interface::ResolutionsServicePort {
+    let instruments = crate::fixtures::contract::QuietKit;
+    let views = crate::domain::file_view::factory::new(instruments);
+    let syntax = crate::domain::syntax_reading::factory::new(instruments, views.clone());
+    let names = crate::domain::name_facts::factory::new(instruments, views.clone(), syntax.clone());
+    let scopes = crate::domain::scopes::factory::new(
+        instruments,
+        views.clone(),
+        syntax.clone(),
+        names.clone(),
+    );
+    let bindings =
+        crate::domain::bindings::factory::new(instruments, syntax.clone(), names.clone(), scopes);
+    super::factory::new(instruments, views, syntax, names, bindings)
 }

@@ -5,7 +5,7 @@ use crate::domain::syntax_reading::types::WordSink;
 use ryo_language::{Position, Symbol};
 
 /// Operations reading import bindings and module specifiers from a TypeScript syntax tree.
-pub(crate) trait Imports {
+pub(crate) trait ImportsServicePort: Clone + Send + Sync + 'static {
     /// Stream all static import rows for the requested file.
     fn static_import_rows(
         &self,
@@ -16,7 +16,7 @@ pub(crate) trait Imports {
 
     /// Iterates each imported binding node (or `at` itself for a side-effect import).
     fn imports<'a>(
-        &self,
+        &'a self,
         tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a;

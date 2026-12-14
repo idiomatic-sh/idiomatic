@@ -1,7 +1,8 @@
 //! The typescript domain's `expression_shapes` concept: structural classes over TypeScript syntax trees.
 
+pub(crate) mod factory;
 pub(crate) mod interface;
-pub(crate) mod service;
+mod service;
 pub(crate) mod types;
 
 #[cfg(test)]

@@ -253,13 +253,6 @@ pub(crate) struct TypeScriptWalkFile<'f, S, P, N, I> {
     pub notes: &'f N,
 }
 
-/// Bound file-opening handle, created once for a linked provider.
-#[derive(Debug)]
-pub(crate) struct FileViews<I> {
-    /// Instruments supplied by the composition root.
-    pub(crate) instruments: I,
-}
-
 /// Finalized tree and the number of elements available to the lazy file views.
 #[derive(Debug)]
 pub(crate) struct OpenedTree<'f, I> {
@@ -267,11 +260,4 @@ pub(crate) struct OpenedTree<'f, I> {
     pub table: &'f FileTree<I>,
     /// Count recorded for the enclosing syntax operation.
     pub elements: ryo_language::Count,
-}
-
-/// Whole-file syntax error projection.
-#[derive(Debug)]
-pub(crate) struct DiagnosticWriter<'i, I> {
-    /// Worker kit chosen by the provider's caller.
-    pub(crate) instruments: &'i I,
 }

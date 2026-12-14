@@ -1,20 +1,17 @@
-//! Implementation of `ExpressionShapes`: emits TypeScript structural shape words into a `ShapeKeyBuffer`.
+//! Implementation of `ExpressionShapesServicePort`: emits TypeScript structural shape words into a `ShapeKeyBuffer`.
 
-use super::interface::ExpressionShapes;
+use super::interface::ExpressionShapesServicePort;
 use super::types::{KeyCompleteness, ShapeKeyBuffer};
 use crate::domain::fields::constants::PARENTHESES;
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::model::interface::Model as _;
 use crate::domain::model::service::ModelService;
-use crate::domain::name_facts::interface::NameFacts as _;
-use crate::domain::name_facts::service::NameFactsService;
+use crate::domain::name_facts::interface::NameFactsServicePort;
 use crate::domain::syntax::constants::SHAPES_INCOMPLETE;
 use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_VALUE};
 use crate::domain::syntax::types::{Kind, Leaf};
-use crate::domain::syntax_reading::interface::SyntaxReading as _;
-use crate::domain::syntax_reading::service::SyntaxReadingService;
+use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::domain::syntax_reading::types::WordSink;
 use crate::domain::tokens::types::Token;
 use ryo_language::{
@@ -23,17 +20,28 @@ use ryo_language::{
 };
 use ryo_language::{KeyWordPush, Keys as _, KeysService, NO_FIELD, NameText, Position, ShapeWord};
 
-/// Whole-file expression shape projection bound to the requesting worker.
-#[derive(Debug)]
-pub(crate) struct ExpressionShapesService<'i, I> {
-    /// Kit selected when linking the provider.
-    instruments: &'i I,
+/// Reads expression shapes with the dependencies selected for this worker.
+#[derive(Clone, Debug)]
+pub(super) struct ExpressionShapesService<I, V, S, N> {
+    /// Recorder selected when constructing the worker.
+    instruments: I,
+    /// Worker-bound file view operations.
+    views: V,
+    /// Worker-bound syntax reading operations.
+    syntax: S,
+    /// Worker-bound name facts operations.
+    names: N,
 }
 
-impl<'i, I> ExpressionShapesService<'i, I> {
-    /// Borrow the worker kit for a requested file batch.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+impl<I, V, S, N> ExpressionShapesService<I, V, S, N> {
+    /// Bind the worker's inputs without touching file storage.
+    pub(super) const fn new(instruments: I, views: V, syntax: S, names: N) -> Self {
+        Self {
+            instruments,
+            views,
+            syntax,
+            names,
+        }
     }
 }
 
@@ -55,37 +63,51 @@ fn class_of(key: &ShapeKeyBuffer<'_>, child: Position) -> Option<Position> {
     }
 }
 
-/// Shape word contributed by a token, or `None` for comments, gaps, parentheses, or redundant numeric digits.
-fn token_word(
-    tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-    at: Position,
-    symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
-    numeric: Option<NameText<'_>>,
-) -> Option<ShapeWord> {
-    match SyntaxReadingService.kind(tree, at) {
-        Kind::Token(Token::Line | Token::Block)
-        | Kind::Extra(_)
-        | Kind::Node(_)
-        | Kind::Pattern(_) => None,
-        Kind::Token(Token::Numeric) if numeric.is_some() => None,
-        Kind::Token(Token::Punctuator)
-            if PARENTHESES
-                .iter()
-                .any(|marker| marker.0 == NameFactsService.text(tree, at).0) =>
-        {
-            None
+impl<I, V, S, N> ExpressionShapesService<I, V, S, N>
+where
+    I: ryo_language::Instruments,
+    V: FileViewServicePort,
+    S: SyntaxReadingServicePort,
+    N: NameFactsServicePort,
+{
+    /// Shape word contributed by a token, or `None` for comments, gaps, parentheses, or redundant numeric digits.
+    fn token_word(
+        &self,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        at: Position,
+        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        numeric: Option<NameText<'_>>,
+    ) -> Option<ShapeWord> {
+        match self.syntax.kind(tree, at) {
+            Kind::Token(Token::Line | Token::Block)
+            | Kind::Extra(_)
+            | Kind::Node(_)
+            | Kind::Pattern(_) => None,
+            Kind::Token(Token::Numeric) if numeric.is_some() => None,
+            Kind::Token(Token::Punctuator)
+                if PARENTHESES
+                    .iter()
+                    .any(|marker| marker.0 == self.names.text(tree, at).0) =>
+            {
+                None
+            }
+            Kind::Token(_) => Some(ShapeWord::Token {
+                kind: self.syntax.kind_bits(tree, at),
+                text: match self.syntax.decoded_of(tree, at) {
+                    Some(decoded) => self.syntax.derived(symbols, decoded),
+                    None => self.syntax.spelling(tree, symbols, at),
+                },
+            }),
         }
-        Kind::Token(_) => Some(ShapeWord::Token {
-            kind: SyntaxReadingService.kind_bits(tree, at),
-            text: match SyntaxReadingService.decoded_of(tree, at) {
-                Some(decoded) => SyntaxReadingService.derived(symbols, decoded),
-                None => SyntaxReadingService.spelling(tree, symbols, at),
-            },
-        }),
     }
 }
-
-impl<I: ryo_language::Instruments> ExpressionShapes for ExpressionShapesService<'_, I> {
+impl<I, V, S, N> ExpressionShapesServicePort for ExpressionShapesService<I, V, S, N>
+where
+    I: ryo_language::Instruments,
+    V: FileViewServicePort,
+    S: SyntaxReadingServicePort,
+    N: NameFactsServicePort,
+{
     fn expression_shape_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
@@ -105,7 +127,7 @@ impl<I: ryo_language::Instruments> ExpressionShapes for ExpressionShapesService<
                 break 'projection;
             }
             let mut word_buf = file.model.word_buf.borrow_mut();
-            let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
+            let mut words = self.syntax.word_sink(words, &mut word_buf);
             let mut shapes = file.model.shapes.borrow_mut();
             let shapes = &mut *shapes;
             // `FileTree` lays out all main-segment AST nodes densely in `0..node_count()` followed by
@@ -121,12 +143,12 @@ impl<I: ryo_language::Instruments> ExpressionShapes for ExpressionShapesService<
             } else {
                 usize::from(file.table.node_count())
             };
-            let result = KeyBatchService::new(self.instruments).classify(
+            let result = KeyBatchService::new(&self.instruments).classify(
                 &mut shapes.index,
                 &mut shapes.classes,
                 Count::from(count),
                 |at, index, classes| {
-                    if SyntaxReadingService.is_token(file, at) == Leaf::Token {
+                    if self.syntax.is_token(file, at) == Leaf::Token {
                         return KeyStep::Skipped;
                     }
                     let mut sink = ShapeKeyBuffer {
@@ -150,9 +172,7 @@ impl<I: ryo_language::Instruments> ExpressionShapes for ExpressionShapesService<
             let root = Position::from(0);
             for raw in 0..count {
                 let expression = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
-                if SyntaxReadingService.is_token(file, expression) == Leaf::Token
-                    || expression == root
-                {
+                if self.syntax.is_token(file, expression) == Leaf::Token || expression == root {
                     continue;
                 }
                 let Some(ryo_language::StructuralKeySlot::Class(shape)) =
@@ -161,10 +181,10 @@ impl<I: ryo_language::Instruments> ExpressionShapes for ExpressionShapesService<
                     continue;
                 };
                 rows.write(ryo_language::ExpressionShapeRow {
-                    id: FileViewService.node_cell(file, expression),
-                    shape: FileViewService.node_cell(file, shape),
+                    id: self.views.node_cell(file, expression),
+                    shape: self.views.node_cell(file, shape),
                     file: file.file,
-                    span: FileViewService.span_at(file, expression),
+                    span: self.views.span_at(file, expression),
                 });
             }
             ModelService.release_shapes(shapes);
@@ -179,24 +199,21 @@ impl<I: ryo_language::Instruments> ExpressionShapes for ExpressionShapesService<
         symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
         key: &mut ShapeKeyBuffer<'_>,
     ) -> Option<()> {
-        push_word(
-            key,
-            ShapeWord::Kind(SyntaxReadingService.kind_bits(tree, at)),
-        );
-        let numeric = SyntaxReadingService.property_of(tree, at, NUMERIC_VALUE);
+        push_word(key, ShapeWord::Kind(self.syntax.kind_bits(tree, at)));
+        let numeric = self.syntax.property_of(tree, at, NUMERIC_VALUE);
         for property in [NUMERIC_KIND, NUMERIC_VALUE] {
-            if let Some(raw) = SyntaxReadingService.property_of(tree, at, property) {
-                let text = SyntaxReadingService.derived(symbols, raw);
+            if let Some(raw) = self.syntax.property_of(tree, at, property) {
+                let text = self.syntax.derived(symbols, raw);
                 push_word(key, ShapeWord::Property { property, text });
             }
         }
-        for child in SyntaxReadingService.children(tree, at) {
-            let word = match SyntaxReadingService.is_token(tree, child) {
+        for child in self.syntax.children(tree, at) {
+            let word = match self.syntax.is_token(tree, child) {
                 Leaf::Node => ShapeWord::Child {
                     field: NO_FIELD,
                     child: class_of(key, child)?,
                 },
-                Leaf::Token => match token_word(tree, child, symbols, numeric) {
+                Leaf::Token => match self.token_word(tree, child, symbols, numeric) {
                     Some(word) => word,
                     None => continue,
                 },

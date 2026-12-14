@@ -1,27 +1,32 @@
 //! TypeScript scope rows from its standard syntax tree.
 
 use crate::domain::file_view::types::TypeScriptFile;
-use crate::domain::scopes::interface::{Scopes as _, WriteScopes as _};
-use crate::domain::scopes::service::ScopesService;
+use crate::domain::scopes::interface::ScopesServicePort;
 use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// Reads the `scope` rows of one TypeScript file from its syntax tree.
-pub(super) struct ScopeItem<I> {
+pub(super) struct ScopeItem<I, L> {
     /// Recorder selected by the worker.
     instruments: I,
+    /// Worker-bound scopes operations.
+    scopes: L,
 }
 
-impl<I> ScopeItem<I> {
+impl<I, L> ScopeItem<I, L> {
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) const fn new(instruments: I, scopes: L) -> Self {
+        Self {
+            instruments,
+            scopes,
+        }
     }
 }
 
 // The engine fills `scope` from the walked file: every row of the file, once.
-impl<I> FillItem for ScopeItem<I>
+impl<I, L> FillItem for ScopeItem<I, L>
 where
     I: Instruments,
+    L: ScopesServicePort,
 {
     type Instruments = I;
     type Relation = ryo_language::Scope;
@@ -34,7 +39,7 @@ where
             _words: &mut Dictionary<I>,
             rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
         ) {
-            ScopesService.writer(kit).scope_rows(file, rows);
+            self.scopes.scope_rows(file, rows);
         }
     }
 }

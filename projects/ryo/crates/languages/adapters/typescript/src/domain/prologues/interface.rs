@@ -5,7 +5,7 @@ use crate::domain::syntax_reading::types::WordSink;
 use ryo_language::{Position, Symbol};
 
 /// Operations identifying prologue directives in a TypeScript syntax tree.
-pub(crate) trait Prologues {
+pub(crate) trait ProloguesServicePort: Clone + Send + Sync + 'static {
     /// Stream the requested rows for one complete file.
     fn directive_rows(
         &self,

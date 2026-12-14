@@ -6,7 +6,7 @@ use crate::domain::syntax_reading::types::WordSink;
 use ryo_language::Position;
 
 /// Operations building structural shape keys for TypeScript AST nodes.
-pub(crate) trait ExpressionShapes {
+pub(crate) trait ExpressionShapesServicePort: Clone + Send + Sync + 'static {
     /// Stream the requested rows for one complete file.
     fn expression_shape_rows(
         &self,

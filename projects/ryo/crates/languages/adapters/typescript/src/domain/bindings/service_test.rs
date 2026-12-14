@@ -1,11 +1,9 @@
 //! Unit cases for `BindingsService`.
 
-use super::interface::Bindings as _;
-use super::service::BindingsService;
+use super::interface::BindingsServicePort as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::{BoundName, WordBuffer};
-use crate::domain::syntax_reading::interface::SyntaxReading as _;
-use crate::domain::syntax_reading::service::SyntaxReadingService;
+use crate::domain::syntax_reading::interface::SyntaxReadingServicePort as _;
 use ryo_language::{FrozenDictionary, Offset, Position};
 
 type Input = usize;
@@ -40,10 +38,14 @@ fn subject(count: usize) -> &'static str {
         &FrozenDictionary::default(),
     );
     let mut buf = WordBuffer::default();
-    let mut sink = SyntaxReadingService.word_sink(&mut dict, &mut buf);
-    let sym = BindingsService::new(&crate::fixtures::contract::QuietKit)
-        .certainty(&mut sink, &candidates);
-    let word = SyntaxReadingService.text_of(&sink, sym).map(<&str>::from);
+    let mut sink = crate::factory::tree_readers(crate::fixtures::contract::QuietKit)
+        .1
+        .word_sink(&mut dict, &mut buf);
+    let sym = reader().certainty(&mut sink, &candidates);
+    let word = crate::factory::tree_readers(crate::fixtures::contract::QuietKit)
+        .1
+        .text_of(&sink, sym)
+        .map(<&str>::from);
     if word == Some("unique") {
         "unique"
     } else {
@@ -54,4 +56,15 @@ fn subject(count: usize) -> &'static str {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// Construct the reader with its production dependencies.
+fn reader() -> impl super::interface::BindingsServicePort {
+    let instruments = crate::fixtures::contract::QuietKit;
+    let views = crate::domain::file_view::factory::new(instruments);
+    let syntax = crate::domain::syntax_reading::factory::new(instruments, views.clone());
+    let names = crate::domain::name_facts::factory::new(instruments, views.clone(), syntax.clone());
+    let scopes =
+        crate::domain::scopes::factory::new(instruments, views, syntax.clone(), names.clone());
+    super::factory::new(instruments, syntax, names, scopes)
 }

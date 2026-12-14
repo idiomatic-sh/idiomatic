@@ -1,7 +1,6 @@
 //! Unit cases for `NameFactsService`.
 
-use super::interface::NameFacts as _;
-use super::service::NameFactsService;
+use super::interface::NameFactsServicePort as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use ryo_language::NameText;
 
@@ -31,10 +30,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(raw: Input) -> Value {
-    <&str>::from(NameFactsService.comment_content(NameText::from(raw)))
+    <&str>::from(reader().comment_content(NameText::from(raw)))
 }
 
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// Construct the reader with its production dependencies.
+fn reader() -> impl super::interface::NameFactsServicePort {
+    let instruments = crate::fixtures::contract::QuietKit;
+    let views = crate::domain::file_view::factory::new(instruments);
+    let syntax = crate::domain::syntax_reading::factory::new(instruments, views.clone());
+    super::factory::new(instruments, views, syntax)
 }

@@ -3,6 +3,7 @@
 /// Bind the worker's instruments to the reader.
 pub(crate) fn new<I>(
     instruments: I,
+    visibilities: impl crate::domain::visibilities::interface::VisibilitiesServicePort,
 ) -> impl for<'f> ryo_language::FillItem<
     Instruments = I,
     Relation = ryo_language::Visibility,
@@ -13,5 +14,5 @@ pub(crate) fn new<I>(
 where
     I: ryo_language::Instruments,
 {
-    super::item::VisibilityItem::new(instruments)
+    super::item::VisibilityItem::new(instruments, visibilities)
 }
