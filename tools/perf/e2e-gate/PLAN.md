@@ -27,6 +27,17 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Borrow operator arguments through 34 member factories · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [7dc7c0258](https://github.com/idiomatic-sh/idiomatic/commit/7dc7c0258) on [#937](https://github.com/idiomatic-sh/idiomatic/pull/937). Typed calls borrow their arguments. The member implementations stay private. Each contract selects its fixture independently of the production lookup. Added a focused regression for an open-ended capture slot. |
+| Review | Opus flagged opaque lifetimes, base argument copying, contract identity and fixture coverage. The workspace uses Rust 2024, RelationInput implements Copy and the compiled receipt verifier checks the concrete borrowed items. The catalog still selects its members statically. Full replacement at the edge remains open. |
+| Local | The combined branch passed formatting, strict Clippy for six crates, 1,063 library tests, 21 SDK contracts and the validation suite. The operator checks include 48 compiled contracts, 17 integration tests and 36 catalog replay controls. All eight selected Asymptote tools passed, including independent component execution, replay audit, port and collection contracts and memory allocation. The replay audit inventory contains 1,813 captures in 24 packages. The separate component inventory retained 936 operations, 1,590 component and capture pairs and 3,672 positive measurements. Asymptote reported 12 held comparisons and zero regressions. |
+| Workspace | TM found 9,473 violations (110 net cleared since #937, 5,778 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 186 findings and added 76. Suppressions moved from 40 to 40. All 34 item implementation and 34 member construction findings for this change cleared. The 76 additions are in operators, including 62 contract ownership findings. Of those, 42 refer to StepNumber. No new cycle finding appeared. Across the batch from #933 the scan removed 308 findings and added 100, clearing 208 net. |
+| Priorities | Across all crates, the largest findings are 1,574 service operations outside traits, 1,091 operations receiving dependencies and 856 components constructed outside the root. Operators and Python account for 1,644 and 1,358 source findings. Reconcile the public argument types with their owners before moving more contracts. The 40 suppressions include 20 dynamic dispatch, 16 file length, two static interface, one collaborator parameter and one edge validation exception. |
+| Remote | [#937](https://github.com/idiomatic-sh/idiomatic/actions/runs/49361013998) started CI. The root checks passed on #929 through #936. Ryo jobs and the checks for this head are separate from the local results. |
+
 ### Bind the six vocabulary projections to the selected reader · 2026-12-14
 
 | Evidence | Result |
