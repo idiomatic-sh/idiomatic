@@ -281,11 +281,11 @@ fn union_rejects_the_right_sources_in_the_wrong_order() {
 }
 
 use crate::compare::collections::functions::interface::{
-    FunctionKind, FunctionOperation, FunctionsItem,
+    FunctionInput, FunctionKind, FunctionResult, FunctionsItem, PredicateInput,
 };
+use crate::compare::interface::ScalarDispatchServicePort as _;
 use crate::compare::service::{ScalarFunctions, holds};
 use crate::compare::types::MadeText;
-use crate::run::types::OperatorsPoint;
 use crate::{Function, PredicateOutcome};
 
 /// Independent arguments and expected answers supplied by the member test.
@@ -308,43 +308,57 @@ pub(crate) enum ScalarCase<'a> {
     },
 }
 
+/// Use a recorder directly as the observer for the independent member invocation.
+impl crate::operator_catalog::concepts::observation::interface::OperationInstruments
+    for instrumentation::recording::Recorder
+{
+    type Kit = Self;
+    fn operation_observer(&self) -> &Self::Kit {
+        self
+    }
+}
+
 /// Exercise the member directly and via the production scalar dispatch table.
-pub(crate) fn check_function<T>(subject: &T, name: Function, case: &ScalarCase<'_>)
-where
+pub(crate) fn check_function<T>(
+    subject: &T,
+    kit: &instrumentation::recording::Recorder,
+    name: Function,
+    case: &ScalarCase<'_>,
+) where
     T: FunctionsItem,
 {
-    use instrumentation::recording::Recorder;
-    assert_eq!(T::NAME, name);
-    assert_eq!(T::POINT, OperatorsPoint::Bind(name));
-    assert!(T::KIND == FunctionKind::from(name));
-    let registered = ScalarFunctions::new(crate::FunctionItems::all(), Recorder::default())
-        .scalar_function(name)
-        .expect("valid registration");
-    assert_eq!(registered.name, name);
-    assert_eq!(registered.point, T::POINT);
+    let functions = ScalarFunctions::new(crate::FunctionItems::all(), kit.clone());
+    let registered = functions.scalar_function(name).expect("valid registration");
+    assert_eq!(registered, name);
     let (module, _) = std::any::type_name::<T>()
+        .split('<')
+        .next()
+        .expect("member type")
         .rsplit_once("::")
         .expect("scalar owner");
-    for operation in [subject.operation(), registered.operation] {
-        let kit = Recorder::default();
-        let functions = ScalarFunctions::new(crate::FunctionItems::all(), kit.clone());
-        let (method, calls) = match (case, operation, T::KIND) {
+    for direct in [true, false] {
+        let apply = |input: FunctionInput<'_>| {
+            if direct {
+                subject.apply(input)
+            } else {
+                functions.apply(registered, input)
+            }
+        };
+        let (method, calls) = match (case, FunctionKind::from(name)) {
             (
                 ScalarCase::Predicate {
                     right,
                     accepted,
                     rejected,
                 },
-                FunctionOperation::Predicate(bind),
                 FunctionKind::Predicate,
             ) => {
-                let comparison = bind(
-                    &functions,
-                    crate::compare::collections::functions::interface::PredicateInput::Single(
-                        (*right).into(),
-                    ),
-                )
-                .expect("valid predicate");
+                let FunctionResult::Bound(comparison) =
+                    apply(FunctionInput::Bind(PredicateInput::Single((*right).into())))
+                        .expect("valid predicate")
+                else {
+                    panic!("expected comparison")
+                };
                 assert!(!accepted.is_empty() && !rejected.is_empty());
                 for (inputs, expected) in [
                     (accepted, PredicateOutcome::Holds),
@@ -359,12 +373,9 @@ where
                     }
                 }
                 if name == Function::Matches {
-                    let error = bind(
-                        &functions,
-                        crate::compare::collections::functions::interface::PredicateInput::Single(
-                            b"[".as_slice().into(),
-                        ),
-                    )
+                    let error = apply(FunctionInput::Bind(PredicateInput::Single(
+                        b"[".as_slice().into(),
+                    )))
                     .expect_err("unterminated pattern");
                     assert!(matches!(
                         error,
@@ -375,23 +386,25 @@ where
                     ("bind", 1)
                 }
             }
-            (
-                ScalarCase::Text { operands, expected },
-                FunctionOperation::MakeText(write),
-                FunctionKind::MakeText,
-            ) => {
+            (ScalarCase::Text { operands, expected }, FunctionKind::MakeText) => {
                 let mut scratch = MadeText(b"previous value".to_vec());
                 let input = operands.iter().copied().map(Into::into).collect::<Vec<_>>();
-                write(&functions, &input, &mut scratch).expect("text operands");
+                assert!(matches!(
+                    apply(FunctionInput::Write(&input, &mut scratch)),
+                    Ok(FunctionResult::Written)
+                ));
                 assert_eq!(scratch.0, *expected);
                 if name == Function::Concat {
-                    write(&functions, &[], &mut scratch).expect("empty concatenation");
+                    assert!(matches!(
+                        apply(FunctionInput::Write(&[], &mut scratch)),
+                        Ok(FunctionResult::Written)
+                    ));
                     assert_eq!(scratch.0, Vec::<u8>::new());
                 } else {
-                    assert_eq!(
-                        write(&functions, &[], &mut scratch),
+                    assert!(matches!(
+                        apply(FunctionInput::Write(&[], &mut scratch)),
                         Err(OperatorFault::WrongBinding)
-                    );
+                    ));
                 }
                 assert_eq!(
                     functions
@@ -406,7 +419,10 @@ where
         let snapshot = kit.snapshot().expect("balanced scalar calls");
         let points = &snapshot.threads[&std::thread::current().id()].points;
         let key = format!("{module}::{method}");
-        assert_eq!(points[key.as_str()].calls, calls);
+        assert_eq!(
+            points[key.as_str()].calls,
+            if direct { calls } else { 2 * calls }
+        );
     }
     ryo_replay::report::contract_subject(std::any::type_name_of_val(&check_function::<T>), subject);
 }

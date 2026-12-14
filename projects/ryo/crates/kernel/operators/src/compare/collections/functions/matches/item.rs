@@ -2,7 +2,7 @@
 use crate::operator_catalog::errors::OperatorFault;
 use regex::bytes::Regex;
 /// Compile a byte regex once, retaining the authored expression and compiler reason on refusal.
-pub(crate) fn bind(pattern: crate::compare::types::ScalarText<'_>) -> Result<Regex, OperatorFault> {
+fn bind(pattern: crate::compare::types::ScalarText<'_>) -> Result<Regex, OperatorFault> {
     Regex::new(pattern.0).map_err(|error| {
         OperatorFault::InvalidPattern(Box::new(
             crate::operator_catalog::errors::InvalidPatternFault {
@@ -13,22 +13,28 @@ pub(crate) fn bind(pattern: crate::compare::types::ScalarText<'_>) -> Result<Reg
     })
 }
 
-use super::super::interface::FunctionsItem;
+use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem};
 use crate::compare::types::{BoundComparison, BoundPredicate};
+use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+use instrumentation::Instruments as _;
 
 /// The scalar implementation registered for this function.
-#[derive(Clone, Debug)]
-pub(crate) struct MatchesItem;
-impl FunctionsItem for MatchesItem {
-    const MODE: super::super::interface::PredicateMode =
-        super::super::interface::PredicateMode::Pattern;
-    const NAME: crate::compare::types::Function = crate::compare::types::Function::Matches;
-    scalar_operation!(Predicate(|right| {
-        bind(crate::compare::types::ScalarText(&String::from_utf8_lossy(
-            right.into(),
-        )))
-        .map(BoundPredicate::Regex)
-        .map(BoundComparison::from)
-    }));
-    const POINT: crate::run::types::OperatorsPoint = crate::compare::constants::MATCHES;
+pub(super) struct MatchesItem<'a, Owner>(pub(super) &'a Owner);
+impl<Owner: OperationInstruments> FunctionsItem for MatchesItem<'_, Owner> {
+    fn apply(&self, input: FunctionInput<'_>) -> Result<FunctionResult, OperatorFault> {
+        let FunctionInput::Bind(super::super::interface::PredicateInput::Single(right)) = input
+        else {
+            return Err(OperatorFault::WrongBinding);
+        };
+        self.0
+            .operation_observer()
+            .measure(concat!(module_path!(), "::bind").into(), || {
+                bind(crate::compare::types::ScalarText(&String::from_utf8_lossy(
+                    right.into(),
+                )))
+                .map(BoundPredicate::Regex)
+                .map(BoundComparison::from)
+                .map(FunctionResult::Bound)
+            })
+    }
 }

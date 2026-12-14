@@ -4,10 +4,9 @@ use std::cmp::Ordering;
 const SOURCE: &str = "crates/ryo/crates/operators/src/domain/comparing/collections/comparisons/ordering/item_test.rs";
 
 fn order(left: &str, right: &str) -> Ordering {
-    super::item::order(
-        crate::compare::types::ScalarText(left),
-        crate::compare::types::ScalarText(right),
-    )
+    use crate::compare::interface::NaturalOrderServicePort as _;
+    use crate::compare::types::ScalarText;
+    ScalarText(left).natural_cmp(ScalarText(right))
 }
 
 const LESS: &[(&str, &str)] = &[
@@ -104,8 +103,10 @@ fn natural_order_corpus_and_laws() {
 
 #[test]
 fn function_contract() {
+    let kit = instrumentation::recording::Recorder::default();
     crate::cases::check_function(
-        &super::item::NaturalLessItem,
+        &super::factory::new(&kit),
+        &kit,
         crate::Function::NaturalLess,
         &crate::cases::ScalarCase::Predicate {
             right: b"node10",

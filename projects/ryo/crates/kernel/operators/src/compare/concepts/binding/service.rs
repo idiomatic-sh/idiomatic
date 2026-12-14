@@ -1,6 +1,8 @@
 // ignore: idiomatic.arch/file-length - scalar expression binder state machine (descend/resume/finish across PlanExpression variants) is one cohesive unit; splitting would drill mutable BindingState across files
 //! Bind source-column references and scalar calls once before scanning rows.
 #[cfg(test)]
+use crate::compare::interface::ScalarDispatchServicePort as _;
+#[cfg(test)]
 use crate::compare::service::ScalarFunctions;
 use crate::compare::types::{
     ExpressionColumn, LiteralText, PlanConstant, PlanExpression, Scalar, SourceAlias,

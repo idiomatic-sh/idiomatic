@@ -16,7 +16,7 @@ pub mod prepare;
 pub mod run;
 /// Ordinals and relation inputs in an authored or prepared plan.
 pub mod steps;
-pub use compare::interface::Compare;
+pub use compare::interface::{Compare, ScalarSelectionServicePort};
 pub use compare::types::{
     AliasName, Comparator, ConstantEntry, ConstantEntryKey, ExpressionColumn, ExpressionPair,
     FractionNumber, Function, FunctionCall, LiteralText, PlanConstant, PlanExpression, PlanNumber,
@@ -67,9 +67,7 @@ pub use run::types::{
 pub use stops::types::StopAnswer;
 /// Bind and execute operator kernels.
 pub mod kernels;
-pub use compare::collections::functions::interface::{
-    ScalarBindings, ScalarFamily, ScalarFunction, ScalarSelection,
-};
+pub use compare::collections::functions::interface::{ScalarBindings, ScalarFamily};
 pub use compare::service::{CompareService, FunctionItems};
 pub use kernels::interface::{KernelPrepare, Kernels};
 pub use kernels::service::KernelsService;

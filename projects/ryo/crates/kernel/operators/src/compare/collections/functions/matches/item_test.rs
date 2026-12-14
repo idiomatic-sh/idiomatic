@@ -78,8 +78,10 @@ fn regex_refusal() {
 
 #[test]
 fn function_contract() {
+    let kit = instrumentation::recording::Recorder::default();
     crate::cases::check_function(
-        &super::item::MatchesItem,
+        &super::factory::new(&kit),
+        &kit,
         Function::Matches,
         &crate::cases::ScalarCase::Predicate {
             right: b"^a[0-9]+$",

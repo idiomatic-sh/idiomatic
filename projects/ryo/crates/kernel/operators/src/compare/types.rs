@@ -276,9 +276,9 @@ impl AsRef<BoundPredicate> for BoundComparison {
 #[derive(Clone, Debug)]
 pub(crate) enum BoundPredicate {
     /// Literal leading bytes.
-    Prefix(BoundBytes),
+    Prefix(BoundPrefix),
     /// Literal trailing bytes.
-    Suffix(BoundBytes),
+    Suffix(BoundSuffix),
     /// Prepared byte regular expression.
     Regex(regex::bytes::Regex),
     /// Prepared disjunction of glob patterns.
@@ -286,9 +286,9 @@ pub(crate) enum BoundPredicate {
     /// Right-hand text in natural ordering.
     Natural(LiteralText),
     /// Parsed numeric operand, absent for an unparseable spelling.
-    Numeric(Option<NumericValue>),
+    Numeric(BoundNumeric),
     /// Parsed finite float, absent for infinity, NaN or invalid text.
-    Finite(Option<NumericValue>),
+    Finite(BoundFinite),
     /// Right-hand integer for comparison with the left operand plus one.
     Successor(Option<SuccessorInteger>),
 }
@@ -481,9 +481,18 @@ pub(crate) struct AnswerBank {
 #[derive(Debug, Default)]
 pub(crate) struct MatcherEvaluations(pub usize);
 
-/// Bytes of an owned literal prefix or suffix (which may be non-UTF-8).
+/// Literal leading bytes, including non-UTF-8 spellings.
 #[derive(Clone, Debug)]
-pub(crate) struct BoundBytes(pub Box<[u8]>);
+pub(crate) struct BoundPrefix(pub Box<[u8]>);
+/// Literal trailing bytes, including non-UTF-8 spellings.
+#[derive(Clone, Debug)]
+pub(crate) struct BoundSuffix(pub Box<[u8]>);
+/// The numeric comparison accepts infinity and underscore separators.
+#[derive(Clone, Debug)]
+pub(crate) struct BoundNumeric(pub Option<NumericValue>);
+/// The finite comparison trims surrounding whitespace.
+#[derive(Clone, Debug)]
+pub(crate) struct BoundFinite(pub Option<NumericValue>);
 /// Borrowed characters of one scalar expression operand.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ScalarText<'a>(pub &'a str);

@@ -1,10 +1,12 @@
 // ignore: idiomatic.arch/file-length - KernelsService owns all inherent &self methods using its injected compare and instruments collaborators in one module (clippy::multiple_inherent_impl forbids splitting inherent impls across files)
 //! Invoke the selected operator implementation over bound schemas and worker tables.
 use crate::compare::collections::functions::interface::{
-    FunctionOperation, KernelBinding, PredicateMode, ScalarBindings, ScalarFamily, ScalarSelection,
+    FunctionKind, KernelBinding, PredicateMode, ScalarBindings, ScalarFamily,
 };
 use crate::compare::concepts::binding::interface::ScalarWords;
-use crate::compare::interface::Compare;
+use crate::compare::interface::{
+    Compare, ScalarDispatchServicePort as _, ScalarSelectionServicePort,
+};
 use crate::compare::schema::ScalarCell;
 use crate::compare::service::ScalarFunctions;
 use crate::compare::service::{
@@ -115,7 +117,7 @@ impl<C, I, Ops: OperatorBindings<OperatorCall>, Fns> OperatorRecipe<OperatorCall
         self.operators.bind_item(call, inputs, symbols)
     }
 }
-impl<C, I: Instruments, Ops, Fns: ScalarSelection<ScalarFunctions<I, Fns>>>
+impl<C, I: Instruments, Ops, Fns: ScalarSelectionServicePort>
     crate::operator_catalog::concepts::observation::interface::OperationInstruments
     for KernelsService<C, I, Ops, Fns>
 {
@@ -428,7 +430,7 @@ impl<
     C: Compare + Clone + Send + Sync,
     I: Instruments,
     Ops: OperatorBindings<OperatorCall> + Clone + Send + Sync,
-    Fns: ScalarSelection<ScalarFunctions<I, Fns>> + Clone + Send + Sync,
+    Fns: ScalarSelectionServicePort + Clone + Send + Sync,
 > KernelsService<C, I, Ops, Fns>
 {
     /// Use the catalog's operator definitions and the binder's scalar selection for this worker.
@@ -641,21 +643,21 @@ impl<
             }
             Scalar::Call(function, arguments) => {
                 let item = self.functions.scalar_function(*function)?;
-                match item.operation {
-                    FunctionOperation::MakeText(write) => {
+                match FunctionKind::from(item) {
+                    FunctionKind::MakeText => {
                         let mut values = Vec::with_capacity(arguments.len());
                         for argument in arguments {
                             values.push(self.evaluate_row(argument, columns, rows, answers, res)?);
                         }
-                        self.functions.make_text(write, &values, res)?
+                        self.functions.make_text(item, &values, res)?
                     }
-                    FunctionOperation::Predicate(_) => {
+                    FunctionKind::Predicate => {
                         let [left_arg, right_arg] = arguments.as_slice() else {
                             return Err(OperatorFault::WrongBinding);
                         };
                         let left = self.evaluate_row(left_arg, columns, rows, answers, res)?;
                         let right = self.evaluate_row(right_arg, columns, rows, answers, res)?;
-                        let mode = PredicateMode::from(item.name);
+                        let mode = PredicateMode::from(item);
                         if mode == PredicateMode::TextOnly && spelling_id(right).is_none() {
                             return Ok(ScalarCell::from(false));
                         }
@@ -2776,7 +2778,7 @@ impl<
     C: Compare + Clone + Send + Sync,
     I: Instruments,
     Ops: OperatorBindings<OperatorCall> + Clone + Send + Sync,
-    Fns: ScalarSelection<ScalarFunctions<I, Fns>> + Clone + Send + Sync,
+    Fns: ScalarSelectionServicePort + Clone + Send + Sync,
 > Kernels<Store> for KernelsService<C, I, Ops, Fns>
 {
     fn kernel<N, T, M, P, R>(

@@ -1,6 +1,6 @@
 //! Concat text construction for query expressions.
 /// Join the original bytes of all operands in the worker's reused scratch.
-pub(crate) fn make<'a>(
+pub(super) fn make<'a>(
     parts: impl Iterator<Item = ryo_symbols::TextBytes<'a>>,
     scratch: &mut crate::compare::types::MadeText,
 ) {
@@ -10,16 +10,25 @@ pub(crate) fn make<'a>(
     }
 }
 
-use super::super::interface::FunctionsItem;
+use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem};
+use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+use instrumentation::Instruments as _;
 
 /// The scalar implementation registered for this function.
-#[derive(Clone, Debug)]
-pub(crate) struct ConcatItem;
-impl FunctionsItem for ConcatItem {
-    const NAME: crate::compare::types::Function = crate::compare::types::Function::Concat;
-    scalar_operation!(MakeText(|operands, scratch| {
-        make(operands.iter().copied(), scratch);
-        Ok(())
-    }));
-    const POINT: crate::run::types::OperatorsPoint = crate::compare::constants::CONCAT;
+pub(super) struct ConcatItem<'a, Owner>(pub(super) &'a Owner);
+impl<Owner: OperationInstruments> FunctionsItem for ConcatItem<'_, Owner> {
+    fn apply(
+        &self,
+        input: FunctionInput<'_>,
+    ) -> Result<FunctionResult, crate::operator_catalog::errors::OperatorFault> {
+        let FunctionInput::Write(operands, scratch) = input else {
+            return Err(crate::operator_catalog::errors::OperatorFault::WrongTest);
+        };
+        self.0
+            .operation_observer()
+            .measure(concat!(module_path!(), "::write").into(), || {
+                make(operands.iter().copied(), scratch);
+                Ok(FunctionResult::Written)
+            })
+    }
 }

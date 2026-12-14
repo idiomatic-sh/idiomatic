@@ -1,28 +1,39 @@
 //! The starts with comparison.
-/// Test an arbitrary byte spelling for its exact prefix.
-pub(crate) fn holds(
-    value: ryo_symbols::TextBytes<'_>,
-    pattern: &crate::compare::types::BoundBytes,
-) -> crate::compare::types::PredicateOutcome {
-    if <&[u8]>::from(value).starts_with(&pattern.0) {
-        crate::compare::types::PredicateOutcome::Holds
-    } else {
-        crate::compare::types::PredicateOutcome::Fails
+use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem};
+use crate::compare::types::{BoundComparison, BoundPredicate};
+use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+use instrumentation::Instruments as _;
+
+/// The scalar implementation registered for this function.
+pub(super) struct StartsWithItem<'a, Owner>(pub(super) &'a Owner);
+impl<Owner: OperationInstruments> FunctionsItem for StartsWithItem<'_, Owner> {
+    fn apply(
+        &self,
+        input: FunctionInput<'_>,
+    ) -> Result<FunctionResult, crate::operator_catalog::errors::OperatorFault> {
+        let FunctionInput::Bind(super::super::interface::PredicateInput::Single(right)) = input
+        else {
+            return Err(crate::operator_catalog::errors::OperatorFault::WrongBinding);
+        };
+        self.0
+            .operation_observer()
+            .measure(concat!(module_path!(), "::bind").into(), || {
+                Ok(FunctionResult::Bound(BoundComparison::from(
+                    BoundPredicate::Prefix(BoundPrefix(<&[u8]>::from(right).into())),
+                )))
+            })
     }
 }
 
-use super::super::interface::FunctionsItem;
-use crate::compare::types::{BoundComparison, BoundPredicate};
-
-/// The scalar implementation registered for this function.
-#[derive(Clone, Debug)]
-pub(crate) struct StartsWithItem;
-impl FunctionsItem for StartsWithItem {
-    const NAME: crate::compare::types::Function = crate::compare::types::Function::StartsWith;
-    scalar_operation!(Predicate(|right| {
-        Ok(BoundComparison::from(BoundPredicate::Prefix(
-            crate::compare::types::BoundBytes(<&[u8]>::from(right).into()),
-        )))
-    }));
-    const POINT: crate::run::types::OperatorsPoint = crate::compare::constants::STARTS_WITH;
+use crate::compare::interface::BoundPredicateServicePort;
+use crate::compare::types::BoundPrefix;
+use crate::compare::types::PredicateOutcome;
+impl BoundPredicateServicePort for BoundPrefix {
+    fn test(&self, text: ryo_symbols::TextBytes<'_>) -> PredicateOutcome {
+        if <&[u8]>::from(text).starts_with(&self.0) {
+            PredicateOutcome::Holds
+        } else {
+            PredicateOutcome::Fails
+        }
+    }
 }

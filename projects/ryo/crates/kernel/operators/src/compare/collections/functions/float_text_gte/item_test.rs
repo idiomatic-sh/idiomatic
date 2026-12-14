@@ -1,6 +1,4 @@
 //! Historical scalar inputs retained against the selected build-139 executor.
-use super::item::FloatTextGreaterOrEqualItem;
-use crate::compare::collections::functions::interface::FunctionsItem as _;
 use crate::compare::service::{CompareService, holds};
 use crate::{Compare as _, PredicateOutcome};
 use instrumentation::Off;
@@ -23,7 +21,10 @@ fn domain_comparing_collections_comparisons_float_text_item_test_rows() {
         ),
     ] {
         let bound = compare
-            .bind(FloatTextGreaterOrEqualItem::NAME, right.as_bytes().into())
+            .bind(
+                crate::Function::FloatTextGreaterOrEqual,
+                right.as_bytes().into(),
+            )
             .expect("captured literal binds");
         let actual = holds(&bound, left.as_bytes().into());
         crate::cases::check(
@@ -37,8 +38,10 @@ fn domain_comparing_collections_comparisons_float_text_item_test_rows() {
 
 #[test]
 fn function_contract() {
+    let kit = instrumentation::recording::Recorder::default();
     crate::cases::check_function(
-        &FloatTextGreaterOrEqualItem,
+        &super::factory::new(&kit),
+        &kit,
         crate::Function::FloatTextGreaterOrEqual,
         &crate::cases::ScalarCase::Predicate {
             right: b" 2.5 ",

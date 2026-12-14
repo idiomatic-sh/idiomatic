@@ -276,11 +276,7 @@ impl<
     C: crate::compare::interface::Compare + Clone + Send + Sync,
     I: Instruments,
     Ops: OperatorBindings<Call> + Clone + Send + Sync,
-    Fns: crate::compare::collections::functions::interface::ScalarSelection<
-            crate::compare::service::ScalarFunctions<I, Fns>,
-        > + Clone
-        + Send
-        + Sync,
+    Fns: crate::compare::interface::ScalarSelectionServicePort + Clone + Send + Sync,
 > KernelPrepare for crate::kernels::service::KernelsService<C, I, Ops, Fns>
 {
     fn prepare(

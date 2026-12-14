@@ -60,8 +60,10 @@ fn domain_comparing_collections_comparisons_numeric_item_test_rows() {
 
 #[test]
 fn function_contract() {
+    let kit = instrumentation::recording::Recorder::default();
     crate::cases::check_function(
-        &super::item::IntegerSuccessorItem,
+        &super::factory::new(&kit),
+        &kit,
         Function::IntegerSuccessor,
         &crate::cases::ScalarCase::Predicate {
             right: b"1_001",

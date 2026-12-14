@@ -5,8 +5,8 @@ use crate::compare::concepts::glob_pattern::types::{
     AuthoredGlob, GlobIndex, OwnedGlobText, TextGlobProgram,
 };
 use crate::compare::types::{
-    AnswerScope, BoundBytes, BoundComparison, BoundPredicate, LiteralWord, Membership,
-    NumericValue, Scalar, SuccessorInteger, SymbolSet,
+    AnswerScope, BoundComparison, BoundFinite, BoundNumeric, BoundPredicate, BoundPrefix,
+    BoundSuffix, LiteralWord, Membership, NumericValue, Scalar, SuccessorInteger, SymbolSet,
 };
 use crate::kernels::concepts::recipe::types::{
     BoundOperation, PreparedStep, RecipeScope, StepRecipe,
@@ -335,11 +335,11 @@ fn snap_predicate(pred: &BoundPredicate, pools: &mut PoolEncoder) -> BoundPredic
         )),
         BoundPredicate::Globs(globs) => BoundPredicateSnapshot::Globs(intern_glob(pools, globs)),
         BoundPredicate::Natural(text) => BoundPredicateSnapshot::Natural(text.clone()),
-        BoundPredicate::Numeric(val) => BoundPredicateSnapshot::Numeric(match val {
+        BoundPredicate::Numeric(BoundNumeric(val)) => BoundPredicateSnapshot::Numeric(match val {
             None => OptionalFloatBits::Absent,
             Some(num) => OptionalFloatBits::Bits(FloatBitPattern(num.0.to_bits())),
         }),
-        BoundPredicate::Finite(val) => BoundPredicateSnapshot::Finite(match val {
+        BoundPredicate::Finite(BoundFinite(val)) => BoundPredicateSnapshot::Finite(match val {
             None => OptionalFloatBits::Absent,
             Some(num) => OptionalFloatBits::Bits(FloatBitPattern(num.0.to_bits())),
         }),
@@ -356,8 +356,12 @@ fn restore_predicate(
     pools: &RestoredPools,
 ) -> Result<BoundComparison, PreparedRestoreFault> {
     let inner = match pred {
-        BoundPredicateSnapshot::Prefix(bytes) => BoundPredicate::Prefix(BoundBytes(bytes.0.into())),
-        BoundPredicateSnapshot::Suffix(bytes) => BoundPredicate::Suffix(BoundBytes(bytes.0.into())),
+        BoundPredicateSnapshot::Prefix(bytes) => {
+            BoundPredicate::Prefix(BoundPrefix(bytes.0.into()))
+        }
+        BoundPredicateSnapshot::Suffix(bytes) => {
+            BoundPredicate::Suffix(BoundSuffix(bytes.0.into()))
+        }
         BoundPredicateSnapshot::Regex(pool_id) => {
             BoundPredicate::Regex(lookup_regex(pools, pool_id)?)
         }
@@ -365,10 +369,12 @@ fn restore_predicate(
             BoundPredicate::Globs(lookup_glob(pools, pool_id)?)
         }
         BoundPredicateSnapshot::Natural(text) => BoundPredicate::Natural(text),
-        BoundPredicateSnapshot::Numeric(bits) => BoundPredicate::Numeric(match bits {
-            OptionalFloatBits::Absent => None,
-            OptionalFloatBits::Bits(raw) => Some(NumericValue(f64::from_bits(raw.0))),
-        }),
+        BoundPredicateSnapshot::Numeric(bits) => {
+            BoundPredicate::Numeric(BoundNumeric(match bits {
+                OptionalFloatBits::Absent => None,
+                OptionalFloatBits::Bits(raw) => Some(NumericValue(f64::from_bits(raw.0))),
+            }))
+        }
         BoundPredicateSnapshot::Finite(bits) => {
             let value = match bits {
                 OptionalFloatBits::Absent => None,
@@ -380,7 +386,7 @@ fn restore_predicate(
                     Some(NumericValue(parsed))
                 }
             };
-            BoundPredicate::Finite(value)
+            BoundPredicate::Finite(BoundFinite(value))
         }
         BoundPredicateSnapshot::Successor(val) => BoundPredicate::Successor(match val {
             OptionalSuccessor::Absent => None,

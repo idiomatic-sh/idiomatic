@@ -35,8 +35,10 @@ fn domain_comparing_collections_comparisons_affix_item_test_rows() {
 
 #[test]
 fn function_contract() {
+    let kit = instrumentation::recording::Recorder::default();
     crate::cases::check_function(
-        &super::item::StartsWithItem,
+        &super::factory::new(&kit),
+        &kit,
         Function::StartsWith,
         &crate::cases::ScalarCase::Predicate {
             right: b"arc",

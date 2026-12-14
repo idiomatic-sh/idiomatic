@@ -1,27 +1,36 @@
 //! Bind the glob alternatives for this scalar function.
-use super::super::interface::FunctionsItem;
+use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem};
 use crate::compare::types::{BoundComparison, BoundPredicate};
+use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+use instrumentation::Instruments as _;
 
 /// The scalar implementation registered for this function.
-#[derive(Clone, Debug)]
-pub(crate) struct GlobAnyItem;
-impl FunctionsItem for GlobAnyItem {
-    const MODE: super::super::interface::PredicateMode =
-        super::super::interface::PredicateMode::Patterns;
-    const NAME: crate::compare::types::Function = crate::compare::types::Function::GlobAny;
-    scalar_operation!(Patterns(|functions, input| {
-        use super::super::interface::PredicateInput;
-        use crate::compare::concepts::glob_matching::interface::GlobBinding as _;
-        use crate::compare::concepts::glob_pattern::types::GlobText;
-        let compiled = match input {
-            PredicateInput::Single(right) => {
-                functions.compile_globs([GlobText(&String::from_utf8_lossy(right.into()))])
-            }
-            PredicateInput::Alternatives(patterns) => {
-                functions.compile_globs(patterns.iter().map(|pattern| GlobText(pattern.as_ref())))
-            }
+pub(super) struct GlobAnyItem<'a, Owner>(pub(super) &'a Owner);
+impl<Owner: OperationInstruments> FunctionsItem for GlobAnyItem<'_, Owner> {
+    fn apply(
+        &self,
+        input: FunctionInput<'_>,
+    ) -> Result<FunctionResult, crate::operator_catalog::errors::OperatorFault> {
+        let FunctionInput::Bind(input) = input else {
+            return Err(crate::operator_catalog::errors::OperatorFault::WrongBinding);
         };
-        Ok(BoundComparison::from(BoundPredicate::Globs(compiled)))
-    }));
-    const POINT: crate::run::types::OperatorsPoint = crate::compare::constants::GLOB_ANY;
+        self.0
+            .operation_observer()
+            .measure(concat!(module_path!(), "::bind").into(), || {
+                use super::super::interface::PredicateInput;
+                use crate::compare::concepts::glob_matching::interface::GlobBinding as _;
+                use crate::compare::concepts::glob_pattern::types::GlobText;
+                let compiled = match input {
+                    PredicateInput::Single(right) => self
+                        .0
+                        .compile_globs([GlobText(&String::from_utf8_lossy(right.into()))]),
+                    PredicateInput::Alternatives(patterns) => self
+                        .0
+                        .compile_globs(patterns.iter().map(|pattern| GlobText(pattern.as_ref()))),
+                };
+                Ok(FunctionResult::Bound(BoundComparison::from(
+                    BoundPredicate::Globs(compiled),
+                )))
+            })
+    }
 }
