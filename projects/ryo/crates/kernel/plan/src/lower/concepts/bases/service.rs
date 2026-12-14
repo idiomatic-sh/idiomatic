@@ -238,16 +238,16 @@ pub(crate) fn assemble_logical_program<'a>(
 
 /// Resolve native relation keys and inputs using the injected catalog.
 #[derive(Debug)]
-pub(crate) struct BaseInputs<C, I> {
+pub(crate) struct BaseInputs<'i, C, I> {
     /// Catalog describing the physical representation of relations.
-    catalog: C,
+    catalog: &'i C,
     /// Shared with the lowering service.
-    instruments: I,
+    instruments: &'i I,
 }
 
-impl<C: Catalog, I: Instruments> BaseInputs<C, I> {
+impl<'i, C: Catalog, I: Instruments> BaseInputs<'i, C, I> {
     /// Bind the catalog and its measuring adapter once.
-    pub(crate) const fn new(catalog: C, instruments: I) -> Self {
+    pub(crate) const fn new(catalog: &'i C, instruments: &'i I) -> Self {
         Self {
             catalog,
             instruments,

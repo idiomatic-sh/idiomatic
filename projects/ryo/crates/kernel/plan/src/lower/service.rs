@@ -12,8 +12,9 @@ use crate::lower::concepts::intern::service::{
 use crate::lower::concepts::intern::types::{RelationKey, SharedPlanData};
 use crate::lower::concepts::judge::service::QueryPacks;
 use crate::lower::concepts::judge::types::JudgePack;
-use crate::lower::concepts::merge::interface::MergeSessionsServicePort as _;
-use crate::lower::concepts::merge::service::MergeSessions;
+use crate::lower::concepts::merge::interface::{
+    MergeServicePort as _, MergeSessionsServicePort as _,
+};
 use crate::lower::concepts::merge::types::PreparedLogical;
 use crate::lower::concepts::split::service::{
     StepReachability, compact_disconnected, split_rule_steps,
@@ -85,6 +86,8 @@ pub struct LowerParts<E: LowerEnv> {
 /// Borrowed context passed to [`LowerService::finish_pack_rules`].
 #[derive(Clone, Copy)]
 struct PackFinishInput<'a> {
+    /// Number of emitters in the original pack.
+    emitting_count: Count,
     /// Original pack programs.
     pack: &'a PackPrograms,
     /// Expanded pack steps and rule records.
@@ -98,56 +101,42 @@ struct PackFinishInput<'a> {
 }
 
 /// Concrete [`Lower`] service holding its eight injected collaborators.
-#[derive(Debug)]
 pub struct LowerService<E: LowerEnv> {
-    /// Resolve catalog inputs and merge worker bindings.
-    merge: MergeSessions<E::Catalog, E::Operators, E::Instruments>,
-    /// Pack expansion seam.
-    expand: E::Expand,
-    /// Syntax kind check seam.
-    kind_check: E::KindCheck,
-    /// Typed query checking seam.
-    typing: E::Typing,
-    /// Marking passes seam.
-    passes: E::Passes,
-    /// Partition seam.
-    partition: E::Partition,
+    /// Collaborators and merge sessions bound at the composition root.
+    parts: LowerParts<E>,
     /// Push file-local filters before partitioning.
     cut_filters: CutFilters<E::Instruments>,
     /// Count the distinct dependencies of each emitted result.
     reachability: StepReachability<E::Instruments>,
     /// Assemble the declarations, parameters and program of a standalone query.
     query_packs: QueryPacks<E::Instruments>,
-    /// Measuring adapter.
-    instruments: E::Instruments,
+}
+
+impl<E> std::fmt::Debug for LowerService<E>
+where
+    E: LowerEnv,
+    LowerParts<E>: std::fmt::Debug,
+    E::Instruments: std::fmt::Debug,
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct(stringify!(LowerService))
+            .field(stringify!(parts), &self.parts)
+            .field(stringify!(cut_filters), &self.cut_filters)
+            .field(stringify!(reachability), &self.reachability)
+            .field(stringify!(query_packs), &self.query_packs)
+            .finish()
+    }
 }
 
 impl<E: LowerEnv> LowerService<E> {
     /// Construct the plan service from its eight injected collaborators.
     #[must_use = "Constructing LowerService has no effect unless the service is used."]
-    pub fn new(
-        LowerParts {
-            catalog,
-            operators,
-            expand,
-            kind_check,
-            typing,
-            passes,
-            partition,
-            instruments,
-        }: LowerParts<E>,
-    ) -> Self {
+    pub fn new(parts: LowerParts<E>) -> Self {
         Self {
-            merge: MergeSessions::new(catalog, operators, instruments.clone()),
-            expand,
-            kind_check,
-            typing,
-            passes,
-            partition,
-            cut_filters: CutFilters::new(instruments.clone()),
-            reachability: StepReachability::new(instruments.clone()),
-            query_packs: QueryPacks::new(instruments.clone()),
-            instruments,
+            cut_filters: CutFilters::new(parts.instruments.clone()),
+            reachability: StepReachability::new(parts.instruments.clone()),
+            query_packs: QueryPacks::new(parts.instruments.clone()),
+            parts,
         }
     }
 
@@ -158,7 +147,9 @@ impl<E: LowerEnv> LowerService<E> {
         shared_data: &mut SharedPlanData,
         plan: &mut Plan,
     ) {
+        let parts = &self.parts;
         let PackFinishInput {
+            emitting_count,
             pack,
             expanded,
             kinds,
@@ -179,21 +170,15 @@ impl<E: LowerEnv> LowerService<E> {
                 continue;
             }
             let error = failure_to_plan_error(&failed.failure);
-            self.instruments
+            parts
+                .instruments
                 .outcome(PlanPoint::Lower.into(), PlanOutcome::Refused.into());
             plan.unplanned.push(UnplannedRule {
                 rule: failed.ordinal,
                 reason: error,
             });
         }
-        let emitting_count = pack
-            .rules
-            .iter()
-            .filter(|rule| rule.role == RuleRole::Emits)
-            .count();
-        plan.rules.reserve(emitting_count);
-        plan.indices.reserve(emitting_count);
-        let single_rule_pack = emitting_count == 1;
+        let single_rule_pack = usize::from(emitting_count) == 1;
 
         for rule in &expanded.rules {
             if rule.role != RuleRole::Emits
@@ -213,10 +198,12 @@ impl<E: LowerEnv> LowerService<E> {
                 split_rule_steps(&expanded.steps, rule.ordinal, &rule.emit)
             };
             if let KindVerdict::Unknown(unknown) =
-                self.kind_check
+                parts
+                    .kind_check
                     .check(calls(&rule_steps), &plan.relations, kinds)
             {
-                self.instruments
+                parts
+                    .instruments
                     .outcome(PlanPoint::Lower.into(), PlanOutcome::Refused.into());
                 plan.unplanned.push(UnplannedRule {
                     rule: rule.ordinal,
@@ -232,18 +219,19 @@ impl<E: LowerEnv> LowerService<E> {
                 .pushdown_cut_filters(&mut rule_steps, rule.ordinal, &mut rule_emit)
                 == ryo_tree::Presence::Present
             {
-                self.merge.session().normalize_steps(
+                let compacted = parts.session().normalize_rewritten_rule(
                     &mut rule_steps,
                     plan,
                     unique_keys,
                     shared_data,
+                    rule.ordinal,
+                    &rule_emit,
                 );
-                let compacted = split_rule_steps(&rule_steps, rule.ordinal, &rule_emit);
                 rule_steps = compacted.steps;
                 rule_emit = compacted.emit;
             }
             let PartitionedRuleData { cut, slice, scopes } =
-                PartitionedRuleData::from(self.partition.cut(&rule_steps, rule.ordinal));
+                PartitionedRuleData::from(parts.partition.cut(&rule_steps, rule.ordinal));
             let index = Count::from(plan.rules.len());
             let _prev = plan.indices.insert(rule.ordinal, index);
             plan.rules.push(PlannedRule {
@@ -254,7 +242,8 @@ impl<E: LowerEnv> LowerService<E> {
                 slice,
                 scopes,
             });
-            self.instruments
+            parts
+                .instruments
                 .outcome(PlanPoint::Lower.into(), PlanOutcome::Accepted.into());
         }
     }
@@ -266,6 +255,7 @@ impl<E: LowerEnv> LowerService<E> {
         kinds: &KindVocabularies,
     ) -> Result<JudgedQuery, PlanError> {
         let typed = self
+            .parts
             .typing
             .check(query)
             .map_err(|fault| PlanError::Refused(CheckError::from(*fault)))?;
@@ -278,7 +268,7 @@ impl<E: LowerEnv> LowerService<E> {
         }
 
         let JudgePack { pack, declared } = self.query_packs.build_judge_pack(query);
-        let mut expanded = self.expand.expand(ExpandRequest {
+        let mut expanded = self.parts.expand.expand(ExpandRequest {
             pack: &pack,
             hosted: &query.hosted,
             declared: &declared,
@@ -287,14 +277,15 @@ impl<E: LowerEnv> LowerService<E> {
         if let Some(failed) = expanded.unplanned.first() {
             return Err(failure_to_plan_error(&failed.failure));
         }
-        self.passes.mark(&mut expanded.steps);
+        self.parts.passes.mark(&mut expanded.steps);
         let Some(RuleEmit::Written(written_emit)) = expanded.rules.first().map(|rule| &rule.emit)
         else {
             return Err(PlanError::MissingEmit);
         };
         if !kinds.0.is_empty()
             && let KindVerdict::Unknown(unknown) =
-                self.kind_check
+                self.parts
+                    .kind_check
                     .check(calls(&expanded.steps), &expanded.relations, kinds)
         {
             return Err(PlanError::UnknownKind(unknown));
@@ -311,7 +302,7 @@ impl<E: LowerEnv> LowerService<E> {
 
 impl<E: LowerEnv> Lower for LowerService<E> {
     fn lower(&self, request: LowerRequest<'_>) -> Plan {
-        let lower_start = self.instruments.enter(PlanPoint::Lower.into());
+        let lower_start = self.parts.instruments.enter(PlanPoint::Lower.into());
         let mut plan = Plan {
             relations: Vec::new(),
             rules: Vec::new(),
@@ -321,9 +312,10 @@ impl<E: LowerEnv> Lower for LowerService<E> {
         let mut relation_map: FxHashMap<RelationKey, RelationInput> = FxHashMap::default();
         let mut shared_data = SharedPlanData::default();
         let mut total_emitting = 0_usize;
+        let merge = self.parts.session();
 
         for pack in request.packs {
-            let pack_start = self.instruments.enter(PlanPoint::LowerPack.into());
+            let pack_start = self.parts.instruments.enter(PlanPoint::LowerPack.into());
             let emitting_in_pack = pack
                 .rules
                 .iter()
@@ -331,18 +323,15 @@ impl<E: LowerEnv> Lower for LowerService<E> {
                 .count();
             total_emitting += emitting_in_pack;
 
-            let mut expanded = self.expand.expand(ExpandRequest {
+            let mut expanded = self.parts.expand.expand(ExpandRequest {
                 pack,
                 hosted: request.hosted,
                 declared: request.declared,
                 bound_observations: &[],
             });
             remap_pack_relations(&mut expanded, &mut plan.relations, &mut relation_map);
-            self.passes.mark(&mut expanded.steps);
-            let unique_keys =
-                self.merge
-                    .session()
-                    .normalize_pack(&mut expanded.steps, &plan, &mut shared_data);
+            self.parts.passes.mark(&mut expanded.steps);
+            let unique_keys = merge.normalize_pack(&mut expanded.steps, &plan, &mut shared_data);
             {
                 let inner = expanded.steps.as_mut();
                 inner.calls.shrink_to_fit();
@@ -366,15 +355,19 @@ impl<E: LowerEnv> Lower for LowerService<E> {
             let skip_observing = if has_observers && !expanded.unplanned.is_empty() {
                 let refused = record_observing_pack_refusal(pack, &expanded, &mut plan);
                 for _ in 0..usize::from(refused) {
-                    self.instruments
+                    self.parts
+                        .instruments
                         .outcome(PlanPoint::Lower.into(), PlanOutcome::Refused.into());
                 }
                 ryo_tree::Presence::Present
             } else {
                 ryo_tree::Presence::Absent
             };
+            plan.rules.reserve(emitting_in_pack);
+            plan.indices.reserve(emitting_in_pack);
             self.finish_pack_rules(
                 PackFinishInput {
+                    emitting_count: Count::from(emitting_in_pack),
                     pack,
                     expanded: &expanded,
                     kinds: request.kinds,
@@ -385,7 +378,7 @@ impl<E: LowerEnv> Lower for LowerService<E> {
                 &mut plan,
             );
 
-            self.instruments.leave(
+            self.parts.instruments.leave(
                 pack_start,
                 &[
                     MeasurementCount {
@@ -400,7 +393,7 @@ impl<E: LowerEnv> Lower for LowerService<E> {
             );
         }
 
-        self.instruments.leave(
+        self.parts.instruments.leave(
             lower_start,
             &[
                 MeasurementCount {
@@ -422,14 +415,14 @@ impl<E: LowerEnv> Lower for LowerService<E> {
         rules: &[WorkerRule],
         then: impl FnOnce(&LogicalProgram<'_>, StepNodes) -> T,
     ) -> T {
-        let start = self.instruments.enter(PlanPoint::Logical.into());
+        let start = self.parts.instruments.enter(PlanPoint::Logical.into());
         let PreparedLogical {
             declarations,
             nodes,
             bindings,
             emits,
             subjects,
-        } = self.merge.session().build_logical_plan(plan, rules);
+        } = self.parts.session().build_logical_plan(plan, rules);
         let node_count = nodes.len();
         let borrowed_lists: Vec<Vec<PlanInput<'_>>> = nodes
             .iter()
@@ -438,7 +431,7 @@ impl<E: LowerEnv> Lower for LowerService<E> {
         let program =
             assemble_logical_program(&declarations, &nodes, &borrowed_lists, &subjects, &emits);
         let step_map = step_nodes(bindings);
-        self.instruments.leave(
+        self.parts.instruments.leave(
             start,
             &[
                 MeasurementCount {
@@ -459,20 +452,21 @@ impl<E: LowerEnv> Lower for LowerService<E> {
         query: &CheckedQuery,
         kinds: &KindVocabularies,
     ) -> Result<JudgedQuery, PlanError> {
-        let start = self.instruments.enter(PlanPoint::Judge.into());
+        let start = self.parts.instruments.enter(PlanPoint::Judge.into());
         let result = self.judge_query(query, kinds);
         let outcome = if result.is_ok() {
             PlanOutcome::Accepted
         } else {
             PlanOutcome::Refused
         };
-        self.instruments
+        self.parts
+            .instruments
             .outcome(PlanPoint::Judge.into(), outcome.into());
         let rows_out = match &result {
             Ok(judged) => u64::from(judged.steps),
             Err(_) => 0,
         };
-        self.instruments.leave(
+        self.parts.instruments.leave(
             start,
             &[
                 MeasurementCount {

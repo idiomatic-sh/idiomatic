@@ -5,13 +5,10 @@ use super::interface::{
     ScanConditionServicePort,
 };
 use crate::cases::{TestEventLog, count_enters, count_leaves};
-use crate::lower::concepts::bases::types::OwnedInput;
-use crate::lower::concepts::merge::interface::MergeSessionsServicePort as _;
-use crate::lower::concepts::merge::service::{finish_logical_builder, new_logical_builder};
 use ryo_operators::{
-    AliasName, Comparator, CountMark, ExpressionColumn, ExpressionPair, LiteralText, OperatorCall,
-    PlanConstant, PlanExpression, PlanNodeId, ProbeMark, RowComparison, RowCondition,
-    SelectArguments, SelectItem, SelectSource, SelectedColumns, SourceAlias, StepNumber, StepScope,
+    AliasName, Comparator, CountMark, ExpressionColumn, ExpressionPair, LiteralText, PlanConstant,
+    PlanExpression, ProbeMark, RowComparison, RowCondition, SelectArguments, SelectItem,
+    SelectSource, SelectedColumns, SourceAlias, StepNumber,
 };
 use ryo_table::ColumnName;
 
@@ -85,8 +82,9 @@ fn predicate_canonicalization_merges_or_into_in_and_preserves_not_equal_null_sem
 
 #[test]
 fn alpha_equivalence_merges_distinct_source_aliases_but_not_mismatched_unknown_alias() {
-    let make_select = |src_alias: SourceAlias, col_alias: SourceAlias| {
-        OperatorCall::Select(SelectArguments {
+    let owner = super::factory::new(&instrumentation::Off);
+    let key = |src_alias: SourceAlias, col_alias: SourceAlias| {
+        let mut select = SelectArguments {
             sources: vec![SelectSource {
                 step: StepNumber::from(0_usize),
                 alias: src_alias,
@@ -101,49 +99,28 @@ fn alpha_equivalence_merges_distinct_source_aliases_but_not_mismatched_unknown_a
             condition: RowCondition::Tested(eq_text(col_alias, "kind", "alpha-root").into()),
             probe: ProbeMark::Unmarked,
             count: CountMark::Unmarked,
-        })
+        };
+        owner.normalize_key(&mut select);
+        select
     };
 
     let alias_a = SourceAlias::Written(AliasName::from("a".to_owned()));
     let alias_n = SourceAlias::Written(AliasName::from("n".to_owned()));
     let alias_bogus = SourceAlias::Written(AliasName::from("bogus".to_owned()));
 
-    let call_a = make_select(alias_a.clone(), alias_a.clone());
-    let call_n = make_select(alias_n.clone(), alias_n);
-    let call_unwritten = make_select(SourceAlias::Unwritten, SourceAlias::Unwritten);
+    let call_a = key(alias_a.clone(), alias_a.clone());
+    let call_n = key(alias_n.clone(), alias_n);
+    let call_unwritten = key(SourceAlias::Unwritten, SourceAlias::Unwritten);
 
-    let sessions = crate::lower::concepts::merge::service::MergeSessions::new(
-        ryo_relations::CatalogService,
-        ryo_operators::OperatorCatalogService::new(
-            ryo_operators::OperatorItems::all(),
-            instrumentation::Off,
-        ),
-        instrumentation::Off,
-    );
-    let merge = sessions.session();
-    let mut builder = new_logical_builder();
-    let base_inputs = || vec![OwnedInput::Node(PlanNodeId::from(0_u32))];
-    let id_a = merge.intern_merged_node(&mut builder, &call_a, base_inputs(), StepScope::PerFile);
-    let id_n = merge.intern_merged_node(&mut builder, &call_n, base_inputs(), StepScope::PerFile);
-    let id_u = merge.intern_merged_node(
-        &mut builder,
-        &call_unwritten,
-        base_inputs(),
-        StepScope::PerFile,
-    );
-    assert_eq!(id_a, id_n);
-    assert_eq!(id_a, id_u);
+    assert_eq!(call_a, call_n);
+    assert_eq!(call_a, call_unwritten);
 
-    let fallback_valid = make_select(SourceAlias::Unwritten, alias_bogus.clone());
-    let mismatch_fault = make_select(alias_a, alias_bogus);
+    let fallback_valid = key(SourceAlias::Unwritten, alias_bogus.clone());
+    let mismatch_fault = key(alias_a, alias_bogus);
     assert_ne!(
-        merge.canonicalize_call_for_key(&fallback_valid),
-        merge.canonicalize_call_for_key(&mismatch_fault),
+        fallback_valid, mismatch_fault,
         "single-source unwritten fallback must not merge with mismatched written alias"
     );
-
-    let prepared = finish_logical_builder(builder);
-    assert_eq!(prepared.nodes.len(), 1);
 }
 
 #[test]
@@ -217,6 +194,12 @@ fn single_source_canonicalization_preserves_unwritten_literal_fallback() {
     );
 
     owner.normalize_select(&mut preserve_copy, &[]);
+    assert_eq!(count_enters(&log.events(), point), 2);
+    assert_eq!(count_leaves(&log.events(), point), 2);
+    assert_eq!(
+        preserve_copy.condition,
+        RowCondition::Tested(eq_text(SourceAlias::Unwritten, "target", "foo").into())
+    );
     assert_eq!(preserve_copy.sources[0].alias, canon_zero);
     let SelectedColumns::Items(preserved_shared) = &preserve_copy.columns else {
         panic!("expected listed columns");
@@ -372,6 +355,10 @@ fn helper_projection_requires_one_matching_source_in_every_reference() {
         Presence::Absent
     );
     select.condition = RowCondition::Tested(predicate.into());
+    assert_eq!(
+        service.projected_columns(&select, &columns),
+        Presence::Present
+    );
     select.sources.push(SelectSource {
         step: StepNumber::from(1_usize),
         alias: second,

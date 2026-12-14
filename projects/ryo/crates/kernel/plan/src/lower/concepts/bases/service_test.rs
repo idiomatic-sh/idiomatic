@@ -25,7 +25,7 @@ fn resolve_worker_base_projects_native_tree_and_supplied_aliases() {
         kinds: &sample_kinds(),
     });
     let log = TestEventLog::default();
-    let owner = BaseInputs::new(CatalogService, log.clone());
+    let owner = BaseInputs::new(&CatalogService, &log);
     let point = "ryo_plan::lower::concepts::bases::service::collect_unique_keys";
     assert_eq!(count_enters(&log.events(), point), 0);
     assert_eq!(

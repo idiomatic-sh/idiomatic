@@ -1,5 +1,6 @@
 //! Merge worker rules into one logical graph, interning nodes and recording emits.
 
+use super::interface::MergeServicePort;
 use crate::expansion::concepts::state::service::remap_call;
 use crate::expansion::types::Steps;
 use crate::lower::concepts::bases::service::BaseInputs;
@@ -18,6 +19,8 @@ use crate::lower::concepts::cse::types::{
 use crate::lower::concepts::intern::service::StepInterner;
 use crate::lower::concepts::intern::types::SharedPlanData;
 use crate::lower::concepts::merge::types::{LogicalBuilder, MergedNodeKey, PreparedLogical};
+use crate::lower::concepts::split::service::split_rule_steps;
+use crate::lower::concepts::split::types::SplitRuleSteps;
 use crate::lower::concepts::unfold::service::BaseProjections;
 use crate::lower::types::{BindingSlice, Plan, PlannedRule, RuleEmit, WorkerRule};
 use crate::partition::types::{RuleCut, RuleSlice};
@@ -34,7 +37,7 @@ use ryo_tree::Presence;
 use std::collections::BTreeMap;
 
 /// Construct an empty [`LogicalBuilder`].
-pub(crate) fn new_logical_builder<'p>() -> LogicalBuilder<'p> {
+fn new_logical_builder<'p>() -> LogicalBuilder<'p> {
     LogicalBuilder {
         declarations: Vec::new(),
         declared_set: FxHashSet::default(),
@@ -47,10 +50,7 @@ pub(crate) fn new_logical_builder<'p>() -> LogicalBuilder<'p> {
 }
 
 /// Select the per-step scope vector for `worker_rule` against `planned`.
-pub(crate) fn worker_rule_scopes<'a>(
-    worker_rule: &WorkerRule,
-    planned: &'a PlannedRule,
-) -> &'a [StepScope] {
+fn worker_rule_scopes<'a>(worker_rule: &WorkerRule, planned: &'a PlannedRule) -> &'a [StepScope] {
     match (worker_rule.slice, &planned.slice) {
         (BindingSlice::FileSlice, RuleSlice::Sliced(slice)) => slice.steps.as_slice(),
         (BindingSlice::Ordinary, RuleSlice::Unsliced | RuleSlice::Sliced(_))
@@ -59,7 +59,7 @@ pub(crate) fn worker_rule_scopes<'a>(
 }
 
 /// Record a worker rule's frontier declarations, crossing subjects, emit record, and step bindings.
-pub(crate) fn finish_worker_rule(
+fn finish_worker_rule(
     builder: &mut LogicalBuilder<'_>,
     dense_ordinal: RuleOrdinal,
     worker_rule: &WorkerRule,
@@ -101,7 +101,7 @@ pub(crate) fn finish_worker_rule(
 }
 
 /// Finalize `builder` into [`PreparedLogical`].
-pub(crate) fn finish_logical_builder(builder: LogicalBuilder<'_>) -> PreparedLogical<'_> {
+fn finish_logical_builder(builder: LogicalBuilder<'_>) -> PreparedLogical<'_> {
     PreparedLogical {
         declarations: builder.declarations,
         nodes: builder.nodes,
@@ -111,43 +111,15 @@ pub(crate) fn finish_logical_builder(builder: LogicalBuilder<'_>) -> PreparedLog
     }
 }
 
-/// Inputs shared across every normalization and merge session of a planner.
-#[derive(Debug)]
-pub(crate) struct MergeSessions<C, O, I> {
-    /// Catalog inputs used to resolve worker bindings.
-    bases: BaseInputs<C, I>,
-    /// Operator inputs used to build the logical graph.
-    operators: O,
-    /// Lowering recorder borrowed by each session.
-    instruments: I,
-}
-
-impl<C: Catalog, O: OperatorCatalog, I: Instruments> MergeSessions<C, O, I> {
-    /// Bind the planner's long-lived inputs once.
-    pub(crate) fn new(catalog: C, operators: O, instruments: I) -> Self {
-        Self {
-            bases: BaseInputs::new(catalog, instruments.clone()),
-            operators,
-            instruments,
-        }
-    }
-}
-
-impl<C, O, I> AsRef<I> for MergeSessions<C, O, I> {
-    fn as_ref(&self) -> &I {
-        &self.instruments
-    }
-}
-
 /// Merge all worker bindings against a single catalog and operator set.
 #[derive(Debug)]
-pub(crate) struct LogicalMerge<'i, C, O, I, N> {
+pub(super) struct MergeService<'i, C, O, I, N> {
     /// Unfold one-to-one projections before interning each batch of steps.
     projections: BaseProjections<'i, I, N>,
     /// Intern literals and normalize select aliases for a batch of steps.
     interner: StepInterner<'i, I, N>,
     /// Shared source of native base information during lowering and merging.
-    bases: &'i BaseInputs<C, I>,
+    bases: BaseInputs<'i, C, I>,
     /// Determine the inputs of each operator call.
     operators: &'i O,
     /// Find compatible scans before assigning node ids.
@@ -158,7 +130,7 @@ pub(crate) struct LogicalMerge<'i, C, O, I, N> {
     instruments: &'i I,
 }
 
-impl<'i, C: Catalog, O: OperatorCatalog, I: Instruments, N> LogicalMerge<'i, C, O, I, N>
+impl<'i, C: Catalog, O: OperatorCatalog, I: Instruments, N> MergeService<'i, C, O, I, N>
 where
     N: CanonicalServicePort
         + MergeKeyServicePort
@@ -166,20 +138,20 @@ where
         + ScanConditionServicePort,
 {
     /// Use the same normalization rules throughout a merge.
-    pub(crate) fn new(sessions: &'i MergeSessions<C, O, I>, normalization: N) -> Self
+    pub(super) fn new(
+        catalog: &'i C,
+        operators: &'i O,
+        instruments: &'i I,
+        normalization: N,
+    ) -> Self
     where
         N: Clone,
     {
-        let MergeSessions {
-            bases,
-            operators,
-            instruments,
-        } = sessions;
         Self {
             widening: ScanWidening::new(instruments, normalization.clone()),
             projections: BaseProjections::new(instruments, normalization.clone()),
             interner: StepInterner::new(instruments, normalization.clone()),
-            bases,
+            bases: BaseInputs::new(catalog, instruments),
             operators,
             normalization,
             instruments,
@@ -187,7 +159,7 @@ where
     }
 
     /// Intern one borrowed merged node into `builder`, upgrading its scope to `PerFile` if any binding needs it.
-    pub(crate) fn intern_merged_node<'p>(
+    fn intern_merged_node<'p>(
         &self,
         builder: &mut LogicalBuilder<'p>,
         call: &'p OperatorCall,
@@ -257,20 +229,8 @@ where
         }
     }
 
-    /// Normalize the marked pack and retain its keys for any later rule rewrites.
-    pub(crate) fn normalize_pack(
-        &self,
-        steps: &mut Steps,
-        plan: &Plan,
-        shared: &mut SharedPlanData,
-    ) -> Vec<Option<NameText<'static>>> {
-        let keys = self.bases.collect_unique_keys(&plan.relations);
-        self.normalize_steps(steps, plan, &keys, shared);
-        keys
-    }
-
     /// Normalize both newly marked packs and rewritten rule steps before partitioning.
-    pub(crate) fn normalize_steps(
+    fn normalize_steps(
         &self,
         steps: &mut Steps,
         plan: &Plan,
@@ -342,38 +302,6 @@ where
             }
         }
         Presence::Absent
-    }
-
-    /// Build the merged logical graph for `rules` over `plan`.
-    pub(crate) fn build_logical_plan<'p>(
-        &self,
-        plan: &'p Plan,
-        rules: &[WorkerRule],
-    ) -> PreparedLogical<'p> {
-        let point = concat!(module_path!(), stringify!(::build_logical_plan)).into();
-        self.instruments.measure(point, || {
-            let (mut rule_metas, widen_plan) =
-                if Self::has_multiple_selects(plan, rules) == Presence::Present {
-                    let metas = self.collect_widened_rule_metas(plan, rules);
-                    let widen = self.widening.build_widen_plan(plan, rules, &metas);
-                    (metas, widen)
-                } else {
-                    (Vec::new(), WidenPlan::default())
-                };
-            let mut builder = new_logical_builder();
-            for (dense_idx, worker_rule) in rules.iter().enumerate() {
-                let resolved_bases = rule_metas.get_mut(dense_idx).map(|meta| &mut meta.bases);
-                self.merge_worker_rule(
-                    &mut builder,
-                    plan,
-                    &widen_plan,
-                    resolved_bases,
-                    RuleIndex(dense_idx),
-                    worker_rule,
-                );
-            }
-            finish_logical_builder(builder)
-        })
     }
 
     /// Merge one [`WorkerRule`] into `builder`.
@@ -470,7 +398,7 @@ where
     }
 
     /// Build an alpha-normalized, predicate-canonicalized [`OperatorCall`] for [`MergedNodeKey`].
-    pub(crate) fn canonicalize_call_for_key(&self, call: &OperatorCall) -> OperatorCall {
+    fn canonicalize_call_for_key(&self, call: &OperatorCall) -> OperatorCall {
         let mut remapped = remap_call(call, |_| StepNumber::from(0_usize));
         let OperatorCall::Select(select) = &mut remapped else {
             return remapped;
@@ -499,5 +427,67 @@ where
         let mut updated = select.clone();
         updated.condition = RowCondition::Tested(canon.into());
         Some(OperatorCall::Select(updated))
+    }
+}
+
+impl<C: Catalog, O: OperatorCatalog, I: Instruments, N> MergeServicePort
+    for MergeService<'_, C, O, I, N>
+where
+    N: CanonicalServicePort
+        + MergeKeyServicePort
+        + ProjectionColumnsServicePort
+        + ScanConditionServicePort,
+{
+    /// Normalize the marked pack and retain its keys for any later rule rewrites.
+    fn normalize_pack(
+        &self,
+        steps: &mut Steps,
+        plan: &Plan,
+        shared: &mut SharedPlanData,
+    ) -> Vec<Option<NameText<'static>>> {
+        let keys = self.bases.collect_unique_keys(&plan.relations);
+        self.normalize_steps(steps, plan, &keys, shared);
+        keys
+    }
+
+    fn normalize_rewritten_rule(
+        &self,
+        steps: &mut Steps,
+        plan: &Plan,
+        keys: &[Option<NameText<'static>>],
+        shared: &mut SharedPlanData,
+        ordinal: RuleOrdinal,
+        emit: &RuleEmit,
+    ) -> SplitRuleSteps {
+        self.normalize_steps(steps, plan, keys, shared);
+        split_rule_steps(steps, ordinal, emit)
+    }
+
+    /// Build the merged logical graph for `rules` over `plan`.
+    fn build_logical_plan<'p>(&self, plan: &'p Plan, rules: &[WorkerRule]) -> PreparedLogical<'p> {
+        let point = concat!(module_path!(), stringify!(::build_logical_plan)).into();
+        self.instruments.measure(point, || {
+            let (mut rule_metas, widen_plan) =
+                if Self::has_multiple_selects(plan, rules) == Presence::Present {
+                    let metas = self.collect_widened_rule_metas(plan, rules);
+                    let widen = self.widening.build_widen_plan(plan, rules, &metas);
+                    (metas, widen)
+                } else {
+                    (Vec::new(), WidenPlan::default())
+                };
+            let mut builder = new_logical_builder();
+            for (dense_idx, worker_rule) in rules.iter().enumerate() {
+                let resolved_bases = rule_metas.get_mut(dense_idx).map(|meta| &mut meta.bases);
+                self.merge_worker_rule(
+                    &mut builder,
+                    plan,
+                    &widen_plan,
+                    resolved_bases,
+                    RuleIndex(dense_idx),
+                    worker_rule,
+                );
+            }
+            finish_logical_builder(builder)
+        })
     }
 }
