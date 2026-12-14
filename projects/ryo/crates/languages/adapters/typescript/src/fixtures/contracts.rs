@@ -69,10 +69,7 @@ pub(crate) fn selected_walk()
 }
 
 /// Bind the worker separately from tree and dictionary storage.
-pub(crate) fn probe<I>(
-    worker: I,
-    storage: I,
-) -> super::contract::RelationProbe<I>
+pub(crate) fn probe<I>(worker: I, storage: I) -> super::contract::RelationProbe<I>
 where
     I: ryo_language::Instruments,
 {
