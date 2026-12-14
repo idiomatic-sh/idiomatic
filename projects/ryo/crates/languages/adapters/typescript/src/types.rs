@@ -28,7 +28,7 @@ impl From<TypescriptPoint> for PointName {
 
 /// Collaborators injected into the TypeScript project use case.
 #[derive(Debug)]
-pub(crate) struct ProjectPorts<R, N, M, P, C, L, X, F> {
+pub(crate) struct ProjectPorts<Npm, Pnpm, Bun, Config, N, M, P, C, L, X, F> {
     /// Select whether project resolution must link source imports.
     pub(crate) manifests: M,
     /// Assembles package facts from all manifest readers.
@@ -39,8 +39,14 @@ pub(crate) struct ProjectPorts<R, N, M, P, C, L, X, F> {
     pub(crate) links: L,
     /// Project observation receipts.
     pub(crate) context: X,
-    /// Manifest readers bound when linking this provider.
-    pub(crate) readers: R,
+    /// npm and Yarn package manifests.
+    pub(crate) npm: Npm,
+    /// pnpm workspaces.
+    pub(crate) pnpm: Pnpm,
+    /// Bun catalogs.
+    pub(crate) bun: Bun,
+    /// TypeScript project configuration.
+    pub(crate) tsconfig: Config,
     /// Per-file note codec.
     pub(crate) notes: N,
     /// Worker-bound manifest classifier.
@@ -49,15 +55,3 @@ pub(crate) struct ProjectPorts<R, N, M, P, C, L, X, F> {
 
 /// Dispatch manifest readers for the TypeScript project model.
 pub(crate) struct TypeScriptManifests;
-
-/// Static composition of TypeScript's four manifest readers (`npm`, `pnpm`, `bun`, `tsconfig`).
-pub(crate) struct TypeScriptManifestReader<N, P, B, T> {
-    /// npm and Yarn package manifests.
-    pub(crate) npm: N,
-    /// pnpm workspaces.
-    pub(crate) pnpm: P,
-    /// Bun catalogs.
-    pub(crate) bun: B,
-    /// TypeScript project configuration.
-    pub(crate) tsconfig: T,
-}

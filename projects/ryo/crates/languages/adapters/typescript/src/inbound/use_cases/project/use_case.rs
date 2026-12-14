@@ -19,7 +19,6 @@ use crate::domain::packages::types::{Fact, ManifestPath};
 use crate::outbound::manifest_reading::interface::ManifestReadingPort;
 use crate::outbound::notes::interface::NotesPort;
 use crate::types::ProjectPorts;
-use crate::types::TypeScriptManifestReader;
 use crate::types::TypeScriptManifests;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
@@ -29,25 +28,23 @@ use ryo_language::{
 };
 use ryo_language::{ManifestFile, NameText, Refused, ToolMessage};
 
-/// Static dispatch over the manifest adapters of one TypeScript project request.
-pub(crate) trait ManifestReadersServicePort: Send + Sync + 'static {
-    /// Returns the static list of manifest file basenames claimed by these readers.
-    fn manifests(&self) -> &'static [ManifestName];
-
-    /// Reads all claimed `manifests` using `candidates` for workspace-member glob expansion,
-    /// recording declared facts in `facts` and refused manifests in `refused`.
-    fn read_all(
+/// A single bound reader contributes facts only for the basenames it claims.
+trait ReadMatchingServicePort: ManifestReadingPort {
+    /// Runs one manifest reader over `manifest` when its basename matches, recording facts or a deduplicated refusal.
+    fn read_matching(
         &self,
         candidates: &[FilePath],
-        manifests: &[ManifestFile],
+        file_name: Option<NameText<'_>>,
+        manifest: &ManifestFile,
         facts: &mut Vec<Fact>,
         refused: &mut Vec<Refused>,
     );
 }
 
-/// A single bound reader contributes facts only for the basenames it claims.
-trait ReadMatchingServicePort: ManifestReadingPort {
-    /// Runs one manifest reader over `manifest` when its basename matches, recording facts or a deduplicated refusal.
+impl<A> ReadMatchingServicePort for A
+where
+    A: ManifestReadingPort,
+{
     fn read_matching(
         &self,
         candidates: &[FilePath],
@@ -84,45 +81,6 @@ trait ReadMatchingServicePort: ManifestReadingPort {
     }
 }
 
-impl<A> ReadMatchingServicePort for A where A: ManifestReadingPort {}
-
-impl<N, P, B, T> ManifestReadersServicePort for TypeScriptManifestReader<N, P, B, T>
-where
-    N: ManifestReadingPort + 'static,
-    P: ManifestReadingPort + 'static,
-    B: ManifestReadingPort + 'static,
-    T: ManifestReadingPort + 'static,
-{
-    fn manifests(&self) -> &'static [ManifestName] {
-        TYPESCRIPT_MANIFESTS
-    }
-
-    fn read_all(
-        &self,
-        candidates: &[FilePath],
-        manifests: &[ManifestFile],
-        facts: &mut Vec<Fact>,
-        refused: &mut Vec<Refused>,
-    ) {
-        for manifest in manifests {
-            let file_name = manifest
-                .path
-                .as_ref()
-                .rsplit(SEPARATOR)
-                .next()
-                .map(NameText::from);
-            self.npm
-                .read_matching(candidates, file_name, manifest, facts, refused);
-            self.pnpm
-                .read_matching(candidates, file_name, manifest, facts, refused);
-            self.bun
-                .read_matching(candidates, file_name, manifest, facts, refused);
-            self.tsconfig
-                .read_matching(candidates, file_name, manifest, facts, refused);
-        }
-    }
-}
-
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
 pub(super) struct ProjectUseCaseImpl<I, Ports> {
     /// The instrument kit supplied by the language composition root.
@@ -139,11 +97,14 @@ impl<I, Ports> ProjectUseCaseImpl<I, Ports> {
     }
 }
 
-impl<I, R, N, M, P, C, L, X, F> ProjectUseCase
-    for ProjectUseCaseImpl<I, ProjectPorts<R, N, M, P, C, L, X, F>>
+impl<I, Npm, Pnpm, Bun, Config, N, M, P, C, L, X, F> ProjectUseCase
+    for ProjectUseCaseImpl<I, ProjectPorts<Npm, Pnpm, Bun, Config, N, M, P, C, L, X, F>>
 where
     I: ryo_language::Instruments,
-    R: ManifestReadersServicePort,
+    Npm: ManifestReadingPort + 'static,
+    Pnpm: ManifestReadingPort + 'static,
+    Bun: ManifestReadingPort + 'static,
+    Config: ManifestReadingPort + 'static,
     N: NotesPort,
     M: Manifests + Send + Sync,
     P: AssemblePackages + Send + Sync,
@@ -160,7 +121,7 @@ where
     }
 
     fn manifests(&self) -> &'static [ManifestName] {
-        self.ports.readers.manifests()
+        TYPESCRIPT_MANIFESTS
     }
 
     fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
@@ -191,12 +152,42 @@ where
             .map(|manifest| manifest.path.clone())
             .collect();
         let mut facts = Vec::new();
-        self.ports.readers.read_all(
-            &candidates,
-            request.manifests,
-            &mut facts,
-            &mut packages.refused,
-        );
+        for manifest in request.manifests {
+            let file_name = manifest
+                .path
+                .as_ref()
+                .rsplit(SEPARATOR)
+                .next()
+                .map(NameText::from);
+            self.ports.npm.read_matching(
+                &candidates,
+                file_name,
+                manifest,
+                &mut facts,
+                &mut packages.refused,
+            );
+            self.ports.pnpm.read_matching(
+                &candidates,
+                file_name,
+                manifest,
+                &mut facts,
+                &mut packages.refused,
+            );
+            self.ports.bun.read_matching(
+                &candidates,
+                file_name,
+                manifest,
+                &mut facts,
+                &mut packages.refused,
+            );
+            self.ports.tsconfig.read_matching(
+                &candidates,
+                file_name,
+                manifest,
+                &mut facts,
+                &mut packages.refused,
+            );
+        }
         packages.entries = self.ports.packages.assembled(facts);
         let unresolved = self.ports.catalogs.resolved(&mut packages);
         packages.refused.extend(unresolved);

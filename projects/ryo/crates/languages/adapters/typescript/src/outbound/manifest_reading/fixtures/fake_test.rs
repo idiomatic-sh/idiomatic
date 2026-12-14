@@ -5,5 +5,5 @@ use super::ManifestReadingFake;
 
 #[test]
 fn succeeds() {
-    check(&ManifestReadingFake);
+    check(&ManifestReadingFake::default());
 }

@@ -26,7 +26,7 @@ use crate::outbound::embedded::factory::{svelte, vue};
 use crate::outbound::embedded::interface::EmbeddedPort;
 use crate::outbound::manifest_reading::factory::{bun, npm, pnpm, tsconfig};
 use crate::outbound::notes::factory::postcard;
-use crate::types::{ProjectPorts, TypeScriptManifestReader};
+use crate::types::ProjectPorts;
 use ryo_language::{ByteSlice, Instruments, Recognition, SourcePath};
 
 /// Static composition of TypeScript's Vue and Svelte embedded-script host adapters.
@@ -204,17 +204,16 @@ where
             catalogs,
             links,
             context: ryo_language::ProjectContextService,
-            readers: TypeScriptManifestReader {
-                npm: npm(
-                    instruments.clone(),
-                    PackagesService,
-                    CatalogsService,
-                    requirements,
-                ),
-                pnpm: pnpm(instruments.clone(), PackagesService, CatalogsService),
-                bun: bun(instruments.clone(), CatalogsService),
-                tsconfig: tsconfig(instruments.clone(), PackagesService),
-            },
+
+            npm: npm(
+                instruments.clone(),
+                PackagesService,
+                CatalogsService,
+                requirements,
+            ),
+            pnpm: pnpm(instruments.clone(), PackagesService, CatalogsService),
+            bun: bun(instruments.clone(), CatalogsService),
+            tsconfig: tsconfig(instruments.clone(), PackagesService),
             notes: postcard(instruments),
         },
     )

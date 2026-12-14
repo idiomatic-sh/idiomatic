@@ -1,25 +1,28 @@
 //! Bind TypeScript's project services to the supplied instruments.
 
-use super::use_case::ManifestReadersServicePort;
 use super::use_case::ProjectUseCaseImpl;
 use crate::domain::catalogs::interface::ResolveCatalogs;
 use crate::domain::links::interface::ResolveLinks;
 use crate::domain::manifests::interface::Manifests;
 use crate::domain::packages::interface::AssemblePackages;
+use crate::outbound::manifest_reading::interface::ManifestReadingPort;
 use crate::outbound::notes::interface::NotesPort;
 use crate::types::ProjectPorts;
 
 /// Construct the project use case with the caller's manifest readers and services.
-pub(crate) fn new<I, R, N, M, P, C, L, X, F>(
+pub(crate) fn new<I, Npm, Pnpm, Bun, Config, N, M, P, C, L, X, F>(
     instruments: I,
-    ports: ProjectPorts<R, N, M, P, C, L, X, F>,
+    ports: ProjectPorts<Npm, Pnpm, Bun, Config, N, M, P, C, L, X, F>,
 ) -> impl ryo_language::project::interface::ProjectUseCase<
     Derived = crate::domain::links::types::Linked,
     PerFile = ryo_language::NoPerFileProject,
 >
 where
     I: ryo_language::Instruments,
-    R: ManifestReadersServicePort,
+    Npm: ManifestReadingPort + 'static,
+    Pnpm: ManifestReadingPort + 'static,
+    Bun: ManifestReadingPort + 'static,
+    Config: ManifestReadingPort + 'static,
     N: NotesPort,
     M: Manifests + Send + Sync,
     P: AssemblePackages + Send + Sync,

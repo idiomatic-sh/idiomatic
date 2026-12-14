@@ -72,9 +72,9 @@ fn subject((files, asked): Input) -> Result<Value, Failure> {
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
     let owned = request(&[("package.json", "{}")], vec![Relation::PackageDependency]);
-    let counts = owned.with_request(|req| fake_resolve_counts(ManifestReadingFake, req));
+    let counts = owned.with_request(|req| fake_resolve_counts(ManifestReadingFake::default(), req));
     assert_eq!(counts, Ok((1, 0)));
-    let custom = super::fixtures::fake_project(ManifestReadingFake, SelectedContext);
+    let custom = super::fixtures::fake_project(ManifestReadingFake::default(), SelectedContext);
     let result = owned
         .with_request(|req| custom.resolve(req))
         .expect("valid project");
@@ -85,6 +85,16 @@ fn succeeds() {
             state: ObservedEntryState::Directory
         }]
     );
+}
+
+#[test]
+fn injected_reader_declines_unclaimed_basenames_and_refuses_invalid_input() {
+    let owned = request(
+        &[("otherpackage.json", "{}"), ("app/package.json", "invalid")],
+        vec![Relation::PackageDependency],
+    );
+    let counts = owned.with_request(|req| fake_resolve_counts(ManifestReadingFake::default(), req));
+    assert_eq!(counts, Ok((0, 1)));
 }
 
 /// Supply a distinct receipt through the project's injected observation policy.

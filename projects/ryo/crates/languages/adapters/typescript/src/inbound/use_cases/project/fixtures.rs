@@ -1,63 +1,13 @@
 //! Test fixtures for the `project` use case.
 
-use super::use_case::ManifestReadersServicePort;
 use crate::domain::catalogs::types::{CatalogResolver, RequirementReader};
 use crate::domain::links::{service::LinksService, types::LinkResolver};
 use crate::domain::packages::service::PackagesService;
-use crate::domain::packages::types::{Fact, ManifestPath, PackageAssembler};
+use crate::domain::packages::types::PackageAssembler;
 use crate::outbound::manifest_reading::fixtures::fake::ManifestReadingFake;
-use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
 use crate::outbound::notes::fixtures::fake::NotesFake;
 use crate::types::ProjectPorts;
-use ryo_language::{FilePath, ManifestFile, ManifestName, ProjectRequest, Refused};
-
-/// Single-reader test harness wrapping `ManifestReadingFake` for `project` use-case tests.
-#[derive(Debug, Default)]
-pub(crate) struct FakeManifestReaders {
-    /// Fake manifest reader invoked for claimed manifests.
-    pub(crate) reader: ManifestReadingFake,
-}
-
-impl ManifestReadersServicePort for FakeManifestReaders {
-    fn manifests(&self) -> &'static [ManifestName] {
-        self.reader.claims()
-    }
-
-    fn read_all(
-        &self,
-        candidates: &[FilePath],
-        manifests: &[ManifestFile],
-        facts: &mut Vec<Fact>,
-        refused: &mut Vec<Refused>,
-    ) {
-        for manifest in manifests {
-            let claimed = self
-                .reader
-                .claims()
-                .iter()
-                .any(|name| manifest.path.as_ref().ends_with(<&str>::from(*name)));
-            if !claimed {
-                continue;
-            }
-            match self
-                .reader
-                .declared(crate::outbound::manifest_reading::types::ManifestRequest {
-                    manifest,
-                    candidates,
-                }) {
-                Ok(declared) => facts.push(Fact {
-                    manifest: ManifestPath(manifest.path.as_ref().into()),
-                    about: self.reader.about(manifest),
-                    declared,
-                }),
-                Err(error) => refused.push(Refused {
-                    path: manifest.path.clone(),
-                    reason: ryo_language::ToolMessage::from(error.to_string()),
-                }),
-            }
-        }
-    }
-}
+use ryo_language::ProjectRequest;
 
 /// Constructs a fake-backed `ProjectUseCase` for unit testing `project` use-case behavior.
 #[must_use = "constructs a fake-backed project use case for unit tests"]
@@ -94,7 +44,11 @@ pub(crate) fn fake_project(
                 packages: PackagesService,
             },
             context,
-            readers: FakeManifestReaders { reader },
+
+            npm: reader,
+            pnpm: ManifestReadingFake::unclaimed(),
+            bun: ManifestReadingFake::unclaimed(),
+            tsconfig: ManifestReadingFake::unclaimed(),
             notes: NotesFake,
         },
     )

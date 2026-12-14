@@ -14,12 +14,25 @@ use std::collections::BTreeMap;
 const CLAIMS: &[ManifestName] = &[ManifestName::literal(b"package.json")];
 
 /// A manifest reading adapter that declares nothing for `{}` and refuses any other text.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ManifestReadingFake;
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ManifestReadingFake(&'static [ManifestName]);
+
+impl ManifestReadingFake {
+    /// A reader that leaves all manifest formats to other inputs.
+    pub(crate) const fn unclaimed() -> Self {
+        Self(&[])
+    }
+}
+
+impl Default for ManifestReadingFake {
+    fn default() -> Self {
+        Self(CLAIMS)
+    }
+}
 
 impl ManifestReadingPort for ManifestReadingFake {
     fn claims(&self) -> &'static [ManifestName] {
-        CLAIMS
+        self.0
     }
 
     fn about(&self, manifest: &ManifestFile) -> ManifestPath {
