@@ -1,5 +1,7 @@
 ## 0.2.8
 
+Close each operation directory over its declared roles. Keep named constants in constants.rs and test data in the test-only fixtures.rs. Reject arbitrary sibling modules and nested fixture trees.
+
 Require a baseline and a replacement case that exercise the real composition path. Name the private implementation after its service contract.
 
 ## 0.2.7

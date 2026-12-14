@@ -1,5 +1,5 @@
 description = "One SDK operation, its injected handle, composition, schemas and tests."
-why = "Composition constructs a handle once. Each operation checks its request through schemas, calls the injected workflow and returns its report or typed failure. The SDK places an entry per operation."
+why = "Composition constructs a handle once. Each operation checks its request through schemas, calls the injected workflow and returns its report or typed failure. The SDK places one directory per operation. Each Rust file has a fixed role. Private helpers stay with the role they implement. Test data belongs in the test-only fixtures.rs."
 conditions = { connections = { description = "The operation opens clients.", rule = { rule = "opens-clients", include = ["connections.rs"] } } }
 templates = [
   { template = "connections-test", file = "connections_test.rs", count = { when = { condition = "connections" }, then = 1, else = 0 }, description = "Exercise the opened client and any failure to open it." },
@@ -15,18 +15,18 @@ templates = [
   { template = "schemas-test", file = "schemas_test.rs", description = "The accepted and the refused inputs of the part's schemas." },
   { template = "composition-test", file = "composition_test.rs", description = "The real compose path run over fake connections, as rows of cases: consequential substitution, shared-instance and error-order proofs." },
   { template = "edge-fixtures", file = "fixtures.rs", count = { min = 0 }, description = "The edge's test data, compiled only for this crate’s tests." },
-  { template = "entry-fixture", file = "fixtures/{*fixture}", count = { min = 0 }, description = "One file of an entry's `fixtures/` tree when its test data is too long for `fixtures.rs`: the data one case needs, at any depth beneath `fixtures/`, of which the template asks nothing." },
-  { template = "entry-helper", file = "{helper}.rs", exclude = ["entry.rs", "factory.rs", "entry_test.rs", "types.rs", "errors.rs", "composition.rs", "connections.rs", "schemas.rs", "schemas_test.rs", "composition_test.rs", "fixtures.rs", "interface.rs", "*_test.rs"], count = { min = 0 }, description = "Optional edge-internal helper module supporting a composed SDK entry." },
+  { template = "idiomatic.arch/constants@0.1.0", file = "constants.rs", count = { min = 0, max = 1 }, description = "Named values owned by this operation, such as limits and measurement names. An operation with no such values omits the file." },
 ]
 rules = [
+  { rule = "constants-shape", include = ["constants.rs"], description = "Keep this operation’s named values separate from its behavior." },
   { rule = "idiomatic.arch/composition-cases@0.1.0", include = ["composition_test.rs"], description = "Exercise compose with a baseline and a replacement that changes the expected answer." },
   { rule = "idiomatic.arch/service-operations-on-traits@0.1.0", include = ["entry.rs"], description = "Expose behavior through the configured operation contract. Keep helpers private." },
   { rule = "idiomatic.arch/interface-shape@0.2.0", include = ["interface.rs"], description = "Declare the operation on an executable contract without a default implementation." },
   { rule = "idiomatic.arch/contract-operation-receiver@0.1.0", include = ["interface.rs"], description = "Every operation runs on the configured instance." },
   { rule = "idiomatic.arch/constructor-uses-inputs@0.1.2", include = ["entry.rs", "factory.rs"], description = "Bind the supplied collaborators in the operation constructor." },
   { rule = "idiomatic.arch/component-factory-shape@0.1.1", include = ["factory.rs"], params = { contracts = ["*EntryServicePort"] }, description = "Only one crate-visible constructor returning the opaque operation contract." },
-  { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["*.rs", "fixtures/**/*.rs"], description = "Replace each named scaffold slot before shipping." },
-  { rule = "idiomatic.arch/orphan-rust-files@0.1.0", include = ["**"], exclude = ["**/tests/fixtures/**", "**/tests/ui/**"], description = "Every Rust file of the function is a module the crate reaches: a file its module file does not declare is never compiled." },
+  { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["*.rs"], description = "Replace each named scaffold slot before shipping." },
+  { rule = "idiomatic.arch/orphan-rust-files@0.1.0", include = ["**"], description = "Every Rust file of the function is a module the crate reaches: a file its module file does not declare is never compiled." },
   { rule = "entry-names", include = ["entry.rs"], description = "An entry's function takes its request (none when the verb has no input) and returns Result<<Verb>Report, <Verb>Error>: a parameter, an answer ending Report and an error ending Error." },
   { rule = "idiomatic.arch/composition-wiring@0.1.0", include = ["composition.rs"], description = "Production builders supply replaceable dependencies; compose and its helpers wire only the supplied choices." },
   { rule = "idiomatic.arch/hollow-services@0.1.0", include = ["composition.rs"], description = "An edge's composition holds `Services` only with a service in it." },
@@ -2508,10 +2508,12 @@ then.findings = [
 
 [[scenarios]]
 id = 'entry-with-types'
-scenario = 'A types.rs in an entry: the request and report the SDK owns for it.'
+scenario = 'An operation owns request and report types and a stable measurement name.'
+given.files."src/resources/greeting/show/constants.rs" = 'pub(super) const POINT: &[u8] = b"greeting.show";'
 given.files.'src/resources/greeting/show.rs' = '''
 //! The `greeting show` entry.
 
+mod constants;
 mod entry;
 pub(crate) mod factory;
 pub(crate) mod interface;
@@ -3251,3 +3253,35 @@ fn succeeds() { run(CASES, Word::Succeeds, subject); }
 '''
 then.only = ["idiomatic.arch/composition-cases"]
 then.findings = [{ rule = "idiomatic.arch/composition-cases", path = "src/resources/greeting/show/composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "constants-with-behavior"
+scenario = "An executable helper fails even beside a genuine operation constant."
+given.files."src/resources/greeting/show/constants.rs" = '''
+pub(super) const DEFAULT: &str = "hello";
+pub(super) fn greet(name: &str) -> String { format!("{DEFAULT}, {name}") }
+'''
+then.only = ["idiomatic.arch/entry/constants-shape"]
+then.findings = [{ rule = "idiomatic.arch/entry/constants-shape", path = "src/resources/greeting/show/constants.rs", line = 1 }]
+
+[[scenarios]]
+id = "unassigned-sibling"
+scenario = "A declared and callable sibling cannot extend the operation's set of roles."
+given.files."src/resources/greeting/show.rs" = "mod salutation; mod entry; mod interface; mod factory; mod composition;"
+given.files."src/resources/greeting/show/salutation.rs" = 'pub(super) fn greet(name: &str) -> String { format!("hello, {name}") }'
+then.only = ["idiomatic.arch/entry#closed"]
+then.findings = [{ rule = "idiomatic.arch/entry#closed", path = "src/resources/greeting/show/salutation.rs" }]
+
+[[scenarios]]
+id = "unassigned-fixture-modules"
+scenario = "A fixture directory cannot conceal executable code, extra tests or arbitrary files at any depth."
+given.files."src/resources/maps/locate/fixtures.rs" = "#![cfg(test)]\nmod path;"
+given.files."src/resources/maps/locate/fixtures/path.rs" = "pub(super) fn distance(x: i32, y: i32) -> i32 { x.abs() + y.abs() }"
+given.files."src/resources/maps/locate/fixtures/route/test.rs" = "#[test] fn distance() { assert_eq!(1 + 1, 2); }"
+given.files."src/resources/maps/locate/fixtures/route/waypoint.txt" = "pub fn choose() -> u32 { 1 }"
+then.only = ["idiomatic.arch/entry#closed"]
+then.findings = [
+  { rule = "idiomatic.arch/entry#closed", path = "src/resources/maps/locate/fixtures/path.rs" },
+  { rule = "idiomatic.arch/entry#closed", path = "src/resources/maps/locate/fixtures/route/test.rs" },
+  { rule = "idiomatic.arch/entry#closed", path = "src/resources/maps/locate/fixtures/route/waypoint.txt" },
+]
