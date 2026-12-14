@@ -3046,7 +3046,12 @@ fn link_provider(workload: Workload<'_, '_>) {
 
 /// Build a representative source with the requested number of items.
 fn generated(count: usize) -> String {
-    let text = "pass\n".repeat(count);
+    use core::fmt::Write as _;
+    let mut text = String::new();
+    for index in 0..count {
+        let written = writeln!(text, "def f{index}(): pass");
+        assert_eq!(written, Ok(()), "write generated function");
+    }
     assert!(!text.is_empty(), "generated workload must contain source");
     text
 }
@@ -5302,7 +5307,12 @@ fn link_provider(workload: Workload<'_, '_>) {
 
 /// Build a representative source with the requested number of items.
 fn generated(count: usize) -> String {
-    let text = "pass\n".repeat(count);
+    use core::fmt::Write as _;
+    let mut text = String::new();
+    for index in 0..count {
+        let written = writeln!(text, "def f{index}(): pass");
+        assert_eq!(written, Ok(()), "write generated function");
+    }
     assert!(!text.is_empty(), "generated workload must contain source");
     text
 }
@@ -5993,7 +6003,12 @@ fn link_provider(workload: Workload<'_, '_>) {
 
 /// Build a representative source with the requested number of items.
 fn generated(count: usize) -> String {
-    let text = "pass\n".repeat(count);
+    use core::fmt::Write as _;
+    let mut text = String::new();
+    for index in 0..count {
+        let written = writeln!(text, "def f{index}(): pass");
+        assert_eq!(written, Ok(()), "write generated function");
+    }
     assert!(!text.is_empty(), "generated workload must contain source");
     text
 }
@@ -6532,7 +6547,12 @@ fn link_provider(workload: Workload<'_, '_>) {
 
 /// Build a representative source with the requested number of items.
 fn generated(count: usize) -> String {
-    let text = "pass\n".repeat(count);
+    use core::fmt::Write as _;
+    let mut text = String::new();
+    for index in 0..count {
+        let written = writeln!(text, "def f{index}(): pass");
+        assert_eq!(written, Ok(()), "write generated function");
+    }
     assert!(!text.is_empty(), "generated workload must contain source");
     text
 }
@@ -7170,7 +7190,12 @@ fn link_provider(workload: Workload<'_, '_>) {
 
 /// Build a representative source with the requested number of items.
 fn generated(count: usize) -> String {
-    let text = "pass\n".repeat(count);
+    use core::fmt::Write as _;
+    let mut text = String::new();
+    for index in 0..count {
+        let written = writeln!(text, "def f{index}(): pass");
+        assert_eq!(written, Ok(()), "write generated function");
+    }
     assert!(!text.is_empty(), "generated workload must contain source");
     text
 }
@@ -10973,7 +10998,12 @@ fn link_provider(workload: Workload<'_, '_>) {
 
 /// Build a representative source with the requested number of items.
 fn generated(count: usize) -> String {
-    let text = "pass\n".repeat(count);
+    use core::fmt::Write as _;
+    let mut text = String::new();
+    for index in 0..count {
+        let written = writeln!(text, "def f{index}(): pass");
+        assert_eq!(written, Ok(()), "write generated function");
+    }
     assert!(!text.is_empty(), "generated workload must contain source");
     text
 }
@@ -11666,7 +11696,12 @@ fn link_provider(workload: Workload<'_, '_>) {
 
 /// Build a representative source with the requested number of items.
 fn generated(count: usize) -> String {
-    let text = "pass\n".repeat(count);
+    use core::fmt::Write as _;
+    let mut text = String::new();
+    for index in 0..count {
+        let written = writeln!(text, "def f{index}(): pass");
+        assert_eq!(written, Ok(()), "write generated function");
+    }
     assert!(!text.is_empty(), "generated workload must contain source");
     text
 }
@@ -12367,7 +12402,12 @@ fn link_provider(workload: Workload<'_, '_>) {
 
 /// Build a representative source with the requested number of items.
 fn generated(count: usize) -> String {
-    let text = "pass\n".repeat(count);
+    use core::fmt::Write as _;
+    let mut text = String::new();
+    for index in 0..count {
+        let written = writeln!(text, "def f{index}(): pass");
+        assert_eq!(written, Ok(()), "write generated function");
+    }
     assert!(!text.is_empty(), "generated workload must contain source");
     text
 }
@@ -13062,7 +13102,12 @@ fn link_provider(workload: Workload<'_, '_>) {
 
 /// Build a representative source with the requested number of items.
 fn generated(count: usize) -> String {
-    let text = "pass\n".repeat(count);
+    use core::fmt::Write as _;
+    let mut text = String::new();
+    for index in 0..count {
+        let written = writeln!(text, "def f{index}(): pass");
+        assert_eq!(written, Ok(()), "write generated function");
+    }
     assert!(!text.is_empty(), "generated workload must contain source");
     text
 }
