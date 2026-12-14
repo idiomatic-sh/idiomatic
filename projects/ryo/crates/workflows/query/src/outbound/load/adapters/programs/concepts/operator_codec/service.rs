@@ -58,7 +58,7 @@ pub(in crate::outbound::load) trait OperatorCodec: Send + Sync {
     fn enc_cell_kind(&self, encoded: &mut WireOwnedBytes, kind: CellKind);
     /// Read a [`CellKind`].
     fn dec_cell_kind(&self, unread: &mut WireBytes<'_>) -> Result<CellKind, PackDecodeFault>;
-    /// Schema encoded for a prepared plan.
+    /// Write the ordered shape pool for a prepared plan.
     fn enc_shapes(&self, encoded: &mut WireOwnedBytes, shapes: &[Shape]);
     /// Write a [`Shape`].
     fn enc_shape(&self, encoded: &mut WireOwnedBytes, shape: &Shape);

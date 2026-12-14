@@ -1296,3 +1296,24 @@ where
         kit,
     )
 }
+
+#[test]
+fn program_codec_rejects_trailing_bytes_after_the_shared_plan_tag() {
+    let codec = PackFormat::new(CatalogService, Off).program_codec();
+    let mut payload = vec![
+        1, b'x', 1, 1, 0, 0, // symbol bytes, end offsets, reserved IDs and absent ID
+        0, 0, // plans and catalogs
+        0, 0, 0, 0, // admitted rules and emits, each preceded by its index
+        0, 0, 0, 0, // coverage indexes, coverages and plan index
+        0, // no shared plan
+    ];
+    let decoded = codec
+        .decode_programs_payload(WireBytes(&payload))
+        .expect("complete payload");
+    assert_eq!(decoded.symbols.bytes.0, b"x");
+    payload.push(0);
+    assert!(matches!(
+        codec.decode_programs_payload(WireBytes(&payload)),
+        Err(PackDecodeFault::InvalidPayload)
+    ));
+}

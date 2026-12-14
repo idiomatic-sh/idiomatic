@@ -24,6 +24,7 @@ pub(in crate::outbound::load) trait PackWire: Send + Sync {
     /// Increment recursive decode depth, rejecting inputs deeper than [`MAX_WIRE_DEPTH`].
     fn descend_depth(&self, depth: WireDepth) -> Result<WireDepth, PackDecodeFault>;
     /// Start a binary payload with its length-prefixed byte pool.
+    /// The method name preserves the recorded `writer_with_bytes` replay point.
     fn writer_with_bytes(&self, pool: WireBytes<'_>) -> WireOwnedBytes;
     /// Verify that decoding consumed the complete payload.
     ///
@@ -336,7 +337,8 @@ impl<I: instrumentation::Instruments> PackWire for PackWireService<I> {
     }
 }
 
-/// Consume a complete field, leaving the input unchanged if the field is truncated.
+/// Take exactly `len` bytes or leave the current slice intact.
+/// Any length prefix already read by the caller stays consumed.
 fn take_slice<'a>(
     unread: &mut WireBytes<'a>,
     len: WireLen,

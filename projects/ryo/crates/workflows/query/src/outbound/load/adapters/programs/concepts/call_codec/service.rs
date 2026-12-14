@@ -22,7 +22,7 @@ use super::super::pack_wire::service::PackWire;
 pub(in crate::outbound::load) trait CallCodec: Send + Sync {
     /// Recorder selected by the load factory.
     type Instruments: instrumentation::Instruments;
-    /// Pool encoded shared by the catalog and prepared graph.
+    /// Write the operator calls for a catalog or prepared graph.
     fn enc_calls(&self, encoded: &mut WireOwnedBytes, pool: CallPool, calls: &[OperatorCall]);
     /// Read an [`OperatorCall`] from `unread`.
     fn dec_call(&self, unread: &mut WireBytes<'_>) -> Result<OperatorCall, PackDecodeFault>;
@@ -397,7 +397,7 @@ impl<
         }
     }
 
-    /// Write [`OperatorCall`] onto `encoded`.
+    /// Append one [`OperatorCall`] to the payload.
     fn enc_call(&self, encoded: &mut WireOwnedBytes, pool: CallPool, call: &OperatorCall) {
         match call {
             OperatorCall::Antijoin(args) => {

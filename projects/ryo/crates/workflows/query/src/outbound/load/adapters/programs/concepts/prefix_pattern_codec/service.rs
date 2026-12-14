@@ -29,7 +29,7 @@ pub(in crate::outbound::load) trait PrefixPatternCodec:
     fn enc_words(&self, encoded: &mut WireOwnedBytes, words: &[SnapshotWord]);
     /// Read a vector of [`SnapshotWord`]s.
     fn dec_words(&self, unread: &mut WireBytes<'_>) -> Result<Vec<SnapshotWord>, PackDecodeFault>;
-    /// Condition encoded for the single-node matcher variant.
+    /// Write the node kinds and condition for a single-node matcher.
     fn enc_node_filter(
         &self,
         encoded: &mut WireOwnedBytes,

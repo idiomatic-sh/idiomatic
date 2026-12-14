@@ -37,7 +37,7 @@ pub(crate) struct WireI128(pub(crate) i128);
 pub(crate) struct WireLen(pub(crate) usize);
 
 /// Borrowed payload bytes. Decoding consumes the slice from the front.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct WireBytes<'a>(pub(crate) &'a [u8]);
 
 /// Owned bytes of an encoded payload or a decoded byte string.

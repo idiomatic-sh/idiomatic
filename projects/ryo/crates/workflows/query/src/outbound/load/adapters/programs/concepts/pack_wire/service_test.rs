@@ -135,3 +135,14 @@ fn fixed_fields_consume_exactly_their_width_or_leave_truncated_bytes_intact() {
     );
     assert_eq!(unread, WireBytes(&[0xab, 0xcd]));
 }
+
+#[test]
+fn truncated_string_consumes_only_its_length_prefix() {
+    let wire = PackWireService::new(instrumentation::Off);
+    let mut unread = WireBytes(&[0x80, 0x01, b'a', b'b']);
+    assert_eq!(
+        wire.read_string(&mut unread),
+        Err(PackDecodeFault::InvalidPayload)
+    );
+    assert_eq!(unread, WireBytes(b"ab"));
+}
