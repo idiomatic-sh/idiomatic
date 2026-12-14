@@ -27,6 +27,20 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Choose token spelling policy at registration and check every scaffold · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Published | [Registration and typed readers](https://github.com/idiomatic-sh/idiomatic/commit/0e3b64ac8), [provider scaffolds](https://github.com/idiomatic-sh/idiomatic/commit/e682e0126), [ten README examples](https://github.com/idiomatic-sh/idiomatic/commit/27b1938ca) and [collector binding](https://github.com/idiomatic-sh/idiomatic/commit/7b0a18aa4) follow [#887](https://github.com/idiomatic-sh/idiomatic/pull/887). Every `link!` caller supplies a registrar. Readers borrow its selected symbol table and the walk recorder. |
+| Review | Opus caught the fixed table choice and missing registration test in the first version. A replacement now sees all six token lookups across two visits and the test checks every symbol ID. Production linking uses the same registrar to prepare and publish a walk. Fixed an SDK fixture that used a different registrar. The low-level API still permits two instances of the same type. The crate factory still picks the collector implementation. |
+| Generated | TM 0.1.6 validated 390 definitions. The six fresh examples produced 274 files after three extra workflow child commands. Selecting a capture per crate gave 280 files. Editing all 20 factories and repeating the parent commands preserved all 280 hashes. The [scaffold table](specs/README.md#what-one-command-generates) distinguishes drafts from checked behavior. |
+| Gaps | [The feedback log](TASTEMAKER.md) records a mismatch between the generated relation and the live `FillItem` trait. Resolve the mismatch with the Go and Python contract migration. A cold scan is necessary after a concurrent source edit. Two warm checks retained an obsolete finding for a deleted service. |
+| Remote | [#882](https://github.com/idiomatic-sh/idiomatic/actions/runs/49229375950/job/151449562085), [#883](https://github.com/idiomatic-sh/idiomatic/actions/runs/49231623477/job/151456820263) and [#884](https://github.com/idiomatic-sh/idiomatic/actions/runs/49232926232/job/151461207884) failed with 3,435 public contract violations, 14 factory violations and 4,523 external references each. Timing flags were eight for query session reporting, seven for Python fills and parsing, and eight for query row requests and loading respectively. Reproduce before attributing them. |
+| Later CI | [#885](https://github.com/idiomatic-sh/idiomatic/actions/runs/49233243631/job/151462021976) had the same three public API counts. [#887](https://github.com/idiomatic-sh/idiomatic/actions/runs/49238971943/job/151480710428) started its Ryo checks. |
+| Local | 1,112 unit tests across 14 packages, 45 provider suites, 72 integration and allocation cases and 27 compile cases passed. Strict Clippy found one borrowed test input passed by value. Fixed it and reran the package tests, strict Clippy and workspace build successfully. The same six Asymptote checks as #887 passed with 12 metrics held. |
+| TM | Two clean scans gave byte-identical JSON. **14,448 findings, 50 suppressions**. Against #887, 13 appeared and six cleared. Distinct concrete selection sites went from 2,750 to 2,753. The discarded stale report had 14,459 and 47. Resolve collector ownership, interface placement, the shared test, CLI and SDK registration and factory shape before treating this path as complete. |
+| Replays | All 1,795 saved cases across 24 crates passed, including rejection of a changed answer per case. This does not establish workload parity or whole-program allocation coverage. |
+
 ### Bind catalog reads to the selected worker across all nine providers · 2026-12-14
 
 | Evidence | Result |
