@@ -27,6 +27,19 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Bind TypeScript package assembly and manifest policies · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [9981a7539](https://github.com/idiomatic-sh/idiomatic/commit/9981a7539) on [#960](https://github.com/idiomatic-sh/idiomatic/pull/960). Supply the declaration merge policy to the package factory. Use the bound path policy in catalog and link resolution. Project only requested rows from the borrowed package view. |
+| Proof | The same pnpm inputs go through the production project constructor with two merge policies and produce different memberships. The workspace-only request skips notes and links. Opus requested a positive control. With a source dependency request the same recorder sees two note reads and one link and checks the resolved import. |
+| Local | Formatting, strict Clippy, provider tests and 1,095 replay checks passed. The added positive control passed alongside the other two focused tests and strict Clippy. |
+| Limits | The pure projections convert borrowed data without carrying a service. Static manifest item callbacks still cannot capture a stateful per-instance projection policy. The cross-package role matcher also classified unchanged Python PackagesService calls. These are distinct implementations. Keep the raw counts and address the Python choices separately. |
+| Test boundaries | Each path contract uses the local KeepPrimary policy. Neither contract imports the manifest service. The project-level test exercises real manifest assembly and the policy swap. Both nested test modules carry explicit test guards. TM confirmed that all eight cycle reports and both test guard reports cleared. All 95 unit tests, three integration tests and one doctest passed. |
+| Review follow-up | The production policy shares the worker recorder type. Opus also noted that the item paths need direct tests for partial results on refused inputs and derived package symbols. The swap and demand checks exercise different behavior. |
+| Workspace | TM found 8,949 violations (3 net cleared since #960, 6,302 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 29 findings and added 26. Suppressions moved from 30 to 30. |
+| Remote | [#960 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49405787138) was in progress when this checkpoint was written. Workspace public contracts and component timings remain open. |
+
 ### Share the Rust worker decoder across parsing and file readers · 2026-12-14
 
 | Evidence | Result |
