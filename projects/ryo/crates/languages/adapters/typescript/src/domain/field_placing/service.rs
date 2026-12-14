@@ -1,6 +1,6 @@
-//! Implementation of `FieldPlacing`: sibling positions, operator lookup, and marker matching.
+//! Implementation of `FieldPlacingServicePort`: sibling positions, operator lookup, and marker matching.
 
-use super::interface::FieldPlacing;
+use super::interface::FieldPlacingServicePort;
 use crate::domain::fields::constants::PARENTHESES;
 use crate::domain::fields::types::{
     ChildFamily, ChildIndex, Field, KindRole, Lastness, Marker, MarkerRole, Operands, Ordinal,
@@ -11,9 +11,12 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::NameText;
 
-/// Stateless service implementing `FieldPlacing`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct FieldPlacingService;
+/// Classifies fields for a single worker.
+#[derive(Clone, Debug)]
+pub(super) struct FieldPlacingService<I> {
+    /// Recorder owned by the worker.
+    instruments: I,
+}
 
 /// The bytes of sibling `at` as the file spells them.
 fn spelled<'a>(family: &ChildFamily<'a>, at: ChildIndex) -> NameText<'a> {
@@ -32,18 +35,30 @@ fn spelled<'a>(family: &ChildFamily<'a>, at: ChildIndex) -> NameText<'a> {
     )
 }
 
-/// Iterates indices of placed node children in source order.
-fn placed_children<'a>(family: &'a ChildFamily<'_>) -> impl Iterator<Item = ChildIndex> + 'a {
-    family
-        .kinds
-        .iter()
-        .enumerate()
-        .filter(|&(_, &kind)| {
-            matches!(kind, Kind::Node(_)) && FieldPlacingService.setting(kind) == Setting::Placed
-        })
-        .map(|(index, _)| ChildIndex(index))
-}
+impl<I> FieldPlacingService<I>
+where
+    I: ryo_language::Instruments,
+{
+    /// Bind the worker recorder.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
 
+    /// Iterates indices of placed node children in source order.
+    fn placed_children<'a>(
+        &'a self,
+        family: &'a ChildFamily<'_>,
+    ) -> impl Iterator<Item = ChildIndex> + 'a {
+        family
+            .kinds
+            .iter()
+            .enumerate()
+            .filter(|&(_, &kind)| {
+                matches!(kind, Kind::Node(_)) && self.setting(kind) == Setting::Placed
+            })
+            .map(|(index, _)| ChildIndex(index))
+    }
+}
 /// Iterates indices of leaf children spelled `marker`.
 fn marker_tokens<'a>(
     family: &'a ChildFamily<'_>,
@@ -60,7 +75,12 @@ fn marker_tokens<'a>(
         .map(|(index, _)| ChildIndex(index))
 }
 
-impl FieldPlacing for FieldPlacingService {
+impl<I> FieldPlacingServicePort for FieldPlacingService<I>
+where
+    I: ryo_language::Instruments,
+{
+    type Instruments = I;
+
     fn setting(&self, child: Kind) -> Setting {
         if matches!(
             child,
@@ -80,7 +100,7 @@ impl FieldPlacing for FieldPlacingService {
     fn place(&self, family: &ChildFamily<'_>, at: ChildIndex) -> Standing {
         let mut ordinal = 0;
         let mut last = None;
-        for (at_place, each) in placed_children(family).enumerate() {
+        for (at_place, each) in self.placed_children(family).enumerate() {
             if each == at {
                 ordinal = at_place;
             }
@@ -98,7 +118,8 @@ impl FieldPlacing for FieldPlacingService {
 
     fn placed_nth(&self, family: &ChildFamily<'_>, at: ChildIndex, roles: &[Field]) -> Field {
         let bound = roles.len().saturating_sub(1);
-        let ordinal = placed_children(family)
+        let ordinal = self
+            .placed_children(family)
             .take(bound)
             .position(|each| each == at)
             .unwrap_or(bound);
@@ -147,14 +168,31 @@ impl FieldPlacing for FieldPlacingService {
             .unwrap_or(Field::None)
     }
 
-    type Finder<'i, I: ryo_language::Instruments + 'i> = super::types::OperatorFinder<'i, I>;
-    fn operators<'i, I>(&self, instruments: &'i I) -> Self::Finder<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::OperatorFinder { instruments }
+    fn operator_of(&self, family: &ChildFamily<'_>) -> Option<ChildIndex> {
+        let operands = if matches!(
+            family.holder,
+            Node::BinaryExpression | Node::LogicalExpression | Node::AssignmentExpression
+        ) {
+            Operands::Binary
+        } else if matches!(
+            family.holder,
+            Node::UnaryExpression | Node::UpdateExpression
+        ) {
+            Operands::Unary
+        } else {
+            return None;
+        };
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(OperatorFinder.operator_of)
+            )));
+        let operator = operator_token(family, operands);
+        self.instruments.leave(mark, &[]);
+        operator
     }
-
     fn returning(&self, holder: Node) -> Returning {
         if matches!(
             holder,
@@ -224,34 +262,4 @@ fn operator_token(family: &ChildFamily<'_>, operands: Operands) -> Option<ChildI
                 .any(|marker| <&str>::from(spelled(family, ChildIndex(each))) == marker.0)
         })
         .map(ChildIndex)
-}
-
-impl<I: ryo_language::Instruments> super::interface::FindOperators
-    for super::types::OperatorFinder<'_, I>
-{
-    fn operator_of(&self, family: &ChildFamily<'_>) -> Option<ChildIndex> {
-        let operands = if matches!(
-            family.holder,
-            Node::BinaryExpression | Node::LogicalExpression | Node::AssignmentExpression
-        ) {
-            Operands::Binary
-        } else if matches!(
-            family.holder,
-            Node::UnaryExpression | Node::UpdateExpression
-        ) {
-            Operands::Unary
-        } else {
-            return None;
-        };
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(OperatorFinder.operator_of)
-            )));
-        let operator = operator_token(family, operands);
-        self.instruments.leave(mark, &[]);
-        operator
-    }
 }

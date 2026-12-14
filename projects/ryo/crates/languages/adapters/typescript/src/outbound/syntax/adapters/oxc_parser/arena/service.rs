@@ -466,7 +466,7 @@ pub(in super::super) trait SyntaxArena {
         handles: &mut ScratchHandles<'_>,
     ) -> NodeIndex;
 }
-impl<I: ryo_language::Instruments> SyntaxArena for OxcPasses<I> {
+impl<I: ryo_language::Instruments, R> SyntaxArena for OxcPasses<I, R> {
     fn build_arena(
         &self,
         parsed: &ParserReturn<'_>,

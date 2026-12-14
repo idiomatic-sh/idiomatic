@@ -210,6 +210,7 @@ where
         views,
         syntax: crate::outbound::syntax::adapters::oxc_parser::factory::new(
             instruments.clone(),
+            numbered_fields(instruments.clone()),
             ryo_language::SourceTextService::owned(instruments.clone()),
             // Flow reparses the same input without counting it as a new source read.
             ryo_language::TreesService,
@@ -313,4 +314,16 @@ where
         instruments: instruments,
         register: registrar,
     )
+}
+
+/// Bind child placement and holder classification once for the worker.
+pub(crate) fn numbered_fields<I>(
+    instruments: I,
+) -> impl crate::domain::numbered_fields::interface::NumberedFieldsServicePort<Instruments = I>
+where
+    I: Instruments,
+{
+    let placing = crate::domain::field_placing::factory::new(instruments.clone());
+    let holding = crate::domain::field_holding::factory::new(instruments.clone(), placing.clone());
+    crate::domain::numbered_fields::factory::new(instruments, placing, holding)
 }

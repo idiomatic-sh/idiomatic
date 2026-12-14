@@ -1,28 +1,44 @@
-//! Implementation of `NumberedFields`: delegates operator/returning/holding rules over sibling slices.
+//! Implementation of `NumberedFieldsServicePort`: delegates operator/returning/holding rules over sibling slices.
 
-use super::interface::NumberedFields;
-use crate::domain::field_holding::interface::FieldHolding as _;
-use crate::domain::field_holding::service::FieldHoldingService;
-use crate::domain::field_placing::interface::{FieldPlacing as _, FindOperators as _};
-use crate::domain::field_placing::service::FieldPlacingService;
+use super::interface::NumberedFieldsServicePort;
+use crate::domain::field_holding::interface::FieldHoldingServicePort;
+use crate::domain::field_placing::interface::FieldPlacingServicePort;
 use crate::domain::fields::types::{ChildFamily, ChildIndex, Field, Returning};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 
-/// Computes field roles using the numbered writer's worker kit.
-#[derive(Debug)]
-pub(crate) struct NumberedFieldsService<'i, I> {
-    /// Instruments selected by the provider.
-    instruments: &'i I,
+/// Classifies fields for a single worker.
+#[derive(Clone, Debug)]
+pub(super) struct NumberedFieldsService<I, P, H> {
+    /// Recorder owned by the worker.
+    instruments: I,
+    /// Placement of siblings and markers.
+    placing: P,
+    /// Roles for compound holders.
+    holding: H,
 }
-impl<'i, I> NumberedFieldsService<'i, I> {
-    /// Borrow the instrument kit for the field pass.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+impl<I, P, H> NumberedFieldsService<I, P, H>
+where
+    I: ryo_language::Instruments,
+    P: FieldPlacingServicePort<Instruments = I>,
+    H: FieldHoldingServicePort<Instruments = I>,
+{
+    /// Bind the worker dependencies.
+    pub(super) const fn new(instruments: I, placing: P, holding: H) -> Self {
+        Self {
+            instruments,
+            placing,
+            holding,
+        }
     }
 }
-
-impl<I: ryo_language::Instruments> NumberedFields for NumberedFieldsService<'_, I> {
+impl<I, P, H> NumberedFieldsServicePort for NumberedFieldsService<I, P, H>
+where
+    I: ryo_language::Instruments,
+    P: FieldPlacingServicePort<Instruments = I>,
+    H: FieldHoldingServicePort<Instruments = I>,
+{
+    type Instruments = I;
     fn invocation(&self, family: &ChildFamily<'_>, at: ChildIndex) -> Field {
         let start = self
             .instruments
@@ -31,7 +47,9 @@ impl<I: ryo_language::Instruments> NumberedFields for NumberedFieldsService<'_, 
                 stringify!(::),
                 stringify!(NumberedFieldsService.invocation)
             )));
-        let field = FieldPlacingService.placed_nth(family, at, &[Field::Callee, Field::Arguments]);
+        let field = self
+            .placing
+            .placed_nth(family, at, &[Field::Callee, Field::Arguments]);
         self.instruments.leave(start, &[]);
         field
     }
@@ -41,18 +59,11 @@ impl<I: ryo_language::Instruments> NumberedFields for NumberedFieldsService<'_, 
             return Field::None;
         };
         match child {
-            Kind::Token(_)
-                if FieldPlacingService
-                    .operators(self.instruments)
-                    .operator_of(family)
-                    == Some(at) =>
-            {
-                Field::Operator
-            }
+            Kind::Token(_) if self.placing.operator_of(family) == Some(at) => Field::Operator,
             Kind::Token(_) | Kind::Extra(_) | Kind::Pattern(_) => Field::None,
             Kind::Node(Node::Decorator) => Field::Decorators,
             Kind::Node(Node::TSTypeAnnotation)
-                if FieldPlacingService.returning(family.holder) == Returning::Returns =>
+                if self.placing.returning(family.holder) == Returning::Returns =>
             {
                 Field::ReturnType
             }
@@ -72,9 +83,7 @@ impl<I: ryo_language::Instruments> NumberedFields for NumberedFieldsService<'_, 
             {
                 self.invocation(family, at)
             }
-            Kind::Node(_) => {
-                FieldHoldingService::new(self.instruments).held(family, at, family.holder, child)
-            }
+            Kind::Node(_) => self.holding.held(family, at, family.holder, child),
         }
     }
 }

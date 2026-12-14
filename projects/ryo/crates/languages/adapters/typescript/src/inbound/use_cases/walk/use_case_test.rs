@@ -628,6 +628,7 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
     let syntax = CountingSyntax {
         inner: oxc_parser::factory::new(
             QuietKit,
+            crate::factory::numbered_fields(QuietKit),
             ryo_language::SourceTextService::owned(QuietKit),
             ryo_language::TreesService,
         ),

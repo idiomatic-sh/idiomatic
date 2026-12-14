@@ -8,7 +8,10 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 
 /// Placement and sibling-marker helpers over `ChildFamily`.
-pub(crate) trait FieldPlacing {
+pub(crate) trait FieldPlacingServicePort: Clone + Send + Sync + 'static {
+    /// Recorder supplied by the worker.
+    type Instruments: ryo_language::Instruments;
+
     /// Whether `child` is held aside (`Aside`) or ordered among siblings (`Placed`).
     fn setting(&self, child: Kind) -> Setting;
     /// Ordinal and lastness of `at` among placed node children.
@@ -23,12 +26,6 @@ pub(crate) trait FieldPlacing {
     fn sharing(&self, family: &ChildFamily<'_>, at: ChildIndex) -> Sharing;
     /// Role at `ordinal` in `roles`, clamping to the last entry.
     fn nth(&self, roles: &[Field], ordinal: Ordinal) -> Field;
-    /// Operator lookup bound to the current walk.
-    type Finder<'i, I: ryo_language::Instruments + 'i>: FindOperators;
-    /// Borrow the numbered writer's kit.
-    fn operators<'i, I>(&self, instruments: &'i I) -> Self::Finder<'i, I>
-    where
-        I: ryo_language::Instruments;
     /// Whether a type annotation under `holder` is a return type or held type.
     fn returning(&self, holder: Node) -> Returning;
     /// Pairs a child `Node` kind with its role.
@@ -45,10 +42,6 @@ pub(crate) trait FieldPlacing {
         markers: &[MarkerRole],
         otherwise: Field,
     ) -> Field;
-}
-
-/// Search for the operator among the children of an expression.
-pub(crate) trait FindOperators {
     /// Index of the operator token for unary/binary/assignment expressions, if any.
     fn operator_of(&self, family: &ChildFamily<'_>) -> Option<ChildIndex>;
 }

@@ -11,8 +11,8 @@ use super::super::types::{
 };
 use crate::domain::fields::types::{ChildFamily, ChildIndex};
 use crate::domain::file_view::types::{DecodedEntry, TokenOrdinal};
-use crate::domain::numbered_fields::interface::NumberedFields;
-use crate::domain::numbered_fields::service::NumberedFieldsService;
+use crate::domain::numbered_fields::interface::NumberedFieldsServicePort;
+
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::outbound::syntax::types::{SiblingHandle, WalkBuffers};
@@ -81,7 +81,7 @@ impl<'b, 't, 'buf, I: ryo_language::Instruments> NumberedWriter<'b, 't, 'buf, I>
 /// Mutable traversal state threaded through `write_numbered` without extra arguments.
 struct WriteState<'src, 'b, 't, 'buf, F, I> {
     /// Field classifier for this file.
-    roles: F,
+    roles: &'buf F,
     /// Count of tokens written so far.
     tokens: TokenOrdinal,
     /// File source text for token spellings.
@@ -127,7 +127,14 @@ fn write_leaf(
     arena: &FlatArena,
     leaf_idx: LeafIndex,
     field: FieldCode,
-    state: &mut WriteState<'_, '_, '_, '_, impl NumberedFields, impl ryo_language::Instruments>,
+    state: &mut WriteState<
+        '_,
+        '_,
+        '_,
+        '_,
+        impl NumberedFieldsServicePort,
+        impl ryo_language::Instruments,
+    >,
 ) {
     let Some(&leaf) = leaf_at(arena, leaf_idx) else {
         return;
@@ -163,7 +170,14 @@ fn write_numbered(
     arena: &FlatArena,
     handle: PieceHandle,
     field: FieldCode,
-    state: &mut WriteState<'_, '_, '_, '_, impl NumberedFields, impl ryo_language::Instruments>,
+    state: &mut WriteState<
+        '_,
+        '_,
+        '_,
+        '_,
+        impl NumberedFieldsServicePort,
+        impl ryo_language::Instruments,
+    >,
 ) {
     let node_idx = match piece_ref(handle) {
         Some(PieceRef::Leaf(leaf_idx)) => {
@@ -263,7 +277,10 @@ pub(in super::super) trait TreeProjection {
     );
 }
 
-impl<I: ryo_language::Instruments> TreeProjection for OxcPasses<I> {
+impl<I: ryo_language::Instruments, R> TreeProjection for OxcPasses<I, R>
+where
+    R: NumberedFieldsServicePort<Instruments = I>,
+{
     fn write_tree(
         &self,
         out: &mut NumberedWriter<'_, '_, '_, impl ryo_language::Instruments>,
@@ -280,7 +297,7 @@ impl<I: ryo_language::Instruments> TreeProjection for OxcPasses<I> {
             )));
         let mut state = WriteState {
             tokens: TokenOrdinal(0_u32),
-            roles: NumberedFieldsService::new(&self.instruments),
+            roles: &self.roles,
             source,
             buffers: out.buffers,
             builder: out.builder,

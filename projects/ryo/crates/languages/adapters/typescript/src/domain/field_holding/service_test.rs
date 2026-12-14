@@ -1,12 +1,12 @@
 //! Unit cases for `FieldHoldingService`.
 
-use super::interface::FieldHolding as _;
-use super::service::FieldHoldingService;
+use super::interface::FieldHoldingServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::fields::types::{ChildFamily, ChildIndex, Field};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
+use crate::fixtures::contract::QuietKit;
 use ryo_language::{NameText, Offset};
 
 /// Scenarios exercising `FieldHoldingService::held`.
@@ -57,7 +57,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-fn subject(scenario: Scenario) -> Field {
+fn subject(service: &impl FieldHoldingServicePort, scenario: Scenario) -> Field {
     match scenario {
         Scenario::Parameter(at) => {
             let kinds = [
@@ -76,12 +76,7 @@ fn subject(scenario: Scenario) -> Field {
                 ends: &ends,
                 source: NameText::from("T extends V = W"),
             };
-            FieldHoldingService::new(&crate::fixtures::contract::QuietKit).held(
-                &family,
-                at,
-                family.holder,
-                kinds[at.0],
-            )
+            service.held(&family, at, family.holder, kinds[at.0])
         }
 
         Scenario::ProgramBody => {
@@ -95,12 +90,7 @@ fn subject(scenario: Scenario) -> Field {
                 ends: &ends,
                 source: NameText::from("x"),
             };
-            FieldHoldingService::new(&crate::fixtures::contract::QuietKit).held(
-                &family,
-                ChildIndex(0),
-                Node::Program,
-                kinds[0],
-            )
+            service.held(&family, ChildIndex(0), Node::Program, kinds[0])
         }
         Scenario::BinaryRight => {
             let kinds = [Kind::Node(Node::Identifier), Kind::Node(Node::Literal)];
@@ -113,17 +103,39 @@ fn subject(scenario: Scenario) -> Field {
                 ends: &ends,
                 source: NameText::from("a + 1"),
             };
-            FieldHoldingService::new(&crate::fixtures::contract::QuietKit).held(
-                &family,
-                ChildIndex(1),
-                Node::BinaryExpression,
-                kinds[1],
-            )
+            service.held(&family, ChildIndex(1), Node::BinaryExpression, kinds[1])
         }
     }
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let placing = crate::domain::field_placing::factory::new(QuietKit);
+    check(&super::factory::new(QuietKit, placing.clone()));
+    let service = super::factory::new(QuietKit, placing);
+    run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
+}
+
+/// Verify the worker's classification against explicit grammar roles.
+fn check(service: &impl FieldHoldingServicePort) {
+    let kinds = [
+        Kind::Node(Node::Identifier),
+        Kind::Token(Token::Punctuator),
+        Kind::Node(Node::TSTypeReference),
+    ];
+    let family = ChildFamily {
+        holder: Node::TSTypeParameter,
+        kinds: &kinds,
+        starts: &[0_u32, 1, 2].map(Offset::from),
+        ends: &[1_u32, 2, 3].map(Offset::from),
+        source: NameText::from("T=V"),
+    };
+    assert_eq!(
+        service.type_parameter(&family, ChildIndex(2)),
+        Field::Default
+    );
+    assert_eq!(
+        service.held(&family, ChildIndex(0), Node::TSTypeParameter, kinds[0]),
+        Field::Name
+    );
 }

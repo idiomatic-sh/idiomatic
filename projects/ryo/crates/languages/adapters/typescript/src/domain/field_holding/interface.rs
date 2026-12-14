@@ -5,7 +5,10 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 
 /// Maps `(holder, child, sibling context)` to its TypeScript-ESTree property role.
-pub(crate) trait FieldHolding {
+pub(crate) trait FieldHoldingServicePort: Clone + Send + Sync + 'static {
+    /// Recorder supplied by the worker.
+    type Instruments: ryo_language::Instruments;
+
     /// Classify a type parameter's name, constraint or default from its marker positions.
     fn type_parameter(&self, family: &ChildFamily<'_>, at: ChildIndex) -> Field;
 

@@ -1,12 +1,12 @@
 //! Unit cases for `NumberedFieldsService`.
 
-use super::interface::NumberedFields as _;
-use super::service::NumberedFieldsService;
+use super::interface::NumberedFieldsServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::fields::types::{ChildFamily, ChildIndex, Field};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
+use crate::fixtures::contract::QuietKit;
 use ryo_language::{NameText, Offset};
 
 /// Scenarios exercising `NumberedFieldsService::field_of_child`.
@@ -63,7 +63,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-fn subject(scenario: Scenario) -> Field {
+fn subject(service: &impl NumberedFieldsServicePort, scenario: Scenario) -> Field {
     match scenario {
         Scenario::GenericInvocation(holder, at) => {
             let kinds = [
@@ -87,8 +87,7 @@ fn subject(scenario: Scenario) -> Field {
                     "f<T>(x,1)"
                 }),
             };
-            NumberedFieldsService::new(&crate::fixtures::contract::QuietKit)
-                .field_of_child(&family, at)
+            service.field_of_child(&family, at)
         }
         Scenario::BinaryExpr => {
             let kinds = [
@@ -113,8 +112,7 @@ fn subject(scenario: Scenario) -> Field {
                 ends: &ends,
                 source: NameText::from("a + 1"),
             };
-            NumberedFieldsService::new(&crate::fixtures::contract::QuietKit)
-                .field_of_child(&family, ChildIndex(1))
+            service.field_of_child(&family, ChildIndex(1))
         }
         Scenario::ReturnTypeAnnotation => {
             let kinds = [Kind::Node(Node::TSTypeAnnotation)];
@@ -127,13 +125,37 @@ fn subject(scenario: Scenario) -> Field {
                 ends: &ends,
                 source: NameText::from(": number"),
             };
-            NumberedFieldsService::new(&crate::fixtures::contract::QuietKit)
-                .field_of_child(&family, ChildIndex(0))
+            service.field_of_child(&family, ChildIndex(0))
         }
     }
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let placing = crate::domain::field_placing::factory::new(QuietKit);
+    let holding = crate::domain::field_holding::factory::new(QuietKit, placing.clone());
+    check(&super::factory::new(
+        QuietKit,
+        placing.clone(),
+        holding.clone(),
+    ));
+    let service = super::factory::new(QuietKit, placing, holding);
+    run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
+}
+
+/// Verify the worker's classification against explicit grammar roles.
+fn check(service: &impl NumberedFieldsServicePort) {
+    let kinds = [Kind::Node(Node::Identifier), Kind::Node(Node::Literal)];
+    let family = ChildFamily {
+        holder: Node::CallExpression,
+        kinds: &kinds,
+        starts: &[0_u32, 2].map(Offset::from),
+        ends: &[1_u32, 3].map(Offset::from),
+        source: NameText::from("f(1)"),
+    };
+    assert_eq!(service.invocation(&family, ChildIndex(0)), Field::Callee);
+    assert_eq!(
+        service.field_of_child(&family, ChildIndex(1)),
+        Field::Arguments
+    );
 }

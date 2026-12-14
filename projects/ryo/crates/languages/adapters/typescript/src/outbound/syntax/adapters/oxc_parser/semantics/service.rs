@@ -267,7 +267,7 @@ pub(in super::super) trait SemanticAnalysis {
     );
 }
 
-impl<I: ryo_language::Instruments> SemanticAnalysis for OxcPasses<I> {
+impl<I: ryo_language::Instruments, R> SemanticAnalysis for OxcPasses<I, R> {
     fn semantic_facts(
         &self,
         text: SyntaxSource<'_>,

@@ -3,7 +3,10 @@
 use crate::domain::fields::types::{ChildFamily, ChildIndex, Field};
 
 /// Computes the grammar field role of one child within its parent's sibling slice.
-pub(crate) trait NumberedFields {
+pub(crate) trait NumberedFieldsServicePort: Clone + Send + Sync + 'static {
+    /// Recorder supplied by the worker.
+    type Instruments: ryo_language::Instruments;
+
     /// Resolve a call or constructor's callee and arguments after excluding type arguments.
     fn invocation(&self, family: &ChildFamily<'_>, at: ChildIndex) -> Field;
     /// Returns the role of child `at` under its parent in `family`.

@@ -101,6 +101,7 @@ fn diff_root(actual_root: &str, dump: &str) -> Option<String> {
 fn subject(ask: Input) -> Value {
     let adapter = super::factory::new(
         crate::fixtures::contract::QuietKit,
+        crate::factory::numbered_fields(crate::fixtures::contract::QuietKit),
         ryo_language::TreesService,
         ryo_language::TreesService,
     );
@@ -213,8 +214,7 @@ impl OxcPassLog {
 /// redeclarations, shadowing, shorthand properties, exports, parameter properties, JSX, and loops).
 fn check_piggybacked_semantics() -> String {
     let log = OxcPassLog::default();
-    let reader = ryo_language::SourceTextService::owned(log.clone());
-    let adapter = super::factory::new(log.clone(), reader, ryo_language::TreesService);
+    let adapter = recording_adapter(&log);
     let samples = [
         (
             Dialect::TypeScript,
@@ -396,6 +396,7 @@ fn succeeds() {
     flow_uses_its_own_source_reader();
     let adapter = super::factory::new(
         crate::fixtures::contract::QuietKit,
+        crate::factory::numbered_fields(crate::fixtures::contract::QuietKit),
         ryo_language::TreesService,
         ryo_language::TreesService,
     );
@@ -403,6 +404,7 @@ fn succeeds() {
     let log = OxcPassLog::default();
     let measured = super::factory::new(
         crate::fixtures::contract::QuietKit,
+        crate::factory::numbered_fields(crate::fixtures::contract::QuietKit),
         ryo_language::SourceTextService::owned(log.clone()),
         ryo_language::TreesService,
     );
@@ -422,6 +424,7 @@ fn flow_uses_its_own_source_reader() {
     let log = OxcPassLog::default();
     let adapter = super::factory::new(
         QuietKit,
+        crate::factory::numbered_fields(QuietKit),
         ryo_language::TreesService,
         ryo_language::SourceTextService::owned(log.clone()),
     );
@@ -453,4 +456,15 @@ fn flow_uses_its_own_source_reader() {
         None,
     );
     assert_eq!(log.completed(), [PointName::from("language.source.prefix")]);
+}
+
+/// Bind the source reader and parser passes to the same recorder.
+fn recording_adapter(log: &OxcPassLog) -> impl SyntaxOutboundPort<OxcPassLog> {
+    let reader = ryo_language::SourceTextService::owned(log.clone());
+    super::factory::new(
+        log.clone(),
+        crate::factory::numbered_fields(log.clone()),
+        reader,
+        ryo_language::TreesService,
+    )
 }

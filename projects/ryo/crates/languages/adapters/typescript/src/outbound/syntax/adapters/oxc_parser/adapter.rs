@@ -53,9 +53,9 @@ use ryo_language::{
 
 /// The Oxc syntax adapter.
 #[derive(Debug)]
-pub(super) struct SyntaxOxcParserAdapter<I, T, F> {
+pub(super) struct SyntaxOxcParserAdapter<I, T, F, R> {
     /// File-level passes sharing the adapter instrument kit.
-    passes: OxcPasses<I>,
+    passes: OxcPasses<I, R>,
     /// Reads the valid UTF-8 prefix for the initial parse.
     source: T,
     /// Reads the same bytes when a lazy control-flow pass requests them.
@@ -290,8 +290,12 @@ fn collect_decoded_for_node(stack: &mut VisitorStack<'_>, kind: AstKind<'_>) {
     }
 }
 
-impl<I: ryo_language::Instruments, T: Trees + Send + Sync, F: Trees + Send + Sync>
-    SyntaxOutboundPort<I> for SyntaxOxcParserAdapter<I, T, F>
+impl<
+    I: ryo_language::Instruments,
+    R: crate::domain::numbered_fields::interface::NumberedFieldsServicePort<Instruments = I>,
+    T: Trees + Send + Sync,
+    F: Trees + Send + Sync,
+> SyntaxOutboundPort<I> for SyntaxOxcParserAdapter<I, T, F, R>
 {
     type Scratch = OxcWalkScratch;
 
@@ -430,11 +434,17 @@ fn project_flow_root(
     projection.root.unwrap_or(NodeIndex(0_u32))
 }
 
-impl<I: ryo_language::Instruments, T: Trees, F: Trees> SyntaxOxcParserAdapter<I, T, F> {
+impl<
+    I: ryo_language::Instruments,
+    R: crate::domain::numbered_fields::interface::NumberedFieldsServicePort<Instruments = I>,
+    T: Trees,
+    F: Trees,
+> SyntaxOxcParserAdapter<I, T, F, R>
+{
     /// Bind all Oxc passes to the kit supplied by the composition root.
-    pub(super) const fn new(instruments: I, source: T, flow_source: F) -> Self {
+    pub(super) const fn new(instruments: I, roles: R, source: T, flow_source: F) -> Self {
         Self {
-            passes: OxcPasses { instruments },
+            passes: OxcPasses { roles, instruments },
             source,
             flow_source,
         }
