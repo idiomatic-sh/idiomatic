@@ -201,6 +201,12 @@ then.findings = [{ rule = 'idiomatic.arch/no-inherent-impls', path = 'src/inboun
 [[scenarios]]
 id = "inbound-and-contract-slots"
 scenario = "Report unfinished inputs, implementation and independent success and refusal rows once each."
+given.files.'src/inbound/use_cases/greet/errors.rs' = '''
+#[derive(Debug, PartialEq, Eq)]
+pub enum GreetError {
+    Failure(compile_error!("TM: define the greet failure variants and their error messages")),
+}
+'''
 given.files.'src/inbound/use_cases/greet/types.rs' = '''
 pub struct GreetRequest {
     pub input: compile_error!("TM: define the request fields for greet"),
@@ -227,6 +233,7 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 '''
 then.only = ["idiomatic.arch/unfilled-scaffold"]
 then.findings = [
+  { rule = "idiomatic.arch/unfilled-scaffold", path = "src/inbound/use_cases/greet/errors.rs", line = 3 },
   { rule = "idiomatic.arch/unfilled-scaffold", path = "src/inbound/use_cases/greet/types.rs", line = 2 },
   { rule = "idiomatic.arch/unfilled-scaffold", path = "src/inbound/use_cases/greet/use_case.rs", line = 1 },
   { rule = "idiomatic.arch/unfilled-scaffold", path = "src/inbound/use_cases/greet/fixtures/contract.rs", line = 5 },

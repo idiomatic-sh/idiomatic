@@ -3154,7 +3154,12 @@ fn build(inputs: compile_error!("TM: specify caller inputs for constructing the 
 }
 '''
 given.files.'src/resources/greeting/show/schemas.rs' = 'compile_error!("TM: implement TryFrom for the checked request");'
-given.files.'src/resources/greeting/show/errors.rs' = 'compile_error!("TM: define ShowError with typed failure variants and error messages");'
+given.files.'src/resources/greeting/show/errors.rs' = '''
+#[derive(Debug, PartialEq)]
+pub enum ShowError {
+    Failure(compile_error!("TM: define the show failure variants and their error messages")),
+}
+'''
 given.files.'src/resources/greeting/show/entry_test.rs' = 'fn subject() { compile_error!("TM: supply typed parts for the workflow under test"); }'
 given.files.'src/resources/greeting/show/schemas_test.rs' = 'fn subject() { compile_error!("TM: convert input through the real schema"); }'
 then.only = ["idiomatic.arch/unfilled-scaffold"]
@@ -3164,7 +3169,7 @@ then.findings = [
   { rule = "idiomatic.arch/unfilled-scaffold", path = "src/resources/greeting/show/composition.rs", line = 1 },
   { rule = "idiomatic.arch/unfilled-scaffold", path = "src/resources/greeting/show/composition.rs", line = 2 },
   { rule = "idiomatic.arch/unfilled-scaffold", path = "src/resources/greeting/show/schemas.rs", line = 1 },
-  { rule = "idiomatic.arch/unfilled-scaffold", path = "src/resources/greeting/show/errors.rs", line = 1 },
+  { rule = "idiomatic.arch/unfilled-scaffold", path = "src/resources/greeting/show/errors.rs", line = 3 },
   { rule = "idiomatic.arch/unfilled-scaffold", path = "src/resources/greeting/show/entry_test.rs", line = 1 },
   { rule = "idiomatic.arch/unfilled-scaffold", path = "src/resources/greeting/show/schemas_test.rs", line = 1 },
 ]

@@ -36,3 +36,21 @@ id = 'missing-errors'
 scenario = 'The required errors declaration is missing.'
 given.files.'src/outbound/ledger/errors.rs' = 'pub enum OtherError { Closed }'
 then.findings = [{ rule = 'errors#template', path = 'src/outbound/ledger/errors.rs' }]
+
+[[scenarios]]
+id = "internal-error"
+scenario = "A crate-private error cannot satisfy the public contract."
+given.files.'src/outbound/ledger/errors.rs' = '''
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum LedgerError { #[error("invalid input")] InvalidInput }
+'''
+then.findings = [{ rule = "errors#template", path = "src/outbound/ledger/errors.rs" }]
+
+[[scenarios]]
+id = "missing-error-derive"
+scenario = "The public enum still needs its error derive after the author supplies the variants."
+given.files.'src/outbound/ledger/errors.rs' = '''
+#[derive(Debug, PartialEq, Eq)]
+pub enum LedgerError { InvalidInput }
+'''
+then.findings = [{ rule = "errors#template", path = "src/outbound/ledger/errors.rs" }]

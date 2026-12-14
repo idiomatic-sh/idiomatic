@@ -3,7 +3,10 @@ why = "The completed error identifies this operation and preserves the reason fo
 content = '''
 //! Failures of {{ resource }} {{ part }}.
 {% if scaffold | default(false) %}
-compile_error!("TM: define {{ part | pascal }}Error with typed failure variants and error messages");
+#[derive(Debug, PartialEq)]
+pub enum {{ part | pascal }}Error {
+    Failure(compile_error!("TM: define the {{ part }} failure variants and their error messages")),
+}
 {% else %}
 #[derive(Debug, thiserror::Error)]
 pub enum {{ part | pascal }}Error {}
@@ -35,3 +38,21 @@ pub enum LocateError { UnknownPoint }
 then.findings = [
   { rule = "errors#template", path = "src/resources/maps/locate/errors.rs" },
 ]
+
+[[scenarios]]
+id = "internal-error"
+scenario = "A crate-private error cannot satisfy the public contract."
+given.files.'src/resources/maps/locate/errors.rs' = '''
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum LocateError { #[error("invalid input")] InvalidInput }
+'''
+then.findings = [{ rule = "errors#template", path = "src/resources/maps/locate/errors.rs" }]
+
+[[scenarios]]
+id = "missing-error-derive"
+scenario = "The public enum still needs its error derive after the author supplies the variants."
+given.files.'src/resources/maps/locate/errors.rs' = '''
+#[derive(Debug, PartialEq, Eq)]
+pub enum LocateError { InvalidInput }
+'''
+then.findings = [{ rule = "errors#template", path = "src/resources/maps/locate/errors.rs" }]
