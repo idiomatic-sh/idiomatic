@@ -88,7 +88,10 @@ const CASES: &[Case<Scenario, &'static str, FixedNamesError>] = &[
 
 /// Verifies `ProjectContract` empty-request resolution, preserved observed entries, and exact manifest absence reasons.
 fn check_project_behavior() {
-    let contract = ProjectContract::new(QuietKit);
+    let contract = ProjectContract::new(
+        QuietKit,
+        ryo_language::author::concepts::files::factory::new(QuietKit),
+    );
     assert!(
         contract.manifests().is_empty(),
         "markdown declares no manifests"

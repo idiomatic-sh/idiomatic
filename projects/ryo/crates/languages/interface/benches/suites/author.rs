@@ -383,7 +383,7 @@ fn build_lossless_scratch(
 fn exercise_author_contract_coverage(file: &FixtureFile) {
     let decoded_svc = AuthorService::decoded();
     let reads = AuthorService::element_reads();
-    let files_svc = ryo_language::FilesService::new(&instrumentation::Off);
+    let files_svc = ryo_language::FilesService::new(instrumentation::Off);
     let name_svc = AuthorService::names();
     let project_ctx = AuthorService::project_context();
     let sym_svc = AuthorService::symbol_table();

@@ -234,6 +234,7 @@ fn build_project<I>(
         impl domain::catalogs::interface::ResolveCatalogs,
         impl domain::links::interface::ResolveLinks,
         impl ryo_language::ProjectContext,
+        impl ryo_language::Files + Send + Sync,
     >,
 >
 where
@@ -259,6 +260,7 @@ where
     ProjectContract::new(
         instruments.clone(),
         ProjectPorts {
+            files: ryo_language::author::concepts::files::factory::new(instruments.clone()),
             manifests: domain::manifests::service::ManifestsService::new(instruments.clone()),
             packages,
             catalogs,

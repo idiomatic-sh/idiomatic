@@ -37,8 +37,14 @@ where
 }
 
 /// Builds the concrete HTML project reader.
-const fn build_project<I>(instruments: I) -> ProjectContract<I> {
-    ProjectContract::new(instruments)
+fn build_project<I>(instruments: I) -> ProjectContract<I, impl ryo_language::Files + Send + Sync>
+where
+    I: Instruments,
+{
+    ProjectContract::new(
+        instruments.clone(),
+        ryo_language::author::concepts::files::factory::new(instruments),
+    )
 }
 
 /// The HTML language, composed over its syntax port: what an edge links to read HTML.

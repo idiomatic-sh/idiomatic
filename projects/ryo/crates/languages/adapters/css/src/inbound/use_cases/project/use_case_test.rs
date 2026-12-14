@@ -27,7 +27,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 /// Verifies empty project resolution and `AbsenceCause::NoManifests` across all 8 manifest relations.
 fn subject((): Input) -> Result<Value, Failure> {
-    let contract = ProjectContract::new(QuietKit);
+    let contract = ProjectContract::new(
+        QuietKit,
+        ryo_language::author::concepts::files::factory::new(QuietKit),
+    );
     let search_scope = ProjectSearchScope::default();
     let given_inventory = GivenProjectInventory::default();
     let observed_entries = ObservedEntries::default();
@@ -43,6 +46,9 @@ fn subject((): Input) -> Result<Value, Failure> {
         notes: &[],
         wanted: &[],
     })?;
+    let primary_is_source =
+        contract.primary_role(SourcePath::from("styles/site.css")) == PrimaryFileRole::Source;
+    let manifest_count = contract.manifests().len();
     let engine = LinkedProject::new(contract, QuietKit);
     let manifest_relations = [
         Relation::PackageDependency,
@@ -57,10 +63,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let all_no_manifests = manifest_relations
         .into_iter()
         .all(|rel| engine.coverage(rel) == Coverage::Absent(AbsenceCause::NoManifests));
-    let primary_is_source =
-        contract.primary_role(SourcePath::from("styles/site.css")) == PrimaryFileRole::Source;
     Ok((
-        contract.manifests().len(),
+        manifest_count,
         resolved.refused.len(),
         all_no_manifests,
         primary_is_source,

@@ -81,12 +81,15 @@ where
 }
 
 /// Builds the concrete Go project reader wired with its manifest reader and notes codec.
-fn build_project<I>(instruments: I) -> ProjectContract<impl ProjectPorts, I>
+fn build_project<I>(
+    instruments: I,
+) -> ProjectContract<impl ProjectPorts, I, impl ryo_language::Files + Send + Sync>
 where
     I: Instruments,
 {
     ProjectContract::new(
         instruments.clone(),
+        ryo_language::author::concepts::files::factory::new(instruments.clone()),
         domain::manifests::service::ManifestsService::new(instruments.clone()),
         LinksService.resolver(instruments.clone()),
         ModulesService.assembler(instruments.clone()),

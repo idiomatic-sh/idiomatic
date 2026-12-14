@@ -138,6 +138,7 @@ fn build_walk<I>(
         impl outbound::format_syntax::interface::FormatSyntaxPort,
         impl outbound::literal_expression::interface::LiteralExpressionPort,
         <PythonSemantics as SemanticProvider<I>>::Builder,
+        impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     >,
 >
 where
@@ -171,7 +172,7 @@ where
                 instruments.clone(),
             ),
             builder,
-            language: domain::language::service::LanguageService::new(instruments.clone()),
+            language: domain::language::factory::new(instruments.clone()),
             settings,
             syntax: ruff_python_parser(
                 settings,
@@ -198,6 +199,7 @@ fn build_project<I>(
     impl outbound::module_context::interface::ModuleContextPort,
     impl outbound::notes::interface::NotesPort,
     I,
+    impl ryo_language::Files + Send + Sync + 'static,
 >
 where
     I: Instruments,
@@ -209,7 +211,7 @@ where
             instruments.clone(),
         ),
         merging: domain::merging::service::MergingService::new(instruments.clone()),
-        language: domain::language::service::LanguageService::new(instruments.clone()),
+        files: ryo_language::author::concepts::files::factory::new(instruments.clone()),
         readers: PythonReaderFactory {
             instruments: instruments.clone(),
         },

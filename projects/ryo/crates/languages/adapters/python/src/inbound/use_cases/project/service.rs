@@ -28,7 +28,7 @@ pub(crate) trait ReaderFactory: Send + Sync {
 }
 
 /// Collaborator ports injected into `ProjectContract::new`.
-pub(crate) struct ProjectPorts<R, C, N, I> {
+pub(crate) struct ProjectPorts<R, C, N, I, F> {
     /// Determines whether the request needs source links.
     pub(crate) manifests: crate::domain::manifests::service::ManifestsService<I>,
     /// Project link resolution over decoded notes.
@@ -38,7 +38,7 @@ pub(crate) struct ProjectPorts<R, C, N, I> {
     /// Groups declarations by manifest directory.
     pub(crate) merging: crate::domain::merging::service::MergingService<I>,
     /// File classification, bound at provider construction.
-    pub(crate) language: crate::domain::language::service::LanguageService<I>,
+    pub(crate) files: F,
     /// Request-scoped manifest reader factory.
     pub(crate) readers: R,
     /// Module context resolver.
@@ -58,8 +58,9 @@ pub(super) struct ReadPackages {
     pub(super) consulted: Vec<ProjectDependency>,
 }
 
-impl<R, C, N, I> ProjectPorts<R, C, N, I>
+impl<R, C, N, I, F> ProjectPorts<R, C, N, I, F>
 where
+    F: ryo_language::Files + Send + Sync,
     R: ReaderFactory,
     I: Instruments,
 {

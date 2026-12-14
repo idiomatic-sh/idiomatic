@@ -53,7 +53,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Runs one `ProjectContract` scenario.
 fn subject(scenario: Input) -> Result<Value, Failure> {
-    let contract = ProjectContract::new(QuietKit);
+    let contract = ProjectContract::new(
+        QuietKit,
+        ryo_language::author::concepts::files::factory::new(QuietKit),
+    );
     let search_scope = ProjectSearchScope::default();
     let given_inventory = GivenProjectInventory::default();
     let observed_entries = ObservedEntries::default();

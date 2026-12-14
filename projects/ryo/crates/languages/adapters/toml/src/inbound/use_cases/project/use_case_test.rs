@@ -25,7 +25,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 /// Verifies empty manifests, preserved observed-entry receipts, and exact absence causes.
 fn subject((): Input) -> Result<Value, Failure> {
-    let contract = ProjectContract::new(crate::fixtures::contract::QuietKit);
+    let contract = ProjectContract::new(
+        crate::fixtures::contract::QuietKit,
+        ryo_language::author::concepts::files::factory::new(crate::fixtures::contract::QuietKit),
+    );
     let observed = vec![
         EntryObservation {
             path: FilePath::from("a.toml".to_owned()),

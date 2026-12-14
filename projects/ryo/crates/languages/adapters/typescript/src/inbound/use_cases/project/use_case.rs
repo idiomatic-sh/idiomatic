@@ -16,9 +16,9 @@ use crate::domain::packages::types::{Fact, PackageSet};
 use crate::outbound::notes::interface::NotesPort;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
-    AbsenceCause, FilePath, Files as _, FilesService, ManifestFile, ManifestName, ManifestReader,
-    NoPerFileProject, PrimaryFileRole, ProjectContext, ProjectError, ProjectRequest, Refused,
-    Resolved, SourcePath, Support, absent, reads_manifests,
+    AbsenceCause, FilePath, ManifestFile, ManifestName, ManifestReader, NoPerFileProject,
+    PrimaryFileRole, ProjectContext, ProjectError, ProjectRequest, Refused, Resolved, SourcePath,
+    Support, absent, reads_manifests,
 };
 
 /// Static dispatch over the manifest adapters of one TypeScript project request.
@@ -39,7 +39,7 @@ pub(crate) trait ManifestReaders: Send + Sync + 'static {
 
 /// Collaborators injected into the TypeScript project use case.
 #[derive(Debug)]
-pub(crate) struct ProjectPorts<R, N, M, P, C, L, X> {
+pub(crate) struct ProjectPorts<R, N, M, P, C, L, X, F> {
     /// Select whether project resolution must link source imports.
     pub(crate) manifests: M,
     /// Assembles package facts from all manifest readers.
@@ -54,6 +54,8 @@ pub(crate) struct ProjectPorts<R, N, M, P, C, L, X> {
     pub(crate) readers: R,
     /// Per-file note codec.
     pub(crate) notes: N,
+    /// Worker-bound manifest classifier.
+    pub(crate) files: F,
 }
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
@@ -72,8 +74,8 @@ impl<I, Ports> ProjectContract<I, Ports> {
     }
 }
 
-impl<I, R, N, M, P, C, L, X> ProjectUseCase
-    for ProjectContract<I, ProjectPorts<R, N, M, P, C, L, X>>
+impl<I, R, N, M, P, C, L, X, F> ProjectUseCase
+    for ProjectContract<I, ProjectPorts<R, N, M, P, C, L, X, F>>
 where
     I: ryo_language::Instruments,
     R: ManifestReaders,
@@ -83,6 +85,7 @@ where
     C: ResolveCatalogs + Send + Sync,
     L: ResolveLinks + Send + Sync,
     X: ProjectContext + Send + Sync,
+    F: ryo_language::Files + Send + Sync,
 {
     type Derived = Linked;
     type PerFile = NoPerFileProject;
@@ -103,7 +106,8 @@ where
                 stringify!(ProjectContract.primary_role)
             )),
             || {
-                FilesService::new(&self.instruments)
+                self.ports
+                    .files
                     .primary_role_from_manifests(path, self.manifests().iter().copied())
             },
         )

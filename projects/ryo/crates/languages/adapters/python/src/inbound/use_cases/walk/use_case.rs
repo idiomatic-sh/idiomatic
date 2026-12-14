@@ -3,7 +3,6 @@
 use super::constants::PYTHON_SOURCE_WORD_COLUMNS;
 use crate::domain::extras::types::Extra;
 use crate::domain::indent_region::constants::INDENT_REGION;
-use crate::domain::language::{interface::Language as _, service::LanguageService};
 use crate::domain::lexical_facts::constants::{BUILTIN_ATTRIBUTES, MODULE_GLOBALS};
 use crate::domain::model::interface::Model as _;
 use crate::domain::model::service::ModelService;
@@ -103,7 +102,7 @@ pub(crate) struct WalkNotes<N, I> {
 }
 
 /// The ports the walk calls, which the edge injects.
-pub(crate) struct WalkPorts<S, N, I, B, F, L, M> {
+pub(crate) struct WalkPorts<S, N, I, B, F, L, M, A> {
     /// Binding writer for unkeyed demands.
     pub(crate) bindings: crate::domain::binding_facts::types::BindingWriter<I>,
     /// Lexical writer for unkeyed demands.
@@ -130,7 +129,7 @@ pub(crate) struct WalkPorts<S, N, I, B, F, L, M> {
     /// The reader for the named indentation relation.
     pub(crate) indentation: crate::domain::indent_region::service::IndentRegionService<I>,
     /// Native file recognition, bound at provider construction.
-    pub(crate) language: LanguageService<I>,
+    pub(crate) language: A,
     /// Classifies type expressions for each batch of string hosts.
     pub(crate) annotations: StringAnnotationsService<I, M>,
     /// The settings the files are read under.
@@ -265,8 +264,9 @@ impl WalkScratch for PythonWalkScratch {
     }
 }
 
-impl<S, N, I, B, F, L, M> WalkUseCase for PythonWalk<WalkPorts<S, N, I, B, F, L, M>>
+impl<S, N, I, B, F, L, M, A> WalkUseCase for PythonWalk<WalkPorts<S, N, I, B, F, L, M, A>>
 where
+    A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     S: SyntaxPort<I> + 'static,
     N: NotesPort + 'static,
     I: Instruments,
@@ -547,8 +547,9 @@ pub(crate) fn fixed_names() -> FixedNames {
     )
 }
 
-impl<S, N, I, B, F, L, M> PythonWalk<WalkPorts<S, N, I, B, F, L, M>>
+impl<S, N, I, B, F, L, M, A> PythonWalk<WalkPorts<S, N, I, B, F, L, M, A>>
 where
+    A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     S: SyntaxPort<I>,
     N: NotesPort,
     I: Instruments,

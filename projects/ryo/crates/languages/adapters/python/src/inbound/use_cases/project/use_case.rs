@@ -2,7 +2,6 @@
 
 use super::service::{ProjectPorts, ReadPackages, ReaderFactory};
 use crate::domain::fact_notes::types::Note;
-use crate::domain::language::interface::Language as _;
 use crate::domain::links::interface::ResolveLinks as _;
 use crate::domain::manifests::interface::{LinksDemand, Manifests as _};
 use crate::domain::project_namespace::interface::ProjectNamespace as _;
@@ -33,13 +32,14 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<R, C, N, I> {
+pub(crate) struct ProjectContract<R, C, N, I, F> {
     /// Injected collaborators for manifest reading, module context, notes, and measurement.
-    ports: ProjectPorts<R, C, N, I>,
+    ports: ProjectPorts<R, C, N, I, F>,
 }
 
-impl<R, C, N, I> ProjectContract<R, C, N, I>
+impl<R, C, N, I, F> ProjectContract<R, C, N, I, F>
 where
+    F: ryo_language::Files + Send + Sync,
     R: ReaderFactory,
     C: ModuleContextPort,
     N: NotesPort,
@@ -47,7 +47,7 @@ where
 {
     /// Builds `ProjectContract` from its injected ports.
     #[must_use = "returns a value that should be used by the caller"]
-    pub(crate) const fn new(ports: ProjectPorts<R, C, N, I>) -> Self {
+    pub(crate) const fn new(ports: ProjectPorts<R, C, N, I, F>) -> Self {
         Self { ports }
     }
 
@@ -163,8 +163,9 @@ fn observed_presence(
     }
 }
 
-impl<R, C, N, I> PerFileProject for ProjectContract<R, C, N, I>
+impl<R, C, N, I, F> PerFileProject for ProjectContract<R, C, N, I, F>
 where
+    F: ryo_language::Files + Send + Sync,
     R: ReaderFactory,
     C: ModuleContextPort,
     N: NotesPort,
@@ -283,8 +284,9 @@ where
     }
 }
 
-impl<R, C, N, I> ProjectUseCase for ProjectContract<R, C, N, I>
+impl<R, C, N, I, F> ProjectUseCase for ProjectContract<R, C, N, I, F>
 where
+    F: ryo_language::Files + Send + Sync,
     R: ReaderFactory,
     C: ModuleContextPort,
     N: NotesPort,
@@ -308,7 +310,11 @@ where
                 stringify!(::),
                 stringify!(ProjectContract.primary_role)
             )),
-            || self.ports.language.primary_role(path, self.manifests()),
+            || {
+                self.ports
+                    .files
+                    .primary_role_from_manifests(path, self.manifests().iter().copied())
+            },
         )
     }
 
@@ -497,8 +503,9 @@ where
 /// Compile each manifest dispatch against the Python project model.
 pub(crate) struct PythonManifests;
 
-impl<R, C, N, I> ryo_language::ManifestPlan<ProjectContract<R, C, N, I>> for PythonManifests
+impl<R, C, N, I, F> ryo_language::ManifestPlan<ProjectContract<R, C, N, I, F>> for PythonManifests
 where
+    F: ryo_language::Files + Send + Sync,
     R: ReaderFactory,
     C: ModuleContextPort,
     N: NotesPort,

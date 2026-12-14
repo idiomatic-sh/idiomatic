@@ -1,7 +1,10 @@
 //! The names of the `language` concept: the file names the language reads, text that came from disk.
 
+/// The extension of a Python source module.
+pub(crate) const EXTENSION: &str = ".py";
+
 /// The endings of the paths of Python files: modules, stubs and the modules Windows runs without a console.
-pub(crate) const EXTENSIONS: [&str; 3] = [".py", ".pyi", ".pyw"];
+pub(crate) const EXTENSIONS: [&str; 3] = [EXTENSION, ".pyi", ".pyw"];
 
 /// Extension identifying Python type stub files, without leading dot.
 pub(crate) const STUB_EXTENSION: &str = "pyi";

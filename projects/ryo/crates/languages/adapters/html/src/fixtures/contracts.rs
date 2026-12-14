@@ -25,8 +25,11 @@ pub(crate) fn walk() -> HtmlWalk<WalkPorts<impl SyntaxPort, QuietKit>, QuietKit>
 
 /// The `project` use case for HTML.
 #[must_use = "returns the HTML project contract instance"]
-pub(crate) const fn project() -> ProjectContract<QuietKit> {
-    ProjectContract::new(QuietKit)
+pub(crate) fn project() -> ProjectContract<QuietKit, impl ryo_language::Files + Send + Sync> {
+    ProjectContract::new(
+        QuietKit,
+        ryo_language::author::concepts::files::factory::new(QuietKit),
+    )
 }
 
 /// Real parser with both document and token readers bound to the quiet fixture kit.

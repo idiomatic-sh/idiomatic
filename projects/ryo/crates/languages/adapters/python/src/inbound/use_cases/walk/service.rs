@@ -548,9 +548,11 @@ impl<I: Instruments> Fillers for PythonWalk<I> {
     }
 }
 
-impl<S, N, I, B, F, L, M> ryo_language::SyntaxRenderer<PythonWalk<WalkPorts<S, N, I, B, F, L, M>>>
-    for PythonWalk<WalkPorts<S, N, I, B, F, L, M>>
+impl<S, N, I, B, F, L, M, A>
+    ryo_language::SyntaxRenderer<PythonWalk<WalkPorts<S, N, I, B, F, L, M, A>>>
+    for PythonWalk<WalkPorts<S, N, I, B, F, L, M, A>>
 where
+    A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     S: SyntaxPort<I> + 'static,
     N: NotesPort + 'static,
     I: Instruments,
@@ -574,8 +576,9 @@ where
     }
 }
 
-impl<S, N, I, B, F, L, M> Fillers for PythonWalk<WalkPorts<S, N, I, B, F, L, M>>
+impl<S, N, I, B, F, L, M, A> Fillers for PythonWalk<WalkPorts<S, N, I, B, F, L, M, A>>
 where
+    A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     S: SyntaxPort<I> + 'static,
     N: NotesPort + 'static,
     I: Instruments,

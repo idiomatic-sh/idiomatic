@@ -28,7 +28,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 /// Exercises `ProjectContract` on an empty and observed-entry request, and verifies all 8 manifest relations report `NoManifests`.
 fn subject((): Input) -> Result<Value, Failure> {
-    let language = ProjectContract::new(QuietKit);
+    let language = ProjectContract::new(
+        QuietKit,
+        ryo_language::author::concepts::files::factory::new(QuietKit),
+    );
     assert_eq!(
         language.primary_role(SourcePath::from("index.html")),
         PrimaryFileRole::Source,
@@ -65,6 +68,7 @@ fn subject((): Input) -> Result<Value, Failure> {
         observed.as_slice(),
         "observed entries must be preserved in order"
     );
+    let manifest_count = language.manifests().len();
     let linked_project = LinkedProject::new(language, QuietKit);
     let manifest_relations = [
         Relation::PackageDependency,
@@ -83,7 +87,7 @@ fn subject((): Input) -> Result<Value, Failure> {
         all_no_manifests,
         "all 8 manifest relations must report AbsenceCause::NoManifests"
     );
-    Ok(language.manifests().len()
+    Ok(manifest_count
         + resolved.refused.len()
         + resolved.consulted.len()
         + resolved.unlisted.len())

@@ -14,8 +14,11 @@ pub(crate) fn walk() -> JsonWalk<WalkPorts<impl SyntaxPort<QuietKit>, QuietKit>,
 
 /// The `project` use case for JSON.
 #[must_use = "builds the concrete JSON project reader for crate unit tests"]
-pub(crate) const fn project() -> ProjectContract<QuietKit> {
-    ProjectContract::new(QuietKit)
+pub(crate) fn project() -> ProjectContract<QuietKit, impl ryo_language::Files + Send + Sync> {
+    ProjectContract::new(
+        QuietKit,
+        ryo_language::author::concepts::files::factory::new(QuietKit),
+    )
 }
 
 /// Real JSON parser with the fixture kit bound to its source reader.

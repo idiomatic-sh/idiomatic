@@ -5,9 +5,9 @@
 use super::fixtures;
 use super::fixtures::support::fake_contract;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::language::{interface::Language as _, service::LanguageService};
 use crate::fixtures::projects::notes_of;
 use ryo_language::project::interface::ProjectUseCase as _;
+use ryo_language::walk::interface::LanguageServicePort as _;
 use ryo_language::{
     ByteSlice, Bytes, FilePath, GivenProjectInventory, ManifestFile, ManifestText, ObservedEntries,
     ProjectError, ProjectRequest, ProjectSearchScope, Recognition, Relation, Repository, RootPath,
@@ -30,6 +30,8 @@ enum Ask {
     Files(&'static [(&'static str, &'static str)], Asked),
     /// One scenario of the contract's fixtures, which runs the contract over inputs of its own.
     Scenario(Scenario),
+    /// Classify an explicit input using the production manifest registry.
+    PrimaryRole(&'static str),
 }
 
 /// What a row observed.
@@ -40,6 +42,8 @@ enum Answer {
     Counts(usize, usize, usize, usize),
     /// What a scenario observed, each check in order, joined by `|`.
     Observed(&'static str),
+    /// The primary role for an explicitly selected file.
+    Role(ryo_language::PrimaryFileRole),
 }
 
 type Input = Ask;
@@ -158,11 +162,70 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Ask::Scenario(Scenario::PrunedEntries),
         expect: Expect::Value(Answer::Observed("0|true|0|true")),
     },
+    Case {
+        name: CaseName("explicit_root_manifest"),
+        word: Word::Succeeds,
+        input: || Ask::PrimaryRole("pyproject.toml"),
+        expect: Expect::Value(Answer::Role(ryo_language::PrimaryFileRole::Configuration)),
+    },
+    Case {
+        name: CaseName("explicit_nested_manifest"),
+        word: Word::Succeeds,
+        input: || Ask::PrimaryRole("pkg/pyproject.toml"),
+        expect: Expect::Value(Answer::Role(ryo_language::PrimaryFileRole::Configuration)),
+    },
+    Case {
+        name: CaseName("explicit_alternative_manifest"),
+        word: Word::Succeeds,
+        input: || Ask::PrimaryRole("Pipfile"),
+        expect: Expect::Value(Answer::Role(ryo_language::PrimaryFileRole::Configuration)),
+    },
+    Case {
+        name: CaseName("explicit_source_module"),
+        word: Word::Succeeds,
+        input: || Ask::PrimaryRole("invalid.py"),
+        expect: Expect::Value(Answer::Role(ryo_language::PrimaryFileRole::Source)),
+    },
+    Case {
+        name: CaseName("explicit_explicit_text"),
+        word: Word::Succeeds,
+        input: || Ask::PrimaryRole("input.txt"),
+        expect: Expect::Value(Answer::Role(ryo_language::PrimaryFileRole::Source)),
+    },
+    Case {
+        name: CaseName("explicit_stub"),
+        word: Word::Succeeds,
+        input: || Ask::PrimaryRole("module.pyi"),
+        expect: Expect::Value(Answer::Role(ryo_language::PrimaryFileRole::Source)),
+    },
+    Case {
+        name: CaseName("explicit_manifest_with_suffix"),
+        word: Word::Succeeds,
+        input: || Ask::PrimaryRole("pyproject.toml.py"),
+        expect: Expect::Value(Answer::Role(ryo_language::PrimaryFileRole::Source)),
+    },
+    Case {
+        name: CaseName("explicit_unrelated_toml"),
+        word: Word::Succeeds,
+        input: || Ask::PrimaryRole("other.toml"),
+        expect: Expect::Value(Answer::Role(ryo_language::PrimaryFileRole::Source)),
+    },
+    Case {
+        name: CaseName("explicit_unregistered_lockfile"),
+        word: Word::Succeeds,
+        input: || Ask::PrimaryRole("poetry.lock"),
+        expect: Expect::Value(Answer::Role(ryo_language::PrimaryFileRole::Source)),
+    },
 ];
 
 /// Runs the contract over the row's files, or the scenario the row names.
 fn subject(ask: Input) -> Result<Value, Failure> {
     let (files, asked) = match ask {
+        Ask::PrimaryRole(path) => {
+            return Ok(Answer::Role(
+                crate::fixtures::contracts::project().primary_role(SourcePath::from(path)),
+            ));
+        }
         Ask::Files(files, asked) => (files, asked),
         Ask::Scenario(given) => return Ok(Answer::Observed(scenario(given))),
     };
@@ -171,13 +234,10 @@ fn subject(ask: Input) -> Result<Value, Failure> {
     let given_inventory = GivenProjectInventory::default();
     let observed_entries = ObservedEntries::default();
     let root = RootPath::from(String::new());
+    let language = crate::domain::language::factory::new(crate::fixtures::contract::QuietKit);
     let manifests: Vec<ManifestFile> = files
         .iter()
-        .filter(|(path, _)| {
-            LanguageService::new(crate::fixtures::contract::QuietKit)
-                .recognizes(SourcePath::from(*path))
-                == Recognition::Declines
-        })
+        .filter(|(path, _)| language.recognizes(SourcePath::from(*path)) == Recognition::Declines)
         .map(|(path, text)| ManifestFile {
             path: FilePath::from((*path).to_owned()),
             text: ManifestText::from((*text).to_owned()),

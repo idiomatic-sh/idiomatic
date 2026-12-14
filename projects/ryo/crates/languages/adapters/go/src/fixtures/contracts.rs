@@ -15,6 +15,7 @@ pub(crate) fn walk() -> GoWalk<WalkPorts<impl SyntaxPort, impl NotesPort, QuietK
 
 /// The `project` use case over the language's real outbound adapters.
 #[must_use = "builds the concrete Go project reader for crate unit tests"]
-pub(crate) fn project() -> ProjectContract<impl ProjectPorts, QuietKit> {
+pub(crate) fn project()
+-> ProjectContract<impl ProjectPorts, QuietKit, impl ryo_language::Files + Send + Sync> {
     crate::build_project(QuietKit)
 }

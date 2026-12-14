@@ -1,8 +1,8 @@
 //! Native path recognition and file classification.
 
 use super::constants::EXTENSIONS;
-use super::interface::Language;
 use super::types::PythonFileKind;
+use ryo_language::walk::interface::LanguageServicePort;
 use ryo_language::{Recognition, SourcePath};
 
 impl From<SourcePath<'_>> for PythonFileKind {
@@ -30,20 +30,20 @@ fn reads(path: SourcePath<'_>) -> Recognition {
 
 /// Native file classification measured by the kit bound when linking the provider.
 #[derive(Debug)]
-pub(crate) struct LanguageService<I> {
+pub(super) struct LanguageService<I> {
     /// The provider's measuring kit.
     instruments: I,
 }
 
-impl<I> LanguageService<I> {
+impl<I: ryo_language::Instruments> LanguageService<I> {
     /// Binds the kit once for all path queries.
     #[must_use = "returns the language service"]
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> Language for LanguageService<I> {
+impl<I: ryo_language::Instruments> LanguageServicePort for LanguageService<I> {
     fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
         let start = self
             .instruments
@@ -55,17 +55,5 @@ impl<I: ryo_language::Instruments> Language for LanguageService<I> {
         let answer = reads(path);
         self.instruments.leave(start, &[]);
         answer
-    }
-
-    fn primary_role(
-        &self,
-        path: SourcePath<'_>,
-        manifests: &[ryo_language::ManifestName],
-    ) -> ryo_language::PrimaryFileRole {
-        ryo_language::Files::primary_role_from_manifests(
-            &ryo_language::FilesService::new(&self.instruments),
-            path,
-            manifests.iter().copied(),
-        )
     }
 }

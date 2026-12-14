@@ -82,6 +82,7 @@ pub(crate) fn walk() -> PythonWalk<
         impl FormatSyntaxPort,
         impl LiteralExpressionPort,
         <crate::types::PythonSemantics as crate::types::SemanticProvider<QuietKit>>::Builder,
+        impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     >,
 > {
     let settings = PythonParserSettings::default();
@@ -110,7 +111,7 @@ pub(crate) fn walk() -> PythonWalk<
                 QuietKit,
             ),
             builder,
-            language: crate::domain::language::service::LanguageService::new(QuietKit),
+            language: crate::domain::language::factory::new(QuietKit),
             settings,
             syntax: ruff_python_parser(settings, QuietKit, crate::node_fields(QuietKit)),
             notes: WalkNotes {
@@ -135,7 +136,7 @@ pub(crate) fn project() -> impl ProjectUseCase<Derived = crate::domain::links::t
             QuietKit,
         ),
         merging: crate::domain::merging::service::MergingService::new(QuietKit),
-        language: crate::domain::language::service::LanguageService::new(QuietKit),
+        files: ryo_language::author::concepts::files::factory::new(QuietKit),
         readers: AllReaders,
         module_context: filesystem(QuietKit),
         notes: postcard(QuietKit),

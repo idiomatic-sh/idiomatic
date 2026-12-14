@@ -24,11 +24,11 @@ use crate::outbound::notes::errors::NotesError;
 use crate::outbound::notes::interface::NotesPort;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
-    AbsenceCause, AnalyzedSource, FilePackage, FilePath, Files as _, FilesService,
-    ManifestDiagnostic, ManifestName, ManifestReader, ModuleIdentity, NoPerFileProject,
-    PackageDependency, PrimaryFileRole, ProjectContext as _, ProjectContextService, ProjectError,
-    ProjectNamespaceMembership, ProjectRequest, Refused, Resolved, SourceDependency, SourcePath,
-    Support, ToolMessage, WorkspaceMember, absent, reads_manifests,
+    AbsenceCause, AnalyzedSource, FilePackage, FilePath, ManifestDiagnostic, ManifestName,
+    ManifestReader, ModuleIdentity, NoPerFileProject, PackageDependency, PrimaryFileRole,
+    ProjectContext as _, ProjectContextService, ProjectError, ProjectNamespaceMembership,
+    ProjectRequest, Refused, Resolved, SourceDependency, SourcePath, Support, ToolMessage,
+    WorkspaceMember, absent, reads_manifests,
 };
 
 /// Environment trait bundling Go's outbound ports for `ProjectContract`.
@@ -46,7 +46,7 @@ pub(crate) trait ProjectPorts: Send + Sync {
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
 #[derive(Debug)]
-pub(crate) struct ProjectContract<P, I> {
+pub(crate) struct ProjectContract<P, I, F> {
     /// Source link demand and declared project basenames.
     manifests: ManifestsService<I>,
     /// Project link resolution over decoded notes.
@@ -57,16 +57,20 @@ pub(crate) struct ProjectContract<P, I> {
     instruments: I,
     /// Injected collaborators for manifest reading and per-file notes decoding.
     ports: P,
+    /// Worker-bound manifest classifier.
+    files: F,
 }
 
-impl<P, I: ryo_language::Instruments> ProjectContract<P, I>
+impl<P, I: ryo_language::Instruments, F> ProjectContract<P, I, F>
 where
     P: ProjectPorts,
+    F: ryo_language::Files + Send + Sync,
 {
     /// Builds `ProjectContract` over the injected `ports`.
     #[must_use = "returns the constructed Go ProjectContract"]
     pub(crate) const fn new(
         instruments: I,
+        files: F,
         manifests: ManifestsService<I>,
         links: LinkResolver<I>,
         assembler: ModuleAssembler<I>,
@@ -78,6 +82,7 @@ where
             assembler,
             instruments,
             ports,
+            files,
         }
     }
 
@@ -124,9 +129,10 @@ where
     }
 }
 
-impl<P, I: ryo_language::Instruments> ProjectUseCase for ProjectContract<P, I>
+impl<P, I: ryo_language::Instruments, F> ProjectUseCase for ProjectContract<P, I, F>
 where
     P: ProjectPorts,
+    F: ryo_language::Files + Send + Sync,
 {
     type Derived = Linked;
     type PerFile = NoPerFileProject;
@@ -147,7 +153,7 @@ where
                 stringify!(ProjectContract.primary_role)
             )),
             || {
-                FilesService::new(&self.instruments)
+                self.files
                     .primary_role_from_manifests(path, self.manifests().iter().copied())
             },
         )
@@ -252,9 +258,10 @@ where
 /// Compile each manifest dispatch against the Go project model.
 pub(crate) struct GoManifests;
 
-impl<P, I> ryo_language::ManifestPlan<ProjectContract<P, I>> for GoManifests
+impl<P, I, F> ryo_language::ManifestPlan<ProjectContract<P, I, F>> for GoManifests
 where
     P: ProjectPorts,
+    F: ryo_language::Files + Send + Sync,
     I: ryo_language::Instruments,
 {
     type AnalyzedSource = AnalyzedSourceItem;

@@ -33,10 +33,14 @@ where
 
 /// Builds a `ProjectContract` over `ManifestReadingFake` and `postcard`.
 #[must_use = "constructs a ProjectContract over ManifestReadingFake for unit tests"]
-pub(crate) fn fake_project()
--> ProjectContract<impl ProjectPorts, crate::fixtures::contract::QuietKit> {
+pub(crate) fn fake_project() -> ProjectContract<
+    impl ProjectPorts,
+    crate::fixtures::contract::QuietKit,
+    impl ryo_language::Files + Send + Sync,
+> {
     ProjectContract::new(
         crate::fixtures::contract::QuietKit,
+        ryo_language::author::concepts::files::factory::new(crate::fixtures::contract::QuietKit),
         crate::domain::manifests::service::ManifestsService::new(
             crate::fixtures::contract::QuietKit,
         ),

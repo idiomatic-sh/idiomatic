@@ -23,6 +23,9 @@ pub(crate) fn walk() -> MarkdownWalk<WalkPorts<impl SyntaxPort<QuietKit>, QuietK
 
 /// The `project` use case for crate unit tests.
 #[must_use = "builds the concrete Markdown project reader for crate unit tests"]
-pub(crate) const fn project() -> ProjectContract<QuietKit> {
-    ProjectContract::new(QuietKit)
+pub(crate) fn project() -> ProjectContract<QuietKit, impl ryo_language::Files + Send + Sync> {
+    ProjectContract::new(
+        QuietKit,
+        ryo_language::author::concepts::files::factory::new(QuietKit),
+    )
 }

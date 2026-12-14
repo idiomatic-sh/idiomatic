@@ -90,6 +90,7 @@ pub(in crate::inbound::use_cases::project) fn pep_contract() -> ProjectContract<
     impl crate::outbound::module_context::interface::ModuleContextPort,
     impl crate::outbound::notes::interface::NotesPort,
     QuietKit,
+    impl ryo_language::Files + Send + Sync + 'static,
 > {
     ProjectContract::new(ProjectPorts {
         manifests: crate::domain::manifests::service::ManifestsService::new(QuietKit),
@@ -98,7 +99,7 @@ pub(in crate::inbound::use_cases::project) fn pep_contract() -> ProjectContract<
             QuietKit,
         ),
         merging: crate::domain::merging::service::MergingService::new(QuietKit),
-        language: crate::domain::language::service::LanguageService::new(QuietKit),
+        files: ryo_language::author::concepts::files::factory::new(QuietKit),
         readers: PepReaders,
         module_context: filesystem(QuietKit),
         notes: postcard(QuietKit),
@@ -112,6 +113,7 @@ pub(in crate::inbound::use_cases::project) fn fake_contract() -> ProjectContract
     impl crate::outbound::module_context::interface::ModuleContextPort,
     impl crate::outbound::notes::interface::NotesPort,
     QuietKit,
+    impl ryo_language::Files + Send + Sync + 'static,
 > {
     ProjectContract::new(ProjectPorts {
         manifests: crate::domain::manifests::service::ManifestsService::new(QuietKit),
@@ -120,7 +122,7 @@ pub(in crate::inbound::use_cases::project) fn fake_contract() -> ProjectContract
             QuietKit,
         ),
         merging: crate::domain::merging::service::MergingService::new(QuietKit),
-        language: crate::domain::language::service::LanguageService::new(QuietKit),
+        files: ryo_language::author::concepts::files::factory::new(QuietKit),
         readers: FakeReaders,
         module_context: filesystem(QuietKit),
         notes: postcard(QuietKit),
@@ -134,6 +136,7 @@ pub(in crate::inbound::use_cases::project) fn empty_contract() -> ProjectContrac
     impl crate::outbound::module_context::interface::ModuleContextPort,
     impl crate::outbound::notes::interface::NotesPort,
     QuietKit,
+    impl ryo_language::Files + Send + Sync + 'static,
 > {
     ProjectContract::new(ProjectPorts {
         manifests: crate::domain::manifests::service::ManifestsService::new(QuietKit),
@@ -142,7 +145,7 @@ pub(in crate::inbound::use_cases::project) fn empty_contract() -> ProjectContrac
             QuietKit,
         ),
         merging: crate::domain::merging::service::MergingService::new(QuietKit),
-        language: crate::domain::language::service::LanguageService::new(QuietKit),
+        files: ryo_language::author::concepts::files::factory::new(QuietKit),
         readers: EmptyReaders,
         module_context: filesystem(QuietKit),
         notes: postcard(QuietKit),

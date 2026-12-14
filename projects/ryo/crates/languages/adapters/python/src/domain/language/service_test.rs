@@ -1,7 +1,7 @@
 //! The `language` service's cases.
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::language::{interface::Language as _, service::LanguageService};
+use ryo_language::walk::interface::LanguageServicePort as _;
 
 /// A path.
 type Input = &'static str;
@@ -38,7 +38,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(path: Input) -> Value {
-    LanguageService::new(crate::fixtures::contract::QuietKit)
+    super::factory::new(crate::fixtures::contract::QuietKit)
         .recognizes(ryo_language::SourcePath::from(path))
         == ryo_language::Recognition::Reads
 }
@@ -46,48 +46,4 @@ fn subject(path: Input) -> Value {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
-    run(CHECKS, Word::Succeeds, |check| {
-        check();
-        Ok(())
-    });
 }
-
-fn explicit_primary_roles_distinguish_configuration_from_language_source() {
-    let language = LanguageService::new(crate::fixtures::contract::QuietKit);
-    for path in ["pyproject.toml", "pkg/pyproject.toml", "Pipfile"] {
-        assert_eq!(
-            language.primary_role(
-                ryo_language::SourcePath::from(path),
-                &[
-                    ryo_language::ManifestName::literal(b"Pipfile"),
-                    ryo_language::ManifestName::literal(b"pyproject.toml")
-                ]
-            ),
-            ryo_language::PrimaryFileRole::Configuration
-        );
-    }
-    for path in [
-        "invalid.py",
-        "input.txt",
-        "module.pyi",
-        "pyproject.toml.py",
-        "other.toml",
-        "poetry.lock",
-    ] {
-        assert_eq!(
-            language.primary_role(
-                ryo_language::SourcePath::from(path),
-                &[ryo_language::ManifestName::literal(b"pyproject.toml")]
-            ),
-            ryo_language::PrimaryFileRole::Source
-        );
-    }
-}
-
-/// Each check below states its own source and asserts its own outcome.
-const CHECKS: &[Case<fn(), (), ()>] = &[Case {
-    name: CaseName("explicit_primary_roles_distinguish_configuration_from_language_source"),
-    word: Word::Succeeds,
-    input: || explicit_primary_roles_distinguish_configuration_from_language_source,
-    expect: Expect::Value(()),
-}];
