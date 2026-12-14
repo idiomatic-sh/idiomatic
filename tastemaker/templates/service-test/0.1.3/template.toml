@@ -15,6 +15,7 @@ compile_error!("TM: import the production contract as {{ part | pascal }}Service
 
 // Compare returned values directly. For a command returning (), inject a sink that
 // updates the probe on success. Pass the service first and the same probe second.
+// use std::cell::Cell;
 // let probe = Cell::new(0);
 // check(&mut super::factory::new(kit, &mut Sink(&probe)), &probe);
 // fn check(service: &mut impl {{ part | pascal }}ServicePort, seen: &Cell<usize>) {
