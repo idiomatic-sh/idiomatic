@@ -24,7 +24,7 @@ fn subject(path: Input) -> Value {
 fn succeeds() {
     check(&super::super::super::factory::new(
         QuietKit,
-        crate::domain::manifests::factory::new(QuietKit),
+        super::super::KeepPrimary,
     ));
     run(CASES, Word::Succeeds, |path| Ok(subject(path)));
 }
