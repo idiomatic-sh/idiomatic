@@ -27,6 +27,16 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Share an immutable factory result between service tests · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [cd4074285](https://github.com/idiomatic-sh/idiomatic/commit/cd4074285) on [#951](https://github.com/idiomatic-sh/idiomatic/pull/951). The shared service-contract-test rule follows a direct immutable constructor result to a single borrowed checker input. The shared spec, six crate specs, kernel discovery and lock file carry the rule. The root manifest stays unchanged. |
+| Local | The two valid binding scenarios failed before the fix. Opus identified a macro shadow and a field label misclassified as a binding. Both reproduced. TM now passes all 141 rule scenarios and validated all nine updated specs. A fresh six-crate render preserved author edits in 20 factory files on regeneration. |
+| Boundaries | Reassignment, wrong constructors, substitutions, inactive and nested checks, shadowing and constant answers cannot prove coverage. Use the borrowed check before a statement macro receives the subject. A macro can introduce a binding. Checks with an observer still require the paired inline constructor. |
+| Workspace | TM found 9,175 violations (16 net cleared since #951, 6,076 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 16 findings and added 0. Suppressions moved from 33 to 33. All 16 were Rust service contract proofs. The final shorthand shadow scenario and ledger entry added after the scan change no query or application code. |
+| Remote | [#951 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49382411559) is still running. No migration PR has merged. Keep the provider timing regression on #942 open. |
+
 ### Bind parser readers and grammar operations in the language contract · 2026-12-14
 
 | Evidence | Result |
