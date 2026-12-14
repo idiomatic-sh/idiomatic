@@ -3,7 +3,7 @@
 use crate::domain::file_view::types::{MarkdownFile, MarkdownSyntax, SectionedFile};
 use crate::domain::labels::types::Defined;
 use crate::domain::model::types::{Holding, Sections};
-use ryo_language::{NodeId, Position};
+use ryo_language::Position;
 
 /// Operations computing section nesting and semantic ownership over a walked Markdown file.
 pub(crate) trait WalkedModelServicePort<I: ryo_language::Instruments>:
@@ -16,8 +16,8 @@ pub(crate) trait WalkedModelServicePort<I: ryo_language::Instruments>:
     fn holding(&self, syntax: &MarkdownSyntax<'_, I>, sections: &Sections, at: Position)
     -> Holding;
 
-    /// Returns the owning node id of `at` (holding section heading or document root).
-    fn owner(&self, syntax: &MarkdownSyntax<'_, I>, sections: &Sections, at: Position) -> NodeId;
+    /// Return the owning heading or root position. The writer encodes both row IDs with one codec.
+    fn owner(&self, syntax: &MarkdownSyntax<'_, I>, sections: &Sections, at: Position) -> Position;
 
     /// Returns what the construct at `at` defines (section, label, or nothing).
     fn defined<'a>(&self, syntax: &MarkdownSyntax<'a, I>, at: Position) -> Defined<'a>;

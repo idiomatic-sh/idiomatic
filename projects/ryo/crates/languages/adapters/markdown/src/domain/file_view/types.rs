@@ -165,7 +165,8 @@ pub(crate) struct MarkdownScratch {
 /// What the library decoded of the tokens of the file in hand, by where each token is. It is kept beside the file tree, which holds
 /// every token as it is written, so the text the engine reads of a token is what the file says and what the library decoded is
 /// what a filler asks for.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default)]
+#[cfg_attr(test, derive(PartialEq, Eq))]
 pub(crate) struct Decodings {
     /// Where each decoded token's text is in `text`, by the token's first and last byte.
     pub(crate) places: HashMap<TokenSpan, TextSlice>,

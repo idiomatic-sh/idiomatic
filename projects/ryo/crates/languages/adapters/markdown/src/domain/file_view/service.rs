@@ -21,23 +21,23 @@ use ryo_language::{
 pub(super) struct FileViewService<I, C, T> {
     /// Worker instrumentation.
     instruments: I,
-    /// Worker-bound cells operations.
-    cells: C,
+    /// The worker's encoding for node and owner columns.
+    node_id: C,
     /// Worker-bound targets operations.
     targets: T,
 }
 
 impl<
     I: ryo_language::Instruments,
-    C: ryo_language::Cells + Clone + Send + Sync + 'static,
+    C: Fn(ryo_language::FileId, Position) -> NodeId + Clone + Send + Sync + 'static,
     T: ryo_language::Targets + Clone + Send + Sync + 'static,
 > FileViewService<I, C, T>
 {
     /// Retain the selected inputs across files.
-    pub(super) const fn new(instruments: I, cells: C, targets: T) -> Self {
+    pub(super) const fn new(instruments: I, node_id: C, targets: T) -> Self {
         Self {
             instruments,
-            cells,
+            node_id,
             targets,
         }
     }
@@ -45,7 +45,7 @@ impl<
 
 impl<
     I: ryo_language::Instruments,
-    C: ryo_language::Cells + Clone + Send + Sync + 'static,
+    C: Fn(ryo_language::FileId, Position) -> NodeId + Clone + Send + Sync + 'static,
     T: ryo_language::Targets + Clone + Send + Sync + 'static,
 > FileViewServicePort<I> for FileViewService<I, C, T>
 {
@@ -116,7 +116,7 @@ impl<
     }
 
     fn node_cell(&self, syntax: &MarkdownSyntax<'_, I>, at: Position) -> NodeId {
-        self.cells.node_id(syntax.file, at)
+        (self.node_id)(syntax.file, at)
     }
 
     fn word(&self, words: &mut Dictionary<I>, text: NameText<'_>) -> Symbol {

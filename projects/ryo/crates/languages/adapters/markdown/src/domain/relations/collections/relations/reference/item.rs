@@ -69,7 +69,7 @@ where
                     );
                     rows.write(ReferenceRow {
                         occurrence: self.view.node_cell(&syntax, id),
-                        owner: self.model.owner(&syntax, sections, id),
+                        owner: self.view.node_cell(&syntax, self.model.owner(&syntax, sections, id)),
                         target: self.view.word(words, NameText::from(text.0.as_str())),
                         file: syntax.file,
                         span: self.view.span_at(&syntax, id),

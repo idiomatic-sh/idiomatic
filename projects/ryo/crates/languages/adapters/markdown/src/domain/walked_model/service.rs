@@ -8,7 +8,7 @@ use crate::domain::labels::types::{Defined, LabelText};
 use crate::domain::model::types::{Holding, Section, SectionPlace, Sections, Up};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
-use ryo_language::{NodeId, Position, TreeRead as _};
+use ryo_language::{Position, TreeRead as _};
 
 /// Section operations for the current worker.
 #[derive(Clone, Debug)]
@@ -31,6 +31,7 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort<I>> WalkedModelService
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
+                // Keep the original point name for recorded replays after moving settlement.
                 stringify!(FileViews.settle)
             )));
         sections.0.clear();
@@ -123,10 +124,10 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort<I>> WalkedModelService
         Holding::Document
     }
 
-    fn owner(&self, syntax: &MarkdownSyntax<'_, I>, sections: &Sections, at: Position) -> NodeId {
+    fn owner(&self, syntax: &MarkdownSyntax<'_, I>, sections: &Sections, at: Position) -> Position {
         match self.holding(syntax, sections, at) {
-            Holding::Section(section) => self.view.node_cell(syntax, section.heading),
-            Holding::Document => self.view.node_cell(syntax, Position::from(0_u32)),
+            Holding::Section(section) => section.heading,
+            Holding::Document => Position::from(0_u32),
         }
     }
 

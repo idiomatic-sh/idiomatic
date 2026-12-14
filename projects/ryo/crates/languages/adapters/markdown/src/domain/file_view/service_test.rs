@@ -7,6 +7,7 @@ use super::types::{
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
+use crate::domain::relations::collections::relations::fixtures::contract::{Source, check_with};
 use crate::domain::syntax::service::{field_bits, kind_bits};
 use crate::domain::syntax::types::Level;
 use crate::domain::syntax::types::{Field, Kind};
@@ -15,7 +16,7 @@ use ryo_language::{
     ByteSlice, Count, FileId, FileTree, NameText, Offset, Position, SourcePath, TreeWrite as _,
     finished, writer,
 };
-use ryo_language::{ByteSpan, Dictionary, NodeId, Symbol};
+use ryo_language::{ByteSpan, Cells as _, CellsService, Dictionary, NodeId, Symbol};
 use std::borrow::Cow;
 use std::sync::{
     Arc,
@@ -187,17 +188,18 @@ fn succeeds() {
     );
     check(&super::factory::new(
         QuietKit,
-        ryo_language::CellsService,
+        tagged_node,
         ryo_language::TargetsService,
     ));
     let targets = ObservedTargets::default();
-    check(&super::factory::new(
-        QuietKit,
-        ryo_language::CellsService,
-        targets.clone(),
-    ));
+    check(&super::factory::new(QuietKit, tagged_node, targets.clone()));
     assert_eq!(targets.0.load(Ordering::Relaxed), 1);
     run(CASES, Word::Succeeds, |scenario| Ok(subject(scenario)));
+}
+
+/// Use a distinct node namespace while retaining the fixture's position numbering.
+fn tagged_node(file: FileId, at: Position) -> NodeId {
+    CellsService.node_id(FileId::from(u32::from(file) + 256), at)
 }
 
 /// Observe the selected target classifier independently of the row buffer.
@@ -292,7 +294,7 @@ fn check(service: &impl FileViewServicePort<QuietKit>) {
     assert_eq!(service.span_at(syntax, heading), ByteSpan { start, end });
     assert_eq!(
         service.node_cell(syntax, heading),
-        NodeId::from(0x4_0000_0001_u64)
+        NodeId::from(0x104_0000_0001_u64)
     );
     let mut words = ryo_language::Dictionaries::layer(
         &ryo_language::DictionaryFactory::new(QuietKit),
@@ -323,6 +325,10 @@ struct Calls {
     levels: AtomicUsize,
     traversals: AtomicUsize,
     words: AtomicUsize,
+    nodes: AtomicUsize,
+    spans: AtomicUsize,
+    written: AtomicUsize,
+    resolutions: AtomicUsize,
 }
 
 /// Delegate the entire contract while observing which worker consumers use this view.
@@ -356,6 +362,7 @@ impl<V: FileViewServicePort<QuietKit>> FileViewServicePort<QuietKit> for Observe
         self.inner.between(syntax, start, end)
     }
     fn written<'f>(&self, syntax: &MarkdownSyntax<'f, QuietKit>, at: Position) -> NameText<'f> {
+        let _prior = self.calls.written.fetch_add(1, Ordering::Relaxed);
         self.inner.written(syntax, at)
     }
     fn decoded<'f>(
@@ -377,9 +384,11 @@ impl<V: FileViewServicePort<QuietKit>> FileViewServicePort<QuietKit> for Observe
         self.inner.level_of(syntax, at)
     }
     fn span_at(&self, syntax: &MarkdownSyntax<'_, QuietKit>, at: Position) -> ByteSpan {
+        let _prior = self.calls.spans.fetch_add(1, Ordering::Relaxed);
         self.inner.span_at(syntax, at)
     }
     fn node_cell(&self, syntax: &MarkdownSyntax<'_, QuietKit>, at: Position) -> NodeId {
+        let _prior = self.calls.nodes.fetch_add(1, Ordering::Relaxed);
         self.inner.node_cell(syntax, at)
     }
     fn word(&self, words: &mut Dictionary<QuietKit>, text: NameText<'_>) -> Symbol {
@@ -398,6 +407,7 @@ impl<V: FileViewServicePort<QuietKit>> FileViewServicePort<QuietKit> for Observe
         joined: &mut JoinedTarget,
         parts: &mut Vec<TextSlice>,
     ) {
+        let _prior = self.calls.resolutions.fetch_add(1, Ordering::Relaxed);
         self.inner
             .resolve_target(located, written, out, joined, parts);
     }
@@ -412,49 +422,146 @@ impl<V: FileViewServicePort<QuietKit>> FileViewServicePort<QuietKit> for Observe
     }
 }
 
-/// Exercise either selected view through the same production worker and row oracle.
-fn check_worker(view: impl FileViewServicePort<QuietKit>) {
-    use crate::domain::relations::collections::relations::fixtures::contract::{
-        Source, check_with,
-    };
+/// Check both the reference positions and the namespace of every node column.
+/// The fixture oracle compares preorder positions independently of the file bits.
+fn check_worker<Item>(
+    view: impl FileViewServicePort<QuietKit>,
+    namespace: FileId,
+    fixture: Source,
+) -> usize
+where
+    Item: ryo_language::RelationsItem,
+    ryo_language::CatalogMembership: From<[Item; 0]>,
+{
     use crate::inbound::use_cases::walk::fixtures::{FillProbe, all_columns};
     use crate::outbound::syntax::types::SyntaxSource;
-    use ryo_language::{Prose, RelationsItem as _};
     let worker = crate::factory::build_worker(
         QuietKit,
         crate::domain::language::factory::new(QuietKit),
         view,
     );
-    let fixture = Source::fixture(
-        Prose::relation(),
-        "prose/input.md",
-        include_bytes!("../../../tests/fixtures/relations/prose/input.md"),
-    );
-    let count = check_with(fixture, Prose::kinds(), |path, bytes| {
-        FillProbe::new(&worker, QuietKit)
+    check_with(fixture, Item::kinds(), |shown, bytes| {
+        let summary = FillProbe::new(&worker, QuietKit)
             .fill(
-                SourcePath::from(path),
+                SourcePath::from(shown),
                 SyntaxSource(bytes),
-                Prose::relation(),
-                &all_columns(Count::from(Prose::columns().len())),
+                Item::relation(),
+                &all_columns(Count::from(Item::columns().len())),
             )
-            .expect("complete prose")
-    });
-    assert_eq!(count, 11);
+            .expect("complete relation");
+        for (column, kind) in summary.sink.columns.iter().zip(Item::kinds()) {
+            if *kind == ryo_language::CellKind::Node {
+                for &raw in column {
+                    assert_eq!(
+                        CellsService.node_file(NodeId::from(raw)),
+                        namespace,
+                        "{shown}"
+                    );
+                }
+            }
+        }
+        summary
+    })
+}
+
+/// Every reader uses the selected view for all node columns, including owners.
+fn check_reader<Item>(path: &'static str, source: &'static [u8], rows: usize) -> Arc<Calls>
+where
+    Item: ryo_language::RelationsItem,
+    ryo_language::CatalogMembership: From<[Item; 0]>,
+{
+    assert_eq!(
+        check_worker::<Item>(
+            crate::factory::build_view(QuietKit),
+            FileId::from(0_u32),
+            Source::fixture(Item::relation(), path, source)
+        ),
+        rows
+    );
+    let calls = Arc::new(Calls::default());
+    let view = ObservedView {
+        inner: super::factory::new(QuietKit, tagged_node, ryo_language::TargetsService),
+        calls: Arc::clone(&calls),
+    };
+    assert_eq!(
+        check_worker::<Item>(
+            view,
+            FileId::from(256_u32),
+            Source::fixture(Item::relation(), path, source)
+        ),
+        rows
+    );
+    let node_columns = Item::kinds()
+        .iter()
+        .filter(|&&kind| kind == ryo_language::CellKind::Node)
+        .count();
+    assert_eq!(calls.opens.load(Ordering::Relaxed), 1);
+    assert_eq!(calls.nodes.load(Ordering::Relaxed), node_columns * rows);
+    calls
 }
 
 #[test]
 fn worker_uses_the_selected_view_throughout_the_walk() {
-    check_worker(crate::factory::build_view(QuietKit));
+    macro_rules! read {
+        ($item:ident,$path:literal,$rows:literal) => {
+            check_reader::<ryo_language::$item>(
+                concat!($path, "/input.md"),
+                include_bytes!(concat!(
+                    "../../../tests/fixtures/relations/",
+                    $path,
+                    "/input.md"
+                )),
+                $rows,
+            )
+        };
+    }
+    let comments = read!(Comment, "comment", 3);
+    assert_eq!(comments.written.load(Ordering::Relaxed), 3);
+    assert_eq!(comments.spans.load(Ordering::Relaxed), 3);
+    assert_eq!(comments.levels.load(Ordering::Relaxed), 0);
+    let locations = read!(SourceLocation, "source_location", 14);
+    assert_eq!(locations.spans.load(Ordering::Relaxed), 14);
+    let references = read!(Reference, "reference", 7);
+    assert_eq!(references.resolutions.load(Ordering::Relaxed), 7);
+    let scopes = read!(Scope, "scope", 6);
+    assert_eq!(scopes.spans.load(Ordering::Relaxed), 12);
+    let literals = read!(StringLiteral, "string_literal", 3);
+    assert_eq!(literals.spans.load(Ordering::Relaxed), 3);
+    assert_eq!(literals.levels.load(Ordering::Relaxed), 0);
+    let definitions = read!(Defines, "defines", 8);
+    assert_eq!(definitions.words.load(Ordering::Relaxed), 16);
+    let prose = read!(Prose, "prose", 11);
+    assert_eq!(prose.words.load(Ordering::Relaxed), 11);
+    assert_eq!(prose.spans.load(Ordering::Relaxed), 24);
+}
+
+/// One heading has one decoded marker and three nodes including the root and section.
+/// Both the word check and the prose writer traverse it and read its text.
+#[test]
+fn the_parser_model_and_inline_reader_use_the_same_view() {
+    use crate::fixtures::contract::{ProseExpectedRow, expected_rows, file, name, node, span};
+    let fixture = Source::sample(
+        b"# Title\n",
+        expected_rows(&[ProseExpectedRow {
+            id: node(2),
+            owner: node(0),
+            text: name("Title"),
+            file: file(crate::fixtures::reading::SHOWN),
+            span: span((1, 1), (2, 1)),
+        }])
+        .rows,
+    );
     let calls = Arc::new(Calls::default());
     let view = ObservedView {
-        inner: crate::factory::build_view(QuietKit),
+        inner: super::factory::new(QuietKit, tagged_node, ryo_language::TargetsService),
         calls: Arc::clone(&calls),
     };
-    check_worker(view);
-    assert_eq!(calls.opens.load(Ordering::Relaxed), 1);
-    assert!(calls.recordings.load(Ordering::Relaxed) > 0);
-    assert!(calls.levels.load(Ordering::Relaxed) > 0);
-    assert!(calls.traversals.load(Ordering::Relaxed) > 0);
-    assert_eq!(calls.words.load(Ordering::Relaxed), 11);
+    assert_eq!(
+        check_worker::<ryo_language::Prose>(view, FileId::from(256_u32), fixture),
+        1
+    );
+    assert_eq!(calls.recordings.load(Ordering::Relaxed), 1);
+    assert_eq!(calls.levels.load(Ordering::Relaxed), 3);
+    assert_eq!(calls.traversals.load(Ordering::Relaxed), 2);
+    assert_eq!(calls.written.load(Ordering::Relaxed), 2);
 }

@@ -4,7 +4,7 @@ use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::MarkdownScratch;
 use crate::inbound::use_cases::walk::{self, readers::fills};
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use ryo_language::Instruments;
+use ryo_language::{Cells as _, Instruments};
 
 /// Bind the worker's file operations to the catalog cell codec and target policy.
 pub(crate) fn build_view<I>(instruments: I) -> impl FileViewServicePort<I>
@@ -13,7 +13,7 @@ where
 {
     crate::domain::file_view::factory::new(
         instruments,
-        ryo_language::CellsService,
+        |file, at| ryo_language::CellsService.node_id(file, at),
         ryo_language::TargetsService,
     )
 }

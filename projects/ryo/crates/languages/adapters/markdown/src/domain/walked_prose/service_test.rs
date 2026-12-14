@@ -2,11 +2,14 @@
 
 use super::interface::WalkedProseServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::file_view::types::{MarkdownScratch, MarkdownSyntax, RowText, SectionedFile};
+use crate::domain::file_view::types::{
+    MarkdownFile, MarkdownScratch, MarkdownSyntax, Modelled, RowText,
+};
 use crate::domain::inline_prose::interface::InlineProseServicePort as _;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
+use crate::domain::walked_model::interface::WalkedModelServicePort as _;
 use crate::factory::build_view;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::parse;
@@ -180,7 +183,7 @@ impl<R> Rows<R> for Captured<R> {
 
 /// The same title supplies a definition, masked prose and a decoded literal.
 fn check(service: &impl WalkedProseServicePort<QuietKit>) {
-    let source = b"# A `x`\n";
+    let source = b"# A `x`\nbody\n";
     let (tree, decodings) = parse(QuietKit, source);
     let file = FileId::from(0_u32);
     let syntax = MarkdownSyntax {
@@ -211,56 +214,67 @@ fn check(service: &impl WalkedProseServicePort<QuietKit>) {
         refinement: Symbol::from(0_u32),
         name: Symbol::from(1_u32),
     }]);
-    let document = SectionedFile {
-        sections: &scratch.sections,
+    let model = crate::domain::walked_model::factory::new(QuietKit, build_view(QuietKit));
+    let mut walked = MarkdownFile {
         syntax,
+        modelled: Modelled::Waiting,
+        sections: &mut scratch.sections,
         text: &mut scratch.text,
+        line_starts: &mut scratch.line_starts,
         target_joined: &mut scratch.target_joined,
         target_parts: &mut scratch.target_parts,
     };
+    let document = model.sectioned(&mut walked);
     assert_ne!(definitions, expected_definitions);
     service.defines_rows(document, &mut words, &mut definitions);
     assert_eq!(definitions, expected_definitions);
     let mut runs = Captured(Vec::new());
-    let expected_runs = Captured(vec![ryo_language::ProseRow {
-        id,
-        owner,
-        span,
-        file,
-        text: Symbol::from(2_u32),
-    }]);
-    let prose_document = SectionedFile {
-        sections: &scratch.sections,
-        syntax,
-        text: &mut scratch.text,
-        target_joined: &mut scratch.target_joined,
-        target_parts: &mut scratch.target_parts,
-    };
+    let expected_runs = Captured(vec![
+        ryo_language::ProseRow {
+            id: NodeId::from(3_u64),
+            owner: id,
+            span: ByteSpan {
+                start: Offset::from(8_u32),
+                end: Offset::from(13_u32),
+            },
+            file,
+            text: Symbol::from(2_u32),
+        },
+        ryo_language::ProseRow {
+            id,
+            owner,
+            span,
+            file,
+            text: Symbol::from(3_u32),
+        },
+    ]);
+    let prose_document = model.sectioned(&mut walked);
     assert_ne!(runs, expected_runs);
     service.prose_rows(prose_document, &mut words, &mut runs);
     assert_eq!(runs, expected_runs);
     let mut literals = Captured(Vec::new());
     let expected_literals = Captured(vec![ryo_language::StringLiteralRow {
-        occurrence: NodeId::from(5_u64),
+        occurrence: NodeId::from(6_u64),
         owner: id,
         span: ByteSpan {
             start: Offset::from(4_u32),
             end: Offset::from(7_u32),
         },
         file,
-        value: Symbol::from(3_u32),
+        value: Symbol::from(4_u32),
         import: ryo_language::Flag::Lowered,
     }]);
     let mut out = RowText::default();
     let expected_code = RowText("x".to_owned());
     assert_ne!(out, expected_code);
-    service.code_text(&syntax, Position::from(5_u32), &mut out);
+    service.code_text(&syntax, Position::from(6_u32), &mut out);
     assert_eq!(out, expected_code);
     assert_ne!(literals, expected_literals);
     service.string_literal_rows(syntax, &mut out, &mut words, &mut literals);
     assert_eq!(literals, expected_literals);
     let dictionary = ryo_language::share(&words);
     assert_eq!(<&[u8]>::from(dictionary.text(TextId::from(1_u32))), b"A x");
-    assert_eq!(<&[u8]>::from(dictionary.text(TextId::from(2_u32))), b"A");
-    assert_eq!(<&[u8]>::from(dictionary.text(TextId::from(3_u32))), b"x");
+    assert_eq!(<&[u8]>::from(dictionary.text(TextId::from(2_u32))), b"body");
+    assert_eq!(<&[u8]>::from(dictionary.text(TextId::from(3_u32))), b"A");
+    assert_eq!(<&[u8]>::from(dictionary.text(TextId::from(4_u32))), b"x");
 }

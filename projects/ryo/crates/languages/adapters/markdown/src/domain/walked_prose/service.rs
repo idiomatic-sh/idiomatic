@@ -92,7 +92,9 @@ impl<
                             kind: DeclarationKind::Section,
                             refinement,
                             name: self.view.word(words, NameText::from(text.0.as_str())),
-                            owner: self.model.owner(&syntax, sections, id),
+                            owner: self
+                                .view
+                                .node_cell(&syntax, self.model.owner(&syntax, sections, id)),
                             file: syntax.file,
                             span: self.view.span_at(&syntax, id),
                         });
@@ -102,7 +104,9 @@ impl<
                         kind: DeclarationKind::Label,
                         refinement,
                         name: self.view.word(words, NameText::from(label.0)),
-                        owner: self.model.owner(&syntax, sections, id),
+                        owner: self
+                            .view
+                            .node_cell(&syntax, self.model.owner(&syntax, sections, id)),
                         file: syntax.file,
                         span: self.view.span_at(&syntax, id),
                     }),
@@ -124,7 +128,9 @@ impl<
                     kind: DeclarationKind::Label,
                     refinement,
                     name: self.view.word(words, NameText::from(anchor.0)),
-                    owner: self.model.owner(&syntax, sections, id),
+                    owner: self
+                        .view
+                        .node_cell(&syntax, self.model.owner(&syntax, sections, id)),
                     file: syntax.file,
                     span: self.view.span_at(&syntax, id),
                 });
@@ -154,7 +160,9 @@ impl<
         self.inline.visit_runs(&syntax, text, |id, text| {
             rows.write(ProseRow {
                 id: self.view.node_cell(&syntax, id),
-                owner: self.model.owner(&syntax, sections, id),
+                owner: self
+                    .view
+                    .node_cell(&syntax, self.model.owner(&syntax, sections, id)),
                 text: self.view.word(words, NameText::from(text.0.as_str())),
                 file: syntax.file,
                 span: self.view.span_at(&syntax, id),

@@ -12,7 +12,7 @@ use crate::domain::syntax::types::Level;
 use crate::factory::build_view;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::parse;
-use ryo_language::{ByteSlice, FileId, NodeId, Offset, Position, SourcePath};
+use ryo_language::{ByteSlice, FileId, Offset, Position, SourcePath};
 use std::borrow::Cow;
 
 /// Markdown input text.
@@ -146,13 +146,10 @@ fn check(service: &impl WalkedModelServicePort<QuietKit>) {
         service.holding(&syntax, &expected, paragraph),
         Holding::Section(section)
     );
-    assert_eq!(
-        service.owner(&syntax, &expected, paragraph),
-        NodeId::from(0x1_0000_0002_u64)
-    );
+    assert_eq!(service.owner(&syntax, &expected, paragraph), heading);
     assert_eq!(
         service.owner(&syntax, &expected, heading),
-        NodeId::from(0x1_0000_0000_u64)
+        Position::from(0_u32)
     );
     assert_eq!(service.defined(&syntax, heading), Defined::Section);
 }
