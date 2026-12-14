@@ -47,7 +47,7 @@ macro_rules! manifest_readings {
                 if input.request.wanted.contains(&Relation::$variant) {
                     if let SupportAnswer::Reads(reader) = language.project.$module().as_answer() {
                         ManifestRoute::<D::$variant, _, _, I>::emit(&language.dispatcher, reader, |item| {
-                            (item.read)(&language.dispatcher.instruments, input, symbols, out);
+                            (item.read)(&language.dispatcher.instruments, input, symbols, (&mut *out).into());
                         });
                     }
                 }
@@ -141,9 +141,10 @@ where
     ryo_relations::CatalogMembership: From<[R; 0]>,
 {
     #[inline]
-    fn emit<F>(&self, registered: &ManifestReader<R, D, I>, emit: F)
+    fn emit<Out, F>(&self, registered: &ManifestReader<R, D, I, Out>, emit: F)
     where
-        F: FnOnce(&ManifestReader<R, D, I>),
+        Out: ryo_relations::Rows<R::Row>,
+        F: FnOnce(&ManifestReader<R, D, I, Out>),
     {
         emit(registered);
     }

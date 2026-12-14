@@ -155,7 +155,7 @@ impl Show for FilePackageRow {
 }
 
 /// The rows an item writes, and why it says it reads in part.
-struct Sink<Row> {
+pub(crate) struct Sink<Row> {
     /// Collected rows.
     rows: Vec<Row>,
     /// Partial reports in emission order.
@@ -238,6 +238,11 @@ where
     }
 }
 
+/// Sink for the row type declared by this fixture’s manifest item.
+pub(crate) type ItemSink<Item> = Sink<
+    <<Item as ryo_language::declared::Manifest>::Relation as ryo_language::RelationsItem>::Row,
+>;
+
 /// What the item writes for the repository whose files are `files`, each with its path and its text, shown with every column: the
 /// run asks for the links between the files, and the language's own walk notes each.
 ///
@@ -248,7 +253,7 @@ where
 pub(crate) fn reading<Item>(files: &'static [(&'static str, &'static str)]) -> Reading
 where
     <Item::Relation as ryo_language::RelationsItem>::Row: Show,
-    Item: ManifestItem<QuietKit, Derived = Linked>,
+    Item: ManifestItem<QuietKit, ItemSink<Item>, Derived = Linked>,
     ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
 {
     let wanted = [Relation::SourceDependency, Relation::AnalyzedSource];
@@ -262,7 +267,7 @@ pub(crate) fn read_requested<Item>(
 ) -> Reading
 where
     <Item::Relation as ryo_language::RelationsItem>::Row: Show,
-    Item: ManifestItem<QuietKit, Derived = Linked>,
+    Item: ManifestItem<QuietKit, ItemSink<Item>, Derived = Linked>,
     ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
 {
     let mut sorted: Vec<(&str, &str)> = files.to_vec();
@@ -323,7 +328,7 @@ where
             derived: &resolved.derived,
         },
         &mut symbols,
-        &mut sink,
+        ryo_language::ManifestSink::from(&mut sink),
     );
     let shown = Shown {
         symbols: &symbols,

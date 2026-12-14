@@ -80,8 +80,8 @@ pub use connection::concepts::language_port::types::{
 pub use connection::concepts::languages::types::Languages;
 pub use connection::concepts::manifest::interface::ProjectEngine;
 pub use connection::concepts::manifest::types::{
-    ManifestFile, ManifestInput, ManifestItem, ManifestReader, ManifestText, PerFileSupport,
-    ProjectRequest, Refused, Resolved, Support,
+    ManifestFile, ManifestInput, ManifestItem, ManifestReader, ManifestSink, ManifestText,
+    PerFileSupport, ProjectRequest, Refused, Resolved, Support,
 };
 pub use connection::concepts::project_rows::types::ProjectFileRows;
 pub use connection::concepts::source_words::interface::{IdentifierClassifier, IdentifierTest};

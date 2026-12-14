@@ -168,13 +168,17 @@ pub(crate) fn request(files: &[(&str, &str)], wanted: Vec<Relation>) -> OwnedPro
     }
 }
 
+/// Sink for the row type declared by this fixture’s manifest item.
+pub(crate) type ItemSink<Item> =
+    Written<<<Item as ryo_language::declared::Manifest>::Relation as RelationsItem>::Row>;
+
 /// What the item writes for the repository whose files are `files`, the run asking for the links between them.
 #[must_use = "returns the rows and symbols produced by the manifest item"]
 pub(crate) fn read<Item>(
     files: &[(&str, &str)],
 ) -> (Written<<Item::Relation as RelationsItem>::Row>, Symbols)
 where
-    Item: ManifestItem<QuietKit, Derived = Linked>,
+    Item: ManifestItem<QuietKit, ItemSink<Item>, Derived = Linked>,
     ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
 {
     read_requested::<Item>(
@@ -189,7 +193,7 @@ pub(crate) fn read_requested<Item>(
     wanted: Vec<Relation>,
 ) -> (Written<<Item::Relation as RelationsItem>::Row>, Symbols)
 where
-    Item: ManifestItem<QuietKit, Derived = Linked>,
+    Item: ManifestItem<QuietKit, ItemSink<Item>, Derived = Linked>,
     ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
 {
     let owned = request(files, wanted);
@@ -211,7 +215,7 @@ where
                 derived: &resolved.derived,
             },
             &mut symbols,
-            &mut rows,
+            ryo_language::ManifestSink::from(&mut rows),
         );
         (rows, symbols)
     })

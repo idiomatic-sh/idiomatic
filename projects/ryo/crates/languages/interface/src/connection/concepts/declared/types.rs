@@ -1,4 +1,15 @@
-//! Marker trait implemented by the `reads!` macro for declared manifest reader items.
+//! The relation and model declared by a manifest item do not depend on its sink.
 
-/// Marker implemented by `reads!` for every declared manifest reader item.
-pub trait Manifest {}
+use ryo_relations::{CatalogMembership, RelationsItem};
+
+/// Manifest declaration supplied by `reads!` for every concrete item.
+pub trait Manifest
+where
+    CatalogMembership: From<[Self::Relation; 0]>,
+{
+    /// Catalog relation filled from manifests by this item.
+    type Relation: RelationsItem;
+
+    /// Derived project state produced by `ProjectUseCase::resolve`.
+    type Derived: Send + Sync + 'static;
+}

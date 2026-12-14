@@ -6,6 +6,7 @@ use crate::author::types::{
     ProjectDependency, ProjectSearchScope, Repository, RootPath, ToolMessage,
 };
 use crate::connection::concepts::declared::types::Manifest;
+use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use core::fmt;
 use core::marker::PhantomData;
 use ryo_relations::{AbsenceCause, CatalogMembership, Relation, RelationsItem, Rows};
@@ -133,40 +134,52 @@ impl<D> fmt::Debug for ManifestInput<'_, D> {
     }
 }
 
-/// Function pointer reader for one manifest relation `R` with derived state `D`.
-pub struct ManifestReader<R, D, I>
+/// A borrowed view exposing only the declared relation, even on a multi-relation destination.
+#[derive(Debug)]
+pub struct ManifestSink<'a, R, Out> {
+    /// Destination borrowed for one invocation.
+    pub(super) out: &'a mut Out,
+    /// Restricts the available writer to one relation.
+    pub(super) relation: PhantomData<fn() -> R>,
+}
+
+/// A registered reader specialized to the caller’s concrete row sink.
+pub struct ManifestReader<R, D, I, Out = ProjectFileRows>
 where
     R: RelationsItem,
     CatalogMembership: From<[R; 0]>,
+    Out: Rows<R::Row>,
 {
     /// Emits rows of relation `R` and interns names into `Symbols`.
-    // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
-    pub read: fn(&I, &ManifestInput<'_, D>, &mut Symbols, &mut dyn Rows<<R as RelationsItem>::Row>),
+    pub read: fn(&I, &ManifestInput<'_, D>, &mut Symbols, ManifestSink<'_, R, Out>),
     /// Phantom marker tying this reader to catalog relation `R`.
     pub relation: PhantomData<fn() -> R>,
 }
 
-impl<R, D, I> Clone for ManifestReader<R, D, I>
+impl<R, D, I, Out> Clone for ManifestReader<R, D, I, Out>
 where
     R: RelationsItem,
     CatalogMembership: From<[R; 0]>,
+    Out: Rows<R::Row>,
 {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<R, D, I> Copy for ManifestReader<R, D, I>
+impl<R, D, I, Out> Copy for ManifestReader<R, D, I, Out>
 where
     R: RelationsItem,
     CatalogMembership: From<[R; 0]>,
+    Out: Rows<R::Row>,
 {
 }
 
-impl<R, D, I> fmt::Debug for ManifestReader<R, D, I>
+impl<R, D, I, Out> fmt::Debug for ManifestReader<R, D, I, Out>
 where
     R: RelationsItem,
     CatalogMembership: From<[R; 0]>,
+    Out: Rows<R::Row>,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(ManifestReader))
@@ -188,16 +201,11 @@ pub(crate) enum SupportAnswer<T> {
 pub struct Support<T>(pub(super) SupportAnswer<T>);
 
 /// Collection-member item implemented by `reads!` for a manifest relation.
-pub trait ManifestItem<Worker>: Manifest
+pub trait ManifestItem<Worker, Out = ProjectFileRows>: Manifest
 where
     CatalogMembership: From<[Self::Relation; 0]>,
+    Out: Rows<<Self::Relation as RelationsItem>::Row>,
 {
-    /// Catalog relation filled from manifests by this item.
-    type Relation: RelationsItem;
-
-    /// Derived project state produced by `ProjectUseCase::resolve`.
-    type Derived: Send + Sync + 'static;
-
-    /// Bind the manifest body to the worker type selected by the composition root.
-    const READER: ManifestReader<Self::Relation, Self::Derived, Worker>;
+    /// Reader specialized for the selected worker and concrete sink.
+    const READER: ManifestReader<Self::Relation, Self::Derived, Worker, Out>;
 }

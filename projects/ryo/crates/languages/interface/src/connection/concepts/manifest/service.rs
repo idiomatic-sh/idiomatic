@@ -1,10 +1,49 @@
 //! Crate-internal constructors and accessors for `Support`.
 
-use super::types::{Support, SupportAnswer, WantedMatch};
+use super::types::{ManifestSink, Support, SupportAnswer, WantedMatch};
 use crate::connection::concepts::points::types::LanguagePoint;
 use crate::connection::types::Coverage;
 use instrumentation::{Instruments, PointName};
-use ryo_relations::AbsenceCause;
+use ryo_relations::{
+    AbsenceCause, CatalogMembership, FileId, Missing, RelationsItem, ReportText, Rows,
+};
+
+impl<'a, R, Out> From<&'a mut Out> for ManifestSink<'a, R, Out>
+where
+    R: RelationsItem,
+    CatalogMembership: From<[R; 0]>,
+    Out: Rows<R::Row>,
+{
+    #[inline]
+    fn from(out: &'a mut Out) -> Self {
+        Self {
+            out,
+            relation: core::marker::PhantomData,
+        }
+    }
+}
+
+impl<R, Out> Rows<R::Row> for ManifestSink<'_, R, Out>
+where
+    R: RelationsItem,
+    CatalogMembership: From<[R; 0]>,
+    Out: Rows<R::Row>,
+{
+    #[inline]
+    fn write(&mut self, row: R::Row) {
+        self.out.write(row);
+    }
+
+    #[inline]
+    fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
+        self.out.partial(report, missing);
+    }
+
+    #[inline]
+    fn partial_at(&mut self, file: FileId, report: ReportText<'_>, missing: Missing) {
+        self.out.partial_at(file, report, missing);
+    }
+}
 
 impl<T> Support<T> {
     /// Constructs a supported verdict inside the crate.

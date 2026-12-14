@@ -3,21 +3,12 @@
 use super::types::{
     ManifestInput, ManifestReader, ManifestText, ProjectRequest, Support, SupportAnswer,
 };
-use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     GivenProjectInventory, ObservedEntries, ProjectSearchScope, Repository, RootPath,
 };
 use core::marker::PhantomData;
-use ryo_relations::workspace_member::{WorkspaceMember, WorkspaceMemberRow};
-use ryo_relations::{AbsenceCause, Rows};
-
-fn noop_read<Kit>(
-    _: &Kit,
-    _: &ManifestInput<'_, ()>,
-    _: &mut Symbols,
-    _: &mut dyn Rows<WorkspaceMemberRow>,
-) {
-}
+use ryo_relations::AbsenceCause;
+use ryo_relations::workspace_member::WorkspaceMember;
 
 #[test]
 fn manifest_types_round_trip_and_format() {
@@ -56,7 +47,7 @@ fn manifest_types_round_trip_and_format() {
     );
 
     let reader = ManifestReader::<WorkspaceMember, (), instrumentation::Off> {
-        read: noop_read,
+        read: |_, _, _, _| {},
         relation: PhantomData,
     };
     let reader_copy = reader;

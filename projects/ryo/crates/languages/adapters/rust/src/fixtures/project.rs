@@ -344,7 +344,11 @@ pub(crate) fn check_links<Item>(
     subject: &Item,
     cases: &[crate::cases::Case<RepositoryCase, Wrote, ryo_language::ProjectError>],
 ) where
-    Item: ryo_language::ManifestItem<QuietKit, Derived = crate::domain::links::types::Linked>,
+    Item: ryo_language::ManifestItem<
+            QuietKit,
+            super::contract::Collect,
+            Derived = crate::domain::links::types::Linked,
+        >,
     ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
     super::contract::Collect:
         ryo_language::Rows<<Item::Relation as ryo_language::RelationsItem>::Row>,
@@ -398,7 +402,11 @@ pub(crate) fn check_links<Item>(
 /// Resolve the repository, then call the selected item's own typed reader and decode every row.
 pub(crate) fn read_item<Item>(case: RepositoryCase) -> Result<Wrote, ryo_language::ProjectError>
 where
-    Item: ryo_language::ManifestItem<QuietKit, Derived = crate::domain::links::types::Linked>,
+    Item: ryo_language::ManifestItem<
+            QuietKit,
+            super::contract::Collect,
+            Derived = crate::domain::links::types::Linked,
+        >,
     ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
     super::contract::Collect:
         ryo_language::Rows<<Item::Relation as ryo_language::RelationsItem>::Row>,
@@ -417,7 +425,11 @@ pub(super) fn read_inventory<Item>(
     inventory: Inventory,
 ) -> Result<Wrote, ryo_language::ProjectError>
 where
-    Item: ryo_language::ManifestItem<QuietKit, Derived = crate::domain::links::types::Linked>,
+    Item: ryo_language::ManifestItem<
+            QuietKit,
+            super::contract::Collect,
+            Derived = crate::domain::links::types::Linked,
+        >,
     ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
     super::contract::Collect:
         ryo_language::Rows<<Item::Relation as ryo_language::RelationsItem>::Row>,
@@ -464,7 +476,7 @@ where
                 derived: &resolved.derived,
             },
             &mut symbols,
-            &mut out,
+            ryo_language::ManifestSink::from(&mut out),
         );
         // The aggregate formatter deduplicates causes. Inspect raw reports before formatting.
         if matches!(case, RepositoryCase::Broken) {

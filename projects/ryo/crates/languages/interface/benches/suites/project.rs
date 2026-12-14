@@ -95,14 +95,21 @@ impl<I: Instruments> ReplayCase<I> for ProjectReplay {
             request: &request_view,
             derived: &resolved.derived,
         };
-        let mut counter = ProjectRowCounter::default();
+        let mut rows = ProjectFileRows::new();
         ManifestRoute::<WorkspaceMembersReader, _, _, _>::emit(
             &ManifestDispatcher::new(Off),
             &WorkspaceMembersReader::READER,
             |item| {
-                (item.read)(&Off, &input, &mut Symbols::default(), &mut counter);
+                (item.read)(
+                    &Off,
+                    &input,
+                    &mut Symbols::default(),
+                    ryo_language::ManifestSink::from(&mut rows),
+                );
             },
         );
+        let mut counter = ProjectRowCounter::default();
+        rows.drain_into(&mut counter);
         if counter.workspace_rows != workspace_rows {
             return Err(ReplayError::new(
                 "workspace reader disagrees with captured member count",

@@ -10,7 +10,11 @@ pub(crate) fn check<Item>(
     relation: Relation,
     cases: &[Case<RepositoryCase, Wrote, ProjectError>],
 ) where
-    Item: ManifestItem<crate::fixtures::contract::QuietKit, Derived = Linked>,
+    Item: ManifestItem<
+            crate::fixtures::contract::QuietKit,
+            super::contract::Collect,
+            Derived = Linked,
+        >,
     CatalogMembership: From<[Item::Relation; 0]>,
     super::contract::Collect: ryo_language::Rows<<Item::Relation as RelationsItem>::Row>,
 {

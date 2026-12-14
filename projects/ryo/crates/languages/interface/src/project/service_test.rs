@@ -7,10 +7,14 @@ use crate::author::types::{
     GivenProjectInventory, ObservedEntries, ProjectSearchScope, Repository, RootPath,
 };
 use crate::connection::concepts::manifest::types::{ManifestInput, ProjectRequest, SupportAnswer};
-use crate::{FilePath, ProjectEntries, ProjectEntrySource};
+use crate::{
+    FilePath, ManifestDispatcher, ManifestItem as _, ManifestRoute, ManifestSink, ProjectEntries,
+    ProjectEntrySource, ProjectFileRows,
+};
 use ryo_relations::workspace_member::{WorkspaceMember, WorkspaceMemberRow};
 use ryo_relations::{AbsenceCause, FileId, Missing, ReportText, Rows};
 use std::cell::Cell;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct FilteredMembers;
 
@@ -31,32 +35,13 @@ crate::reads! {
             }
         }
         partial "partial scan" => Missing::Any;
-    }
-}
-
-#[derive(Default)]
-struct KeptMembers {
-    rows: Vec<WorkspaceMemberRow>,
-    partials: Vec<(String, Missing)>,
-}
-
-impl Rows<WorkspaceMemberRow> for KeptMembers {
-    fn write(&mut self, row: WorkspaceMemberRow) {
-        self.rows.push(row);
-    }
-    fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
-        self.partials
-            .push((<&str>::from(report).to_owned(), missing));
-    }
-    fn partial_at(&mut self, _file: FileId, report: ReportText<'_>, missing: Missing) {
-        self.partials
-            .push((<&str>::from(report).to_owned(), missing));
+        partial_at FileId::from(3_u32), "missing member" => Missing::Any;
     }
 }
 
 #[test]
 fn reads_macro_filters_rows_and_emits_partials() {
-    let support = reads_manifests::<FilteredMembers, _>();
+    let support = reads_manifests::<FilteredMembers, instrumentation::Off>();
     let SupportAnswer::Reads(reader) = support.as_answer() else {
         panic!("reads_manifests must produce Reads");
     };
@@ -92,22 +77,96 @@ fn reads_macro_filters_rows_and_emits_partials() {
         derived: &derived,
     };
     let mut symbols = Symbols::default();
-    let mut kept = KeptMembers::default();
-    (reader.read)(&instrumentation::Off, &input, &mut symbols, &mut kept);
+    let mut actual = ProjectFileRows::new();
+    (reader.read)(
+        &instrumentation::Off,
+        &input,
+        &mut symbols,
+        ManifestSink::from(&mut actual),
+    );
 
-    assert_eq!(
-        kept.rows,
-        vec![WorkspaceMemberRow {
-            workspace: FileId::from(1_u32),
-            package: FileId::from(3_u32),
-        }],
-        "require skips excluded entries and emits matching row"
+    let mut expected = ProjectFileRows::new();
+    expected.write(WorkspaceMemberRow {
+        workspace: FileId::from(1_u32),
+        package: FileId::from(3_u32),
+    });
+    Rows::<WorkspaceMemberRow>::partial(
+        &mut expected,
+        ReportText::from("partial scan"),
+        Missing::Any,
     );
-    assert_eq!(
-        kept.partials,
-        vec![("partial scan".to_owned(), Missing::Any)],
-        "partial statement records cause and missing scope"
+    Rows::<WorkspaceMemberRow>::partial_at(
+        &mut expected,
+        FileId::from(3_u32),
+        ReportText::from("missing member"),
+        Missing::Any,
     );
+    assert_eq!(actual, expected);
+}
+
+struct StreamingMembers;
+
+crate::reads! {
+    StreamingMembers => WorkspaceMember, manifests(AtomicUsize) |input, _symbols|
+    model delivered: &AtomicUsize = (Some(input.derived)) {
+        row { workspace: value(FileId::from(1_u32)), package: value(FileId::from(2_u32)), }
+        require delivered.load(Ordering::Relaxed) == 1;
+        partial "incomplete" => Missing::Any;
+        require delivered.load(Ordering::Relaxed) == 2;
+        partial_at FileId::from(3_u32), "missing" => Missing::Any;
+    }
+}
+
+struct BorrowedSink<'a>(&'a AtomicUsize);
+
+impl Rows<WorkspaceMemberRow> for BorrowedSink<'_> {
+    fn write(&mut self, row: WorkspaceMemberRow) {
+        assert_eq!(row.package, FileId::from(2_u32));
+        assert_eq!(self.0.fetch_add(1, Ordering::Relaxed), 0);
+    }
+
+    fn partial(&mut self, report: ReportText<'_>, _: Missing) {
+        assert_eq!(<&str>::from(report), "incomplete");
+        assert_eq!(self.0.fetch_add(1, Ordering::Relaxed), 1);
+    }
+
+    fn partial_at(&mut self, file: FileId, report: ReportText<'_>, _: Missing) {
+        assert_eq!(file, FileId::from(3_u32));
+        assert_eq!(<&str>::from(report), "missing");
+        assert_eq!(self.0.fetch_add(1, Ordering::Relaxed), 2);
+    }
+}
+
+#[test]
+fn reader_delivers_each_write_to_a_borrowed_sink_before_continuing() {
+    let delivered = AtomicUsize::new(0);
+    let input = ManifestInput {
+        derived: &delivered,
+        request: &ProjectRequest {
+            root: &RootPath::from("/repo".to_owned()),
+            repository: Repository::Given,
+            search_scope: &ProjectSearchScope::Undeclared,
+            given_inventory: &GivenProjectInventory::default(),
+            observed_entries: &ObservedEntries::default(),
+            manifests: &[],
+            files: &[],
+            notes: &[],
+            wanted: &[],
+        },
+    };
+    ManifestRoute::<StreamingMembers, _, _, _>::emit(
+        &ManifestDispatcher::new(instrumentation::Off),
+        &StreamingMembers::READER,
+        |reader| {
+            (reader.read)(
+                &instrumentation::Off,
+                &input,
+                &mut Symbols::default(),
+                ManifestSink::from(&mut BorrowedSink(&delivered)),
+            );
+        },
+    );
+    assert_eq!(delivered.load(Ordering::Relaxed), 3);
 }
 
 #[test]
@@ -173,7 +232,7 @@ fn reads_macro_binds_symbols_in_model_expr_and_avoids_method_name_clash() {
     assert_eq!(SymbolModelItem::read(), 1_usize, "user read does not clash");
     assert_eq!(SymbolModelItem::rows(), 2_usize, "user rows does not clash");
 
-    let support = reads_manifests::<SymbolModelItem, _>();
+    let support = reads_manifests::<SymbolModelItem, instrumentation::Off>();
     let SupportAnswer::Reads(reader) = support.as_answer() else {
         panic!("reads_manifests must produce Reads");
     };
@@ -198,16 +257,20 @@ fn reads_macro_binds_symbols_in_model_expr_and_avoids_method_name_clash() {
         derived: &derived,
     };
     let mut symbols = Symbols::default();
-    let mut kept = KeptMembers::default();
-    (reader.read)(&instrumentation::Off, &input, &mut symbols, &mut kept);
-    assert_eq!(
-        kept.rows,
-        vec![WorkspaceMemberRow {
-            workspace: FileId::from(4_u32),
-            package: FileId::from(9_u32),
-        }],
-        "model expression referencing symbols emits expected row"
+    let mut actual = ProjectFileRows::new();
+    (reader.read)(
+        &instrumentation::Off,
+        &input,
+        &mut symbols,
+        ManifestSink::from(&mut actual),
     );
+
+    let mut expected = ProjectFileRows::new();
+    expected.write(WorkspaceMemberRow {
+        workspace: FileId::from(4_u32),
+        package: FileId::from(9_u32),
+    });
+    assert_eq!(actual, expected);
 }
 
 /// Verify that only a selected writer runs and its paths follow all existing entries.

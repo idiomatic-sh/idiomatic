@@ -12,9 +12,10 @@ where
     ryo_relations::CatalogMembership: From<[R; 0]>,
 {
     /// Run the selected reader with the kit supplied by the linked project.
-    fn emit<F>(&self, registered: &ManifestReader<R, D, I>, emit: F)
+    fn emit<Out, F>(&self, registered: &ManifestReader<R, D, I, Out>, emit: F)
     where
-        F: FnOnce(&ManifestReader<R, D, I>);
+        Out: ryo_relations::Rows<R::Row>,
+        F: FnOnce(&ManifestReader<R, D, I, Out>);
 }
 
 /// Require the route selected for each catalog relation to match the owning project.

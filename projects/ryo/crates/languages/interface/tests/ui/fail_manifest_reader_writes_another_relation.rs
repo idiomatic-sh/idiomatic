@@ -1,21 +1,14 @@
-//! manifest_reader_writes_another_relation: the compiler rejects this.
+//! A reader can write only its declared row even when the destination stores every relation.
+use ryo_language::{FileId, ManifestReader, PackageDependency, ProjectFileRows, Rows, WorkspaceMemberRow};
 
-use core::marker::PhantomData;
-use ryo_language::{
-    ManifestInput, ManifestReader, PackageDependency, Rows, Symbols, WorkspaceMemberRow,
-};
-
-fn read(
-    _: &instrumentation::Off,
-    _input: &ManifestInput<'_, ()>,
-    _symbols: &mut Symbols,
-    _out: &mut dyn Rows<WorkspaceMemberRow>,
-) {
-}
-
-const READER: ManifestReader<PackageDependency, (), instrumentation::Off> = ManifestReader {
-    read,
-    relation: PhantomData,
+const READER: ManifestReader<PackageDependency, (), (), ProjectFileRows> = ManifestReader {
+    read: |_, _, _, mut out| {
+        out.write(WorkspaceMemberRow {
+            workspace: FileId::from(1_u32),
+            package: FileId::from(2_u32),
+        });
+    },
+    relation: core::marker::PhantomData,
 };
 
 fn main() {

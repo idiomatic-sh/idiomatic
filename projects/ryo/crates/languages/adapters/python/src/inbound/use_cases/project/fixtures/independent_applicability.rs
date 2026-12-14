@@ -80,11 +80,11 @@ pub(crate) fn metadata_rejection_and_dependency_refusal_have_independent_applica
                 derived: &both.derived,
             };
             let mut dependencies = ReaderOutcome::default();
-            (crate::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem::READER.read)(&crate::fixtures::contract::QuietKit, &input, &mut symbols, &mut dependencies);
+            (crate::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem::READER.read)(&crate::fixtures::contract::QuietKit, &input, &mut symbols, ryo_language::ManifestSink::from(&mut dependencies));
             seen.push(format!("{:?}", dependencies.rows));
             seen.push(format!("{:?}", !dependencies.partial.is_empty()));
             let mut diagnostics = ReaderOutcome::default();
-            (crate::domain::manifests::collections::manifests::manifest_diagnostic::item::ManifestDiagnosticItem::READER.read)(&crate::fixtures::contract::QuietKit, &input, &mut symbols, &mut diagnostics);
+            (crate::domain::manifests::collections::manifests::manifest_diagnostic::item::ManifestDiagnosticItem::READER.read)(&crate::fixtures::contract::QuietKit, &input, &mut symbols, ryo_language::ManifestSink::from(&mut diagnostics));
             seen.push(format!("{:?}", diagnostics.rows));
             seen.push(format!("{:?}", diagnostics.partial.is_empty()));
         }

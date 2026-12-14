@@ -8,6 +8,7 @@ use crate::author::types::{Bytes, ObservedEntries, ProjectEntries};
 use crate::connection::concepts::manifest::types::{
     ManifestItem, ManifestReader, PerFileSupport, ProjectRequest, Resolved, Support,
 };
+use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::errors::ProjectError;
 use ryo_relations::{AbsenceCause, CatalogMembership, FileId, Relation, RowWriter};
 
@@ -92,6 +93,7 @@ pub const fn reads_manifests<I, Worker>() -> Support<ManifestReader<I::Relation,
 where
     I: ManifestItem<Worker>,
     CatalogMembership: From<[I::Relation; 0]>,
+    ProjectFileRows: ryo_relations::Rows<<I::Relation as ryo_relations::RelationsItem>::Row>,
 {
     Support::reads(I::READER)
 }
@@ -116,52 +118,48 @@ macro_rules! reads {
         model $model:ident : $model_type:ty = ($source:expr)
         { $($body:tt)* }
     ) => {
-        impl $item {
-            /// Invokes the declared manifest reader body when `$source` yields a derived model.
-            fn __read<Worker>(
-                $worker: &Worker,
-                $input: &$crate::ManifestInput<'_, $derived>,
-                $symbols: &mut $crate::Symbols,
-                out: &mut dyn $crate::Rows<<$relation as $crate::RelationsItem>::Row>,
-            ) where Worker: $crate::Instruments {
-                if let ::core::option::Option::Some(model) = $source {
-                    let $model: &$model_type = &model;
-                    let mut scope = || -> ::core::option::Option<()> {
-                        $crate::__reads_statements!([$model $symbols out $relation] $($body)*);
-                        ::core::option::Option::Some(())
-                    };
-                    let _done: ::core::option::Option<()> = scope();
-                }
-            }
+        impl $crate::declared::Manifest for $item {
+            type Relation = $relation;
+            type Derived = $derived;
+        }
+
+        impl<Worker, Out> $crate::ManifestItem<Worker, Out> for $item
+        where
+            Worker: $crate::Instruments,
+            Out: $crate::Rows<<$relation as $crate::RelationsItem>::Row>,
+        {
+            const READER: $crate::ManifestReader<$relation, $derived, Worker, Out> =
+                $crate::ManifestReader {
+                    read: |$worker, $input, $symbols, mut out| {
+                        use $crate::Rows as _;
+                        if let ::core::option::Option::Some(model) = $source {
+                            let $model: &$model_type = &model;
+                            let mut scope = || -> ::core::option::Option<()> {
+                                $crate::__reads_statements!([$model $symbols out $relation] $($body)*);
+                                ::core::option::Option::Some(())
+                            };
+                            let _done: ::core::option::Option<()> = scope();
+                        }
+                    },
+                    relation: ::core::marker::PhantomData,
+                };
         }
 
         impl<Kit: $crate::Instruments> $crate::ManifestRoute<$item, $relation, $derived, Kit>
             for $crate::ManifestDispatcher<Kit>
         {
             #[inline]
-            fn emit<Emit>(
+            fn emit<Out, Emit>(
                 &self,
-                _registered: &$crate::ManifestReader<$relation, $derived, Kit>,
+                _registered: &$crate::ManifestReader<$relation, $derived, Kit, Out>,
                 emit: Emit,
-            ) where Emit: FnOnce(&$crate::ManifestReader<$relation, $derived, Kit>),
+            ) where Out: $crate::Rows<<$relation as $crate::RelationsItem>::Row>,
+                Emit: FnOnce(&$crate::ManifestReader<$relation, $derived, Kit, Out>),
             {
                 self.measure($crate::PointName::from(concat!(
                     module_path!(), stringify!(::), stringify!($item.read)
-                )), || emit(&<$item as $crate::ManifestItem<Kit>>::READER));
+                )), || emit(&<$item as $crate::ManifestItem<Kit, Out>>::READER));
             }
-        }
-
-        impl $crate::declared::Manifest for $item {}
-
-        impl<Kit> $crate::ManifestItem<Kit> for $item where Kit: $crate::Instruments {
-            type Relation = $relation;
-            type Derived = $derived;
-
-            const READER: $crate::ManifestReader<$relation, $derived, Kit> =
-                $crate::ManifestReader {
-                    read: Self::__read,
-                    relation: ::core::marker::PhantomData,
-                };
         }
     };
 }
