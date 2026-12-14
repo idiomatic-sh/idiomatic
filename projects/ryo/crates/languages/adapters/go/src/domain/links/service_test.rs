@@ -176,10 +176,10 @@ fn subject((file, path): Input) -> Value {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    check_project_names();
 }
 
-#[test]
-fn named_symbol_interns_consistently() {
+fn check_project_names() {
     let mut symbols = ryo_language::Symbols::default();
     let path = ryo_language::NameText::from("example.com/app");
     let first = LinksService.named_symbol(&mut symbols, path);

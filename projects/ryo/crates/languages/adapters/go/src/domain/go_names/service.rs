@@ -6,7 +6,7 @@ use super::types::{Blankness, Callee, Dottedness, NameAdjacency, Placement, Unre
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{DottedBuffer, WalkWords, WalkedTree};
 use crate::domain::literals::interface::DecodeStrings;
-use crate::domain::literals::types::{StringOccurrence, Written};
+use crate::domain::literals::types::{DecodedString, StringOccurrence, Written};
 use crate::domain::nodes::types::Node;
 use crate::domain::scope_lookup::interface::ScopeLookupServicePort;
 use crate::domain::string_token::interface::StringTokenServicePort;
@@ -545,12 +545,12 @@ impl<
             });
         self.decoder
             .decode_strings(strings)
-            .map(move |(at, decoded)| {
+            .map(move |DecodedString { at, text }| {
                 let _span = &measurement;
                 ryo_language::StringLiteralRow {
                     occurrence: node_cell(tree, at),
                     owner: self.scopes.owner(tree, at),
-                    value: self.string_or_unknown(words, decoded),
+                    value: self.string_or_unknown(words, text),
                     file: tree.file,
                     span: span_of(tree, at),
                     import: Self::specifier(tree, at),

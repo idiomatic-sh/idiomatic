@@ -65,8 +65,9 @@ fn check(service: &impl GoNamesServicePort) {
     let table = tree_of(source);
     let tree = walked(&table, source);
     let node = |kind, index| position(&tree, Kind::Node(kind), index);
-    let (mut dictionary, [alias, path, callee, argument, comment]) =
-        seeded(["f", "fmt", "f.Print", "x", " Package p"]);
+    let seeded = seeded(["f", "fmt", "f.Print", "x", " Package p"]);
+    let [alias, path, callee, argument, comment] = seeded.1;
+    let mut dictionary = seeded.0;
     let mut scratch = crate::domain::file_view::types::GoFillScratch::default();
     let words = words(&mut dictionary, &mut scratch);
     let import = node(Node::ImportSpec, 0);
@@ -87,6 +88,37 @@ fn check(service: &impl GoNamesServicePort) {
     );
     let root = node_cell(&tree, node(Node::File, 0));
     let owner = node_cell(&tree, function);
+    let imported = ryo_language::StaticImportRow {
+        occurrence: node_cell(&tree, import),
+        owner: root,
+        binding: alias,
+        target: path,
+        file: tree.file,
+        span: span_of(&tree, import),
+    };
+    let invocation = ryo_language::StaticCallRow {
+        occurrence: node_cell(&tree, call),
+        owner,
+        target: callee,
+        file: tree.file,
+        span: span_of(&tree, selector),
+    };
+    let passed = ryo_language::CallArgumentRow {
+        call: node_cell(&tree, call),
+        position: ryo_language::Integer::from(0_i64),
+        expression: node_cell(&tree, x),
+        passes: argument,
+        file: tree.file,
+        span: span_of(&tree, x),
+    };
+    let quoted = ryo_language::StringLiteralRow {
+        occurrence: node_cell(&tree, literal),
+        owner: root,
+        value: path,
+        file: tree.file,
+        span: span_of(&tree, literal),
+        import: ryo_language::Flag::Raised,
+    };
     assert_eq!(
         service.unknown(Unresolved::NotText),
         ryo_language::TermsService.unknown_symbol(UnknownReason::from(35))
@@ -103,49 +135,22 @@ fn check(service: &impl GoNamesServicePort) {
         service
             .static_import_rows(&tree, &words)
             .collect::<Vec<_>>(),
-        [ryo_language::StaticImportRow {
-            occurrence: node_cell(&tree, import),
-            owner: root,
-            binding: alias,
-            target: path,
-            file: tree.file,
-            span: span_of(&tree, import)
-        }]
+        [imported]
     );
     assert_eq!(
         service.static_call_rows(&tree, &words).collect::<Vec<_>>(),
-        [ryo_language::StaticCallRow {
-            occurrence: node_cell(&tree, call),
-            owner,
-            target: callee,
-            file: tree.file,
-            span: span_of(&tree, selector)
-        }]
+        [invocation]
     );
     assert_eq!(
         service
             .call_argument_rows(&tree, &words)
             .collect::<Vec<_>>(),
-        [ryo_language::CallArgumentRow {
-            call: node_cell(&tree, call),
-            position: ryo_language::Integer::from(0_i64),
-            expression: node_cell(&tree, x),
-            passes: argument,
-            file: tree.file,
-            span: span_of(&tree, x)
-        }]
+        [passed]
     );
     assert_eq!(
         service
             .string_literal_rows(&tree, &words)
             .collect::<Vec<_>>(),
-        [ryo_language::StringLiteralRow {
-            occurrence: node_cell(&tree, literal),
-            owner: root,
-            value: path,
-            file: tree.file,
-            span: span_of(&tree, literal),
-            import: ryo_language::Flag::Raised
-        }]
+        [quoted]
     );
 }

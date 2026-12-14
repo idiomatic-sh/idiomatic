@@ -14,5 +14,5 @@ pub(crate) trait DecodeStrings {
     fn decode_strings<'s>(
         &'s self,
         strings: impl Iterator<Item = super::types::StringOccurrence<'s>> + 's,
-    ) -> impl Iterator<Item = (ryo_language::Position, Option<Unquoted<'s>>)> + 's;
+    ) -> impl Iterator<Item = super::types::DecodedString<'s>> + 's;
 }

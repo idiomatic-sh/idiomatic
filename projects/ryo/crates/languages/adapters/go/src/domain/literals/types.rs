@@ -70,3 +70,12 @@ pub(crate) struct StringOccurrence<'s> {
     /// Spelling of its string token.
     pub(crate) literal: Written<'s>,
 }
+
+/// The result of decoding one literal, including non-text spellings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DecodedString<'s> {
+    /// Position of the original basic literal.
+    pub(crate) at: ryo_language::Position,
+    /// Text when the decoded bytes form UTF-8.
+    pub(crate) text: Option<Unquoted<'s>>,
+}

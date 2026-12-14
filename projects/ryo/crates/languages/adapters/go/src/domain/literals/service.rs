@@ -167,7 +167,7 @@ impl<I: ryo_language::Instruments, L: Literals> super::interface::DecodeStrings
     fn decode_strings<'s>(
         &'s self,
         strings: impl Iterator<Item = super::types::StringOccurrence<'s>> + 's,
-    ) -> impl Iterator<Item = (ryo_language::Position, Option<Unquoted<'s>>)> + 's {
+    ) -> impl Iterator<Item = super::types::DecodedString<'s>> + 's {
         let measurement = self.instruments.span(ryo_language::PointName::from(concat!(
             module_path!(),
             stringify!(::),
@@ -175,7 +175,10 @@ impl<I: ryo_language::Instruments, L: Literals> super::interface::DecodeStrings
         )));
         strings.map(move |super::types::StringOccurrence { at, literal }| {
             let _span = &measurement;
-            (at, self.literals.unquoted(literal))
+            super::types::DecodedString {
+                at,
+                text: self.literals.unquoted(literal),
+            }
         })
     }
 }
