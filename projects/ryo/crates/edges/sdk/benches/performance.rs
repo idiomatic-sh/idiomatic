@@ -216,7 +216,7 @@ fn main() -> std::io::Result<()> {
 struct ValidationReplay;
 impl ReplayCase<RecordingKit> for ValidationReplay {
     const OPERATION: OperationId = OperationId::new("sdk.validate.dispatch");
-    type Prepared = (Validator, Option<ValidateRequest>);
+    type Prepared = (ComponentKit, Option<ValidateRequest>);
     type Expected = Vec<u8>;
     type Output<'a> = Result<ryo::query::ValidateReport, ReplayError>;
     fn prepare(
@@ -227,12 +227,9 @@ impl ReplayCase<RecordingKit> for ValidationReplay {
             .map_err(|error| ReplayError::new(error.to_string()))?;
         let text = RyoQlQuery::try_from(QueryText::from(source))
             .map_err(|error| ReplayError::new(error.to_string()))?;
-        let validator = Validator::instrumented(LanguageRegistrations::instrumented(
-            kit.at_point("sdk.validate.dispatch"),
-        ));
         Ok(Preparation {
             prepared: (
-                validator,
+                kit.at_point("sdk.validate.dispatch"),
                 Some(ValidateRequest {
                     text,
                     hosted: Vec::new(),
@@ -244,12 +241,14 @@ impl ReplayCase<RecordingKit> for ValidationReplay {
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        // The replay uses the selected production point's inclusive clock, excluding construction.
+        let validator =
+            Validator::instrumented(LanguageRegistrations::instrumented(state.0.clone()));
         let request = state
             .1
             .take()
             .ok_or_else(|| ReplayError::new("validation request already consumed"))?;
-        state
-            .0
+        validator
             .validate(request)
             .map_err(|error| ReplayError::new(error.to_string()))
     }
@@ -394,7 +393,7 @@ impl ryo_replay::Counterexample<LintReplay> for QueryReport {
 
 impl ReplayCase<RecordingKit> for LintReplay {
     const OPERATION: OperationId = OperationId::new("sdk.linter.lint");
-    type Prepared = (Linter, Vec<QueryRequest>);
+    type Prepared = (ComponentKit, Vec<QueryRequest>);
     type Expected = QueryReport;
     type Output<'a> = Vec<Result<QueryReport, ryo::query::QueryError>>;
     fn prepare(
@@ -435,19 +434,23 @@ impl ReplayCase<RecordingKit> for LintReplay {
         if expected.rows.is_empty() {
             return Err(ReplayError::new("expected at least one file"));
         }
-        let linter = Linter::instrumented(
-            LanguageRegistrations::instrumented(kit.at_point("sdk.linter.lint")),
-            WorkerPool::current_thread(InstrumentsOff),
-            cache::off(),
-            report::off(),
-        );
         Ok(Preparation {
-            prepared: (linter, vec![request_from_sources(sources)]),
+            prepared: (
+                kit.at_point("sdk.linter.lint"),
+                vec![request_from_sources(sources)],
+            ),
             expected,
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        state.0.lint(std::mem::take(&mut state.1))
+        // The replay uses the selected production point's inclusive clock, excluding construction.
+        let linter = Linter::instrumented(
+            LanguageRegistrations::instrumented(state.0.clone()),
+            WorkerPool::current_thread(InstrumentsOff),
+            cache::off(),
+            report::off(),
+        );
+        linter.lint(std::mem::take(&mut state.1))
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where

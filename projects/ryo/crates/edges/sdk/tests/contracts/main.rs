@@ -25,6 +25,7 @@ use ryo::query::{
     with_modules,
 };
 use ryo_language::LanguageBuild;
+use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -441,24 +442,34 @@ fn assert_b1_create_delete_invalidation(
     if store_dir.exists() {
         fs::remove_dir_all(&store_dir).map_err(|err| format!("clean store: {err}"))?;
     }
-    let linter = if use_disk_cache {
-        Linter::instrumented(
+    if use_disk_cache {
+        let linter = Linter::instrumented(
             observing_demo_registrations(kit.clone())
                 .map_err(|err| format!("observing demo: {err}"))?,
             WorkerPool::current_thread(kit.clone()),
             cache::at_with(store_dir, kit.clone()),
             report::off(),
-        )
+        );
+        check_manifest_rounds(&linter, &kit, &manifest, pkg_req, use_disk_cache)
     } else {
-        Linter::instrumented(
+        let linter = Linter::instrumented(
             observing_demo_registrations(kit.clone())
                 .map_err(|err| format!("observing demo: {err}"))?,
             WorkerPool::current_thread(kit.clone()),
             cache::memory_with(kit.clone()),
             report::off(),
-        )
-    };
+        );
+        check_manifest_rounds(&linter, &kit, &manifest, pkg_req, use_disk_cache)
+    }
+}
 
+fn check_manifest_rounds(
+    linter: &Linter<impl QueryUseCase>,
+    kit: &RecordingInstruments,
+    manifest: &Path,
+    pkg_req: &QueryRequest,
+    use_disk_cache: bool,
+) -> Result<(), String> {
     // Round 1: manifest missing -> 0 rows, cache miss.
     let a1 = linter.lint(vec![pkg_req.clone()]);
     let r1 = a1
@@ -500,7 +511,7 @@ fn assert_b1_create_delete_invalidation(
         .parent()
         .ok_or_else(|| String::from("manifest missing parent dir"))?;
     fs::create_dir_all(parent).map_err(|err| format!("mkdir pkg: {err}"))?;
-    fs::write(&manifest, "created").map_err(|err| format!("create manifest: {err}"))?;
+    fs::write(manifest, "created").map_err(|err| format!("create manifest: {err}"))?;
 
     // Round 3: entry creation MUST invalidate cached findings and emit 1 row!
     let a3 = linter.lint(vec![pkg_req.clone()]);
@@ -521,7 +532,7 @@ fn assert_b1_create_delete_invalidation(
     );
 
     // Delete pkg/manifest.cfg between rounds on the SAME reused Linter!
-    fs::remove_file(&manifest).map_err(|err| format!("delete manifest: {err}"))?;
+    fs::remove_file(manifest).map_err(|err| format!("delete manifest: {err}"))?;
 
     // Round 4: entry deletion MUST invalidate cached findings and drop back to 0 rows!
     let a4 = linter.lint(vec![pkg_req.clone()]);

@@ -11,23 +11,27 @@ use ryo_operators::operator_catalog::types::{OperatorName, OperatorWord};
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::types::{ValidateReport, ValidateRequest};
 
-impl Validator {
+impl Validator<()> {
     /// Builds and wires a validator once over `languages` with silent instrumentation.
     #[must_use = "invoke validate() on the constructed Validator"]
-    pub fn new(languages: LanguageRegistrations<InstrumentsOff>) -> Self {
+    pub fn new(
+        languages: LanguageRegistrations<InstrumentsOff>,
+    ) -> Validator<impl ValidateUseCase> {
         build_silent_validator(languages)
     }
 
     /// Builds and wires a validator once over `languages` while recording instrumentation points
     /// on the registration bundle's kit.
     #[must_use = "invoke validate() on the constructed Validator"]
-    pub fn instrumented<I>(languages: LanguageRegistrations<I>) -> Self
+    pub fn instrumented<I>(languages: LanguageRegistrations<I>) -> Validator<impl ValidateUseCase>
     where
         I: Instruments,
     {
         build_validator(languages)
     }
+}
 
+impl<U: ValidateUseCase> Validator<U> {
     /// Validates a RyoQL query against the registered languages without running it over a
     /// repository.
     ///

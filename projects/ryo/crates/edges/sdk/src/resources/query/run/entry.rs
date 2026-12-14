@@ -14,12 +14,13 @@ use instrumentation::{Instruments, Off as InstrumentsOff};
 use ryo_query::application::pipeline::types::{CorpusQueryRequest as QueryRequest, QueryReport};
 use ryo_query::inbound::use_cases::query::errors::QueryError;
 use ryo_query::inbound::use_cases::rows::errors::RowsError;
+use ryo_query::inbound::use_cases::rows::interface::RowsUseCase;
 use ryo_query::inbound::use_cases::rows::types::{RunReport, RunRequest};
 use ryo_query::outbound::memory::types::MemoryBudget;
 use ryo_query::outbound::scheduler::interface::SchedulerPort;
 use ryo_query::outbound::session_report::interface::SessionReportPort;
 
-impl Linter {
+impl Linter<()> {
     /// Builds and wires every part of the linter once with silent instrumentation (`InstrumentsOff`)
     /// and a silent session report sink.
     #[must_use = "invoke lint() on the constructed Linter"]
@@ -27,7 +28,7 @@ impl Linter {
         languages: LanguageRegistrations<InstrumentsOff>,
         pool: WorkerPool<S>,
         cache: C,
-    ) -> Self
+    ) -> Linter<impl QueryUseCase>
     where
         C: KeptRun + 'static,
         S: SchedulerPort + 'static,
@@ -43,7 +44,7 @@ impl Linter {
         pool: WorkerPool<S>,
         cache: C,
         report: R,
-    ) -> Self
+    ) -> Linter<impl QueryUseCase>
     where
         C: KeptRun + 'static,
         K: Instruments,
@@ -52,7 +53,9 @@ impl Linter {
     {
         build_linter(connect(), languages, pool, cache, report)
     }
+}
 
+impl<U: QueryUseCase> Linter<U> {
     /// Executes every request in one round and returns one report or refusal per request in
     /// request order. An empty batch returns immediately without running any work or points.
     #[must_use = "inspect the returned query reports or errors"]
@@ -61,7 +64,7 @@ impl Linter {
     }
 }
 
-impl Runner {
+impl Runner<()> {
     /// Builds and wires a tabular query runner once over `languages`, `pool`, and `memory` with
     /// silent instrumentation (`InstrumentsOff`).
     #[must_use = "invoke run() on the constructed Runner"]
@@ -69,7 +72,7 @@ impl Runner {
         languages: LanguageRegistrations<InstrumentsOff>,
         pool: WorkerPool<S>,
         memory: MemoryBudget,
-    ) -> Self
+    ) -> Runner<impl RowsUseCase>
     where
         S: SchedulerPort + 'static,
     {
@@ -83,14 +86,16 @@ impl Runner {
         languages: LanguageRegistrations<K>,
         pool: WorkerPool<S>,
         memory: MemoryBudget,
-    ) -> Self
+    ) -> Runner<impl RowsUseCase>
     where
         K: Instruments,
         S: SchedulerPort + 'static,
     {
         build_runner(connect(), languages, pool, memory)
     }
+}
 
+impl<U: RowsUseCase> Runner<U> {
     /// Runs one or more RyoQL queries over a repository held to the configured memory budget and
     /// returns the formatted tabular [`RunReport`].
     ///
@@ -101,7 +106,7 @@ impl Runner {
     /// repository/memory port fails.
     pub fn run(&self, request: RunRequest) -> Result<RunReport, RowsError> {
         let checked = read_run_request(request)?;
-        self.inner.run(checked)
+        self.inner.rows(checked)
     }
 }
 

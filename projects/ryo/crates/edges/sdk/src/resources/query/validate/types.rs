@@ -1,7 +1,6 @@
 //! Public `Validator` handle for `query validate`.
 
 use core::fmt;
-use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 
 /// Composed RyoQL query validator wired once at construction and safe to share across threads.
 ///
@@ -23,20 +22,19 @@ use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 ///     .expect("query validates");
 /// assert!(u64::from(report.steps) >= 1);
 /// ```
-pub struct Validator {
+pub struct Validator<U> {
     /// Composed validation use case built once in `new` or `instrumented`.
-    // ignore: idiomatic.arch/no-dyn-trait - erases caller's Instruments choice behind non-generic Validator
-    pub(super) inner: Box<dyn ValidateUseCase>,
+    pub(super) inner: U,
 }
 
-impl fmt::Debug for Validator {
+impl<U> fmt::Debug for Validator<U> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(Validator))
             .finish_non_exhaustive()
     }
 }
 
-/// Attach SDK timing before type erasure without another box or virtual call.
+/// Attach SDK timing to the composed validation pipeline.
 pub(super) struct MeasuredValidation<V, I> {
     /// Composed validation pipeline.
     pub(super) inner: V,

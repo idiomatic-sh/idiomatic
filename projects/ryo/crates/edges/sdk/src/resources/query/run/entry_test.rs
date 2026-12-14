@@ -62,7 +62,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// Compile-time proof that `T: Send + Sync`.
-const fn assert_send_sync<T>()
+const fn assert_send_sync<T>(_: &T)
 where
     T: Send + Sync,
 {
@@ -555,9 +555,6 @@ fn empty_request(root: PathBuf, corpus: Corpus) -> QueryRequest {
 
 /// Checks `Send + Sync`, `try_default` host sizing, `From<Workers>` clamping, and empty lint.
 fn check_send_sync_pool_sizing_and_empty_lint() -> RunVerdict {
-    assert_send_sync::<Linter>();
-    assert_send_sync::<Runner>();
-    assert_send_sync::<WorkerPool>();
     let host = WorkerCount::from(u32::from(host_parallelism()));
     let kit = RecordingKit::default();
     let pool = WorkerPool::default_with(kit.clone());
@@ -569,6 +566,7 @@ fn check_send_sync_pool_sizing_and_empty_lint() -> RunVerdict {
     let clamped_matches_host = clamped.workers() == host;
 
     let checked_pool = WorkerPool::from(Workers(NonZeroUsize::new(1_usize).expect("non-zero")));
+    assert_send_sync(&checked_pool);
     checked_pool.verify().expect("verified worker pool");
     assert_eq!(checked_pool.workers(), WorkerCount::from(1_u32));
 
@@ -585,6 +583,7 @@ fn check_send_sync_pool_sizing_and_empty_lint() -> RunVerdict {
         crate::resources::query::cache::entry::off(),
         crate::resources::query::report::entry::off(),
     );
+    assert_send_sync(&linter);
     let answers = linter.lint(Vec::new());
     let events = kit.log.lock().unwrap_or_else(PoisonError::into_inner);
     let new_points = events
@@ -1470,6 +1469,7 @@ fn check_run_over_disk_repo() -> RunVerdict {
         WorkerPool::current_thread(InstrumentsOff),
         MemoryBudget::Unbounded,
     );
+    assert_send_sync(&runner);
     let report = runner
         .run(RunRequest {
             root: dir.path().to_path_buf(),

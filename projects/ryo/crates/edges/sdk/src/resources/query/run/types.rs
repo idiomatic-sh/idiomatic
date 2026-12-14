@@ -3,9 +3,6 @@
 use super::connections::{DefaultScheduler, PoolHandle};
 use core::fmt;
 use ryo_query::WorkerCount;
-use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
-use ryo_query::inbound::use_cases::rows::errors::RowsError;
-use ryo_query::inbound::use_cases::rows::types::{RunReport, RunRequest};
 use std::sync::Arc;
 
 /// Worker pool and concurrency count chosen by the caller for query execution.
@@ -77,27 +74,15 @@ impl<S> fmt::Debug for WorkerPool<S> {
 /// );
 /// let _ = linter.prepare();
 /// ```
-pub struct Linter {
+pub struct Linter<U> {
     /// Measured, root-dispatched query use case constructed once in `new` or `instrumented`.
-    // ignore: idiomatic.arch/no-dyn-trait - erases caller's Cache, Scheduler, Instruments, and SessionReport choices behind non-generic Linter
-    pub(super) inner: Box<dyn QueryUseCase>,
+    pub(super) inner: U,
 }
 
-impl fmt::Debug for Linter {
+impl<U> fmt::Debug for Linter<U> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(Linter)).finish_non_exhaustive()
     }
-}
-
-/// Internal object-safe execution boundary erased behind [`Runner`].
-pub(super) trait RunExecutor: Send + Sync {
-    /// Executes one validated tabular query request and returns its [`RunReport`].
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RowsError`] on non-UTF-8 paths, query validation/execution failures, memory budget
-    /// refusals, or port I/O errors.
-    fn run(&self, request: RunRequest) -> Result<RunReport, RowsError>;
 }
 
 /// Composed tabular RyoQL query runner wired once at construction and safe to share across threads.
@@ -111,13 +96,12 @@ pub(super) trait RunExecutor: Send + Sync {
 ///     MemoryBudget::Unbounded,
 /// );
 /// ```
-pub struct Runner {
+pub struct Runner<U> {
     /// Composed tabular run executor built once in `new` or `instrumented`.
-    // ignore: idiomatic.arch/no-dyn-trait - erases caller's Scheduler, MemoryPort, and Instruments choices behind non-generic Runner
-    pub(super) inner: Box<dyn RunExecutor>,
+    pub(super) inner: U,
 }
 
-impl fmt::Debug for Runner {
+impl<U> fmt::Debug for Runner<U> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(Runner)).finish_non_exhaustive()
     }

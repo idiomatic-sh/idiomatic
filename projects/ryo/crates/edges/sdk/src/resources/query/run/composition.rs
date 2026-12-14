@@ -17,7 +17,7 @@ use super::headings::{
 };
 use super::openers::{RegisteredOpeners, SharedScan};
 use super::pool::PoolScheduler;
-use super::types::{Linter, RunExecutor, Runner, WorkerPool};
+use super::types::{Linter, Runner, WorkerPool};
 use crate::domain::cache::types::{InProcessStore, KeptRun, SharedKeptRun};
 use crate::domain::capacity::types::ClosedSpreadScheduler;
 use crate::domain::language::types::{LanguageRegistrations, WorkerFactories};
@@ -52,7 +52,7 @@ use ryo_programs::bind::service::BindEnv;
 use ryo_programs::load::service::LoadEnv;
 use ryo_programs::{BindService, BoundPrograms, LoadService, LoadedRules, Programs};
 use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
-use ryo_query::inbound::use_cases::rows::interface::RowsUseCase as _;
+use ryo_query::inbound::use_cases::rows::interface::RowsUseCase;
 use ryo_query::outbound::load::types::{LoadGroups, PackCachePolicy};
 use ryo_query::outbound::path_globs::types::{Glob, GlobPathOrdinal, SortedPaths};
 use ryo_query::outbound::scheduler::types::{JobCount, JobNumber, Spread};
@@ -1161,7 +1161,7 @@ impl<K: Instruments> RunComposer<K> {
         pool: WorkerPool<S>,
         cache: C,
         report: R,
-    ) -> Linter
+    ) -> Linter<impl QueryUseCase>
     where
         C: KeptRun + 'static,
         R: SessionReportPort + 'static,
@@ -1234,9 +1234,7 @@ impl<K: Instruments> RunComposer<K> {
         );
         kit.leave(start, &[]);
         let measured = Measured { inner: rooted, kit };
-        Linter {
-            inner: Box::new(measured),
-        }
+        Linter { inner: measured }
     }
 
     /// Builds a composed [`Runner`] over an injected [`MemoryPort`] so services are wired once and
@@ -1246,7 +1244,7 @@ impl<K: Instruments> RunComposer<K> {
         languages: LanguageRegistrations<K>,
         pool: WorkerPool<S>,
         memory_port: M,
-    ) -> Runner
+    ) -> Runner<impl RowsUseCase>
     where
         S: SchedulerPort + 'static,
         M: MemoryPort + 'static,
@@ -1331,7 +1329,7 @@ impl<K: Instruments> RunComposer<K> {
         ));
 
         Runner {
-            inner: Box::new(ComposedRunner {
+            inner: ComposedRunner {
                 scan,
                 language,
                 load,
@@ -1351,7 +1349,7 @@ impl<K: Instruments> RunComposer<K> {
                 memory_port: SharedMemory::new(memory_port),
                 workers,
                 kit: self.kit,
-            }),
+            },
         }
     }
 }
@@ -1406,7 +1404,7 @@ where
     kit: K,
 }
 
-impl<K, S, M, D, F, Ld, Pg, C, R, Rf> RunExecutor
+impl<K, S, M, D, F, Ld, Pg, C, R, Rf> RowsUseCase
     for ComposedRunner<K, S, M, D, F, Ld, Pg, C, R, Rf>
 where
     K: Instruments,
@@ -1420,7 +1418,7 @@ where
     R: SessionReportPort + 'static,
     Rf: RefusalPort + 'static,
 {
-    fn run(&self, request: RunRequest) -> Result<RunReport, RowsError> {
+    fn rows(&self, request: RunRequest) -> Result<RunReport, RowsError> {
         if request.root.to_str().is_none() {
             return Err(RowsError::PathNotText { path: request.root });
         }
@@ -1495,7 +1493,7 @@ pub(super) fn build_silent_linter<C, S>(
     languages: LanguageRegistrations<InstrumentsOff>,
     pool: WorkerPool<S>,
     cache: C,
-) -> Linter
+) -> Linter<impl QueryUseCase>
 where
     C: KeptRun + 'static,
     S: SchedulerPort + 'static,
@@ -1516,7 +1514,7 @@ pub(super) fn build_linter<C, K, R, S>(
     pool: WorkerPool<S>,
     cache: C,
     report: R,
-) -> Linter
+) -> Linter<impl QueryUseCase>
 where
     C: KeptRun + 'static,
     K: Instruments,
@@ -1533,7 +1531,7 @@ pub(super) fn build_silent_runner<S>(
     languages: LanguageRegistrations<InstrumentsOff>,
     pool: WorkerPool<S>,
     memory: MemoryBudget,
-) -> Runner
+) -> Runner<impl RowsUseCase>
 where
     S: SchedulerPort + 'static,
 {
@@ -1552,7 +1550,7 @@ pub(super) fn build_runner<K, S>(
     languages: LanguageRegistrations<K>,
     pool: WorkerPool<S>,
     memory: MemoryBudget,
-) -> Runner
+) -> Runner<impl RowsUseCase>
 where
     K: Instruments,
     S: SchedulerPort + 'static,
@@ -1568,7 +1566,7 @@ pub(super) fn build_runner_with_memory<K, S, M>(
     languages: LanguageRegistrations<K>,
     pool: WorkerPool<S>,
     memory_port: M,
-) -> Runner
+) -> Runner<impl RowsUseCase>
 where
     K: Instruments,
     S: SchedulerPort + 'static,
