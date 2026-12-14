@@ -575,11 +575,20 @@ For a syntax-only query the engine never asks for bindings. For a binding query 
 
 ### Migration from static relation calls
 
-The current [shared fill contract](../../../../projects/ryo/crates/languages/interface/src/connection/interface.rs) calls `FillItem::fill` without a receiver. A static call has no worker instance on which to retain the selected reader. This is why converting the walk constructor alone leaves direct service selections in some relation items.
+The [shared catalog contract](../../../../projects/ryo/crates/languages/interface/src/connection/interface.rs) now calls each relation on the worker that opened the file. The worker and its recorder stay in the [fact source](../../../../projects/ryo/crates/languages/interface/src/connection/service.rs). Only the model and per-request values cross the operation boundary. The visitor cannot supply a second recorder.
 
-The Rust provider now binds [relation readers](../../../../projects/ryo/crates/languages/adapters/rust/src/factory.rs) when the worker opens. Its [file view](../../../../projects/ryo/crates/languages/adapters/rust/src/domain/file_view/types.rs) borrows elements, source, file ID, symbols and indexes. The outer `WalkFile` still borrows the worker’s ports to bridge the existing static API. That bridge remains a migration gap. Do not copy it into new providers.
+```rust
+// The visitor already owns a borrow of the selected worker.
+let mut facts = self.provider.file_source(model);
+let answer = facts.fill(relation, demand, words, out);
 
-Keep the worker beside the borrowed model in the engine’s fact source. Use the selected instance for whole and keyed reads. Preserve direct row streaming and the spelling dictionary’s lifetime. Verify each reader through the production factory, swap its collaborator on the same input, compare exact rows and check that the worker recorder owns the nested measurement. The [Rust point suite](../../../../projects/ryo/crates/languages/adapters/rust/tests/support/points.rs) exercises all 21 relation readers.
+// Inside the worker's catalog method, a reader retained at construction streams rows.
+self.ports.readers.assigns().fill(&mut file.file, words, rows);
+```
+
+The [Go worker](../../../../projects/ryo/crates/languages/adapters/go/src/inbound/use_cases/walk/service.rs) uses this path for all 19 relations. The [Python worker](../../../../projects/ryo/crates/languages/adapters/python/src/inbound/use_cases/walk/service.rs) selects 15 projections and five grammar readers. The [Rust worker](../../../../projects/ryo/crates/languages/adapters/rust/src/inbound/use_cases/walk/service.rs) holds 21 relation readers. A selected reader must own its collaborators. The older static `FillItem::fill` path and providers that still borrow ports through file data need migration, including Rust hydration and notes. Keep those patterns out of new providers.
+
+Verify each selected reader through the production constructor. Swap a collaborator on the same input, compare exact rows and assert that both whole and keyed measurement points belong to the worker recorder. Keep a distinct recorder on storage to detect incorrect attribution. The [dispatch tests](../../../../projects/ryo/crates/languages/interface/src/connection/service_test.rs) exercise a keyed read and a whole-table fallback.
 
 ### Target dispatch contract
 

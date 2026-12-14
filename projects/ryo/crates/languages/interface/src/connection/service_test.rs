@@ -250,10 +250,8 @@ compact_methods! {
         assert_eq!(points[whole].calls, 2);
         assert_eq!(points[keyed].calls, 1);
         let dictionary = storage.snapshot().expect("dictionary measurements closed");
-        for log in dictionary.threads.values() {
-            assert!(!log.points.contains_key(whole));
-            assert!(!log.points.contains_key(keyed));
-            assert!(!log.points.contains_key("language.fill.token_link"));
+        for name in [whole, keyed, "language.fill.token_link"] {
+            assert!(dictionary.threads.values().all(|log| !log.points.contains_key(name)));
         }
         assert_eq!(fill.counts["rows"], 7);
         assert_eq!(fill.outcomes["written"], 3);
