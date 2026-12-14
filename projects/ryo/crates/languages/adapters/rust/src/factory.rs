@@ -24,7 +24,7 @@ use crate::domain::{
     numeric_literals::service::NumberWriter, references::service::ReferenceWriter,
     scopes::service::ScopeWriter,
 };
-use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
+use crate::inbound::use_cases::project;
 use crate::inbound::use_cases::walk;
 use crate::inbound::use_cases::walk::readers::fills::{
     self,
@@ -33,19 +33,14 @@ use crate::inbound::use_cases::walk::readers::fills::{
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::conditions::factory::cargo_platform;
-use crate::outbound::conditions::interface::ConditionsPort;
 use crate::outbound::job_scheduling::factory::rayon as job_scheduler;
-use crate::outbound::job_scheduling::interface::JobSchedulingPort;
 use crate::outbound::manifest::factory::toml;
-use crate::outbound::manifest::interface::ManifestPort;
 use crate::outbound::notes::factory::postcard;
-use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::pattern_matching::factory::globset;
-use crate::outbound::pattern_matching::interface::PatternMatchingPort;
 use crate::outbound::repository::factory::native;
-use crate::outbound::repository::interface::RepositoryPort;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::OpaqueMacros;
+use crate::types::ProjectPorts;
 use ryo_language::ProjectContextService;
 use ryo_language::{Instruments, RootPath};
 
@@ -311,131 +306,6 @@ where
     )
 }
 
-/// Production project environment wiring all Rust outbound adapters and the injected kit.
-#[derive(Debug)]
-struct RustProjectPorts<M, P, S, C, N, I, R>
-where
-    I: Instruments,
-{
-    /// Indexes retained repository files before linking.
-    indexer: CargoIndex<I>,
-    /// Decides which project phases the request requires.
-    selector: CargoSelection<I>,
-    /// Reads packages once per workspace discovery round.
-    package_reader: CargoReader<I>,
-    /// Repository path semantics.
-    paths: PathsService,
-    /// Project link analysis.
-    links: LinksService,
-    /// Cargo platform batches.
-    platforms: CargoPlatforms<I>,
-    /// Project receipt construction.
-    context: ProjectContextService,
-    /// Serial project link merger.
-    merger: CargoLinker<I>,
-    /// Classifier for Cargo manifest paths.
-    manifest_roles: R,
-    /// Cargo manifest parser.
-    manifest: M,
-    /// Workspace glob matcher.
-    matching: P,
-    /// Parallel job scheduler running on the caller's worker pool.
-    scheduler: S,
-    /// Cargo platform `cfg(...)` evaluator.
-    conditions: C,
-    /// Per-file note codec.
-    notes: N,
-    /// Measuring kit handed in at link time.
-    instruments: I,
-}
-
-impl<M, P, S, C, N, I, R> ProjectPorts for RustProjectPorts<M, P, S, C, N, I, R>
-where
-    R: crate::domain::manifests::interface::ManifestsServicePort + Send + Sync,
-    M: ManifestPort,
-    P: PatternMatchingPort,
-    S: JobSchedulingPort,
-    C: ConditionsPort,
-    N: NotesPort,
-    I: Instruments,
-{
-    type ManifestRoles = R;
-    type Manifest = M;
-    type Matching = P;
-    type Scheduler = S;
-    type Conditions = C;
-    type Notes = N;
-    type Indexer = CargoIndex<I>;
-    type Selector = CargoSelection<I>;
-    type PackageReader = CargoReader<I>;
-    type Merger = CargoLinker<I>;
-    type Kit = I;
-
-    fn manifest(&self) -> &Self::Manifest {
-        &self.manifest
-    }
-
-    fn open_repository(&self, root: &RootPath) -> impl RepositoryPort {
-        native(self.instruments.clone(), root.clone())
-    }
-
-    fn matching(&self) -> &Self::Matching {
-        &self.matching
-    }
-
-    fn scheduler(&self) -> &Self::Scheduler {
-        &self.scheduler
-    }
-
-    fn conditions(&self) -> &Self::Conditions {
-        &self.conditions
-    }
-
-    fn notes(&self) -> &Self::Notes {
-        &self.notes
-    }
-
-    fn selector(&self) -> &Self::Selector {
-        &self.selector
-    }
-
-    fn manifest_roles(&self) -> &Self::ManifestRoles {
-        &self.manifest_roles
-    }
-
-    type Paths = PathsService;
-    fn paths(&self) -> &Self::Paths {
-        &self.paths
-    }
-    type Links = LinksService;
-    fn links(&self) -> &Self::Links {
-        &self.links
-    }
-    type Platforms = CargoPlatforms<I>;
-    fn platforms(&self) -> &Self::Platforms {
-        &self.platforms
-    }
-    type ProjectContext = ProjectContextService;
-    fn context(&self) -> &Self::ProjectContext {
-        &self.context
-    }
-    fn package_reader(&self) -> &Self::PackageReader {
-        &self.package_reader
-    }
-
-    fn indexer(&self) -> &Self::Indexer {
-        &self.indexer
-    }
-
-    fn merger(&self) -> &Self::Merger {
-        &self.merger
-    }
-
-    fn instruments(&self) -> &Self::Kit {
-        &self.instruments
-    }
-}
-
 /// Bind the selected inputs once and construct a walk for each reader.
 fn build_walk<I, L>(
     instruments: I,
@@ -527,13 +397,18 @@ where
 pub(crate) fn build_project<I>(
     instruments: I,
     files: impl ryo_language::Files + Send + Sync + 'static,
-) -> ProjectContract<impl ProjectPorts, impl crate::domain::link_state::interface::LinkState>
+) -> impl ryo_language::project::interface::ProjectUseCase<
+    Derived = crate::domain::links::types::Linked,
+    PerFile = ryo_language::NoPerFileProject,
+>
 where
     I: Instruments,
 {
     let listing = crate::domain::link_state::service::LinkStateService::new(instruments.clone());
-    ProjectContract::new(
-        RustProjectPorts {
+    let repository_kit = instruments.clone();
+    project::factory::new(
+        ProjectPorts {
+            open_repository: move |root: &RootPath| native(repository_kit.clone(), root.clone()),
             indexer: package_index(instruments.clone()),
             selector: CargoSelection::new(instruments.clone()),
             paths: PathsService,
@@ -576,7 +451,7 @@ where
         crate::domain::language::constants::NAME,
         walk: walk,
         project: project,
-        manifests: crate::inbound::use_cases::project::use_case::RustManifests,
+        manifests: crate::domain::manifests::interface::RustManifests,
         dictionaries: dictionaries,
         instruments: instruments,
         register: registrar,

@@ -1,7 +1,6 @@
 //! Test instances of the production language contracts.
 
 use crate::fixtures::contract::QuietKit;
-use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
 use ryo_language::Instruments;
 use ryo_language::walk::interface::WalkProviderServicePort;
 
@@ -51,8 +50,10 @@ where
 
 /// The `project` use case over the language's real outbound adapters.
 #[must_use = "builds the concrete Rust project reader for crate unit tests"]
-pub(crate) fn project()
--> ProjectContract<impl ProjectPorts, impl crate::domain::link_state::interface::LinkState> {
+pub(crate) fn project() -> impl ryo_language::project::interface::ProjectUseCase<
+    Derived = crate::domain::links::types::Linked,
+    PerFile = ryo_language::NoPerFileProject,
+> {
     crate::factory::build_project(
         QuietKit,
         ryo_language::author::concepts::files::factory::new(QuietKit),

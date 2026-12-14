@@ -1,4 +1,4 @@
-//! Measurement points emitted by the TypeScript language provider.
+//! Project inputs and measurement points for the TypeScript language provider.
 
 use crate::domain::language::constants::{
     POINT_WALK_FINISHED, POINT_WALK_RECOGNIZE, POINT_WALK_SYNTAX,
@@ -24,4 +24,25 @@ impl From<TypescriptPoint> for PointName {
             TypescriptPoint::Recognize => Self::from(POINT_WALK_RECOGNIZE),
         }
     }
+}
+
+/// Collaborators injected into the TypeScript project use case.
+#[derive(Debug)]
+pub(crate) struct ProjectPorts<R, N, M, P, C, L, X, F> {
+    /// Select whether project resolution must link source imports.
+    pub(crate) manifests: M,
+    /// Assembles package facts from all manifest readers.
+    pub(crate) packages: P,
+    /// Resolves dependencies against workspace catalogs.
+    pub(crate) catalogs: C,
+    /// Links import notes against the assembled packages.
+    pub(crate) links: L,
+    /// Project observation receipts.
+    pub(crate) context: X,
+    /// Manifest readers bound when linking this provider.
+    pub(crate) readers: R,
+    /// Per-file note codec.
+    pub(crate) notes: N,
+    /// Worker-bound manifest classifier.
+    pub(crate) files: F,
 }

@@ -2,14 +2,13 @@
 
 use crate::domain::catalogs::types::{CatalogResolver, RequirementReader};
 use crate::domain::links::{service::LinksService, types::LinkResolver};
+use crate::domain::manifests::interface::ManifestReaders;
 use crate::domain::packages::service::PackagesService;
 use crate::domain::packages::types::{Fact, ManifestPath, PackageAssembler};
-use crate::inbound::use_cases::project::use_case::{
-    ManifestReaders, ProjectContract, ProjectPorts,
-};
 use crate::outbound::manifest_reading::fixtures::fake::ManifestReadingFake;
 use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
 use crate::outbound::notes::fixtures::fake::NotesFake;
+use crate::types::ProjectPorts;
 use ryo_language::{FilePath, ManifestFile, ManifestName, ProjectRequest, Refused};
 
 /// Single-reader test harness wrapping `ManifestReadingFake` for `project` use-case tests.
@@ -60,7 +59,7 @@ impl ManifestReaders for FakeManifestReaders {
     }
 }
 
-/// Constructs a fake-backed `ProjectContract` for unit testing `project` use-case behavior.
+/// Constructs a fake-backed `ProjectUseCase` for unit testing `project` use-case behavior.
 #[must_use = "constructs a fake-backed project use case for unit tests"]
 pub(crate) fn fake_project(
     reader: ManifestReadingFake,
@@ -69,7 +68,7 @@ pub(crate) fn fake_project(
     Derived = crate::domain::links::types::Linked,
     PerFile = ryo_language::NoPerFileProject,
 > {
-    ProjectContract::new(
+    super::factory::new(
         crate::fixtures::contract::QuietKit,
         ProjectPorts {
             files: ryo_language::author::concepts::files::factory::new(
@@ -101,7 +100,7 @@ pub(crate) fn fake_project(
     )
 }
 
-/// Runs `ProjectContract::resolve` over `request` and returns the count of packages and refusals.
+/// Runs `ProjectUseCase::resolve` over `request` and returns the count of packages and refusals.
 #[must_use = "returns package and refusal counts for assertions"]
 pub(crate) fn fake_resolve_counts(
     reader: ManifestReadingFake,

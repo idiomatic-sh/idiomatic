@@ -9,3 +9,6 @@ pub(crate) trait ManifestsServicePort {
     /// Classify an explicit file path against the manifest names this provider owns.
     fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole;
 }
+
+/// Compile each manifest dispatch against the Rust project model.
+pub(crate) struct RustManifests;

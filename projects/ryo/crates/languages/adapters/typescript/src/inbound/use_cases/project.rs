@@ -1,6 +1,7 @@
 //! The typescript language's `project` use case.
 
-pub(crate) mod use_case;
+pub(crate) mod factory;
+mod use_case;
 
 #[cfg(test)]
 mod fixtures;

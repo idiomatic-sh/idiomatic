@@ -1,4 +1,4 @@
-//! Measurement points emitted by the Rust language provider.
+//! Project inputs and measurement points for the Rust language provider.
 
 use crate::domain::language::constants::{
     POINT_PROJECT_SPREAD, POINT_WALK_FINISHED, POINT_WALK_SYNTAX, POINT_WALK_TREE,
@@ -27,4 +27,58 @@ impl From<RustPoint> for PointName {
             RustPoint::ProjectSpread => Self::from(POINT_PROJECT_SPREAD),
         }
     }
+}
+
+/// Domain services and outbound adapters supplied to project resolution.
+#[derive(Debug)]
+pub(crate) struct ProjectPorts<
+    Indexer,
+    Selector,
+    Reader,
+    Paths,
+    Links,
+    Platforms,
+    Context,
+    Merger,
+    Roles,
+    Manifest,
+    Matching,
+    Scheduler,
+    Conditions,
+    Notes,
+    I,
+    Open,
+> {
+    /// Indexes retained repository files before linking.
+    pub(crate) indexer: Indexer,
+    /// Decides which project phases the request requires.
+    pub(crate) selector: Selector,
+    /// Reads packages once per workspace discovery round.
+    pub(crate) package_reader: Reader,
+    /// Repository path semantics.
+    pub(crate) paths: Paths,
+    /// Project link analysis.
+    pub(crate) links: Links,
+    /// Cargo platform batches.
+    pub(crate) platforms: Platforms,
+    /// Project receipt construction.
+    pub(crate) context: Context,
+    /// Serial project link merger.
+    pub(crate) merger: Merger,
+    /// Classifier for Cargo manifest paths.
+    pub(crate) manifest_roles: Roles,
+    /// Cargo manifest parser.
+    pub(crate) manifest: Manifest,
+    /// Workspace glob matcher.
+    pub(crate) matching: Matching,
+    /// Parallel job scheduler running on the caller's worker pool.
+    pub(crate) scheduler: Scheduler,
+    /// Cargo platform `cfg(...)` evaluator.
+    pub(crate) conditions: Conditions,
+    /// Per-file note codec.
+    pub(crate) notes: Notes,
+    /// Measuring kit handed in at link time.
+    pub(crate) instruments: I,
+    /// Open a repository for the requested root.
+    pub(crate) open_repository: Open,
 }

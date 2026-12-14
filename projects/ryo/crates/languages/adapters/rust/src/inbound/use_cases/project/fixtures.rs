@@ -5,7 +5,7 @@ use crate::fixtures::contracts::project;
 use crate::fixtures::project::Wrote;
 use ryo_language::{NameText, Relation};
 
-/// Reads two independent workspaces through a single `ProjectContract` instance.
+/// Reads two independent workspaces through a single `ProjectUseCase` instance.
 #[must_use = "returns the workspace_member rows read from two distinct roots"]
 pub(crate) fn two_roots(
     first_member: NameText<'static>,

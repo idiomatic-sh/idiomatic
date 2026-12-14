@@ -11,71 +11,36 @@ use crate::domain::manifests::collections::manifests::{
     workspace_member::item::WorkspaceMemberItem,
 };
 use crate::domain::manifests::interface::{LinksDemand, Manifests};
+use crate::domain::manifests::interface::{ManifestReaders, TypeScriptManifests};
 use crate::domain::packages::interface::AssemblePackages;
-use crate::domain::packages::types::{Fact, PackageSet};
+use crate::domain::packages::types::PackageSet;
 use crate::outbound::notes::interface::NotesPort;
+use crate::types::ProjectPorts;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
-    AbsenceCause, FilePath, ManifestFile, ManifestName, ManifestReader, NoPerFileProject,
-    PrimaryFileRole, ProjectContext, ProjectError, ProjectRequest, Refused, Resolved, SourcePath,
-    Support, absent, reads_manifests,
+    AbsenceCause, FilePath, ManifestName, ManifestReader, NoPerFileProject, PrimaryFileRole,
+    ProjectContext, ProjectError, ProjectRequest, Resolved, SourcePath, Support, absent,
+    reads_manifests,
 };
 
-/// Static dispatch over the manifest adapters of one TypeScript project request.
-pub(crate) trait ManifestReaders: Send + Sync + 'static {
-    /// Returns the static list of manifest file basenames claimed by these readers.
-    fn manifests(&self) -> &'static [ManifestName];
-
-    /// Reads all claimed `manifests` using `candidates` for workspace-member glob expansion,
-    /// recording declared facts in `facts` and refused manifests in `refused`.
-    fn read_all(
-        &self,
-        candidates: &[FilePath],
-        manifests: &[ManifestFile],
-        facts: &mut Vec<Fact>,
-        refused: &mut Vec<Refused>,
-    );
-}
-
-/// Collaborators injected into the TypeScript project use case.
-#[derive(Debug)]
-pub(crate) struct ProjectPorts<R, N, M, P, C, L, X, F> {
-    /// Select whether project resolution must link source imports.
-    pub(crate) manifests: M,
-    /// Assembles package facts from all manifest readers.
-    pub(crate) packages: P,
-    /// Resolves dependencies against workspace catalogs.
-    pub(crate) catalogs: C,
-    /// Links import notes against the assembled packages.
-    pub(crate) links: L,
-    /// Project observation receipts.
-    pub(crate) context: X,
-    /// Manifest readers bound when linking this provider.
-    pub(crate) readers: R,
-    /// Per-file note codec.
-    pub(crate) notes: N,
-    /// Worker-bound manifest classifier.
-    pub(crate) files: F,
-}
-
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<I, Ports> {
+pub(super) struct ProjectUseCaseImpl<I, Ports> {
     /// The instrument kit supplied by the language composition root.
     instruments: I,
     /// Injected collaborators for manifest reading and note decoding.
     ports: Ports,
 }
 
-impl<I, Ports> ProjectContract<I, Ports> {
+impl<I, Ports> ProjectUseCaseImpl<I, Ports> {
     /// Builds the project reader from its injected ports.
     #[must_use = "returns a value that should be used by the caller"]
-    pub(crate) const fn new(instruments: I, ports: Ports) -> Self {
+    pub(super) const fn new(instruments: I, ports: Ports) -> Self {
         Self { instruments, ports }
     }
 }
 
 impl<I, R, N, M, P, C, L, X, F> ProjectUseCase
-    for ProjectContract<I, ProjectPorts<R, N, M, P, C, L, X, F>>
+    for ProjectUseCaseImpl<I, ProjectPorts<R, N, M, P, C, L, X, F>>
 where
     I: ryo_language::Instruments,
     R: ManifestReaders,
@@ -103,6 +68,7 @@ where
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
+                // Preserve the published clock ID across implementation renames.
                 stringify!(ProjectContract.primary_role)
             )),
             || {
@@ -255,12 +221,9 @@ where
     }
 }
 
-/// Compile each manifest dispatch against the TypeScript project model.
-pub(crate) struct TypeScriptManifests;
-
-impl<I, Ports> ryo_language::ManifestPlan<ProjectContract<I, Ports>> for TypeScriptManifests
+impl<P> ryo_language::ManifestPlan<P> for TypeScriptManifests
 where
-    ProjectContract<I, Ports>: ProjectUseCase<Derived = Linked, PerFile = NoPerFileProject>,
+    P: ProjectUseCase<Derived = Linked, PerFile = NoPerFileProject>,
 {
     type AnalyzedSource = AnalyzedSourceItem;
     type FilePackage = FilePackageItem;

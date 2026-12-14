@@ -9,18 +9,15 @@ use crate::domain::module_tree::types::{
 use crate::domain::paths::types::Section;
 use crate::domain::paths::{interface::SelectProject as _, service::PathsService};
 use crate::fixtures::contract::{QuietKit, Reading, want_file, want_flag, want_name};
-use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
+use crate::inbound::use_cases::project;
 use crate::outbound::conditions::factory::cargo_platform;
-use crate::outbound::conditions::interface::ConditionsPort;
 use crate::outbound::job_scheduling::fixtures::fake::JobSchedulingFake;
 use crate::outbound::manifest::factory::toml;
-use crate::outbound::manifest::interface::ManifestPort;
 use crate::outbound::notes::factory::postcard;
-use crate::outbound::notes::interface::NotesPort;
+use crate::outbound::notes::interface::NotesPort as _;
 use crate::outbound::pattern_matching::factory::globset;
-use crate::outbound::pattern_matching::interface::PatternMatchingPort;
 use crate::outbound::repository::fixtures::fake::RepositoryFake;
-use crate::outbound::repository::interface::RepositoryPort;
+use crate::types::ProjectPorts;
 use ryo_language::ProjectContextService;
 use ryo_language::RootPath;
 
@@ -31,129 +28,6 @@ pub(crate) struct Wrote {
     pub(crate) relation: ryo_language::Relation,
     /// Its rows and causes.
     pub(crate) reading: Reading,
-}
-
-/// In-memory project environment using `RepositoryFake` and `JobSchedulingFake`.
-pub(crate) struct FakeProjectPorts<M, P, C, N, R> {
-    /// Indexes retained repository files before linking.
-    indexer: crate::factory::CargoIndex<QuietKit>,
-    /// Decides which project phases the request requires.
-    selector: crate::factory::CargoSelection<QuietKit>,
-    /// Reads packages once per workspace discovery round.
-    package_reader: crate::factory::CargoReader<QuietKit>,
-    /// Repository path semantics.
-    paths: PathsService,
-    /// Project link analysis.
-    links: LinksService,
-    /// Cargo platform batches.
-    platforms: crate::factory::CargoPlatforms<QuietKit>,
-    /// Project receipt construction.
-    context: ProjectContextService,
-    /// Serial project link merger.
-    merger: crate::factory::CargoLinker<QuietKit>,
-    /// Classifier for Cargo manifest paths.
-    manifest_roles: R,
-    /// Manifest parser adapter.
-    pub(crate) manifest: M,
-    /// In-memory files served by `RepositoryFake`.
-    pub(crate) files: Vec<(String, String)>,
-    /// Pattern matcher adapter.
-    pub(crate) matching: P,
-    /// Synchronous job scheduler fake.
-    pub(crate) scheduler: JobSchedulingFake,
-    /// Platform condition evaluator.
-    pub(crate) conditions: C,
-    /// Per-file note codec.
-    pub(crate) notes: N,
-    /// Quiet measuring kit.
-    pub(crate) instruments: QuietKit,
-}
-
-impl<M, P, C, N, R> ProjectPorts for FakeProjectPorts<M, P, C, N, R>
-where
-    R: crate::domain::manifests::interface::ManifestsServicePort + Send + Sync,
-    M: ManifestPort,
-    P: PatternMatchingPort,
-    C: ConditionsPort,
-    N: NotesPort,
-{
-    type ManifestRoles = R;
-    type Manifest = M;
-    type Matching = P;
-    type Scheduler = JobSchedulingFake;
-    type Conditions = C;
-    type Notes = N;
-    type Indexer = crate::factory::CargoIndex<QuietKit>;
-    type Selector = crate::factory::CargoSelection<QuietKit>;
-    type PackageReader = crate::factory::CargoReader<QuietKit>;
-    type Merger = crate::factory::CargoLinker<QuietKit>;
-    type Kit = QuietKit;
-
-    fn manifest(&self) -> &Self::Manifest {
-        &self.manifest
-    }
-
-    fn open_repository(&self, _root: &RootPath) -> impl RepositoryPort {
-        RepositoryFake {
-            files: self.files.clone(),
-        }
-    }
-
-    fn matching(&self) -> &Self::Matching {
-        &self.matching
-    }
-
-    fn scheduler(&self) -> &Self::Scheduler {
-        &self.scheduler
-    }
-
-    fn conditions(&self) -> &Self::Conditions {
-        &self.conditions
-    }
-
-    fn notes(&self) -> &Self::Notes {
-        &self.notes
-    }
-
-    fn selector(&self) -> &Self::Selector {
-        &self.selector
-    }
-
-    fn manifest_roles(&self) -> &Self::ManifestRoles {
-        &self.manifest_roles
-    }
-
-    type Paths = PathsService;
-    fn paths(&self) -> &Self::Paths {
-        &self.paths
-    }
-    type Links = LinksService;
-    fn links(&self) -> &Self::Links {
-        &self.links
-    }
-    type Platforms = crate::factory::CargoPlatforms<QuietKit>;
-    fn platforms(&self) -> &Self::Platforms {
-        &self.platforms
-    }
-    type ProjectContext = ProjectContextService;
-    fn context(&self) -> &Self::ProjectContext {
-        &self.context
-    }
-    fn package_reader(&self) -> &Self::PackageReader {
-        &self.package_reader
-    }
-
-    fn indexer(&self) -> &Self::Indexer {
-        &self.indexer
-    }
-
-    fn merger(&self) -> &Self::Merger {
-        &self.merger
-    }
-
-    fn instruments(&self) -> &Self::Kit {
-        &self.instruments
-    }
 }
 
 /// The files of a workspace of two members, `a` depending on `b`.
@@ -399,15 +273,24 @@ pub(crate) fn with_request<R>(
 /// The contract over a repository holding these files, read by the real manifest and matching adapters.
 pub(crate) fn use_case(
     held: Vec<(&'static str, &'static str)>,
-) -> ProjectContract<impl ProjectPorts, impl crate::domain::link_state::interface::LinkState> {
-    ProjectContract::new(
-        project_ports(held),
+) -> impl ryo_language::project::interface::ProjectUseCase<
+    Derived = crate::domain::links::types::Linked,
+    PerFile = ryo_language::NoPerFileProject,
+> {
+    use_case_with_listing(
+        held,
         crate::domain::link_state::service::LinkStateService::new(QuietKit),
     )
 }
 
 /// Supply the same repository and selected domain workers to alternative numbering policies.
-pub(crate) fn project_ports(held: Vec<(&'static str, &'static str)>) -> impl ProjectPorts {
+pub(crate) fn use_case_with_listing(
+    held: Vec<(&'static str, &'static str)>,
+    listing: impl crate::domain::link_state::interface::LinkState,
+) -> impl ryo_language::project::interface::ProjectUseCase<
+    Derived = crate::domain::links::types::Linked,
+    PerFile = ryo_language::NoPerFileProject,
+> {
     let mut files: Vec<(String, String)> = held
         .into_iter()
         .map(|(path, text)| (path.to_owned(), text.to_owned()))
@@ -415,27 +298,32 @@ pub(crate) fn project_ports(held: Vec<(&'static str, &'static str)>) -> impl Pro
     for source in ["a/src/lib.rs", "a/src/b.rs", "a/src/c.rs"] {
         files.push((source.to_owned(), String::new()));
     }
-    FakeProjectPorts {
-        indexer: crate::factory::package_index(QuietKit),
-        selector: crate::factory::CargoSelection::new(QuietKit),
-        paths: PathsService,
-        links: LinksService,
-        platforms: crate::factory::platform_batch(QuietKit),
-        context: ProjectContextService,
-        package_reader: crate::factory::package_reader(QuietKit),
-        merger: crate::factory::link_merger(QuietKit),
-        manifest_roles: crate::domain::manifests::factory::new(
-            QuietKit,
-            ryo_language::author::concepts::files::factory::new(QuietKit),
-        ),
-        manifest: toml(QuietKit),
-        files,
-        matching: globset(QuietKit),
-        scheduler: JobSchedulingFake,
-        conditions: cargo_platform(QuietKit),
-        notes: postcard(QuietKit),
-        instruments: QuietKit,
-    }
+    project::factory::new(
+        ProjectPorts {
+            indexer: crate::factory::package_index(QuietKit),
+            selector: crate::factory::CargoSelection::new(QuietKit),
+            paths: PathsService,
+            links: LinksService,
+            platforms: crate::factory::platform_batch(QuietKit),
+            context: ProjectContextService,
+            package_reader: crate::factory::package_reader(QuietKit),
+            merger: crate::factory::link_merger(QuietKit),
+            manifest_roles: crate::domain::manifests::factory::new(
+                QuietKit,
+                ryo_language::author::concepts::files::factory::new(QuietKit),
+            ),
+            manifest: toml(QuietKit),
+            open_repository: move |_: &RootPath| RepositoryFake {
+                files: files.clone(),
+            },
+            matching: globset(QuietKit),
+            scheduler: JobSchedulingFake,
+            conditions: cargo_platform(QuietKit),
+            notes: postcard(QuietKit),
+            instruments: QuietKit,
+        },
+        listing,
+    )
 }
 
 /// Repository supplied to a single project item reader.

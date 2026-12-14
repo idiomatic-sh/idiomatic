@@ -9,14 +9,13 @@ use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::language::constants::{NAME, TYPESCRIPT_MANIFESTS};
 use crate::domain::links::{interface::Links, service::LinksService, types::LinkResolver};
+use crate::domain::manifests::interface::ManifestReaders;
 use crate::domain::packages::constants::SEPARATOR;
 use crate::domain::packages::types::{Fact, ManifestPath, PackageAssembler};
 use crate::domain::packages::{interface::Packages, service::PackagesService};
 use crate::domain::relations::collections::relations;
 use crate::domain::syntax::types::Stretch;
-use crate::inbound::use_cases::project::use_case::{
-    ManifestReaders, ProjectContract, ProjectPorts,
-};
+use crate::inbound::use_cases::project;
 use crate::inbound::use_cases::walk::readers::fills;
 use crate::inbound::use_cases::walk::readers::fills::interface::{
     Readers, RelationReadersServicePort,
@@ -30,6 +29,7 @@ use crate::outbound::embedded::interface::EmbeddedPort;
 use crate::outbound::manifest_reading::factory::{bun, npm, pnpm, tsconfig};
 use crate::outbound::manifest_reading::interface::ManifestReadingPort;
 use crate::outbound::notes::factory::postcard;
+use crate::types::ProjectPorts;
 use ryo_language::{
     ByteSlice, FilePath, Instruments, ManifestFile, ManifestName, NameText, Recognition, Refused,
     SourcePath, ToolMessage,
@@ -265,18 +265,9 @@ where
 pub(crate) fn build_project<I>(
     instruments: I,
     files: impl ryo_language::Files + Send + Sync + 'static,
-) -> ProjectContract<
-    I,
-    ProjectPorts<
-        impl ManifestReaders,
-        impl crate::outbound::notes::interface::NotesPort,
-        impl crate::domain::manifests::interface::Manifests,
-        impl crate::domain::packages::interface::AssemblePackages,
-        impl crate::domain::catalogs::interface::ResolveCatalogs,
-        impl crate::domain::links::interface::ResolveLinks,
-        impl ryo_language::ProjectContext,
-        impl ryo_language::Files + Send + Sync,
-    >,
+) -> impl ryo_language::project::interface::ProjectUseCase<
+    Derived = crate::domain::links::types::Linked,
+    PerFile = ryo_language::NoPerFileProject,
 >
 where
     I: Instruments,
@@ -298,7 +289,7 @@ where
         links: LinksService,
         packages: PackagesService,
     };
-    ProjectContract::new(
+    project::factory::new(
         instruments.clone(),
         ProjectPorts {
             files,
@@ -351,7 +342,7 @@ where
         NAME,
         walk: walk,
         project: project,
-        manifests: crate::inbound::use_cases::project::use_case::TypeScriptManifests,
+        manifests: crate::domain::manifests::interface::TypeScriptManifests,
         dictionaries: dictionaries,
         instruments: instruments,
         register: registrar,

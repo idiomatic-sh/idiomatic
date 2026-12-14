@@ -493,10 +493,8 @@ fn verify_project_demands(input: &PreparedCase) -> Result<(), Failure> {
                 .listed
                 .expect("manifest numbering");
             assert!(!listed.is_empty());
-            let alternate = super::use_case::ProjectContract::new(
-                crate::fixtures::project::project_ports(input.held.clone()),
-                OffsetListing,
-            );
+            let alternate =
+                crate::fixtures::project::use_case_with_listing(input.held.clone(), OffsetListing);
             let numbered = alternate
                 .resolve(request)?
                 .derived
