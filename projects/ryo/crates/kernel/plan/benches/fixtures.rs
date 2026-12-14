@@ -1,4 +1,5 @@
 //! Construct plan replay inputs and independent counterexamples.
+use crate::{FixtureCalls, FixtureExpansion, FixtureParsers};
 use ryo_operators::{
     CaptureSeparator, ConstantEntry, ConstantEntryKey, EdgeKeys, LiteralText, OperatorCall,
     OperatorLookup, OperatorName, OptionalColumn, PlanConstant, PlanNumber, WholeNumber,
@@ -63,27 +64,6 @@ pub(crate) fn change_merged_nodes(rows: &mut [String]) -> Result<(), ReplayError
     *row = format!("{before}\tnodes={}\t{rest}", count ^ 1_usize);
     Ok(())
 }
-
-// Unit tests, contracts and replays mirror this wiring so each target selects its recorder.
-/// Structured argument parser selected for these fixtures.
-type FixtureParsers<I> = ParsersService<ArgumentsService<I>, I>;
-
-/// Operator builders sharing the fixture's recorder.
-type FixtureCalls<I> = OperatorsService<
-    ArgumentsService<I>,
-    FixtureParsers<I>,
-    TextOpsService<ArgumentsService<I>, FixtureParsers<I>, I>,
-    I,
->;
-
-/// Plan expansion selected for these fixtures.
-pub(crate) type FixtureExpansion<I> = ryo_plan::ExpansionService<
-    ryo_relations::CatalogService,
-    ryo_operators::OperatorCatalogService<instrumentation::Off>,
-    ArgumentsService<I>,
-    FixtureCalls<I>,
-    I,
->;
 
 /// Wire the row parser and text builder to the same argument policy.
 fn operator_calls<I>(arguments: ArgumentsService<I>, kit: I) -> FixtureCalls<I>

@@ -8,7 +8,7 @@ use std::hint::black_box;
 /// Construct a scalar comparison service with instrumentation off.
 pub(crate) fn compare_new(bencher: Bencher<'_, '_>, size: u32) {
     bencher.bench_local(|| {
-        crate::replay_support::repeat(size, || {
+        crate::fixtures::repeat(size, || {
             CompareService::new(ryo_operators::FunctionItems::all(), black_box(Off))
         });
     });
@@ -17,8 +17,8 @@ pub(crate) fn compare_new(bencher: Bencher<'_, '_>, size: u32) {
 pub(crate) fn compare_bind(bencher: Bencher<'_, '_>, size: u32) {
     let service = CompareService::new(ryo_operators::FunctionItems::all(), Off);
     bencher.bench_local(|| {
-        crate::replay_support::repeat(size, || {
-            crate::replay_support::checked(
+        crate::fixtures::repeat(size, || {
+            crate::fixtures::checked(
                 service.bind(
                     Function::Matches,
                     black_box(br"(?i)noqa:\s*E722".as_slice()).into(),
@@ -36,8 +36,8 @@ pub(crate) fn compare_bind_globs(bencher: Bencher<'_, '_>, size: u32) {
         "*/tests/*.py".to_owned().into(),
     ];
     bencher.bench_local(|| {
-        crate::replay_support::repeat(size, || {
-            crate::replay_support::checked(
+        crate::fixtures::repeat(size, || {
+            crate::fixtures::checked(
                 service.bind_globs(black_box(&patterns)),
                 "registered path globs bind",
             )
@@ -52,7 +52,7 @@ pub(crate) fn compare_holds(bencher: Bencher<'_, '_>, size: u32) {
         "*/tests/*.py".to_owned().into(),
     ];
     let bound =
-        crate::replay_support::checked(service.bind_globs(&patterns), "registered path globs bind");
+        crate::fixtures::checked(service.bind_globs(&patterns), "registered path globs bind");
     let paths = [
         b"django/db/models/query.py".as_slice(),
         b"django/contrib/admin/__init__.py".as_slice(),
@@ -169,7 +169,7 @@ impl<I: Instruments> ReplayCase<I> for CompareReplay {
     }
 }
 
-use crate::{builder, replay_support::err, tables::TestTable};
+use crate::{builder, fixtures::err, tables::TestTable};
 use ryo_operators as op;
 use ryo_replay::{ComponentKit, RecordingKit, Suite};
 use ryo_symbols::{Intern as _, Lookup as _};

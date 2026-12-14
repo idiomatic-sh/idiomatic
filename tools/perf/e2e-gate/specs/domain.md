@@ -82,12 +82,15 @@ engine/
             └── contract.rs
 ```
 
-Keep `benches/suites.rs` limited to native module declarations, one per replay suite. The performance target imports `mod suites;` and runs the registered replays. When multiple suites need the same fixture builder or oracle, use the existing `tests/support/{builder}/builder.rs` placement. For example, a shared replay builder can be imported in the performance target with the following declaration. The builder is authored test support. TM checks its placement and preserves it on regeneration.
+Keep `benches/suites.rs` limited to native module declarations, one per replay suite. The performance target imports `mod suites;` and runs the registered replays. When multiple suites share fixture construction and oracle checks, use the existing benchmark fixture role. Keep measured calls under `benches/` so TM can check interface coverage. The integration test builder placement is separate.
+
+```sh
+tm scaffold bench-fixtures --at engine
+```
 
 ```rust
 // benches/performance.rs
-#[path = "../tests/support/replay/builder.rs"]
-mod replay_support;
+mod fixtures;
 mod suites;
 ```
 

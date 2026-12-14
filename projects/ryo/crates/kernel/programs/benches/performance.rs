@@ -1,8 +1,7 @@
 //! Growth and multi-corpus replay benchmark runner for `ryo_programs`.
 
 /// Construct replay fixtures and verify the independent oracles.
-#[path = "../tests/support/replay/builder.rs"]
-mod replay_support;
+mod fixtures;
 /// Isolated benchmark and replay suites per concept.
 mod suites;
 
@@ -36,7 +35,7 @@ fn bind_rules(bencher: divan::Bencher<'_, '_>, size: u32) {
 
 /// Run `programs.load` and `programs.bind` replay across the standard four-corpus matrix.
 fn replay() -> Result<(), ryo_replay::ReplayError> {
-    let subject_dir = replay_support::subject_dir();
+    let subject_dir = fixtures::subject_dir();
     let mut suite = ryo_replay::Suite::from_env(io::stdout())?;
     suite.run_corpus_matrix::<suites::load::LoadReplay<ryo_replay::RecordingKit>>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::bind::BindReplay<suites::bind::FullBind>>(&subject_dir)?;

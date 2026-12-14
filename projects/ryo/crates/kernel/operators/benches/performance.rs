@@ -8,15 +8,14 @@ mod tables;
 #[path = "../tests/support/run/operations.rs"]
 mod test_operations;
 
+/// Construct replay fixtures and verify the independent oracles.
+mod fixtures;
 /// Current implementation of the optional paired graph study.
 #[path = "archive/sources/ordered-current.rs.in"]
 mod ordered_current;
 /// The same workload and oracle compiled into the archived and current binaries.
 #[path = "archive/sources/ordered-study.rs.in"]
 mod ordered_study;
-/// Construct replay fixtures and verify the independent oracles.
-#[path = "../tests/support/replay/builder.rs"]
-mod replay_support;
 /// Isolated benchmark and replay suites per concept.
 mod suites;
 use std::io;
