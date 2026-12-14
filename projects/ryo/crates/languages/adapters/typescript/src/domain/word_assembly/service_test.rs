@@ -15,6 +15,8 @@ enum Input {
     Joined(&'static str),
     /// Combine a literal prefix with a source fragment.
     CompositeName,
+    /// Join a pair already present in the dictionary.
+    ExistingSelection,
     /// Invalid UTF-8 is not appended.
     InvalidName,
 }
@@ -39,6 +41,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || Input::CompositeName,
         expect: Expect::Value(0),
+    },
+    Case {
+        name: CaseName("reuses_a_dotted_target_without_consuming_an_id"),
+        word: Word::Succeeds,
+        input: || Input::ExistingSelection,
+        expect: Expect::Value(2),
     },
     Case {
         name: CaseName("invalid_utf8_does_not_replace_the_prefix"),
@@ -89,6 +97,17 @@ fn subject(service: &impl WordAssemblyServicePort, input: Input) -> Value {
             );
             assert!(sink.built.0.is_empty(), "end_name must truncate buffer");
             return u32::from(symbol);
+        }
+        Input::ExistingSelection => {
+            let mut words =
+                crate::fixtures::contracts::dictionary(QuietKit, &["a", "b", "a.b", "other"]);
+            let mut buffer = WordBuffer(String::from("keep:"));
+            let mut sink = crate::fixtures::contracts::sink(&mut words, &mut buffer);
+            let selected = service.selection(&mut sink, Symbol::from(0_u32), Symbol::from(1_u32));
+            assert_eq!(sink.built.0, "keep:");
+            let next = sink.words.intern(TextBytes::from(b"next".as_slice()));
+            assert_eq!(u32::from(next), 4);
+            return u32::from(selected);
         }
         Input::InvalidName => {
             let mut words = crate::fixtures::contracts::dictionary(QuietKit, &[]);
