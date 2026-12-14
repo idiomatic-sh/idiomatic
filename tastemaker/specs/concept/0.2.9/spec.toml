@@ -856,3 +856,10 @@ then.findings = [
   { rule = "idiomatic.arch/concept#closed", path = "src/domain/polite/fixtures/greetings.txt" },
   { rule = "idiomatic.arch/concept#closed", path = "src/domain/polite/service_test/accepts_test.rs" },
 ]
+
+[[scenarios]]
+id = "no-executable-collection-namespace"
+scenario = "A collection namespace may declare its children but cannot contain an operation."
+given.files.'src/domain/polite/collections.rs' = 'pub fn misplaced() -> u8 { 1 }'
+then.only = ["idiomatic.arch/test-group-namespace"]
+then.findings = [{ rule = "idiomatic.arch/test-group-namespace", path = "src/domain/polite/collections.rs", line = 1 }]

@@ -6,7 +6,6 @@ templates = [
   { alias = "sharing-target", template = "source", file = "mod.rs", count = { min = 0, max = 1 }, description = "A normal isolated Cargo test target for configured inventory proofs." },
   { alias = "sharing-module", template = "source", file = "sharing.rs", count = { min = 0, max = 1 }, description = "Configured inventory proof registration, shared by linter benchmarks." },
   { alias = "sharing-fixtures", template = "source", file = "sharing/fixtures.rs", count = { min = 0, max = 1 }, description = "Production suite and SDK inputs and typed observations for the inventory proof." },
-  { alias = "sharing-fixtures-part", template = "source", file = "sharing/fixtures/{part}.rs", count = { min = 0 }, description = "One concept of the inventory proof's fixtures, named for it and used explicitly by the fixtures module; the module stays the only namespace." },
   { alias = "sharing-test", template = "idiomatic.arch/unit-test@0.1.0", file = "sharing/test.rs", count = { min = 0, max = 1 }, params = { kind = "use-case", part = "sharing" }, description = "Configured inventory and shared engine work assertions through public APIs." },
   { alias = "frontend-projection-module", template = "source", file = "frontend_projection.rs", count = { min = 0, max = 1 }, description = "Normal namespace of the canonical provider diagnostic projection." },
   { alias = "frontend-projection-constants", template = "source", file = "frontend_projection/constants.rs", count = { min = 0, max = 1 }, description = "One shared canonical query used by the production worker and independent normal tests." },
@@ -246,14 +245,12 @@ templates = [
   { alias = "experiment-reproduction-readme-md", template = "evidence", file = "evidence/{experiment}/{experiment_rule}/README.md", count = { min = 0 }, description = "Captured independent experiment reproduction, separate from the linter entry and active canonical rules." },
   { alias = "experiment-reproduction-fragment-ryoql", template = "query", file = "evidence/{experiment}/{experiment_rule}/fragments/{fragment}.ryoql", count = { min = 0 }, description = "Captured independent experiment reproduction, separate from the linter entry and active canonical rules." },
   { alias = "experiment-guide", template = "evidence", file = "evidence/{experiment}/README.md", count = { min = 0 }, description = "Interpretation and source identities of a captured independent experiment." },
-  { alias = "composition-support", template = "source", file = "composition/{module}.rs", count = { min = 0 }, description = "Child modules remain subject to the same thin composition imports and shared execution-policy rule.", imports = { default = "deny", allow = ["benchmark::inbound::*", "benchmark::outbound::*", "benchmark::domain::*::types::*", "ryo::*", "benchmark_contracts::*", "ryo_python::settings::*", "std::path::*", "std::sync::*", "std::io::*", "std::fmt::*", "std::env::*", "crate::*", "self::*", "super::*"] } },
   { alias = "query-fragment", template = "query", file = "fragments/{fragment}.ryoql", count = { min = 0 }, description = "Reusable query modules named by the benchmark query-module registry, separate from active per-rule queries." },
   { alias = "fragment-guide", template = "evidence", file = "fragments/{fragment}.README.md", count = { min = 0 }, description = "Provenance and ownership of a reusable query module." },
   { alias = "worker-worker-request-input-rs", template = "source", file = "worker_request_input.rs", count = { min = 0 }, description = "Protocol cases compiled by the linter tests target; the child imports actual worker request composition and target parsing.", imports = { default = "deny", allow = ["benchmark::*", "ryo::*", "std::*", "serde::*", "serde_json::*", "toml::*", "tempfile::*", "crate::*", "self::*", "super::*"] } },
   { alias = "worker-worker-request-input-constants-rs", template = "source", file = "worker_request_input_constants.rs", count = { min = 0 }, description = "Protocol argument constants compiled only by the linter worker request tests.", imports = { default = "deny", allow = ["benchmark::inbound::*", "benchmark::outbound::*", "benchmark::domain::*::types::*", "ryo::*", "benchmark_contracts::*", "ryo_python::settings::*", "std::path::*", "std::sync::*", "std::io::*", "std::fmt::*", "std::env::*", "crate::*", "self::*", "super::*"] } },
   { alias = "worker-compiler-feature-test-rs", template = "source", file = "compiler_feature_test.rs", count = { min = 0 }, description = "Real worker boundary controls over compiler features or explicit project context.", imports = { default = "deny", allow = ["benchmark::*", "ryo::*", "std::*", "serde::*", "serde_json::*", "toml::*", "tempfile::*", "crate::*", "self::*", "super::*"] } },
   { alias = "worker-project-context-test-rs", template = "source", file = "project_context_test.rs", count = { min = 0 }, description = "Real worker boundary controls over compiler features or explicit project context.", imports = { default = "deny", allow = ["benchmark::*", "ryo::*", "std::*", "serde::*", "serde_json::*", "toml::*", "tempfile::*", "crate::*", "self::*", "super::*"] } },
-  { alias = "engine-test-support", template = "source", file = "engine_test/{module}.rs", count = { min = 0 }, description = "Child modules of the existing real-SDK engine integration proof.", imports = { default = "deny", allow = ["benchmark::*", "ryo::*", "std::*", "serde::*", "serde_json::*", "toml::*", "tempfile::*", "crate::*", "self::*", "super::*"] } },
   { alias = "profile-cases-toml", template = "cases", file = "profiles/{profile}/cases.toml", count = { min = 0 }, description = "Authored profile-specific or historical case inventories; canonical active cases remain under rules." },
   { alias = "profile-cases-before-revision-toml", template = "cases", file = "profiles/{profile}/cases-before-{revision}.toml", count = { min = 0 }, description = "Authored profile-specific or historical case inventories; canonical active cases remain under rules." },
   { alias = "profile-cases-expanded-toml", template = "cases", file = "profiles/{profile}/cases-expanded.toml", count = { min = 0 }, description = "Authored profile-specific or historical case inventories; canonical active cases remain under rules." },
@@ -618,11 +615,18 @@ then.only = ['idiomatic.ryo/benchmark-linter#closed']
 then.findings = [{ rule = 'idiomatic.ryo/benchmark-linter#closed', path = 'sharing/executor.rs' }]
 
 [[scenarios]]
-id = "sharing-fixtures-part-is-placed"
-scenario = "A fixtures file named for one concept of the inventory proof is placed beside the fixtures module."
+id = "unowned-code-is-rejected"
+scenario = "The linter cannot register executable proof or composition helpers by picking a filename."
 given.files.'sharing/fixtures.rs' = 'mod observation;'
 given.files.'sharing/fixtures/observation.rs' = 'pub fn observe() {}'
+given.files.'engine_test/helper.rs' = 'pub fn run() {}'
+given.files.'composition/other.rs' = 'pub fn run() {}'
 then.only = ['idiomatic.ryo/benchmark-linter#closed']
+then.findings = [
+  { rule = 'idiomatic.ryo/benchmark-linter#closed', path = 'sharing/fixtures/observation.rs' },
+  { rule = 'idiomatic.ryo/benchmark-linter#closed', path = 'engine_test/helper.rs' },
+  { rule = 'idiomatic.ryo/benchmark-linter#closed', path = 'composition/other.rs' },
+]
 
 [[scenarios]]
 id = "sharing-fixtures-part-does-not-authorize-neighbours"

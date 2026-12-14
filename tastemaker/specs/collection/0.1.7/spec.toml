@@ -712,3 +712,10 @@ scenario = "A registered item module may not hide a function alongside its decla
 given.files.'src/domain/polite/collections/shapes/circle.rs' = 'pub(crate) mod factory; mod item; #[cfg(test)] mod item_test; fn radius() -> u32 { 42 }'
 then.only = ["idiomatic.arch/test-group-namespace"]
 then.findings = [{ rule = "idiomatic.arch/test-group-namespace", path = "src/domain/polite/collections/shapes/circle.rs", line = 1 }]
+
+[[scenarios]]
+id = "no-executable-collection-namespace"
+scenario = "A collection namespace may declare its children but cannot contain an operation."
+given.files.'src/domain/polite/collections/shapes/fixtures.rs' = 'pub fn misplaced() -> u8 { 1 }'
+then.only = ["idiomatic.arch/test-group-namespace"]
+then.findings = [{ rule = "idiomatic.arch/test-group-namespace", path = "src/domain/polite/collections/shapes/fixtures.rs", line = 1 }]

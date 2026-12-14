@@ -870,3 +870,10 @@ then.findings = [
   { rule = "idiomatic.arch/item#closed", path = "src/collections/shapes/circle/collections/outside.rs" },
   { rule = "idiomatic.arch/item#closed", path = "src/collections/shapes/circle/collections/notes.txt" },
 ]
+
+[[scenarios]]
+id = "no-executable-collection-namespace"
+scenario = "A collection namespace may declare its children but cannot contain an operation."
+given.files.'src/collections/shapes/circle/collections.rs' = 'pub fn misplaced() -> u8 { 1 }'
+then.only = ["idiomatic.arch/test-group-namespace"]
+then.findings = [{ rule = "idiomatic.arch/test-group-namespace", path = "src/collections/shapes/circle/collections.rs", line = 1 }]

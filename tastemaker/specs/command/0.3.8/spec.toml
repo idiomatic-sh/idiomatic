@@ -7,7 +7,7 @@ templates = [
   { alias = "component-construction", template = "factory", file = "factory.rs", description = "Bind supplied dependencies to the private implementation." },
   { template = "command", file = "command.rs", imports = { default = "deny", allow = ["clap::*", "interface", "interface::*", "std::*", "core::*", "composition", "connections", "schemas", "crate::outcome", "crate::outcome::*", "crate::output", "crate::output::*", "crate::edge", "crate::edge::*", "crate::languages::*", "instrumentation::*", "*::interface", "*::interface::*", "*::types", "*::types::*", "*::errors", "*::errors::*"] }, description = "The command itself: runs the injected operation with checked arguments." },
   { template = "command-test", file = "command_test.rs", description = "The proof of what the command promises its caller, as rows of cases: the command line given and the answer printed or the outcome it ends with, the input it refuses included." },
-  { template = "command-snapshot", file = "command_test/frozen/{*snapshot}", count = { min = 0 }, description = "Frozen snapshot fixture for the command's test suite." },
+  { template = "command-snapshot", file = "command_test/frozen/{snapshot}.txt", count = { min = 0 }, description = "Frozen snapshot fixture for the command's test suite." },
   { template = "composition", file = "composition.rs", description = "Bind the workflow selected at startup, settings and output through the command factory." },
   { template = "connections", file = "connections.rs", count = { min = 0, max = 1 }, description = "The edge's connections: the stores it opens and the clients it returns, the only I/O of the edge." },
   { template = "schemas", file = "schemas.rs", description = "The shape of the data the part does not control and its checked conversion into the core's types and back: the only file with a validation." },
@@ -5301,3 +5301,15 @@ fn succeeds() { run(CASES, Word::Succeeds, subject); }
 '''
 then.only = ["idiomatic.arch/composition-cases"]
 then.findings = [{ rule = "idiomatic.arch/composition-cases", path = "src/resources/greeting/show/composition_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "no-source-as-snapshot"
+scenario = "A command accepts flat text snapshots and rejects executable and nested files."
+given.files.'src/resources/greeting/show/command_test/frozen/00.txt' = 'real output'
+given.files.'src/resources/greeting/show/command_test/frozen/helper.rs' = 'pub fn execute() {}'
+given.files.'src/resources/greeting/show/command_test/frozen/nested/00.txt' = 'nested output'
+then.only = ["idiomatic.arch/command#closed"]
+then.findings = [
+  { rule = "idiomatic.arch/command#closed", path = "src/resources/greeting/show/command_test/frozen/helper.rs" },
+  { rule = "idiomatic.arch/command#closed", path = "src/resources/greeting/show/command_test/frozen/nested/00.txt" },
+]
