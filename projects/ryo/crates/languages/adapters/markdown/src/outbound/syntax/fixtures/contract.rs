@@ -141,6 +141,17 @@ fn reuse(
     ] {
         scratch.decodings.text.0.push_str("prior file");
         scratch.walk.definition_labels.0.push_str("prior label");
+        scratch
+            .walk
+            .definitions
+            .push(crate::domain::file_view::types::DefinitionRecord {
+                start: 0_u32.into(),
+                end: 1_u32.into(),
+                label: crate::domain::file_view::types::TextSlice {
+                    start: 0_usize.into(),
+                    end: 1_usize.into(),
+                },
+            });
         scratch.walk.pending_state = crate::domain::file_view::types::PendingCarry::Carrying;
         let _old = scratch.decodings.places.insert(
             crate::domain::file_view::types::TokenSpan {
@@ -185,6 +196,7 @@ fn reuse(
         assert_eq!(scratch.decodings.text.0, "");
         assert_eq!(scratch.decodings.places.len(), 0);
         assert_eq!(scratch.walk.definition_labels.0, "");
+        assert_eq!(scratch.walk.definitions.len(), 0);
         assert_eq!(
             scratch.walk.pending_state,
             crate::domain::file_view::types::PendingCarry::Empty
@@ -204,17 +216,25 @@ fn valid_prefix(
     let mut builder = writer(&mut storage, Count::from(64_usize));
     read(
         adapter,
-        b"ab\xff",
+        b"ab\xffcd",
         &mut builder,
         &mut ParserScratch::default(),
     );
     let tree = finished(&mut builder);
     assert_eq!(usize::from(tree.element_count()), 4);
+    assert_eq!(usize::from(tree.syntax_error_count()), 1);
     assert_eq!(
         tree.acceptance_of(),
         ryo_language::SyntaxAcceptance::Rejected
     );
     for (n, start, end, parent, kind) in [
+        (
+            1_u32,
+            0,
+            2,
+            0,
+            Kind::Node(crate::domain::nodes::types::Node::Paragraph),
+        ),
         (
             2_u32,
             0,
@@ -225,7 +245,7 @@ fn valid_prefix(
         (
             3_u32,
             2,
-            3,
+            5,
             0,
             Kind::Extra(crate::domain::extras::types::Extra::Error),
         ),

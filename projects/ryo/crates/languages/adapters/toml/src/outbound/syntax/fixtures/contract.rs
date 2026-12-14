@@ -116,6 +116,12 @@ pub(crate) fn check(
         Ok(well_formed(&tree_of(adapter, text.as_bytes())))
     });
     check_reuse(adapter);
+    let tree = tree_of(adapter, b"bad");
+    assert_eq!(
+        ryo_language::TreeText::acceptance_of(&tree),
+        ryo_language::SyntaxAcceptance::Rejected
+    );
+    assert!(usize::from(ryo_language::TreeText::syntax_error_count(&tree)) > 0);
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }
 
@@ -190,7 +196,7 @@ fn check_reuse(
             integer.as_slice(),
             SyntaxAcceptance::Accepted,
             0,
-            "",
+            "1",
         ),
         (
             br#"b="y""#,

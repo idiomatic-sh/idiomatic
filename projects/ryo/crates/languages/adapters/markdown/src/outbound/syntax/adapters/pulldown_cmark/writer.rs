@@ -208,6 +208,8 @@ impl<'b, 'w, 'd, 's, I: ryo_language::Instruments, V: FileViewServicePort<I>>
             self.end = length;
         }
         self.builder.leave_node(length);
+        // The adapter drains open constructs and sections before finish, even on
+        // invalid UTF-8. Only the root pushed in new can remain at this point.
         let root = self.walk.numbered_open.pop();
         debug_assert_eq!(
             root,

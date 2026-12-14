@@ -59,6 +59,20 @@ impl<'a, 'tree, I>
     }
 }
 
+/// This fixture covers plain quoted strings and decimal integers in the contract.
+fn fixture_value(value: &str) -> Option<(Token, String)> {
+    if let Some(inner) = value
+        .strip_prefix('"')
+        .and_then(|text| text.strip_suffix('"'))
+    {
+        return (!inner.contains(['"', '\\'])).then_some((Token::BasicString, inner.to_owned()));
+    }
+    value
+        .parse::<i64>()
+        .ok()
+        .map(|number| (Token::Integer, number.to_string()))
+}
+
 impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
     fn read(
         &mut self,
@@ -82,17 +96,7 @@ impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
             if key.is_empty() {
                 return None;
             }
-            let value = right.trim();
-            let decoded = value
-                .strip_prefix('"')
-                .and_then(|inner| inner.strip_suffix('"'));
-            let kind = if decoded.is_some() {
-                Token::BasicString
-            } else if value.parse::<i64>().is_ok() {
-                Token::Integer
-            } else {
-                return None;
-            };
+            let (kind, decoded) = fixture_value(right.trim())?;
             Some((text, left, right, key, kind, decoded))
         });
         let mut acceptance = SyntaxAcceptance::Accepted;
@@ -141,8 +145,8 @@ impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
                 if to < end {
                     builder.token(kind_bits(Kind::Token(Token::Newline)), none, to, end);
                 }
-                if let Some(decoded) = decoded {
-                    state.text.0.push_str(decoded);
+                {
+                    state.text.0.push_str(&decoded);
                     let _previous = state.places.insert(
                         ByteSpan {
                             start: from,
@@ -162,7 +166,12 @@ impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
         }
         builder.leave_node(end);
         if acceptance == SyntaxAcceptance::Rejected {
-            builder.diagnose(start, end, "expected a fixture assignment".into());
+            let message = if std::str::from_utf8(source).is_ok() {
+                "expected a fixture assignment"
+            } else {
+                "invalid UTF-8"
+            };
+            builder.diagnose(start, end, message.into());
         }
         builder.set_syntax_acceptance(acceptance);
         Ok(())
