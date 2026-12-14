@@ -2,9 +2,11 @@
 
 use crate::author::concepts::files::interface::FilesServicePort;
 use crate::author::concepts::project_context::interface::ProjectContextServicePort;
-use instrumentation::Instruments;
+use instrumentation::{Instruments, PointName};
 
 /// Typed, single-use binding of a project input to its caller’s recorder.
+///
+/// Only the observer is cloned. The selected constructor takes the original kit.
 pub(super) struct ProjectInputsService<I, F, C> {
     /// Recorder selected at the boundary.
     kit: I,
@@ -38,10 +40,24 @@ where
     Context: ProjectContextServicePort + Send + Sync + 'static,
 {
     fn files(self) -> impl FilesServicePort + Send + Sync + 'static {
-        (self.files)(self.kit)
+        self.kit.clone().measure_leaf(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ProjectInputsService.files)
+            )),
+            || (self.files)(self.kit),
+        )
     }
 
     fn context(self) -> impl ProjectContextServicePort + Send + Sync + 'static {
-        (self.context)(self.kit)
+        self.kit.clone().measure_leaf(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ProjectInputsService.context)
+            )),
+            || (self.context)(self.kit),
+        )
     }
 }
