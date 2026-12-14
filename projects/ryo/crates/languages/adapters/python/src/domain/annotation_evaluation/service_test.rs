@@ -1,7 +1,6 @@
 //! Unit tests for the `annotation_evaluation` service.
 
-use super::interface::AnnotationEvaluation;
-use super::service::AnnotationEvaluationService;
+use super::interface::AnnotationEvaluationServicePort;
 use super::types::{EvaluationRow, PostponeFuture, Target, TargetTiming};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::labels::types::Field;
@@ -20,13 +19,18 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-enum Input {
+type Input = Scenario;
+
+#[derive(Clone, Copy)]
+enum Scenario {
     Classify(Option<Flag>, TargetVersion),
     Traverse,
 }
 
+type Value = Answer;
+
 #[derive(Debug, PartialEq, Eq)]
-enum Value {
+enum Answer {
     Classified(Target),
     Annotation([EvaluationRow; 2]),
 }
@@ -106,14 +110,74 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-#[test]
-fn succeeds() {
-    run(CASES, Word::Succeeds, |input| match input {
+fn subject(input: Input) -> Result<Value, Failure> {
+    match input {
         Input::Classify(future, version) => Ok(Value::Classified(
-            AnnotationEvaluationService::new(NodeService, QuietKit).target(future, version),
+            super::factory::new(NodeService, QuietKit).target(future, version),
         )),
         Input::Traverse => check_node_index().map(Value::Annotation),
+    }
+}
+
+#[test]
+fn succeeds() {
+    check(&super::factory::new(
+        crate::domain::node::factory::new(),
+        QuietKit,
+    ));
+    run(CASES, Word::Succeeds, subject);
+}
+
+/// One eager annotation emits the root and its child in file order.
+fn check(service: &impl AnnotationEvaluationServicePort) {
+    let source = "value: int\n";
+    let parsed = ruff_python_parser::parse_unchecked(
+        source,
+        ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
+    );
+    let fixture = crate::fixtures::syntax_files::SyntaxFixture::new(source, parsed.syntax());
+    let file = fixture.file();
+    let target = Target {
+        future: PostponeFuture::Disabled,
+        timing: TargetTiming::Immediate,
+    };
+    assert_eq!(service.has_annotation(file.table), Flag::Raised);
+    assert_eq!(
+        service.target(
+            Some(Flag::Lowered),
+            TargetVersion {
+                major: PythonMajor(3),
+                minor: PythonMinor(13)
+            }
+        ),
+        target
+    );
+    let expected = [3, 7].map(|id| EvaluationRow {
+        id: Position::from(id),
+        root: Position::from(3),
+        evaluation: name_literal(b"eager"),
+        mode: name_literal(b"eager"),
     });
+    let mut scratch = super::types::AnnotationScratch::default();
+    assert_eq!(
+        service
+            .rows(file.table, target, [], &mut scratch)
+            .collect::<Vec<_>>(),
+        expected
+    );
+    assert_eq!(
+        service
+            .rows(file.table, Target::default(), [], &mut scratch)
+            .collect::<Vec<_>>(),
+        Vec::<EvaluationRow>::new()
+    );
+    let kit = RowKit::default();
+    let measured = super::factory::new(crate::domain::node::factory::new(), kit.clone());
+    let mut rows = measured.rows(file.table, target, [], &mut scratch);
+    assert_eq!(rows.next(), Some(expected[0]));
+    assert_eq!(kit.0.load(Ordering::SeqCst), 1);
+    drop(rows);
+    assert_eq!(kit.0.load(Ordering::SeqCst), 2);
 }
 
 /// Observe entry and exit on the caller's kit.
@@ -179,9 +243,9 @@ fn check_node_index() -> Result<[EvaluationRow; 2], Failure> {
             fields: &fields,
             reads: &reads,
         };
-        let ordinary = AnnotationEvaluationService::new(NodeService, QuietKit);
+        let ordinary = super::factory::new(NodeService, QuietKit);
         let kit = RowKit::default();
-        let linked = AnnotationEvaluationService::new(measured, kit.clone());
+        let linked = super::factory::new(measured, kit.clone());
         assert_eq!(ordinary.has_annotation(file.table), Flag::Raised);
         assert_eq!(linked.has_annotation(file.table), Flag::Raised);
         assert_eq!(*fields.borrow(), [Field::Annotation, Field::Returns]);
@@ -206,7 +270,7 @@ fn check_node_index() -> Result<[EvaluationRow; 2], Failure> {
 
         // The input has no return annotation. Redirecting that single lookup
         // must change both detection and traversal on the same parsed file.
-        let redirected = AnnotationEvaluationService::new(
+        let redirected = super::factory::new(
             MeasuredIndex {
                 annotation: Field::Returns,
                 fields: &fields,
@@ -222,19 +286,18 @@ fn check_node_index() -> Result<[EvaluationRow; 2], Failure> {
 
 /// Both readers should identify the same eager root.
 fn rows(
-    service: &impl AnnotationEvaluation,
+    service: &impl AnnotationEvaluationServicePort,
     table: &ryo_language::FileTree<QuietKit>,
 ) -> Vec<EvaluationRow> {
-    let mut result = Vec::new();
-    service.rows(
-        table,
-        Target {
-            future: PostponeFuture::Disabled,
-            timing: TargetTiming::Immediate,
-        },
-        [],
-        &mut super::types::AnnotationScratch::default(),
-        &mut |row| result.push(row),
-    );
-    result
+    service
+        .rows(
+            table,
+            Target {
+                future: PostponeFuture::Disabled,
+                timing: TargetTiming::Immediate,
+            },
+            [],
+            &mut super::types::AnnotationScratch::default(),
+        )
+        .collect()
 }

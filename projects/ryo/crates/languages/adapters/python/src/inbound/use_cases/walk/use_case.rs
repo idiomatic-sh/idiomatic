@@ -154,12 +154,6 @@ pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, A, E, H, R, D, P, T> 
     pub(crate) direct: PythonWalk<I, R>,
     /// Lazy semantic stages selected by the provider.
     pub(crate) builder: <PythonSemantics as SemanticProvider<I>>::Builder,
-    /// File-level evaluations writer.
-    pub(crate) evaluations:
-        crate::domain::annotation_evaluation::service::AnnotationEvaluationService<
-            I,
-            <PythonSemantics as SemanticProvider<I>>::Nodes,
-        >,
     /// File-level terminals writer.
     pub(crate) terminals: crate::domain::terminal_facts::service::TerminalFactsService<
         I,
@@ -167,11 +161,6 @@ pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, A, E, H, R, D, P, T> 
     >,
     /// Whole-file expression shapes.
     pub(crate) shapes: crate::domain::shape_facts::service::ShapeFactsService<
-        I,
-        <PythonSemantics as SemanticProvider<I>>::Nodes,
-    >,
-    /// Whole-file expression keys.
-    pub(crate) keys: crate::domain::key_facts::service::KeyFactsService<
         I,
         <PythonSemantics as SemanticProvider<I>>::Nodes,
     >,
@@ -617,10 +606,8 @@ where
                     nodes: &provider.ports.direct.nodes,
                     typed: std::cell::OnceCell::new(),
                     builder: &provider.ports.builder,
-                    evaluations: &provider.ports.evaluations,
                     terminals: &provider.ports.terminals,
                     shapes: &provider.ports.shapes,
-                    keys: &provider.ports.keys,
                     renderer: &provider.ports.renderer,
                     types: &provider.ports.types,
                     layout: &provider.ports.layout,
@@ -882,10 +869,8 @@ where
             });
         let file = PythonFile {
             builder: source.builder,
-            evaluations: source.evaluations,
             terminals: source.terminals,
             shapes: source.shapes,
-            keys: source.keys,
             renderer: source.renderer,
             types: source.types,
             layout: source.layout,

@@ -39,10 +39,8 @@ pub(in super::super) fn check_flow_incomplete_partial() -> String {
         let mut file = PythonFile {
             builder: &walk.ports.builder,
             indentation: &walk.ports.indentation,
-            evaluations: &walk.ports.evaluations,
             terminals: &walk.ports.terminals,
             shapes: &walk.ports.shapes,
-            keys: &walk.ports.keys,
             renderer: &walk.ports.renderer,
             types: &walk.ports.types,
             layout: &walk.ports.layout,

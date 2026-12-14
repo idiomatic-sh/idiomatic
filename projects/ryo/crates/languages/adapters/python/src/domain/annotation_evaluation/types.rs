@@ -39,6 +39,15 @@ pub(crate) struct Target {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct EvalBits(pub u8);
 
+/// An enclosing or direct annotation with its evaluation classes.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct EvaluationRoot {
+    /// Position of the annotation expression.
+    pub(super) root: Position,
+    /// Evaluation classes selected for that expression.
+    pub(super) bits: EvalBits,
+}
+
 /// One row: an element inside an annotation, the annotation, when it is evaluated and in which mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct EvaluationRow {

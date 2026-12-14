@@ -3,10 +3,9 @@
 //! `real ± imaginary` folded, strings by their decoded value, bytes, `None`, `...`, and tuples of keyed elements. The key words,
 //! the number keys and the classes are the `constant_keys` and `constant_numbers` concepts'; the keys are interned exactly.
 
-use super::interface::KeyFacts;
+use super::interface::KeyFactsServicePort;
 use super::types::{KeyBuild, KeyOutcome};
-use crate::domain::constant_numbers::interface::ConstantNumbers as _;
-use crate::domain::constant_numbers::service::ConstantNumbersService;
+use crate::domain::constant_numbers::interface::ConstantNumbersServicePort;
 use crate::domain::model::interface::{Model as _, PrepareKeyTable as _};
 use crate::domain::model::service::ModelService;
 use crate::domain::model::types::{KeyClass, KeyWord, LiteralKind};
@@ -55,17 +54,25 @@ fn numbered(
 
 /// The `key_facts` concept's implementation.
 #[derive(Debug)]
-pub(crate) struct KeyFactsService<I, G> {
+pub(super) struct KeyFactsService<I, G, N> {
     /// Syntax node access selected by the provider.
     nodes: G,
+    /// Python numeric equivalence selected by the worker.
+    numbers: N,
     /// Kit selected by the provider.
     instruments: I,
 }
-impl<I: ryo_language::Instruments, G: NodeServicePort> KeyFactsService<I, G> {
+impl<I: ryo_language::Instruments, G: NodeServicePort, N: ConstantNumbersServicePort>
+    KeyFactsService<I, G, N>
+{
     /// Bind one file pass at provider construction.
     #[must_use = "returns the bound expression pass"]
-    pub(crate) const fn new(nodes: G, instruments: I) -> Self {
-        Self { nodes, instruments }
+    pub(super) const fn new(nodes: G, numbers: N, instruments: I) -> Self {
+        Self {
+            nodes,
+            numbers,
+            instruments,
+        }
     }
 
     /// The class of an operand, when it has a key.
@@ -99,70 +106,14 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> KeyFactsService<I, G> {
             KeyOutcome::Constant
         }
     }
-}
 
-impl<I: ryo_language::Instruments, G: NodeServicePort> KeyFacts for KeyFactsService<I, G> {
-    fn keyed(
-        &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        build: &mut KeyBuild<'_, impl ryo_language::Instruments>,
-    ) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(KeyFactsService.keyed)
-            )));
-        KeysService.clear_keys(&mut build.index.index);
-        if ModelService
-            .preparer(&self.instruments)
-            .prepare_key_table(build.index, Count::from(file.tree.nodes.len()))
-            == KeyTableState::Partial
-        {
-            self.instruments.leave(mark, &[]);
-            return;
-        }
-        for (id, node) in file.tree.nodes.iter().enumerate().rev() {
-            build.index.pending.clear();
-            let number = match self.key_words(build, *node) {
-                KeyOutcome::NotConstant if build.index.state == KeyTableState::Partial => break,
-                KeyOutcome::NotConstant => continue,
-                KeyOutcome::Constant => None,
-                KeyOutcome::Numeric(state) => Some(state),
-            };
-            let mut all_pushed = true;
-            for staged in build.index.pending.iter().copied() {
-                if KeysService.push_key_word(&mut build.index.index, staged)
-                    == KeyWordPush::IndexPartial
-                {
-                    all_pushed = false;
-                }
-            }
-            let at = Position::from(u32::try_from(id).unwrap_or(u32::MAX));
-            let ryo_language::InternedKey::Representative(representative) =
-                KeysService.intern_key(&mut build.index.index, at)
-            else {
-                ModelService.refuse_key_table(build.index);
-                break;
-            };
-            if all_pushed && let Some(slot) = build.index.classes.get_mut(id) {
-                *slot = Some(KeyClass {
-                    representative,
-                    number,
-                });
-            }
-        }
-        self.instruments.leave(mark, &[]);
-    }
-
-    /// Writes the key of a signed number: the operand's number, negated under a minus.
+    /// Fold a unary sign into a numeric key.
     fn signed(
         &self,
         build: &mut KeyBuild<'_, impl ryo_language::Instruments>,
         operation: &ExprUnaryOp,
     ) -> KeyOutcome {
-        let numbers = ConstantNumbersService::new(&self.instruments);
+        let numbers = &self.numbers;
         let Some(mut number) = self.number_of(build.index, &operation.operand) else {
             return KeyOutcome::NotConstant;
         };
@@ -189,7 +140,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> KeyFacts for KeyFactsServ
         build: &mut KeyBuild<'_, impl ryo_language::Instruments>,
         operation: &ExprBinOp,
     ) -> KeyOutcome {
-        let numbers = ConstantNumbersService::new(&self.instruments);
+        let numbers = &self.numbers;
         let Expr::NumberLiteral(right_literal) = &*operation.right else {
             return KeyOutcome::NotConstant;
         };
@@ -238,7 +189,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> KeyFacts for KeyFactsServ
         build: &mut KeyBuild<'_, impl ryo_language::Instruments>,
         node: AnyNodeRef<'_>,
     ) -> KeyOutcome {
-        let numbers = ConstantNumbersService::new(&self.instruments);
+        let numbers = &self.numbers;
         if let AnyNodeRef::ExprNumberLiteral(literal_number) = node {
             match &literal_number.value {
                 Number::Int(integer) => {
@@ -330,5 +281,64 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> KeyFacts for KeyFactsServ
         } else {
             KeyOutcome::NotConstant
         }
+    }
+}
+
+impl<I: ryo_language::Instruments, G: NodeServicePort, N: ConstantNumbersServicePort>
+    KeyFactsServicePort for KeyFactsService<I, G, N>
+{
+    fn keyed(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        build: &mut KeyBuild<'_, impl ryo_language::Instruments>,
+    ) -> KeyTableState {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(KeyFactsService.keyed)
+            )));
+        KeysService.clear_keys(&mut build.index.index);
+        if ModelService
+            .preparer(&self.instruments)
+            .prepare_key_table(build.index, Count::from(file.tree.nodes.len()))
+            == KeyTableState::Partial
+        {
+            self.instruments.leave(mark, &[]);
+            return build.index.state;
+        }
+        for (id, node) in file.tree.nodes.iter().enumerate().rev() {
+            build.index.pending.clear();
+            let number = match self.key_words(build, *node) {
+                KeyOutcome::NotConstant if build.index.state == KeyTableState::Partial => break,
+                KeyOutcome::NotConstant => continue,
+                KeyOutcome::Constant => None,
+                KeyOutcome::Numeric(state) => Some(state),
+            };
+            let mut all_pushed = true;
+            for staged in build.index.pending.iter().copied() {
+                if KeysService.push_key_word(&mut build.index.index, staged)
+                    == KeyWordPush::IndexPartial
+                {
+                    all_pushed = false;
+                }
+            }
+            let at = Position::from(u32::try_from(id).unwrap_or(u32::MAX));
+            let ryo_language::InternedKey::Representative(representative) =
+                KeysService.intern_key(&mut build.index.index, at)
+            else {
+                ModelService.refuse_key_table(build.index);
+                break;
+            };
+            if all_pushed && let Some(slot) = build.index.classes.get_mut(id) {
+                *slot = Some(KeyClass {
+                    representative,
+                    number,
+                });
+            }
+        }
+        self.instruments.leave(mark, &[]);
+        build.index.state
     }
 }

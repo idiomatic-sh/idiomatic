@@ -235,6 +235,12 @@ where
     let (bindings, keyed) =
         semantic_rows(nodes, Arc::clone(&lexical), ModelNamesService, kit.clone());
     let arguments = || CallArgumentWriter::new(nodes, kit.clone());
+    let evaluation = crate::domain::annotation_evaluation::factory::new(nodes, kit.clone());
+    let syntax = crate::domain::semantic_syntax::factory::new(nodes, kit.clone());
+    let shapes = crate::domain::expression_shapes::factory::new(nodes, kit.clone());
+    let types = crate::domain::expression_types::factory::new(nodes, kit.clone());
+    let numbers = crate::domain::constant_numbers::factory::new(kit.clone());
+    let keys = crate::domain::key_facts::factory::new(nodes, numbers, kit.clone());
     Readers {
         binding_event: relations::binding_event::factory::new(kit.clone(), Arc::clone(&bindings)),
         binding_resolution: relations::binding_resolution::factory::new(
@@ -242,13 +248,13 @@ where
             Arc::clone(&bindings),
         ),
         binding_use: relations::binding_use::factory::new(kit.clone(), Arc::clone(&bindings)),
-        annotation_evaluation: relations::annotation_evaluation::factory::new(kit.clone()),
+        annotation_evaluation: relations::annotation_evaluation::factory::new(
+            kit.clone(),
+            evaluation,
+        ),
         compiler_feature: relations::compiler_feature::factory::new(kit.clone()),
         defines: relations::defines::factory::new(kit.clone(), Arc::clone(&lexical)),
-        embedded_expression: relations::embedded_expression::factory::new(
-            kit.clone(),
-            crate::domain::semantic_syntax::factory::new(nodes, kit.clone()),
-        ),
+        embedded_expression: relations::embedded_expression::factory::new(kit.clone(), syntax),
         function_terminal: relations::function_terminal::factory::new(kit.clone()),
         implicit_symbol: relations::implicit_symbol::factory::new(
             kit.clone(),
@@ -268,15 +274,9 @@ where
             Arc::clone(&bindings),
             Arc::clone(&keyed),
         ),
-        constant_key: relations::constant_key::factory::new(kit.clone(), nodes),
-        expression_shape: relations::expression_shape::factory::new(
-            kit.clone(),
-            crate::domain::expression_shapes::factory::new(nodes, kit.clone()),
-        ),
-        expression_type: relations::expression_type::factory::new(
-            kit.clone(),
-            crate::domain::expression_types::factory::new(nodes, kit.clone()),
-        ),
+        constant_key: relations::constant_key::factory::new(kit.clone(), nodes, keys),
+        expression_shape: relations::expression_shape::factory::new(kit.clone(), shapes),
+        expression_type: relations::expression_type::factory::new(kit.clone(), types),
         function: relations::function::factory::new(kit.clone(), nodes),
         inherits: relations::inherits::factory::new(kit.clone(), nodes),
         lookup_scope: relations::lookup_scope::factory::new(
@@ -388,11 +388,6 @@ where
         ),
         fstrings: fstrings(nodes, instruments.clone()),
         direct: direct_walk(instruments.clone(), nodes, Arc::clone(&lexical)),
-        evaluations:
-            crate::domain::annotation_evaluation::service::AnnotationEvaluationService::new(
-                nodes,
-                instruments.clone(),
-            ),
         terminals: crate::domain::terminal_facts::service::TerminalFactsService::new(
             nodes,
             instruments.clone(),
@@ -401,7 +396,6 @@ where
             nodes,
             instruments.clone(),
         ),
-        keys: crate::domain::key_facts::service::KeyFactsService::new(nodes, instruments.clone()),
         renderer: crate::domain::rendering::service::RenderingService::new(instruments.clone()),
         types: crate::domain::type_facts::service::TypeFactsService::new(
             nodes,

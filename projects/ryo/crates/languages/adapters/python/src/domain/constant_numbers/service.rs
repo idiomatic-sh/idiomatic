@@ -1,6 +1,6 @@
 //! Normalize parser-provided numeric literals into exact, hashable constant-key numbers.
 
-use super::interface::ConstantNumbers;
+use super::interface::ConstantNumbersServicePort;
 use crate::domain::constant_numbers::types::{Binary64, ExactInteger, FloatPayload, RealKey};
 use core::cmp::Ordering;
 use num_traits::ToPrimitive as _;
@@ -15,17 +15,17 @@ fn integer_as_float(value: ExactInteger) -> Binary64 {
 
 /// The `constant_numbers` concept's implementation.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct ConstantNumbersService<'i, I> {
-    /// The requested key pass's instruments, borrowed without cloning the worker.
-    instruments: &'i I,
+pub(super) struct ConstantNumbersService<I> {
+    /// The worker's recorder for numeric normalization.
+    instruments: I,
 }
-impl<'i, I> ConstantNumbersService<'i, I> {
+impl<I: ryo_language::Instruments> ConstantNumbersService<I> {
     /// Bind the number normalizer to this key pass.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
-impl<I: ryo_language::Instruments> ConstantNumbers for ConstantNumbersService<'_, I> {
+impl<I: ryo_language::Instruments> ConstantNumbersServicePort for ConstantNumbersService<I> {
     fn float_key(&self, value: Binary64) -> RealKey {
         self.instruments.measure_leaf(
             ryo_language::PointName::from(concat!(

@@ -5,7 +5,7 @@ use crate::domain::standard_library::types::TargetVersion;
 use ryo_language::{FileTree, Flag, Position};
 
 /// The `annotation_evaluation` concept interface.
-pub(crate) trait AnnotationEvaluation {
+pub(crate) trait AnnotationEvaluationServicePort {
     /// Returns whether `tree` contains any annotation or return-annotation element.
     #[must_use = "returns whether any annotation element is present in the tree"]
     fn has_annotation(&self, tree: &FileTree<impl ryo_language::Instruments>) -> Flag;
@@ -16,12 +16,12 @@ pub(crate) trait AnnotationEvaluation {
     fn target(&self, future: Option<Flag>, version: TargetVersion) -> Target;
 
     /// Emits evaluation rows for every element inside an annotation using reusable worker `scratch`.
+    #[must_use = "consume the annotation rows before releasing the worker scratch"]
     fn rows(
         &self,
         tree: &FileTree<impl ryo_language::Instruments>,
         target: Target,
         embedded: impl IntoIterator<Item = Position>,
         scratch: &mut AnnotationScratch,
-        emit: &mut impl FnMut(EvaluationRow),
-    );
+    ) -> impl Iterator<Item = EvaluationRow>;
 }

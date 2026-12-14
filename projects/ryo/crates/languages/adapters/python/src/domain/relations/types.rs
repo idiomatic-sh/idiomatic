@@ -13,15 +13,10 @@ pub(crate) struct PythonFile<'f, I, M, G> {
     pub(crate) builder: &'f M,
     /// Named regions lent by the linked walk.
     pub(crate) indentation: &'f crate::domain::indent_region::service::IndentRegionService<I, G>,
-    /// File-level evaluations writer.
-    pub(crate) evaluations:
-        &'f crate::domain::annotation_evaluation::service::AnnotationEvaluationService<I, G>,
     /// File-level terminals writer.
     pub(crate) terminals: &'f crate::domain::terminal_facts::service::TerminalFactsService<I, G>,
     /// Whole-file expression shapes.
     pub(crate) shapes: &'f crate::domain::shape_facts::service::ShapeFactsService<I, G>,
-    /// Whole-file expression keys.
-    pub(crate) keys: &'f crate::domain::key_facts::service::KeyFactsService<I, G>,
     /// Renderer for individual syntax requests.
     pub(crate) renderer: &'f crate::domain::rendering::service::RenderingService<I>,
     /// Whole-file expression types.
@@ -49,15 +44,10 @@ pub(crate) struct PythonWalkFile<'f, N, B, F, L, I, M, G> {
     pub(crate) builder: &'f M,
     /// Named regions lent by the linked walk.
     pub(crate) indentation: &'f crate::domain::indent_region::service::IndentRegionService<I, G>,
-    /// File-level evaluations writer.
-    pub(crate) evaluations:
-        &'f crate::domain::annotation_evaluation::service::AnnotationEvaluationService<I, G>,
     /// File-level terminals writer.
     pub(crate) terminals: &'f crate::domain::terminal_facts::service::TerminalFactsService<I, G>,
     /// Whole-file expression shapes.
     pub(crate) shapes: &'f crate::domain::shape_facts::service::ShapeFactsService<I, G>,
-    /// Whole-file expression keys.
-    pub(crate) keys: &'f crate::domain::key_facts::service::KeyFactsService<I, G>,
     /// Renderer for individual syntax requests.
     pub(crate) renderer: &'f crate::domain::rendering::service::RenderingService<I>,
     /// Whole-file expression types.

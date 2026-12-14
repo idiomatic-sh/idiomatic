@@ -1,7 +1,7 @@
 //! Write when Python evaluates each element of an annotation, from the walked file.
 
 use super::constants::INCOMPLETE;
-use crate::domain::annotation_evaluation::interface::AnnotationEvaluation as _;
+use crate::domain::annotation_evaluation::interface::AnnotationEvaluationServicePort;
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
 
@@ -12,20 +12,27 @@ use crate::domain::syntax::constants::MODULE_FUTURE_ANNOTATIONS;
 use ryo_language::{Position, TreeText as _};
 
 /// Reads when each element of an annotation is evaluated.
-pub(super) struct AnnotationEvaluationItem<I> {
+pub(super) struct AnnotationEvaluationItem<I, E> {
     /// Recorder selected by the worker.
     instruments: I,
+    /// Evaluation policy and traversal bound to this reader.
+    evaluations: E,
 }
 
-impl<I> AnnotationEvaluationItem<I> {
+impl<I, E> AnnotationEvaluationItem<I, E> {
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) const fn new(instruments: I, evaluations: E) -> Self {
+        Self {
+            instruments,
+            evaluations,
+        }
     }
 }
 
 // The engine fills `annotation-evaluation` from the walked file: every row of the file, once.
-impl<I: ryo_language::Instruments> ryo_language::FillItem for AnnotationEvaluationItem<I> {
+impl<I: ryo_language::Instruments, E: AnnotationEvaluationServicePort> ryo_language::FillItem
+    for AnnotationEvaluationItem<I, E>
+{
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
     type Relation = ryo_language::AnnotationEvaluation;
@@ -41,17 +48,17 @@ impl<I: ryo_language::Instruments> ryo_language::FillItem for AnnotationEvaluati
             type Out = <ryo_language::AnnotationEvaluation as ryo_language::RelationsItem>::Row;
             if file.syntax.completeness.syntax != ryo_language::SyntaxCompleteness::Complete {
                 rows_out.partial(ryo_language::ReportText::from(INCOMPLETE), ryo_language::Missing::Any);
-            } else if file.evaluations.has_annotation(file.syntax.table) == ryo_language::Flag::Raised {
+            } else if self.evaluations.has_annotation(file.syntax.table) == ryo_language::Flag::Raised {
                 let future = feature_flag(file.syntax.table.property_of(Position::from(0), MODULE_FUTURE_ANNOTATIONS));
-                let target = file.evaluations.target(future, file.target);
+                let target = self.evaluations.target(future, file.target);
                 let memo = &mut file.model.words.get_mut().fixed;
                 let number = file.syntax.file;
-                file.evaluations.rows(
+                for answer in self.evaluations.rows(
                     file.syntax.table,
                     target,
                     file.syntax.tree.segments.iter().map(|segment| segment.root),
                     &mut file.buffers.annotations,
-                    &mut |answer| {
+                ) {
                     rows_out.write(Out {
                         id: ryo_language::Cells::node_id(&ryo_language::CellsService, number, answer.id),
                         root: ryo_language::Cells::node_id(&ryo_language::CellsService, number, answer.root),
@@ -59,7 +66,7 @@ impl<I: ryo_language::Instruments> ryo_language::FillItem for AnnotationEvaluati
                         mode: ModelNamesService.fixed_word(words, memo, answer.mode),
                         file: number,
                     });
-                });
+                }
             } else {
                 // No annotations present in this file.
             }

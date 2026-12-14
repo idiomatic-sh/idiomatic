@@ -223,10 +223,8 @@ fn check_class_refusal(relation: Relation, reason: &str) {
                 renderer: &walk.ports.renderer,
                 builder: &walk.ports.builder,
                 indentation: &walk.ports.indentation,
-                evaluations: &walk.ports.evaluations,
                 terminals: &walk.ports.terminals,
                 shapes: &walk.ports.shapes,
-                keys: &walk.ports.keys,
                 types: &walk.ports.types,
                 layout: &walk.ports.layout,
                 syntax: SyntaxFile {
