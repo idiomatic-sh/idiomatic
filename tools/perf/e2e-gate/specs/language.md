@@ -503,6 +503,16 @@ pub trait ParsedVisitServicePort<W: Fillers> {
 
 The short mutable borrow lets a provider reuse its storage after the callback. The visitor binds the model to its registered recorder and lends lazy fact access to the engine through `NumberedConsumer`. A [test visitor](../../../../projects/ryo/crates/languages/adapters/python/src/inbound/use_cases/walk/use_case_test.rs) that only needs the file ID reads `file.request.file` directly. The engine decides which relations to request. A [unit test](../../../../projects/ryo/crates/languages/interface/src/walk/service_test.rs) gives the reader and storage distinct recorders and checks that only the reader records the lazy fill. The model's internal fields still need separate review.
 
+The [numbered consumer](../../../../projects/ryo/crates/languages/interface/src/connection/concepts/typed_reader/interface.rs) accepts a file from either a concrete provider or the registered reader. A concrete source can be borrowed for the lifetime of this file. A file already using the registry's source type passes through unchanged. Keep the callback and the borrow local to the visit. For example, the CLI and SDK hand the original file to their consumer.
+
+```rust
+reader.visit(visit, tree, symbols, &mut |file, syms| {
+    consume.consume(file, syms);
+})
+```
+
+Implementors must accept both source forms. The lifetime and relaxed size bound are part of the public contract. The [provider benchmark scaffold](../../../../projects/ryo/tastemaker/specs/benchmark/0.2.19/templates/language-bench-provider/template.toml) shows the complete implementation.
+
 The [visitor test](../../../../projects/ryo/crates/languages/interface/src/connection/concepts/file_visit/service_test.rs) checks the injected sink before and after delivery. It also checks the second delivery leaves the sink unchanged. Run the visitor independently from the Ryo workspace with the saved [operation and expected outputs](../../../../projects/ryo/crates/languages/interface/tests/fixtures/language/vscode/case.toml).
 
 ```sh
