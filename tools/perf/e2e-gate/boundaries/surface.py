@@ -82,6 +82,49 @@ def items(body):
             attrs = []
 
 
+def parse_source(path):
+    """Keep trait names and byte positions when inventorying opaque returns.
+
+    tree-sitter-rust 0.24.2 rejects a higher-ranked bound after the first
+    trait in impl Trait. Only the inventory can omit its lifetime binder.
+    Rustc and the rustdoc signature check read the original source.
+    """
+    source = path.read_bytes()
+    root = PARSER.parse(source).root_node
+    if not root.has_error:
+        return root
+
+    adjusted = bytearray(source)
+    pending = [root]
+    while pending:
+        node = pending.pop()
+        if node.is_missing:
+            raise ValueError(path)
+        if not node.is_error:
+            pending.extend(child for child in node.children if child.has_error)
+            continue
+        if (
+            node.parent is None
+            or node.parent.type != "function_item"
+            or node.prev_sibling is None
+            or node.prev_sibling.type != "abstract_type"
+            or node.prev_sibling != node.parent.child_by_field_name("return_type")
+            or [child.type for child in node.children]
+            != ["+", "for_lifetimes", "generic_type"]
+            or any(child.has_error for child in node.children)
+        ):
+            raise ValueError(path)
+        binder = node.children[1]
+        adjusted[binder.start_byte : binder.end_byte] = re.sub(
+            rb"[^\r\n]", b" ", binder.text
+        )
+
+    root = PARSER.parse(bytes(adjusted)).root_node
+    if root.has_error:
+        raise ValueError(path)
+    return root
+
+
 def inventory(root, *, observe=None):
     definitions = {}
     exports = {}
@@ -90,9 +133,7 @@ def inventory(root, *, observe=None):
 
     def read(path, mod, body=None):
         if body is None:
-            body = PARSER.parse(path.read_bytes()).root_node
-            if body.has_error:
-                raise ValueError(path)
+            body = parse_source(path)
         for node, attrs in items(body):
             if observe is not None:
                 observe(mod, node)

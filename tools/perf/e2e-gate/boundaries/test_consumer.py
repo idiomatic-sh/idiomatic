@@ -52,6 +52,40 @@ class ConsumerTests(unittest.TestCase):
         actual = consumer.accessible(self.root, self.lib, [], routes)
         return list(inventory.missing(role, self.root, actual))
 
+    def test_higher_ranked_bound_after_an_opaque_factory_contract(self):
+        code = """
+            pub mod factory;
+            pub trait Policy { type Pending<'a>; }
+            impl Policy for () { type Pending<'a> = (); }
+        """
+        factory = """
+            pub fn new() -> impl Copy
+                + for<'a> Into<<() as crate::Policy>::Pending<'a>> {}
+            pub struct Leak;
+        """
+        source = self.root / "factory.rs"
+        source.write_text(factory)
+        self.compile(code)
+        inventory = consumer.Publications()
+        routes = consumer.routes("domain-adapter", self.root, publications=inventory)
+        self.assertTrue(routes["factory::new"])
+        self.assertFalse(routes["factory::Leak"])
+        result = inventory.factory_return
+        self.assertTrue(consumer.factory_result("domain-adapter", result))
+        first, second = result.named_children
+        self.assertEqual(first.child_by_field_name("trait").text, b"Copy")
+        self.assertEqual(second.child_by_field_name("type").text, b"Into")
+        self.assertEqual(second.start_byte, factory.index("Into"))
+
+        for malformed in (
+            factory.replace("for<'a>", "for<'a +>"),
+            factory + "pub struct Broken { field: }",
+        ):
+            with self.subTest(malformed=malformed):
+                source.write_text(malformed)
+                with self.assertRaises(ValueError):
+                    consumer.routes("domain-adapter", self.root)
+
     def test_contracts_in_directory_modules(self):
         self.assertEqual(
             self.publication_gaps(
