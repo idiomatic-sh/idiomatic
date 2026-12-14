@@ -110,7 +110,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         VueComment as Comment at "ryo_typescript::outbound::embedded::adapters::vue::adapter::EmbeddedVueAdapter.blocks" => ("embedded.vue", "embedded", "input.vue"),
         SvelteComment as Comment at "ryo_typescript::outbound::embedded::adapters::svelte::adapter::EmbeddedSvelteAdapter.blocks" => ("embedded.svelte", "embedded", "input.svelte"),
-        CommentTs as Comment at "ryo_typescript::inbound::use_cases::walk::service::comment" => ("walk.comment", "comment", "input.ts"),
+        CommentTs as Comment at "ryo_typescript::inbound::use_cases::walk::readers::fills::service::comment" => ("walk.comment", "comment", "input.ts"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         CommentTs as Comment at "ryo_typescript::outbound::syntax::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter.read" => ("syntax.read", "comment", "input.ts"),

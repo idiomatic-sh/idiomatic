@@ -7,7 +7,6 @@ use crate::domain::catalogs::{
 };
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::TypeScriptWalk;
 use crate::domain::language::constants::{NAME, TYPESCRIPT_MANIFESTS};
 use crate::domain::links::{interface::Links, service::LinksService, types::LinkResolver};
 use crate::domain::packages::constants::SEPARATOR;
@@ -18,10 +17,13 @@ use crate::domain::syntax::types::Stretch;
 use crate::inbound::use_cases::project::use_case::{
     ManifestReaders, ProjectContract, ProjectPorts,
 };
+use crate::inbound::use_cases::walk::readers::fills;
+use crate::inbound::use_cases::walk::readers::fills::interface::{
+    Readers, RelationReadersServicePort,
+};
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::inbound::use_cases::walk::use_case::{
-    EmbeddedReaders, RelationReaders, RelationReadersServicePort, WalkPorts, blocks_to_stretches,
-    markup_of,
+    EmbeddedReaders, WalkPorts, blocks_to_stretches, markup_of,
 };
 use crate::outbound::embedded::factory::{svelte, vue};
 use crate::outbound::embedded::interface::EmbeddedPort;
@@ -192,7 +194,7 @@ pub(crate) fn relation_readers<I>(instruments: &I) -> impl RelationReadersServic
 where
     I: Instruments,
 {
-    RelationReaders {
+    Readers {
         comment: relations::comment::factory::new(instruments.clone()),
         numeric_literal: relations::numeric_literal::factory::new(instruments.clone()),
         string_literal: relations::string_literal::factory::new(instruments.clone()),
@@ -236,28 +238,26 @@ fn build_worker<I>(
 where
     I: Instruments,
 {
-    TypeScriptWalk {
-        ports: WalkPorts {
-            readers: relation_readers(&instruments),
-            language,
-            views: FileViewService.opener(instruments.clone()),
-            syntax: crate::outbound::syntax::adapters::oxc_parser::factory::new(
-                instruments.clone(),
-                ryo_language::SourceTextService::owned(instruments.clone()),
-                // Flow reparses the same input without counting it as a new source read.
-                ryo_language::TreesService,
-            ),
-            embedded: TypeScriptEmbeddedReaders {
-                vue: vue(instruments.clone()),
-                svelte: svelte(instruments.clone()),
-            },
-            notes: WalkNotes {
-                facts: crate::domain::fact_notes::factory::new(syntax_reader, instruments.clone()),
-                codec: postcard(instruments.clone()),
-            },
-            instruments,
+    crate::inbound::use_cases::walk::factory::new(WalkPorts {
+        fills: fills::factory::new(instruments.clone(), relation_readers(&instruments)),
+        language,
+        views: FileViewService.opener(instruments.clone()),
+        syntax: crate::outbound::syntax::adapters::oxc_parser::factory::new(
+            instruments.clone(),
+            ryo_language::SourceTextService::owned(instruments.clone()),
+            // Flow reparses the same input without counting it as a new source read.
+            ryo_language::TreesService,
+        ),
+        embedded: TypeScriptEmbeddedReaders {
+            vue: vue(instruments.clone()),
+            svelte: svelte(instruments.clone()),
         },
-    }
+        notes: WalkNotes {
+            facts: crate::domain::fact_notes::factory::new(syntax_reader, instruments.clone()),
+            codec: postcard(instruments.clone()),
+        },
+        instruments,
+    })
 }
 
 /// Builds the concrete TypeScript project reader wired with its manifest readers and notes codec.

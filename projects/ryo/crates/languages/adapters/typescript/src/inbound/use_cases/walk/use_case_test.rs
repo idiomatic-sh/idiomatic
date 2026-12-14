@@ -5,9 +5,7 @@ use super::use_case::{EmbeddedReaders, TypeScriptScratch, WalkPorts};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{
-    FlowFacts, PatternFacts, SemanticFacts, TokenSpellings, TypeScriptWalk,
-};
+use crate::domain::file_view::types::{FlowFacts, PatternFacts, SemanticFacts, TokenSpellings};
 use crate::domain::syntax::types::{Dialect, Stretch};
 use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
@@ -589,9 +587,12 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
         flow_nodes: AtomicUsize::new(0_usize),
         patterns: AtomicUsize::new(0_usize),
     };
-    let walk = TypeScriptWalk {
+    let walk = super::use_case::WalkProviderService {
         ports: WalkPorts {
-            readers: crate::factory::relation_readers(&QuietKit),
+            fills: super::readers::fills::factory::new(
+                QuietKit,
+                crate::factory::relation_readers(&QuietKit),
+            ),
             views: FileViewService.opener(QuietKit),
             language: crate::domain::language::factory::new(QuietKit),
             syntax,

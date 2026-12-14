@@ -1,6 +1,7 @@
 //! The typescript language's `walk` use case.
 
-mod service;
+pub(crate) mod factory;
+pub(crate) mod readers;
 pub(crate) mod use_case;
 
 #[cfg(test)]

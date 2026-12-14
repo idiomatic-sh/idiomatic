@@ -7,13 +7,6 @@ use ryo_language::{
     FlowMemberFact, FlowStepFact, Integer, NameText, Offset, Position,
 };
 
-/// A TypeScript worker with its selected ports and readers.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct TypeScriptWalk<P> {
-    /// The ports the walk calls.
-    pub ports: P,
-}
-
 /// The control-flow facts of a file as the parser's semantic pass drafted them, each node as its id in the numbered table.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct FlowFacts {

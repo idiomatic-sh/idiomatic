@@ -3,7 +3,7 @@
 use super::use_case::{EmbeddedReaders, WalkPorts};
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::TypeScriptWalk;
+
 use crate::domain::syntax::types::Stretch;
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::outbound::notes::fixtures::fake::NotesFake;
@@ -46,7 +46,7 @@ impl EmbeddedReaders for EmptyEmbeddedReaders {
 
 /// Builds a `TypeScriptWalk` wired with `SyntaxFake`, `EmptyEmbeddedReaders`, and `NotesFake`.
 #[must_use = "constructs a fake-backed walk use case for unit tests"]
-pub(crate) fn fake_walk() -> TypeScriptWalk<
+pub(crate) fn fake_walk() -> super::use_case::WalkProviderService<
     WalkPorts<
         SyntaxFake,
         EmptyEmbeddedReaders,
@@ -54,12 +54,15 @@ pub(crate) fn fake_walk() -> TypeScriptWalk<
         WalkQuietInstruments,
         impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
         impl crate::domain::fact_notes::interface::FactNotesServicePort,
-        impl super::use_case::RelationReadersServicePort<WalkQuietInstruments>,
+        impl super::readers::fills::interface::FillsServicePort<WalkQuietInstruments>,
     >,
 > {
-    TypeScriptWalk {
+    super::use_case::WalkProviderService {
         ports: WalkPorts {
-            readers: crate::factory::relation_readers(&WalkQuietInstruments),
+            fills: super::readers::fills::factory::new(
+                WalkQuietInstruments,
+                crate::factory::relation_readers(&WalkQuietInstruments),
+            ),
             language: crate::domain::language::factory::new(WalkQuietInstruments),
             views: FileViewService.opener(WalkQuietInstruments),
             syntax: SyntaxFake,
