@@ -1,3 +1,7 @@
+## 0.3.2
+
+Distinguish trait bounds from same-named concrete roles while checking their arguments and associated type bindings.
+
 ## 0.3.1
 
 Enforce one factory per injectable component, static dispatch and caller-selected dependencies.

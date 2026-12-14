@@ -1,5 +1,5 @@
 description = "Only the owning component’s factory constructs a concrete collaborator. Consumers use contracts."
-why = "A crate-visible factory::new may bind a type declared and implemented in a sibling file when its opaque return names the same contract. Use super::module::Type directly or through an import. An implementation can have any name. Discover it from the trait it implements, including implementations declared in composition modules. When an adapter or use case module has no explicitly marked role, infer its owner from behavior implementations. This avoids promoting helper types in modules with an explicit role. Compare written type names and direct import aliases across the placement. Check explicit local types, casts, generic arguments and qualified calls. Treat unresolved associated selections as concrete dependencies. For declared methods, identify receiverless constructors returning Self or the owner directly or inside standard owning wrappers. Custom wrappers and aliases beyond direct imports require compiler evidence. Unknown forwarding wrappers and secondary traits in unmarked modules can be mistaken for owners. This syntax check cannot distinguish unrelated types with identical leaf names or resolve inferred types and macro expansions."
+why = "A crate-visible factory::new may bind a type declared and implemented in a sibling file when its opaque return names the same contract. Use super::module::Type directly or through an import. An implementation can have any name. Discover it from the trait it implements, including implementations declared in composition modules. When an adapter or use case module has no explicitly marked role, infer its owner from behavior implementations. This avoids promoting helper types in modules with an explicit role. Compare written type names and direct import aliases across the placement. Check explicit local types, casts, generic arguments and qualified calls. The head of a trait bound names a contract. Check the types supplied to that contract separately. Treat unresolved associated selections as concrete dependencies. For declared methods, identify receiverless constructors returning Self or the owner directly or inside standard owning wrappers. Custom wrappers and aliases beyond direct imports require compiler evidence. Unknown forwarding wrappers and secondary traits in unmarked modules can be mistaken for owners. This syntax check cannot distinguish unrelated types with identical leaf names or resolve inferred types and macro expansions."
 
 query = '''
 param roles: set<string>;
@@ -66,8 +66,8 @@ let slots-in-list = select l.method as method, r.child as id from parameters as 
 let receivers = select l.method as method from slots-in-list as l join nodes as r on l.id = r.id where r.kind = "self-param";
 let result = select l.impl as impl, l.method as method, r.id as id from members as l join nodes as r on l.id = r.id where r.kind = "ret-type";
 let result-types = select l.impl as impl, l.method as method, r.child as id from result as l join "syntax-child" as r on l.id = r.parent;
-let result-paths = select id from nodes where kind = "path-type";
-let nested = axis(from=result, relation="syntax-child", direction=descendant, domain=result-paths);
+let path-types = select id from nodes where kind = "path-type";
+let nested = axis(from=result, relation="syntax-child", direction=descendant, domain=path-types);
 let paths-in-result = select l.related as ty, r.child as id from nested as l join "syntax-child" as r on l.related = r.parent;
 let returns = select l.ty as ty, l.id as id, r.file as file, r.target as target from paths-in-result as l join "reference" as r on l.id = r.occurrence;
 let renamed-returns = select l.ty as ty, l.id as id, r.target as target from returns as l join imports as r on l.file = r.file and l.target = r.binding;
@@ -110,7 +110,10 @@ let concrete = union(left=original, right=aliases);
 let leaves = replace(from=concrete, text="target", pattern="^.*::", replacement="", output="leaf");
 let constructed = select l.id as id, l.file as file, l.span as span, l.leaf as leaf from leaves as l join selected as r on l.leaf = r.leaf;
 let type-refs = select occurrence as id, file, span, target from "reference";
-let type-paths = select l.child as id from "syntax-child" as l join nodes as r on l.parent = r.id where r.kind = "path-type";
+let trait-bounds = select id from nodes where kind = "type-bound";
+let trait-heads = select r.child as id from trait-bounds as l join "syntax-child" as r on l.id = r.parent;
+let nominal-types = antijoin(left=path-types, right=trait-heads, left-on=["id"], right-on=["id"]);
+let type-paths = select l.child as id from "syntax-child" as l join nominal-types as r on l.parent = r.id;
 let written-types = select l.id as id, r.file as file, r.span as span, r.target as target from type-paths as l join type-refs as r on l.id = r.id;
 let imported-types = select l.id as id, l.file as file, l.span as span, r.target as target from written-types as l join imports as r on l.file = r.file and l.target = r.binding;
 let plain-types = antijoin(left=written-types, right=imported-types, left-on=["id"], right-on=["id"]);
@@ -667,3 +670,37 @@ pub(crate) fn new(kit: Kit) -> impl ReadOutboundPort {
 }
 '''
 then.findings = [{ path = "crates/io/src/second/factory.rs", line = 3 }]
+
+[[scenarios]]
+id = "distinct-trait-bound"
+scenario = "A factory can accept and return a contract with the same name as an unrelated concrete role."
+given.files.'crates/provider/src/service.rs' = '''
+pub struct Stream;
+impl ReadPort for Stream {}
+'''
+given.files.'crates/consumer/src/factory.rs' = '''
+use contracts::Stream as Sink;
+pub(crate) fn new(input: impl contracts::Stream<Row>) -> impl Sink<Row> { input }
+struct Writer<S: Sink<Row>>(S);
+'''
+
+[[scenarios]]
+id = "concrete-bound-arguments"
+scenario = "A trait bound can still bind concrete roles through type arguments, associated types and generic defaults."
+given.files.'crates/provider/src/service.rs' = '''
+pub struct Stream;
+impl ReadPort for Stream {}
+'''
+given.files.'crates/consumer/src/service.rs' = '''
+use provider::Stream as Concrete;
+struct Writer<S: contracts::Stream<Concrete>>(S);
+struct Reader<S: Iterator<Item = provider::Stream>>(S);
+struct Buffer<S: ReadPort = Concrete>(S);
+fn consume(input: impl Sink<Vec<Concrete>>) {}
+'''
+then.findings = [
+  { path = "crates/consumer/src/service.rs", line = 2 },
+  { path = "crates/consumer/src/service.rs", line = 3 },
+  { path = "crates/consumer/src/service.rs", line = 4 },
+  { path = "crates/consumer/src/service.rs", line = 5 },
+]

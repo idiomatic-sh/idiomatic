@@ -1,3 +1,7 @@
+## 0.3.14
+
+Keep trait names in bounds distinct from unrelated concrete roles during workspace construction checks.
+
 ## 0.3.13
 
 Discover providers by manifest or library root without querying incomplete parser fixtures.
