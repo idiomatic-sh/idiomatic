@@ -942,7 +942,11 @@ fn check_field_classification() -> Result<(), String> {
             .map_err(|err| format!("field walk: {err:?}"))?;
         let events = log.selected(offset, |name| matches!(name, WALK | FIELDS))?;
         if fields == FieldRequest::Unwanted {
-            assert_eq!(events, [Event::Enter(WALK), Event::Leave(WALK, 1)]);
+            assert_eq!(
+                events,
+                [Event::Enter(WALK), Event::Leave(WALK, 1)],
+                "unrequested fields must not start a pass"
+            );
             continue;
         }
         assert_eq!(
@@ -952,16 +956,17 @@ fn check_field_classification() -> Result<(), String> {
                 Event::Enter(FIELDS),
                 Event::Leave(FIELDS, 0),
                 Event::Leave(WALK, 1)
-            ]
+            ],
+            "one classification span inside the worker walk"
         );
         for (role, expected) in [("name", "main"), ("lhs", "1"), ("op", "+"), ("rhs", "2")] {
             let code = include_str!("../fixtures/field_names/expected.txt")
                 .lines()
-                .position(|s| s == role)
+                .position(|spelling| spelling == role)
                 .ok_or_else(|| format!("unknown fixture field {role}"))?;
             let field = ryo_language::field_code_from_le_bytes(
                 u16::try_from(code)
-                    .map_err(|e| e.to_string())?
+                    .map_err(|error| error.to_string())?
                     .to_le_bytes(),
             );
             let found = tree
