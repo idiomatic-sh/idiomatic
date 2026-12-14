@@ -1,4 +1,4 @@
-//! Unit tests for `absent`, `reads_manifests`, and the `reads!` macro.
+//! Tests for project entry collection, `absent`, `reads_manifests`, and the `reads!` macro.
 
 use super::interface::ProjectEntryServicePort;
 use super::service::{absent, reads_manifests};
@@ -232,6 +232,7 @@ fn check(
     let mut entries = ProjectEntries(vec![prior.clone()]);
     absent.collect(&request, &mut entries);
     assert_eq!(entries.0.as_slice(), std::slice::from_ref(&prior));
+    assert_eq!(calls.get(), 0);
     assert_ne!(calls.get(), 1);
     collector.collect(&request, &mut entries);
     assert_eq!(calls.get(), 1);

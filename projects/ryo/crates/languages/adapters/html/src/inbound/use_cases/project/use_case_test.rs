@@ -7,8 +7,8 @@ use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::{
     AbsenceCause, Coverage, EntryObservation, FilePath, GivenProjectInventory, LinkedProject,
-    ObservedEntries, ObservedEntryState, PrimaryFileRole, ProjectEngine as _, ProjectEntries,
-    ProjectError, ProjectRequest, ProjectSearchScope, Relation, Repository, RootPath, SourcePath,
+    ObservedEntries, ObservedEntryState, PrimaryFileRole, ProjectEngine as _, ProjectError,
+    ProjectRequest, ProjectSearchScope, Relation, Repository, RootPath, SourcePath,
 };
 
 /// Case input type.
@@ -58,10 +58,12 @@ fn subject((): Input) -> Result<Value, Failure> {
         notes: &[],
         wanted: &[],
     };
-    let mut entries = ProjectEntries::default();
-    let no_entries = matches!(
-        language.entry_source(),
-        ryo_language::ProjectEntrySource::Absent
+    assert!(
+        matches!(
+            language.entry_source(),
+            ryo_language::ProjectEntrySource::Absent
+        ),
+        "HTML declares no project entries"
     );
     let resolved = language.resolve(&request)?;
     assert_eq!(
@@ -71,11 +73,6 @@ fn subject((): Input) -> Result<Value, Failure> {
     );
     let manifest_count = language.manifests().len();
     let linked_project = LinkedProject::new(language, QuietKit);
-    linked_project.project_entries(&request, &mut entries);
-    assert!(
-        no_entries && entries.0.is_empty(),
-        "HTML declares no project entries"
-    );
     let manifest_relations = [
         Relation::PackageDependency,
         Relation::WorkspaceMember,

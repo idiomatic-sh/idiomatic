@@ -4,13 +4,13 @@ use super::support::{empty_contract, fake_contract};
 use crate::domain::project_namespace::types::{EntryKind, MembershipState};
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::projects::notes_of;
-use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::project::interface::{PerFileProject as _, ProjectUseCase as _};
 use ryo_language::{
     ByteSlice, EntryObservation, FileId, FilePath, GivenProjectInventory, ManifestFile,
     ManifestText, ObservedEntries, ObservedEntryState, ProjectEntries, ProjectRequest,
     ProjectSearchScope, Relation, Repository, RootPath,
 };
+use ryo_language::{LinkedProject, ProjectEngine as _, ProjectInputsServicePort as _};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -186,11 +186,7 @@ pub(in super::super) fn batch_observations_match_receipt() -> String {
         wanted: &wanted,
     };
     let mut entries = ProjectEntries::default();
-    let ryo_language::ProjectEntrySource::Provider(provider, append) = contract.entry_source()
-    else {
-        return "missing-entry-writer".to_owned();
-    };
-    append(provider, &request, &mut entries);
+    LinkedProject::new(empty_contract(), QuietKit).project_entries(&request, &mut entries);
     let mut file_entries = ProjectEntries::default();
     contract.file_entries(&request, FileId::from(0_u32), &notes[0], &mut file_entries);
     let entries_match = file_entries.0 == entries.0;
@@ -285,16 +281,20 @@ impl<C: ryo_language::ProjectContextServicePort> ryo_language::ProjectContextSer
 /// Verifies reading each file alone yields the exact rows it yields in the whole request.
 pub(in super::super) fn file_read_alone_matches_whole() -> String {
     let calls = Arc::new(ContextCalls::default());
-    let contract = crate::factory::build_project(
-        QuietKit,
-        ryo_language::ProjectDependencies {
-            files: ryo_language::factory::new(QuietKit).files(),
-            context: RecordingContext {
-                inner: ryo_language::factory::new(QuietKit).context(),
-                calls: Arc::clone(&calls),
+    let build = || {
+        crate::factory::build_project(
+            QuietKit,
+            ryo_language::ProjectDependencies {
+                files: ryo_language::factory::new(QuietKit).files(),
+                context: RecordingContext {
+                    inner: ryo_language::factory::new(QuietKit).context(),
+                    calls: Arc::clone(&calls),
+                },
             },
-        },
-    );
+        )
+    };
+    let contract = build();
+    let linked = LinkedProject::new(build(), QuietKit);
     let (files, notes) = ordered_imports();
     if files.len() <= 5_usize {
         return "too-few-files".to_owned();
@@ -329,11 +329,7 @@ pub(in super::super) fn file_read_alone_matches_whole() -> String {
             ..skeleton
         };
         let mut candidates = ProjectEntries::default();
-        let ryo_language::ProjectEntrySource::Provider(provider, append) = contract.entry_source()
-        else {
-            return "missing-entry-writer".to_owned();
-        };
-        append(provider, &whole, &mut candidates);
+        linked.project_entries(&whole, &mut candidates);
         let whole_observed = observed_for_files(&candidates, &files);
         whole.observed_entries = &whole_observed;
         let resolved = match contract.resolve(&whole) {
@@ -422,11 +418,8 @@ pub(in super::super) fn project_entries_prunes_absent_parent_children() -> Strin
         wanted: &wanted,
     };
     let mut project_entries = ProjectEntries::default();
-    let ryo_language::ProjectEntrySource::Provider(provider, append) = contract.entry_source()
-    else {
-        return "missing-entry-writer".to_owned();
-    };
-    append(provider, &given_req, &mut project_entries);
+    LinkedProject::new(empty_contract(), QuietKit)
+        .project_entries(&given_req, &mut project_entries);
     let project_absent_children = project_entries
         .0
         .iter()

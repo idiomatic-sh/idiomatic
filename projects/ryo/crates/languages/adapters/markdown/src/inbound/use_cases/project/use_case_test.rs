@@ -7,8 +7,8 @@ use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::{
     Bytes, FileId, GivenProjectInventory, LinkedProject, ObservedEntries, PerFileSupport,
-    PrimaryFileRole, ProjectEngine as _, ProjectEntries, ProjectError, ProjectFileRows,
-    ProjectRequest, ProjectSearchScope, Repository, RootPath, SourcePath, Symbols,
+    PrimaryFileRole, ProjectEngine as _, ProjectError, ProjectFileRows, ProjectRequest,
+    ProjectSearchScope, Repository, RootPath, SourcePath, Symbols,
 };
 
 /// Scenarios exercising `ProjectUseCase`.
@@ -77,15 +77,13 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
     };
     match scenario {
         Scenario::EmptyResolve => {
-            let mut entries = ProjectEntries::default();
             let no_entries = matches!(
                 contract.entry_source(),
                 ryo_language::ProjectEntrySource::Absent
             );
             let resolved = contract.resolve(&request)?;
             let no_manifests = contract.manifests().is_empty();
-            LinkedProject::new(contract, QuietKit).project_entries(&request, &mut entries);
-            if no_entries && entries.0.is_empty() && no_manifests && resolved.refused.is_empty() {
+            if no_entries && no_manifests && resolved.refused.is_empty() {
                 Ok("0,0")
             } else {
                 Ok("unexpected")

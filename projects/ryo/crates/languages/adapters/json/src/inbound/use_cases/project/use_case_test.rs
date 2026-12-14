@@ -7,8 +7,8 @@ use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::{
     AbsenceCause, Coverage, GivenProjectInventory, LinkedProject, ObservedEntries, PerFileSupport,
-    PrimaryFileRole, ProjectEngine as _, ProjectEntries, ProjectError, ProjectRequest,
-    ProjectSearchScope, Relation, Repository, RootPath, SourcePath,
+    PrimaryFileRole, ProjectEngine as _, ProjectError, ProjectRequest, ProjectSearchScope,
+    Relation, Repository, RootPath, SourcePath,
 };
 
 /// Scenarios exercised against `ProjectUseCase`.
@@ -109,17 +109,14 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
         }
         Scenario::PrimaryRoleAndEntries => {
             let role = language.primary_role(SourcePath::from("package.json"));
-            let mut entries = ProjectEntries::default();
             let no_entries = matches!(
                 language.entry_source(),
                 ryo_language::ProjectEntrySource::Absent
             );
             let linked = LinkedProject::new(language, QuietKit);
-            linked.project_entries(&request, &mut entries);
             Ok(
                 if role == PrimaryFileRole::Source
                     && no_entries
-                    && entries.0.is_empty()
                     && linked.per_file_support() == PerFileSupport::Unsupported
                 {
                     "source_empty"
