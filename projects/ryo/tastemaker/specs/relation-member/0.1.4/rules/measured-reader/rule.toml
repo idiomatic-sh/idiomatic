@@ -9,10 +9,14 @@ let separators = select h.id as id, h.pos as pos from headers as h join source a
 let traits = select h.file as file, h.node as id from headers as h join separators as f on h.id = f.id where h.pos < f.pos;
 let trait-types = select t.file as file, t.id as id from traits as t join source as s on t.id = s.id where s.kind = "path-type";
 let trait-paths = select t.file as file, e.child as id from trait-types as t join "syntax-child" as e on t.id = e.parent;
-let returns = select id, file from source where kind = "ret-type" and glob_any(file, "{factory.rs,**/factory.rs}");
-let type-paths = select id from source where kind = "path";
-let returned = axis(from=returns, relation="syntax-child", direction=descendant, domain=type-paths);
-let result-paths = select file, related as id from returned;
+let factory-functions = select id, file from "function" where name = "new" and glob_any(file, "{factory.rs,**/factory.rs}");
+let structure = select c.parent as parent, s.id as id, s.kind as kind from "syntax-child" as c join source as s on c.child = s.id;
+let returns = select f.file as file, e.id as id from factory-functions as f join structure as e on f.id = e.parent where e.kind = "ret-type";
+let opaque = select f.file as file, e.id as id from returns as f join structure as e on f.id = e.parent where e.kind = "impl-trait-type";
+let limits = select f.file as file, e.id as id from opaque as f join structure as e on f.id = e.parent where e.kind = "type-bound-list";
+let constraints = select f.file as file, e.id as id from limits as f join structure as e on f.id = e.parent where e.kind = "type-bound";
+let contracts = select f.file as file, e.id as id from constraints as f join structure as e on f.id = e.parent where e.kind = "path-type";
+let result-paths = select f.file as file, e.id as id from contracts as f join structure as e on f.id = e.parent where e.kind = "path";
 let candidates = union(left=trait-paths, right=result-paths);
 let written = select p.file as file, r.target as target from candidates as p join "reference" as r on p.id = r.occurrence;
 let aliases = select w.file as file, i.target as target from written as w join "static-import" as i on w.file = i.file and w.target = i.binding;
@@ -529,6 +533,43 @@ given.files.'item_test.rs' = '''
     let reader = build(p.worker(), p.storage());
     p.verify_once(|| reader.read()).expect("read");
     check_keys(p.verify_keyed_once(slot, || reader.keyed(key)).expect("key"), || cached);
+}
+'''
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "helper"
+scenario = "A helper cannot declare the factory contract."
+given.files.'factory.rs' = 'fn helper() -> impl KeyedFillItem { Thing }'
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| reader.read()).expect("read");
+}
+'''
+
+[[scenarios]]
+id = "nested-factory"
+scenario = "A nested dependency is not the factory contract."
+given.files.'factory.rs' = 'pub(crate) fn new() -> impl FillItem<File = Wrapper<KeyedFillItem>> { Thing }'
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| reader.read()).expect("read");
+}
+'''
+
+[[scenarios]]
+id = "keyed-qualified"
+scenario = "Qualified implementations are also measured."
+given.files.'item.rs' = 'impl ryo_language::KeyedFillItem for Thing {}'
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| reader.read()).expect("read");
 }
 '''
 then.findings = [{ path = "item_test.rs" }]
