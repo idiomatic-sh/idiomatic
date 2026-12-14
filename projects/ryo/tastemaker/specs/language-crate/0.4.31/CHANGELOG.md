@@ -1,3 +1,7 @@
+## 0.4.31
+
+Check consuming service selectors through independently verified operations on the returned port.
+
 ## 0.4.30
 
 Select each project input through the language crate boundary. Refer only to the classifier and context contracts.

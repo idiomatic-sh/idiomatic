@@ -18,6 +18,8 @@ Write the test strategy in the owning Tastemaker spec when defining a role. Give
 
 **Substitutability.** Each port’s `fixtures/contract.rs` exercises every method on every implementation, including generated ones. Use real nonempty inputs, ordering, errors, security, containment and high-water shrink cases. Never branch by adapter to skip assertions. Share the production request constructor. Forbid test-only shortcuts like `needs = &[]` or `Unwanted`.
 
+**Consuming selectors.** Give `check` a fresh `super::factory::new(...)` for each by-value `impl super::interface::…ServicePort` input. Compare the returned port’s behavior with an independent answer, as in `assert_eq!(first.reader().read(key), expected)`. Use an infallible value operation on a local port. Keep that port’s own contract tests and the selector’s measured replay.
+
 **Commands returning `()`.** Use `check(&mut super::factory::new(&mut Sink(&probe), kit), &probe)`. The first checker parameter takes the service port. The second reads the same probe. Use three consecutive statements with a literal or a named independent answer.
 
 ```rust

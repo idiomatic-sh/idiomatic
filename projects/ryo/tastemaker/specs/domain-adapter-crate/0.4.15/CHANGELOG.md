@@ -1,3 +1,7 @@
+## 0.4.15
+
+Check consuming service selectors through independently verified operations on the returned port.
+
 ## 0.4.14
 
 Use the service test scaffold that shows how to verify commands returning unit.

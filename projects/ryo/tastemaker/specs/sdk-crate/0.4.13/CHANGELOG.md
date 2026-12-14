@@ -1,3 +1,7 @@
+## 0.4.13
+
+Check consuming service selectors through independently verified operations on the returned port.
+
 ## 0.4.12
 
 Require observable, independently checked effects for service operations that return unit.

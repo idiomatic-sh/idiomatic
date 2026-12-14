@@ -1,3 +1,7 @@
+## 0.1.3
+
+Require returned-port checks in both kernel crate designs.
+
 ## 0.1.2
 
 Use the service test scaffold that shows how to verify commands returning unit.

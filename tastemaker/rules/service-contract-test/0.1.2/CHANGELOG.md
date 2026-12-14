@@ -1,5 +1,9 @@
 # service-contract-test
 
+## 0.1.2
+
+Check consuming service selectors through independently verified operations on the returned port.
+
 ## 0.1.1
 
 Require observable, independently checked effects for service operations that return unit.
