@@ -1,3 +1,7 @@
+## 0.3.18
+
+Apply executable component checks to every provider collection. Plain spelling data belongs to its owning vocabulary.
+
 ## 0.3.17
 
 Distinguish generic parameters and enum variants from operator items in the workspace role check.

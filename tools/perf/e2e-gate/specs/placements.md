@@ -89,7 +89,7 @@ The lock resolves **546 zero-minimum placements and 54 conditional placements**.
 | [injected-components@0.2.11](../../../../projects/ryo/tastemaker/specs/injected-components/0.2.11/spec.toml) | 1 | 0 | Checks or packaging without independent production construction |
 | [kernel@0.1.5](../../../../projects/ryo/tastemaker/specs/kernel/0.1.5/spec.toml) | 0 | 0 | Discover domain and adapter packages under the kernel group. |
 | [language@0.5.44](../../../../projects/ryo/tastemaker/specs/language/0.5.44/spec.toml) | 25 | 6 | Discover features and require their complete child roles |
-| [language-crate@0.4.33](../../../../projects/ryo/tastemaker/specs/language-crate/0.4.33/spec.toml) | 2 | 0 | Composition of the owning crate and its shared checks |
+| [language-crate@0.4.34](../../../../projects/ryo/tastemaker/specs/language-crate/0.4.34/spec.toml) | 2 | 0 | Composition of the owning crate and its shared checks |
 | [provider-adapter@0.1.2](../../../../projects/ryo/tastemaker/specs/provider-adapter/0.1.2/spec.toml) | 0 | 0 | Construction, private implementation and proof for every discovered role |
 | [provider-implementation@0.1.0](../../../../projects/ryo/tastemaker/specs/provider-implementation/0.1.0/spec.toml) | 0 | 0 | Require the adapter and its behavioral test together. |
 | [provider-imports@0.2.0](../../../../projects/ryo/tastemaker/specs/provider-imports/0.2.0/spec.toml) | 0 | 0 | Checks or packaging without independent production construction |

@@ -1,3 +1,7 @@
+## 0.4.34
+
+Apply executable component checks to every provider collection. Plain spelling data belongs to its owning vocabulary.
+
 ## 0.4.33
 
 Recognize direct checks of values computed by returned Rust functions.
