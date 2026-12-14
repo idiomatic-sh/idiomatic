@@ -27,6 +27,16 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Bind Python layout and token readers to the worker · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [c87fef934](https://github.com/idiomatic-sh/idiomatic/commit/c87fef934) on [#942](https://github.com/idiomatic-sh/idiomatic/pull/942). Python selects the layout scanner, indentation reader and token-link reader during construction. Walk and relation readers keep the selected dependencies. Iterators carry token links in traversal order. Each step advances at least one token. The final iterator caps steps at the token count. Opus reviewed the bound under the forward-link invariant. |
+| Local | The Python package passed 149 unit tests, two numbered tests, five point tests and a doc test. All 192 samples passed 2,448 conformance checks and rejected the wrong answers in 2,640 audit checks. After bounding the iterator, the combined source passed the unit, numbered, point and doc tests again with strict Clippy. Opus reviewed ordering and injection. The swap tests exercise the scanner and direct path. They do not independently replace every reader. |
+| Workspace | TM found 9,263 violations (45 net cleared since #942, 5,988 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 46 findings and added 1. Suppressions moved from 35 to 35. The one added message replaces the same existing file-length finding for Python walk, now 1,496 lines from 1,482. It remains open without an ignore. |
+| Cache defect | [Ryo #943](https://github.com/idiomatic-sh/idiomatic/pull/943) and [TM #944](https://github.com/idiomatic-sh/idiomatic/pull/944) are separate maintenance branches. Three new regressions failed before the fix and the patched core passed 138 tests. When changed file records are incomplete Ryo can recompute the entire cross-file result. The locked Rust TM build matched clean results in all 32 comparisons. Released TM 0.1.7 missed six. Keep checking clean until release. Opus reviewed both patches. The dependency revision needs to remain reachable through release. |
+| Remote | [#942 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49369813134), [Ryo maintenance CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49372322725) and [TM maintenance CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49373384930) are pending. The migration still uses released TM 0.1.7 and Asymptote 0.2.4. |
+
 ### Publish project rows after validating the observation receipt · 2026-12-14
 
 | Evidence | Result |
