@@ -33,7 +33,14 @@ templates = [
   { template = "output-pager", file = "src/output/pager.rs", description = "The pager a long terminal answer goes through: `PAGER`, or `less -FRX`." },
   { template = "output-progress", file = "src/output/progress.rs", description = "The one line of progress a long command draws on stderr, from its services' `progress` events." },
   { template = "output-render", file = "src/output/render.rs", count = { min = 0 }, description = "The presentation render module wiring format-specific output adapters." },
-  { template = "output-render", file = "src/output/render/{*file}", count = { min = 0 }, description = "Submodules and adapters of the presentation render module." },
+  { alias = "render-interface", template = "render-body", file = "src/output/render/interface.rs", count = { when = { condition = "render" }, then = 1, else = 0 }, params = { task = "Define the renderer interface" }, description = "Define the renderer interface." },
+  { alias = "render-factory", template = "render-body", file = "src/output/render/factory.rs", count = { when = { condition = "render" }, then = 1, else = 0 }, params = { task = "Compose the selected output format" }, description = "Compose the selected output format." },
+  { alias = "render-types", template = "render-body", file = "src/output/render/types.rs", count = { when = { condition = "render" }, then = 1, else = 0 }, params = { task = "Define the shared presentation types" }, description = "Define the shared presentation types." },
+  { alias = "render-contract", template = "render-body", file = "src/output/render/contract.rs", count = { when = { condition = "render" }, then = 1, else = 0 }, params = { task = "Check the shared renderer behavior" }, description = "Check the shared renderer behavior." },
+  { template = "render-adapters", file = "src/output/render/adapters.rs", count = { when = { condition = "render" }, then = 1, else = 0 }, description = "The renderer collection for a CLI with a dedicated presenter." },
+  { template = "render-adapter-module", file = "src/output/render/adapters/{renderer:dir}.rs", count = { min = 0 }, description = "Declare one format alongside its implementation and proof directory." },
+  { alias = "render-adapter", template = "render-body", file = "src/output/render/adapters/{renderer}/adapter.rs", count = { min = 0 }, params = { task = "Implement the selected renderer" }, description = "The implementation of one format." },
+  { alias = "render-adapter-test", template = "render-body", file = "src/output/render/adapters/{renderer}/adapter_test.rs", count = { min = 0 }, params = { task = "Exercise this renderer through the shared contract" }, description = "The proof for this format." },
   { template = "idiomatic.arch/schemas@0.1.0", file = "src/output/schemas.rs", params = { kind = "output" }, count = { min = 0 }, description = "The rows every command prints the same way: one wire shape per concept, which each command's schemas fill, so two commands never print one concept in two shapes. Present when the commands share a row." },
   { template = "idiomatic.arch/schemas-test@0.1.0", file = "src/output/schemas_test.rs", params = { kind = "output" }, count = { min = 0 }, description = "The proof of each shared row, beside the output's schemas.rs, which declares it." },
   # What the user does next about each error a command can end with.
@@ -52,6 +59,8 @@ templates = [
   # The file the command line crate has beside its commands, a `harness = false` target that must run alone in its process.
 ]
 rules = [
+  { rule = "render-layout", include = [{ placed-by = "output-render" }, { placed-by = "render-adapter-module" }, { placed-by = "render-adapter" }, { placed-by = "render-adapter-test" }], description = "Require a complete module, implementation and test per renderer whenever the CLI has a dedicated presentation layer." },
+  { rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "output-render" }, { placed-by = "render-adapters" }, { placed-by = "render-adapter-module" }], params = { case-table = "refused" }, description = "Renderer namespaces contain module declarations only." },
   { rule = "idiomatic.arch/component-module@0.1.0", include = [{ placed-by = "command-module" }], params = { implementation = "command" }, description = "Keep the implementation private and expose its component constructor within the crate." },
   { rule = "entry-dispatch", params = { library = { param = "library" } }, include = ["src/main.rs", "src/resources.rs"], description = "Check the startup and dispatch calls in the command tree." },
   { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["src/main.rs", "src/resources.rs", "src/edge.rs", "src/languages.rs", "src/timings.rs", "src/timings_test.rs", "src/output.rs", "src/output_test.rs", "src/outcome.rs", "src/outcome_test.rs", "src/output/**/*.rs", "src/outcome/*.rs", "src/timings/*.rs", "src/resources/*.rs", "src/resources/*/*.rs", "tests/smoke.rs", "tests/command_tree.rs", "tests/readme.rs", "tests/command_line.rs", "tests/replay/*.rs"], exclude = ["tests/replay/main.rs"], description = "Complete each CLI slot. The nested command owns the files in its directory." },
@@ -92196,4 +92205,77 @@ then.findings = [
   { rule = 'idiomatic.arch/cli/timings-phases-test#count', path = 'apps/inline' },
   { rule = 'idiomatic.arch/cli/output-dry-run#count', path = 'apps/inline' },
   { rule = 'idiomatic.arch/cli/output-dry-run-test#count', path = 'apps/inline' },
+]
+
+[[scenarios]]
+id = "closed-render-roles"
+scenario = "A renderer accepts only the shared presentation roles and each format's implementation and test."
+given.files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
+closed = false
+specs = [
+  { spec = "idiomatic.arch/cli", include = ["apps/{app}"], params = { probe = "light", languages = "none", library = "beacon", markdown = "absent", product = "beacon", writes = [] } },
+]
+'''
+given.files.'apps/beacon/src/output/render.rs' = '''
+pub(crate) mod adapters;
+#[cfg(test)]
+mod contract;
+pub(crate) mod factory;
+pub(crate) mod interface;
+pub(crate) mod types;
+'''
+given.files.'apps/beacon/src/output/render/contract.rs' = "pub(super) fn check(format: &impl Render) { assert!(!format.render().is_empty()); }"
+given.files.'apps/beacon/src/output/render/factory.rs' = "pub(crate) fn render() -> impl Render { Plain }"
+given.files.'apps/beacon/src/output/render/interface.rs' = "pub(crate) trait Render { fn render(&self) -> String; }"
+given.files.'apps/beacon/src/output/render/types.rs' = "pub(crate) struct Row(pub String);"
+given.files.'apps/beacon/src/output/render/adapters.rs' = "pub(crate) mod plain;"
+given.files.'apps/beacon/src/output/render/adapters/plain.rs' = '''
+pub(crate) mod adapter;
+#[cfg(test)]
+mod adapter_test;
+'''
+given.files.'apps/beacon/src/output/render/adapters/plain/adapter.rs' = '''
+pub(crate) struct Plain;
+impl Render for Plain { fn render(&self) -> String { String::from("ok") } }
+'''
+given.files.'apps/beacon/src/output/render/adapters/plain/adapter_test.rs' = "#[test] fn renders() { check(&super::adapter::Plain); }"
+given.files.'apps/beacon/src/output/render/normalize.rs' = "pub fn normalize(line: &str) -> String { line.trim().to_owned() }"
+given.files.'apps/beacon/src/output/render/width.txt' = "72"
+given.files.'apps/beacon/src/output/render/adapters/plain/trim.rs' = "pub fn trimmed(line: &str) -> &str { line.trim_end() }"
+given.files.'apps/beacon/src/output/render/adapters/plain/column.txt' = "3"
+then.only = ["idiomatic.arch/cli#closed", "idiomatic.arch/cli/render-layout", "idiomatic.arch/test-group-namespace"]
+then.findings = [
+  { rule = "idiomatic.arch/cli#closed", path = "apps/beacon/src/output/render/normalize.rs" },
+  { rule = "idiomatic.arch/cli#closed", path = "apps/beacon/src/output/render/width.txt" },
+  { rule = "idiomatic.arch/cli#closed", path = "apps/beacon/src/output/render/adapters/plain/trim.rs" },
+  { rule = "idiomatic.arch/cli#closed", path = "apps/beacon/src/output/render/adapters/plain/column.txt" },
+]
+
+[[scenarios]]
+id = "partial-render-adapters"
+scenario = "A callable sibling needs an adapter directory. Each renderer needs a test and a declaration-only module."
+given.files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
+closed = false
+specs = [
+  { spec = "idiomatic.arch/cli", include = ["apps/{app}"], params = { probe = "light", languages = "none", library = "beacon", markdown = "absent", product = "beacon", writes = [] } },
+]
+'''
+given.files.'apps/beacon/src/output/render.rs' = "pub(crate) mod adapters;"
+given.files.'apps/beacon/src/output/render/adapters.rs' = "pub(crate) mod plain;"
+given.files.'apps/beacon/src/output/render/adapters/plain.rs' = '''
+pub(crate) mod adapter;
+#[cfg(test)]
+mod adapter_test;
+pub(crate) fn width() -> usize { 80 }
+'''
+given.files.'apps/beacon/src/output/render/adapters/plain/adapter.rs' = "pub(crate) struct Plain;"
+given.files.'apps/beacon/src/output/render/adapters/table.rs' = "pub fn format(n: u32) -> String { n.to_string() }"
+then.only = ["idiomatic.arch/cli#closed", "idiomatic.arch/cli/render-layout", "idiomatic.arch/test-group-namespace", "idiomatic.arch/cli/render-body(render-interface)#count"]
+then.findings = [
+  { rule = "idiomatic.arch/cli#closed", path = "apps/beacon/src/output/render/adapters/table.rs" },
+  { rule = "idiomatic.arch/cli/render-body(render-interface)#count", path = "apps/beacon" },
+  { rule = "idiomatic.arch/cli/render-layout", path = "apps/beacon/src/output/render/adapters/plain.rs" },
+  { rule = "idiomatic.arch/test-group-namespace", path = "apps/beacon/src/output/render/adapters/plain.rs", line = 4 },
 ]

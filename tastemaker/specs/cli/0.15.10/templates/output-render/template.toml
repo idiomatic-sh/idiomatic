@@ -1,21 +1,32 @@
-description = "Hexagonal presentation render module under `src/output/render`."
-why = "Allows an injected CLI to organize its format-specific rendering adapters (`json`, `markdown`, `terminal`, `quiet`) behind `src/output/render/interface.rs` and `factory.rs`."
+description = "The private presentation module of a CLI with multiple renderers."
+why = "A shared interface, factory, data and contract provide the fixed roles used by all formats."
 content = '''
-//! Presentation render module.
+//! Presentation through a renderer selected at composition.
+
+pub(crate) mod adapters;
+#[cfg(test)]
+mod contract;
+pub(crate) mod factory;
+pub(crate) mod interface;
+pub(crate) mod types;
+'''
+
+[given]
+file = "src/output/render.rs"
+
+[[scenarios]]
+id = "declared"
+scenario = "The presentation module declares its components."
+given.files."src/output/render.rs" = '''
+pub(crate) mod adapters;
+#[cfg(test)]
+mod contract;
+pub(crate) mod factory;
+pub(crate) mod interface;
+pub(crate) mod types;
 '''
 
 [[scenarios]]
-id = 'render-module-passes'
-scenario = 'A presentation render file passes.'
-given.file = 'src/output/render.rs'
-given.files.'src/output/render.rs' = '''
-//! Presentation render port and adapters.
-'''
-
-[[scenarios]]
-id = 'render-module-missing'
-scenario = 'A missing render file fails count.'
-given.file = 'src/output/render.rs'
-then.findings = [
-  { rule = 'output-render#count', path = '.' },
-]
+id = "missing"
+scenario = "The dedicated render module is missing."
+then.findings = [{ rule = "output-render#count", path = "." }]
