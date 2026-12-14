@@ -1,3 +1,7 @@
+## 0.2.11
+
+Recognize direct checks of values computed by returned Rust functions.
+
 ## 0.2.10
 
 Check projected results, collected iterators and changes to borrowed outputs.

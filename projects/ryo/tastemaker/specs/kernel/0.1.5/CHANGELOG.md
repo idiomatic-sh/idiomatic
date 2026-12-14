@@ -1,3 +1,7 @@
+## 0.1.5
+
+Apply the updated service proof rules to kernel packages.
+
 ## 0.1.4
 
 Check borrowed service results and outputs in both kernel crate designs.

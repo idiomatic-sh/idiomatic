@@ -340,7 +340,12 @@ let argument-tokens = select a.site as site,e.child as id from collection-calls 
 let nonempty-calls = select a.site as site from argument-tokens as a join tree as t on a.id=t.id where not glob_any(t.kind,"{l-paren,r-paren,whitespace,comment}");
 let collected = antijoin(left=collection-calls,right=nonempty-calls,left-on=["site"],right-on=["site"]);
 let collection-sites = select site from collected;
-let value-reads = union(left=projected,right=collection-sites);
+let second-call = select t.site as site,t.id as id from tokens as t where t.pos=5 and t.kind="token-tree";
+let call-parens = select s.site as site,e.child as id from second-call as s join "syntax-child" as e on s.id=e.parent;
+let call-groups = select c.site as site from call-parens as c join tree as t on c.id=t.id where t.kind="l-paren";
+let called = select p.site as site from call-groups as p join tokens as t on p.site=t.site where t.pos=6 and t.kind="comma";
+let data-reads = union(left=projected,right=collection-sites);
+let value-reads = union(left=data-reads,right=called);
 let value-assertions = select g.id as site from groups as g join value-reads as r on g.id=r.site;
 let standard-reads = antijoin(left=value-assertions,right=qualified-sites,left-on=["site"],right-on=["site"]);
 let field-invocations = select i.checker as checker,i.site as site,i.operation as operation,i.file as file,i.port as port from invocations as i join generic as g on i.checker=g.id and i.subject=g.subject;
@@ -393,7 +398,25 @@ let shadow-streams = select o.id as id from operations as o join shadow-files as
 let real-iterators = antijoin(left=returned-streams,right=shadow-streams,left-on=["id"],right-on=["id"]);
 let standard-vectors = antijoin(left=real-iterators,right=shadow-files,left-on=["file"],right-on=["file"]);
 let stream-results = select a.id as id,a.file as file from standard-vectors as a join collected as c on a.site=c.site;
-let views = union(left=field-results,right=stream-results);
+let direct-functions = select b.id as id,b.bound as bound from port-bounds as b join types as t on b.bound=t.owner where glob_any(t.target,"{Fn,FnMut,FnOnce,std::ops::Fn,std::ops::FnMut,std::ops::FnOnce,core::ops::Fn,core::ops::FnMut,core::ops::FnOnce}");
+let function-values = antijoin(left=valued,right=outputs,left-on=["id"],right-on=["id"]);
+let data-output = select ty as id from function-values;
+let function-paths = select f.id as method,p.id as id from direct-functions as f join paths as p on f.bound=p.owner;
+let function-segments = select f.method as method,e.id as id from function-paths as f join edges as e on f.id=e.parent where e.kind="path-segment";
+let signatures = select s.method as method,r.ty as ty from function-segments as s join returns as r on s.id=r.id;
+let local-aliases = select t.file as file,d.name as name from nodes as t join "defines" as d on t.id=d.id where t.kind="type-alias";
+let alias-results = select t.owner as id from types as t join local-aliases as a on t.file=a.file and t.name=a.name;
+let clear-output = antijoin(left=data-output,right=alias-results,left-on=["id"],right-on=["id"]);
+let function-outputs = select s.method as method from signatures as s join clear-output as d on s.ty=d.id;
+let returned-functions = select c.site as site,c.file as file,c.id as id from comparable as c join function-outputs as f on c.id=f.method;
+let shadow-functions = select s.file as file from shadow-ids as s join words as w on s.related=w.id where glob_any(w.text,"{Fn,FnMut,FnOnce}");
+let import-functions = select file from imports where binding="Fn" and not glob_any(target,"{std,core}::ops::Fn") or binding="FnMut" and not glob_any(target,"{std,core}::ops::FnMut") or binding="FnOnce" and not glob_any(target,"{std,core}::ops::FnOnce");
+let obscured-functions = union(left=shadow-functions,right=import-functions);
+let masked-functions = select o.id as id from operations as o join obscured-functions as f on o.path=f.file;
+let invoked-functions = antijoin(left=returned-functions,right=masked-functions,left-on=["id"],right-on=["id"]);
+let function-results = select r.id as id,r.file as file from invoked-functions as r join called as a on r.site=a.site;
+let data-views = union(left=field-results,right=stream-results);
+let views = union(left=data-views,right=function-results);
 
 let output-lists = select i.checker as checker,i.id as invocation,i.operation as operation,e.id as id from invoked-op as i join edges as e on i.id=e.parent where e.kind="arg-list";
 let output-refs = select l.checker as checker,l.operation as operation,l.invocation as invocation,e.id as id from output-lists as l join edges as e on l.id=e.parent where e.kind="ref-expr";
@@ -449,7 +472,7 @@ proofs = { type = "list<table>", description = "Alternative test locations presc
 [diagnostic]
 primary = "path"
 message = "The shared checker does not prove {service} implements {port}::{operation}."
-help = "In the adjacent test, call check(&super::factory::new(...)) from an active #[test]. In fn check(service: &impl {port}), compare service.method(...) directly with independent expected values using assert_eq!. For data, compare one or two direct fields. Collect the full declared iterator with collect::<Vec<_>>(). For a local mutable output, use assert_ne!(out, expected), service.method(&mut out) and assert_eq!(out, expected) in succession. For a selector returning an opaque service port, supply fresh factory outputs by value and compare one infallible value operation on the returned port directly. For Result, check Ok and Err. For a command writing through an injected observer, pass the same borrowed observer to the factory and check as its second input. Bracket the command with assert_ne! and assert_eq! on the same observer reading and expected literal or binding."
+help = "In the adjacent test, call check(&super::factory::new(...)) from an active #[test]. In fn check(service: &impl {port}), compare service.method(...) directly with independent expected values using assert_eq!. Call a returned function directly and compare its result. For data, compare one or two direct fields. Collect the full declared iterator with collect::<Vec<_>>(). For a local mutable output, use assert_ne!(out, expected), service.method(&mut out) and assert_eq!(out, expected) in succession. For a selector returning an opaque service port, supply fresh factory outputs by value and compare one infallible value operation on the returned port directly. For Result, check Ok and Err. For a command writing through an injected observer, pass the same borrowed observer to the factory and check as its second input. Bracket the command with assert_ne! and assert_eq! on the same observer reading and expected literal or binding."
 
 [given]
 files.'src/reader/service.rs' = '''
@@ -1936,3 +1959,238 @@ fn check(service: &impl ReadServicePort) {
 }
 '''
 then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "returned-function"
+scenario = "Invoke the selected operation and its returned function directly."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn compute(&self, base: u8) -> impl Fn(u8) -> u8 { make(base) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) { assert_eq!(service.compute(2)(3), 5); }
+'''
+
+[[scenarios]]
+id = "function-wrong-receiver"
+scenario = "A second service cannot provide the callback."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn compute(&self, base: u8) -> impl Fn(u8) -> u8 { make(base) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) { assert_eq!(other.compute(2)(3), 5); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "function-without-output"
+scenario = "A callback returning unit needs observable evidence."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn compute(&self, base: u8) -> impl Fn(u8) { make(base) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) { assert_eq!(service.compute(2)(3), ()); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "function-dependent"
+scenario = "The expected value must be independent of the returned function."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn compute(&self, base: u8) -> impl Fn(u8) -> u8 { make(base) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) { let expected = service.compute(2)(3); assert_eq!(service.compute(2)(3), expected); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "function-index"
+scenario = "Indexing data is not a call."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn compute(&self, base: u8) -> [u8; 2] { make(base) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) { assert_eq!(service.compute(2)[0], 5); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "function-fallible"
+scenario = "One successful comparison cannot prove a fallible callback."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn compute(&self, base: u8) -> impl Fn(u8) -> Result<u8, Failure> { make(base) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) { assert_eq!(service.compute(2)(3), Ok(5)); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "function-transform"
+scenario = "Transforming the answer discards the direct comparison."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService { fn compute(&self, base: u8) -> impl Fn(u8) -> u8 { make(base) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) { assert_eq!(service.compute(2)(3).min(5), 5); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "function-inner"
+scenario = "Nested input types cannot witness a missing callback result."
+given.files.'src/read/service.rs' = '''
+
+impl ReadServicePort for ReadService { fn compute(&self, base: u8) -> impl Fn(fn() -> u8) { make(base) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) { assert_eq!(service.compute(2)(three), ()); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "function-explicit-unit"
+scenario = "Explicit unit has no independent answer."
+given.files.'src/read/service.rs' = '''
+
+impl ReadServicePort for ReadService { fn compute(&self, base: u8) -> impl Fn(u8) -> () { make(base) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) { assert_eq!(service.compute(2)(3), ()); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "function-shared"
+scenario = "Borrowed input and a worker lifetime can produce a directly checked value."
+given.files.'src/read/service.rs' = '''
+
+impl ReadServicePort for ReadService { fn compute(&self, base: u8) -> impl Fn(&Data, Index) -> Label + '_ { make(base) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) { assert_eq!(service.compute(2)(&input, index), Label::Start); }
+'''
+
+[[scenarios]]
+id = "function-shadow"
+scenario = "A local replacement for the callable trait has no proof."
+given.files.'src/read/service.rs' = '''
+trait Fn {}
+impl ReadServicePort for ReadService { fn compute(&self, base: u8) -> impl Fn(u8) -> u8 { make(base) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) { assert_eq!(service.compute(2)(3), 5); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "function-fake"
+scenario = "A checker cannot exercise only a substitute."
+given.files.'src/read/service.rs' = '''
+
+impl ReadServicePort for ReadService { fn compute(&self, base: u8) -> impl Fn(u8) -> u8 { make(base) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&fake()); }
+fn check(service: &impl ReadServicePort) { assert_eq!(service.compute(2)(3), 5); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "function-nested-answer"
+scenario = "A nested operation on the service cannot supply an expected result."
+given.files.'src/read/service.rs' = '''
+
+impl ReadServicePort for ReadService { fn compute(&self, base: u8) -> impl Fn(u8) -> u8 { make(base) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) { assert_eq!(service.compute(2)(3), wrap(service.value())); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "function-patched-answer"
+scenario = "A previously modified variable is not independent evidence."
+given.files.'src/read/service.rs' = '''
+
+impl ReadServicePort for ReadService { fn compute(&self, base: u8) -> impl Fn(u8) -> u8 { make(base) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) { let mut want = 0; want += service.compute(2)(3); assert_eq!(service.compute(2)(3), want); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "function-result-alias"
+scenario = "A local alias cannot hide a fallible return."
+given.files.'src/read/service.rs' = '''
+type Out = Result<u8, Failure>;
+impl ReadServicePort for ReadService { fn compute(&self, base: u8) -> impl Fn(u8) -> Out { make(base) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) { assert_eq!(service.compute(2)(3), Ok(5)); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "function-unit-alias"
+scenario = "A local alias cannot hide a unit return."
+given.files.'src/read/service.rs' = '''
+type Out = ();
+impl ReadServicePort for ReadService { fn compute(&self, base: u8) -> impl Fn(u8) -> Out { make(base) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) { assert_eq!(service.compute(2)(3), ()); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "function-once"
+scenario = "Consuming the returned function can prove the operation."
+given.files.'src/read/service.rs' = '''
+
+impl ReadServicePort for ReadService { fn compute(&self, base: u8) -> impl FnOnce(u8) -> u8 { make(base) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) { assert_eq!(service.compute(2)(3), 5); }
+'''
+
+[[scenarios]]
+id = "function-mutable"
+scenario = "A mutable returned function can be invoked directly."
+given.files.'src/read/service.rs' = '''
+
+impl ReadServicePort for ReadService { fn compute(&self, base: u8) -> impl FnMut(u8) -> u8 { make(base) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) { assert_eq!(service.compute(2)(3), 5); }
+'''
+
+[[scenarios]]
+id = "function-parameter"
+scenario = "Nested parameter results do not mask a real answer."
+given.files.'src/read/service.rs' = '''
+
+impl ReadServicePort for ReadService { fn compute(&self, base: u8) -> impl Fn(fn() -> u8) -> u8 { make(base) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn observes() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) { assert_eq!(service.compute(2)(three), 5); }
+'''

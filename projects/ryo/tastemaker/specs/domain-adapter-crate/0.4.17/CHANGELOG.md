@@ -1,3 +1,7 @@
+## 0.4.17
+
+Recognize direct checks of values computed by returned Rust functions.
+
 ## 0.4.16
 
 Check projected results, collected iterators and changes to borrowed outputs.
@@ -54,49 +58,37 @@ Use the updated contracts for independently scaffolded roles.
 
 Use the updated contracts for independently scaffolded roles.
 
-## 0.4.2
+# domain-adapter-crate 0.4.2
 
-Use the updated contracts for independently scaffolded roles.
+Inherit public API enforcement from the domain-adapter spec.
 
-# workflow-crate 0.4.1
+# domain-adapter-crate 0.4.1
 
 Use wiring template placements for concrete selection. Treat ordinary factories, connections and entry points as consumers.
 
-# workflow-crate 0.4.0
+# domain-adapter-crate 0.4.0
 
-Expose inbound use cases, their data and errors, and construction. Keep implementation layers private.
+Expose construction through a contract and keep concrete implementations private.
 
-# workflow-crate 0.3.4
+# domain-adapter-crate 0.3.4
 
-Require a distinct OutboundPort contract for each outbound adapter. Keep domain services separate from outbound registration.
+Link the flat module and its roles on first writing. Keep benchmark builder captures separate from source and suite names.
 
-# 0.3.3
+# domain-adapter-crate 0.3.3
 
-Clarify dependency inversion (DIP), constructor injection (DI) and composition root ownership.
+Require service port implementations throughout the crate.
 
 # 0.3.2
 
+Clarify dependency inversion (DIP), constructor injection (DI) and composition root ownership.
+
+# 0.3.1
+
 Check for discarded constructor inputs on services, adapters, use cases and executable items.
-
-# workflow-crate 0.3.1
-
-- Check injected inbound and application services under the shared hexagonal roles.
 
 # 0.3.0
 
 Discover services at any nesting depth and apply the same interface and construction checks in all six crate families.
-
-# 0.2.3
-
-Recognize a borrowed instrument parameter when its generic has an Instruments bound on the same implementation.
-
-# 0.2.2
-
-Require complete port and adapter layouts, including their interfaces and shared contracts.
-
-# 0.2.1
-
-Require every outbound adapter to run its own port contract directly from an active test.
 
 # 0.2.0
 

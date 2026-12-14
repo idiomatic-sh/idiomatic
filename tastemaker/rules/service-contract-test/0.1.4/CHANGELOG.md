@@ -1,5 +1,9 @@
 # service-contract-test
 
+## 0.1.4
+
+Recognize direct checks of values computed by returned Rust functions.
+
 ## 0.1.3
 
 Check projected results, collected iterators and changes to borrowed outputs.

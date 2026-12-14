@@ -22,6 +22,8 @@ Write the test strategy in the owning Tastemaker spec when defining a role. Give
 
 **Borrowed results.** Compare a meaningful field directly, as in `assert_eq!(service.view(key).header.id, expected)`. Check the other promised fields too. For a returned `impl Iterator`, compare `service.entries().collect::<Vec<_>>()` with the complete ordered answer. A count cannot prove the rows.
 
+**Returned functions.** For a value-producing `impl Fn`, `FnMut` or `FnOnce`, compare the direct call with an independent answer, as in `assert_eq!(service.lookup(keys)(index), expected)`. A unit result or a single success case for a fallible function is insufficient.
+
 **Mutable outputs.** Use a local buffer and an independent expected value. Keep `assert_ne!(out, expected);`, `service.apply(&mut out);` and `assert_eq!(out, expected);` consecutive. Never generate the expected result with the subject.
 
 **Commands through injected collaborators.** Use `check(&mut super::factory::new(&mut Sink(&probe), kit), &probe)`. The first checker parameter takes the service port. The second reads the same probe. Use three consecutive statements with a literal or a named independent answer.
