@@ -39,9 +39,17 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Read this relation through the worker and verify its expected rows and coverage.
 fn subject(source: &Input) -> Value {
-    let reader = probe();
+    let point = ryo_replay::PointProbe::new(concat!(
+        env!("CARGO_CRATE_NAME"),
+        "::domain::relations::collections::relations::numeric_literal::item::",
+        stringify!(NumericLiteralItem),
+        ".fill"
+    ));
+    let reader = probe(point.worker(), point.storage());
     check(source, |path, text| {
-        reader.reading::<NumericLiteral>(path, text)
+        point
+            .verify_once(|| reader.reading::<NumericLiteral>(path, text))
+            .expect("one worker fill")
     })
 }
 

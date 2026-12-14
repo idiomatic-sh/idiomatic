@@ -3,8 +3,8 @@
 use super::super::fixtures::contract::{Source, check_with};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::{ScopeExpectedRow, expected_rows, file, node, span};
+use crate::fixtures::reading;
 use crate::fixtures::reading::SHOWN;
-use crate::fixtures::reading::read_at;
 use ryo_language::{RelationsItem as _, Scope};
 
 type Input = Source;
@@ -45,7 +45,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Run the typed reader against the case's full reference.
 fn subject(source: Input) -> Value {
-    check_with(source, Scope::kinds(), read_at::<Scope>)
+    let point = ryo_replay::PointProbe::new(concat!(
+        env!("CARGO_CRATE_NAME"),
+        "::domain::relations::collections::relations::scope::item::",
+        stringify!(ScopeItem),
+        ".fill"
+    ));
+    let reader = reading::new(point.worker(), point.storage());
+    check_with(source, Scope::kinds(), |path, source| {
+        point
+            .verify_once(|| reader.read_at::<Scope>(path, source))
+            .expect("one worker fill")
+    })
 }
 
 #[test]

@@ -2,7 +2,7 @@
 
 use super::super::fixtures::contract::{Source, check_with};
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::reading::read_at;
+use crate::fixtures::reading;
 use ryo_language::{RelationsItem as _, SequenceElement};
 
 type Input = Source;
@@ -33,7 +33,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Run the typed reader against the case's full reference.
 fn subject(source: Input) -> Value {
-    check_with(source, SequenceElement::kinds(), read_at::<SequenceElement>)
+    let point = ryo_replay::PointProbe::new(concat!(
+        env!("CARGO_CRATE_NAME"),
+        "::domain::relations::collections::relations::sequence_element::item::",
+        stringify!(SequenceElementItem),
+        ".fill"
+    ));
+    let reader = reading::new(point.worker(), point.storage());
+    check_with(source, SequenceElement::kinds(), |path, source| {
+        point
+            .verify_once(|| reader.read_at::<SequenceElement>(path, source))
+            .expect("one worker fill")
+    })
 }
 
 #[test]

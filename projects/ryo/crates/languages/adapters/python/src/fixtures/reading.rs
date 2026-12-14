@@ -357,7 +357,7 @@ fn decode_word(
 
 /// Decodes all rows written into `sink` using `kinds` and `lookup`.
 #[must_use = "returns decoded rows from the column sink"]
-pub(crate) fn decode_columns(
+pub(crate) fn reading(
     columns: &[Vec<CellWord>],
     kinds: &[CellKind],
     lookup: &FrozenDictionary,

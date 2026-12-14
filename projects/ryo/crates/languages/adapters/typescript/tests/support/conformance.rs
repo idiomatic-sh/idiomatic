@@ -5,8 +5,8 @@
 //! - walks every pinned file in `tests/fixtures/spelled/`, `tests/fixtures/suite/`, and `tests/fixtures/corpus/`.
 
 use super::contract::{
-    Cell, Point, QuietKit, all_columns, decode_columns, decoded_collected_with_bytes,
-    dfs_order_map, load_unreachable_kinds, offset_to_point, record_spelled_kinds, remap_nodes,
+    Cell, Point, QuietKit, all_columns, decoded_collected_with_bytes, dfs_order_map,
+    load_unreachable_kinds, offset_to_point, reading, record_spelled_kinds, remap_nodes,
     verify_spelled_kind_coverage,
 };
 use super::relations::catalog_fixtures;
@@ -201,7 +201,7 @@ pub(super) fn read_relation_file(
             );
             assert!(shape.is_ok(), "{shown}: {shape:?}");
             let lookup = ryo_language::share(file.fact_words);
-            let decoded = decode_columns(&sink.columns, kinds, &lookup, source, shown, unknowns);
+            let decoded = reading(&sink.columns, kinds, &lookup, source, shown, unknowns);
             actual = remap_nodes(decoded, &dfs);
         })
         .map_err(|err| format!("walk of {shown} for {relation:?} failed: {err:?}"))?;

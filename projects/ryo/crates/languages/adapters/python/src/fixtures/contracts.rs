@@ -14,16 +14,25 @@ use ryo_language::project::interface::ProjectUseCase;
 /// Use the production factory with quiet instruments for policy and reader checks.
 pub(crate) fn linked()
 -> Result<ryo_language::LanguageConnection<QuietKit>, ryo_language::FixedNamesError> {
-    let kit = QuietKit;
-    let settings = Settings::default();
-    let dependencies = ryo_language::author::concepts::files::factory::new(kit);
-    let dictionaries = ryo_language::DictionaryFactory::new(kit);
+    linked_with(QuietKit, QuietKit)
+}
+
+/// Link the production worker and dictionary with independently chosen instruments.
+fn linked_with<I>(
+    worker: I,
+    storage: I,
+) -> Result<ryo_language::LanguageConnection<I>, ryo_language::FixedNamesError>
+where
+    I: ryo_language::Instruments,
+{
+    let dependencies = ryo_language::author::concepts::files::factory::new(worker.clone());
+    let dictionaries = ryo_language::DictionaryFactory::new(storage);
     crate::factory::new(
-        kit,
+        worker,
         dependencies,
         dictionaries,
         &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
-        settings,
+        Settings::default(),
     )
 }
 
@@ -82,10 +91,16 @@ pub(crate) fn project() -> impl ProjectUseCase<Derived = crate::domain::links::t
     )
 }
 
-/// Bind a quiet relation probe using the production registration.
-pub(crate) fn probe() -> super::contract::RelationProbe<QuietKit> {
+/// Bind the worker separately from tree and dictionary storage.
+pub(crate) fn probe<I>(
+    worker: I,
+    storage: I,
+) -> super::contract::RelationProbe<I>
+where
+    I: ryo_language::Instruments,
+{
     super::contract::RelationProbe::new(
-        linked().expect("link python"),
-        ryo_language::FileTreeFactory::new(QuietKit),
+        linked_with(worker, storage.clone()).expect("link python"),
+        ryo_language::FileTreeFactory::new(storage),
     )
 }

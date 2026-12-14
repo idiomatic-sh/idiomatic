@@ -1,7 +1,7 @@
 //! Behavioral tests for the JSON `walk` use case: kind count, vocabulary alignment, spelling,
 //! recognition, coverage, demand handling, unsupported named relations, and declined paths.
 
-use super::fixtures::{FillSummary, UnsupportedNamedVisitor, all_columns, fill_with};
+use super::fixtures::{FillProbe, FillSummary, UnsupportedNamedVisitor, all_columns};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::JsonScratch;
@@ -302,8 +302,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             {
                 return Ok("unexpected recognition");
             }
-            let summary = fill_with(
-                &selected,
+            let summary = FillProbe::new(&selected, QuietKit).fill(
                 path,
                 SyntaxSource(br#"{"a": 1}"#),
                 Relation::Entry,
@@ -319,8 +318,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         Given::LazyPlaces => lazy_places(),
         Given::DemandColumns => {
             let demand = all_columns(Count::from(14_usize));
-            let summary = fill_with(
-                &instance,
+            let summary = FillProbe::new(&instance, QuietKit).fill(
                 SourcePath::from("sample.json"),
                 SyntaxSource(b"{\"a\": 1}"),
                 Relation::Entry,
@@ -329,8 +327,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             Ok(classify_entry_fill(&summary))
         }
         Given::DemandExists => {
-            let summary = fill_with(
-                &instance,
+            let summary = FillProbe::new(&instance, QuietKit).fill(
                 SourcePath::from("sample.json"),
                 SyntaxSource(b"{\"a\": 1}"),
                 Relation::Entry,

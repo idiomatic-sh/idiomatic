@@ -1,7 +1,7 @@
 //! Unit tests for the CSS `walk` use case: kind/field vocabulary numbering, numbered visit,
 //! path recognition, refusal of non-CSS files, and whole-relation fills under `Demand`.
 
-use super::fixtures::{all_columns, fill_with};
+use super::fixtures::{FillProbe, all_columns};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::service::{
     field_bits, field_name, fields, kind_bits, kind_name, kind_of, kinds,
@@ -125,15 +125,13 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
                 == Recognition::Reads
                 && css_walk.recognizes(SourcePath::from("a.scss")) == Recognition::Declines;
             let cols = Count::from(CatalogService.kinds(Relation::Comment).len());
-            let by_columns = fill_with(
-                &css_walk,
+            let by_columns = FillProbe::new(&css_walk, QuietKit).fill(
                 SourcePath::from("a.css"),
                 SyntaxSource(b"/* hi */ a { color: red; }"),
                 Relation::Comment,
                 all_columns(cols),
             )?;
-            let by_exists = fill_with(
-                &css_walk,
+            let by_exists = FillProbe::new(&css_walk, QuietKit).fill(
                 SourcePath::from("a.css"),
                 SyntaxSource(b"/* hi */ a { color: red; }"),
                 Relation::Comment,

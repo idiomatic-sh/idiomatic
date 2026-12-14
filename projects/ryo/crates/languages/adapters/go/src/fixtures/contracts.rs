@@ -23,8 +23,18 @@ pub(crate) fn linked()
 #[must_use = "builds the concrete Go walk for crate unit tests"]
 pub(crate) fn walk()
 -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = QuietKit> {
+    walk_with(QuietKit)
+}
+
+/// Bind the worker recorder to the production Go walk.
+pub(crate) fn walk_with<I>(
+    worker: I,
+) -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>
+where
+    I: ryo_language::Instruments,
+{
     crate::factory::build_walk(
-        QuietKit,
+        worker,
         crate::domain::language::factory::new,
         || GoNamesService,
         || GoNamesService,

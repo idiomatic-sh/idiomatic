@@ -1,5 +1,6 @@
 //! Unit tests for the public `ryo_typescript` factory and point vocabulary.
 
+use crate::fixtures::contract::QuietKit;
 use crate::types::TypescriptPoint;
 use ryo_language::connection::concepts::manifest::interface::ProjectEngine;
 use ryo_language::walk::interface::WalkProviderServicePort;
@@ -217,7 +218,7 @@ fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() {
     let slice = crate::fixtures::contract::bytes_of(sample);
     assert_eq!(<&[u8]>::from(slice).len(), sample.len());
     assert_ne!(crate::cases::Word::Fails, crate::cases::Word::Rejects);
-    let read = crate::fixtures::contracts::probe()
+    let read = crate::fixtures::contracts::probe(QuietKit, QuietKit)
         .reading::<ryo_language::Function>(
             ryo_language::SourcePath::from("item.ts"),
             crate::fixtures::contract::SampleText(sample),
@@ -265,21 +266,18 @@ fn an_invalid_host_stays_claimed_but_yields_no_partial_script() {
 
 #[test]
 fn function_reader_uses_the_workers_recorder() {
-    use crate::fixtures::contract::{RelationProbe, SampleText};
+    use crate::fixtures::contract::SampleText;
     use ryo_language::Function;
 
     let sample = "function sample(): number { return 1; }\n";
     let trace = WorkerTrace::default();
     let path = ryo_language::SourcePath::from("item.ts");
-    let quiet = crate::fixtures::contracts::probe()
+    let quiet = crate::fixtures::contracts::probe(QuietKit, QuietKit)
         .reading::<Function>(path, SampleText(sample))
         .expect("read function");
     assert_eq!(quiet.rows.len(), 1);
     let storage = WorkerTrace::default();
-    let reader = RelationProbe::new(
-        crate::fixtures::contracts::linked_with(trace.clone()).expect("link TypeScript"),
-        ryo_language::FileTreeFactory::new(storage.clone()),
-    );
+    let reader = crate::fixtures::contracts::probe(trace.clone(), storage.clone());
     let recorded = reader
         .reading::<Function>(path, SampleText(sample))
         .expect("read recorded function");

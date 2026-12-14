@@ -22,8 +22,7 @@ pub(crate) enum Source {
 /// Require the worker to produce every expected cell at its own measurement point.
 pub(crate) fn check(
     input: Source,
-    read: impl Fn(&str, &'static str, &'static str) -> Vec<Vec<Cell>>,
-    point: &'static str,
+    read: impl FnOnce(&str, &'static str) -> Vec<Vec<Cell>>,
 ) -> usize {
     let (path, source, mut expected) = match input {
         Source::Fixture(folder, source) => {
@@ -58,7 +57,7 @@ pub(crate) fn check(
         ),
     };
     expected.sort();
-    let rows = read(&path, source, point);
+    let rows = read(&path, source);
     assert_eq!(rows, expected, "{path}");
     rows.len()
 }

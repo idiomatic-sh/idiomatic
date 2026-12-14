@@ -29,15 +29,20 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(source: Input) -> Value {
-    check(
-        source,
-        crate::fixtures::reading::reading::<StringLiteral>,
-        concat!(
-            "ryo_rust::domain::relations::collections::relations::string_literal::item::",
-            stringify!(StringLiteralItem),
-            ".fill"
-        ),
-    )
+    let point = ryo_replay::PointProbe::new(concat!(
+        env!("CARGO_CRATE_NAME"),
+        "::domain::relations::collections::relations::string_literal::item::",
+        stringify!(StringLiteralItem),
+        ".fill"
+    ));
+    let worker = crate::fixtures::contracts::walk_with(point.worker());
+    let reader =
+        crate::inbound::use_cases::walk::fixtures::FillProbe::new(&worker, point.storage());
+    check(source, |path, text| {
+        point
+            .verify_once(|| reader.read::<StringLiteral>(path, text))
+            .expect("one worker fill")
+    })
 }
 
 #[test]

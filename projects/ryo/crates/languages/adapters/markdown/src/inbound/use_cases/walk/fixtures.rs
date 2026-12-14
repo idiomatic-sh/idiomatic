@@ -1,6 +1,5 @@
 //! Test fixtures for `walk` unit tests: demand builder and walk harness.
 
-use crate::domain::file_view::types::MarkdownScratch;
 use crate::domain::syntax::service::kinds;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::outbound::syntax::types::SyntaxSource;
@@ -38,7 +37,9 @@ pub(crate) fn all_columns(count: Count) -> Demand {
 }
 
 /// Visitor capturing one relation fill during `WalkUseCase::walk`.
-struct CaptureFill<'a, W> {
+struct CaptureFill<'a, W, I> {
+    /// Instruments for dictionary storage.
+    storage: I,
     /// Same worker that owns the parsed model.
     pub(super) worker: &'a W,
     /// Relation to request.
@@ -49,8 +50,8 @@ struct CaptureFill<'a, W> {
     summary: Option<FillSummary>,
 }
 
-impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
-    for CaptureFill<'_, W>
+impl<I: ryo_language::Instruments, W: ryo_language::Fillers<Instruments = I>>
+    ryo_language::ParsedVisitServicePort<W> for CaptureFill<'_, W, I>
 {
     fn visit<'file>(
         &mut self,
@@ -60,7 +61,7 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
     {
         let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
         let mut words = ryo_language::Dictionaries::layer(
-            &ryo_language::DictionaryFactory::new(QuietKit),
+            &ryo_language::DictionaryFactory::new(self.storage.clone()),
             &FrozenDictionary::default(),
         );
         let mut sink = ColumnSink::default();
@@ -77,39 +78,53 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
     }
 }
 
-/// Walks `source` at `path` through `walk` and fills `relation` under `demand`.
-///
-/// # Errors
-///
-/// Propagates any `WalkError` returned by `walk.walk`.
-pub(crate) fn fill_with<W>(
-    walk: &W,
-    path: SourcePath<'_>,
-    source: SyntaxSource<'_>,
-    relation: Relation,
-    demand: &Demand,
-) -> Result<FillSummary, WalkError>
-where
-    W: WalkProviderServicePort<Instruments = QuietKit, Scratch = MarkdownScratch>,
+/// Bind the worker and storage before walking a sample.
+pub(crate) struct FillProbe<'a, W, I> {
+    /// Worker under test.
+    walk: &'a W,
+    /// Instruments for tree and dictionary storage.
+    storage: I,
+}
+
+impl<'a, W: WalkProviderServicePort<Instruments = I>, I: ryo_language::Instruments>
+    FillProbe<'a, W, I>
 {
-    let request = WalkRequest {
-        path,
-        file: FileId::from(0_u32),
-        source: ByteSlice::from(source.0),
-        fields: FieldRequest::Wanted,
-    };
-    let mut scratch = MarkdownScratch::default();
-    let mut file_tree =
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-    let mut tree = writer(&mut file_tree, Count::from(kinds().count()));
-    let mut visitor = CaptureFill {
-        worker: walk,
-        relation,
-        demand,
-        summary: None,
-    };
-    ryo_language::walk::factory::new(walk, &mut tree, &mut scratch, &mut visitor).walk(request)?;
-    visitor.summary.ok_or(WalkError::Unsupported)
+    /// Select the worker and the storage kit independently.
+    pub(crate) fn new(walk: &'a W, storage: I) -> Self {
+        Self { walk, storage }
+    }
+
+    /// Walk the file and capture the requested relation.
+    pub(crate) fn fill(
+        self,
+        path: SourcePath<'_>,
+        source: SyntaxSource<'_>,
+        relation: Relation,
+        demand: &Demand,
+    ) -> Result<FillSummary, WalkError> {
+        let walk = self.walk;
+        let request = WalkRequest {
+            path,
+            file: FileId::from(0_u32),
+            source: ByteSlice::from(source.0),
+            fields: FieldRequest::Wanted,
+        };
+        let mut scratch = W::Scratch::default();
+        let mut file_tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+            self.storage.clone(),
+        ));
+        let mut tree = writer(&mut file_tree, Count::from(kinds().count()));
+        let mut visitor = CaptureFill {
+            worker: walk,
+            storage: self.storage,
+            relation,
+            demand,
+            summary: None,
+        };
+        ryo_language::walk::factory::new(walk, &mut tree, &mut scratch, &mut visitor)
+            .walk(request)?;
+        visitor.summary.ok_or(WalkError::Unsupported)
+    }
 }
 
 /// Visitor probing `FactSource::named` with an unsupported named relation.

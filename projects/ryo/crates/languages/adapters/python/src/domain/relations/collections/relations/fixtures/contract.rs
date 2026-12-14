@@ -15,7 +15,7 @@ pub(crate) enum Source {
 }
 
 /// Assert the answer for every file and compare complete tables without dropping duplicates.
-pub(crate) fn check(read: impl Fn(&str, &str) -> Reading, source: Source) -> usize {
+pub(crate) fn check(source: Source, read: impl Fn(&str, &str) -> Reading) -> usize {
     let complete = FactAnswer::Answered(FillExtent::Asked);
     let (mut actual, mut expected) = match source {
         Source::Fixture(files, reference) => {

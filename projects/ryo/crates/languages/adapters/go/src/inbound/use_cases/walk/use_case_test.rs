@@ -1,13 +1,14 @@
 //! Behavioral tests for the `walk` use case: recognition, coverage, vocabulary, error propagation,
 //! demand handling (`Columns` and `Exists`), `go.mod` walking, and unsupported named relations.
 
-use super::fixtures::{FillSummary, UnsupportedNamedVisitor, all_columns, fill_with};
+use super::fixtures::{FillSummary, Reader, UnsupportedNamedVisitor, all_columns};
 use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
 use crate::domain::nodes::types::Node;
 use crate::domain::roles::{interface::Roles as _, types::AstField};
 use crate::domain::syntax::service::{kind_bits, kinds};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
+use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::{selected_walk, walk};
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::TreeRead as _;
@@ -125,7 +126,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Runs `spells` for a concrete `Fillers` implementation.
 fn spells_for<W>(walk: &W, kind: ryo_language::KindBits) -> TextCarriage
 where
-    W: WalkProviderServicePort<Instruments = crate::fixtures::contract::QuietKit> + Fillers,
+    W: WalkProviderServicePort<Instruments = QuietKit> + Fillers,
 {
     walk.spells(kind)
 }
@@ -133,7 +134,7 @@ where
 /// Runs `coverage` for a concrete `Fillers` implementation.
 fn coverage_for<W>(walk: &W, relation: Relation) -> Coverage
 where
-    W: WalkProviderServicePort<Instruments = crate::fixtures::contract::QuietKit> + Fillers,
+    W: WalkProviderServicePort<Instruments = QuietKit> + Fillers,
 {
     walk.coverage(relation)
 }
@@ -152,7 +153,7 @@ fn probe_unsupported_named<W>(
     unknown: FileRelation,
 ) -> Result<&'static str, WalkError>
 where
-    W: WalkProviderServicePort<Instruments = crate::fixtures::contract::QuietKit>,
+    W: WalkProviderServicePort<Instruments = QuietKit>,
 {
     let request = WalkRequest {
         path: SourcePath::from("sample.go"),
@@ -161,9 +162,8 @@ where
         fields: FieldRequest::Wanted,
     };
     let mut scratch = W::Scratch::default();
-    let mut file_tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-        crate::fixtures::contract::QuietKit,
-    ));
+    let mut file_tree =
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut tree = ryo_language::writer(&mut file_tree, W::KIND_COUNT);
     let mut visitor = UnsupportedNamedVisitor {
         worker: instance,
@@ -207,9 +207,7 @@ fn probe_linked_naming(
     let linked = crate::fixtures::contracts::linked().map_err(|_err| WalkError::Library)?;
     let mut reader = linked.walk().open();
     let (mut file_tree, mut symbols) = (
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-            crate::fixtures::contract::QuietKit,
-        )),
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
         ryo_language::Symbols::default(),
     );
     let roles = crate::domain::roles::service::RolesService;
@@ -262,8 +260,7 @@ where
     {
         return Ok("unexpected recognition");
     }
-    let summary = fill_with(
-        &selected,
+    let summary = Reader::new(selected, QuietKit).fill(
         path,
         SyntaxSource(b"package p\nfunc alpha() {}\n"),
         Relation::Function,
@@ -322,8 +319,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             Ok(label)
         }
         Given::DemandColumns => {
-            let summary = fill_with(
-                &instance,
+            let summary = Reader::new(instance, QuietKit).fill(
                 SourcePath::from("sample.go"),
                 SyntaxSource(b"package p\nfunc alpha() {}\n"),
                 Relation::Function,
@@ -332,8 +328,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             Ok(classify_fill(&summary, 4, 1))
         }
         Given::DemandExists => {
-            let summary = fill_with(
-                &instance,
+            let summary = Reader::new(instance, QuietKit).fill(
                 SourcePath::from("sample.go"),
                 SyntaxSource(b"package p\nfunc alpha() {}\n"),
                 Relation::Function,
@@ -342,8 +337,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             Ok(classify_fill(&summary, 4, 1))
         }
         Given::GoModWalk => {
-            let summary = fill_with(
-                &instance,
+            let summary = Reader::new(instance, QuietKit).fill(
                 SourcePath::from("go.mod"),
                 SyntaxSource(b"module example.com/app\nrequire example.com/a v1.0.0\n"),
                 Relation::Mapping,
@@ -365,10 +359,8 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
 
 #[test]
 fn succeeds() {
-    let summary = crate::fixtures::reading::reading::<ryo_language::Function>(
-        "item.go",
-        "package p\nfunc f() {}\n",
-    );
+    let summary = Reader::new(walk(), QuietKit)
+        .reading::<ryo_language::Function>("item.go", "package p\nfunc f() {}\n");
     assert_eq!(usize::from(summary.rows), 1);
     run(CASES, Word::Succeeds, subject);
 }

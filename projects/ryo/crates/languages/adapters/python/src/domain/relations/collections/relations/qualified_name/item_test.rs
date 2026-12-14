@@ -38,11 +38,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Read and compare every case through the selected catalog relation.
 fn subject(source: Input) -> Value {
-    let reader = probe();
-    check(
-        |path, text| reader.reading::<QualifiedName>(path, text),
-        source,
-    )
+    let point = ryo_replay::PointProbe::new(concat!(
+        env!("CARGO_CRATE_NAME"),
+        "::domain::relations::collections::relations::qualified_name::item::",
+        stringify!(QualifiedNameItem),
+        ".fill"
+    ));
+    let reader = probe(point.worker(), point.storage());
+    check(source, |path, text| {
+        point
+            .verify_once(|| reader.reading::<QualifiedName>(path, text))
+            .expect("one worker fill")
+    })
 }
 
 #[test]

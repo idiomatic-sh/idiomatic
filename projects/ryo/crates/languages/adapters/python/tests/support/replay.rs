@@ -2,7 +2,7 @@
 mod render;
 
 use super::{
-    contract::{Cell, decode_columns, dfs_order_map, remap_nodes},
+    contract::{Cell, dfs_order_map, reading, remap_nodes},
     relations::catalog_fixtures,
     table_fill::ColumnSink,
 };
@@ -258,7 +258,7 @@ fn read_fill(
                 return;
             }
             let words = ryo_language::share(file.fact_words);
-            let decoded = decode_columns(
+            let decoded = reading(
                 &sink.columns,
                 kinds,
                 &words,

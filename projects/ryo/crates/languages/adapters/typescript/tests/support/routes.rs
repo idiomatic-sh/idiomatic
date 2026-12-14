@@ -3,7 +3,7 @@
 //! token words, and language metadata against `tests/frozen/`.
 
 use super::contract::{
-    Cell, QuietKit, all_columns, decode_columns, load_unreachable_kinds, offset_to_point,
+    Cell, QuietKit, all_columns, load_unreachable_kinds, offset_to_point, reading,
     record_spelled_kinds, verify_spelled_kind_coverage,
 };
 use super::tables_fake::ColumnSink;
@@ -525,7 +525,7 @@ fn check_sample_relations(
             "frozen route relation {sample_rel} {rel_name} unexpectedly refused: {refused:?}"
         );
         let lookup = ryo_language::share(file.fact_words);
-        let decoded = decode_columns(&sink.columns, kinds, &lookup, bytes, sample_rel, unknowns);
+        let decoded = reading(&sink.columns, kinds, &lookup, bytes, sample_rel, unknowns);
         let rendered = canonicalize_rows(Some(rel), file.tree, &pattern_keys, decoded);
         let (got_count, got_hex) = digest_with_refusal(rendered, &causes, refused.as_deref());
         assert_eq!(

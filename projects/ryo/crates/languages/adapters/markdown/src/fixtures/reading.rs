@@ -1,9 +1,10 @@
 //! Reading a source with the language's own walk, for tests of relation items.
 
-use crate::fixtures::contracts::walk;
-use crate::inbound::use_cases::walk::fixtures::{FillSummary, all_columns, fill_with};
+use crate::fixtures::contract::QuietKit;
+use crate::inbound::use_cases::walk::fixtures::{FillProbe, FillSummary, all_columns};
 use crate::outbound::syntax::types::SyntaxSource;
-use ryo_language::{CatalogMembership, Count, FactAnswer, RelationsItem, SourcePath};
+use ryo_language::walk::interface::WalkProviderServicePort;
+use ryo_language::{CatalogMembership, Count, FactAnswer, Instruments, RelationsItem, SourcePath};
 
 /// The path every source is read as, which a file cell of a row shows.
 pub(crate) const SHOWN: &str = "item.md";
@@ -19,26 +20,51 @@ where
     Item: RelationsItem,
     CatalogMembership: From<[Item; 0]>,
 {
-    read_at::<Item>(SHOWN, source.as_bytes()).answer
+    new(QuietKit, QuietKit)
+        .read_at::<Item>(SHOWN, source.as_bytes())
+        .answer
 }
 
-/// Keep the columns and dictionary alongside the production answer for a typed reference.
-pub(crate) fn read_at<Item>(shown: &str, source: &[u8]) -> FillSummary
+/// Bind the production worker and independent storage for one sample.
+pub(crate) fn new<I>(
+    worker: I,
+    storage: I,
+) -> Reader<impl WalkProviderServicePort<Instruments = I>, I>
 where
-    Item: RelationsItem,
-    CatalogMembership: From<[Item; 0]>,
+    I: Instruments,
 {
-    let relation = Item::relation();
-    let walk = walk();
-    let count = Count::from(Item::columns().len());
-    match fill_with(
-        &walk,
-        SourcePath::from(shown),
-        SyntaxSource(source),
-        relation,
-        &all_columns(count),
-    ) {
-        Ok(summary) => summary,
-        Err(error) => panic!("reading sample failed: {error:?}"),
+    let language = crate::domain::language::factory::new(worker.clone());
+    Reader {
+        walk: crate::factory::build_worker(worker, language),
+        storage,
+    }
+}
+
+/// One typed relation read with the caller's instruments.
+pub(crate) struct Reader<W, I> {
+    /// Production parser and relation readers.
+    walk: W,
+    /// Instruments for the file tree and dictionary.
+    storage: I,
+}
+
+impl<W: WalkProviderServicePort<Instruments = I>, I: Instruments> Reader<W, I> {
+    /// Keep the columns and dictionary alongside the production answer for a typed reference.
+    pub(crate) fn read_at<Item>(self, shown: &str, source: &[u8]) -> FillSummary
+    where
+        Item: RelationsItem,
+        CatalogMembership: From<[Item; 0]>,
+    {
+        let relation = Item::relation();
+        let count = Count::from(Item::columns().len());
+        match FillProbe::new(&self.walk, self.storage).fill(
+            SourcePath::from(shown),
+            SyntaxSource(source),
+            relation,
+            &all_columns(count),
+        ) {
+            Ok(summary) => summary,
+            Err(error) => panic!("reading sample failed: {error:?}"),
+        }
     }
 }

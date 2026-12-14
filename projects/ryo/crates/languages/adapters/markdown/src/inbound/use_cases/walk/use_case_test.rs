@@ -1,7 +1,7 @@
 //! Behavioral tests for the `walk` use case: kind count, vocabulary alignment, recognition,
 //! demand handling (`Columns` and `Exists`), unsupported named relations, and linked numbered visits.
 
-use super::fixtures::{FillSummary, UnsupportedNamedVisitor, all_columns, fill_with};
+use super::fixtures::{FillProbe, FillSummary, UnsupportedNamedVisitor, all_columns};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::MarkdownScratch;
 use crate::domain::nodes::types::Node;
@@ -287,8 +287,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             })
         }
         Given::DemandColumns => {
-            let summary = fill_with(
-                &instance,
+            let summary = FillProbe::new(&instance, QuietKit).fill(
                 SourcePath::from("sample.md"),
                 SyntaxSource(b"<!-- hi -->\n"),
                 Relation::Comment,
@@ -297,8 +296,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             Ok(classify_fill(&summary))
         }
         Given::DemandExists => {
-            let summary = fill_with(
-                &instance,
+            let summary = FillProbe::new(&instance, QuietKit).fill(
                 SourcePath::from("sample.md"),
                 SyntaxSource(b"<!-- hi -->\n"),
                 Relation::Comment,

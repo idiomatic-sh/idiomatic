@@ -10,7 +10,7 @@
 //! - The factory accepts every `PythonTargetVersion` and ties `Latest` to Ruff's resolved version (`python-target=3.15`).
 
 use super::contract::{
-    Cell, TreeRelation, TreeView, decode_columns, dfs_order_map, project_tree_relation, remap_nodes,
+    Cell, TreeRelation, TreeView, dfs_order_map, project_tree_relation, reading, remap_nodes,
 };
 use super::relations::{catalog_fixtures, indent_region_expected};
 use super::table_fill::ColumnSink;
@@ -438,8 +438,7 @@ fn check_one_catalog_relation<I>(
             );
             assert_eq!(sink.puts, sink.columns.len(), "every put column stored");
             let lookup = ryo_language::share(file.fact_words);
-            let decoded =
-                decode_columns(&sink.columns, col_kinds, &lookup, &bytes, &shown, unknowns);
+            let decoded = reading(&sink.columns, col_kinds, &lookup, &bytes, &shown, unknowns);
             actual_raw.extend(decoded.clone());
             actual_dfs.extend(remap_nodes(decoded, &dfs_map));
         });
@@ -581,7 +580,7 @@ pub(super) fn read_indent_region_fixture(
                 "indent-region named fill must complete: {results:?}"
             );
             let lookup = ryo_language::share(file.named_words);
-            let decoded = decode_columns(
+            let decoded = reading(
                 &sink.columns,
                 &col_kinds,
                 &lookup,

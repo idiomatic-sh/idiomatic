@@ -2,7 +2,7 @@
 
 use super::super::fixtures::contract::check;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::reading::{fixture, reading};
+use crate::fixtures::reading;
 use ryo_language::StaticCall;
 
 type Input = &'static str;
@@ -26,14 +26,30 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 #[test]
 fn succeeds() {
+    let point = ryo_replay::PointProbe::new(concat!(
+        env!("CARGO_CRATE_NAME"),
+        "::domain::relations::collections::relations::static_call::item::",
+        stringify!(StaticCallItem),
+        ".fill"
+    ));
+    let reader = reading::new(point.worker(), point.storage());
     check(
-        &fixture::<StaticCall>(
-            "static_call/input.go",
-            include_str!("../../../../../../tests/fixtures/relations/static_call/input.go"),
-        ),
+        &point
+            .verify_once(|| {
+                reader.fixture::<StaticCall>(
+                    "static_call/input.go",
+                    include_str!("../../../../../../tests/fixtures/relations/static_call/input.go"),
+                )
+            })
+            .expect("one worker fill"),
         "static_call",
     );
     run(CASES, Word::Succeeds, |source| {
-        Ok(usize::from(reading::<StaticCall>("item.go", source).rows))
+        Ok(usize::from(
+            point
+                .verify_once(|| reader.reading::<StaticCall>("item.go", source))
+                .expect("one worker fill")
+                .rows,
+        ))
     });
 }

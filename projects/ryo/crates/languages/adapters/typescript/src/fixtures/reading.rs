@@ -382,7 +382,7 @@ fn decode_symbol(symbol: Symbol, context: &DecodeContext<'_>) -> Cell {
 
 /// Decodes columns pushed to `ColumnSink` into sorted rows of `Cell`.
 #[must_use = "decodes columnar cells into sorted rows"]
-pub(crate) fn decode_columns(
+pub(crate) fn reading(
     columns: &[Vec<CellWord>],
     kinds: &[CellKind],
     lookup: &FrozenDictionary,

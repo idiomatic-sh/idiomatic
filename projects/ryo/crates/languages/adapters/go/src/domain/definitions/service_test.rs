@@ -85,7 +85,7 @@ impl crate::domain::go_names::interface::StringTokenServicePort for RawStrings {
 
 #[test]
 fn worker_uses_selected_tokens_for_assignments_and_literals() {
-    use crate::inbound::use_cases::walk::fixtures::{all_columns, fill_with};
+    use crate::inbound::use_cases::walk::fixtures::{Reader, all_columns};
     use crate::outbound::syntax::types::SyntaxSource;
     use ryo_language::{
         Assigns, Relation, RelationsItem as _, SourcePath, StringLiteral,
@@ -99,6 +99,8 @@ fn worker_uses_selected_tokens_for_assignments_and_literals() {
         || RawStrings,
     )
     .worker();
+    let ordinary = Reader::new(ordinary, QuietKit);
+    let raw = Reader::new(raw, QuietKit);
     for source in [
         "package p\nvar a, b = `raw`, \"quoted\"\n",
         "package p\nfunc f(){ a, b := \"quoted\", `raw` }\n",
@@ -109,22 +111,12 @@ fn worker_uses_selected_tokens_for_assignments_and_literals() {
         ] {
             let request = || all_columns(Count::from(columns));
             let path = SourcePath::from("item.go");
-            let Ok(all) = fill_with(
-                &ordinary,
-                path,
-                SyntaxSource(source.as_bytes()),
-                relation,
-                request(),
-            ) else {
+            let Ok(all) = ordinary.fill(path, SyntaxSource(source.as_bytes()), relation, request())
+            else {
                 panic!("the Go walk must read the source")
             };
-            let Ok(filtered) = fill_with(
-                &raw,
-                path,
-                SyntaxSource(source.as_bytes()),
-                relation,
-                request(),
-            ) else {
+            let Ok(filtered) = raw.fill(path, SyntaxSource(source.as_bytes()), relation, request())
+            else {
                 panic!("the raw string walk must read the source")
             };
             assert_eq!(usize::from(all.rows), 2);

@@ -2,7 +2,7 @@
 
 use super::super::fixtures::contract::check;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::reading::{fixture, reading};
+use crate::fixtures::reading;
 use ryo_language::Mapping;
 
 type Input = &'static str;
@@ -26,14 +26,30 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 #[test]
 fn succeeds() {
+    let point = ryo_replay::PointProbe::new(concat!(
+        env!("CARGO_CRATE_NAME"),
+        "::domain::relations::collections::relations::mapping::item::",
+        stringify!(MappingItem),
+        ".fill"
+    ));
+    let reader = reading::new(point.worker(), point.storage());
     check(
-        &fixture::<Mapping>(
-            "mapping/go.mod",
-            include_str!("../../../../../../tests/fixtures/relations/mapping/input.go.mod"),
-        ),
+        &point
+            .verify_once(|| {
+                reader.fixture::<Mapping>(
+                    "mapping/go.mod",
+                    include_str!("../../../../../../tests/fixtures/relations/mapping/input.go.mod"),
+                )
+            })
+            .expect("one worker fill"),
         "mapping",
     );
     run(CASES, Word::Succeeds, |source| {
-        Ok(usize::from(reading::<Mapping>("go.mod", source).rows))
+        Ok(usize::from(
+            point
+                .verify_once(|| reader.reading::<Mapping>("go.mod", source))
+                .expect("one worker fill")
+                .rows,
+        ))
     });
 }

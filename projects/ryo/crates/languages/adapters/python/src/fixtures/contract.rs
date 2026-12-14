@@ -1,6 +1,6 @@
 //! Local test-support contract types owned by the Python language provider.
 
-use super::reading::{Cell, decode_columns, dfs_order_map, remap_nodes};
+use super::reading::{Cell, dfs_order_map, reading, remap_nodes};
 use ryo_language::{
     ByteSlice, CatalogMembership, FactAnswer, Instruments, KindBits, LanguageConnection,
     MeasurementCount, OutcomeName, PointName, Relation, RelationsItem, SourcePath,
@@ -201,7 +201,7 @@ impl<I: Instruments> RelationProbe<I> {
                     .facts
                     .fill(relation, &demand, file.fact_words, &mut sink);
                 assert_eq!(sink.columns.len(), width);
-                let decoded = decode_columns(
+                let decoded = reading(
                     &sink.columns,
                     kinds,
                     &ryo_language::share(file.fact_words),

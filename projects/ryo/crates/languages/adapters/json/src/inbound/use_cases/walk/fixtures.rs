@@ -1,6 +1,5 @@
 //! Test support for the JSON `walk` use case: column sink, full-column demand builder, and walk runner.
 
-use crate::domain::file_view::types::JsonScratch;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
@@ -10,7 +9,7 @@ use ryo_language::{
     WalkRequest, writer,
 };
 
-/// Summary of one `fill_with` invocation.
+/// Summary of one relation fill produced by `FillProbe`.
 #[derive(Debug)]
 pub(crate) struct FillSummary {
     /// Fixture node numbers by tree storage position.
@@ -37,7 +36,9 @@ pub(crate) fn all_columns(count: Count) -> Demand {
 }
 
 /// Visitor that fills one relation inside `WalkUseCase::walk`.
-struct SingleFillVisitor<'a, W> {
+struct SingleFillVisitor<'a, W, I> {
+    /// Instruments for dictionary storage.
+    storage: I,
     /// Same worker that owns the parsed model.
     pub(super) worker: &'a W,
     /// Relation to fill.
@@ -48,8 +49,8 @@ struct SingleFillVisitor<'a, W> {
     summary: Option<FillSummary>,
 }
 
-impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
-    for SingleFillVisitor<'_, W>
+impl<I: ryo_language::Instruments, W: ryo_language::Fillers<Instruments = I>>
+    ryo_language::ParsedVisitServicePort<W> for SingleFillVisitor<'_, W, I>
 {
     fn visit<'file>(
         &mut self,
@@ -59,7 +60,7 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
     {
         let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
         let mut words = ryo_language::Dictionaries::layer(
-            &ryo_language::DictionaryFactory::new(QuietKit),
+            &ryo_language::DictionaryFactory::new(self.storage.clone()),
             &FrozenDictionary::default(),
         );
         let mut sink = ColumnSink::default();
@@ -77,39 +78,53 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
     }
 }
 
-/// Runs `walk` on `source` at `path` and fills `relation` under `demand`.
-///
-/// # Errors
-///
-/// Returns `WalkError` if `walk` refuses or fails on the input.
-pub(crate) fn fill_with<W>(
-    walk: &W,
-    path: SourcePath<'_>,
-    source: SyntaxSource<'_>,
-    relation: Relation,
-    demand: &Demand,
-) -> Result<FillSummary, WalkError>
-where
-    W: WalkProviderServicePort<Instruments = QuietKit, Scratch = JsonScratch>,
+/// Bind the worker and storage before walking a sample.
+pub(crate) struct FillProbe<'a, W, I> {
+    /// Worker under test.
+    walk: &'a W,
+    /// Instruments for tree and dictionary storage.
+    storage: I,
+}
+
+impl<'a, W: WalkProviderServicePort<Instruments = I>, I: ryo_language::Instruments>
+    FillProbe<'a, W, I>
 {
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-    let mut builder = writer(&mut tree, W::KIND_COUNT);
-    let mut scratch = JsonScratch::default();
-    let request = WalkRequest {
-        path,
-        file: FileId::from(0_u32),
-        source: ByteSlice::from(source.0),
-        fields: FieldRequest::Wanted,
-    };
-    let mut visitor = SingleFillVisitor {
-        worker: walk,
-        relation,
-        demand,
-        summary: None,
-    };
-    ryo_language::walk::factory::new(walk, &mut builder, &mut scratch, &mut visitor)
-        .walk(request)?;
-    visitor.summary.ok_or(WalkError::Unsupported)
+    /// Select the worker and the storage kit independently.
+    pub(crate) fn new(walk: &'a W, storage: I) -> Self {
+        Self { walk, storage }
+    }
+
+    /// Walk the file and capture the requested relation.
+    pub(crate) fn fill(
+        self,
+        path: SourcePath<'_>,
+        source: SyntaxSource<'_>,
+        relation: Relation,
+        demand: &Demand,
+    ) -> Result<FillSummary, WalkError> {
+        let walk = self.walk;
+        let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+            self.storage.clone(),
+        ));
+        let mut builder = writer(&mut tree, W::KIND_COUNT);
+        let mut scratch = W::Scratch::default();
+        let request = WalkRequest {
+            path,
+            file: FileId::from(0_u32),
+            source: ByteSlice::from(source.0),
+            fields: FieldRequest::Wanted,
+        };
+        let mut visitor = SingleFillVisitor {
+            worker: walk,
+            storage: self.storage,
+            relation,
+            demand,
+            summary: None,
+        };
+        ryo_language::walk::factory::new(walk, &mut builder, &mut scratch, &mut visitor)
+            .walk(request)?;
+        visitor.summary.ok_or(WalkError::Unsupported)
+    }
 }
 
 /// Visitor probing `FactSource::named` for an unsupported named relation.

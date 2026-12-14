@@ -183,6 +183,7 @@ impl<I: Instruments, W: ryo_language::Fillers<Instruments = I>>
         W: 'file,
     {
         let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
+        assert!(self.answer.is_none(), "one visit per file");
         self.answer =
             Some(facts.fill(self.relation, &self.demand, &mut self.words, &mut self.sink));
     }
