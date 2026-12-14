@@ -46,9 +46,13 @@ providers/grove/
 └── tests/
     ├── allocation.rs
     ├── conformance.rs
+    ├── points.rs
+    ├── numbered.rs
     ├── routes.rs
     ├── support.rs
-    ├── support/replay.rs
+    ├── support/
+    │   ├── {allocation,conformance,contract,numbered,points}.rs
+    │   └── {relations,replay,routes,tables_fake}.rs
     └── fixtures/
         ├── allocation/sample.grove
         ├── corpus/
@@ -104,6 +108,30 @@ The source snapshot at [9d9c142dc](https://github.com/idiomatic-sh/idiomatic/tre
 | **Total** | **2,448** | **206** | **196** |
 
 The 196 items comprise 143 relation readers, 27 refinements, 23 manifest readers and 3 links. At this snapshot all 143 relation readers lack a sibling item test. Their centralized row checks and instrumentation tests remain in place.
+
+### Outbound ports and test ownership
+
+Across nine providers, 26 outbound ports have 34 adapter implementations. Each implementation needs a local constructor. The shared syntax contract lives in the language interface. Each additional port declares its own interface. An adapter and its fake both run that port's shared cases.
+
+```text
+src/outbound/{port}/
+├── interface.rs
+├── adapters.rs
+├── adapters/{implementation}.rs
+├── adapters/{implementation}/
+│   ├── factory.rs
+│   ├── adapter.rs
+│   └── adapter_test.rs
+├── fixtures.rs
+└── fixtures/
+    ├── contract.rs
+    ├── fake.rs
+    └── fake_test.rs
+```
+
+The seven providers with an explicit growth test also own `tests/growth.rs` and `tests/support/growth.rs`. A helper cannot introduce that target. A local `src/fixtures/relations/{relation}.rs` is a single-file role. It includes its own `tests/fixtures/relations/{relation}/expected.rs`. A matching filename in another provider cannot supply that proof.
+
+Frozen results have four named roles in `tests/frozen/`. They are `rows.digests`, `adapter.digests`, `completeness.tsv` and `metadata.tsv`. Supply real evidence after scaffolding. An empty generated file cannot stand in for captured data.
 
 ## Public construction
 

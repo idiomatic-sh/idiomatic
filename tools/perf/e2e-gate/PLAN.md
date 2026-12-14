@@ -6,6 +6,17 @@ Update the [Tastemaker feedback log](TASTEMAKER.md) when a batch exposes a tool 
 
 ## Enforcement checkpoint
 
+### Closed provider layout · 2026-12-14
+
+The [nine-provider review](specs/language.md#provider-inventory) on #843 and the follow-up test and port assets cover 206 domain concepts, 196 items, 26 outbound ports, 34 adapter implementations and both inbound contracts. The inventory found 209 fixture manifests. All 604 distinct referenced files matched their declared hashes. Thirty of the 196 relation fixture directories had no manifest. Hash integrity and replay correctness are separate checks.
+
+| Check | Result |
+|---|---|
+| Unexpected files | On the integrated local candidate, 573 of 576 paths failed closed placement. The remaining three were single-file relation modules lacking a matching local oracle. All three failed the owner rule. The check is a sample of placements across all 24 crates. |
+| Real cases | Both Python and TypeScript have a placeholder unit expectation for `syntax_tree`. Their integration checks do not discharge the missing unit oracle. Migrate both and reconcile the 30 manifest gaps. |
+| Fresh provider | TM 0.1.6 scaffolded 101 files twice without an unexpected-file finding. Required data, implementation blanks, test wiring and template mismatches still fail checks. Opus identified the missing growth route and self-enabling split vocabulary. Both now have independent owners. |
+| Outstanding | Recheck the final integrated stack including the remaining generic Rust roles and the four fixed frozen files. Record the fresh workspace total and GitHub status before resuming source changes. |
+
 ### Provider boundaries and static dispatch · 2026-12-14
 
 | Batch | Local evidence | Remaining work |

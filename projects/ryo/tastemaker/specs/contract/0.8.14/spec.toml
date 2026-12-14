@@ -29,11 +29,16 @@ templates = [
   { template = "idiomatic.arch/unit-test@0.1.0", alias = "reader-test-group", file = "readers/{concept}/composition_test/{group}_test.rs", count = { min = 0 }, params = { kind = "item" }, description = "A declared group of the proof's cases." },
   { template = "idiomatic.arch/service-test@0.1.2", alias = "reader-service-test", file = "readers/{concept}/service_test.rs", count = { min = 0 }, params = { kind = "concept", part = { param = "concept" } }, description = "The proof of the concept's helpers, on values alone." },
   { template = "contract-fixtures", file = "fixtures.rs", count = { min = 0 }, description = "The part's own test support, declared under the test gate, when its proof is grouped." },
-  { template = "contract-fixture", file = "fixtures/{group}.rs", count = { min = 0 }, description = "One group of the part's own cases: its table and the bodies it runs." },
+  { alias = "fixture-group-cases", template = "contract-fixture", file = "fixtures/{group}_test.rs", count = { min = 0 }, description = "One table and its runners per fixture group. This role never has sibling files." },
   { template = "reader-fixtures", file = "readers/{concept}/fixtures.rs", count = { min = 0 }, description = "The concept's test support, declared under the fixtures gate." },
-  { template = "reader-fixture", file = "readers/{concept}/fixtures/{fixture}.rs", count = { min = 0 }, description = "One file of the concept's test support." },
 ]
 rules = [
+  { alias = "reader-declarations", rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "reader-module" }], params = { case-table = "refused" }, description = "A reader module declares its roles only." },
+  { alias = "fixture-group-rows", rule = "idiomatic.arch/unit-cases@0.2.0", include = [{ placed-by = "fixture-group-cases" }], description = "Require successful examples in every group." },
+  { alias = "fixture-group-run", rule = "idiomatic.arch/test-runners-match-rows@0.1.0", include = [{ placed-by = "fixture-group-cases" }], description = "Run each kind of case in the group." },
+  { alias = "fixture-group-answers", rule = "idiomatic.arch/case-expectation@0.1.0", include = [{ placed-by = "fixture-group-cases" }], description = "Require an independent expected result in every case." },
+  { alias = "fixture-group-filled", rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = [{ placed-by = "fixture-group-cases" }], description = "Fill the case table and exercise the production contract." },
+  { alias = "fixture-group-proof", rule = "idiomatic.arch/test-shape@0.1.0", include = [{ placed-by = "fixture-group-cases" }], description = "Use the same test shape for each contract example group." },
   { rule = "idiomatic.arch/component-factory-shape@0.1.1", include = ["factory.rs"], params = { contracts = ["*UseCase"] }, description = "Expose one constructor returning the component contract." },
   { rule = "idiomatic.arch/component-factory-shape@0.1.1", include = [{ placed-by = "additional-component-construction" }, { placed-by = "fills-factory" }], params = { contracts = ["*ServicePort"] }, description = "Return the service port." },
   { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = [{ placed-by = "additional-component-construction" }, { placed-by = "fills-factory" }], description = "Fill each additional service constructor." },
@@ -1678,3 +1683,31 @@ scenario = "A fills factory must preserve the opaque service contract."
 given.files.'src/inbound/use_cases/walk/readers/fills/factory.rs' = 'pub(crate) fn new(inputs: Inputs) -> FillsService { FillsService::new(inputs) }'
 then.only = ["idiomatic.arch/component-factory-shape"]
 then.findings = [{ rule = "idiomatic.arch/component-factory-shape", path = "src/inbound/use_cases/walk/readers/fills/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "reject-free-reader-and-fixture-modules"
+scenario = "The declaration of a reader or fixture group needs its own role directory."
+given.files.'src/inbound/use_cases/walk/fixtures/loose.rs' = 'fn other() {}'
+given.files.'src/inbound/use_cases/walk/readers/loose.rs' = 'fn other() {}'
+given.files.'src/inbound/use_cases/walk/readers/fills/fixtures/loose.rs' = 'fn other() {}'
+then.only = ["idiomatic.ryo/contract#closed"]
+then.findings = [
+  { rule = "idiomatic.ryo/contract#closed", path = "src/inbound/use_cases/walk/fixtures/loose.rs" },
+  { rule = "idiomatic.ryo/contract#closed", path = "src/inbound/use_cases/walk/readers/loose.rs" },
+  { rule = "idiomatic.ryo/contract#closed", path = "src/inbound/use_cases/walk/readers/fills/fixtures/loose.rs" },
+]
+
+[[scenarios]]
+id = "fixture-name-cannot-hide-ordinary-code"
+scenario = "The single file of a group must contain test rows even if the filename is correct."
+given.files.'src/inbound/use_cases/walk/fixtures/other_test.rs' = 'fn helper() -> usize { 1 }'
+then.only = ["idiomatic.arch/unit-cases"]
+then.findings = [{ rule = "idiomatic.arch/unit-cases", path = "src/inbound/use_cases/walk/fixtures/other_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "reader-directory-cannot-license-logic"
+scenario = "A declaration next to a real reader may not contain an extra operation."
+given.files.'src/inbound/use_cases/walk/readers/format.rs' = 'mod composition; pub fn other() -> usize { 1 }'
+given.files.'src/inbound/use_cases/walk/readers/format/composition.rs' = 'pub struct Format;'
+then.only = ["idiomatic.arch/test-group-namespace"]
+then.findings = [{ rule = "idiomatic.arch/test-group-namespace", path = "src/inbound/use_cases/walk/readers/format.rs", line = 1 }]

@@ -1,6 +1,9 @@
 description = "A Ryo language provider implements two inbound use cases. This spec covers their modules, syntax and manifest adapters, vocabulary, fixtures, conformance tests and benchmarks."
 why = "Ryo owns the `WalkUseCase` and `ProjectUseCase` interfaces. A provider supplies file walks and lazy syntax facts through the first and resolves manifests and project relations through the second. The provider factory in `src/factory.rs` uses dependency injection (DI) to supply the selected adapters and the caller’s measuring kit through constructors or typed parts. `factory::new` binds the worker dependencies and instruments once. Each worker gets its own writer and visitor. The caller supplies dictionaries and a registrar to `ryo_language::link!` through the constructor. Provider libraries stay behind the boundary so the engine can depend on Ryo types and contracts. The compiler checks the required trait methods, and conformance tests compare the provider’s answers with its fixtures. Shared engine changes must pass every established language’s declared correctness, allocation and performance gates. Discover benchmarks from their declarations and require complete, successful evidence for each supported CPU, wall time and memory bound. Preserve pinned workloads, settings, source and executable identities, including cold, retained-cache warm and edit conditions where established. A gain in one language or metric cannot offset a regression in another. Keep the existing thresholds."
+conditions = { growth-proof = { description = "The provider runs a separate growth target.", rule = { rule = "idiomatic.ryo/provider-role-present@0.1.0", include = ["Cargo.toml"] } }, manifest-proof = { description = "Manifest items share the project fixture contract.", rule = { rule = "idiomatic.ryo/provider-role-present@0.1.0", include = ["src/domain/manifests/collections/manifests/*/item.rs"] } }, split-kinds = { description = "The provider splits vocabulary coverage by kind.", rule = { rule = "idiomatic.ryo/provider-role-present@0.1.0", include = ["src/fixtures/kinds.rs"] } } }
 specs = [
+  { spec = "idiomatic.ryo/provider-port@0.1.0", include = ["src/outbound/{port}"], exclude = ["src/outbound/syntax"], count = { min = 0 }, description = "A parser-only language needs no extra ports. Each additional port owns an interface, registry and shared proof." },
+  { spec = "idiomatic.ryo/provider-implementation@0.1.0", include = ["src/outbound/{port}/adapters/{implementation}"], exclude = ["src/outbound/syntax/adapters/*", "src/outbound/manifest_reading/adapters/*", "src/outbound/embedded/adapters/*"], count = { min = 0 }, description = "Require the implementation and proof of each adapter without a specialized parser, manifest reader or embedding scaffold." },
   { alias = "relation-member", spec = "idiomatic.ryo/relation-member@0.1.0", include = ["src/domain/relations/collections/relations/{item}"], exclude = ["src/domain/relations/collections/relations/fixtures"], count = { min = 0 }, description = "Every relation owns a private implementation, an injected factory and the collection proof." },
   { spec = "idiomatic.ryo/file-recognition@0.1.5", include = ["src/domain/language"], params = { lang = { param = "lang" } }, description = "Native path classification with the shared domain concept checks." },
   { spec = "idiomatic.ryo/provider-adapter@0.1.2", include = ["src/outbound/{port}/adapters/{implementation}"], count = { min = 0 }, description = "Discover each adapter and apply the same shared contract proof to every port." },
@@ -10,6 +13,8 @@ specs = [
   { alias = "project-contract", spec = "idiomatic.ryo/contract@0.8.14", include = ["src/inbound/use_cases/project"], params = { lang = { param = "lang" }, trait = "ryo_language::project::interface::ProjectUseCase" }, description = "The provider implements `ProjectUseCase` for manifest resolution and project relations." },
 ]
 templates = [
+  { alias = "additional-port-module", template = "idiomatic.arch/part-module@0.1.0", file = "src/outbound/{port:dir}.rs", exclude = ["src/outbound/syntax.rs"], count = { min = 0 }, description = "Declare every additional port beside its directory. A syntax-only provider omits these modules." },
+  { alias = "additional-adapter-module", template = "idiomatic.arch/adapter-module@0.2.2", file = "src/outbound/{port}/adapters/{implementation:dir}.rs", exclude = ["src/outbound/syntax/adapters/*.rs", "src/outbound/manifest_reading/adapters/*.rs", "src/outbound/embedded/adapters/*.rs"], count = { min = 0 }, description = "Declare an additional adapter's private implementation, local constructor and test. Dedicated syntax, manifest and embedding modules have their own placements." },
   { template = "provider-points", file = "src/types.rs", description = "Keep private measurement point types at the provider boundary." },
   { template = "provider-proof", file = "src/lib_test.rs", description = "Run the linked provider through its public factory and verify its instrumentation." },
   { alias = "extra-domain-module", template = "idiomatic.arch/part-module@0.1.0", file = "src/domain/{concept:dir}.rs", exclude = ["src/domain/extras.rs", "src/domain/language.rs", "src/domain/nodes.rs", "src/domain/relations.rs", "src/domain/syntax.rs", "src/domain/tokens.rs"], count = { min = 0 }, description = "A domain module names an actual concept directory and declares only its roles." },
@@ -23,7 +28,11 @@ templates = [
   { template = "contracts", file = "src/inbound/use_cases.rs", description = "The provider declares the `walk` and `project` use case modules." },
   { alias = "walk-module", template = "contract-module", file = "src/inbound/use_cases/walk.rs", params = { contract = "walk" }, description = "The walk module declares the use case and its test." },
   { alias = "project-module", template = "contract-module", file = "src/inbound/use_cases/project.rs", params = { contract = "project" }, description = "The project module declares the use case and its test." },
-  { template = "language-fixture", file = "src/fixtures/{*fixture}", count = { min = 0 }, description = "Any other file of the typed fixtures, beneath `src/fixtures/`: the helpers and the rows of the language's own." },
+  { alias = "unit-oracle", template = "language-fixture", file = "src/fixtures/relations/{relation}.rs", count = { min = 0 }, description = "Each local relation module reads its own typed oracle." },
+  { alias = "manifest-fixture", template = "idiomatic.ryo/provider-test-role@0.1.0", file = "src/fixtures/manifest.rs", count = { when = { condition = "manifest-proof" }, then = 1, else = 0 }, params = { purpose = "Compare manifest item answers with the independent project fixtures." }, description = "Compare manifest item answers with the independent project fixtures." },
+  { alias = "kind-node", template = "idiomatic.ryo/provider-test-role@0.1.0", file = "src/fixtures/kinds/node.rs", count = { when = { condition = "split-kinds" }, then = 1, else = 0 }, params = { purpose = "Document coverage of node kinds with fixture examples." }, description = "Document coverage of node kinds with fixture examples." },
+  { alias = "kind-token", template = "idiomatic.ryo/provider-test-role@0.1.0", file = "src/fixtures/kinds/token.rs", count = { when = { condition = "split-kinds" }, then = 1, else = 0 }, params = { purpose = "Document coverage of token kinds with fixture examples." }, description = "Document coverage of token kinds with fixture examples." },
+  { alias = "kind-extra", template = "idiomatic.ryo/provider-test-role@0.1.0", file = "src/fixtures/kinds/extra.rs", count = { when = { condition = "split-kinds" }, then = 1, else = 0 }, params = { purpose = "Document coverage of extra kinds with fixture examples." }, description = "Document coverage of extra kinds with fixture examples." },
   { template = "language-suite", file = "tests/fixtures/suite/README.md", params = { lang = { param = "lang" } }, description = "The README of the language's pinned test suite: its source and the version pinned. The suite's notice and cases, and the real-world corpus, `tests/fixtures/corpus/`, are the entries after it." },
   { alias = "suite-notice", template = "language-notice", file = "tests/fixtures/suite/NOTICE", params = { lang = { param = "lang" }, held = "suite" }, description = "The notice of the pinned test suite: what the directory holds and where its cases go." },
   { alias = "suite-cases", template = "language-tree", file = "tests/fixtures/suite/{*case}", count = { min = 0 }, description = "A case of the language's pinned test suite, copied unchanged beside the README that names its source. The workspace keeps rules off the suite, and the conformance requires its cases." },
@@ -37,10 +46,23 @@ templates = [
   { template = "language-allocation-test", file = "tests/allocation.rs", description = "The allocation row of the language contract, run alone in its process: reading a file allocates no more than its parser library does." },
   { template = "language-routes-test", file = "tests/routes.rs", description = "The routes row of the language contract: over every fixture sample and corpus file, the walk's rows equal the digests frozen in `tests/frozen/`." },
   { alias = "frozen-rows", template = "language-tree", file = "tests/frozen/rows.digests", description = "The frozen row digests of the language's fixtures and corpus, checked by `tests/routes.rs`." },
-  { alias = "frozen-files", template = "language-tree", file = "tests/frozen/{*file}", exclude = ["tests/frozen/rows.digests"], count = { min = 0 }, description = "Optional additional frozen digest and metadata records beside `tests/frozen/rows.digests` (such as `adapter.digests`, `completeness.tsv` and `metadata.tsv`)." },
+  { alias = "frozen-adapter", template = "language-tree", file = "tests/frozen/adapter.digests", description = "The adapter records checked by the route proof." },
+  { alias = "frozen-completeness", template = "language-tree", file = "tests/frozen/completeness.tsv", description = "The completeness records checked by the route proof." },
+  { alias = "frozen-metadata", template = "language-tree", file = "tests/frozen/metadata.tsv", description = "The metadata records checked by the route proof." },
   { alias = "support-root", template = "language-test-support", file = "tests/support.rs", description = "Required local test support root for the language provider's tests." },
   { template = "language-replay", file = "tests/support/replay.rs", description = "Register captured provider operations in the replay suite." },
-  { alias = "support-files", template = "idiomatic.arch/local-test-support@0.1.0", file = "tests/support/{*file}", exclude = ["tests/support/replay.rs"], count = { min = 0 }, description = "Submodules of the language provider's local test support." },
+  { alias = "numbered-entry", template = "idiomatic.ryo/provider-test-entry@0.1.0", file = "tests/numbered.rs", params = { target = "numbered" }, description = "Run the provider numbered proof." },
+  { alias = "points-entry", template = "idiomatic.ryo/provider-test-entry@0.1.0", file = "tests/points.rs", params = { target = "points" }, description = "Run the provider points proof." },
+  { alias = "growth-entry", template = "idiomatic.ryo/provider-test-entry@0.1.0", file = "tests/growth.rs", count = { when = { condition = "growth-proof" }, then = 1, else = 0 }, params = { target = "growth" }, description = "Run the provider growth proof." },
+  { alias = "support-allocation", template = "idiomatic.ryo/provider-test-role@0.1.0", file = "tests/support/allocation.rs", params = { purpose = "Measure retained memory and allocation scaling on the pinned corpus." }, description = "Measure retained memory and allocation scaling on the pinned corpus." },
+  { alias = "support-conformance", template = "idiomatic.ryo/provider-test-role@0.1.0", file = "tests/support/conformance.rs", params = { purpose = "Compare provider behavior with its reference cases." }, description = "Compare provider behavior with its reference cases." },
+  { alias = "support-contract", template = "idiomatic.ryo/provider-test-role@0.1.0", file = "tests/support/contract.rs", params = { purpose = "Share typed expected rows and the measuring kit between integration tests." }, description = "Share typed expected rows and the measuring kit between integration tests." },
+  { alias = "support-numbered", template = "idiomatic.ryo/provider-test-role@0.1.0", file = "tests/support/numbered.rs", params = { purpose = "Verify numbered visits through the linked provider." }, description = "Verify numbered visits through the linked provider." },
+  { alias = "support-points", template = "idiomatic.ryo/provider-test-role@0.1.0", file = "tests/support/points.rs", params = { purpose = "Check instrumentation counts and balanced measuring points." }, description = "Check instrumentation counts and balanced measuring points." },
+  { alias = "support-relations", template = "idiomatic.ryo/provider-test-role@0.1.0", file = "tests/support/relations.rs", params = { purpose = "Register each concrete relation with independently authored expected rows." }, description = "Register each concrete relation with independently authored expected rows." },
+  { alias = "support-routes", template = "idiomatic.ryo/provider-test-role@0.1.0", file = "tests/support/routes.rs", params = { purpose = "Check frozen digests for each provider route." }, description = "Check frozen digests for each provider route." },
+  { alias = "support-tables-fake", template = "idiomatic.ryo/provider-test-role@0.1.0", file = "tests/support/tables_fake.rs", params = { purpose = "Capture the table writes made during integration tests." }, description = "Capture the table writes made during integration tests." },
+  { alias = "support-growth", template = "idiomatic.ryo/provider-test-role@0.1.0", file = "tests/support/growth.rs", count = { when = { condition = "growth-proof" }, then = 1, else = 0 }, params = { purpose = "Compare generated workloads at the two declared input sizes." }, description = "Compare generated workloads at the two declared input sizes." },
   { template = "language-tastemaker", file = "tastemaker.toml", params = { lang = { param = "lang" } }, description = "The language's own placement: the parser and tool crates it reads with, declared once." },
   { template = "language-source-allowances", file = "src/tastemaker.toml", description = "The source scope's import allowance: the library of each syntax adapter, and with them exactly the crates the language's own placement declares (`source-import-allowlist`). Placed here, so a scaffold writes it with the rest of the language." },
   { template = "language-conformance-test", file = "tests/conformance.rs", params = { lang = { param = "lang" } }, description = "The conformance row of the language contract: each answer the language gives for the catalog is held to its fixtures." },
@@ -111,6 +133,8 @@ templates = [
   { template = "language-relation-input", file = "tests/fixtures/relations/{relation}/input.*", description = "`tests/fixtures/relations/{relation}/input.*` of a language: `input.<extension>`, or `input.<file name>` for a file the language reads only by its whole name (`input.go.mod`)." },
 ]
 rules = [
+  { rule = "idiomatic.ryo/provider-fixture-owners@0.1.0", include = ["src/fixtures/relations/*.rs", "tests/fixtures/relations/*/expected.rs"], description = "Require each unit relation module to have its own local expected rows." },
+  { rule = "idiomatic.ryo/provider-test-targets@0.1.0", include = ["Cargo.toml", "tests/numbered.rs", "tests/points.rs", "tests/growth.rs"], description = "Match the numbered, points and growth proofs with Cargo targets and harness modes." },
   { alias = "root-proof-filled", rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["src/lib_test.rs", "src/types.rs"], description = "Supply the provider points and a checked factory example." },
   { alias = "root-proof-shape", rule = "idiomatic.arch/test-shape@0.1.0", include = ["src/lib_test.rs"], description = "The provider's factory proof follows the same test shape as a component." },
   { alias = "root-value-shape", rule = "idiomatic.arch/hollow-types@0.1.0", include = ["src/types.rs"], description = "Only storage types and their representation conversions are part of the provider data." },
@@ -123,7 +147,7 @@ rules = [
   { rule = "idiomatic.arch/component-module@0.1.0", include = ["src/inbound/use_cases/*.rs"], params = { implementation = "use_case" }, description = "Keep the use case private." },
   { rule = "idiomatic.arch/component-module@0.1.0", include = ["src/domain/language.rs", "src/domain/syntax.rs"], params = { implementation = "service" }, description = "Keep the service implementation private." },
   { rule = "idiomatic.arch/component-module@0.1.0", include = ["src/outbound/*/adapters/*.rs"], params = { implementation = "adapter" }, description = "Keep the implementation private and expose only its crate-visible factory." },
-  { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = [{ placed-by = "syntax-component-construction" }, { placed-by = "relation-rows" }, { placed-by = "language-allocation-test" }, { placed-by = "language-routes-test" }, { placed-by = "language-conformance-test" }, { placed-by = "support-root" }, { placed-by = "language-replay" }, { placed-by = "language-domain-extras-types" }, { placed-by = "language-domain-nodes-constants" }, { placed-by = "language-domain-nodes-vocabulary-test" }, { placed-by = "language-domain-nodes-types" }, { placed-by = "language-domain-relations-collections-relations-fixtures-contract" }, { placed-by = "language-domain-syntax-constants" }, { placed-by = "language-domain-syntax" }, { placed-by = "language-domain-syntax-service" }, { placed-by = "language-domain-syntax-service-test" }, { placed-by = "language-domain-syntax-types" }, { placed-by = "language-domain-tokens-constants" }, { placed-by = "language-domain-tokens-vocabulary-test" }, { placed-by = "language-domain-tokens-types" }, { placed-by = "language-fixtures" }, { placed-by = "language-fixtures-contract" }, { placed-by = "language-fixtures-contracts" }, { placed-by = "language-kinds" }, { placed-by = "language-fixtures-reading" }, { placed-by = "language-relations" }, { placed-by = "boundary-construction" }, { placed-by = "language-outbound-syntax-adapters-library-adapter" }, { placed-by = "language-outbound-syntax-adapters-library-adapter-test" }, { placed-by = "language-outbound-syntax-adapters-library-constants" }, { placed-by = "language-outbound-syntax-adapters-library-fixtures-oracle" }, { placed-by = "language-outbound-syntax-adapters-library-fixtures-walk" }, { placed-by = "language-outbound-syntax-adapters-library-schemas" }, { placed-by = "language-outbound-syntax-adapters-library-schemas-test" }, { placed-by = "language-outbound-syntax-adapters-library-types" }, { placed-by = "language-outbound-syntax-fixtures-contract" }, { placed-by = "language-outbound-syntax-fixtures-fake" }, { placed-by = "language-outbound-syntax-fixtures-fake-test" }, { placed-by = "language-outbound-syntax-interface" }], description = "Report each unanswered provider, adapter, vocabulary or test input at its source." },
+  { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = [{ placed-by = "syntax-component-construction" }, { placed-by = "relation-rows" }, { placed-by = "language-allocation-test" }, { placed-by = "language-routes-test" }, { placed-by = "language-conformance-test" }, { placed-by = "support-allocation" }, { placed-by = "support-conformance" }, { placed-by = "support-contract" }, { placed-by = "support-numbered" }, { placed-by = "support-points" }, { placed-by = "support-relations" }, { placed-by = "support-routes" }, { placed-by = "support-tables-fake" }, { placed-by = "support-growth" }, { placed-by = "manifest-fixture" }, { placed-by = "kind-node" }, { placed-by = "kind-token" }, { placed-by = "kind-extra" }, { placed-by = "support-root" }, { placed-by = "language-replay" }, { placed-by = "language-domain-extras-types" }, { placed-by = "language-domain-nodes-constants" }, { placed-by = "language-domain-nodes-vocabulary-test" }, { placed-by = "language-domain-nodes-types" }, { placed-by = "language-domain-relations-collections-relations-fixtures-contract" }, { placed-by = "language-domain-syntax-constants" }, { placed-by = "language-domain-syntax" }, { placed-by = "language-domain-syntax-service" }, { placed-by = "language-domain-syntax-service-test" }, { placed-by = "language-domain-syntax-types" }, { placed-by = "language-domain-tokens-constants" }, { placed-by = "language-domain-tokens-vocabulary-test" }, { placed-by = "language-domain-tokens-types" }, { placed-by = "language-fixtures" }, { placed-by = "language-fixtures-contract" }, { placed-by = "language-fixtures-contracts" }, { placed-by = "language-kinds" }, { placed-by = "language-fixtures-reading" }, { placed-by = "language-relations" }, { placed-by = "boundary-construction" }, { placed-by = "language-outbound-syntax-adapters-library-adapter" }, { placed-by = "language-outbound-syntax-adapters-library-adapter-test" }, { placed-by = "language-outbound-syntax-adapters-library-constants" }, { placed-by = "language-outbound-syntax-adapters-library-fixtures-oracle" }, { placed-by = "language-outbound-syntax-adapters-library-fixtures-walk" }, { placed-by = "language-outbound-syntax-adapters-library-schemas" }, { placed-by = "language-outbound-syntax-adapters-library-schemas-test" }, { placed-by = "language-outbound-syntax-adapters-library-types" }, { placed-by = "language-outbound-syntax-fixtures-contract" }, { placed-by = "language-outbound-syntax-fixtures-fake" }, { placed-by = "language-outbound-syntax-fixtures-fake-test" }, { placed-by = "language-outbound-syntax-interface" }], description = "Report each unanswered provider, adapter, vocabulary or test input at its source." },
   { rule = "idiomatic.arch/crate-public-surface@0.1.2", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/fixtures/**", "**/fixtures.rs"], params = { role = "provider" }, description = "Expose provider linking and registration. Keep the walk and project implementations private." },
   { rule = "idiomatic.arch/contract-type-ownership@0.1.1", include = ["src/lib.rs", "src/factory.rs", "src/settings.rs", "src/settings/**/*.rs", "src/inbound/use_cases/*/interface.rs", "src/inbound/use_cases/*/types.rs", "src/inbound/use_cases/*/errors.rs"], description = "Provider signatures and inbound contracts use public vocabulary." },
   { rule = "idiomatic.arch/factory-boundary@0.1.1", params = { contracts = ["Registered"] }, include = ["src/lib.rs", "src/factory.rs"], description = "Expose factory::new with the result type selected by the caller’s registrar." },
@@ -345,6 +369,12 @@ harness = false
 [[test]]
 name = "routes"
 harness = false
+
+[[test]]
+name = "numbered"
+
+[[test]]
+name = "points"
 
 [[bench]]
 name = "provider"
@@ -2334,8 +2364,49 @@ files.'demo/tests/fixtures/relations/syntax_tree/input.demo' = '''
 files.'demo/tests/fixtures/suite/case.rs' = '''
 fn case() {}
 '''
+files.'demo/tests/frozen/adapter.digests' = 'sample'
+files.'demo/tests/frozen/completeness.tsv' = 'sample'
+files.'demo/tests/frozen/metadata.tsv' = 'sample'
 files.'demo/tests/frozen/rows.digests' = '''
 syntax_tree	0000000000000000000000000000000000000000000000000000000000000000
+'''
+files.'demo/tests/numbered.rs' = '''
+mod support;
+#[test]
+fn numbered() {
+    assert_eq!(support::run("numbered", support::ManifestDir(env!("CARGO_MANIFEST_DIR"))), Ok(()));
+}
+'''
+files.'demo/tests/points.rs' = '''
+mod support;
+#[test]
+fn points() {
+    assert_eq!(support::run("points", support::ManifestDir(env!("CARGO_MANIFEST_DIR"))), Ok(()));
+}
+'''
+files.'demo/tests/support/allocation.rs' = '''
+//! Measure retained memory and allocation scaling on the pinned corpus.
+'''
+files.'demo/tests/support/conformance.rs' = '''
+//! Compare provider behavior with its reference cases.
+'''
+files.'demo/tests/support/contract.rs' = '''
+//! Share typed expected rows and the measuring kit between integration tests.
+'''
+files.'demo/tests/support/numbered.rs' = '''
+//! Verify numbered visits through the linked provider.
+'''
+files.'demo/tests/support/points.rs' = '''
+//! Check instrumentation counts and balanced measuring points.
+'''
+files.'demo/tests/support/relations.rs' = '''
+//! Register each concrete relation with independently authored expected rows.
+'''
+files.'demo/tests/support/routes.rs' = '''
+//! Check frozen digests for each provider route.
+'''
+files.'demo/tests/support/tables_fake.rs' = '''
+//! Capture the table writes made during integration tests.
 '''
 files.'demo/tests/support.rs' = '''
 mod allocation;
@@ -9119,6 +9190,12 @@ harness = false
 [[test]]
 name = "routes"
 harness = false
+
+[[test]]
+name = "numbered"
+
+[[test]]
+name = "points"
 
 [[bench]]
 name = "provider"
@@ -20173,6 +20250,12 @@ harness = false
 name = "conformance"
 harness = false
 
+[[test]]
+name = "numbered"
+
+[[test]]
+name = "points"
+
 [[bench]]
 name = "provider"
 path = "benchmarks/provider/bench.rs"
@@ -20196,8 +20279,8 @@ then.findings = [
 ]
 
 [[scenarios]]
-id = 'optional-frozen-companions-pass'
-scenario = 'Optional frozen companion records beside tests/frozen/rows.digests pass.'
+id = 'frozen-companions-pass'
+scenario = 'The frozen companion records beside tests/frozen/rows.digests pass.'
 given.files.'demo/tests/frozen/adapter.digests' = '''
 adapter	0000000000000000000000000000000000000000000000000000000000000000
 '''
@@ -20207,7 +20290,7 @@ relation	status
 given.files.'demo/tests/frozen/metadata.tsv' = '''
 key	value
 '''
-then.only = ['idiomatic.ryo/language/language-tree(frozen-rows)#count', 'idiomatic.ryo/language/language-tree(frozen-files)#count']
+then.only = ['idiomatic.ryo/language/language-tree(frozen-rows)#count', 'idiomatic.ryo/language/language-tree(frozen-adapter)#count', 'idiomatic.ryo/language/language-tree(frozen-completeness)#count', 'idiomatic.ryo/language/language-tree(frozen-metadata)#count']
 
 [[scenarios]]
 id = 'allocation-support-with-retained-and-total-passes'
@@ -20472,4 +20555,48 @@ then.findings = [
   { rule = "idiomatic.ryo/language#closed", path = "demo/src/domain/syntax/notes.txt" },
   { rule = "idiomatic.ryo/language#closed", path = "demo/src/loose/implementation.rs" },
   { rule = "idiomatic.ryo/language#closed", path = "demo/src/domain/loose.rs" },
+]
+
+[[scenarios]]
+id = "reject-unowned-test-modules"
+scenario = "Test and fixture directories admit only their own module roles."
+given.files.'demo/tests/support/other.rs' = 'fn helper() {}'
+given.files.'demo/tests/support/replay/other.rs' = 'fn helper() {}'
+given.files.'demo/tests/support/other.txt' = 'extra data'
+given.files.'demo/src/fixtures/other.rs' = 'fn helper() {}'
+given.files.'demo/src/fixtures/relations/other/helper.rs' = 'fn helper() {}'
+given.files.'demo/src/fixtures/kinds/other.rs' = 'fn helper() {}'
+then.only = ["idiomatic.ryo/language#closed"]
+then.findings = [
+  { rule = "idiomatic.ryo/language#closed", path = "demo/tests/support/other.rs" },
+  { rule = "idiomatic.ryo/language#closed", path = "demo/tests/support/replay/other.rs" },
+  { rule = "idiomatic.ryo/language#closed", path = "demo/tests/support/other.txt" },
+  { rule = "idiomatic.ryo/language#closed", path = "demo/src/fixtures/other.rs" },
+  { rule = "idiomatic.ryo/language#closed", path = "demo/src/fixtures/relations/other/helper.rs" },
+  { rule = "idiomatic.ryo/language#closed", path = "demo/src/fixtures/kinds/other.rs" },
+]
+
+[[scenarios]]
+id = "unit-relation-needs-local-rows"
+scenario = "A named relation module must have a corresponding fixture in this provider."
+given.files.'demo/src/fixtures/relations/stray.rs' = 'include!("../../../tests/fixtures/relations/stray/expected.rs");'
+then.only = ["idiomatic.ryo/provider-fixture-owners"]
+then.findings = [{ rule = "idiomatic.ryo/provider-fixture-owners", path = "demo/src/fixtures/relations/stray.rs" }]
+
+[[scenarios]]
+id = "misplaced-growth-module"
+scenario = "A provider with no growth target cannot add a growth helper on its own."
+given.files.'demo/tests/support/growth.rs' = 'pub fn growth() {}'
+then.only = ["idiomatic.ryo/provider-test-role(support-growth)#count"]
+then.findings = [{ rule = "idiomatic.ryo/provider-test-role(support-growth)#count", path = "demo" }]
+
+[[scenarios]]
+id = "frozen-evidence-is-data-only"
+scenario = "Providers cannot add executable helpers or unregistered snapshot files alongside frozen evidence."
+given.files.'demo/tests/frozen/helpers.rs' = 'pub fn count() -> usize { 9 }'
+given.files.'demo/tests/frozen/unowned.tsv' = 'not a declared record'
+then.only = ["idiomatic.ryo/language#closed"]
+then.findings = [
+  { rule = "idiomatic.ryo/language#closed", path = "demo/tests/frozen/helpers.rs" },
+  { rule = "idiomatic.ryo/language#closed", path = "demo/tests/frozen/unowned.tsv" },
 ]
