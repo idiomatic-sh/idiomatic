@@ -12,6 +12,10 @@ use ryo_relations::Symbol;
 use ryo_symbols::{Dictionary, FrozenDictionary};
 use ryo_table::Count;
 
+/// Request a connection that can be placed in the ordinary language registry.
+#[derive(Clone, Copy, Debug)]
+pub struct OrdinaryRegistration;
+
 /// Wraps a `WalkUseCase` and measuring kit as the `WalkEngine` the engine drives.
 pub struct NumberedWalk<W, I, D>
 where

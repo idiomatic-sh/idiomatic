@@ -7,20 +7,30 @@ use crate::walk::interface::WalkUseCase;
 use instrumentation::Instruments;
 use ryo_relations::LanguageName;
 
-/// Receives a validated `NumberedWalk` and `ProjectEngine` from `link!` prior to erasure.
-pub trait LanguageRegistration<I: Instruments> {
-    /// Value returned by `link!` for this registrar.
+/// Executes a registration once, after its inputs have been bound.
+pub trait RegistrationServicePort {
+    /// Result chosen by the caller's registration policy.
     type Registered;
 
-    /// Registers one language's name, build, concrete `NumberedWalk`, and project engine.
-    fn register<W, P, D>(
-        &mut self,
-        name: LanguageName,
-        build: LanguageBuild,
-        walk: NumberedWalk<W, I, D>,
-        project: P,
-    ) -> Self::Registered
+    /// Consume the bound walk and project using the selected policy.
+    fn register(self) -> Self::Registered;
+}
+
+/// Selects how to register each checked walk and its paired project engine.
+pub trait LanguageRegistration<I: Instruments>: Sized {
+    /// Result of registering one language.
+    type Registered;
+
+    /// A single registration bound to this caller and these concrete engines.
+    type Pending<'a, W, P, D>: From<(
+            &'a mut Self,
+            LanguageName,
+            LanguageBuild,
+            NumberedWalk<W, I, D>,
+            P,
+        )> + RegistrationServicePort<Registered = Self::Registered>
     where
+        Self: 'a,
         W: WalkUseCase<Instruments = I>,
         D: ryo_symbols::Dictionaries<Instruments = I>,
         P: ProjectEngine + 'static;

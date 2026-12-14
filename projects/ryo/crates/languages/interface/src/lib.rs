@@ -3,6 +3,7 @@
 
 pub mod author;
 pub mod connection;
+pub mod factory;
 pub mod project;
 pub mod walk;
 
@@ -115,8 +116,8 @@ pub use project::interface::{NoPerFileProject, PerFileHandle, PerFileProject, Pr
 pub use project::service::ProjectEntryService;
 pub use project::service::{absent, reads_manifests};
 
-pub use walk::concepts::numbered::interface::LanguageRegistration;
-pub use walk::concepts::numbered::types::{NumberedWalk, TypedWalkReader};
+pub use walk::concepts::numbered::interface::{LanguageRegistration, RegistrationServicePort};
+pub use walk::concepts::numbered::types::{NumberedWalk, OrdinaryRegistration, TypedWalkReader};
 pub use walk::concepts::parse_memory::constants::MIN_PARSE_MEMORY_SAMPLE_BYTES;
 pub use walk::concepts::parse_memory::errors::{
     NamingContractError, ParseMemoryError, ProjectContractError, RenderContractError,

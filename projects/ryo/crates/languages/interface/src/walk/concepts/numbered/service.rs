@@ -3,7 +3,8 @@
 use super::constants::{
     PROJECTIONS, RETAIN_NOTES_BYTES, RETAIN_WORDS, TRIGGER_NOTES_BYTES, TRIGGER_WORDS,
 };
-use super::types::{ClosureConsumer, Lend, NumberedWalk, TypedWalkReader};
+use super::interface::{LanguageRegistration, RegistrationServicePort};
+use super::types::{ClosureConsumer, Lend, NumberedWalk, OrdinaryRegistration, TypedWalkReader};
 use crate::author::concepts::symbol_table::service::TokenWordsService;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::errors::FixedNamesError;
@@ -45,6 +46,78 @@ use ryo_relations::{
 use ryo_symbols::Dictionary;
 use ryo_table::{Count, NameText, Position};
 use ryo_tree::{ElementForm, FileTree, KindBits, TokenText, TreeRead as _, TreeText as _};
+
+/// One checked walk and its matching project, waiting to be linked.
+pub struct RegistrationService<W, I, D, P>
+where
+    I: Instruments,
+    W: WalkUseCase<Instruments = I>,
+{
+    /// Name supplied by the provider.
+    name: LanguageName,
+    /// Version of the provider that built the walk.
+    build: LanguageBuild,
+    /// Validated vocabulary and worker dependencies.
+    walk: NumberedWalk<W, I, D>,
+    /// Project engine from the same provider.
+    project: P,
+}
+
+impl<I: Instruments> LanguageRegistration<I> for OrdinaryRegistration {
+    type Registered = LanguageConnection<I>;
+    type Pending<'a, W, P, D>
+        = RegistrationService<W, I, D, P>
+    where
+        Self: 'a,
+        W: WalkUseCase<Instruments = I>,
+        D: ryo_symbols::Dictionaries<Instruments = I>,
+        P: ProjectEngine + 'static;
+}
+
+impl<W, I, D, P>
+    From<(
+        &mut OrdinaryRegistration,
+        LanguageName,
+        LanguageBuild,
+        NumberedWalk<W, I, D>,
+        P,
+    )> for RegistrationService<W, I, D, P>
+where
+    I: Instruments,
+    W: WalkUseCase<Instruments = I>,
+{
+    fn from(
+        (_, name, build, walk, project): (
+            &mut OrdinaryRegistration,
+            LanguageName,
+            LanguageBuild,
+            NumberedWalk<W, I, D>,
+            P,
+        ),
+    ) -> Self {
+        Self {
+            name,
+            build,
+            walk,
+            project,
+        }
+    }
+}
+
+impl<W, I, D, P> RegistrationServicePort for RegistrationService<W, I, D, P>
+where
+    W: WalkUseCase<Instruments = I>,
+    I: Instruments,
+    D: ryo_symbols::Dictionaries<Instruments = I>,
+    P: ProjectEngine + 'static,
+{
+    type Registered = LanguageConnection<I>;
+
+    fn register(self) -> Self::Registered {
+        self.walk
+            .into_connection(self.name, self.build, self.project)
+    }
+}
 
 impl<W, I, D> NumberedWalk<W, I, D>
 where

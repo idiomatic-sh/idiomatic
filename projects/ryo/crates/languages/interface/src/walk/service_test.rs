@@ -220,22 +220,50 @@ impl ProjectUseCase for StubProjectUseCase {
 }
 
 struct RecordingRegistrar;
+
+struct RecordedLanguage(LanguageName, LanguageBuild);
+
 impl<I: Instruments> LanguageRegistration<I> for RecordingRegistrar {
     type Registered = (LanguageName, LanguageBuild);
-
-    fn register<W, P, D>(
-        &mut self,
-        name: LanguageName,
-        build: LanguageBuild,
-        _walk: NumberedWalk<W, I, D>,
-        _project: P,
-    ) -> Self::Registered
+    type Pending<'a, W, P, D>
+        = RecordedLanguage
     where
+        Self: 'a,
         W: WalkUseCase<Instruments = I>,
         D: crate::Dictionaries<Instruments = I>,
-        P: ProjectEngine + 'static,
-    {
-        (name, build)
+        P: ProjectEngine + 'static;
+}
+
+impl<I, W, P, D>
+    From<(
+        &mut RecordingRegistrar,
+        LanguageName,
+        LanguageBuild,
+        NumberedWalk<W, I, D>,
+        P,
+    )> for RecordedLanguage
+where
+    I: Instruments,
+    W: WalkUseCase<Instruments = I>,
+{
+    fn from(
+        (_, name, build, _, _): (
+            &mut RecordingRegistrar,
+            LanguageName,
+            LanguageBuild,
+            NumberedWalk<W, I, D>,
+            P,
+        ),
+    ) -> Self {
+        Self(name, build)
+    }
+}
+
+impl crate::RegistrationServicePort for RecordedLanguage {
+    type Registered = (LanguageName, LanguageBuild);
+
+    fn register(self) -> Self::Registered {
+        (self.0, self.1)
     }
 }
 

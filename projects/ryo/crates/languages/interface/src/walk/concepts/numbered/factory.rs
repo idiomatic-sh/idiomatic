@@ -1,0 +1,25 @@
+//! Bind one checked walk and project to the caller's registration policy.
+
+use crate::walk::interface::WalkUseCase;
+use crate::{
+    Dictionaries, Instruments, LanguageBuild, LanguageName, LanguageRegistration, NumberedWalk,
+    ProjectEngine, RegistrationServicePort,
+};
+
+/// Prepare one registration without publishing the language.
+pub(crate) fn new<I, R, W, P, D>(
+    registrar: &mut R,
+    name: LanguageName,
+    build: LanguageBuild,
+    walk: NumberedWalk<W, I, D>,
+    project: P,
+) -> impl RegistrationServicePort<Registered = R::Registered>
+where
+    I: Instruments,
+    R: LanguageRegistration<I>,
+    W: WalkUseCase<Instruments = I>,
+    D: Dictionaries<Instruments = I>,
+    P: ProjectEngine + 'static,
+{
+    R::Pending::from((registrar, name, build, walk, project))
+}

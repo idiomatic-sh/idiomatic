@@ -325,7 +325,7 @@ macro_rules! link {
             let instruments = $instruments;
             $crate::NumberedWalk::new($walk, dictionaries, ::core::clone::Clone::clone(&instruments)).map(
                 |walk| {
-                    $crate::LanguageRegistration::register(
+                    $crate::RegistrationServicePort::register($crate::factory::new(
                         $registrar,
                         $crate::LanguageName::from(::std::string::ToString::to_string(&$name)),
                         $crate::LanguageBuild::from(::std::string::ToString::to_string(
@@ -333,32 +333,13 @@ macro_rules! link {
                         )),
                         walk,
                         $crate::link!(@project $project, instruments $(, $plan)?),
-                    )
+                    ))
                 },
             )
         }
     };
     ($name:expr, walk: $walk:expr, project: $project:expr, $(manifests: $plan:ty,)? dictionaries: $dictionaries:expr, instruments: $instruments:expr $(,)?) => {
         {
-            struct OrdinaryRegistration;
-            impl<I: $crate::Instruments> $crate::LanguageRegistration<I> for OrdinaryRegistration {
-                type Registered = $crate::LanguageConnection<I>;
-
-                fn register<W, P, D>(
-                    &mut self,
-                    name: $crate::LanguageName,
-                    build: $crate::LanguageBuild,
-                    walk: $crate::NumberedWalk<W, I, D>,
-                    project: P,
-                ) -> Self::Registered
-                where
-                    W: $crate::walk::interface::WalkUseCase<Instruments=I>,
-                    D: $crate::Dictionaries<Instruments=I>,
-                    P: $crate::ProjectEngine + 'static,
-                {
-                    walk.into_connection(name, build, project)
-                }
-            }
             $crate::link!(
                 $name,
                 walk: $walk,
@@ -366,7 +347,7 @@ macro_rules! link {
                 $(manifests: $plan,)?
                 dictionaries: $dictionaries,
                 instruments: $instruments,
-                register: &mut OrdinaryRegistration,
+                register: &mut $crate::OrdinaryRegistration,
             )
         }
     };
