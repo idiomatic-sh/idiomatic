@@ -1,7 +1,8 @@
 //! Replay typed query checks (accepted corpus queries and a type-mismatch refusal) via `judge`.
 
 use crate::builder::matches_rows;
-use crate::suites::kind_check::{Environment, PrepSyntaxEnv, expected_lines, load_inputs, service};
+use crate::fixtures::{Environment, service};
+use crate::suites::kind_check::{PrepSyntaxEnv, expected_lines, load_inputs};
 use instrumentation::{Instruments, Off};
 use ryo_operators::OperatorCatalogService;
 use ryo_plan::{JudgedQuery, Lower as _, LowerService, PlanError};

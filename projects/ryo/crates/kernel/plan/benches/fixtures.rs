@@ -1,19 +1,26 @@
 //! Construct plan replay inputs and independent counterexamples.
-use crate::{FixtureCalls, FixtureExpansion, FixtureParsers};
+use instrumentation::{Instruments, Off};
 use ryo_operators::{
     CaptureSeparator, ConstantEntry, ConstantEntryKey, EdgeKeys, LiteralText, OperatorCall,
     OperatorLookup, OperatorName, OptionalColumn, PlanConstant, PlanNumber, WholeNumber,
 };
+use ryo_operators::{CompareService, OperatorCatalogService};
+use ryo_plan::lower::service::LowerEnv;
+use ryo_plan::partition::service::PartitionService;
+use ryo_plan::passes::service::PassesService;
 use ryo_plan::{
     ArgKey, ArgKeyRef, ArgumentsService, BuildOperatorCall as _, BuildTextCall as _,
     DeduplicateArguments as _, GivenArgs, LoweredArg, LoweredArgValue, OperatorSpelling,
     OperatorsService, ParseArguments as _, ParseCaptures as _, ParsersService, PlanLoweringError,
     ReadArguments as _, TextOpsService,
 };
+use ryo_plan::{LowerParts, LowerService};
+use ryo_relations::{CatalogService, DescriptionService, TermsService};
 use ryo_replay::RecordingKit;
 use ryo_replay::ReplayError;
 use ryo_ryoql::Argument;
 use ryo_table::ColumnName;
+use std::marker::PhantomData;
 
 /// Change one placement, keeping the scope counts, rule identities and rows intact.
 pub(crate) fn change_cut(row: &mut String) -> Result<(), ReplayError> {
@@ -65,10 +72,78 @@ pub(crate) fn change_merged_nodes(rows: &mut [String]) -> Result<(), ReplayError
     Ok(())
 }
 
+// Unit tests, contracts and replays mirror this wiring so each target selects its recorder.
+/// Structured argument parser selected for these fixtures.
+type FixtureParsers<I> = ParsersService<ArgumentsService<I>, I>;
+
+/// Operator builders sharing the fixture's recorder.
+type FixtureCalls<I> = OperatorsService<
+    ArgumentsService<I>,
+    FixtureParsers<I>,
+    TextOpsService<ArgumentsService<I>, FixtureParsers<I>, I>,
+    I,
+>;
+
+/// Plan expansion selected for these fixtures.
+type FixtureExpansion<I> = ryo_plan::ExpansionService<
+    CatalogService,
+    OperatorCatalogService<Off>,
+    ArgumentsService<I>,
+    FixtureCalls<I>,
+    I,
+>;
+
+/// Concrete [`LowerEnv`] wiring real domain collaborators over `I`.
+pub(crate) struct Environment<I>(PhantomData<I>);
+
+impl<I> LowerEnv for Environment<I>
+where
+    I: Instruments,
+{
+    type Catalog = CatalogService;
+    type Operators = OperatorCatalogService<Off>;
+    type Expand = FixtureExpansion<I>;
+    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, I>;
+    type Typing = ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, I>;
+    type Passes = PassesService<I>;
+    type Partition = PartitionService<I>;
+    type Instruments = I;
+}
+
+/// Construct the production [`LowerService`] over the supplied measuring kit.
+pub(crate) fn service<I>(kit: I) -> LowerService<Environment<I>>
+where
+    I: Instruments,
+{
+    LowerService::new(LowerParts {
+        catalog: CatalogService,
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        expand: build_expansion(
+            CatalogService,
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            kit.clone(),
+        ),
+        kind_check: ryo_plan::KindCheckService::new(
+            CatalogService,
+            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            kit.clone(),
+        ),
+        typing: ryo_plan::TypingService::new(
+            CatalogService,
+            DescriptionService,
+            TermsService,
+            kit.clone(),
+        ),
+        passes: PassesService::new(kit.clone()),
+        partition: PartitionService::new(kit.clone()),
+        instruments: kit,
+    })
+}
+
 /// Wire the row parser and text builder to the same argument policy.
 fn operator_calls<I>(arguments: ArgumentsService<I>, kit: I) -> FixtureCalls<I>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     let parsers = ParsersService::new(arguments.clone(), kit.clone());
     let text = TextOpsService::new(arguments.clone(), parsers.clone(), kit.clone());
@@ -77,12 +152,12 @@ where
 
 /// Build the fixture expander with the selected instruments.
 pub(crate) fn build_expansion<I>(
-    catalog: ryo_relations::CatalogService,
-    operators: ryo_operators::OperatorCatalogService<instrumentation::Off>,
+    catalog: CatalogService,
+    operators: OperatorCatalogService<Off>,
     kit: I,
 ) -> FixtureExpansion<I>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     let arguments = ArgumentsService::new(kit.clone());
     let calls = operator_calls(arguments.clone(), kit.clone());

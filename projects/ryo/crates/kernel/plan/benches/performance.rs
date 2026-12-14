@@ -7,32 +7,10 @@ mod fixtures;
 /// Isolated benchmark and replay suites per concept.
 mod suites;
 
-use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use std::io::{self, Write as _};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use suites::lower::BASE_INPUTS;
-
-// Unit tests, contracts and replays mirror this wiring so each target selects its recorder.
-/// Structured argument parser selected for these fixtures.
-type FixtureParsers<I> = ParsersService<ArgumentsService<I>, I>;
-
-/// Operator builders sharing the fixture's recorder.
-type FixtureCalls<I> = OperatorsService<
-    ArgumentsService<I>,
-    FixtureParsers<I>,
-    TextOpsService<ArgumentsService<I>, FixtureParsers<I>, I>,
-    I,
->;
-
-/// Plan expansion selected for these fixtures.
-type FixtureExpansion<I> = ryo_plan::ExpansionService<
-    ryo_relations::CatalogService,
-    ryo_operators::OperatorCatalogService<instrumentation::Off>,
-    ArgumentsService<I>,
-    FixtureCalls<I>,
-    I,
->;
 
 /// Public plan operations measured in Divan growth benchmarks.
 const SUBJECTS: &[&str] = &["lower", "logical", "judge", "passes_mark", "partition_cut"];

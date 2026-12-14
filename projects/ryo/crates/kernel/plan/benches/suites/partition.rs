@@ -2,8 +2,9 @@
 
 use crate::builder::matches_rows;
 use crate::builder::partition_rows;
+use crate::fixtures::service;
 use crate::suites::kind_check::{
-    CorpusInputs, control_inputs, default_inputs, expected_lines, load_inputs, service,
+    CorpusInputs, control_inputs, default_inputs, expected_lines, load_inputs,
 };
 use crate::suites::lower::{
     LowerInput, LowerReplay, PrimaryExpected, prepare_primary, verify_primary,
@@ -50,7 +51,7 @@ struct UnpackEnv;
 impl LowerEnv for UnpackEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
-    type Expand = crate::FixtureExpansion<Off>;
+    type Expand = <crate::fixtures::Environment<Off> as LowerEnv>::Expand;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
     type Typing = ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, Off>;
     type Passes = PassesService<Off>;

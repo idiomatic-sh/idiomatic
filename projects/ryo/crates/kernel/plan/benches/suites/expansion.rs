@@ -2,7 +2,8 @@
 
 use crate::builder::matches_rows;
 use crate::builder::{relation_rows, verify_scan};
-use crate::suites::kind_check::{CorpusInputs, Environment, expected_lines, load_inputs, service};
+use crate::fixtures::{Environment, service};
+use crate::suites::kind_check::{CorpusInputs, expected_lines, load_inputs};
 use instrumentation::{Instruments, Off};
 use ryo_operators::OperatorCatalogService;
 use ryo_plan::{Lower as _, LowerRequest, LowerService, Plan, RelationSource, RuleEmit};
@@ -83,9 +84,9 @@ where
 pub(crate) struct ExpandPackReplay;
 
 /// The pack, both roots, and their linked modules are prepared before timing.
-pub(crate) struct PackInput<I> {
+pub(crate) struct PackInput<I: Instruments> {
     /// Public expansion service with the selected recorder.
-    expander: crate::FixtureExpansion<I>,
+    expander: <Environment<I> as ryo_plan::lower::service::LowerEnv>::Expand,
     /// Corpus declarations and compiled modules.
     inputs: CorpusInputs,
 }

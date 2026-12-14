@@ -2,9 +2,8 @@
 
 use crate::builder::matches_rows;
 use crate::builder::{build_worker_rules, lower_rows, verify_scan};
-use crate::suites::kind_check::{
-    CorpusInputs, Environment, default_inputs, expected_lines, load_inputs, service, text,
-};
+use crate::fixtures::{Environment, service};
+use crate::suites::kind_check::{CorpusInputs, default_inputs, expected_lines, load_inputs, text};
 use crate::suites::typing::check_queries;
 use instrumentation::{Instruments, Off};
 use ryo_operators::PlanNodeId;

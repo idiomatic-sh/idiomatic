@@ -1,19 +1,14 @@
 //! Restore multi-corpus inputs, construct lowering services, and replay syntax kind vocabulary checks.
 
 use crate::builder::matches_rows;
+use crate::fixtures::{Environment, service};
 use instrumentation::{Instruments, Off};
-use ryo_operators::{CompareService, OperatorCatalogService, RuleOrdinal};
-use ryo_plan::lower::service::LowerEnv;
-use ryo_plan::partition::service::PartitionService;
-use ryo_plan::passes::service::PassesService;
+use ryo_operators::RuleOrdinal;
 use ryo_plan::{
-    DeclaredShape, Lower as _, LowerParts, LowerRequest, LowerService, PackPrograms, PackRule,
-    Plan, PlanError, RuleContext, RuleId, RuleRole, WrittenText,
+    DeclaredShape, Lower as _, LowerRequest, LowerService, PackPrograms, PackRule, Plan, PlanError,
+    RuleContext, RuleId, RuleRole, WrittenText,
 };
-use ryo_relations::{
-    CatalogService, DescriptionService, KindVocabularies, KindVocabulary, KindWord, LanguageName,
-    TermsService,
-};
+use ryo_relations::{KindVocabularies, KindVocabulary, KindWord, LanguageName};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::syntax::service::{
     query_module_catalog_try_new, query_module_source_try_new, with_modules,
@@ -55,23 +50,6 @@ pub(crate) struct CorpusInputs {
     pub requests: Vec<QueryRequest>,
 }
 
-/// Concrete [`LowerEnv`] wiring real domain collaborators over `I`.
-pub(crate) struct Environment<I>(PhantomData<I>);
-
-impl<I> LowerEnv for Environment<I>
-where
-    I: Instruments,
-{
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Off>;
-    type Expand = crate::FixtureExpansion<I>;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, I>;
-    type Typing = ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, I>;
-    type Passes = PassesService<I>;
-    type Partition = PartitionService<I>;
-    type Instruments = I;
-}
-
 /// Syntax environment with zero-cost instrumentation for fixture preparation.
 pub(crate) struct PrepSyntaxEnv;
 
@@ -89,36 +67,6 @@ impl SyntaxEnv for PrepSyntaxEnv {
         Self::Instruments,
     >;
     type Instruments = Off;
-}
-
-/// Construct the production [`LowerService`] over the supplied measuring kit.
-pub(crate) fn service<I>(kit: I) -> LowerService<Environment<I>>
-where
-    I: Instruments,
-{
-    LowerService::new(LowerParts {
-        catalog: CatalogService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-        expand: crate::fixtures::build_expansion(
-            CatalogService,
-            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-            kit.clone(),
-        ),
-        kind_check: ryo_plan::KindCheckService::new(
-            CatalogService,
-            CompareService::new(ryo_operators::FunctionItems::all(), Off),
-            kit.clone(),
-        ),
-        typing: ryo_plan::TypingService::new(
-            CatalogService,
-            DescriptionService,
-            TermsService,
-            kit.clone(),
-        ),
-        passes: PassesService::new(kit.clone()),
-        partition: PartitionService::new(kit.clone()),
-        instruments: kit,
-    })
 }
 
 /// Load a module catalog from a tab-separated inventory file, or `-` for empty.
