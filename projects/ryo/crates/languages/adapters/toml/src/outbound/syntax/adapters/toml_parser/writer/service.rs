@@ -1,19 +1,21 @@
 //! The writer of the adapter: converts `toml_parser` events into tree sink operations while reusing scratch buffers.
 
 use super::super::constants::{DIGIT_SEPARATOR, FALSE_TEXT, NESTING, TRUE_TEXT};
-use super::super::schemas::{reports, scalar_kind};
-use super::super::types::{DecodeOutcome, Decoding, Opened, TableReadPhase, TokenPart};
+use super::super::schemas::{event_kind, reports, scalar_kind, string_kind};
+use super::super::types::{DecodeOutcome, Decoding, TableReadPhase, TokenPart};
 use super::super::types::{ParsedEvents, TomlPasses, TomlText};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{DecodeBuffer, DecodedSlice, DigitBuffer, HeldSpace};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
+use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{ByteSlice, Trees};
 use ryo_language::{Count, Offset};
 use std::fmt::{Debug, Display, Formatter, Write as _};
 use toml_parser::decoder::{Encoding, ScalarKind};
-use toml_parser::parser::parse_document;
+use toml_parser::lexer::{Token as Lexeme, TokenKind};
+use toml_parser::parser::{Event, EventKind, RecursionGuard, parse_document};
 use toml_parser::{ParseError, Raw, Source, Span};
 
 /// A tree the writer writes the parser's events into. Every byte before its end is in one token: the text no event spans is
@@ -48,55 +50,139 @@ pub(in super::super) fn offset(index: Count) -> Offset {
 }
 
 /// Where a span of the parser starts.
-pub(in super::super) fn start_of(span: Span) -> Offset {
+fn start_of(span: Span) -> Offset {
     offset(Count::from(span.start()))
 }
 
 /// Where a span of the parser ends.
-pub(in super::super) fn end_of(span: Span) -> Offset {
+fn end_of(span: Span) -> Offset {
     offset(Count::from(span.end()))
 }
 
 /// The receiver of the parser's events: it writes them into the file tree as nodes and tokens.
-pub(in super::super) struct EventWriter<'s, 'b, T: TreeSink> {
+struct EventWriter<'s, 'b, T: TreeSink> {
     /// The tree, and where its last token ends.
-    pub(in super::super) tree: T,
+    tree: T,
     /// The text parsed, which an unquoted scalar's bytes are read from to decode it.
-    pub(in super::super) source: Source<'s>,
+    source: Source<'s>,
     /// The constructs open, the document first.
-    pub(in super::super) open: &'b mut Vec<Kind>,
+    open: &'b mut Vec<Kind>,
     /// White space and text the parser could not read, met after a part of a key.
-    pub(in super::super) held: &'b mut Vec<HeldSpace>,
+    held: &'b mut Vec<HeldSpace>,
     /// Whether a header is being read, so a key opens no key-value.
-    pub(in super::super) reading: TableReadPhase,
+    reading: TableReadPhase,
     /// An empty token that waits for the next one.
-    pub(in super::super) empty: Option<HeldSpace>,
+    empty: Option<HeldSpace>,
     /// How many arrays and inline tables are open.
-    pub(in super::super) depth: Count,
+    depth: Count,
     /// How many the parser was told not to open, whose closing it still gives.
-    pub(in super::super) refused: Count,
+    refused: Count,
     /// The text the decoder writes into, reused across files.
-    pub(in super::super) decode_buf: &'b mut DecodeBuffer,
+    decode_buf: &'b mut DecodeBuffer,
     /// Reusable buffer for formatting scalar digits without separators.
-    pub(in super::super) digit_buf: &'b mut DigitBuffer,
+    digit_buf: &'b mut DigitBuffer,
     /// What the library's decoder refused, which its recoverable parse leaves to the value's reader.
-    pub(in super::super) refusals: Vec<ParseError>,
+    refusals: Vec<ParseError>,
 }
 
 impl<T: TreeSink> EventWriter<'_, '_, T> {
+    /// Consume one parser event immediately, without collecting an intermediate list.
+    fn receive(&mut self, event: Event) {
+        let span = event.span();
+        let encoding = event.encoding();
+        let kind = event.kind();
+        match kind {
+            EventKind::StdTableOpen => {
+                self.header(Kind::Node(Node::StdTable), event_kind(kind), span);
+            }
+            EventKind::StdTableClose | EventKind::ArrayTableClose => {
+                self.header_closed(event_kind(kind), span);
+            }
+            EventKind::ArrayTableOpen => {
+                self.header(Kind::Node(Node::ArrayTable), event_kind(kind), span);
+            }
+            EventKind::InlineTableOpen => {
+                self.nest(Kind::Node(Node::InlineTable), event_kind(kind), span);
+            }
+            EventKind::InlineTableClose => {
+                self.unnest(Kind::Node(Node::InlineTable), event_kind(kind), span);
+            }
+            EventKind::ArrayOpen => {
+                self.nest(Kind::Node(Node::Array), event_kind(kind), span);
+            }
+            EventKind::ArrayClose => {
+                self.unnest(Kind::Node(Node::Array), event_kind(kind), span);
+            }
+            EventKind::SimpleKey => {
+                let Decoding { said, .. } = self.decode(span, encoding, TokenPart::Key);
+                if self.top() == Kind::Node(Node::Key) {
+                    self.release();
+                } else if self.reading == TableReadPhase::Header {
+                    self.enter(Kind::Node(Node::Key), start_of(span));
+                } else {
+                    self.enter(Kind::Node(Node::Keyval), start_of(span));
+                    self.enter(Kind::Node(Node::Key), start_of(span));
+                }
+                match encoding {
+                    Some(quoted) => self.decoded(string_kind(quoted), span, said),
+                    None => self.token(event_kind(kind), span),
+                }
+            }
+            EventKind::KeySep => {
+                self.release();
+                self.token(event_kind(kind), span);
+            }
+            EventKind::KeyValSep => {
+                if self.top() == Kind::Node(Node::Key) {
+                    self.leave();
+                }
+                self.release();
+                self.token(event_kind(kind), span);
+            }
+            EventKind::Scalar => {
+                let Decoding { classified, said } = self.decode(span, encoding, TokenPart::Value);
+                // A value left out is an empty scalar to the parser: it is no value.
+                if span.is_empty() {
+                    self.token(Kind::Extra(Extra::Error), span);
+                } else if let Some(quoted) = encoding {
+                    self.decoded(string_kind(quoted), span, said);
+                } else {
+                    self.scalar_value(classified, span, said);
+                }
+                self.value_ended();
+            }
+            EventKind::ValueSep => {
+                self.close_entry();
+                let separator = if self.top() == Kind::Node(Node::InlineTable) {
+                    Token::InlineTableSep
+                } else {
+                    Token::ArraySep
+                };
+                self.token(Kind::Token(separator), span);
+            }
+            EventKind::Whitespace | EventKind::Error => {
+                self.trivia(event_kind(kind), span);
+            }
+            EventKind::Comment | EventKind::Newline => {
+                self.close_entry();
+                self.token(event_kind(kind), span);
+            }
+        }
+    }
+
     /// The kind of the innermost construct open: the document when none other is.
-    pub(in super::super) fn top(&self) -> Kind {
+    fn top(&self) -> Kind {
         self.open.last().copied().unwrap_or(Kind::Node(Node::Toml))
     }
 
     /// Opens a construct at `at`, after any text before it the parser gave no event for: that text is not the construct's.
-    pub(in super::super) fn enter(&mut self, kind: Kind, at: Offset) {
+    fn enter(&mut self, kind: Kind, at: Offset) {
         self.tree.enter(kind, at);
         self.open.push(kind);
     }
 
     /// Closes the innermost construct open, after the tokens it holds; the document stays open.
-    pub(in super::super) fn leave(&mut self) {
+    fn leave(&mut self) {
         self.flush();
         if self.open.len() > 1 {
             let _: Option<Kind> = self.open.pop();
@@ -105,7 +191,7 @@ impl<T: TreeSink> EventWriter<'_, '_, T> {
     }
 
     /// Writes a token of `kind` over `span`.
-    pub(in super::super) fn token(&mut self, kind: Kind, span: Span) {
+    fn token(&mut self, kind: Kind, span: Span) {
         self.write(HeldSpace {
             kind,
             start: start_of(span),
@@ -116,7 +202,7 @@ impl<T: TreeSink> EventWriter<'_, '_, T> {
     /// Writes a token. The parser stands in for what is missing (a closing bracket) with an empty token where it noticed, and may
     /// give the text it could not read there afterwards: an empty token waits for the next one, so the tokens are written in the
     /// order of the file.
-    pub(in super::super) fn write(&mut self, token: HeldSpace) {
+    fn write(&mut self, token: HeldSpace) {
         if token.start == token.end {
             self.flush();
             self.empty = Some(token);
@@ -131,7 +217,7 @@ impl<T: TreeSink> EventWriter<'_, '_, T> {
     }
 
     /// Writes the empty token that waits, where the tree has got to.
-    pub(in super::super) fn flush(&mut self) {
+    fn flush(&mut self) {
         if let Some(mut empty) = self.empty.take() {
             empty.start = empty.start.max(self.tree.end());
             empty.end = empty.start;
@@ -140,12 +226,12 @@ impl<T: TreeSink> EventWriter<'_, '_, T> {
     }
 
     /// Writes a token, and before it any text the parser gave no event for.
-    pub(in super::super) fn put(&mut self, token: HeldSpace) {
+    fn put(&mut self, token: HeldSpace) {
         self.tree.token(token.kind, token.start, token.end);
     }
 
     /// Writes the white space and comments held after a part of a key.
-    pub(in super::super) fn release(&mut self) {
+    fn release(&mut self) {
         let count = self.held.len();
         for index in 0..count {
             if let Some(each) = self.held.get(index).copied() {
@@ -156,7 +242,7 @@ impl<T: TreeSink> EventWriter<'_, '_, T> {
     }
 
     /// Closes the key, and the key-value it is in, when the line or the entry ends before its value.
-    pub(in super::super) fn close_entry(&mut self) {
+    fn close_entry(&mut self) {
         if self.top() == Kind::Node(Node::Key) {
             self.leave();
             self.release();
@@ -167,7 +253,7 @@ impl<T: TreeSink> EventWriter<'_, '_, T> {
     }
 
     /// Closes everything below the document.
-    pub(in super::super) fn close_all(&mut self) {
+    fn close_all(&mut self) {
         self.release();
         while self.open.len() > 1 {
             self.leave();
@@ -175,14 +261,14 @@ impl<T: TreeSink> EventWriter<'_, '_, T> {
     }
 
     /// Closes the key-value whose value has just ended.
-    pub(in super::super) fn value_ended(&mut self) {
+    fn value_ended(&mut self) {
         if self.top() == Kind::Node(Node::Keyval) {
             self.leave();
         }
     }
 
     /// Writes white space or text the parser could not read, or holds it when it comes after a part of a key, whose key may go on.
-    pub(in super::super) fn trivia(&mut self, kind: Kind, span: Span) {
+    fn trivia(&mut self, kind: Kind, span: Span) {
         if self.top() == Kind::Node(Node::Key) {
             self.held.push(HeldSpace {
                 kind,
@@ -195,7 +281,7 @@ impl<T: TreeSink> EventWriter<'_, '_, T> {
     }
 
     /// Opens a header of `kind` at its `bracket`, closing every construct open before it.
-    pub(in super::super) fn header(&mut self, kind: Kind, bracket: Kind, span: Span) {
+    fn header(&mut self, kind: Kind, bracket: Kind, span: Span) {
         self.close_all();
         self.enter(kind, start_of(span));
         self.token(bracket, span);
@@ -203,7 +289,7 @@ impl<T: TreeSink> EventWriter<'_, '_, T> {
     }
 
     /// Writes the bracket of `kind` that ends a header, after closing its key.
-    pub(in super::super) fn header_closed(&mut self, kind: Kind, span: Span) {
+    fn header_closed(&mut self, kind: Kind, span: Span) {
         if self.top() == Kind::Node(Node::Key) {
             self.leave();
         }
@@ -213,21 +299,20 @@ impl<T: TreeSink> EventWriter<'_, '_, T> {
     }
 
     /// Opens an array or an inline table, or, past the nesting the library reads, writes its opening as text the parser could not
-    /// read and tells the parser to stop.
-    pub(in super::super) fn nest(&mut self, kind: Kind, bracket: Kind, span: Span) -> Opened {
+    /// read. The parser guard skips its contents.
+    fn nest(&mut self, kind: Kind, bracket: Kind, span: Span) {
         if usize::from(self.depth) >= usize::from(NESTING) {
             self.refused = Count::from(usize::from(self.refused).saturating_add(1));
             self.token(Kind::Extra(Extra::Error), span);
-            return Opened::Refused;
+            return;
         }
         self.depth = Count::from(usize::from(self.depth).saturating_add(1));
         self.enter(kind, start_of(span));
         self.token(bracket, span);
-        Opened::Opened
     }
 
     /// Closes an array or an inline table.
-    pub(in super::super) fn unnest(&mut self, kind: Kind, bracket: Kind, span: Span) {
+    fn unnest(&mut self, kind: Kind, bracket: Kind, span: Span) {
         if usize::from(self.refused) > 0 {
             self.refused = Count::from(usize::from(self.refused).saturating_sub(1));
             self.token(Kind::Extra(Extra::Error), span);
@@ -243,12 +328,7 @@ impl<T: TreeSink> EventWriter<'_, '_, T> {
     }
 
     /// Decodes the key or string of `span` with the library's decoder, and records what it decoded when it read it cleanly.
-    pub(in super::super) fn decode(
-        &mut self,
-        span: Span,
-        encoding: Option<Encoding>,
-        part: TokenPart,
-    ) -> Decoding {
+    fn decode(&mut self, span: Span, encoding: Option<Encoding>, part: TokenPart) -> Decoding {
         let text = self
             .source
             .input()
@@ -272,7 +352,7 @@ impl<T: TreeSink> EventWriter<'_, '_, T> {
     }
 
     /// Writes the token of a quoted key or string the decoder read cleanly, with the text it decoded, or else as a plain token.
-    pub(in super::super) fn decoded(&mut self, kind: Kind, span: Span, said: DecodeOutcome) {
+    fn decoded(&mut self, kind: Kind, span: Span, said: DecodeOutcome) {
         if said == DecodeOutcome::Refused || span.is_empty() {
             self.token(kind, span);
             return;
@@ -292,12 +372,7 @@ impl<T: TreeSink> EventWriter<'_, '_, T> {
     /// crate reads them (`i64::from_str_radix`), the float in the shortest decimal form that reads back as it, from its digits without
     /// their underscores as the `toml` crate reads them, and the date-time as RFC 3339 writes it, as `toml_datetime` reads and writes
     /// it; an integer past the range TOML allows, a scalar the library does not read, and a string, as a plain token.
-    pub(in super::super) fn scalar_value(
-        &mut self,
-        classified: ScalarKind,
-        span: Span,
-        said: DecodeOutcome,
-    ) {
+    fn scalar_value(&mut self, classified: ScalarKind, span: Span, said: DecodeOutcome) {
         let kind = scalar_kind(classified);
         if said != DecodeOutcome::Clean {
             self.token(kind, span);
@@ -357,6 +432,36 @@ impl<T: TreeSink> EventWriter<'_, '_, T> {
             self.token(kind, span);
         }
     }
+}
+
+/// The parser guard limits dotted key parts as well as recursive values. Keys are
+/// flat in the syntax tree. Recover just their dots and spelling from the lexer
+/// when the guard reports the rest of a long key as errors.
+fn key_event(tokens: &[Lexeme], previous: EventKind, event: Event) -> Event {
+    let span = event.span();
+    let Ok(index) = tokens.binary_search_by_key(&span.start(), |token| token.span().start()) else {
+        return event;
+    };
+    let Some(token) = tokens.get(index).filter(|token| token.span() == span) else {
+        return event;
+    };
+    let kind = if previous == EventKind::SimpleKey && token.kind() == TokenKind::Dot {
+        EventKind::KeySep
+    } else if matches!(
+        previous,
+        EventKind::KeySep
+            | EventKind::Newline
+            | EventKind::StdTableOpen
+            | EventKind::ArrayTableOpen
+            | EventKind::InlineTableOpen
+            | EventKind::ValueSep
+    ) && (token.kind() == TokenKind::Atom || token.kind().encoding().is_some())
+    {
+        EventKind::SimpleKey
+    } else {
+        return event;
+    };
+    Event::new_unchecked(kind, token.kind().encoding(), span)
 }
 
 /// Drive the event writer for a complete TOML source.
@@ -419,7 +524,32 @@ impl<I: ryo_language::Instruments, S: Trees> ParseEvents for TomlPasses<I, S> {
             refusals: Vec::new(),
         };
         // The event pass builds the tree; what it reports, the recoverable parse below reports too, with what it means.
-        parse_document(&tokens, &mut writer, &mut |_: ParseError| {});
+        // The guard counts key parts until an equals sign or a header close, even
+        // across a malformed line. Only recover tokens in a real key position.
+        let mut key_parts = 0_usize;
+        let mut previous = EventKind::Newline;
+        let mut receive = |event: Event| {
+            if event.kind() == EventKind::SimpleKey {
+                key_parts = key_parts.saturating_add(1);
+            }
+            if matches!(
+                event.kind(),
+                EventKind::KeyValSep | EventKind::StdTableClose | EventKind::ArrayTableClose
+            ) {
+                key_parts = 0;
+            }
+            let next = if event.kind() == EventKind::Error && key_parts > usize::from(NESTING) {
+                key_event(&tokens, previous, event)
+            } else {
+                event
+            };
+            if next.kind() != EventKind::Whitespace {
+                previous = next.kind();
+            }
+            writer.receive(next);
+        };
+        let mut guard = RecursionGuard::new(&mut receive, u32::from(NESTING));
+        parse_document(&tokens, &mut guard, &mut |_: ParseError| {});
         writer.close_all();
         writer.flush();
         writer.tree.finish(offset(Count::from(text.0.len())));

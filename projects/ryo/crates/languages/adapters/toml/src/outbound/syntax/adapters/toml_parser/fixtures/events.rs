@@ -9,8 +9,9 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::Offset;
 use toml_parser::decoder::{Encoding, ScalarKind};
-use toml_parser::parser::{EventReceiver, parse_document};
-use toml_parser::{ErrorSink, ParseError, Raw, Source, Span};
+use toml_parser::lexer::TokenKind;
+use toml_parser::parser::{Event, EventKind, RecursionGuard, parse_document, parse_key};
+use toml_parser::{ParseError, Raw, Source, Span};
 
 /// Maximum nesting depth for arrays and inline tables, matching the `toml` crate.
 const MAX_NESTING: usize = 80;
@@ -102,18 +103,16 @@ impl Recorder<'_> {
         });
     }
 
-    /// Opens an array or an inline table of `kind` at its `bracket`, unless the nesting limit refuses it: whether the parser
-    /// goes on into it.
-    fn open(&mut self, kind: Kind, bracket: Kind, span: Span) -> bool {
+    /// Opens an array or an inline table of `kind` at its `bracket`, unless the nesting limit refuses it.
+    fn open(&mut self, kind: Kind, bracket: Kind, span: Span) {
         if self.depth >= MAX_NESTING {
             self.refused += 1;
             self.push(Role::Plain, Kind::Extra(Extra::Error), span);
-            return false;
+            return;
         }
         self.depth += 1;
         self.nesting.push(kind);
         self.push(Role::Open(kind), bracket, span);
-        true
     }
 
     /// Closes the innermost array or inline table of `kind` at its `bracket`, or records a refused one's closing as text the
@@ -128,117 +127,105 @@ impl Recorder<'_> {
         let _: Option<Kind> = self.nesting.pop();
         self.push(Role::Close(kind), bracket, span);
     }
-}
-
-impl EventReceiver for Recorder<'_> {
-    fn std_table_open(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.push(
-            Role::HeaderOpen(Kind::Node(Node::StdTable)),
-            Kind::Token(Token::StdTableOpen),
-            span,
-        );
-    }
-
-    fn std_table_close(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.push(Role::HeaderClose, Kind::Token(Token::StdTableClose), span);
-    }
-
-    fn array_table_open(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.push(
-            Role::HeaderOpen(Kind::Node(Node::ArrayTable)),
-            Kind::Token(Token::ArrayTableOpen),
-            span,
-        );
-    }
-
-    fn array_table_close(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.push(Role::HeaderClose, Kind::Token(Token::ArrayTableClose), span);
-    }
-
-    fn inline_table_open(&mut self, span: Span, _error: &mut dyn ErrorSink) -> bool {
-        self.open(
-            Kind::Node(Node::InlineTable),
-            Kind::Token(Token::InlineTableOpen),
-            span,
-        )
-    }
-
-    fn inline_table_close(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.close(
-            Kind::Node(Node::InlineTable),
-            Kind::Token(Token::InlineTableClose),
-            span,
-        );
-    }
-
-    fn array_open(&mut self, span: Span, _error: &mut dyn ErrorSink) -> bool {
-        self.open(Kind::Node(Node::Array), Kind::Token(Token::ArrayOpen), span)
-    }
-
-    fn array_close(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.close(
-            Kind::Node(Node::Array),
-            Kind::Token(Token::ArrayClose),
-            span,
-        );
-    }
-
-    fn simple_key(&mut self, span: Span, encoding: Option<Encoding>, _error: &mut dyn ErrorSink) {
-        let kind = encoding.map_or(Kind::Token(Token::UnquotedKey), string_kind);
-        self.push(Role::KeyPart, kind, span);
-    }
-
-    fn key_sep(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.push(Role::KeyDot, Kind::Token(Token::DotSep), span);
-    }
-
-    fn key_val_sep(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.push(Role::Equals, Kind::Token(Token::KeyvalSep), span);
-    }
-
-    fn scalar(&mut self, span: Span, encoding: Option<Encoding>, _error: &mut dyn ErrorSink) {
-        let kind = match encoding {
-            Some(_) | None if span.is_empty() => Kind::Extra(Extra::Error),
-            Some(quoted) => string_kind(quoted),
-            // The library's decoder classifies an unquoted scalar.
-            None => scalar_kind(
-                Raw::new_unchecked(
-                    self.source
-                        .input()
-                        .get(span.start()..span.end())
-                        .unwrap_or_default(),
-                    None,
+    /// Consume one parser event immediately, without collecting an intermediate list.
+    fn receive(&mut self, event: Event) {
+        let span = event.span();
+        let encoding = event.encoding();
+        match event.kind() {
+            EventKind::StdTableOpen => {
+                self.push(
+                    Role::HeaderOpen(Kind::Node(Node::StdTable)),
+                    Kind::Token(Token::StdTableOpen),
                     span,
-                )
-                .decode_scalar(&mut String::new(), &mut |_: ParseError| {}),
-            ),
-        };
-        self.push(Role::Value, kind, span);
-    }
-
-    fn value_sep(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        let separator = if self.nesting.last() == Some(&Kind::Node(Node::InlineTable)) {
-            Token::InlineTableSep
-        } else {
-            Token::ArraySep
-        };
-        self.push(Role::Ends, Kind::Token(separator), span);
-    }
-
-    fn whitespace(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.push(Role::Plain, Kind::Token(Token::Ws), span);
-    }
-
-    fn comment(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.push(Role::Ends, Kind::Token(Token::Comment), span);
-    }
-
-    fn newline(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.push(Role::Ends, Kind::Token(Token::Newline), span);
-    }
-
-    fn error(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.push(Role::Plain, Kind::Extra(Extra::Error), span);
+                );
+            }
+            EventKind::StdTableClose => {
+                self.push(Role::HeaderClose, Kind::Token(Token::StdTableClose), span);
+            }
+            EventKind::ArrayTableOpen => {
+                self.push(
+                    Role::HeaderOpen(Kind::Node(Node::ArrayTable)),
+                    Kind::Token(Token::ArrayTableOpen),
+                    span,
+                );
+            }
+            EventKind::ArrayTableClose => {
+                self.push(Role::HeaderClose, Kind::Token(Token::ArrayTableClose), span);
+            }
+            EventKind::InlineTableOpen => {
+                self.open(
+                    Kind::Node(Node::InlineTable),
+                    Kind::Token(Token::InlineTableOpen),
+                    span,
+                );
+            }
+            EventKind::InlineTableClose => {
+                self.close(
+                    Kind::Node(Node::InlineTable),
+                    Kind::Token(Token::InlineTableClose),
+                    span,
+                );
+            }
+            EventKind::ArrayOpen => {
+                self.open(Kind::Node(Node::Array), Kind::Token(Token::ArrayOpen), span);
+            }
+            EventKind::ArrayClose => {
+                self.close(
+                    Kind::Node(Node::Array),
+                    Kind::Token(Token::ArrayClose),
+                    span,
+                );
+            }
+            EventKind::SimpleKey => {
+                let kind = encoding.map_or(Kind::Token(Token::UnquotedKey), string_kind);
+                self.push(Role::KeyPart, kind, span);
+            }
+            EventKind::KeySep => {
+                self.push(Role::KeyDot, Kind::Token(Token::DotSep), span);
+            }
+            EventKind::KeyValSep => {
+                self.push(Role::Equals, Kind::Token(Token::KeyvalSep), span);
+            }
+            EventKind::Scalar => {
+                let kind = match encoding {
+                    Some(_) | None if span.is_empty() => Kind::Extra(Extra::Error),
+                    Some(quoted) => string_kind(quoted),
+                    // The library's decoder classifies an unquoted scalar.
+                    None => scalar_kind(
+                        Raw::new_unchecked(
+                            self.source
+                                .input()
+                                .get(span.start()..span.end())
+                                .unwrap_or_default(),
+                            None,
+                            span,
+                        )
+                        .decode_scalar(&mut String::new(), &mut |_: ParseError| {}),
+                    ),
+                };
+                self.push(Role::Value, kind, span);
+            }
+            EventKind::ValueSep => {
+                let separator = if self.nesting.last() == Some(&Kind::Node(Node::InlineTable)) {
+                    Token::InlineTableSep
+                } else {
+                    Token::ArraySep
+                };
+                self.push(Role::Ends, Kind::Token(separator), span);
+            }
+            EventKind::Whitespace => {
+                self.push(Role::Plain, Kind::Token(Token::Ws), span);
+            }
+            EventKind::Comment => {
+                self.push(Role::Ends, Kind::Token(Token::Comment), span);
+            }
+            EventKind::Newline => {
+                self.push(Role::Ends, Kind::Token(Token::Newline), span);
+            }
+            EventKind::Error => {
+                self.push(Role::Plain, Kind::Extra(Extra::Error), span);
+            }
+        }
     }
 }
 
@@ -253,6 +240,52 @@ pub(super) fn events(text: &str) -> Vec<Recorded> {
         refused: 0,
         nesting: Vec::new(),
     };
-    parse_document(&lexed, &mut recorder, &mut |_: ParseError| {});
+    // The fixture can keep a second event stream. Parse long flat keys with
+    // the library's iterative key parser, independently of the writer.
+    let mut parts = 0_usize;
+    let mut keys = std::collections::VecDeque::new();
+    let mut receive = |event: Event| {
+        if event.kind() == EventKind::SimpleKey {
+            parts += 1;
+        }
+        if matches!(
+            event.kind(),
+            EventKind::KeyValSep | EventKind::StdTableClose | EventKind::ArrayTableClose
+        ) {
+            parts = 0;
+        }
+        if parts > MAX_NESTING && matches!(event.kind(), EventKind::SimpleKey | EventKind::Newline)
+        {
+            let start = if event.kind() == EventKind::Newline {
+                event.span().end()
+            } else {
+                event.span().start()
+            };
+            let from = lexed.partition_point(|token| token.span().start() < start);
+            let rest = lexed.get(from..).expect("partition within the input");
+            let length = rest
+                .iter()
+                .take_while(|token| !matches!(token.kind(), TokenKind::Equals | TokenKind::Newline))
+                .count();
+            let tail = rest.get(..length).expect("key ends within the input");
+            keys.clear();
+            parse_key(
+                tail,
+                &mut |part: Event| keys.push_back(part),
+                &mut |_: ParseError| {},
+            );
+        }
+        let next = if keys.front().is_some_and(|part| part.span() == event.span()) {
+            keys.pop_front().unwrap_or(event)
+        } else {
+            event
+        };
+        recorder.receive(next);
+    };
+    let mut guard = RecursionGuard::new(
+        &mut receive,
+        u32::try_from(MAX_NESTING).expect("small limit"),
+    );
+    parse_document(&lexed, &mut guard, &mut |_: ParseError| {});
     recorder.events
 }

@@ -66,6 +66,12 @@ The 98 suppressions include 62 dynamic dispatch sites and four static interface 
 
 Audit shared definitions separately from product placements. The active Rust cache policy names `ryo_kept` and the table copy check queries `ryo_table` directly. Product constraints belong with their owner. The sibling projects still use older CLI and nu-hex versions.
 
+### TOML event dispatch
+
+The adapter consumes parser events through a closure. Its writer, independent test reader and allocation reference no longer declare trait objects. The upstream library still dispatches through its own trait objects. The 17 ignores are gone. The parser guard also restricts long dotted keys. New regression cases check 82 separators, a quoted final part, malformed input followed by another key and recovery after 81 nested inline tables.
+
+The 18 library tests, all-feature Clippy, Asymptote provider and format checks, 24 selected operations and 24 capture audits with wrong-answer controls passed locally. Opus flagged the malformed suffix and fixture mismatch. Both have regression coverage. CI runs separately.
+
 ### Hosted Tastemaker 0.1.6
 
 The [release](https://github.com/idiomatic-sh/idiomatic/releases/tag/idiomatic-sh-tastemaker-v0.1.6) completed. The Linux ARM64 archive matched both the GitHub digest and the published checksums. The installed CLI and all nine tool pins agree. The installer reads the root pin. The [collision reproduction](TASTEMAKER.md#bugs-to-fix-immediately) now rejects both competing writers before creating any files.

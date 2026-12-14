@@ -42,15 +42,6 @@ pub(super) enum TokenPart {
     Value,
 }
 
-/// Whether an array or an inline table was opened, or refused past the nesting the library reads.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Opened {
-    /// It was opened.
-    Opened,
-    /// It was refused.
-    Refused,
-}
-
 /// What the library said is wrong at one place of a document.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ParseReport {

@@ -1,10 +1,8 @@
 //! The numbers the `toml_parser` adapter reads with.
 
-use ryo_language::Count;
-
 /// How deep arrays and inline tables may nest before the parser is told to stop: the limit the `toml` crate reads with, so that the
 /// tree and the library's diagnostic stop at the same place.
-pub(super) const NESTING: Count = ryo_language::count_from_le_bytes(80_usize.to_le_bytes());
+pub(super) const NESTING: u16 = 80;
 
 /// What the adapter says of bytes that are not UTF-8.
 pub(super) const NOT_UTF8: &str =

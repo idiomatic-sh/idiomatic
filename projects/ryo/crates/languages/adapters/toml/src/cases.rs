@@ -98,13 +98,13 @@ where
             (Expect::Refusal(selector), Err(actual)) => selector(actual) == Selection::Matches,
             _ => false,
         };
-        let expected: &dyn Debug = match &case.expect {
-            Expect::Value(value) => value,
-            Expect::Refusal(_) => &case.word,
-        };
         if !met {
+            let expected = match &case.expect {
+                Expect::Value(value) => format!("{value:?}"),
+                Expect::Refusal(_) => format!("{:?}", case.word),
+            };
             failed.push(format!(
-                "{}: expected {expected:?}, answered {answer:?}\n",
+                "{}: expected {expected}, answered {answer:?}\n",
                 case.name.0
             ));
         }

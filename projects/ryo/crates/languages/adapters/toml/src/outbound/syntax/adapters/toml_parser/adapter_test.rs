@@ -448,8 +448,48 @@ fn parse_with(reader: impl ryo_language::Trees + Send + Sync) -> FileTree<Prefix
     tree
 }
 
+/// The recursion limit applies to nested values. A flat key can have more parts.
+fn check_depth_boundaries() {
+    let adapter = crate::build_syntax(crate::fixtures::contract::QuietKit);
+    let dotted = format!("{}'leaf' = true", "part.".repeat(82));
+    let items = elements_of(&adapter, &dotted);
+    assert_eq!(
+        items
+            .iter()
+            .filter(|(kind, _)| *kind == Kind::Token(Token::DotSep))
+            .count(),
+        82
+    );
+    assert!(items.contains(&(Kind::Token(Token::LiteralString), "'leaf'".to_owned())));
+    let oracle = super::fixtures::walk::walked(&dotted);
+    let mut pending = vec![oracle];
+    let mut dots = 0_usize;
+    while let Some(node) = pending.pop() {
+        if node.kind == crate::domain::syntax::service::kind_bits(Kind::Token(Token::DotSep)) {
+            dots += 1;
+        }
+        pending.extend(node.children);
+    }
+    assert_eq!(dots, 82);
+    let malformed = format!("{}last stray.name\nnext = 2", "part.".repeat(81));
+    let recovered = elements_of(&adapter, &malformed);
+    assert!(recovered.contains(&(Kind::Extra(Extra::Error), "stray".to_owned())));
+    assert!(recovered.contains(&(Kind::Token(Token::UnquotedKey), "next".to_owned())));
+    let nested = format!("v = {}1{}\ntail = 2", "{k=".repeat(81), "}".repeat(81));
+    let tables = elements_of(&adapter, &nested);
+    assert_eq!(
+        tables
+            .iter()
+            .filter(|(kind, _)| *kind == Kind::Node(Node::InlineTable))
+            .count(),
+        80
+    );
+    assert!(tables.contains(&(Kind::Token(Token::UnquotedKey), "tail".to_owned())));
+}
+
 #[test]
 fn succeeds() {
+    check_depth_boundaries();
     check_source_reader();
     check(&crate::build_syntax(crate::fixtures::contract::QuietKit));
     run(CASES, Word::Succeeds, subject);

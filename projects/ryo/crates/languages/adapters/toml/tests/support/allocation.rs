@@ -20,9 +20,8 @@ use ryo_language::{
 };
 use std::path::{Path, PathBuf};
 use toml::de::DeTable;
-use toml_parser::decoder::Encoding;
-use toml_parser::parser::{EventReceiver, parse_document};
-use toml_parser::{ErrorSink, ParseError, Source, Span};
+use toml_parser::parser::{Event, RecursionGuard, parse_document};
+use toml_parser::{ParseError, Source, Span};
 
 /// Number of paired warm-up iterations before each measurement window (spec decision 11).
 const WARMUP_RUNS: usize = 3;
@@ -42,78 +41,6 @@ impl DiscardReceiver {
     fn record(&mut self, span: Span) {
         self.events = self.events.saturating_add(1);
         let _seen = std::hint::black_box((span.start(), span.end()));
-    }
-}
-
-impl EventReceiver for DiscardReceiver {
-    fn std_table_open(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.record(span);
-    }
-
-    fn std_table_close(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.record(span);
-    }
-
-    fn array_table_open(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.record(span);
-    }
-
-    fn array_table_close(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.record(span);
-    }
-
-    fn inline_table_open(&mut self, span: Span, _error: &mut dyn ErrorSink) -> bool {
-        self.record(span);
-        true
-    }
-
-    fn inline_table_close(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.record(span);
-    }
-
-    fn array_open(&mut self, span: Span, _error: &mut dyn ErrorSink) -> bool {
-        self.record(span);
-        true
-    }
-
-    fn array_close(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.record(span);
-    }
-
-    fn simple_key(&mut self, span: Span, _encoding: Option<Encoding>, _error: &mut dyn ErrorSink) {
-        self.record(span);
-    }
-
-    fn key_sep(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.record(span);
-    }
-
-    fn key_val_sep(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.record(span);
-    }
-
-    fn scalar(&mut self, span: Span, _encoding: Option<Encoding>, _error: &mut dyn ErrorSink) {
-        self.record(span);
-    }
-
-    fn value_sep(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.record(span);
-    }
-
-    fn whitespace(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.record(span);
-    }
-
-    fn comment(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.record(span);
-    }
-
-    fn newline(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.record(span);
-    }
-
-    fn error(&mut self, span: Span, _error: &mut dyn ErrorSink) {
-        self.record(span);
     }
 }
 
@@ -273,7 +200,9 @@ fn paired_allocation_comparison(
             let source = Source::new(text);
             let tokens = source.lex().into_vec();
             let mut discard = DiscardReceiver::default();
-            parse_document(&tokens, &mut discard, &mut |_: ParseError| {});
+            let mut receive = |event: Event| discard.record(event.span());
+            let mut guard = RecursionGuard::new(&mut receive, 80);
+            parse_document(&tokens, &mut guard, &mut |_: ParseError| {});
             let (_, errors) = DeTable::parse_recoverable(text);
             if errors.is_empty() {
                 let _parsed = std::hint::black_box(toml::from_str::<toml::Table>(text));
