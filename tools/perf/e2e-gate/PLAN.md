@@ -27,6 +27,17 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Remove duplicate relation API paths · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [e121478a0](https://github.com/idiomatic-sh/idiomatic/commit/e121478a0) on [#958](https://github.com/idiomatic-sh/idiomatic/pull/958). The relations crate no longer forwards 65 data types and seven traits at the crate root. Import them from catalog, cells, description, row_writer or terms in the owning types or interface module. This breaks the duplicate root paths. The types, implementations and wire representations are unchanged. |
+| Independent consumer | Against #958, the default and all-feature consumer probes went from 3,351 to 3,279 findings over 24 Rust libraries. All 72 removals match the deleted exports, with zero additions. The relations crate alone went from 549 to 477 violations. Separate rustc probes accepted every new import and rejected each old alias with E0432 in both configurations. |
+| Local | The API migration passed strict workspace Clippy, 466 tests in the relations and language suites (including both UI runners) and 158 stable doctests. Opus flagged potentially mismatched import groups, diagnostics and links. The import groups are separate in the source and the existing snapshots passed unchanged. Asymptote passed the pinned nightly doctests, documentation build and eight selected integration checks including allocation, replays and replay audit. The only follow-up grouped three import statements in the query benchmark to stay within the file-length limit. |
+| Workspace | TM found 8,990 violations (72 net cleared since #958, 6,261 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 72 findings and added 0. Suppressions moved from 30 to 30. |
+| Remote | [#958 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49399145853) pending at publication. [#954](https://github.com/idiomatic-sh/idiomatic/actions/runs/49389250858/job/152008823654) failed the public consumer checks, signatures and 22 timing comparisons including Python indent and bytes rows. No gates were relaxed. |
+| Next | Keep the collection item and implementation exports separate from these duplicate type paths. The remaining consumer and signature violations still require contract changes and real caller migrations. |
+
 ### Validate the numbered walk at the schema boundary · 2026-12-14
 
 | Evidence | Result |
