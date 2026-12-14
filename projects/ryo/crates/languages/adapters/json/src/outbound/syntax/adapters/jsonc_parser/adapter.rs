@@ -16,7 +16,8 @@ use super::constants::{
 };
 use super::schemas::piece_kind;
 use super::types::{JsoncText, Piece, Reporting, TokenCursor};
-use super::writer::{Numbered, Sink};
+use super::writer::Numbered;
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{Decodings, OpenConstruct};
 use crate::domain::syntax::service::{field_bits, kind_bits};
 use crate::domain::syntax::types::{Dialect, Field};
@@ -99,164 +100,8 @@ const fn scanning() -> ScannerOptions {
     }
 }
 
-/// Writes the tokens that start before `before`, in the order of the file: the ones between the constructs.
-fn drain(
-    writing: &mut impl Sink,
-    tokens: &[TokenAndRange<'_>],
-    next: &mut TokenCursor,
-    before: Offset,
-) {
-    while let Some(scanned) = tokens
-        .get(next.0)
-        .filter(|each| start_of(each.range) < before)
-    {
-        writing.token(scanned);
-        next.0 = next.0.saturating_add(1);
-    }
-}
-
-/// Writes `value` of the library's tree: each object, member and array is opened where it starts
-/// and closed where it ends, and the tokens the library scanned are written between.
-fn walk(
-    writing: &mut impl Sink,
-    value: &Value<'_>,
-    tokens: &[TokenAndRange<'_>],
-    next: &mut TokenCursor,
-) {
-    match value {
-        Value::Object(object) => {
-            drain(writing, tokens, next, start_of(object.range));
-            writing.enter(Piece::Object, start_of(object.range));
-            for property in &object.properties {
-                drain(writing, tokens, next, start_of(property.range));
-                writing.enter(Piece::Member, start_of(property.range));
-                walk(writing, &property.value, tokens, next);
-                drain(writing, tokens, next, end_of(property.range));
-                writing.leave(end_of(property.range));
-            }
-            drain(writing, tokens, next, end_of(object.range));
-            writing.leave(end_of(object.range));
-        }
-        Value::Array(array) => {
-            drain(writing, tokens, next, start_of(array.range));
-            writing.enter(Piece::Array, start_of(array.range));
-            for element in &array.elements {
-                walk(writing, element, tokens, next);
-            }
-            drain(writing, tokens, next, end_of(array.range));
-            writing.leave(end_of(array.range));
-        }
-        Value::StringLit(_)
-        | Value::NumberLit(_)
-        | Value::BooleanLit(_)
-        | Value::NullKeyword(_) => {}
-    }
-}
-
-/// Writes the tokens of a file the library read, opening each construct where it starts and closing
-/// it where it ends.
-fn structured(writing: &mut impl Sink, parsed: &ParseResult<'_>) {
-    let tokens = parsed.tokens.as_deref().unwrap_or_default();
-    let mut next = TokenCursor(0);
-    if let Some(value) = &parsed.value {
-        walk(writing, value, tokens, &mut next);
-    }
-    drain(writing, tokens, &mut next, Offset::from(u32::MAX));
-}
-
-/// Writes the tokens the library scans before it fails, flat under the root.
-fn flat(writer: &mut impl Sink, text: JsoncText<'_>) {
-    let mut scanner = Scanner::new(text.0, &scanning());
-    while let Ok(Some(found)) = scanner.scan() {
-        let piece = TokenAndRange {
-            range: Range::new(scanner.token_start(), scanner.token_end()),
-            token: found,
-        };
-        writer.token(&piece);
-    }
-}
-
-/// What a file read as json as the standard defines it has that json with comments has not, as
-/// diagnostics: a comment, a comma before a closing brace or bracket, and no value.
-fn strictness(parsed: &ParseResult<'_>, builder: &mut impl Sink) {
-    if parsed.value.is_none() {
-        builder.diagnose(
-            NameText::from(NO_VALUE),
-            Offset::from(0_u32),
-            Offset::from(0_u32),
-        );
-    }
-    let mut comma: Option<Range> = None;
-    for scanned in parsed.tokens.iter().flatten() {
-        match scanned.token {
-            Scanned::CommentLine(_) | Scanned::CommentBlock(_) => {
-                builder.diagnose(
-                    NameText::from(COMMENT_IN_JSON),
-                    start_of(scanned.range),
-                    end_of(scanned.range),
-                );
-            }
-            Scanned::Comma => comma = Some(scanned.range),
-            Scanned::CloseBrace | Scanned::CloseBracket => {
-                if let Some(trailing) = comma.take() {
-                    builder.diagnose(
-                        NameText::from(TRAILING_COMMA_IN_JSON),
-                        start_of(trailing),
-                        end_of(trailing),
-                    );
-                }
-            }
-            Scanned::OpenBrace
-            | Scanned::OpenBracket
-            | Scanned::Colon
-            | Scanned::String(_)
-            | Scanned::Word(_)
-            | Scanned::Boolean(_)
-            | Scanned::Number(_)
-            | Scanned::Null => comma = None,
-        }
-    }
-}
-
-/// What a string of the file has that the standard does not allow and the library reads: a control
-/// character written as it is. Both dialects are told, as the configuration files of TypeScript and
-/// VS Code are.
-fn controls(parsed: &ParseResult<'_>, text: JsoncText<'_>, builder: &mut impl Sink) {
-    for scanned in parsed.tokens.iter().flatten() {
-        if !matches!(scanned.token, Scanned::String(_)) {
-            continue;
-        }
-        let inside = text
-            .0
-            .get(scanned.range.start..scanned.range.end)
-            .unwrap_or_default();
-        if let Some(found) = inside.bytes().position(|byte| byte < b' ') {
-            let at = offset(Count::from(scanned.range.start + found));
-            builder.diagnose(
-                NameText::from(CONTROL_IN_STRING),
-                at,
-                offset(Count::from(scanned.range.start + found + 1)),
-            );
-        }
-    }
-}
-
-/// What the library said of a file it could not read, as a diagnostic.
-fn refusal(error: &ParseError, builder: &mut impl Sink) {
-    let message = error.to_string();
-    let range = error.range();
-    builder.diagnose(
-        NameText::from(message.as_str()),
-        start_of(range),
-        end_of(range),
-    );
-}
-
-impl<
-    I: ryo_language::Instruments,
-    T: Trees + Send + Sync,
-    V: crate::domain::file_view::interface::FileViewServicePort<I>,
-> SyntaxOutboundPort<I> for SyntaxJsoncParserAdapter<I, T, V>
+impl<I: ryo_language::Instruments, T: Trees + Send + Sync, V: FileViewServicePort<I>>
+    SyntaxOutboundPort<I> for SyntaxJsoncParserAdapter<I, T, V>
 {
     fn read(
         &self,
@@ -289,13 +134,7 @@ impl<
             content,
             reporting_of(&outcome),
         );
-        write(
-            &mut writer,
-            &outcome,
-            content,
-            Count::from(text.0.len()),
-            dialect,
-        );
+        writer.write(&outcome, content, Count::from(text.0.len()), dialect);
         writer.builder.set_syntax_acceptance(if writer.said.0 == 0 {
             SyntaxAcceptance::Accepted
         } else {
@@ -324,37 +163,183 @@ const fn reporting_of(outcome: &Result<ParseResult<'_>, ParseError>) -> Reportin
     }
 }
 
-/// Writes what the library read of a file into `writer`, which holds the file node open, then what
-/// was said of the file.
-fn write<S>(
-    writer: &mut S,
-    outcome: &Result<ParseResult<'_>, ParseError>,
-    content: JsoncText<'_>,
-    whole: Count,
-    dialect: Dialect,
-) where
-    S: Sink,
+impl<I, V> Numbered<'_, '_, '_, '_, '_, I, V>
+where
+    I: ryo_language::Instruments,
+    V: FileViewServicePort<I>,
 {
-    let length = offset(whole);
-    match outcome {
-        Ok(parsed) => structured(writer, parsed),
-        Err(_) => flat(writer, content),
+    /// Writes the tokens that start before `before`, in the order of the file: the ones between the constructs.
+    fn drain(&mut self, tokens: &[TokenAndRange<'_>], next: &mut TokenCursor, before: Offset) {
+        while let Some(scanned) = tokens
+            .get(next.0)
+            .filter(|each| start_of(each.range) < before)
+        {
+            self.token(scanned);
+            next.0 = next.0.saturating_add(1);
+        }
     }
-    writer.close(length);
-    if content.0.len() < usize::from(whole) {
-        writer.diagnose(
-            NameText::from(NOT_UTF8),
-            offset(Count::from(content.0.len())),
-            length,
-        );
+
+    /// Writes `value` of the library's tree: each object, member and array is opened where it starts
+    /// and closed where it ends, and the tokens the library scanned are written between.
+    fn walk(&mut self, value: &Value<'_>, tokens: &[TokenAndRange<'_>], next: &mut TokenCursor) {
+        match value {
+            Value::Object(object) => {
+                self.drain(tokens, next, start_of(object.range));
+                self.enter(Piece::Object, start_of(object.range));
+                for property in &object.properties {
+                    self.drain(tokens, next, start_of(property.range));
+                    self.enter(Piece::Member, start_of(property.range));
+                    self.walk(&property.value, tokens, next);
+                    self.drain(tokens, next, end_of(property.range));
+                    self.leave(end_of(property.range));
+                }
+                self.drain(tokens, next, end_of(object.range));
+                self.leave(end_of(object.range));
+            }
+            Value::Array(array) => {
+                self.drain(tokens, next, start_of(array.range));
+                self.enter(Piece::Array, start_of(array.range));
+                for element in &array.elements {
+                    self.walk(element, tokens, next);
+                }
+                self.drain(tokens, next, end_of(array.range));
+                self.leave(end_of(array.range));
+            }
+            Value::StringLit(_)
+            | Value::NumberLit(_)
+            | Value::BooleanLit(_)
+            | Value::NullKeyword(_) => {}
+        }
     }
-    match outcome {
-        Ok(parsed) => {
-            controls(parsed, content, writer);
-            if dialect == Dialect::Strict {
-                strictness(parsed, writer);
+
+    /// Writes the tokens of a file the library read, opening each construct where it starts and closing
+    /// it where it ends.
+    fn structured(&mut self, parsed: &ParseResult<'_>) {
+        let tokens = parsed.tokens.as_deref().unwrap_or_default();
+        let mut next = TokenCursor(0);
+        if let Some(value) = &parsed.value {
+            self.walk(value, tokens, &mut next);
+        }
+        self.drain(tokens, &mut next, Offset::from(u32::MAX));
+    }
+
+    /// Writes the tokens the library scans before it fails, flat under the root.
+    fn flat(&mut self, text: JsoncText<'_>) {
+        let mut scanner = Scanner::new(text.0, &scanning());
+        while let Ok(Some(found)) = scanner.scan() {
+            let piece = TokenAndRange {
+                range: Range::new(scanner.token_start(), scanner.token_end()),
+                token: found,
+            };
+            self.token(&piece);
+        }
+    }
+
+    /// What a file read as json as the standard defines it has that json with comments has not, as
+    /// diagnostics: a comment, a comma before a closing brace or bracket, and no value.
+    fn strictness(&mut self, parsed: &ParseResult<'_>) {
+        if parsed.value.is_none() {
+            self.diagnose(
+                NameText::from(NO_VALUE),
+                Offset::from(0_u32),
+                Offset::from(0_u32),
+            );
+        }
+        let mut comma: Option<Range> = None;
+        for scanned in parsed.tokens.iter().flatten() {
+            match scanned.token {
+                Scanned::CommentLine(_) | Scanned::CommentBlock(_) => {
+                    self.diagnose(
+                        NameText::from(COMMENT_IN_JSON),
+                        start_of(scanned.range),
+                        end_of(scanned.range),
+                    );
+                }
+                Scanned::Comma => comma = Some(scanned.range),
+                Scanned::CloseBrace | Scanned::CloseBracket => {
+                    if let Some(trailing) = comma.take() {
+                        self.diagnose(
+                            NameText::from(TRAILING_COMMA_IN_JSON),
+                            start_of(trailing),
+                            end_of(trailing),
+                        );
+                    }
+                }
+                Scanned::OpenBrace
+                | Scanned::OpenBracket
+                | Scanned::Colon
+                | Scanned::String(_)
+                | Scanned::Word(_)
+                | Scanned::Boolean(_)
+                | Scanned::Number(_)
+                | Scanned::Null => comma = None,
             }
         }
-        Err(error) => refusal(error, writer),
+    }
+
+    /// What a string of the file has that the standard does not allow and the library reads: a control
+    /// character written as it is. Both dialects are told, as the configuration files of TypeScript and
+    /// VS Code are.
+    fn controls(&mut self, parsed: &ParseResult<'_>, text: JsoncText<'_>) {
+        for scanned in parsed.tokens.iter().flatten() {
+            if !matches!(scanned.token, Scanned::String(_)) {
+                continue;
+            }
+            let inside = text
+                .0
+                .get(scanned.range.start..scanned.range.end)
+                .unwrap_or_default();
+            if let Some(found) = inside.bytes().position(|byte| byte < b' ') {
+                let at = offset(Count::from(scanned.range.start + found));
+                self.diagnose(
+                    NameText::from(CONTROL_IN_STRING),
+                    at,
+                    offset(Count::from(scanned.range.start + found + 1)),
+                );
+            }
+        }
+    }
+
+    /// What the library said of a file it could not read, as a diagnostic.
+    fn refusal(&mut self, error: &ParseError) {
+        let message = error.to_string();
+        let range = error.range();
+        self.diagnose(
+            NameText::from(message.as_str()),
+            start_of(range),
+            end_of(range),
+        );
+    }
+
+    /// Writes what the library read of a file under the open file node, followed by its diagnostics.
+    fn write(
+        &mut self,
+        outcome: &Result<ParseResult<'_>, ParseError>,
+        content: JsoncText<'_>,
+        whole: Count,
+        dialect: Dialect,
+    ) {
+        let length = offset(whole);
+        match outcome {
+            Ok(parsed) => self.structured(parsed),
+            Err(_) => self.flat(content),
+        }
+        self.close(length);
+        if content.0.len() < usize::from(whole) {
+            self.diagnose(
+                NameText::from(NOT_UTF8),
+                offset(Count::from(content.0.len())),
+                length,
+            );
+        }
+        match outcome {
+            Ok(parsed) => {
+                self.controls(parsed, content);
+                if dialect == Dialect::Strict {
+                    self.strictness(parsed);
+                }
+            }
+            Err(error) => self.refusal(error),
+        }
     }
 }

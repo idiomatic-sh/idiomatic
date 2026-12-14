@@ -14,21 +14,6 @@ use crate::domain::tokens::types::Token;
 use jsonc_parser::tokens::{Token as Scanned, TokenAndRange};
 use ryo_language::{FieldCode, FileTreeWriter, NameText, Offset, TreeWrite as _};
 
-/// What the `jsonc_parser` traversal writes into: constructs entered and left, tokens written,
-/// the root closed, and diagnostics recorded.
-pub(super) trait Sink {
-    /// Opens a compound construct (`Object`, `Member`, or `Array`) at `start`.
-    fn enter(&mut self, piece: Piece, start: Offset);
-    /// Closes the current compound construct at `end`.
-    fn leave(&mut self, end: Offset);
-    /// Writes a scanned token and records decoded string text when applicable.
-    fn token(&mut self, scanned: &TokenAndRange<'_>);
-    /// Fills any trailing gap up to `length` and closes the root file node.
-    fn close(&mut self, length: Offset);
-    /// Records a syntax diagnostic spanning `start..end`.
-    fn diagnose(&mut self, message: NameText<'_>, start: Offset, end: Offset);
-}
-
 /// The tree written into the builder of a file's tree, and where its last token ends.
 pub(super) struct Numbered<'b, 'w, 't, 'd, 'o, I, V> {
     /// Records decoded tokens for this walk.
@@ -131,12 +116,9 @@ impl<'b, 'w, 't, 'd, 'o, I: ryo_language::Instruments, V: FileViewServicePort<I>
         }
         self.end = to;
     }
-}
 
-impl<I: ryo_language::Instruments, V: FileViewServicePort<I>> Sink
-    for Numbered<'_, '_, '_, '_, '_, I, V>
-{
-    fn enter(&mut self, piece: Piece, start: Offset) {
+    /// Opens a compound construct (`Object`, `Member`, or `Array`) at `start`.
+    pub(super) fn enter(&mut self, piece: Piece, start: Offset) {
         self.fill_to(start);
         let kind = piece_kind(piece);
         let field = self.field(kind);
@@ -148,13 +130,15 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort<I>> Sink
         });
     }
 
-    fn leave(&mut self, end: Offset) {
+    /// Closes the current compound construct at `end`.
+    pub(super) fn leave(&mut self, end: Offset) {
         self.fill_to(end);
         self.builder.leave_node(end.max(self.end));
         let _: Option<OpenConstruct> = self.open.pop();
     }
 
-    fn token(&mut self, scanned: &TokenAndRange<'_>) {
+    /// Writes a scanned token and records decoded string text when applicable.
+    pub(super) fn token(&mut self, scanned: &TokenAndRange<'_>) {
         let kind = piece_kind(token_piece(&scanned.token));
         let start = Offset::from(u32::try_from(scanned.range.start).unwrap_or(u32::MAX));
         let end = Offset::from(u32::try_from(scanned.range.end).unwrap_or(u32::MAX));
@@ -186,12 +170,14 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort<I>> Sink
         self.end = end;
     }
 
-    fn close(&mut self, length: Offset) {
+    /// Fills any trailing gap up to `length` and closes the root file node.
+    pub(super) fn close(&mut self, length: Offset) {
         self.fill_to(length);
         self.builder.leave_node(length);
     }
 
-    fn diagnose(&mut self, message: NameText<'_>, start: Offset, end: Offset) {
+    /// Records a syntax diagnostic spanning `start..end`.
+    pub(super) fn diagnose(&mut self, message: NameText<'_>, start: Offset, end: Offset) {
         self.builder.diagnose(start, end, message);
         self.said.0 = self.said.0.saturating_add(1);
     }
