@@ -3,6 +3,8 @@ why = "The language is complete or says what it lacks: this file is placed at co
 content = '''
 //! The test support of the `relations` collection: the cases every item shares.
 
+use crate::fixtures::contract::check_item;
+
 pub(crate) mod contract;
 '''
 
@@ -15,6 +17,8 @@ scenario = 'The rendered template passes.'
 given.files.'src/domain/relations/collections/relations/fixtures.rs' = '''
 //! The test support of the `relations` collection: the cases every item shares.
 
+use crate::fixtures::contract::check_item;
+
 pub(crate) mod contract;
 '''
 
@@ -23,6 +27,8 @@ id = 'extra-content'
 scenario = 'A file may carry more than its template.'
 given.files.'src/domain/relations/collections/relations/fixtures.rs' = '''
 //! The test support of the `relations` collection: the cases every item shares.
+
+use crate::fixtures::contract::check_item;
 
 pub(crate) mod contract;
 

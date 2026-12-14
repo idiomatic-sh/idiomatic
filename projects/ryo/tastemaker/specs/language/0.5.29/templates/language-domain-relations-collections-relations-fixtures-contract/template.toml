@@ -3,12 +3,9 @@ why = "The language is complete or says what it lacks: this file is placed at co
 content = '''
 //! What every item of the `relations` collection must pass: the rows owned by this provider.
 
-#[cfg(test)]
-use crate::fixtures::contract::check_item;
-
 /// Checks this provider's rows against one item.
-pub(crate) fn check<Item: ryo_language::FillItem>() {
-    check_item::<Item>();
+pub(crate) fn check(item: &mut impl ryo_language::FillItem) {
+    super::check_item(item);
 }
 '''
 
@@ -22,8 +19,8 @@ given.files.'src/domain/relations/collections/relations/fixtures/contract.rs' = 
 //! What every item of the `relations` collection must pass: the rows owned by this provider.
 
 /// Checks this provider's rows against one item.
-pub(crate) fn check<Item: ryo_language::FillItem>() {
-    crate::fixtures::contract::check_item::<Item>();
+pub(crate) fn check(item: &mut impl ryo_language::FillItem) {
+    super::check_item(item);
 }
 '''
 
@@ -34,8 +31,8 @@ given.files.'src/domain/relations/collections/relations/fixtures/contract.rs' = 
 //! What every item of the `relations` collection must pass: the rows owned by this provider.
 
 /// Checks this provider's rows against one item.
-pub(crate) fn check<Item: ryo_language::FillItem>() {
-    crate::fixtures::contract::check_item::<Item>();
+pub(crate) fn check(item: &mut impl ryo_language::FillItem) {
+    super::check_item(item);
 }
 
 /// More than the template gives: the language may carry its own helpers.

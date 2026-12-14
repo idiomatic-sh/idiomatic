@@ -2,12 +2,38 @@ description = "Required relation implementation."
 why = "Every provider item owns its implementation beside the factory. The language spec checks the declared item and the behavior of its tests."
 content = '''
 {% if scaffold | default(false) -%}
-//! Relation implementation.
-compile_error!("TM: implement the selected relation through its typed FillItem contract");
+//! Read {{ member }} from the open file.
+
+use ryo_language::{FillError, FillItem, Instruments};
+
+pub(super) struct {{ member | pascal }}Item<I, D> {
+    instruments: I,
+    dependencies: D,
+}
+
+impl<I, D> {{ member | pascal }}Item<I, D> {
+    pub(super) const fn new(instruments: I, dependencies: D) -> Self {
+        Self { instruments, dependencies }
+    }
+}
+
+impl<I: Instruments, D> FillItem for {{ member | pascal }}Item<I, D> {
+    type Relation = compile_error!("TM: bind {{ member }} to the catalog relation");
+    type File<'a> = compile_error!("TM: bind the borrowed provider file view for {{ member }}");
+    type Rows = Vec<compile_error!("TM: select the typed {{ member }} row")>;
+
+    fn fill(&mut self, file: &mut Self::File<'_>) -> Result<Self::Rows, FillError> {
+        compile_error!("TM: measure {{ member }} through self.instruments and return rows from file using the injected dependencies")
+    }
+}
 {% endif -%}
 '''
 
+[params]
+member = { type = "identifier", from = "directory-name", description = "The relation directory." }
+
 [given]
+params = { member = "names" }
 file = "item.rs"
 
 [[scenarios]]

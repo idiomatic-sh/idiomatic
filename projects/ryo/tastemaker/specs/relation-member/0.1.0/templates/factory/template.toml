@@ -1,0 +1,31 @@
+description = "Bind a relation reader behind FillItem."
+why = "Each worker supplies instruments and only the direct dependencies of this reader."
+content = '''
+{% if scaffold | default(false) -%}
+//! Construct this worker's {{ member }} reader.
+
+pub(crate) fn new<I: ryo_language::Instruments>(
+    instruments: I,
+    dependencies: compile_error!("TM: specify the direct dependencies of {{ member }} or omit this argument"),
+) -> impl ryo_language::FillItem {
+    super::item::{{ member | pascal }}Item::new(instruments, dependencies)
+}
+{% endif -%}
+'''
+
+[params]
+member = { type = "identifier", from = "directory-name", description = "The relation directory." }
+
+[given]
+file = "factory.rs"
+params = { member = "names" }
+
+[[scenarios]]
+id = "present"
+scenario = "The constructor binds the relation reader."
+given.files.'factory.rs' = 'pub(crate) fn new(kit: Kit) -> impl FillItem { super::item::NamesItem::new(kit) }'
+
+[[scenarios]]
+id = "absent"
+scenario = "The constructor must be present."
+then.findings = [{ rule = "factory#count", path = "." }]

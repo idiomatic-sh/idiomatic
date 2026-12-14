@@ -2,12 +2,49 @@ description = "Required relation proof."
 why = "Every provider item owns its proof beside the factory. The language spec checks the declared item and the behavior of its tests."
 content = '''
 {% if scaffold | default(false) -%}
-//! Relation proof.
-compile_error!("TM: check the typed expected rows and run the shared contract through the item factory");
+//! Check {{ member }} through the same reader used by the worker.
+
+use super::super::fixtures::contract::check;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::{QuietKit, Reading};
+use crate::fixtures::reading::reading;
+
+type Input = &'static str;
+type Value = Reading;
+type Failure = ();
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("the_source_emits_the_expected_{{ member }}_rows"),
+        word: Word::Succeeds,
+        input: || compile_error!("TM: supply source that exercises {{ member }}"),
+        expect: Expect::Value(compile_error!("TM: give each expected row and cause independently")),
+    },
+    Case {
+        name: CaseName("the_boundary_source_reports_the_expected_{{ member }}_coverage"),
+        word: Word::Succeeds,
+        input: || compile_error!("TM: supply a boundary case for {{ member }}"),
+        expect: Expect::Value(compile_error!("TM: specify the boundary rows and any partial reading causes")),
+    },
+];
+
+#[test]
+fn succeeds() {
+    let mut item = super::factory::new(
+        QuietKit,
+        compile_error!("TM: supply the direct dependencies for {{ member }}"),
+    );
+    check(&mut item);
+    run(CASES, Word::Succeeds, |source| Ok(reading(&mut item, source)));
+}
 {% endif -%}
 '''
 
+[params]
+member = { type = "identifier", from = "directory-name", description = "The relation directory." }
+
 [given]
+params = { member = "names" }
 file = "item_test.rs"
 
 [[scenarios]]

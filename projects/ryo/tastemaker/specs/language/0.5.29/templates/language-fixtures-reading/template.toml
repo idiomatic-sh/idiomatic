@@ -17,11 +17,14 @@ pub(crate) const SHOWN: &str = compile_error!("TM: supply the path used for rela
 /// # Panics
 ///
 /// When the source cannot be read.
-pub(crate) fn reading<Item: FillItem>(source: &'static str) -> Reading {
+pub(crate) fn reading(item: &mut impl FillItem, source: &'static str) -> Reading {
 {% if scaffold | default(false) %}    let language = crate::fixtures::contracts::linked().expect("the provider links");
     let path = ryo_language::SourcePath::from(SHOWN);
-    compile_error!("TM: read source through language at path and collect every row and cause for Item")
-{% else %}    crate::fixtures::contract::reading::<Item>(
+    let mut file = compile_error!("TM: parse source through language at path and borrow its file view");
+    let rows = item.fill(&mut file).expect("the relation can be read");
+    compile_error!("TM: decode rows and any partial reading causes into the fixture representation")
+{% else %}    crate::fixtures::contract::reading(
+        item,
         &crate::fixtures::contracts::linked().expect("the provider links"),
         ryo_language::SourcePath::from(SHOWN),
         ryo_language::SampleText(source),
@@ -50,8 +53,9 @@ use crate::fixtures::contract::Reading;
 /// # Panics
 ///
 /// When the source cannot be read.
-pub(crate) fn reading<Item: FillItem>(source: &'static str) -> Reading {
-    crate::fixtures::contract::reading::<Item>(
+pub(crate) fn reading(item: &mut impl FillItem, source: &'static str) -> Reading {
+    crate::fixtures::contract::reading(
+        item,
         &crate::fixtures::contracts::linked().expect("the provider links"),
         ryo_language::SourcePath::from(SHOWN),
         ryo_language::SampleText(source),
@@ -78,8 +82,9 @@ use crate::fixtures::contract::Reading;
 ///
 /// When the source cannot be read.
 #[must_use = "the reading holds the rows to assert on"]
-pub(crate) fn reading<Item: FillItem>(source: &'static str) -> Reading {
-    crate::fixtures::contract::reading::<Item>(
+pub(crate) fn reading(item: &mut impl FillItem, source: &'static str) -> Reading {
+    crate::fixtures::contract::reading(
+        item,
         &crate::fixtures::contracts::linked().expect("the provider links"),
         ryo_language::SourcePath::from(SHOWN),
         ryo_language::SampleText(source),
