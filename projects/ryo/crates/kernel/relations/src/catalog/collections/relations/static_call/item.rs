@@ -1,7 +1,7 @@
 //! The `static_call` relation: a call of a path written out, by the path it names.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) struct Declaration;
+pub(crate) struct Declaration;
 
 impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
     type Item = crate::catalog::types::StaticCall;

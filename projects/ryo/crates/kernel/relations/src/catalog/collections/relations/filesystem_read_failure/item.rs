@@ -1,7 +1,7 @@
 //! The `filesystem_read_failure` relation: primary inventoried paths the input edge could not read.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) struct Declaration;
+pub(crate) struct Declaration;
 
 impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
     type Item = crate::catalog::types::FilesystemReadFailure;

@@ -1,7 +1,7 @@
 //! The `parameter` relation: a parameter of a function, method or closure.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) struct Declaration;
+pub(crate) struct Declaration;
 
 impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
     type Item = crate::catalog::types::Parameter;

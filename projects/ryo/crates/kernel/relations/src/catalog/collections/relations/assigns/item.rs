@@ -1,7 +1,7 @@
 //! The `assigns` relation: the string literal a single-name `let` binds, linked to the binding and the literal.
 
 /// The member whose columns this entry names and whose rows it encodes.
-pub(super) struct Declaration;
+pub(crate) struct Declaration;
 
 impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
     type Item = crate::catalog::types::Assigns;
