@@ -11,14 +11,8 @@ use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::settings::Settings;
 use ryo_language::project::interface::ProjectUseCase;
 
-/// Use the production factory with quiet instruments for policy and reader checks.
-pub(crate) fn linked()
--> Result<ryo_language::LanguageConnection<QuietKit>, ryo_language::FixedNamesError> {
-    linked_with(QuietKit, QuietKit)
-}
-
 /// Link the production worker and dictionary with independently chosen instruments.
-fn linked_with<I>(
+pub(crate) fn linked<I>(
     worker: I,
     storage: I,
 ) -> Result<ryo_language::LanguageConnection<I>, ryo_language::FixedNamesError>
@@ -92,15 +86,12 @@ pub(crate) fn project() -> impl ProjectUseCase<Derived = crate::domain::links::t
 }
 
 /// Bind the worker separately from tree and dictionary storage.
-pub(crate) fn probe<I>(
-    worker: I,
-    storage: I,
-) -> super::contract::RelationProbe<I>
+pub(crate) fn probe<I>(worker: I, storage: I) -> super::contract::RelationProbe<I>
 where
     I: ryo_language::Instruments,
 {
     super::contract::RelationProbe::new(
-        linked_with(worker, storage.clone()).expect("link python"),
+        linked(worker, storage.clone()).expect("link python"),
         ryo_language::FileTreeFactory::new(storage),
     )
 }

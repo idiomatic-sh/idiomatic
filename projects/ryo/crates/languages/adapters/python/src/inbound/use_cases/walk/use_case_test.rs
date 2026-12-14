@@ -453,7 +453,7 @@ where
             );
         }
     }
-    let linked = match crate::fixtures::contracts::linked() {
+    let linked = match crate::fixtures::contracts::linked(QuietKit, QuietKit) {
         Ok(connection) => connection,
         Err(error) => return format!("linked failed: {error}\n"),
     };
@@ -543,7 +543,7 @@ where
         &mut numbering,
     )
     .walk(request)?;
-    let connection = match crate::fixtures::contracts::linked() {
+    let connection = match crate::fixtures::contracts::linked(QuietKit, QuietKit) {
         Ok(connection) => connection,
         Err(error) => return Ok(format!("linked failed: {error}\n")),
     };
@@ -644,7 +644,7 @@ fn check_non_eager_completeness() -> Result<Value, Failure> {
 
 /// Verifies `TypedWalkReader::visit` path gating under `LanguageNaming::Detected`.
 fn check_detected_path(path: &str) -> Result<Value, Failure> {
-    let connection = match crate::fixtures::contracts::linked() {
+    let connection = match crate::fixtures::contracts::linked(QuietKit, QuietKit) {
         Ok(connection) => connection,
         Err(error) => return Ok(format!("linked failed: {error}")),
     };
@@ -863,7 +863,7 @@ fn verify_python_declared_columns(
 fn check_source_words_declared_columns() {
     use ryo_language::SourceWords;
 
-    let linked = crate::fixtures::contracts::linked().expect("link python");
+    let linked = crate::fixtures::contracts::linked(QuietKit, QuietKit).expect("link python");
     let SourceWords::Declared {
         identifier,
         columns,
