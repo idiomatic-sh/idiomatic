@@ -3,7 +3,7 @@ why = "Ryo defines the inbound traits in `ryo_language`. Each provider implement
 specs = [
   { spec = "idiomatic.arch/subconcept@0.1.6", include = ["concepts/{subconcept}"], count = { min = 0 }, description = "Optional single-level private sub-concepts of this application operation." },
 ]
-conditions = { readers = { description = "Each walk and any project with additional readers must declare its reader list.", rule = { rule = "walk-contract", include = ["**/*.rs"], params = { trait = { param = "trait" }, role = "list" } } }, walk = { description = "The walk contract owns the fills service independently of its factory.", rule = { rule = "walk-contract", include = ["**/*.rs"], params = { trait = { param = "trait" }, role = "fills" } } } }
+conditions = { readers = { description = "Each walk and any project with additional readers must declare its reader list.", rule = { rule = "walk-contract", include = ["**"], params = { trait = { param = "trait" }, role = "list" } } }, walk = { description = "The walk contract owns the fills service independently of its factory.", rule = { rule = "walk-contract", include = ["**"], params = { trait = { param = "trait" }, role = "fills" } } } }
 templates = [
   { template = "fills-module", file = "readers/fills.rs", count = { when = { condition = "walk" }, then = 1, else = 0 }, description = "Expose the fills factory and keep its service private." },
   { template = "fills-interface", file = "readers/fills/interface.rs", count = { when = { condition = "walk" }, then = 1, else = 0 }, description = "Bind the provider service to the shared dispatch contract." },
@@ -2047,3 +2047,19 @@ scenario = "An additional reader template cannot admit an alternative fills comp
 given.files.'src/inbound/use_cases/walk/readers/fills/composition.rs' = 'pub(crate) struct Other;'
 then.only = ["idiomatic.ryo/contract#closed"]
 then.findings = [{ rule = "idiomatic.ryo/contract#closed", path = "src/inbound/use_cases/walk/readers/fills/composition.rs" }]
+
+[[scenarios]]
+id = "walk-cannot-hide-fills-module"
+scenario = "An alternate module file cannot stand in for the fixed reader module."
+given.files.'src/inbound/use_cases/walk/readers/fills/mod.rs' = 'pub(crate) struct Other;'
+then.only = ["idiomatic.ryo/contract#closed"]
+then.findings = [{ rule = "idiomatic.ryo/contract#closed", path = "src/inbound/use_cases/walk/readers/fills/mod.rs" }]
+
+[[scenarios]]
+id = "project-cannot-own-walk-fills"
+scenario = "A project cannot use the walk-only fills slot."
+given.at = 'sibling/src/inbound/use_cases/project'
+given.params = { lang = "sibling", trait = "ryo_language::project::interface::ProjectUseCase" }
+given.files.'sibling/src/inbound/use_cases/project/readers/fills/service.rs' = 'pub(crate) struct FillsService;'
+then.only = ["idiomatic.ryo/contract/fills-service#count"]
+then.findings = [{ rule = "idiomatic.ryo/contract/fills-service#count", path = "sibling/src/inbound/use_cases/project" }]

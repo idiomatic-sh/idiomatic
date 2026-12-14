@@ -4,7 +4,7 @@ params = { trait = { type = "string", description = "The inbound trait assigned 
 query = '''
 param trait: string;
 param role: string;
-let required = select path as file from "filesystem.file" where $trait = "ryo_language::walk::interface::WalkUseCase" or ($role = "list" and glob_any(path, "{readers.rs,readers/**,**/readers.rs,**/readers/**}"));
+let required = select path as file from "filesystem.file" where $trait = "ryo_language::walk::interface::WalkUseCase" or ($role = "list" and matches(path, "\A(?:.*/use_cases/[^/]+/)?readers(?:\.rs\z|/)"));
 emit required subject "file" key("file");
 '''
 [diagnostic]
@@ -13,7 +13,8 @@ message = "This contract requires a reader role."
 help = "Declare the readers beside this contract."
 
 [given]
-include = ["**/*.rs"]
+include = ["**"]
+exclude = ["tastemaker.toml"]
 params = { trait = "ryo_language::walk::interface::WalkUseCase", role = "fills" }
 
 [[scenarios]]
@@ -40,3 +41,15 @@ id = "project-without-fills"
 scenario = "A project reader does not trigger the walk service."
 given.params = { trait = "ryo_language::project::interface::ProjectUseCase", role = "fills" }
 given.files.'src/inbound/use_cases/project/readers/format.rs' = 'pub(crate) mod service;'
+
+[[scenarios]]
+id = "nested"
+scenario = "A nested concept cannot activate the inbound reader list."
+given.params = { trait = "ryo_language::project::interface::ProjectUseCase", role = "list" }
+given.files.'src/inbound/use_cases/project/concepts/details/readers/format.rs' = ''
+
+[[scenarios]]
+id = "partial"
+scenario = "Even a non-Rust file keeps the walk scope visible."
+given.files.'partial/notes.txt' = ''
+then.findings = [{ path = "partial/notes.txt" }]
