@@ -27,6 +27,19 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Borrow the parsed model across nine providers · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Published | [Reader and provider migration](https://github.com/idiomatic-sh/idiomatic/commit/bd1b1bf55) and [shared model type](https://github.com/idiomatic-sh/idiomatic/commit/d0008141e) above [#874](https://github.com/idiomatic-sh/idiomatic/pull/874). The [provider example](specs/language.md#what-a-provider-implements-today) separates production code from proposed syntax ports. |
+| Ownership | Nine providers now lend a completed tree, request and typed file model. The shared reader binds the lazy source through the visit factory. A unit test supplies distinct reader and storage recorders. Exactly one refused function read reached the reader and none reached storage. This covers the outer handoff. Review dependencies inside provider models separately. |
+| Generated | TM 0.1.6 validated 390 versions with 387 proofs cached. Fresh examples emitted 106 provider files and 45 CLI files. A new capture generated file 107. TM rejected the empty answers, all 15 capture slots and the missing allocation fixture. The walk, syntax adapter and fake compiled together using the real parsed file type, a borrowed slice, an empty model and stand-ins for unfinished shared ports. Passing the model by value failed with E0308. Adding instruments to the file failed with E0560. Both restored versions compiled. The filled benchmark exercised JSON corpus and generated inputs at 2,500 and 10,000. This does not prove a full generated crate builds. |
+| Local | All 1,086 unit tests in 14 packages, 45 provider suites, 71 contract and allocation tests and 27 UI examples passed. The 640 language and 357 engine, workflow and edge replay audits reported zero errors. Workspace checking passed with all features and targets. Clippy passed with warnings denied for all 14 packages. Asymptote formatting, documentation, gate and allocation checks passed with 12 measurements held. |
+| Review | Opus flagged the missing recorder in an isolated template diff. The reader supplies it before parsing. Combined review of the template, reader, JSON and regression found no material defect. The adapter template and visitor now use the same type for owned and borrowed data. |
+| Workspace | Full scan at d0008141e across 24 crates found **14,845 findings, 50 suppressions**. Compared with #874, nine provider construction findings and one role construction finding cleared. Twelve appeared in the shared crate. Two concern interface shape, four concern service implementation, tests and instrumentation, and six cover factory placement, access and construction. No rule or suppression changed. |
+| Remaining | Bind the outer reader’s tree, symbols and consumer. Separate the provider visit and engine consumer interfaces. Finish the shared syntax, fill and registry contracts and check the generated crate against those real ports. The [TM ledger](TASTEMAKER.md) records why three negative scenarios needed line updates. |
+| Hosted | [#870](https://github.com/idiomatic-sh/idiomatic/actions/runs/49211792937/job/151393058985) and [#871](https://github.com/idiomatic-sh/idiomatic/actions/runs/49213393016/job/151398221939) failed the consumer and signature checks under both feature sets. The former also flagged operation and point wall and thread CPU time on the Django catalog shape replay. The latter did not reproduce those alerts. At 05:39 UTC #872–874 were pending. This change needs its own remote result. |
+
 ### Request-only walk across nine providers · 2026-12-14
 
 | Evidence | Result |

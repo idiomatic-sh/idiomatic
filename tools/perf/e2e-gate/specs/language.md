@@ -64,6 +64,8 @@ providers/grove/
         └── suite/
 ```
 
+Add `--set case=walk/input` to the same command to generate one additional file, `tests/fixtures/walk/input/case.toml`. The manifest is a draft. On a fresh provider, TM rejected its unfilled capture slots and missing expected outputs. Supply independently checked answers and run each selector through the replay audit.
+
 The author supplies the allocation sample, the input for each relation and the four frozen results. For this example the missing paths are
 
 ```text
@@ -316,10 +318,40 @@ The [reader](../../../../projects/ryo/crates/languages/interface/src/walk/concep
 
 ```rust
 // Within TypedWalkReader::visit, after recognition and writer initialization.
-let outcome = ryo_language::walk::factory::new(
-    walk, &mut writer, &mut self.scratch, &mut lend,
-).walk(request);
+let outcome = {
+    let mut visitor = crate::file_visit::factory::new(instruments, &mut lend);
+    crate::walk::factory::new(walk, &mut writer, &mut self.scratch, &mut visitor)
+        .walk(request)
+};
 ```
+
+The [visitor factory](../../../../projects/ryo/crates/languages/interface/src/connection/concepts/file_visit/factory.rs) borrows the recorder chosen at registration and the consumer for this visit. The provider hands back just the completed tree, original request and typed model. The [JSON implementation](../../../../projects/ryo/crates/languages/adapters/json/src/inbound/use_cases/walk/use_case.rs) and the generated walk use the same handoff.
+
+```rust
+// In the provider, while the file model is alive.
+self.visit.visit(ParsedFile {
+    tree: finished_tree,
+    request,
+    model: &mut file,
+});
+```
+
+```rust
+// Shared provider-facing contract
+pub struct ParsedFile<'file, I, M> {
+    pub tree: &'file FileTree<I>,
+    pub request: WalkRequest<'file>,
+    pub model: M,
+}
+
+pub trait ParsedVisitServicePort<W: Fillers> {
+    fn visit<'file>(&mut self, file: ParsedFile<'file, W::Instruments, &mut W::File<'file>>)
+    where
+        W: 'file;
+}
+```
+
+The short mutable borrow lets a provider reuse its storage after the callback. The [shared service](../../../../projects/ryo/crates/languages/interface/src/connection/service.rs) binds the lazy fact source and lends it to the downstream `FileVisit` consumer as part of `FileFacts`. The engine decides which relations to request. A [unit test](../../../../projects/ryo/crates/languages/interface/src/walk/service_test.rs) gives the reader and storage distinct recorders and checks that only the reader records the lazy fill. The model's internal fields still need separate review.
 
 The operation drops before scratch resets on both success and failure. Adding a writer to the method is a [compile error](../../../../projects/ryo/crates/languages/interface/tests/ui/fail_walk_extra_dependency.rs). This protects the operation signature. The outer `TypedReader::visit` still accepts a tree, symbol arena and consumer. The engine still needs to bind these at its own boundary. The provider’s lower syntax adapters also need migration.
 
@@ -527,8 +559,8 @@ The walk's `readers/fills` implements only the provider side of this contract. T
 
 ```rust
 // Proposed shared language contract
-pub struct FillRequest<'visit, 'file: 'visit, M> {
-    pub file: &'visit ParsedFile<'file, M>,
+pub struct FillRequest<'visit, 'file: 'visit, I, M> {
+    pub file: &'visit ParsedFile<'file, I, M>,
 }
 pub trait FillDispatch {
     type Recorder: Instruments;
@@ -541,6 +573,7 @@ pub trait FillDispatch {
         request: FillRequest<
             'visit,
             'file,
+            Self::Recorder,
             <Self::Syntax as SyntaxOutboundPort<Self::Recorder>>::Model<'file>,
         >,
         demand: &RelationDemand,
@@ -562,6 +595,7 @@ pub(crate) trait FillsServicePort: ryo_language::FillDispatch {
         request: FillRequest<
             'visit,
             'file,
+            Self::Recorder,
             <Self::Syntax as SyntaxOutboundPort<Self::Recorder>>::Model<'file>,
         >,
         demand: &RelationDemand,
@@ -634,17 +668,11 @@ pub(crate) fn new<N: NodesServicePort>(nodes: N) -> impl super::interface::Forma
 
 The caller selects the reader when constructing the fill dispatcher. A component constructor receives only the collaborators it uses. Keep the reader implementation private.
 
-## Target syntax and visitor interfaces
+## Target syntax adapter
 
-Today the scoped visitor receives `FileFacts`, including its borrowed fact source. The following proposed handoff would pass just file data. `WalkRequest` identifies the input, `TreeView` borrows its syntax columns, and the provider supplies a typed model. The model can be empty, owned, or borrowed from the parser. For example, Python can lend its AST, Rust can preserve token metadata and a document parser can keep decoding offsets. The type parameter names data. No instruments, ports or mutable worker storage travel inside the file.
+The provider-facing [visit contract](#what-a-provider-implements-today) is in use. The following proposal covers the earlier step inside the provider. A syntax adapter would return a typed result to the walk. Python can lend its AST, Rust can preserve token metadata and a document parser can keep decoding offsets. An adapter with no model uses `()`. Here `M` in `ParsedFile` is the parser result. During a visit `M` is a mutable borrow of that result. Only the visit signature is implemented in the shared reader today.
 
 ```rust
-pub struct ParsedFile<'a, M> {
-    pub request: WalkRequest<'a>,
-    pub tree: TreeView<'a>,
-    pub model: M,
-}
-
 pub trait SyntaxOutboundPort<I: Instruments> {
     type Model<'a>
     where
@@ -652,23 +680,13 @@ pub trait SyntaxOutboundPort<I: Instruments> {
     fn read<'a>(
         &'a mut self,
         request: WalkRequest<'a>,
-    ) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError>;
-}
-pub trait ParsedVisitServicePort<I: Instruments> {
-    type Syntax: SyntaxOutboundPort<I>;
-    fn visit<'a>(
-        &mut self,
-        file: ParsedFile<'a, <Self::Syntax as SyntaxOutboundPort<I>>::Model<'a>>,
-    ) -> Result<(), WalkError>
-    where
-        Self::Syntax: 'a;
-    fn reset_after_file(&mut self);
+    ) -> Result<ParsedFile<'a, I, Self::Model<'a>>, WalkError>;
 }
 ```
 
 The adapter receives the whole request because the path can select a dialect and field demand affects the tree. A fatal parse error ends the walk before the visitor runs. Recoverable diagnostics stay on the file. The engine decides which relations to request. Record substitutions through instruments injected into the test doubles.
 
-The current shared reader ends the operation and calls `scratch.reset_after_file()` after each attempted parse. The proposed visitor must also release its pending requests and index before the next file. Exercise successful reuse after failures as well as consecutive successful visits.
+The current shared reader ends the operation and calls `scratch.reset_after_file()` after each attempted parse. The engine must also release its pending requests and index before the next file. Exercise successful reuse after failures as well as consecutive successful visits.
 
 ## Shared syntax behavior
 
