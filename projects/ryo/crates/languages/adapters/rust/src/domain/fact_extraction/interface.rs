@@ -4,7 +4,7 @@ use crate::domain::fact_notes::types::Note;
 use ryo_language::Tree;
 
 /// Extract module declarations and written paths for the project linker.
-pub(crate) trait FactExtraction {
+pub(crate) trait FactExtractionServicePort {
     /// Read one complete file note.
     fn note_of<'a>(&self, tree: &Tree<'a>) -> Note<'a>;
 }

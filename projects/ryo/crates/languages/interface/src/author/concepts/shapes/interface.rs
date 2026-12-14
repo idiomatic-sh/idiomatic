@@ -15,6 +15,15 @@ pub trait Shapes {
     /// Empties `index` for the next file while keeping retained buffer capacities.
     fn clear_shapes(&self, index: &mut ShapeIndex);
 
+    /// Appends `word` to the active node key, marking the key refused if allocation fails.
+    fn push_shape_word(&self, key: &mut ShapeKey<'_>, word: ShapeWord);
+
+    /// Reads the shape class of the element at `at` from a complete `ShapeClasses` borrow.
+    fn shape_class_at(&self, classes: &ShapeClasses<'_>, at: Position) -> ShapeClass;
+}
+
+/// Prepare a retained index with the recorder selected for a worker.
+pub trait ShapesServicePort: Shapes {
     /// Lazily prepares expression-shape classes children-first over `elements` within `extent`.
     fn prepare_shapes<'a, Build>(
         &self,
@@ -25,10 +34,4 @@ pub trait Shapes {
     ) -> PreparedShapes<'a>
     where
         Build: FnMut(Position, &mut ShapeKey<'_>) -> ShapeStep;
-
-    /// Appends `word` to the active node key, marking the key refused if allocation fails.
-    fn push_shape_word(&self, key: &mut ShapeKey<'_>, word: ShapeWord);
-
-    /// Reads the shape class of the element at `at` from a complete `ShapeClasses` borrow.
-    fn shape_class_at(&self, classes: &ShapeClasses<'_>, at: Position) -> ShapeClass;
 }

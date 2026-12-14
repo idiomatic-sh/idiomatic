@@ -1,8 +1,8 @@
-//! Implementation of `FactExtraction`: reads module declarations and written paths from a file's
+//! Implementation of `FactExtractionServicePort`: reads module declarations and written paths from a file's
 //! element table without reparsing.
 
 use super::constants::{EXPORTED_VISIBILITY, PATH_ATTRIBUTE, RAW_PREFIX, TEST_ATTRIBUTE};
-use super::interface::FactExtraction;
+use super::interface::FactExtractionServicePort;
 use crate::domain::fact_notes::types::{
     DeclaredNote, Note, NoteFlag, NoteName, NoteOffset, NotePath, StepNote, WrittenNote,
 };
@@ -14,9 +14,15 @@ use crate::domain::tokens::types::Token;
 use ryo_language::{ByteSpan, Decoded, DecodedText, ElementReads, Position, Tree};
 use std::borrow::Cow;
 
+impl<'a> From<LexemeText<'a>> for NoteName<'a> {
+    fn from(value: LexemeText<'a>) -> Self {
+        Self(Cow::Borrowed(value.0))
+    }
+}
+
 /// Extractor lent to walks that request per-file project notes.
 #[derive(Debug)]
-pub(crate) struct FactExtractionService<I, E, D> {
+pub(super) struct FactExtractionService<I, E, D> {
     /// Read syntax elements from the provider's tree.
     elements: E,
     /// Decode explicit module paths.
@@ -27,7 +33,7 @@ pub(crate) struct FactExtractionService<I, E, D> {
 
 impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtractionService<I, E, D> {
     /// Bind element navigation and decoding for all notes produced on this worker.
-    pub(crate) const fn new(elements: E, decoded: D, instruments: I) -> Self {
+    pub(super) const fn new(elements: E, decoded: D, instruments: I) -> Self {
         Self {
             elements,
             decoded,
@@ -176,9 +182,7 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtractionSe
                 continue;
             }
             let mut segments: Vec<NoteName<'a>> = Vec::new();
-            self.segments_of(tree, node, &mut |segment| {
-                segments.push(NoteName(Cow::Borrowed(segment.0)));
-            });
+            self.segments_of(tree, node, &mut segments);
             if segments.len() < 2
                 || self
                     .ancestor(tree, node, &[Kind::Node(Node::UseTree)])
@@ -228,11 +232,9 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtractionSe
     ) {
         let before = prefix.len();
         if let Some(path) = self.child(tree, use_tree, Kind::Node(Node::Path)) {
-            let mut local: Vec<LexemeText<'_>> = Vec::new();
-            self.segments_of(tree, path, &mut |segment| local.push(segment));
-            let names_prefix = matches!(local.as_slice(), [only] if only.0 == SELF) && before != 0;
-            if !names_prefix {
-                prefix.extend(local);
+            self.segments_of(tree, path, prefix);
+            if before != 0 && matches!(prefix.get(before..), Some([only]) if only.0 == SELF) {
+                prefix.truncate(before);
             }
         }
         if let Some(list) = self.child(tree, use_tree, Kind::Node(Node::UseTreeList)) {
@@ -279,23 +281,21 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtractionSe
         prefix.truncate(before);
     }
 
-    /// Calls `each` with the segments of the path at `path`, qualifiers first.
-    fn segments_of<'a>(
-        &self,
-        tree: &Tree<'a>,
-        path: Position,
-        each: &mut impl FnMut(LexemeText<'a>),
-    ) {
+    /// Appends the segments of the path at `path`, qualifiers first.
+    fn segments_of<'a, N>(&self, tree: &Tree<'a>, path: Position, segments: &mut Vec<N>)
+    where
+        N: From<LexemeText<'a>>,
+    {
         for part in self.elements.children(tree.elements, path) {
             let part_kind = self.kind(tree, part);
             if part_kind == Kind::Node(Node::Path) {
-                self.segments_of(tree, part, each);
+                self.segments_of(tree, part, segments);
                 continue;
             }
             if part_kind == Kind::Node(Node::PathSegment)
                 && let Some(segment) = self.segment_of(tree, part)
             {
-                each(segment);
+                segments.push(N::from(segment));
             }
         }
     }
@@ -351,7 +351,7 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtractionSe
     }
 }
 
-impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtraction
+impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtractionServicePort
     for FactExtractionService<I, E, D>
 {
     fn note_of<'a>(&self, tree: &Tree<'a>) -> Note<'a> {

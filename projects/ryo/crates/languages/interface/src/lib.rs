@@ -42,8 +42,8 @@ pub use author::concepts::notes::interface::Notes;
 pub use author::concepts::notes::service::NotesService;
 pub use author::concepts::notes::types::Noted;
 pub use author::concepts::project_context::interface::ProjectContextServicePort;
-pub use author::concepts::shapes::interface::Shapes;
-pub use author::concepts::shapes::service::{ShapePreparationService, ShapesService};
+pub use author::concepts::shapes::interface::{Shapes, ShapesServicePort};
+pub use author::concepts::shapes::service::ShapesService;
 pub use author::concepts::shapes::types::{
     PreparedShapes, ShapeClass, ShapeClasses, ShapeExtent, ShapeIndex, ShapeKey, ShapeStep,
 };
@@ -107,7 +107,7 @@ pub use connection::types::{
     PartialRows, ProjectUse, Recognition, RenderSupport, VisitRequest, WalkRequest, WordRequest,
 };
 
-pub use project::concepts::inputs::interface::ProjectInputsServicePort;
+pub use project::concepts::inputs::interface::{ProjectInputsServicePort, ShapeInputsServicePort};
 pub use project::concepts::linked::interface::ManifestRoute;
 pub use project::concepts::linked::types::{
     LinkedProject, ManifestDispatcher, ManifestPlan, RegisteredManifest,

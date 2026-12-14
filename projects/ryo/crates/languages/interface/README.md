@@ -1,6 +1,6 @@
 # idiomatic-sh-ryo-language
 
-This crate defines how language providers recognize files and report syntax and project data to Ryo. The walk takes its recognition policy from a provider so each language can decide which paths to read before opening a file. The factory supplies a file classifier and a project context that callers can select independently. The caller selects the registration policy that binds the checked walk to its project engine. The pending registration publishes the pair when the caller invokes `register()`. The project engine appends requested rows to a `ProjectFileRows` batch. The language port validates the observation receipt before publishing those rows for the caller to drain into its own collector.
+This crate defines how language providers recognize files and report syntax and project data to Ryo. The walk takes its recognition policy from a provider so each language can decide which paths to read before opening a file. The factory supplies a file classifier, a project context and a measured shape index that callers can select independently. The caller selects the registration policy that binds the checked walk to its project engine. The pending registration publishes the pair when the caller invokes `register()`. The project engine appends requested rows to a `ProjectFileRows` batch. The language port validates the observation receipt before publishing those rows for the caller to drain into its own collector.
 
 ## Usage example
 
@@ -13,8 +13,12 @@ use ryo_language::{
 };
 use ryo_language::{
     FilesServicePort, ProjectContextServicePort, ProjectDependencies,
-    ProjectInputsServicePort, Recognition, SourcePath,
+    ProjectInputsServicePort, Recognition, ShapeInputsServicePort, ShapesServicePort, SourcePath,
 };
+
+fn shape_index<I: Instruments>(kit: I) -> impl ShapesServicePort + Send + Sync + 'static {
+    ryo_language::factory::new(kit).shapes()
+}
 
 fn project_inputs<I: Instruments>(
     kit: I,

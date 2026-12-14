@@ -97,6 +97,7 @@ fn replay() -> Result<(), ReplayError> {
             .join("tests/fixtures/author/kind_names/case.toml"),
     )?;
     suite.run_corpus_matrix::<author::DiagnosticsReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<author::ShapeReplay<true>>(&subject_dir)?;
     suite.run_corpus_matrix::<author::ShapeReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<author::KeyReplay>(&subject_dir)?;
     suite.run::<author_requests::TargetReplay>(

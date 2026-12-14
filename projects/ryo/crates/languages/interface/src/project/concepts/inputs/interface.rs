@@ -12,3 +12,11 @@ pub trait ProjectInputsServicePort {
     /// Interpret the host’s observations for a project.
     fn context(self) -> impl ProjectContextServicePort + Send + Sync + 'static;
 }
+
+/// Bind a shape index independently of the project dependencies.
+pub trait ShapeInputsServicePort {
+    /// Select a measured shape index for this worker.
+    fn shapes(
+        self,
+    ) -> impl crate::author::concepts::shapes::interface::ShapesServicePort + Send + Sync + 'static;
+}

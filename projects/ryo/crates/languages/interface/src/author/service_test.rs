@@ -14,7 +14,6 @@ use super::concepts::names::interface::Names as _;
 use super::concepts::notes::interface::Notes as _;
 use super::concepts::notes::types::Noted;
 use super::concepts::project_context::interface::ProjectContextServicePort as _;
-use super::concepts::shapes::interface::Shapes as _;
 use super::concepts::shapes::types::{PreparedShapes, ShapeExtent, ShapeIndex, ShapeStep};
 use super::concepts::symbol_table::interface::SymbolTable as _;
 use super::concepts::symbol_table::types::{SymbolText, Symbols};
@@ -27,6 +26,7 @@ use super::types::{
     SourcePath,
 };
 use crate::{Dictionaries as _, DictionaryFactory};
+use crate::{ShapeInputsServicePort as _, Shapes as _, ShapesServicePort as _};
 use ryo_relations::terms::types::Symbol;
 use ryo_table::{CellWord, NameText, Offset, Position};
 use ryo_tree::KindBits;
@@ -111,15 +111,19 @@ fn author_service_composes_all_author_concepts() {
     );
     let _class = AuthorService::keys().intern_key(&mut keys, Position::from(0_u32));
 
-    let shapes = ShapeIndex::default();
-    let prepared =
-        AuthorService::shapes().prepare_shapes(&shapes, &elements, ShapeExtent::Table, |_, _| {
+    let mut shapes = ShapeIndex::default();
+    let prepared = crate::factory::new(instrumentation::Off)
+        .shapes()
+        .prepare_shapes(&shapes, &elements, ShapeExtent::Table, |_, _| {
             ShapeStep::Built
         });
     assert!(
         matches!(prepared, PreparedShapes::Ready(_)),
         "shapes prepares complete tree"
     );
+    drop(prepared);
+    AuthorService::shapes().clear_shapes(&mut shapes);
+    assert_eq!(shapes, ShapeIndex::default());
 
     let batch = ObservedEntries::new(Vec::new());
     assert_eq!(

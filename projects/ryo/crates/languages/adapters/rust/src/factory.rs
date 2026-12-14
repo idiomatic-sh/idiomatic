@@ -12,7 +12,6 @@ use crate::domain::packages::interface::ReadPackages as _;
 use crate::domain::packages::service::PackagesService;
 use crate::domain::packages::types::PackageReader;
 use crate::domain::paths::{interface::SelectProject as _, service::PathsService};
-use crate::domain::references;
 use crate::domain::relations::collections::relations;
 use crate::domain::rust_targets::interface::DiscoverTargets as _;
 use crate::domain::syntax::constants::OPAQUE_MACROS;
@@ -22,6 +21,7 @@ use crate::domain::{
     bindings::service::BindingWriter, declarations::service::DeclarationWriter,
     scopes::service::ScopeWriter,
 };
+use crate::domain::{references, rust_shapes, syntax_rows};
 use crate::inbound::use_cases::project;
 use crate::inbound::use_cases::walk;
 use crate::inbound::use_cases::walk::readers::fills::{
@@ -38,7 +38,7 @@ use crate::outbound::pattern_matching::factory::globset;
 use crate::outbound::repository::factory::native;
 use crate::types::{RustProjectInputs, RustSyntaxInputs};
 use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::{Instruments, RootPath};
+use ryo_language::{Instruments, RootPath, ShapeInputsServicePort as _};
 
 /// Select preorder traversal for a Rust worker.
 pub(crate) fn file_view(
@@ -46,6 +46,17 @@ pub(crate) fn file_view(
     elements: impl ryo_language::ElementReads + Clone + Send + Sync,
 ) -> impl crate::domain::file_view::interface::FileViewServicePort + Clone + Send + Sync {
     crate::domain::file_view::factory::new(instruments, elements, ryo_language::SymbolTableService)
+}
+
+/// Lend shape construction only the worker's derived spelling operation.
+fn shape_words(
+    view: impl crate::domain::file_view::interface::FileViewServicePort,
+) -> impl Fn(
+    &mut ryo_language::Symbols,
+    ryo_language::ByteSlice<'_>,
+    ryo_language::NameText<'_>,
+) -> ryo_language::Symbol {
+    move |symbols, source, text| view.intern_derived(symbols, source, text)
 }
 
 /// Build all readers once, before a worker visits any files.
@@ -86,8 +97,10 @@ where
     let scope_rows = ScopeWriter::new(kit.clone(), view.clone(), elements, cells, scopes);
     let numbers =
         numeric_literals::factory::new(kit.clone(), view.clone(), elements, cells, decoded.clone());
-    let syntax =
-        crate::domain::syntax_rows::factory::new(kit.clone(), view.clone(), elements, cells);
+    let syntax = syntax_rows::factory::new(kit.clone(), view.clone(), elements, cells);
+    let intern = shape_words(view.clone());
+    let index = ryo_language::factory::new(kit.clone()).shapes();
+    let shapes = rust_shapes::factory::new(kit.clone(), elements, decoded.clone(), intern, index);
     Readers {
         annotates: relations::annotates::factory::new(kit.clone(), bindings.clone()),
         assigns: relations::assigns::factory::new(kit.clone(), bindings.clone()),
@@ -102,10 +115,9 @@ where
         expression_shape: relations::expression_shape::factory::new(
             kit.clone(),
             view.clone(),
-            rust_shapes(kit.clone(), elements, decoded.clone()),
+            shapes,
             elements,
             cells,
-            ryo_language::ShapesService,
         ),
         function: relations::function::factory::new(kit.clone(), scope_rows.clone()),
         inherits: relations::inherits::factory::new(kit.clone(), declarations),
@@ -161,30 +173,6 @@ where
             visibilities::factory::new(kit, view, elements, cells),
         ),
     }
-}
-
-/// Bind shape preparation to the worker's element reader and decoder.
-pub(crate) fn rust_shapes(
-    kit: impl Instruments,
-    elements: impl ryo_language::ElementReads + Send + Sync,
-    decoded: impl ryo_language::Decoded + Send + Sync,
-) -> impl crate::domain::rust_shapes::interface::RustShapes + Send + Sync {
-    crate::domain::rust_shapes::service::RustShapesService::new(
-        elements,
-        decoded,
-        ryo_language::SymbolTableService,
-        ryo_language::ShapesService,
-        kit,
-    )
-}
-
-/// Read module notes with the same syntax and text readers.
-pub(crate) fn note_extractor(
-    kit: impl Instruments,
-    elements: impl ryo_language::ElementReads + Send + Sync,
-    decoded: impl ryo_language::Decoded + Send + Sync,
-) -> impl crate::domain::fact_extraction::interface::FactExtraction + Send + Sync {
-    crate::domain::fact_extraction::service::FactExtractionService::new(elements, decoded, kit)
 }
 
 /// Manifest dependency resolution selected by the Rust provider.
@@ -418,7 +406,11 @@ where
         syntax,
         source_words,
         notes: WalkNotes {
-            facts: note_extractor(instruments.clone(), elements, decoded),
+            facts: crate::domain::fact_extraction::factory::new(
+                instruments.clone(),
+                elements,
+                decoded,
+            ),
             codec: postcard(instruments.clone()),
         },
         instruments,

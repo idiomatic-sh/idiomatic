@@ -63,7 +63,11 @@ path = "shape-classes.capture"
 roles = ["expected"]
 sha256 = "1b66af681ecbe0c77bd5a7ec35487a2330f598da95820514ae691e621c812327"
 
+[entry_clocks]
+"language.project_inputs.shapes" = "ryo_language::project::concepts::inputs::service::ProjectInputsService.shapes"
+
 [components]
+"language.project_inputs.shapes" = "src/project/concepts/inputs/service.rs"
 "language.project.append" = "src/project/service.rs"
 "language.keys.classify" = "src/author/concepts/keys/service.rs"
 "language.shapes.index" = "src/author/concepts/shapes/service.rs"
@@ -81,6 +85,7 @@ sha256 = "1b66af681ecbe0c77bd5a7ec35487a2330f598da95820514ae691e621c812327"
 "language.project.file_rows" = "src/project/concepts/linked/service.rs"
 
 [operations]
+"language.project_inputs.shapes" = 1
 "language.project.append" = 1
 "language.keys.classify" = 1
 "language.shapes.index" = 1
@@ -416,7 +421,14 @@ point = "language.project.append"
 calls = 1
 counts = { entries = 4 }
 
+[[points]]
+operation = "language.project_inputs.shapes"
+point = "ryo_language::project::concepts::inputs::service::ProjectInputsService.shapes"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"language.project_inputs.shapes" = ["representatives"]
 "language.project.append" = ["ordered-provider-paths"]
 "language.keys.classify" = ["complete", "representatives"]
 "language.shapes.index" = ["representatives"]

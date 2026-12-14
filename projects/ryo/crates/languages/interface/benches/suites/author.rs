@@ -101,7 +101,7 @@ pub(crate) fn index_shapes_and_keys(
     keys: &mut RetainedKeyIndex<Position, u32>,
 ) -> (u64, u64) {
     let reads = AuthorService::element_reads();
-    let shape_svc = AuthorService::shapes();
+    let shape_svc = ryo_language::factory::new(instrumentation::Off).shapes();
     let key_svc = AuthorService::keys();
 
     shape_svc.clear_shapes(shapes);
@@ -621,12 +621,16 @@ impl ReplayCase<RecordingKit> for DiagnosticsReplay {
     }
 }
 
-use ryo_language::ShapePreparationService;
+use ryo_language::{ShapeInputsServicePort as _, ShapesServicePort as _};
 
 /// Build the cold shape index of the largest complete captured event stream.
-pub(crate) struct ShapeReplay;
-impl ReplayCase<RecordingKit> for ShapeReplay {
-    const OPERATION: OperationId = OperationId::new("language.shapes.index");
+pub(crate) struct ShapeReplay<const SELECT: bool = false>;
+impl<const SELECT: bool> ReplayCase<RecordingKit> for ShapeReplay<SELECT> {
+    const OPERATION: OperationId = OperationId::new(if SELECT {
+        "language.project_inputs.shapes"
+    } else {
+        "language.shapes.index"
+    });
     type Prepared = (Elements, ShapeIndex, ComponentKit);
     type Output<'a> = (&'a Elements, PreparedShapes<'a>);
     type Expected = Vec<Option<u32>>;
@@ -642,14 +646,18 @@ impl ReplayCase<RecordingKit> for ShapeReplay {
             prepared: (
                 elements,
                 ShapeIndex::default(),
-                kit.at_point("language.shapes.index"),
+                kit.at_point(if SELECT {
+                    "ryo_language::project::concepts::inputs::service::ProjectInputsService.shapes"
+                } else {
+                    "language.shapes.index"
+                }),
             ),
             expected,
         })
     }
     fn run((elements, index, kit): &mut Self::Prepared) -> Self::Output<'_> {
         let reads = AuthorService::element_reads();
-        let shapes = ShapePreparationService::new(kit);
+        let shapes = ryo_language::factory::new(kit.clone()).shapes();
         let classes = shapes.prepare_shapes(index, elements, ShapeExtent::OwnTree, |at, key| {
             shapes.push_shape_word(key, ShapeWord::Kind(reads.kind_at(elements, at)));
             for child in reads.children(elements, at) {

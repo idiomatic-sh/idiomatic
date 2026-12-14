@@ -2,15 +2,16 @@
 
 use crate::author::concepts::symbol_table::interface::{SymbolTable, TokenWordWorkers};
 use crate::author::concepts::symbol_table::service::TokenWordsService;
-use crate::author::concepts::{files, project_context};
+use crate::author::concepts::{files, project_context, shapes};
 use crate::project::interface::{ProjectEntryServicePort, ProjectUseCase};
 use crate::walk::interface::WalkProviderServicePort;
 use crate::{
-    Instruments, LinkedProject, NumberedWalk, ProjectInputsServicePort, WalkFactoryServicePort,
+    Instruments, LinkedProject, NumberedWalk, ProjectInputsServicePort, ShapeInputsServicePort,
+    WalkFactoryServicePort,
 };
 
-/// Select one production project input. Each provider accepts its two inputs independently.
-pub fn new<I>(kit: I) -> impl ProjectInputsServicePort
+/// Select one production input for a project or syntax worker.
+pub fn new<I>(kit: I) -> impl ProjectInputsServicePort + ShapeInputsServicePort
 where
     I: Instruments,
 {
@@ -18,6 +19,7 @@ where
         kit,
         files::factory::new,
         project_context::factory::new,
+        shapes::factory::new,
     )
 }
 

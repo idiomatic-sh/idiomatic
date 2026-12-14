@@ -2,12 +2,13 @@
 
 #[test]
 fn selecting_one_project_input_never_constructs_its_sibling() {
-    use super::interface::ProjectInputsServicePort as _;
-    use crate::author::concepts::{files, project_context};
+    use super::interface::{ProjectInputsServicePort as _, ShapeInputsServicePort as _};
+    use crate::author::concepts::{files, project_context, shapes};
     use instrumentation::Off;
     use std::cell::Cell;
 
     let calls = Cell::new((0_u8, 0_u8));
+    let shape_calls = Cell::new(0_u8);
     let binding = || {
         super::factory::new(
             Off,
@@ -21,6 +22,10 @@ fn selecting_one_project_input_never_constructs_its_sibling() {
                 calls.set((other, count + 1));
                 project_context::factory::new(kit)
             },
+            |kit| {
+                shape_calls.set(shape_calls.get() + 1);
+                shapes::factory::new(kit)
+            },
         )
     };
 
@@ -30,23 +35,45 @@ fn selecting_one_project_input_never_constructs_its_sibling() {
     assert_eq!(calls.get(), (1, 0), "classification needs no context");
     let _policy = binding().context();
     assert_eq!(calls.get(), (1, 1), "context needs no classifier");
+    assert_eq!(shape_calls.get(), 0);
+    let _index = binding().shapes();
+    assert_eq!(shape_calls.get(), 1);
+    assert_eq!(calls.get(), (1, 1));
 }
 
 #[test]
 fn selected_inputs_classify_manifests_and_resolve_observed_paths() {
-    use crate::author::concepts::{files, project_context};
+    use crate::author::concepts::{files, project_context, shapes};
     use instrumentation::Off;
 
     check(
-        super::factory::new(Off, files::factory::new, project_context::factory::new),
-        super::factory::new(Off, files::factory::new, project_context::factory::new),
+        super::factory::new(
+            Off,
+            files::factory::new,
+            project_context::factory::new,
+            shapes::factory::new,
+        ),
+        super::factory::new(
+            Off,
+            files::factory::new,
+            project_context::factory::new,
+            shapes::factory::new,
+        ),
+        super::factory::new(
+            Off,
+            files::factory::new,
+            project_context::factory::new,
+            shapes::factory::new,
+        ),
     );
 }
 
 /// Each selection consumes its own binding and yields a usable project input.
 fn check(
-    classifier: impl super::interface::ProjectInputsServicePort,
+    classifier: impl super::interface::ProjectInputsServicePort
+    + super::interface::ShapeInputsServicePort,
     observations: impl super::interface::ProjectInputsServicePort,
+    syntax: impl super::interface::ShapeInputsServicePort,
 ) {
     use crate::author::concepts::files::interface::FilesServicePort as _;
     use crate::author::concepts::project_context::interface::ProjectContextServicePort as _;
@@ -54,6 +81,29 @@ fn check(
         EntryObservation, FilePath, ManifestName, ObservedEntries, ObservedEntryState,
         PrimaryFileRole, SourcePath,
     };
+
+    use crate::{
+        Builders as _, ByteSlice, Elements, ShapeExtent, ShapeIndex, ShapeStep,
+        ShapesServicePort as _, Symbols,
+    };
+    let mut elements = Elements::default();
+    let mut symbols = Symbols::default();
+    let mut builder = crate::BuildersService.table_builder(
+        &mut elements,
+        &mut symbols,
+        ByteSlice::from(&b"x"[..]),
+    );
+    crate::BuildersService.enter_node(&mut builder, 1_u16.into(), 0_u32.into());
+    crate::BuildersService.leave_node(&mut builder, 1_u32.into());
+    let index = ShapeIndex::default();
+    assert_eq!(
+        syntax
+            .shapes()
+            .prepare_shapes(&index, &elements, ShapeExtent::OwnTree, |_, _| {
+                ShapeStep::Built
+            }),
+        RootClass
+    );
 
     let names = [ManifestName::from("manifest.cfg")];
     assert_eq!(
@@ -72,4 +122,19 @@ fn check(
         observations.context().state(&batch, &path),
         ObservedEntryState::Directory,
     );
+}
+
+/// Only the single source node belongs to this fixture's root class.
+#[derive(Debug)]
+struct RootClass;
+
+impl PartialEq<RootClass> for crate::PreparedShapes<'_> {
+    fn eq(&self, _: &RootClass) -> bool {
+        use crate::{Position, ShapeClass, Shapes as _};
+        let Self::Ready(classes) = self else {
+            return false;
+        };
+        let root = Position::from(0_u32);
+        crate::ShapesService.shape_class_at(classes, root) == ShapeClass::Class(root)
+    }
 }

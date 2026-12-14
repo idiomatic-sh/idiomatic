@@ -1,6 +1,6 @@
 //! Implementation of `Shapes`: bottom-up expression-shape equivalence classes over `ShapeIndex`.
 
-use super::interface::RustShapes;
+use super::interface::RustShapesServicePort;
 use crate::domain::model::types::ReadIndexes;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_SUFFIX, NUMERIC_VALUE};
@@ -8,19 +8,20 @@ use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::{Kind, Leaf};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
-    Decoded, DecodedText, ElementReads, NO_FIELD, NameText, Position, PreparedShapes, ShapeClass,
-    ShapeClasses, ShapeExtent, ShapeKey, ShapeStep, ShapeWord, Shapes, SymbolTable, Symbols, Tree,
+    ByteSlice, Decoded, DecodedText, ElementReads, NO_FIELD, NameText, Position, PreparedShapes,
+    ShapeClass, ShapeClasses, ShapeExtent, ShapeKey, ShapeStep, ShapeWord, ShapesServicePort,
+    Symbol, Symbols, Tree,
 };
 
 /// Prepares structural classes for each requested file.
 #[derive(Debug)]
-pub(crate) struct RustShapesService<I, E, D, T, S> {
+pub(super) struct RustShapesService<I, E, D, T, S> {
     /// Read the typed syntax elements.
     elements: E,
     /// Decode token properties.
     decoded: D,
     /// Intern derived words.
-    symbols: T,
+    intern: T,
     /// Encode the structure of each node.
     shapes: S,
     /// The measuring kit selected at link time.
@@ -30,32 +31,31 @@ pub(crate) struct RustShapesService<I, E, D, T, S> {
 impl<I: ryo_language::Instruments, E, D, T, S> RustShapesService<I, E, D, T, S> {
     /// Binds the provider's kit for all shape requests.
     #[must_use = "returns the shape reader"]
-    pub(crate) const fn new(
-        elements: E,
-        decoded: D,
-        symbols: T,
-        shapes: S,
-        instruments: I,
-    ) -> Self {
+    pub(super) const fn new(elements: E, decoded: D, intern: T, shapes: S, instruments: I) -> Self {
         Self {
             elements,
             decoded,
-            symbols,
+            intern,
             shapes,
             instruments,
         }
     }
 }
 
-impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded, T: SymbolTable, S: Shapes>
-    RustShapes for RustShapesService<I, E, D, T, S>
+impl<
+    I: ryo_language::Instruments,
+    E: ElementReads,
+    D: Decoded,
+    T: Fn(&mut Symbols, ByteSlice<'_>, NameText<'_>) -> Symbol,
+    S: ShapesServicePort,
+> RustShapesServicePort for RustShapesService<I, E, D, T, S>
 {
     fn prepare<'a>(
         &self,
         tree: &Tree<'_>,
         indexes: &'a ReadIndexes,
         symbols: &mut Symbols,
-    ) -> Option<ShapeClasses<'a>> {
+    ) -> PreparedShapes<'a> {
         let mark = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -63,29 +63,34 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded, T: SymbolTable, 
                 stringify!(::),
                 stringify!(RustShapesService.prepare)
             )));
-        let classes = match ryo_language::ShapePreparationService::new(&self.instruments)
-            .prepare_shapes(
-                &indexes.shapes,
-                tree.elements,
-                ShapeExtent::OwnTree,
-                |at, built| match self.parenthesized(tree, at) {
-                    Some(inner) => ShapeStep::SameAs(inner),
-                    None => match self.key(tree, at, symbols, built) {
-                        Some(()) => ShapeStep::Built,
-                        None => ShapeStep::Unbuilt,
-                    },
+        let classes = self.shapes.prepare_shapes(
+            &indexes.shapes,
+            tree.elements,
+            ShapeExtent::OwnTree,
+            |at, built| match self.parenthesized(tree, at) {
+                Some(inner) => ShapeStep::SameAs(inner),
+                None => match self.key(tree, at, symbols, built) {
+                    Some(()) => ShapeStep::Built,
+                    None => ShapeStep::Unbuilt,
                 },
-            ) {
-            PreparedShapes::Ready(classes) => Some(classes),
-            PreparedShapes::IncompleteSyntax | PreparedShapes::Partial => None,
-        };
+            },
+        );
         self.instruments.leave(mark, &[]);
         classes
     }
+
+    fn class_at(&self, classes: &ShapeClasses<'_>, at: Position) -> ShapeClass {
+        self.shapes.shape_class_at(classes, at)
+    }
 }
 
-impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded, T: SymbolTable, S: Shapes>
-    RustShapesService<I, E, D, T, S>
+impl<
+    I: ryo_language::Instruments,
+    E: ElementReads,
+    D: Decoded,
+    T: Fn(&mut Symbols, ByteSlice<'_>, NameText<'_>) -> Symbol,
+    S: ShapesServicePort,
+> RustShapesService<I, E, D, T, S>
 {
     /// The word a token adds to its node's key.
     fn token_word(
@@ -103,9 +108,7 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded, T: SymbolTable, 
             Kind::Token(_) => Some(ShapeWord::Token {
                 kind: self.elements.kind_at(tree.elements, at),
                 text: match self.decoded.decoded_at(tree.elements, at) {
-                    DecodedText::Text(decoded) => {
-                        self.symbols.intern_derived(symbols, tree.source, decoded)
-                    }
+                    DecodedText::Text(decoded) => (self.intern)(symbols, tree.source, decoded),
                     DecodedText::Unrecorded | DecodedText::NotUtf8 => {
                         self.elements.text_at(tree.elements, at)
                     }
@@ -146,7 +149,7 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded, T: SymbolTable, 
         for property in [NUMERIC_KIND, NUMERIC_VALUE, NUMERIC_SUFFIX] {
             if let DecodedText::Text(value) = self.decoded.property_at(tree.elements, at, property)
             {
-                let interned = self.symbols.intern_derived(symbols, tree.source, value);
+                let interned = (self.intern)(symbols, tree.source, value);
                 self.shapes.push_shape_word(
                     key,
                     ShapeWord::Property {

@@ -1,6 +1,6 @@
 //! Restored unit tests for `ShapesService` bottom-up expression-shape indexing.
 
-use super::interface::Shapes as _;
+use super::interface::{Shapes as _, ShapesServicePort};
 use super::service::{ShapesService, rewrite_shape_words};
 use super::types::{
     KeptShapeWords, PreparedShapes, ShapeClass, ShapeExtent, ShapeIndex, ShapeKey, ShapeStep,
@@ -102,7 +102,8 @@ fn prepare_classes(
     build: impl FnMut(Position, &mut ShapeKey<'_>) -> ShapeStep,
 ) -> String {
     let index = ShapeIndex::default();
-    let prepared = ShapesService.prepare_shapes(&index, elements, extent, build);
+    let prepared =
+        super::factory::new(instrumentation::Off).prepare_shapes(&index, elements, extent, build);
     classes_of(elements, &prepared)
 }
 
@@ -119,15 +120,19 @@ fn built_classes(elements: &Elements) -> String {
 
 fn run_unbuilt(offered: &mut Vec<u32>) -> bool {
     let (elements, index) = (twins(), ShapeIndex::default());
-    let prepared =
-        ShapesService.prepare_shapes(&index, &elements, ShapeExtent::Table, |at, key| {
+    let prepared = super::factory::new(instrumentation::Off).prepare_shapes(
+        &index,
+        &elements,
+        ShapeExtent::Table,
+        |at, key| {
             offered.push(u32::from(at));
             if at == pos(3_u32) {
                 ShapeStep::Unbuilt
             } else {
                 kind_and_children(&elements, at, key)
             }
-        });
+        },
+    );
     matches!(prepared, PreparedShapes::Partial)
 }
 
@@ -188,11 +193,15 @@ fn different_words_get_different_classes() {
 #[test]
 fn tokens_are_never_offered_children_first() {
     let (elements, index, mut offered) = (twins(), ShapeIndex::default(), Vec::new());
-    let prepared =
-        ShapesService.prepare_shapes(&index, &elements, ShapeExtent::Table, |at, key| {
+    let prepared = super::factory::new(instrumentation::Off).prepare_shapes(
+        &index,
+        &elements,
+        ShapeExtent::Table,
+        |at, key| {
             offered.push(u32::from(at));
             kind_and_children(&elements, at, key)
-        });
+        },
+    );
     assert!(
         matches!(prepared, PreparedShapes::Ready(_)),
         "shapes prepare cleanly"
@@ -216,11 +225,15 @@ fn incomplete_syntax_has_no_classes() {
         );
     });
     let (index, mut calls) = (ShapeIndex::default(), 0_u32);
-    let prepared =
-        ShapesService.prepare_shapes(&index, &elements, ShapeExtent::Table, |at, key| {
+    let prepared = super::factory::new(instrumentation::Off).prepare_shapes(
+        &index,
+        &elements,
+        ShapeExtent::Table,
+        |at, key| {
             calls += 1_u32;
             kind_and_children(&elements, at, key)
-        });
+        },
+    );
     assert!(
         matches!(prepared, PreparedShapes::IncompleteSyntax),
         "incomplete syntax answers IncompleteSyntax"
@@ -294,11 +307,15 @@ fn same_as_an_unclassed_node_takes_unclassed() {
 fn built_once_until_cleared() {
     let (elements, mut index, mut calls) = (twins(), ShapeIndex::default(), 0_u32);
     let run = |idx: &ShapeIndex, count: &mut u32| {
-        let prepared =
-            ShapesService.prepare_shapes(idx, &elements, ShapeExtent::Table, |at, key| {
+        let prepared = super::factory::new(instrumentation::Off).prepare_shapes(
+            idx,
+            &elements,
+            ShapeExtent::Table,
+            |at, key| {
                 *count += 1_u32;
                 kind_and_children(&elements, at, key)
-            });
+            },
+        );
         classes_of(&elements, &prepared)
     };
     let (first, again) = (run(&index, &mut calls), run(&index, &mut calls));
@@ -378,8 +395,18 @@ fn child_class_reads_a_built_child() {
 fn two_reads_borrow_at_once() {
     let (elements, index) = (twins(), ShapeIndex::default());
     let build = |at, key: &mut ShapeKey<'_>| kind_and_children(&elements, at, key);
-    let first = ShapesService.prepare_shapes(&index, &elements, ShapeExtent::Table, build);
-    let second = ShapesService.prepare_shapes(&index, &elements, ShapeExtent::Table, build);
+    let first = super::factory::new(instrumentation::Off).prepare_shapes(
+        &index,
+        &elements,
+        ShapeExtent::Table,
+        build,
+    );
+    let second = super::factory::new(instrumentation::Off).prepare_shapes(
+        &index,
+        &elements,
+        ShapeExtent::Table,
+        build,
+    );
     assert_eq!(
         classes_of(&elements, &first),
         classes_of(&elements, &second),
@@ -415,8 +442,9 @@ impl instrumentation::Instruments for ShapeProbe {
 
 #[test]
 fn cold_shape_index_preserves_representatives_and_reuses_the_first_scan() {
+    check(&super::factory::new(instrumentation::Off));
     let probe = ShapeProbe::default();
-    let service = super::service::ShapePreparationService::new(&probe);
+    let service = super::factory::new(probe.clone());
     let mut index = ShapeIndex::default();
     let elements = twins();
     let mut visited = Vec::new();
@@ -441,4 +469,26 @@ fn cold_shape_index_preserves_representatives_and_reuses_the_first_scan() {
     }
     assert_eq!(visited, [3, 1, 0]);
     assert_eq!(probe.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+/// Decode the borrowed representatives in fixture order.
+#[derive(Debug)]
+struct ExpectedClasses<'a>(&'a Elements, &'static str);
+
+impl PartialEq<ExpectedClasses<'_>> for PreparedShapes<'_> {
+    fn eq(&self, other: &ExpectedClasses<'_>) -> bool {
+        classes_of(other.0, self) == other.1
+    }
+}
+
+fn check(service: &impl ShapesServicePort) {
+    let elements = twins();
+    let index = ShapeIndex::default();
+    let expected = ExpectedClasses(&elements, "Class(0),Class(3),Unclassed,Class(3),Unclassed");
+    assert_eq!(
+        service.prepare_shapes(&index, &elements, ShapeExtent::OwnTree, |at, key| {
+            kind_and_children(&elements, at, key)
+        }),
+        expected
+    );
 }

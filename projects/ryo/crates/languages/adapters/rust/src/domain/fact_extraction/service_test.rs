@@ -1,9 +1,13 @@
 //! Unit tests for the `fact_extraction` domain service.
 
-use super::interface::FactExtraction as _;
+use super::interface::FactExtractionServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::fact_notes::types::{DeclaredNote, Note, NoteFlag, NoteName, NotePath};
+use crate::fixtures::contract::QuietKit;
+use crate::inbound::use_cases::walk::fixtures::CountingKit;
 use crate::outbound::syntax::fixtures::script::table_of;
 use ryo_language::{ByteSlice, FileId, Tree};
+use std::sync::atomic::Ordering;
 
 /// Scenarios exercising `FactExtractionService`.
 #[derive(Clone, Copy)]
@@ -56,8 +60,8 @@ fn subject(scenario: Scenario) -> &'static str {
                 source: ByteSlice::from(text.as_bytes()),
                 file: FileId::from(0_u32),
             };
-            let note = crate::factory::note_extractor(
-                crate::fixtures::contract::QuietKit,
+            let note = super::factory::new(
+                QuietKit,
                 ryo_language::ElementReadsService,
                 ryo_language::DecodedService,
             )
@@ -70,18 +74,24 @@ fn subject(scenario: Scenario) -> &'static str {
 
 #[test]
 fn succeeds() {
+    let kit = CountingKit {
+        point: Some("ryo_rust::domain::fact_extraction::service::NoteExtractor.note_of".into()),
+        ..CountingKit::default()
+    };
+    check(&super::factory::new(
+        kit.clone(),
+        ryo_language::ElementReadsService,
+        ryo_language::DecodedService,
+    ));
+    assert_eq!(kit.enters.load(Ordering::Relaxed), 1);
+    assert_eq!(kit.leaves.load(Ordering::Relaxed), 1);
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 fn module_path_uses_the_injected_decoder() -> Value {
-    use crate::fixtures::{contract::QuietKit, decode::RewrittenText};
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    let piece = crate::scripted_tree!(SourceFile {
-        Module {
-            Attr { Pound("#"), LBrack("["), KeyValueMeta { Path { Ident("path") }, Eq("="), Literal { String("\"original.rs\"") } }, RBrack("]") },
-            ModKw("mod"), Whitespace(" "),Name{Ident("a")},Semicolon(";")
-        }
-    });
+    use crate::fixtures::decode::RewrittenText;
+    use std::sync::atomic::AtomicUsize;
+    let piece = module_with_path();
     let (elements, _symbols, text) = table_of(&piece);
     let tree = Tree {
         elements: &elements,
@@ -89,7 +99,7 @@ fn module_path_uses_the_injected_decoder() -> Value {
         file: FileId::from(0_u32),
     };
     let count = AtomicUsize::new(0);
-    let swapped = crate::factory::note_extractor(
+    let swapped = super::factory::new(
         QuietKit,
         ryo_language::ElementReadsService,
         RewrittenText(&count),
@@ -104,4 +114,35 @@ fn module_path_uses_the_injected_decoder() -> Value {
         Some("selected.rs")
     );
     "selected"
+}
+
+fn module_with_path() -> crate::outbound::syntax::fixtures::script::Piece {
+    crate::scripted_tree!(SourceFile {
+        Module {
+            Attr { Pound("#"), LBrack("["), KeyValueMeta { Path { Ident("path") }, Eq("="), Literal { String("\"original.rs\"") } }, RBrack("]") },
+            ModKw("mod"), Whitespace(" "),Name{Ident("a")},Semicolon(";")
+        }
+    })
+}
+
+fn check(service: &impl FactExtractionServicePort) {
+    let (elements, _symbols, text) = table_of(&module_with_path());
+    let tree = Tree {
+        elements: &elements,
+        source: ByteSlice::from(text.as_bytes()),
+        file: FileId::from(0_u32),
+    };
+    let expected = Note {
+        clean: NoteFlag(true),
+        declared: vec![DeclaredNote {
+            around: Vec::new(),
+            name: NoteName("a".into()),
+            inline: NoteFlag(false),
+            path: Some(NotePath("original.rs".to_owned())),
+            test_only: NoteFlag(false),
+            exported: NoteFlag(false),
+        }],
+        written: Vec::new(),
+    };
+    assert_eq!(service.note_of(&tree), expected);
 }

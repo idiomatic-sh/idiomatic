@@ -98,22 +98,6 @@ impl Shapes for ShapesService {
         KeysService.clear_keys(index.get_mut());
     }
 
-    fn prepare_shapes<'a, Build>(
-        &self,
-        index: &'a ShapeIndex,
-        elements: &Elements,
-        extent: ShapeExtent,
-        build: Build,
-    ) -> PreparedShapes<'a>
-    where
-        Build: FnMut(Position, &mut ShapeKey<'_>) -> ShapeStep,
-    {
-        if let Some(count) = pending(index, elements, extent) {
-            build_classes(&mut index.cell().borrow_mut(), elements, count, build);
-        }
-        prepared(index)
-    }
-
     fn push_shape_word(&self, key: &mut ShapeKey<'_>, word: ShapeWord) {
         if KeysService.push_key_word(key.index_mut(), word) == KeyWordPush::IndexPartial {
             key.mark_refused();
@@ -137,20 +121,20 @@ where
 
 /// Binds a shape-index request to its worker.
 #[derive(Debug)]
-pub struct ShapePreparationService<'i, I: Instruments> {
+pub(super) struct ShapePreparationService<I: Instruments> {
     /// Records the cold scan when a complete tree needs an index.
-    instruments: &'i I,
+    instruments: I,
 }
 
-impl<'i, I: Instruments> ShapePreparationService<'i, I> {
-    /// Borrow the kit selected for this file.
+impl<I: Instruments> ShapePreparationService<I> {
+    /// Own the kit selected for this worker.
     #[must_use = "use the bound service to prepare shapes"]
-    pub fn new(instruments: &'i I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: Instruments> Shapes for ShapePreparationService<'_, I> {
+impl<I: Instruments> Shapes for ShapePreparationService<I> {
     fn child_class(&self, key: &ShapeKey<'_>, child: Position) -> ShapeClass {
         ShapesService.child_class(key, child)
     }
@@ -163,6 +147,9 @@ impl<I: Instruments> Shapes for ShapePreparationService<'_, I> {
     fn shape_class_at(&self, classes: &ShapeClasses<'_>, at: Position) -> ShapeClass {
         ShapesService.shape_class_at(classes, at)
     }
+}
+
+impl<I: Instruments> super::interface::ShapesServicePort for ShapePreparationService<I> {
     fn prepare_shapes<'a, Build>(
         &self,
         index: &'a ShapeIndex,
