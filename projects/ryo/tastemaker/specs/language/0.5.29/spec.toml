@@ -1334,11 +1334,133 @@ files.'demo/src/inbound/use_cases.rs' = '''
 pub(crate) mod project;
 pub(crate) mod walk;
 '''
+files.'demo/src/inbound/use_cases/walk/readers.rs' = '''
+pub(crate) mod fills;
+'''
+files.'demo/src/inbound/use_cases/walk/readers/fills.rs' = '''
+pub(crate) mod factory;
+pub(crate) mod interface;
+mod service;
+
+#[cfg(test)]
+mod service_test;
+'''
+files.'demo/src/inbound/use_cases/walk/readers/fills/interface.rs' = '''
+use ryo_language::{FillError, FillRequest, FillRows};
+
+pub(crate) trait FillsServicePort: ryo_language::FillDispatch {
+    fn fill(&self, request: FillRequest) -> Result<FillRows, FillError>;
+}
+'''
+files.'demo/src/inbound/use_cases/walk/readers/fills/factory.rs' = '''
+pub(crate) fn new<I, C, S>(
+    instruments: I,
+    catalog: C,
+    syntax: S,
+) -> impl super::interface::FillsServicePort<Recorder = I>
+where
+    I: ryo_language::Instruments,
+    C: ryo_language::Catalog,
+    S: ryo_language::walk::interface::SyntaxServicePort,
+{
+    super::service::FillsService::new(instruments, catalog, syntax)
+}
+'''
+files.'demo/src/inbound/use_cases/walk/readers/fills/service.rs' = '''
+use super::interface::FillsServicePort;
+use ryo_language::walk::interface::SyntaxServicePort;
+use ryo_language::{Catalog, FillDispatch, Instruments};
+use ryo_language::{FillError, FillRequest, FillRows};
+
+pub(super) struct FillsService<I, C, S> {
+    instruments: I,
+    catalog: C,
+    syntax: S,
+}
+
+impl<I: Instruments, C: Catalog, S: SyntaxServicePort> FillsService<I, C, S> {
+    pub(super) const fn new(instruments: I, catalog: C, syntax: S) -> Self {
+        Self { instruments, catalog, syntax }
+    }
+}
+
+impl<I: Instruments, C: Catalog, S: SyntaxServicePort> FillsServicePort for FillsService<I, C, S> {
+    fn fill(&self, request: FillRequest) -> Result<FillRows, FillError> {
+        self.catalog.rows(self.syntax.kind(request), &self.instruments)
+    }
+}
+
+impl<I: Instruments, C: Catalog, S: SyntaxServicePort> FillDispatch for FillsService<I, C, S> {
+    type Recorder = I;
+
+    fn dispatch(&self, request: FillRequest) -> Result<FillRows, FillError> { self.fill(request) }
+}
+'''
+files.'demo/src/inbound/use_cases/walk/readers/fills/service_test.rs' = '''
+use super::interface::FillsServicePort;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::{CatalogFixture, Off, SyntaxFixture};
+use ryo_language::{FillError, FillRequest, FillRows};
+
+type Input = FillRequest;
+type Value = FillRows;
+type Failure = FillError;
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("supported relation"),
+        word: Word::Succeeds,
+        input: || FillRequest(1),
+        expect: Expect::Value(FillRows(2)),
+    },
+    Case {
+        name: CaseName("refused relation"),
+        word: Word::Refuses,
+        input: || FillRequest(0),
+        expect: Expect::Error(FillError::Missing),
+    },
+];
+
+fn check(service: &impl FillsServicePort) {
+    assert_eq!(
+        service.fill(FillRequest(1)),
+        Ok(FillRows(2)),
+    );
+    assert_eq!(
+        service.fill(FillRequest(0)),
+        Err(FillError::Missing),
+    );
+}
+
+fn subject(input: Input) -> Result<Value, Failure> {
+    let instruments = Off;
+    let catalog = CatalogFixture;
+    let syntax = SyntaxFixture;
+    let service = super::factory::new(instruments, catalog, syntax);
+    service.fill(input)
+}
+
+#[test]
+fn succeeds() {
+    check(&super::factory::new(
+        Off,
+        CatalogFixture,
+        SyntaxFixture,
+    ));
+    run(CASES, Word::Succeeds, subject);
+}
+
+#[test]
+fn refuses() {
+    run(CASES, Word::Refuses, subject);
+}
+'''
 files.'demo/src/inbound/use_cases/walk.rs' = '''
 //! The demo language's `walk` contract.
 
 mod use_case;
 pub(crate) mod factory;
+pub(crate) mod readers;
 
 #[cfg(test)]
 mod use_case_test;
@@ -2486,13 +2608,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
@@ -2802,13 +2925,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
@@ -3121,13 +3245,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
@@ -3427,13 +3552,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
@@ -3708,13 +3834,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
@@ -4003,13 +4130,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
@@ -4539,13 +4667,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
@@ -5057,13 +5186,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
@@ -5424,13 +5554,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
@@ -5890,13 +6021,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
@@ -6247,13 +6379,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
@@ -6567,13 +6700,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
@@ -6884,13 +7018,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
@@ -7201,13 +7336,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
@@ -7474,13 +7610,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
@@ -8136,13 +8273,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
@@ -8462,13 +8600,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
@@ -8891,13 +9030,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound.rs' = '''
@@ -9447,13 +9587,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
@@ -9968,13 +10109,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
@@ -10497,13 +10639,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
@@ -11020,13 +11163,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
@@ -11405,13 +11549,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
@@ -11725,13 +11870,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
@@ -12174,13 +12320,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
@@ -12606,13 +12753,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
@@ -12927,13 +13075,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
@@ -13315,13 +13464,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
@@ -13678,13 +13828,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
@@ -14065,13 +14216,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
@@ -14458,13 +14610,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
@@ -14899,13 +15052,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases.rs' = '''
@@ -15669,13 +15823,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases.rs' = '''
@@ -16440,13 +16595,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases.rs' = '''
@@ -17087,13 +17243,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases.rs' = '''
@@ -17855,13 +18012,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases.rs' = '''
@@ -18552,13 +18710,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
@@ -18938,13 +19097,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
@@ -19322,13 +19482,14 @@ given.files.'demo/src/fixtures/relations.rs' = '''
 
 use crate::fixtures::contract::Expected;
 
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
 mod syntax_tree {
     include!("../../tests/fixtures/relations/syntax_tree/expected.rs");
 }
 
 /// The rows of every relation.
 pub(super) fn expected() -> Vec<Expected> {
-    vec![syntax_tree::expected()]
+    vec![function::expected(), syntax_tree::expected()]
 }
 '''
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
@@ -19879,3 +20040,15 @@ scenario = "A provider cannot expose a direct path to the adapter alongside its 
 given.files.'demo/src/outbound/syntax/adapters/demo_parser.rs' = 'pub(crate) mod adapter; pub(crate) mod factory;'
 then.only = ["idiomatic.arch/component-module"]
 then.findings = [{ rule = "idiomatic.arch/component-module", path = "demo/src/outbound/syntax/adapters/demo_parser.rs", line = 1 }]
+
+[[scenarios]]
+id = "missing-captured-relation"
+scenario = "The fixture registry names every captured relation, including a second provider-specific one."
+given.files.'demo/tests/fixtures/relations/paths/expected.rs' = 'pub(super) fn expected() -> Expected { rows() }'
+given.files.'demo/tests/fixtures/relations/paths/input.demo' = 'source'
+given.files.'demo/src/fixtures/relations.rs' = '''
+mod syntax_tree { include!("../../tests/fixtures/relations/syntax_tree/expected.rs"); }
+pub(super) fn expected() -> Vec<Expected> { vec![syntax_tree::expected()] }
+'''
+then.only = ['idiomatic.ryo/language/language-relations#template']
+then.findings = [{ rule = 'idiomatic.ryo/language/language-relations#template', path = 'demo/src/fixtures/relations.rs' }]

@@ -3,7 +3,13 @@ why = "Ryo defines the inbound traits in `ryo_language`. Each provider implement
 specs = [
   { spec = "idiomatic.arch/subconcept@0.1.5", include = ["concepts/{subconcept}"], count = { min = 0 }, description = "Optional single-level private sub-concepts of this application operation." },
 ]
+conditions = { readers = { description = "Declare all readers including the required walk fills.", rule = { rule = "walk-contract", include = ["factory.rs", "readers.rs", "readers/*.rs"] } }, walk = { description = "The walk passes a fills factory to its caller.", rule = { rule = "walk-contract", include = ["factory.rs"] } } }
 templates = [
+  { template = "fills-module", file = "readers/fills.rs", count = { when = { condition = "walk" }, then = 1, else = 0 }, description = "Expose the fills factory and keep its service private." },
+  { template = "fills-interface", file = "readers/fills/interface.rs", count = { when = { condition = "walk" }, then = 1, else = 0 }, description = "Bind the provider service to the shared dispatch contract." },
+  { template = "fills-factory", file = "readers/fills/factory.rs", count = { when = { condition = "walk" }, then = 1, else = 0 }, description = "Construct the fills service from caller-selected dependencies." },
+  { template = "fills-service", file = "readers/fills/service.rs", count = { when = { condition = "walk" }, then = 1, else = 0 }, description = "Store the injected instruments, catalog and syntax for relation dispatch." },
+  { template = "fills-test", file = "readers/fills/service_test.rs", count = { when = { condition = "walk" }, then = 1, else = 0 }, description = "Exercise the fills service through its factory and contract." },
   { alias = "component-construction", template = "contract-factory", file = "factory.rs", params = { trait = { param = "trait" } }, description = "Return this component through its contract." },
   { alias = "additional-component-construction", template = "idiomatic.arch/component-constructor@0.1.0", file = "readers/{concept}/factory.rs", count = { min = 0 }, description = "Each additional service owns its constructor." },
   { alias = "concepts-module", template = "idiomatic.arch/part-module@0.1.0", file = "concepts.rs", count = { min = 0 }, description = "Declares private sub-concepts of this operation." },
@@ -12,7 +18,7 @@ templates = [
   { template = "contract-test", file = "use_case_test.rs", description = "The language's own cases of the contract, through the engine's current entry points, in the one test shape." },
   { template = "semantics", file = "semantics.rs", count = { min = 0 }, params = { trait = { param = "trait" } }, description = "The walk use case may supply optional relation implementations in `semantics.rs`." },
   { template = "idiomatic.arch/constants@0.1.0", alias = "contract-constants", file = "constants.rs", count = { min = 0 }, description = "The words the contract's code uses: no literal sits in code." },
-  { template = "reader-list", file = "readers.rs", count = { min = 0 }, description = "The list of the contract's reader concepts, one module each, when it has readers." },
+  { template = "reader-list", file = "readers.rs", params = { trait = { param = "trait" } }, count = { when = { condition = "readers" }, then = 1, else = 0 }, description = "The list of the contract's reader concepts, one module each, when it has readers." },
   { template = "reader-module", file = "readers/{concept}.rs", count = { min = 0 }, description = "One reader concept's module file." },
   { template = "reader-composition", file = "readers/{concept}/composition.rs", count = { min = 0 }, description = "The reader declarations for one concept." },
   { template = "idiomatic.arch/service-interface@0.1.1", alias = "reader-service-interface", file = "readers/{concept}/interface.rs", count = { min = 0 }, description = "The consumer-owned service port." },
@@ -29,8 +35,8 @@ templates = [
 ]
 rules = [
   { rule = "idiomatic.arch/component-factory-shape@0.1.1", include = ["factory.rs"], params = { contracts = ["*UseCase"] }, description = "Expose one constructor returning the component contract." },
-  { rule = "idiomatic.arch/component-factory-shape@0.1.1", include = [{ placed-by = "additional-component-construction" }], params = { contracts = ["*ServicePort"] }, description = "Return the service port." },
-  { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = [{ placed-by = "additional-component-construction" }], description = "Fill each additional service constructor." },
+  { rule = "idiomatic.arch/component-factory-shape@0.1.1", include = [{ placed-by = "additional-component-construction" }, { placed-by = "fills-factory" }], params = { contracts = ["*ServicePort"] }, description = "Return the service port." },
+  { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = [{ placed-by = "additional-component-construction" }, { placed-by = "fills-factory" }], description = "Fill each additional service constructor." },
   { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["factory.rs", "readers/*/interface.rs", "readers/*/service.rs", "readers/*/service_test.rs", "use_case.rs", "use_case_test.rs"], description = "Fill each required Rust slot in this role." },
   { rule = "contract-implements", include = ["use_case.rs"], params = { trait = { param = "trait" } }, description = "The contract file imports the trait its `trait` param names and implements it in an `impl <Trait> for`." },
   { rule = "semantics-in-parse", include = ["*.rs", "**/*.rs"], description = "A language implements `ryo_language::Semantics` only in the walk use case’s `semantics.rs`." },
@@ -51,6 +57,127 @@ lang = { type = "identifier", description = "The provider that owns any named fi
 trait = { type = "string", description = "The language spec supplies the full path of `WalkUseCase` or `ProjectUseCase` for the provider to import and implement." }
 
 [given]
+files.'src/inbound/use_cases/walk/readers.rs' = '''
+pub(crate) mod fills;
+'''
+files.'src/inbound/use_cases/walk/readers/fills.rs' = '''
+pub(crate) mod factory;
+pub(crate) mod interface;
+mod service;
+
+#[cfg(test)]
+mod service_test;
+'''
+files.'src/inbound/use_cases/walk/readers/fills/interface.rs' = '''
+use ryo_language::{FillError, FillRequest, FillRows};
+
+pub(crate) trait FillsServicePort: ryo_language::FillDispatch {
+    fn fill(&self, request: FillRequest) -> Result<FillRows, FillError>;
+}
+'''
+files.'src/inbound/use_cases/walk/readers/fills/factory.rs' = '''
+pub(crate) fn new<I, C, S>(
+    instruments: I,
+    catalog: C,
+    syntax: S,
+) -> impl super::interface::FillsServicePort<Recorder = I>
+where
+    I: ryo_language::Instruments,
+    C: ryo_language::Catalog,
+    S: ryo_language::walk::interface::SyntaxServicePort,
+{
+    super::service::FillsService::new(instruments, catalog, syntax)
+}
+'''
+files.'src/inbound/use_cases/walk/readers/fills/service.rs' = '''
+use super::interface::FillsServicePort;
+use ryo_language::walk::interface::SyntaxServicePort;
+use ryo_language::{Catalog, FillDispatch, Instruments};
+use ryo_language::{FillError, FillRequest, FillRows};
+
+pub(super) struct FillsService<I, C, S> {
+    instruments: I,
+    catalog: C,
+    syntax: S,
+}
+
+impl<I: Instruments, C: Catalog, S: SyntaxServicePort> FillsService<I, C, S> {
+    pub(super) const fn new(instruments: I, catalog: C, syntax: S) -> Self {
+        Self { instruments, catalog, syntax }
+    }
+}
+
+impl<I: Instruments, C: Catalog, S: SyntaxServicePort> FillsServicePort for FillsService<I, C, S> {
+    fn fill(&self, request: FillRequest) -> Result<FillRows, FillError> {
+        self.catalog.rows(self.syntax.kind(request), &self.instruments)
+    }
+}
+
+impl<I: Instruments, C: Catalog, S: SyntaxServicePort> FillDispatch for FillsService<I, C, S> {
+    type Recorder = I;
+
+    fn dispatch(&self, request: FillRequest) -> Result<FillRows, FillError> { self.fill(request) }
+}
+'''
+files.'src/inbound/use_cases/walk/readers/fills/service_test.rs' = '''
+use super::interface::FillsServicePort;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::{CatalogFixture, Off, SyntaxFixture};
+use ryo_language::{FillError, FillRequest, FillRows};
+
+type Input = FillRequest;
+type Value = FillRows;
+type Failure = FillError;
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("supported relation"),
+        word: Word::Succeeds,
+        input: || FillRequest(1),
+        expect: Expect::Value(FillRows(2)),
+    },
+    Case {
+        name: CaseName("refused relation"),
+        word: Word::Refuses,
+        input: || FillRequest(0),
+        expect: Expect::Error(FillError::Missing),
+    },
+];
+
+fn check(service: &impl FillsServicePort) {
+    assert_eq!(
+        service.fill(FillRequest(1)),
+        Ok(FillRows(2)),
+    );
+    assert_eq!(
+        service.fill(FillRequest(0)),
+        Err(FillError::Missing),
+    );
+}
+
+fn subject(input: Input) -> Result<Value, Failure> {
+    let instruments = Off;
+    let catalog = CatalogFixture;
+    let syntax = SyntaxFixture;
+    let service = super::factory::new(instruments, catalog, syntax);
+    service.fill(input)
+}
+
+#[test]
+fn succeeds() {
+    check(&super::factory::new(
+        Off,
+        CatalogFixture,
+        SyntaxFixture,
+    ));
+    run(CASES, Word::Succeeds, subject);
+}
+
+#[test]
+fn refuses() {
+    run(CASES, Word::Refuses, subject);
+}
+'''
 files.'src/inbound/use_cases/walk/factory.rs' = '''
 pub(crate) fn new<I, S, L, V, F>(
     instruments: I,
@@ -289,6 +416,7 @@ scenario = 'A contract part with a reader concept: its list, its module file and
 given.files.'src/inbound/use_cases/walk/readers.rs' = '''
 //! The readers of the contract, one concept each.
 
+pub(crate) mod fills;
 pub(crate) mod format;
 '''
 given.files.'src/inbound/use_cases/walk/readers/format.rs' = '''
@@ -514,6 +642,7 @@ scenario = 'A reader concept with a file no template places.'
 given.files.'src/inbound/use_cases/walk/readers.rs' = '''
 //! The readers of the contract, one concept each.
 
+pub(crate) mod fills;
 pub(crate) mod format;
 '''
 given.files.'src/inbound/use_cases/walk/readers/format.rs' = '''
@@ -1535,3 +1664,17 @@ scenario = "Each reader service keeps its concrete type private."
 given.files.'src/inbound/use_cases/walk/readers/format/factory.rs' = 'pub(crate) fn new(nodes: N) -> FormatService<N> { FormatService::new(nodes) }'
 then.only = ["idiomatic.arch/component-factory-shape"]
 then.findings = [{ rule = "idiomatic.arch/component-factory-shape", path = "src/inbound/use_cases/walk/readers/format/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "walk-reader-unlinked"
+scenario = "The walk reader list must declare the fills module."
+given.files.'src/inbound/use_cases/walk/readers.rs' = 'pub(crate) mod format;'
+then.only = ["idiomatic.ryo/contract/reader-list#template"]
+then.findings = [{ rule = "idiomatic.ryo/contract/reader-list#template", path = "src/inbound/use_cases/walk/readers.rs" }]
+
+[[scenarios]]
+id = "walk-reader-wrong-factory"
+scenario = "A fills factory must preserve the opaque service contract."
+given.files.'src/inbound/use_cases/walk/readers/fills/factory.rs' = 'pub(crate) fn new(inputs: Inputs) -> FillsService { FillsService::new(inputs) }'
+then.only = ["idiomatic.arch/component-factory-shape"]
+then.findings = [{ rule = "idiomatic.arch/component-factory-shape", path = "src/inbound/use_cases/walk/readers/fills/factory.rs", line = 1 }]

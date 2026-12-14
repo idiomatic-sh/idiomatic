@@ -4,6 +4,21 @@ Hosted TM 0.1.4 scanned the untouched [#808 crate sources](https://github.com/id
 
 The same-source scan moved from **12,749 to 12,819 findings across 2,088 paths**. TM separately reported 98 suppressions. A single defect can trigger several findings. The table compares the rule, path and fingerprint, so a changed diagnostic identity appears on both sides.
 
+## Hosted 0.1.6 checkpoint
+
+The [pin change](https://github.com/idiomatic-sh/idiomatic/pull/825) reproduced 12,826 findings and 98 suppressions on 24 crates. The composed scaffold corrections add 99 findings with no removals or suppression changes. The current total is 12,925. The earlier per-crate comparison below is historical.
+
+| Crate design | Findings |
+|---|---:|
+| CLI | 387 |
+| Domain adapter | 1,770 |
+| Domain | 2,791 |
+| Language provider | 6,466 |
+| SDK | 535 |
+| Workflow | 976 |
+
+The local relation template now checks every captured relation. Python has 52 missing local declarations, TypeScript 36 and Rust two. This measures missing wiring in the local fixture module. Separate conformance tests have their own coverage. The other nine additions are six walk module declarations and three reader list declarations.
+
 ## Crate inventory
 
 | Crate family | Crate | Findings |

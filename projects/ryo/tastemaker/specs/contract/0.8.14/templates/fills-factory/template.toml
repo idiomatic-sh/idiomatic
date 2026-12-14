@@ -1,0 +1,42 @@
+description = "Construct the fills service from caller-selected dependencies."
+why = "The walk builder passes the fills factory to the caller. Each provider must supply this reader and the test for its dispatch behavior."
+content = '''
+pub(crate) fn new<I, C, S>(
+    instruments: I,
+    catalog: C,
+    syntax: S,
+) -> impl super::interface::FillsServicePort<Recorder = I>
+where
+    I: ryo_language::Instruments,
+    C: ryo_language::Catalog,
+    S: ryo_language::walk::interface::SyntaxServicePort,
+{
+    super::service::FillsService::new(instruments, catalog, syntax)
+}
+'''
+
+[given]
+file = 'readers/fills/factory.rs'
+
+[[scenarios]]
+id = "present"
+scenario = "Construct the fills service from caller-selected dependencies."
+given.files.'readers/fills/factory.rs' = '''
+pub(crate) fn new<I, C, S>(
+    instruments: I,
+    catalog: C,
+    syntax: S,
+) -> impl super::interface::FillsServicePort<Recorder = I>
+where
+    I: ryo_language::Instruments,
+    C: ryo_language::Catalog,
+    S: ryo_language::walk::interface::SyntaxServicePort,
+{
+    super::service::FillsService::new(instruments, catalog, syntax)
+}
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "The provider cannot omit this part of the walk reader."
+then.findings = [{ rule = "fills-factory#count", path = "." }]

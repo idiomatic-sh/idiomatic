@@ -4,6 +4,14 @@ content = '''
 {% if scaffold | default(false) -%}
 //! Check attribution and event capture.
 
+fn time(ticks: u64) -> std::time::Duration {
+    std::time::Duration::from_millis(ticks)
+}
+
+fn state() -> compile_error!("TM: specify the timing state type") {
+    compile_error!("TM: prepare one parent span and two sibling spans")
+}
+
 #[test]
 fn distinct_overlapping_children_are_subtracted_once() {
     compile_error!("TM: prove distinct overlapping children are subtracted once");
@@ -202,6 +210,7 @@ fn capture_events_and_port_timing_are_both_observed() {
     assert!(String::from_utf8_lossy(&report).contains("    evaluate "));
 }
 
+{% endif -%}
 fn captured_text(file: &std::fs::File) -> String {
     use std::io::{Read as _, Seek as _};
     let mut reader = file;
@@ -210,7 +219,6 @@ fn captured_text(file: &std::fs::File) -> String {
     reader.read_to_string(&mut text).expect("read diagnostics");
     text
 }
-{% endif -%}
 '''
 
 [given]
@@ -383,6 +391,64 @@ fn capture_events_and_port_timing_are_both_observed() {
     assert!(String::from_utf8_lossy(&report).contains("    evaluate "));
 }
 
+fn captured_text(file: &std::fs::File) -> String {
+    use std::io::{Read as _, Seek as _};
+    let mut reader = file;
+    reader.rewind().expect("rewind");
+    let mut text = String::new();
+    reader.read_to_string(&mut text).expect("read diagnostics");
+    text
+}
+'''
+
+[[scenarios]]
+id = 'scaffold-helpers'
+scenario = 'A fresh scaffold includes the timing helpers while the state and test bodies await completion.'
+given.files.'src/timings_test.rs' = '''
+//! Check attribution and event capture.
+
+fn time(ticks: u64) -> std::time::Duration {
+    std::time::Duration::from_millis(ticks)
+}
+
+fn state() -> compile_error!("TM: specify the timing state type") {
+    compile_error!("TM: prepare one parent span and two sibling spans")
+}
+
+#[test]
+fn distinct_overlapping_children_are_subtracted_once() {
+    compile_error!("TM: prove distinct overlapping children are subtracted once");
+}
+
+#[test]
+fn child_activity_only_subtracts_when_the_parent_is_active() {
+    compile_error!("TM: prove child activity only subtracts when the parent is active");
+}
+
+#[test]
+fn overlapping_parent_reentry_counts_wall_once() {
+    compile_error!("TM: prove overlapping parent reentry counts wall once");
+}
+
+#[test]
+fn a_child_reentered_on_another_thread_stays_active_until_its_last_exit() {
+    compile_error!("TM: prove a child reentered on another thread stays active until its last exit");
+}
+
+#[test]
+fn the_subscriber_reports_closed_port_spans_and_labels_wall_attribution() {
+    compile_error!("TM: prove the subscriber reports closed port spans and labels wall attribution");
+}
+
+#[test]
+fn capture_events_work_without_timings_and_only_for_explicit_targets() {
+    compile_error!("TM: prove capture events work without timings and only for explicit targets");
+}
+
+#[test]
+fn capture_events_and_port_timing_are_both_observed() {
+    compile_error!("TM: prove capture events and port timing are both observed");
+}
 fn captured_text(file: &std::fs::File) -> String {
     use std::io::{Read as _, Seek as _};
     let mut reader = file;

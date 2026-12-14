@@ -28,10 +28,6 @@ fn subject(input: Input) -> Result<Value, Failure> {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
-}
-
-#[test]
-fn passes_contract() {
     let writer = compile_error!("TM: supply the test tree writer configured with QuietKit");
     let mut subject = SyntaxFake::new(writer);
     check(&mut subject);

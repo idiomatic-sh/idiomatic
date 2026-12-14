@@ -6,7 +6,17 @@ content = '''
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
+{% if part == "walk" -%}
+#[derive(Clone, Copy)]
+enum Given {
+    Named,
+    Detected,
+}
+
+type Input = Given;
+{% else -%}
 type Input = compile_error!("TM: specify the request fixture type");
+{% endif -%}
 type Value = compile_error!("TM: specify the observable result type");
 type Failure = compile_error!("TM: identify the failure type");
 
@@ -14,14 +24,21 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName(compile_error!("TM: name the accepted case")),
         word: Word::Succeeds,
-        input: compile_error!("TM: construct a representative input"),
+        input: {% if part == "walk" %}|| Given::Named{% else %}compile_error!("TM: construct a representative input"){% endif %},
         expect: Expect::Value(compile_error!("TM: supply the exact expected answer")),
     },
     Case {
+{% if part == "walk" %}
+        name: CaseName(compile_error!("TM: name the refused file case")),
+        word: Word::Refuses,
+        input: || Given::Detected,
+        expect: Expect::Error(compile_error!("TM: supply the exact walk refusal")),
+{% else %}
         name: CaseName(compile_error!("TM: name the boundary case")),
         word: Word::Succeeds,
         input: compile_error!("TM: construct a boundary input"),
         expect: Expect::Value(compile_error!("TM: supply the exact boundary answer")),
+{% endif %}
     },
 ];
 
@@ -34,6 +51,12 @@ fn subject(input: Input) -> Result<Value, Failure> {
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
 }
+{% if part == "walk" %}
+#[test]
+fn refuses() {
+    run(CASES, Word::Refuses, subject);
+}
+{% endif -%}
 {% else -%}
 {% if part == "walk" -%}
 //! The provider ignores project context and the engine refuses an unrecognized file.

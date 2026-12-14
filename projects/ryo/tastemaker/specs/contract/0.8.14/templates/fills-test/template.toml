@@ -1,0 +1,139 @@
+description = "Exercise the fills service through its factory and contract."
+why = "The walk builder passes the fills factory to the caller. Each provider must supply this reader and the test for its dispatch behavior."
+content = '''
+{% if scaffold | default(false) -%}
+use super::interface::FillsServicePort;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+
+type Input = compile_error!("TM: specify the relation request");
+type Value = compile_error!("TM: specify the observed rows");
+type Failure = compile_error!("TM: specify the dispatch failure");
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("supported relation"),
+        word: Word::Succeeds,
+        input: compile_error!("TM: provide a supported relation request"),
+        expect: Expect::Value(compile_error!("TM: supply the expected rows")),
+    },
+    Case {
+        name: CaseName("refused relation"),
+        word: Word::Refuses,
+        input: compile_error!("TM: provide a refused relation request"),
+        expect: Expect::Error(compile_error!("TM: supply the expected dispatch refusal")),
+    },
+];
+
+fn check(service: &impl FillsServicePort) {
+    assert_eq!(
+        service.fill(compile_error!("TM: supply a supported relation request")),
+        Ok(compile_error!("TM: supply the independent expected rows")),
+    );
+    assert_eq!(
+        service.fill(compile_error!("TM: supply an unsupported relation request")),
+        Err(compile_error!("TM: supply the exact dispatch error")),
+    );
+}
+
+fn subject(input: Input) -> Result<Value, Failure> {
+    let instruments = compile_error!("TM: supply the selected recorder");
+    let catalog = compile_error!("TM: supply a catalog fixture");
+    let syntax = compile_error!("TM: supply the injected syntax service");
+    let service = super::factory::new(instruments, catalog, syntax);
+    service.fill(input)
+}
+
+#[test]
+fn succeeds() {
+    check(&super::factory::new(
+        compile_error!("TM: supply the test recorder"),
+        compile_error!("TM: supply a test catalog"),
+        compile_error!("TM: supply the test syntax service"),
+    ));
+    run(CASES, Word::Succeeds, subject);
+}
+
+#[test]
+fn refuses() {
+    run(CASES, Word::Refuses, subject);
+}
+{% else -%}
+fn check() {}
+fn subject() {}
+#[test]
+fn succeeds() {}
+#[test]
+fn refuses() {}
+{% endif -%}
+'''
+
+[given]
+file = 'readers/fills/service_test.rs'
+
+[[scenarios]]
+id = "present"
+scenario = "Exercise the fills service through its factory and contract."
+given.files.'readers/fills/service_test.rs' = '''
+use super::interface::FillsServicePort;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::{CatalogFixture, Off, SyntaxFixture};
+use ryo_language::{FillError, FillRequest, FillRows};
+
+type Input = FillRequest;
+type Value = FillRows;
+type Failure = FillError;
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("supported relation"),
+        word: Word::Succeeds,
+        input: || FillRequest(1),
+        expect: Expect::Value(FillRows(2)),
+    },
+    Case {
+        name: CaseName("refused relation"),
+        word: Word::Refuses,
+        input: || FillRequest(0),
+        expect: Expect::Error(FillError::Missing),
+    },
+];
+
+fn check(service: &impl FillsServicePort) {
+    assert_eq!(
+        service.fill(FillRequest(1)),
+        Ok(FillRows(2)),
+    );
+    assert_eq!(
+        service.fill(FillRequest(0)),
+        Err(FillError::Missing),
+    );
+}
+
+fn subject(input: Input) -> Result<Value, Failure> {
+    let instruments = Off;
+    let catalog = CatalogFixture;
+    let syntax = SyntaxFixture;
+    let service = super::factory::new(instruments, catalog, syntax);
+    service.fill(input)
+}
+
+#[test]
+fn succeeds() {
+    check(&super::factory::new(
+        Off,
+        CatalogFixture,
+        SyntaxFixture,
+    ));
+    run(CASES, Word::Succeeds, subject);
+}
+
+#[test]
+fn refuses() {
+    run(CASES, Word::Refuses, subject);
+}
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "The provider cannot omit this part of the walk reader."
+then.findings = [{ rule = "fills-test#count", path = "." }]

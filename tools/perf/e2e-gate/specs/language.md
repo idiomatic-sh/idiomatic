@@ -29,7 +29,10 @@ providers/grove/
 │   ├── fixtures/
 │   ├── inbound/use_cases/
 │   │   ├── project/{factory,use_case}.rs
-│   │   └── walk/{factory,use_case}.rs
+│   │   └── walk/
+│   │       ├── {factory,use_case,readers}.rs
+│   │       ├── readers/fills.rs
+│   │       └── readers/fills/{factory,interface,service,service_test}.rs
 │   └── outbound/syntax/
 │       ├── adapters.rs
 │       ├── adapters/willow.rs
@@ -328,22 +331,24 @@ fn parts(&self) -> WalkWorkerParts<Self::Parser, Self::Language, Self::Visit, Se
 
 ## Fill dispatch
 
-The proposed reader owns its service behind `mod service;` and exposes `pub(crate) mod factory;`. Its interface extends `FillDispatch`, which the walk consumes. Here `Catalog` denotes the catalog contract supplied by the worker dependencies.
+Every walk needs the fills reader. The project use case has no such dependency. The reader owns its service behind `mod service;` and exposes `pub(crate) mod factory;`. Its interface extends `FillDispatch`, which the walk consumes. Here `Catalog` denotes the catalog contract supplied by the worker dependencies.
 
 ```rust
 // src/inbound/use_cases/walk/readers/fills/interface.rs
-pub(crate) trait FillsServicePort: FillDispatch {}
+pub(crate) trait FillsServicePort: ryo_language::FillDispatch {
+    fn fill(&self, request: FillRequest) -> Result<FillRows, FillError>;
+}
 
 // src/inbound/use_cases/walk/readers/fills/factory.rs
 pub(crate) fn new<I, C, S>(
-    kit: I, catalog: C, syntax: S,
+    instruments: I, catalog: C, syntax: S,
 ) -> impl super::interface::FillsServicePort<Recorder = I>
 where
     I: Instruments,
     C: Catalog,
     S: SyntaxServicePort,
 {
-    super::service::FillsService::new(kit, catalog, syntax)
+    super::service::FillsService::new(instruments, catalog, syntax)
 }
 ```
 
@@ -413,12 +418,13 @@ fn run(worker: &mut impl WalkUseCase, request: WalkRequest<'_>) -> Result<(), Ru
 
 ## Shared syntax behavior
 
-Both generated tests call the same checker in `src/outbound/syntax/fixtures/contract.rs`. Fill the writer slot with the configured test writer. The adapter test uses the component factory and the fake test supplies its own scripted implementation.
+Both generated tests run local cases and call the same checker in `src/outbound/syntax/fixtures/contract.rs`. Fill the writer slot with the configured test writer. The adapter test uses the component factory and the fake test supplies its own scripted implementation.
 
 ```rust
 // adapters/willow/adapter_test.rs
 #[test]
-fn passes_contract() {
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
     let writer = compile_error!("TM: supply the test tree writer configured with QuietKit");
     let mut subject = super::factory::new(QuietKit, writer);
     check(&mut subject);
@@ -428,7 +434,8 @@ fn passes_contract() {
 ```rust
 // fixtures/fake_test.rs
 #[test]
-fn passes_contract() {
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
     let writer = compile_error!("TM: supply the test tree writer configured with QuietKit");
     let mut subject = SyntaxFake::new(writer);
     check(&mut subject);

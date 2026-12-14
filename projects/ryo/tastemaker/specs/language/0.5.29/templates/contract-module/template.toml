@@ -5,6 +5,9 @@ content = '''
 
 mod use_case;
 pub(crate) mod factory;
+{% if contract == "walk" -%}
+pub(crate) mod readers;
+{% endif -%}
 
 #[cfg(test)]
 mod use_case_test;
@@ -24,6 +27,7 @@ given.files.'src/inbound/use_cases/walk.rs' = '''
 
 mod use_case;
 pub(crate) mod factory;
+pub(crate) mod readers;
 
 #[cfg(test)]
 mod use_case_test;
@@ -39,6 +43,7 @@ given.files.'src/inbound/use_cases/walk.rs' = '''
 
 mod use_case;
 pub(crate) mod factory;
+pub(crate) mod readers;
 
 #[cfg(test)]
 mod use_case_test;

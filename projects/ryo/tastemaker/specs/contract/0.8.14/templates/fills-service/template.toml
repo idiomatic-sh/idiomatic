@@ -1,0 +1,80 @@
+description = "Store the injected instruments, catalog and syntax for relation dispatch."
+why = "The walk builder passes the fills factory to the caller. Each provider must supply this reader and the test for its dispatch behavior."
+content = '''
+use super::interface::FillsServicePort;
+use ryo_language::walk::interface::SyntaxServicePort;
+use ryo_language::{Catalog, FillDispatch, Instruments};
+{% if scaffold | default(false) -%}
+compile_error!("TM: import the shared FillError, FillRequest and FillRows types");
+{% endif -%}
+
+pub(super) struct FillsService<I, C, S> {
+    instruments: I,
+    catalog: C,
+    syntax: S,
+}
+
+impl<I: Instruments, C: Catalog, S: SyntaxServicePort> FillsService<I, C, S> {
+    pub(super) const fn new(instruments: I, catalog: C, syntax: S) -> Self {
+        Self { instruments, catalog, syntax }
+    }
+}
+
+impl<I: Instruments, C: Catalog, S: SyntaxServicePort> FillsServicePort for FillsService<I, C, S> {
+    fn fill(&self, request: FillRequest) -> Result<FillRows, FillError> {
+{% if scaffold | default(false) %}
+        compile_error!("TM: read the requested rows through the injected catalog, syntax and instruments")
+{% endif -%}
+    }
+}
+
+impl<I: Instruments, C: Catalog, S: SyntaxServicePort> FillDispatch for FillsService<I, C, S> {
+    type Recorder = I;
+
+{% if scaffold | default(false) %}
+    compile_error!("TM: delegate shared dispatch to the provider fill operation");
+{% endif -%}
+}
+'''
+
+[given]
+file = 'readers/fills/service.rs'
+
+[[scenarios]]
+id = "present"
+scenario = "Store the injected instruments, catalog and syntax for relation dispatch."
+given.files.'readers/fills/service.rs' = '''
+use super::interface::FillsServicePort;
+use ryo_language::walk::interface::SyntaxServicePort;
+use ryo_language::{Catalog, FillDispatch, Instruments};
+use ryo_language::{FillError, FillRequest, FillRows};
+
+pub(super) struct FillsService<I, C, S> {
+    instruments: I,
+    catalog: C,
+    syntax: S,
+}
+
+impl<I: Instruments, C: Catalog, S: SyntaxServicePort> FillsService<I, C, S> {
+    pub(super) const fn new(instruments: I, catalog: C, syntax: S) -> Self {
+        Self { instruments, catalog, syntax }
+    }
+}
+
+impl<I: Instruments, C: Catalog, S: SyntaxServicePort> FillsServicePort for FillsService<I, C, S> {
+    fn fill(&self, request: FillRequest) -> Result<FillRows, FillError> {
+        self.catalog.rows(self.syntax.kind(request), &self.instruments)
+    }
+}
+
+impl<I: Instruments, C: Catalog, S: SyntaxServicePort> FillDispatch for FillsService<I, C, S> {
+    type Recorder = I;
+
+    fn dispatch(&self, request: FillRequest) -> Result<FillRows, FillError> { self.fill(request) }
+}
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "The provider cannot omit this part of the walk reader."
+then.findings = [{ rule = "fills-service#count", path = "." }]

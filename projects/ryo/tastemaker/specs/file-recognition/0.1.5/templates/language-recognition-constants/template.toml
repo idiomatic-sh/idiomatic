@@ -4,10 +4,10 @@ content = '''
 {% if scaffold | default(false) -%}
 //! Recognition policy for {{ lang }}.
 
-compile_error!("TM: import the directory, manifest and unresolved name types");
+compile_error!("TM: import the manifest and unresolved name types");
 pub(crate) const NAME: &str = "{{ lang }}";
 pub(crate) const EXTENSION: &str = compile_error!("TM: specify the recognized file ending");
-pub(crate) const SKIPS: &[SkippedDirectory] = compile_error!("TM: specify which directories walks skip");
+pub(crate) const SKIPS: &[ryo_language::SkippedDirectory] = compile_error!("TM: specify which directories walks skip");
 pub(crate) const MANIFESTS: &[ManifestName] = compile_error!("TM: declare the recognized manifest names");
 pub(crate) const UNKNOWN_REASONS: &[UnknownName] = compile_error!("TM: declare the reasons a name may remain unresolved");
 {% else -%}

@@ -6,13 +6,23 @@ Update the [Tastemaker feedback log](TASTEMAKER.md) when a batch exposes a tool 
 
 ## Enforcement checkpoint
 
+### Fresh scaffolds on the hosted tool
+
+The [tool pin](https://github.com/idiomatic-sh/idiomatic/pull/825) reproduces all 12,826 Ryo findings with zero fingerprint additions or removals and 98 suppressions. [The release naming change](https://github.com/idiomatic-sh/idiomatic/pull/824) merged separately after seven checks passed.
+
+A fresh agent used the documented domain pattern to implement a quota decision in a disposable workspace. Three tests passed at 90 seconds. At 2m54s four tests, Clippy and an external caller passed. A wrong argument type failed to compile, changing the boundary comparison broke three tests and disconnecting the recorder broke its test. The agent still had to remove unrelated roles, create the manifest and complete wiring by hand. The benchmark scaffold returned success without writing files. The completed TM scan caught six issues despite passing tests. Two flagged the missing replay and independent selector. The others flagged the README heading, a measurement point outside the vocabulary mapping, a literal string and a duplicate type name. The agent trial still needs a valid replay and allocation checks.
+
+In a separate workspace all six Ryo crate designs rendered together. The [language design](specs/language.md#fill-dispatch) now supplies its missing reader and runs the shared check inside the case runner. A repeat preview preserved 87 generated paths. Two isolated syntax tests and three reader tests passed with stand-ins for the proposed shared contracts. Removing the reader factory, the shared calls and the case runner in separate trials produced the expected findings. A domain with no nested concepts skipped the empty module. Adding a child in a preview produced the module and its child declaration. The CLI build script generated a registry for a disposable provider. Remaining slots and production behavior still need verification. See the [feedback log](TASTEMAKER.md) for the individual reproductions.
+
+The new assets raise the inventory to **12,925 findings with 98 suppressions**. All 99 additions are in language providers. Ninety refer to relation modules missing from local fixture registries (Python 52, TypeScript 36 and Rust 2). The typed fixtures can still run through separate conformance suites. Six walk modules and three reader lists are missing declarations. No findings disappeared. Production source is unchanged.
+
 ### Hosted Tastemaker 0.1.6
 
 The [release](https://github.com/idiomatic-sh/idiomatic/releases/tag/idiomatic-sh-tastemaker-v0.1.6) completed. The Linux ARM64 archive matched both the GitHub digest and the published checksums. The installed CLI and all nine tool pins agree. The installer reads the root pin. The [collision reproduction](TASTEMAKER.md#bugs-to-fix-immediately) now rejects both competing writers before creating any files.
 
 Fresh validation passed in the root (314 definitions), Ryo (374), Asymptote and Tastemaker (341 each) and the five examples (80 combined). These counts include shared definitions across workspaces.
 
-GitHub confirmed cancellation of the latest check runs on [#815](https://github.com/idiomatic-sh/idiomatic/pull/815) through [#823](https://github.com/idiomatic-sh/idiomatic/pull/823) to prioritize publication. Those heads still need remote verification. Keep the [release naming change](https://github.com/idiomatic-sh/idiomatic/pull/824) separate from the Ryo stack.
+GitHub confirmed cancellation of the latest check runs on [#815](https://github.com/idiomatic-sh/idiomatic/pull/815) through [#823](https://github.com/idiomatic-sh/idiomatic/pull/823) to prioritize publication. Those heads still need remote verification. The release naming change ran independently.
 
 ### Gates for the migration and profiling
 

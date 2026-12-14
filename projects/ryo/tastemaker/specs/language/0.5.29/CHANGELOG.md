@@ -1,6 +1,6 @@
 ## 0.5.29
 
-Bind the worker to caller-selected implementations through shared, statically dispatched contracts. Scaffold the shared syntax checker and run it against both the parser and the fake.
+Bind the worker to caller-selected implementations through shared, statically dispatched contracts. Scaffold the shared syntax checker and run it inside the case runner for both the parser and the fake.
 
 ## 0.5.28
 

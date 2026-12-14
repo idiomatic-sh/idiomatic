@@ -42,7 +42,10 @@ fn check(service: &impl SyntaxServicePort) {
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(compile_error!("TM: inject the instruments and cell encoder")));
+    check(&super::factory::new(
+        compile_error!("TM: inject test instruments"),
+        compile_error!("TM: inject the cell encoder"),
+    ));
     run(CASES, Word::Succeeds, subject);
 }
 {% else -%}

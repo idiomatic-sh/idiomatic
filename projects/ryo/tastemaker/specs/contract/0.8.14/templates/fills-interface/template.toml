@@ -1,0 +1,30 @@
+description = "Bind the provider service to the shared dispatch contract."
+why = "The walk builder passes the fills factory to the caller. Each provider must supply this reader and the test for its dispatch behavior."
+content = '''
+{% if scaffold | default(false) -%}
+compile_error!("TM: import the shared FillError, FillRequest and FillRows types");
+{% endif -%}
+
+pub(crate) trait FillsServicePort: ryo_language::FillDispatch {
+    fn fill(&self, request: FillRequest) -> Result<FillRows, FillError>;
+}
+'''
+
+[given]
+file = 'readers/fills/interface.rs'
+
+[[scenarios]]
+id = "present"
+scenario = "Bind the provider service to the shared dispatch contract."
+given.files.'readers/fills/interface.rs' = '''
+use ryo_language::{FillError, FillRequest, FillRows};
+
+pub(crate) trait FillsServicePort: ryo_language::FillDispatch {
+    fn fill(&self, request: FillRequest) -> Result<FillRows, FillError>;
+}
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "The provider cannot omit this part of the walk reader."
+then.findings = [{ rule = "fills-interface#count", path = "." }]
