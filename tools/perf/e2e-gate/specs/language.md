@@ -209,22 +209,24 @@ The local proof exercises the collection contract and checks the member's expect
 
 ### Provider inventory
 
-The [provider inventory](https://github.com/idiomatic-sh/idiomatic/tree/9b860d73e/projects/ryo/crates/languages/adapters) counts Rust sources under `src/`, immediate directories under `src/domain/` and collection implementations at `collections/{collection}/{member}/item.rs`. The last column is the subset that implements catalog relations. Each provider has both walk and project use cases.
+The [provider inventory](https://github.com/idiomatic-sh/idiomatic/tree/762b06dbe/projects/ryo/crates/languages/adapters) counts Rust sources under `src/`, immediate directories under `src/domain/` and collection implementations at `collections/{collection}/{member}/item.rs`. The last column is the subset that implements catalog relations. Each provider has both walk and project use cases.
 
 | Provider | Source files | Concepts | Collection items | Relation readers |
 |---|---:|---:|---:|---:|
-| css | 122 | 8 | 6 | 6 |
-| go | 358 | 29 | 25 | 19 |
-| html | 130 | 9 | 8 | 8 |
-| json | 126 | 9 | 7 | 7 |
-| markdown | 146 | 12 | 8 | 8 |
-| python | 733 | 61 | 48 | 40 |
-| rust | 594 | 37 | 54 | 21 |
-| toml | 144 | 12 | 7 | 7 |
-| typescript | 411 | 29 | 37 | 31 |
-| **Total** | **2,764** | **206** | **200** | **147** |
+| css | 130 | 8 | 6 | 6 |
+| go | 381 | 29 | 25 | 19 |
+| html | 139 | 9 | 8 | 8 |
+| json | 135 | 9 | 7 | 7 |
+| markdown | 159 | 12 | 8 | 8 |
+| python | 804 | 61 | 48 | 40 |
+| rust | 495 | 37 | 27 | 21 |
+| toml | 155 | 12 | 7 | 7 |
+| typescript | 471 | 29 | 37 | 31 |
+| **Total** | **2,869** | **206** | **173** | **147** |
 
-The other 53 items are 27 refinements, 23 manifest readers and three links. All 147 relation members have a sibling test and a private implementation exposed through a factory. The [placement rule](../../../../projects/ryo/tastemaker/rules/readers-in-items/0.3.0/rule.toml) checks direct trait implementations and fill macros. Each belongs in the relation collection, including source locations and token links. A walk helper may support that code without defining a second fill.
+The other 26 items are 23 manifest readers and three links. Rust resolves its 24 [declaration spellings](../../../../projects/ryo/crates/languages/adapters/rust/src/domain/refinements/service.rs) through a private exhaustive match and stores the three parameter spellings with their typed constants. They are data. The worker injects the [lookup service](../../../../projects/ryo/crates/languages/adapters/rust/src/domain/refinements/interface.rs) and measures it through the `refinements.name` replay. Every provider collection item requires the executable role, even in a directory named `refinements`.
+
+All 147 relation members have a sibling test and a private implementation exposed through a factory. The [placement rule](../../../../projects/ryo/tastemaker/rules/readers-in-items/0.3.0/rule.toml) checks direct trait implementations and fill macros. Each belongs in the relation collection, including source locations and token links. A walk helper may support that code without defining a second fill.
 
 The integration check discovers each production item and compares its name with the fixture group in `tests/support/relations.rs`. Include its typed oracle in `item_fixtures()`. The catalog includes that group. Leaving an item only in the catalog fails both the static contract and the compiled suite.
 
