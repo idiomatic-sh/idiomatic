@@ -57,7 +57,14 @@ impl SyntaxEnv for BenchSyntaxEnv {
 }
 
 /// Production [`LowerEnv`] with zero-cost instrumentation so replay records only program points.
-pub(crate) struct BenchLowerEnv;
+pub(crate) struct BenchLowerEnv {
+    /// Source of relation descriptions.
+    catalog: CatalogService,
+    /// Operators available for logical merging.
+    operators: OperatorCatalogService<Off>,
+    /// Recorder for merge and normalization.
+    instruments: Off,
+}
 
 impl LowerEnv for BenchLowerEnv {
     type Catalog = CatalogService;
@@ -84,6 +91,17 @@ impl LowerEnv for BenchLowerEnv {
     type Passes = PassesService<Off>;
     type Partition = PartitionService<Off>;
     type Instruments = Off;
+
+    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
+        ryo_plan::factory::new((
+            &self.catalog,
+            &self.operators,
+            &self.instruments,
+            normalization,
+        ))
+        .merge()
+    }
 }
 
 /// Production [`LoadEnv`] wiring real domain collaborators over measuring adapter `I`.
@@ -100,9 +118,12 @@ impl<I: Instruments> LoadEnv for BenchLoadEnv<I> {
 
 /// Construct the production [`LowerService`] with zero-cost instrumentation.
 pub(crate) fn build_lower() -> LowerService<BenchLowerEnv> {
-    LowerService::new(LowerParts {
-        catalog: CatalogService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+    ryo_plan::factory::new(LowerParts {
+        sessions: BenchLowerEnv {
+            catalog: CatalogService,
+            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            instruments: Off,
+        },
         expand: {
             let arguments = ArgumentsService::new(Off);
             let parsers = ParsersService::new(arguments.clone(), Off);
@@ -121,16 +142,18 @@ pub(crate) fn build_lower() -> LowerService<BenchLowerEnv> {
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),
-        typing: ryo_plan::factory::new(
+        typing: ryo_plan::factory::new((
             CatalogService,
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(Off),
-        ),
+        ))
+        .typing(),
         passes: PassesService::new(Off),
         partition: PartitionService::new(Off),
         instruments: Off,
     })
+    .lower()
 }
 
 /// Construct the production [`LoadService`] over measuring adapter `kit`.

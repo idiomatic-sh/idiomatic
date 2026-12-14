@@ -105,7 +105,14 @@ impl CheckEnv for BenchCheckEnv {
 }
 
 /// Zero-cost lowering environment for inner `LowerService`.
-pub(crate) struct BenchLowerEnv;
+pub(crate) struct BenchLowerEnv {
+    /// Source of relation descriptions.
+    catalog: CatalogService,
+    /// Operators available for logical merging.
+    operators: OperatorCatalogService<Off>,
+    /// Recorder for merge and normalization.
+    instruments: Off,
+}
 
 impl LowerEnv for BenchLowerEnv {
     type Catalog = CatalogService;
@@ -132,6 +139,17 @@ impl LowerEnv for BenchLowerEnv {
     type Passes = PassesService<Off>;
     type Partition = PartitionService<Off>;
     type Instruments = Off;
+
+    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
+        ryo_plan::factory::new((
+            &self.catalog,
+            &self.operators,
+            &self.instruments,
+            normalization,
+        ))
+        .merge()
+    }
 }
 
 /// Build an uninstrumented production [`CheckService`].
@@ -154,9 +172,12 @@ pub(crate) fn check_service() -> CheckService<BenchCheckEnv> {
 /// Build an uninstrumented production [`LowerService`].
 pub(crate) fn lower_service() -> LowerService<BenchLowerEnv> {
     let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    LowerService::new(LowerParts {
-        catalog: CatalogService,
-        operators: operators.clone(),
+    ryo_plan::factory::new(LowerParts {
+        sessions: BenchLowerEnv {
+            catalog: CatalogService,
+            operators: operators.clone(),
+            instruments: Off,
+        },
         expand: {
             let arguments = ArgumentsService::new(Off);
             let parsers = ParsersService::new(arguments.clone(), Off);
@@ -169,16 +190,18 @@ pub(crate) fn lower_service() -> LowerService<BenchLowerEnv> {
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),
-        typing: ryo_plan::factory::new(
+        typing: ryo_plan::factory::new((
             CatalogService,
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(Off),
-        ),
+        ))
+        .typing(),
         passes: PassesService::new(Off),
         partition: PartitionService::new(Off),
         instruments: Off,
     })
+    .lower()
 }
 
 /// Minimal `NumberedReader` stub for corpus language connections.

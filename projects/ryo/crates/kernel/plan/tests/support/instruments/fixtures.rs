@@ -1,7 +1,7 @@
 //! Local collaborator fixtures for `ryo_plan` instrumentation contract tests.
 
 use crate::recorder::EventLog;
-use instrumentation::Off;
+use instrumentation::{Instruments, Off};
 use ryo_operators::{CompareService, OperatorCatalogService, RuleOrdinal, StepNumber};
 use ryo_plan::lower::service::LowerEnv;
 use ryo_plan::partition::service::PartitionService;
@@ -27,9 +27,18 @@ use ryo_ryoql::{
 use ryo_table::Count;
 
 /// Environment wiring real domain services with [`EventLog`] for contract verification.
-pub(crate) struct PlanEnv;
+pub(crate) struct PlanEnv<M, N> {
+    /// Source of relation descriptions.
+    catalog: CatalogService,
+    /// Operators available for logical merging.
+    operators: OperatorCatalogService<Off>,
+    /// Recorder for merge.
+    instruments: M,
+    /// Recorder for normalization.
+    normalization: N,
+}
 
-impl LowerEnv for PlanEnv {
+impl<M: Instruments, N: Instruments> LowerEnv for PlanEnv<M, N> {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
     type Expand = FixtureExpansion<EventLog>;
@@ -43,6 +52,17 @@ impl LowerEnv for PlanEnv {
     type Passes = PassesService<EventLog>;
     type Partition = PartitionService<EventLog>;
     type Instruments = EventLog;
+
+    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+        let normalization = ryo_plan::factory::new(&self.normalization).canonical();
+        ryo_plan::factory::new((
+            &self.catalog,
+            &self.operators,
+            &self.instruments,
+            normalization,
+        ))
+        .merge()
+    }
 }
 
 /// Environment wiring `ryo_ryoql::SyntaxService` for fixture parsing.
@@ -79,10 +99,18 @@ impl CheckEnv for RyoqlCheckEnv {
 }
 
 /// Construct a recording [`LowerService`] wired with real lower-layer collaborators.
-pub(crate) fn plan_service(log: EventLog) -> LowerService<PlanEnv> {
-    LowerService::new(LowerParts {
-        catalog: CatalogService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+pub(crate) fn plan_service<M: Instruments, N: Instruments>(
+    log: EventLog,
+    merge: M,
+    normalization: N,
+) -> LowerService<PlanEnv<M, N>> {
+    ryo_plan::factory::new(LowerParts {
+        sessions: PlanEnv {
+            catalog: CatalogService,
+            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            instruments: merge,
+            normalization,
+        },
         expand: expansion(
             CatalogService,
             OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
@@ -93,16 +121,18 @@ pub(crate) fn plan_service(log: EventLog) -> LowerService<PlanEnv> {
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
             log.clone(),
         ),
-        typing: ryo_plan::factory::new(
+        typing: ryo_plan::factory::new((
             CatalogService,
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(log.clone()),
-        ),
+        ))
+        .typing(),
         passes: PassesService::new(log.clone()),
         partition: PartitionService::new(log.clone()),
         instruments: log,
     })
+    .lower()
 }
 
 /// Build neutral syntax kind vocabularies containing `alpha_node`.

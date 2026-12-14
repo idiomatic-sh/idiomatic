@@ -5,7 +5,7 @@
 mod cases;
 /// Expanded operator steps and reader adjacency inspected by passes and partition.
 pub mod expansion;
-/// Construct the query typing service with a caller-selected session provider.
+/// Construct typing, lowering, merge and normalization services with caller-selected inputs.
 pub mod factory;
 /// Syntax kind vocabulary checking over lowered steps.
 pub mod kind_check;

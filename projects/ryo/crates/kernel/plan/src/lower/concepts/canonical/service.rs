@@ -4,10 +4,7 @@ use super::interface::{
     CanonicalServicePort, MergeKeyServicePort, ProjectionColumnsServicePort,
     ScanConditionServicePort, SelectNormalizationServicePort,
 };
-use super::types::{
-    ColTextDisjunct, ColTextGroup, ColumnRewrite, ColumnScope, ConstantRank, ExprRank,
-    UnwrittenMode,
-};
+use super::types::{ColTextDisjunct, ColTextGroup, ColumnRewrite, ColumnScope, UnwrittenMode};
 use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
 use ryo_operators::compare::service::expression;
@@ -118,10 +115,21 @@ fn cmp_const_entry(left: &ConstantEntry, right: &ConstantEntry) -> Ordering {
         .then_with(|| cmp_constant(&left.value, &right.value))
 }
 
+/// Stable ordering of constant variants in canonical predicates.
+fn constant_rank(constant: &PlanConstant) -> u8 {
+    match constant {
+        PlanConstant::Absent => 0_u8,
+        PlanConstant::Number(_) => 1_u8,
+        PlanConstant::Text(_) => 2_u8,
+        PlanConstant::List(_) => 3_u8,
+        PlanConstant::Map(_) => 4_u8,
+    }
+}
+
 /// Deterministic total ordering over [`PlanConstant`].
 fn cmp_constant(left: &PlanConstant, right: &PlanConstant) -> Ordering {
-    ConstantRank::from(left)
-        .cmp(&ConstantRank::from(right))
+    constant_rank(left)
+        .cmp(&constant_rank(right))
         .then_with(|| match (left, right) {
             (PlanConstant::Number(lhs), PlanConstant::Number(rhs)) => cmp_number(*lhs, *rhs),
             (PlanConstant::Text(lhs), PlanConstant::Text(rhs)) => lhs.as_ref().cmp(rhs.as_ref()),
@@ -150,10 +158,27 @@ fn cmp_exprs(left: &[PlanExpression], right: &[PlanExpression]) -> Ordering {
         .unwrap_or_else(|| left.len().cmp(&right.len()))
 }
 
+/// Stable ordering of expression variants in canonical predicates.
+fn expression_rank(expr: &PlanExpression) -> u8 {
+    match expr {
+        PlanExpression::Column(_) => 0_u8,
+        PlanExpression::Literal(_) => 1_u8,
+        PlanExpression::Number(_) => 2_u8,
+        PlanExpression::List(_) => 3_u8,
+        PlanExpression::Compare(_) => 4_u8,
+        PlanExpression::In(_) => 5_u8,
+        PlanExpression::NotIn(_) => 6_u8,
+        PlanExpression::Call(_) => 7_u8,
+        PlanExpression::Not(_) => 8_u8,
+        PlanExpression::And(_) => 9_u8,
+        PlanExpression::Or(_) => 10_u8,
+    }
+}
+
 /// Deterministic total ordering over [`PlanExpression`].
 fn cmp_expr(left: &PlanExpression, right: &PlanExpression) -> Ordering {
-    ExprRank::from(left)
-        .cmp(&ExprRank::from(right))
+    expression_rank(left)
+        .cmp(&expression_rank(right))
         .then_with(|| match (left, right) {
             (PlanExpression::Column(lhs), PlanExpression::Column(rhs)) => cmp_col(lhs, rhs),
             (PlanExpression::Literal(lhs), PlanExpression::Literal(rhs)) => cmp_constant(lhs, rhs),

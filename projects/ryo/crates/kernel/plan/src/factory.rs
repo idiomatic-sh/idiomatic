@@ -1,6 +1,7 @@
 //! Compose typing and lowering sessions borrowing the caller's recorder.
 
-use crate::lower::concepts::merge::interface::{MergeServicePort, MergeSessionsServicePort};
+use crate::lower::concepts::canonical::interface::CanonicalServicePort;
+use crate::lower::concepts::merge::interface::MergeServicePort;
 use crate::lower::concepts::{canonical, merge};
 use crate::lower::service::{LowerEnv, LowerParts};
 use crate::typing;
@@ -16,21 +17,61 @@ use ryo_relations::catalog::interface::ResolveCatalog;
 use ryo_relations::description::interface::DescribeColumns;
 use ryo_relations::terms::interface::Terms;
 
-/// Bind catalog lookup, vocabulary checks, the selected statement sessions and the query recorder.
-#[must_use = "The typing service must be used to validate a query."]
-pub const fn new<C, D, T, S>(
-    catalog: C,
-    description: D,
-    terms: T,
-    sessions: S,
-) -> TypingService<C, D, T, S>
+/// Bind inputs for a planner component. The selected operation determines the contract.
+#[must_use = "Select the planner component to construct."]
+pub const fn new<T>(inputs: T) -> Planner<T> {
+    Planner { inputs }
+}
+
+/// A construction scope holding only the caller's explicit inputs.
+#[derive(Debug)]
+pub struct Planner<T> {
+    /// The dependencies supplied at construction.
+    pub(crate) inputs: T,
+}
+
+impl<C, D, T, S> Planner<(C, D, T, S)>
 where
     C: ResolveCatalog + Send + Sync,
     D: DescribeColumns + Send + Sync,
     T: Terms + Send + Sync,
     S: TypingSessionsServicePort,
 {
-    TypingService::new(catalog, description, terms, sessions)
+    /// Bind catalog lookup, vocabulary checks and statement sessions.
+    #[must_use = "The typing service must be used to validate a query."]
+    pub const fn typing(self) -> TypingService<C, D, T, S> {
+        TypingService::new(self)
+    }
+}
+
+impl<E: LowerEnv> Planner<LowerParts<E>> {
+    /// Bind the selected lowering graph.
+    #[must_use = "Use the planner to lower or judge a query."]
+    pub fn lower(self) -> crate::LowerService<E> {
+        crate::LowerService::new(self.inputs)
+    }
+}
+
+impl<'i, I: Instruments> Planner<&'i I> {
+    /// Normalize aliases and expressions using the supplied recorder.
+    #[must_use = "Pass the normalization service to a merge session."]
+    pub fn canonical(self) -> impl CanonicalServicePort + Clone + 'i {
+        canonical::factory::new(self.inputs)
+    }
+}
+
+impl<'i, C, O, I, N> Planner<(&'i C, &'i O, &'i I, N)>
+where
+    C: ryo_relations::catalog::interface::Catalog,
+    O: ryo_operators::OperatorCatalog,
+    I: Instruments,
+    N: CanonicalServicePort + Clone,
+{
+    /// Merge logical programs with the selected normalization service.
+    pub fn merge(self) -> impl MergeServicePort {
+        let (catalog, operators, instruments, normalization) = self.inputs;
+        merge::factory::new(catalog, operators, instruments, normalization)
+    }
 }
 
 /// Use the standard RyoQL statement checks with the supplied recorder.
@@ -72,15 +113,4 @@ pub(crate) fn calls(instruments: &impl Instruments) -> impl CallsServicePort {
         patterns::factory::new(instruments),
         reshape::factory::new(instruments),
     )
-}
-
-impl<E: LowerEnv> MergeSessionsServicePort for LowerParts<E> {
-    fn session(&self) -> impl MergeServicePort {
-        merge::factory::new(
-            &self.catalog,
-            &self.operators,
-            &self.instruments,
-            canonical::factory::new(&self.instruments),
-        )
-    }
 }

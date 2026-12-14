@@ -6,7 +6,7 @@ use crate::cases::{
 use crate::expansion::service::{calls, emit, emitted, readers, shape};
 use crate::expansion::types::Steps;
 use crate::lower::interface::Lower as _;
-use crate::lower::service::{LowerEnv, LowerParts, LowerService};
+use crate::lower::service::{LowerEnv, LowerParts};
 use crate::lower::types::{LowerRequest, PackPrograms, RuleEmit, RuleRole};
 use crate::partition::service::PartitionService;
 use crate::passes::interface::Passes;
@@ -28,7 +28,14 @@ impl Passes for NoopPasses {
 }
 
 /// Environment using [`NoopPasses`].
-struct NoopPassesEnv;
+struct NoopPassesEnv {
+    /// Source of relation descriptions.
+    catalog: CatalogService,
+    /// Operators available for logical merging.
+    operators: OperatorCatalogService<Off>,
+    /// Recorder for merge and normalization.
+    instruments: Off,
+}
 
 impl LowerEnv for NoopPassesEnv {
     type Catalog = CatalogService;
@@ -44,6 +51,17 @@ impl LowerEnv for NoopPassesEnv {
     type Passes = NoopPasses;
     type Partition = PartitionService<Off>;
     type Instruments = Off;
+
+    fn merge(&self) -> impl crate::lower::interface::MergeServicePort {
+        let normalization = crate::factory::new(&self.instruments).canonical();
+        crate::factory::new((
+            &self.catalog,
+            &self.operators,
+            &self.instruments,
+            normalization,
+        ))
+        .merge()
+    }
 }
 
 struct PassSnapshot {
@@ -80,7 +98,14 @@ impl Passes for InspectingPasses {
 }
 
 /// Environment using [`InspectingPasses`].
-struct InspectingEnv;
+struct InspectingEnv {
+    /// Source of relation descriptions.
+    catalog: CatalogService,
+    /// Operators available for logical merging.
+    operators: OperatorCatalogService<Off>,
+    /// Recorder for merge and normalization.
+    instruments: Off,
+}
 
 impl LowerEnv for InspectingEnv {
     type Catalog = CatalogService;
@@ -96,6 +121,17 @@ impl LowerEnv for InspectingEnv {
     type Passes = InspectingPasses;
     type Partition = PartitionService<Off>;
     type Instruments = Off;
+
+    fn merge(&self) -> impl crate::lower::interface::MergeServicePort {
+        let normalization = crate::factory::new(&self.instruments).canonical();
+        crate::factory::new((
+            &self.catalog,
+            &self.operators,
+            &self.instruments,
+            normalization,
+        ))
+        .merge()
+    }
 }
 
 #[test]
@@ -187,9 +223,12 @@ emit j subject \"file\" key(\"span\");";
         marked_plan.unplanned
     );
 
-    let noop_service = LowerService::<NoopPassesEnv>::new(LowerParts {
-        catalog: CatalogService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+    let noop_service = crate::factory::new(LowerParts {
+        sessions: NoopPassesEnv {
+            catalog: CatalogService,
+            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            instruments: Off,
+        },
         expand: crate::cases::expansion(
             CatalogService,
             OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
@@ -200,16 +239,18 @@ emit j subject \"file\" key(\"span\");";
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),
-        typing: crate::factory::new(
+        typing: crate::factory::new((
             CatalogService,
             DescriptionService,
             TermsService,
             crate::factory::QuerySessions(Off),
-        ),
+        ))
+        .typing(),
         passes: NoopPasses,
         partition: PartitionService::new(Off),
         instruments: Off,
-    });
+    })
+    .lower();
     let unmarked_plan = noop_service.lower(LowerRequest {
         packs: &[single_pack("join-noop", query)],
         hosted: &[],
@@ -246,9 +287,12 @@ emit filtered subject \"file\" key(\"span\");";
     };
     let log = TestEventLog::default();
     let snapshot = Arc::new(Mutex::new(None));
-    let service = LowerService::<InspectingEnv>::new(LowerParts {
-        catalog: CatalogService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+    let service = crate::factory::new(LowerParts {
+        sessions: InspectingEnv {
+            catalog: CatalogService,
+            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            instruments: Off,
+        },
         expand: crate::cases::expansion(
             CatalogService,
             OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
@@ -259,19 +303,21 @@ emit filtered subject \"file\" key(\"span\");";
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),
-        typing: crate::factory::new(
+        typing: crate::factory::new((
             CatalogService,
             DescriptionService,
             TermsService,
             crate::factory::QuerySessions(Off),
-        ),
+        ))
+        .typing(),
         passes: InspectingPasses {
             inner: PassesService::new(log.clone()),
             snapshot: Arc::clone(&snapshot),
         },
         partition: PartitionService::new(Off),
         instruments: Off,
-    });
+    })
+    .lower();
     let plan = service.lower(LowerRequest {
         packs: &[pack],
         hosted: &[],

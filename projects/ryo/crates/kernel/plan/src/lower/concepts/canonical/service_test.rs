@@ -161,7 +161,7 @@ fn single_source_canonicalization_preserves_unwritten_literal_fallback() {
     let mut preserve_copy = select.clone();
     let log = TestEventLog::default();
     let owner = super::factory::new(&log);
-    let point = "ryo_plan::lower::concepts::canonical::service::normalize_select";
+    let point = crate::cases::NORMALIZE_SELECT;
     assert_eq!(count_enters(&log.events(), point), 0);
     owner.normalize_select(&mut select, std::slice::from_ref(&source_shape));
     assert_eq!(count_enters(&log.events(), point), 1);
@@ -390,4 +390,27 @@ fn membership_lists_compare_by_first_difference_then_length() {
     let input = both(has(&["z"]), both(has(&["b", "a", "a"]), has(&["a"])));
     let expected = both(both(has(&["a"]), has(&["a", "b"])), has(&["z"]));
     assert_eq!(service.canonicalize_expr(&input), expected);
+}
+
+#[test]
+fn pure_conjunction_orders_expression_variants_and_literal_kinds() {
+    use ryo_operators::{PlanNumber, WholeNumber};
+
+    let service = super::factory::new(&instrumentation::Off);
+    let both = |left, right| {
+        PlanExpression::And(ExpressionPair {
+            left: Box::new(left),
+            right: Box::new(right),
+        })
+    };
+    let column = col_expr(SourceAlias::Unwritten, "id");
+    let integer = PlanExpression::Literal(PlanConstant::Number(PlanNumber::Whole(
+        WholeNumber::from(3_i64),
+    )));
+    let text = text_lit("alpha");
+    let input = both(text.clone(), both(integer.clone(), column.clone()));
+    assert_eq!(
+        service.canonicalize_expr(&input),
+        both(both(column, integer), text)
+    );
 }

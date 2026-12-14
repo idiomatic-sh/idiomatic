@@ -313,12 +313,15 @@ impl BindEnv for CountingBindEnv {
 }
 
 fn real_lower_for_test() -> ryo_plan::LowerService<TestEnv> {
-    ryo_plan::LowerService::new(ryo_plan::LowerParts {
-        catalog: CatalogService,
-        operators: ryo_operators::OperatorCatalogService::new(
-            ryo_operators::OperatorItems::all(),
-            Off,
-        ),
+    ryo_plan::factory::new(ryo_plan::LowerParts {
+        sessions: TestEnv {
+            catalog: CatalogService,
+            operators: ryo_operators::OperatorCatalogService::new(
+                ryo_operators::OperatorItems::all(),
+                Off,
+            ),
+            instruments: Off,
+        },
         expand: crate::cases::expansion(
             ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             Off,
@@ -328,16 +331,18 @@ fn real_lower_for_test() -> ryo_plan::LowerService<TestEnv> {
             ryo_operators::CompareService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),
-        typing: ryo_plan::factory::new(
+        typing: ryo_plan::factory::new((
             CatalogService,
             ryo_relations::DescriptionService,
             ryo_relations::TermsService,
             ryo_plan::factory::QuerySessions(Off),
-        ),
+        ))
+        .typing(),
         passes: ryo_plan::passes::service::PassesService::new(Off),
         partition: ryo_plan::partition::service::PartitionService::new(Off),
         instruments: Off,
     })
+    .lower()
 }
 
 fn load_programs_with_sliced_rule() -> crate::load::types::Programs {

@@ -11,6 +11,7 @@ use crate::suites::lower::{
 use crate::suites::passes::capture_steps;
 use instrumentation::{Instruments, Off};
 use ryo_operators::{CompareService, OperatorCatalogService, RuleOrdinal, StepScope, SubjectScope};
+use ryo_plan::LowerParts;
 use ryo_plan::expansion::types::Steps;
 use ryo_plan::lower::interface::Lower as _;
 use ryo_plan::lower::service::LowerEnv;
@@ -19,7 +20,6 @@ use ryo_plan::partition::interface::Partition;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::partition::types::{CrossingBound, NodeDemand, PartitionedRule, RuleCut};
 use ryo_plan::passes::service::PassesService;
-use ryo_plan::{LowerParts, LowerService};
 use ryo_relations::{CatalogService, DescriptionService, TermsService};
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
@@ -50,7 +50,14 @@ impl Partition for ReplayPartition {
 }
 
 /// Environment replaying precomputed [`PartitionedRule`] values to unpack typed fields.
-struct UnpackEnv;
+struct UnpackEnv {
+    /// Source of relation descriptions.
+    catalog: CatalogService,
+    /// Operators available for logical merging.
+    operators: OperatorCatalogService<Off>,
+    /// Recorder for merge and normalization.
+    instruments: Off,
+}
 
 impl LowerEnv for UnpackEnv {
     type Catalog = CatalogService;
@@ -61,30 +68,46 @@ impl LowerEnv for UnpackEnv {
     type Passes = PassesService<Off>;
     type Partition = ReplayPartition;
     type Instruments = Off;
+
+    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
+        ryo_plan::factory::new((
+            &self.catalog,
+            &self.operators,
+            &self.instruments,
+            normalization,
+        ))
+        .merge()
+    }
 }
 
 /// Unpack typed [`RuleCut`], [`RuleSlice`], and scopes from precomputed [`PartitionedRule`] values.
 fn unpack_partitions(inputs: &CorpusInputs, results: Vec<PartitionedRule>) -> Plan {
     let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     let compare = CompareService::new(ryo_operators::FunctionItems::all(), Off);
-    let runner = LowerService::<UnpackEnv>::new(LowerParts {
-        catalog: CatalogService,
-        operators: operators.clone(),
+    let runner = ryo_plan::factory::new(LowerParts {
+        sessions: UnpackEnv {
+            catalog: CatalogService,
+            operators: operators.clone(),
+            instruments: Off,
+        },
         expand: crate::fixtures::build_expansion(CatalogService, operators, Off),
         kind_check: ryo_plan::KindCheckService::new(CatalogService, compare, Off),
-        typing: ryo_plan::factory::new(
+        typing: ryo_plan::factory::new((
             CatalogService,
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(Off),
-        ),
+        ))
+        .typing(),
         passes: PassesService::new(Off),
         partition: ReplayPartition {
             queue: Mutex::new(results.into()),
             fallback: PartitionService::new(Off),
         },
         instruments: Off,
-    });
+    })
+    .lower();
     runner.lower(LowerRequest {
         packs: std::slice::from_ref(&inputs.pack),
         hosted: &[],

@@ -33,7 +33,14 @@ use ryo_ryoql::{ParseService, QueryText, RuleText, SyntaxEnv, SyntaxService};
 use ryo_symbols::Lookup as _;
 
 /// Concrete test `SyntaxEnv` and `LowerEnv` for schema round-trip proofs.
-struct SchemaTestEnv;
+struct SchemaTestEnv {
+    /// Source of relation descriptions.
+    catalog: CatalogService,
+    /// Operators available for logical merging.
+    operators: OperatorCatalogService<Off>,
+    /// Recorder for merge and normalization.
+    instruments: Off,
+}
 
 impl SyntaxEnv for SchemaTestEnv {
     type Documents = ryo_ryoql::ProgramTextService<
@@ -76,6 +83,17 @@ impl LowerEnv for SchemaTestEnv {
     type Passes = PassesService<Off>;
     type Partition = PartitionService<Off>;
     type Instruments = Off;
+
+    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
+        ryo_plan::factory::new((
+            &self.catalog,
+            &self.operators,
+            &self.instruments,
+            normalization,
+        ))
+        .merge()
+    }
 }
 
 /// Concrete test `LoadEnv` for schema round-trip proofs.
@@ -135,9 +153,12 @@ fn sample_programs() -> Programs {
     let parse = ParseService::new(syntax, Off);
     let compare = CompareService::new(ryo_operators::FunctionItems::all(), Off);
     let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let lower = LowerService::<SchemaTestEnv>::new(LowerParts {
-        catalog: CatalogService,
-        operators: operators.clone(),
+    let lower = ryo_plan::factory::new(LowerParts {
+        sessions: SchemaTestEnv {
+            catalog: CatalogService,
+            operators: operators.clone(),
+            instruments: Off,
+        },
         expand: {
             let arguments = ArgumentsService::new(Off);
             let parsers = ParsersService::new(arguments.clone(), Off);
@@ -146,16 +167,18 @@ fn sample_programs() -> Programs {
             ExpansionService::new(CatalogService, operators, arguments, calls, Off)
         },
         kind_check: KindCheckService::new(CatalogService, compare.clone(), Off),
-        typing: ryo_plan::factory::new(
+        typing: ryo_plan::factory::new((
             CatalogService,
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(Off),
-        ),
+        ))
+        .typing(),
         passes: PassesService::new(Off),
         partition: PartitionService::new(Off),
         instruments: Off,
-    });
+    })
+    .lower();
     let prepare = PrepareService::new(
         KernelsService::new(
             &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),

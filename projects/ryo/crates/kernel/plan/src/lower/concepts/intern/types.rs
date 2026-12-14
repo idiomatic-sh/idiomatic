@@ -6,8 +6,8 @@ use ryo_operators::{SharedExpression, SharedItems, SharedRows};
 use ryo_relations::description::types::RelationName;
 
 /// Load-wide interning pools for shared literal rows, expressions, and select items.
-#[derive(Default)]
-pub(crate) struct SharedPlanData {
+#[derive(Default, Debug)]
+pub struct SharedPlanData {
     /// Interned constant row tables.
     pub rows: FxHashSet<SharedRows>,
     /// Interned select predicates.

@@ -18,7 +18,8 @@ pub(crate) struct MergedNodeKey {
 }
 
 /// Intermediate owned logical graph built inside [`crate::lower::interface::Lower::logical`]'s frame.
-pub(crate) struct PreparedLogical<'p> {
+#[derive(Debug)]
+pub struct PreparedLogical<'p> {
     /// Declared external inputs in first-seen order.
     pub declarations: Vec<OwnedDeclaration>,
     /// Merged logical nodes in dense order.

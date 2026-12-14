@@ -50,7 +50,14 @@ impl SyntaxEnv for ReplaySyntaxEnv {
 }
 
 /// Real `LowerEnv` for `LoadReplay`.
-struct ReplayLoadLowerEnv;
+struct ReplayLoadLowerEnv {
+    /// Source of relation descriptions.
+    catalog: CatalogService,
+    /// Operators available for logical merging.
+    operators: OperatorCatalogService<InnerOff>,
+    /// Recorder for merge and normalization.
+    instruments: InnerOff,
+}
 impl LowerEnv for ReplayLoadLowerEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<InnerOff>;
@@ -80,6 +87,17 @@ impl LowerEnv for ReplayLoadLowerEnv {
     type Passes = PassesService<InnerOff>;
     type Partition = PartitionService<InnerOff>;
     type Instruments = InnerOff;
+
+    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
+        ryo_plan::factory::new((
+            &self.catalog,
+            &self.operators,
+            &self.instruments,
+            normalization,
+        ))
+        .merge()
+    }
 }
 
 /// Real `ryo_programs::LoadEnv` for `LoadReplay`.
@@ -304,9 +322,15 @@ pub(crate) fn real_loader() -> impl ryo_programs::Load {
             ),
             InnerOff,
         ),
-        LowerService::<ReplayLoadLowerEnv>::new(LowerParts {
-            catalog: CatalogService,
-            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
+        ryo_plan::factory::new(LowerParts {
+            sessions: ReplayLoadLowerEnv {
+                catalog: CatalogService,
+                operators: OperatorCatalogService::new(
+                    ryo_operators::OperatorItems::all(),
+                    InnerOff,
+                ),
+                instruments: InnerOff,
+            },
             expand: {
                 let arguments = ArgumentsService::new(InnerOff);
                 let parsers = ParsersService::new(arguments.clone(), InnerOff);
@@ -325,16 +349,18 @@ pub(crate) fn real_loader() -> impl ryo_programs::Load {
                 CompareService::new(ryo_operators::FunctionItems::all(), InnerOff),
                 InnerOff,
             ),
-            typing: ryo_plan::factory::new(
+            typing: ryo_plan::factory::new((
                 CatalogService,
                 DescriptionService,
                 TermsService,
                 ryo_plan::factory::QuerySessions(InnerOff),
-            ),
+            ))
+            .typing(),
             passes: PassesService::new(InnerOff),
             partition: PartitionService::new(InnerOff),
             instruments: InnerOff,
-        }),
+        })
+        .lower(),
         PrepareService::new(
             KernelsService::new(
                 &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),

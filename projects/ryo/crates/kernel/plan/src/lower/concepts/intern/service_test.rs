@@ -85,7 +85,7 @@ fn interning_uses_the_injected_normalizer_and_its_recorder() {
     let normalizer_log = TestEventLog::default();
     let normalizer = crate::lower::concepts::canonical::factory::new(&normalizer_log);
     StepInterner::new(&log, normalizer).intern_steps(&mut shared, &mut calls, &[]);
-    let point = "ryo_plan::lower::concepts::canonical::service::normalize_select";
+    let point = crate::cases::NORMALIZE_SELECT;
     assert_eq!(count_enters(&normalizer_log.events(), point), 1);
     assert_eq!(count_leaves(&normalizer_log.events(), point), 1);
     assert_eq!(count_enters(&log.events(), point), 0);

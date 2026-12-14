@@ -12,9 +12,7 @@ use crate::lower::concepts::intern::service::{
 use crate::lower::concepts::intern::types::{RelationKey, SharedPlanData};
 use crate::lower::concepts::judge::service::QueryPacks;
 use crate::lower::concepts::judge::types::JudgePack;
-use crate::lower::concepts::merge::interface::{
-    MergeServicePort as _, MergeSessionsServicePort as _,
-};
+use crate::lower::concepts::merge::interface::MergeServicePort;
 use crate::lower::concepts::merge::types::PreparedLogical;
 use crate::lower::concepts::split::service::{
     StepReachability, compact_disconnected, split_rule_steps,
@@ -44,6 +42,8 @@ use std::collections::{BTreeMap, HashMap};
 
 /// Collaborator environment required to construct [`LowerService`].
 pub trait LowerEnv: Send + Sync {
+    /// Bind a merge session to the selected catalog and normalization policy.
+    fn merge(&self) -> impl MergeServicePort;
     /// Relations' catalog used by lowering and logical merging.
     type Catalog: Catalog + Send + Sync;
     /// Operators' catalog used to compute step inputs and output shapes.
@@ -62,13 +62,11 @@ pub trait LowerEnv: Send + Sync {
     type Instruments: Instruments;
 }
 
-/// Collaborator bundle passed to [`LowerService::new`].
+/// Collaborator bundle passed to [`crate::factory::new`].
 #[derive(Debug)]
 pub struct LowerParts<E: LowerEnv> {
-    /// Relations' catalog.
-    pub catalog: E::Catalog,
-    /// Operators' catalog.
-    pub operators: E::Operators,
+    /// Merge sessions selected by the caller.
+    pub sessions: E,
     /// Pack expansion seam.
     pub expand: E::Expand,
     /// Syntax kind check seam.
@@ -100,7 +98,7 @@ struct PackFinishInput<'a> {
     skip_observing: ryo_tree::Presence,
 }
 
-/// Concrete [`Lower`] service holding its eight injected collaborators.
+/// Concrete [`Lower`] service holding its injected collaborators.
 pub struct LowerService<E: LowerEnv> {
     /// Collaborators and merge sessions bound at the composition root.
     parts: LowerParts<E>,
@@ -129,9 +127,9 @@ where
 }
 
 impl<E: LowerEnv> LowerService<E> {
-    /// Construct the plan service from its eight injected collaborators.
+    /// Construct the plan service from its injected collaborators.
     #[must_use = "Constructing LowerService has no effect unless the service is used."]
-    pub fn new(parts: LowerParts<E>) -> Self {
+    pub(crate) fn new(parts: LowerParts<E>) -> Self {
         Self {
             cut_filters: CutFilters::new(parts.instruments.clone()),
             reachability: StepReachability::new(parts.instruments.clone()),
@@ -219,7 +217,7 @@ impl<E: LowerEnv> LowerService<E> {
                 .pushdown_cut_filters(&mut rule_steps, rule.ordinal, &mut rule_emit)
                 == ryo_tree::Presence::Present
             {
-                let compacted = parts.session().normalize_rewritten_rule(
+                let compacted = parts.sessions.merge().normalize_rewritten_rule(
                     &mut rule_steps,
                     plan,
                     unique_keys,
@@ -312,7 +310,7 @@ impl<E: LowerEnv> Lower for LowerService<E> {
         let mut relation_map: FxHashMap<RelationKey, RelationInput> = FxHashMap::default();
         let mut shared_data = SharedPlanData::default();
         let mut total_emitting = 0_usize;
-        let merge = self.parts.session();
+        let merge = self.parts.sessions.merge();
 
         for pack in request.packs {
             let pack_start = self.parts.instruments.enter(PlanPoint::LowerPack.into());
@@ -422,7 +420,7 @@ impl<E: LowerEnv> Lower for LowerService<E> {
             bindings,
             emits,
             subjects,
-        } = self.parts.session().build_logical_plan(plan, rules);
+        } = self.parts.sessions.merge().build_logical_plan(plan, rules);
         let node_count = nodes.len();
         let borrowed_lists: Vec<Vec<PlanInput<'_>>> = nodes
             .iter()

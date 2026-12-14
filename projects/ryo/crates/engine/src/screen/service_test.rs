@@ -657,7 +657,14 @@ impl ScreenFile for RecoveredBlankFile {
 
 // --- Screen-on vs screen-off parity tests ---
 
-struct ParityLowerEnv;
+struct ParityLowerEnv {
+    /// Source of relation descriptions.
+    catalog: CatalogService,
+    /// Operators available for logical merging.
+    operators: OperatorCatalogService<Off>,
+    /// Recorder for merge and normalization.
+    instruments: Off,
+}
 impl LowerEnv for ParityLowerEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
@@ -683,12 +690,26 @@ impl LowerEnv for ParityLowerEnv {
     type Passes = PassesService<Off>;
     type Partition = PartitionService<Off>;
     type Instruments = Off;
+
+    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
+        ryo_plan::factory::new((
+            &self.catalog,
+            &self.operators,
+            &self.instruments,
+            normalization,
+        ))
+        .merge()
+    }
 }
 
 fn lower_service(instruments: Off) -> LowerService<ParityLowerEnv> {
-    LowerService::new(LowerParts {
-        catalog: CatalogService,
-        operators: crate::scan::service_test::test_catalog(),
+    ryo_plan::factory::new(LowerParts {
+        sessions: ParityLowerEnv {
+            catalog: CatalogService,
+            operators: crate::scan::service_test::test_catalog(),
+            instruments: instruments,
+        },
         expand: {
             let arguments = ArgumentsService::new(instruments);
             let parsers = ParsersService::new(arguments.clone(), instruments);
@@ -707,16 +728,18 @@ fn lower_service(instruments: Off) -> LowerService<ParityLowerEnv> {
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
             instruments,
         ),
-        typing: ryo_plan::factory::new(
+        typing: ryo_plan::factory::new((
             CatalogService,
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(instruments),
-        ),
+        ))
+        .typing(),
         passes: PassesService::new(Off),
         partition: PartitionService::new(Off),
         instruments,
     })
+    .lower()
 }
 
 fn intern_kind_words(dict: &mut Dictionary<Off>, kind_names: &[&str]) -> Cow<'static, [CellWord]> {

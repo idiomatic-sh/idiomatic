@@ -28,7 +28,6 @@ use ryo_language::{
     TreeRead as _, TreeWrite as _, UnknownName, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
 use ryo_operators::{CompareService, OperatorCatalogService};
-use ryo_plan::LowerService;
 use ryo_plan::lower::service::LowerParts;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
@@ -911,10 +910,13 @@ fn check_headings_spec_parity() -> RunVerdict {
         ryo_ryoql::ValidationService::new(CatalogService, operators.clone(), kit),
         kit,
     )));
-    let lower = SharedLower(Arc::new(LowerService::<SdkLowerEnv<InstrumentsOff>>::new(
-        LowerParts {
-            catalog: CatalogService,
-            operators: operators.clone(),
+    let lower = SharedLower(Arc::new(
+        ryo_plan::factory::new(LowerParts {
+            sessions: SdkLowerEnv {
+                catalog: CatalogService,
+                operators: operators.clone(),
+                instruments: kit,
+            },
             expand: {
                 let arguments = ryo_plan::ArgumentsService::new(kit);
                 let parsers = ryo_plan::ParsersService::new(arguments.clone(), kit);
@@ -933,17 +935,19 @@ fn check_headings_spec_parity() -> RunVerdict {
                 CompareService::new(ryo_operators::FunctionItems::all(), kit),
                 kit,
             ),
-            typing: ryo_plan::factory::new(
+            typing: ryo_plan::factory::new((
                 CatalogReader::new(CatalogService, kit),
                 DescriptionReader::new(DescriptionService, kit),
                 ryo_relations::terms::service::VocabularyReader::new(kit),
                 ryo_plan::factory::QuerySessions(kit),
-            ),
+            ))
+            .typing(),
             passes: PassesService::new(kit),
             partition: PartitionService::new(kit),
             instruments: kit,
-        },
-    )));
+        })
+        .lower(),
+    ));
     let headings = SdkHeadings::new(check, lower, Vec::new());
     let unknown_kind_query = RyoQlQuery::try_from(QueryText::from(String::from(
         "let bad = select file, span from \"syntax-tree\" where kind = \"nonexistent-kind\";\nemit bad subject \"file\" key(\"span\");",

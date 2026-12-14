@@ -39,7 +39,14 @@ use ryo_table::{CellWord, ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
 use std::borrow::Cow;
 
 /// Shared `LowerEnv` + `BindEnv` wired to `I` instrumentation.
-pub(crate) struct BuilderEnv<I>(std::marker::PhantomData<I>);
+pub(crate) struct BuilderEnv<I> {
+    /// Source of relation descriptions.
+    catalog: CatalogService,
+    /// Operators available for logical merging.
+    operators: OperatorCatalogService<Off>,
+    /// Recorder for merge and normalization.
+    instruments: I,
+}
 
 impl<I> LowerEnv for BuilderEnv<I>
 where
@@ -69,6 +76,17 @@ where
     type Passes = PassesService<Off>;
     type Partition = PartitionService<Off>;
     type Instruments = I;
+
+    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
+        ryo_plan::factory::new((
+            &self.catalog,
+            &self.operators,
+            &self.instruments,
+            normalization,
+        ))
+        .merge()
+    }
 }
 
 impl<I> BindEnv for BuilderEnv<I>
@@ -87,9 +105,12 @@ pub(crate) fn lower_service<I>(instruments: I) -> LowerService<BuilderEnv<I>>
 where
     I: Instruments + Clone,
 {
-    LowerService::new(LowerParts {
-        catalog: CatalogService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+    ryo_plan::factory::new(LowerParts {
+        sessions: BuilderEnv {
+            catalog: CatalogService,
+            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            instruments: instruments.clone(),
+        },
         expand: {
             let arguments = ArgumentsService::new(instruments.clone());
             let parsers = ParsersService::new(arguments.clone(), instruments.clone());
@@ -109,16 +130,18 @@ where
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
             instruments.clone(),
         ),
-        typing: ryo_plan::factory::new(
+        typing: ryo_plan::factory::new((
             CatalogService,
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(instruments.clone()),
-        ),
+        ))
+        .typing(),
         passes: PassesService::new(Off),
         partition: PartitionService::new(Off),
         instruments,
     })
+    .lower()
 }
 
 /// Builds a real `PrepareService` with `Off` instrumentation.

@@ -360,7 +360,14 @@ impl LanguagePort for RowsFakeLanguage {
 }
 
 /// Environment wiring `LowerService::logical` for rows test program preparation.
-struct RowsLoadEnv;
+struct RowsLoadEnv {
+    /// Source of relation descriptions.
+    catalog: CatalogService,
+    /// Operators available for logical merging.
+    operators: OperatorCatalogService<Recorder>,
+    /// Recorder for merge and normalization.
+    instruments: Recorder,
+}
 
 impl LowerEnv for RowsLoadEnv {
     type Catalog = CatalogService;
@@ -391,6 +398,17 @@ impl LowerEnv for RowsLoadEnv {
     type Passes = PassesService<Recorder>;
     type Partition = PartitionService<Recorder>;
     type Instruments = Recorder;
+
+    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
+        ryo_plan::factory::new((
+            &self.catalog,
+            &self.operators,
+            &self.instruments,
+            normalization,
+        ))
+        .merge()
+    }
 }
 
 fn build_rows_lower(
@@ -398,9 +416,12 @@ fn build_rows_lower(
     operators: &OperatorCatalogService<Recorder>,
     compare: &CompareService<Recorder>,
 ) -> LowerService<RowsLoadEnv> {
-    LowerService::<RowsLoadEnv>::new(LowerParts {
-        catalog: CatalogService,
-        operators: operators.clone(),
+    ryo_plan::factory::new(LowerParts {
+        sessions: RowsLoadEnv {
+            catalog: CatalogService,
+            operators: operators.clone(),
+            instruments: rec.clone(),
+        },
         expand: {
             let arguments = ArgumentsService::new(rec.clone());
             let parsers = ParsersService::new(arguments.clone(), rec.clone());
@@ -415,16 +436,18 @@ fn build_rows_lower(
             )
         },
         kind_check: ryo_plan::KindCheckService::new(CatalogService, compare.clone(), rec.clone()),
-        typing: ryo_plan::factory::new(
+        typing: ryo_plan::factory::new((
             CatalogService,
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(rec.clone()),
-        ),
+        ))
+        .typing(),
         passes: PassesService::new(rec.clone()),
         partition: PartitionService::new(rec.clone()),
         instruments: rec.clone(),
     })
+    .lower()
 }
 
 /// Self-contained `LoadPort` for `rows` tests using public `ryo_programs::programs(...)`.

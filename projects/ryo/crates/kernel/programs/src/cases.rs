@@ -47,7 +47,14 @@ pub(crate) const SAMPLE_QUERY: &str =
     "let rows = select * from \"function\";\nemit rows subject \"file\" key(\"span\");";
 
 /// Shared test environment implementing syntax, lower, load, and bind environments with `Off`.
-pub(crate) struct TestEnv;
+pub(crate) struct TestEnv {
+    /// Source of relation descriptions.
+    pub(crate) catalog: CatalogService,
+    /// Operators available for logical merging.
+    pub(crate) operators: OperatorCatalogService<Off>,
+    /// Recorder for merge and normalization.
+    pub(crate) instruments: Off,
+}
 impl SyntaxEnv for TestEnv {
     type Documents = ryo_ryoql::ProgramTextService<
         ryo_ryoql::ProgramLineService<
@@ -88,6 +95,17 @@ impl ryo_plan::lower::service::LowerEnv for TestEnv {
     type Passes = ryo_plan::passes::service::PassesService<Off>;
     type Partition = ryo_plan::partition::service::PartitionService<Off>;
     type Instruments = Off;
+
+    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
+        ryo_plan::factory::new((
+            &self.catalog,
+            &self.operators,
+            &self.instruments,
+            normalization,
+        ))
+        .merge()
+    }
 }
 
 /// Bind expansion once for all tests that lower real programs.
@@ -313,9 +331,12 @@ impl Lower for MockLower {
         then: impl FnOnce(&LogicalProgram<'_>, StepNodes) -> T,
     ) -> T {
         lock(&self.logical_calls).push(rules.to_vec());
-        LowerService::<TestEnv>::new(LowerParts {
-            catalog: CatalogService,
-            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        ryo_plan::factory::new(LowerParts {
+            sessions: TestEnv {
+                catalog: CatalogService,
+                operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+                instruments: Off,
+            },
             expand: expansion(
                 OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                 Off,
@@ -325,16 +346,18 @@ impl Lower for MockLower {
                 CompareService::new(ryo_operators::FunctionItems::all(), Off),
                 Off,
             ),
-            typing: ryo_plan::factory::new(
+            typing: ryo_plan::factory::new((
                 CatalogService,
                 DescriptionService,
                 TermsService,
                 ryo_plan::factory::QuerySessions(Off),
-            ),
+            ))
+            .typing(),
             passes: ryo_plan::passes::service::PassesService::new(Off),
             partition: ryo_plan::partition::service::PartitionService::new(Off),
             instruments: Off,
         })
+        .lower()
         .logical(plan, rules, then)
     }
     fn judge(&self, _q: &CheckedQuery, _k: &KindVocabularies) -> Result<JudgedQuery, PlanError> {

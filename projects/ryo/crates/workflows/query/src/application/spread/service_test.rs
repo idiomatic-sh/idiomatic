@@ -287,7 +287,14 @@ fn make_cross_file_entry(rule: RuleOrdinal, prepared: ryo_operators::PreparedPro
 }
 
 /// Builds a two-rule project-only `Programs` so `CrossFileService` constructs >= 2 work groups.
-struct TestLowerEnv;
+struct TestLowerEnv {
+    /// Source of relation descriptions.
+    catalog: CatalogService,
+    /// Operators available for logical merging.
+    operators: OperatorCatalogService<Recorder>,
+    /// Recorder for merge and normalization.
+    instruments: Recorder,
+}
 impl LowerEnv for TestLowerEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Recorder>;
@@ -317,12 +324,29 @@ impl LowerEnv for TestLowerEnv {
     type Passes = PassesService<Recorder>;
     type Partition = PartitionService<Recorder>;
     type Instruments = Recorder;
+
+    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
+        ryo_plan::factory::new((
+            &self.catalog,
+            &self.operators,
+            &self.instruments,
+            normalization,
+        ))
+        .merge()
+    }
 }
 
 fn build_test_lower(rec: &Recorder) -> LowerService<TestLowerEnv> {
-    LowerService::<TestLowerEnv>::new(LowerParts {
-        catalog: CatalogService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),
+    ryo_plan::factory::new(LowerParts {
+        sessions: TestLowerEnv {
+            catalog: CatalogService,
+            operators: OperatorCatalogService::new(
+                ryo_operators::OperatorItems::all(),
+                rec.clone(),
+            ),
+            instruments: rec.clone(),
+        },
         expand: {
             let arguments = ArgumentsService::new(rec.clone());
             let parsers = ParsersService::new(arguments.clone(), rec.clone());
@@ -341,16 +365,18 @@ fn build_test_lower(rec: &Recorder) -> LowerService<TestLowerEnv> {
             CompareService::new(ryo_operators::FunctionItems::all(), rec.clone()),
             rec.clone(),
         ),
-        typing: ryo_plan::factory::new(
+        typing: ryo_plan::factory::new((
             CatalogService,
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(rec.clone()),
-        ),
+        ))
+        .typing(),
         passes: PassesService::new(rec.clone()),
         partition: PartitionService::new(rec.clone()),
         instruments: rec.clone(),
     })
+    .lower()
 }
 
 fn build_two_group_programs() -> Programs {

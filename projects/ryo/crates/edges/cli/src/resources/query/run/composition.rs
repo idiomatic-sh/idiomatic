@@ -180,7 +180,14 @@ impl<I: Instruments> CheckEnv for CliCheck<I> {
 
 /// Static [`LowerEnv`] binding plan lowering collaborators and kit `I`.
 #[derive(Debug)]
-pub(crate) struct CliLower<I>(PhantomData<fn() -> I>);
+pub(crate) struct CliLower<I> {
+    /// Source of relation descriptions.
+    catalog: CatalogService,
+    /// Operators available for logical merging.
+    operators: OperatorCatalogService<I>,
+    /// Recorder for merge and normalization.
+    instruments: I,
+}
 
 impl<I: Instruments> LowerEnv for CliLower<I> {
     type Catalog = CatalogService;
@@ -207,6 +214,17 @@ impl<I: Instruments> LowerEnv for CliLower<I> {
     type Passes = PassesService<I>;
     type Partition = PartitionService<I>;
     type Instruments = I;
+
+    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
+        ryo_plan::factory::new((
+            &self.catalog,
+            &self.operators,
+            &self.instruments,
+            normalization,
+        ))
+        .merge()
+    }
 }
 
 /// Static [`LoadEnv`] binding parsing, lowering, preparation, terms, and kit `I`.
@@ -547,33 +565,44 @@ where
         kit.clone(),
     );
     let prepare = PrepareService::new(kernels, kit.clone());
-    let lower = SharedLower(Arc::new(LowerService::<CliLower<I>>::new(LowerParts {
-        catalog: CatalogService,
-        operators: operators.clone(),
-        expand: {
-            let arguments = ArgumentsService::new(kit.clone());
-            let parsers = ParsersService::new(arguments.clone(), kit.clone());
-            let text = TextOpsService::new(arguments.clone(), parsers.clone(), kit.clone());
-            let calls = OperatorsService::new(arguments.clone(), parsers, text, kit.clone());
-            ryo_plan::ExpansionService::new(
+    let lower = SharedLower(Arc::new(
+        ryo_plan::factory::new(LowerParts {
+            sessions: CliLower {
+                catalog: CatalogService,
+                operators: operators.clone(),
+                instruments: kit.clone(),
+            },
+            expand: {
+                let arguments = ArgumentsService::new(kit.clone());
+                let parsers = ParsersService::new(arguments.clone(), kit.clone());
+                let text = TextOpsService::new(arguments.clone(), parsers.clone(), kit.clone());
+                let calls = OperatorsService::new(arguments.clone(), parsers, text, kit.clone());
+                ryo_plan::ExpansionService::new(
+                    CatalogService,
+                    operators.clone(),
+                    arguments,
+                    calls,
+                    kit.clone(),
+                )
+            },
+            kind_check: ryo_plan::KindCheckService::new(
                 CatalogService,
-                operators.clone(),
-                arguments,
-                calls,
+                compare.clone(),
                 kit.clone(),
-            )
-        },
-        kind_check: ryo_plan::KindCheckService::new(CatalogService, compare.clone(), kit.clone()),
-        typing: ryo_plan::factory::new(
-            CatalogReader::new(CatalogService, kit.clone()),
-            DescriptionReader::new(DescriptionService, kit.clone()),
-            VocabularyReader::new(kit.clone()),
-            ryo_plan::factory::QuerySessions(kit.clone()),
-        ),
-        passes: PassesService::new(kit.clone()),
-        partition: PartitionService::new(kit.clone()),
-        instruments: kit.clone(),
-    })));
+            ),
+            typing: ryo_plan::factory::new((
+                CatalogReader::new(CatalogService, kit.clone()),
+                DescriptionReader::new(DescriptionService, kit.clone()),
+                VocabularyReader::new(kit.clone()),
+                ryo_plan::factory::QuerySessions(kit.clone()),
+            ))
+            .typing(),
+            passes: PassesService::new(kit.clone()),
+            partition: PartitionService::new(kit.clone()),
+            instruments: kit.clone(),
+        })
+        .lower(),
+    ));
     let check = SharedCheck(Arc::new(CheckService::<CliCheck<I>>::new(
         syntax.clone(),
         CatalogService,

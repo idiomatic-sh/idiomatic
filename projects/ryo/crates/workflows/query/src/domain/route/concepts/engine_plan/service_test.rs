@@ -628,7 +628,14 @@ impl MissingContribution for NoopMissing {
     }
 }
 
-pub(crate) struct FullLowerEnv;
+pub(crate) struct FullLowerEnv {
+    /// Source of relation descriptions.
+    catalog: CatalogService,
+    /// Operators available for logical merging.
+    operators: OperatorCatalogService<Off>,
+    /// Recorder for merge and normalization.
+    instruments: Off,
+}
 
 impl LowerEnv for FullLowerEnv {
     type Catalog = CatalogService;
@@ -655,6 +662,17 @@ impl LowerEnv for FullLowerEnv {
     type Passes = PassesService<Off>;
     type Partition = PartitionService<Off>;
     type Instruments = Off;
+
+    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
+        ryo_plan::factory::new((
+            &self.catalog,
+            &self.operators,
+            &self.instruments,
+            normalization,
+        ))
+        .merge()
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -901,9 +919,12 @@ fn build_screen_service() -> ScreenService<FullScreenEnv> {
 }
 
 fn build_lower_service() -> LowerService<FullLowerEnv> {
-    LowerService::new(LowerParts {
-        catalog: CatalogService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+    ryo_plan::factory::new(LowerParts {
+        sessions: FullLowerEnv {
+            catalog: CatalogService,
+            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            instruments: Off,
+        },
         expand: {
             let arguments = ArgumentsService::new(Off);
             let parsers = ParsersService::new(arguments.clone(), Off);
@@ -922,16 +943,18 @@ fn build_lower_service() -> LowerService<FullLowerEnv> {
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),
-        typing: ryo_plan::factory::new(
+        typing: ryo_plan::factory::new((
             CatalogService,
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(Off),
-        ),
+        ))
+        .typing(),
         passes: PassesService::new(Off),
         partition: PartitionService::new(Off),
         instruments: Off,
     })
+    .lower()
 }
 
 pub(crate) fn build_scan_service() -> ScanService<FullScanEnv> {

@@ -7,10 +7,16 @@ use crate::recorder::{Event, EventLog, IsolatedRecorder};
 use ryo_plan::{lower::interface::Lower as _, lower::types::LowerRequest};
 use std::collections::BTreeSet;
 
+/// Expected nested point for merge.
+const MERGE: &str = "ryo_plan::lower::concepts::merge::service::build_logical_plan";
+
+/// Expected nested point for normalize.
+const NORMALIZE: &str = "ryo_plan::lower::concepts::canonical::service::normalize_select";
+
 #[test]
 fn plan_enters_every_point() {
     let log = EventLog::default();
-    let service = plan_service(log.clone());
+    let service = plan_service(log.clone(), log.clone(), log.clone());
     let kinds = alpha_kinds();
 
     let valid_rule = "import keep from \"shared/filter\";\nlet data = rows(from=[[\"first\",\"second\"]], columns=[\"one\",\"two\"]);\nlet hits = keep(nodes=\"syntax-tree\", wanted=\"alpha_node\");\nlet bounds = span-bounds(from=hits, span=\"span\", start-output=\"lo\", end-output=\"hi\");\nlet result = project(from=bounds, columns=[\"file\", \"span\"]);\nemit result subject \"file\" key(\"span\");";
@@ -103,8 +109,8 @@ fn assert_recorded_plan_events(events: &[Event]) {
         "ryo_plan::lower::concepts::unfold::service::unfold_base_projections",
         "ryo_plan::lower::concepts::intern::service::intern_steps",
         "ryo_plan::lower::concepts::bases::service::collect_unique_keys",
-        "ryo_plan::lower::concepts::merge::service::build_logical_plan",
-        "ryo_plan::lower::concepts::canonical::service::normalize_select",
+        MERGE,
+        NORMALIZE,
         "ryo_plan::passes::concepts::reachability::service::find_probes",
         "ryo_plan::passes::concepts::axis_marks::service::mark_axes",
         "ryo_plan::passes::concepts::expressions::service::mark_pushdowns",
@@ -200,18 +206,20 @@ fn caller_selects_the_statement_session_and_its_recorder() {
     );
     let standard_log = EventLog::default();
     let alternate_log = EventLog::default();
-    let standard = new(
+    let standard = new((
         CatalogService,
         DescriptionService,
         TermsService,
         QuerySessions(IsolatedRecorder(standard_log.clone())),
-    );
-    let alternate = new(
+    ))
+    .typing();
+    let alternate = new((
         CatalogService,
         DescriptionService,
         TermsService,
         RefusingSessions(QuerySessions(IsolatedRecorder(alternate_log.clone()))),
-    );
+    ))
+    .typing();
     let typed = standard.check(&query).expect("standard statement checker");
     let headings: Vec<&str> = typed.headings.iter().map(AsRef::as_ref).collect();
     assert_eq!(headings, ["id", "file", "span"]);
@@ -257,12 +265,13 @@ fn typing_counts_only_steps_completed_before_a_refusal() {
          emit bad subject file key(span);",
     );
     let log = EventLog::default();
-    let standard = new(
+    let standard = new((
         CatalogService,
         DescriptionService,
         TermsService,
         QuerySessions(log.clone()),
-    );
+    ))
+    .typing();
     let fault = standard.check(&query).expect_err("invalid second step");
     assert!(matches!(fault.error, TypingError::KindMismatch { .. }));
     assert_eq!(
@@ -292,4 +301,62 @@ fn typing_counts_only_steps_completed_before_a_refusal() {
             counts: vec![(String::from("rows_in"), 2)],
         })
     );
+}
+
+#[test]
+fn caller_selects_nested_merge_and_normalization_recorders() {
+    let outer = EventLog::default();
+    let merge = EventLog::default();
+    let normalization = EventLog::default();
+    let standard = plan_service(outer.clone(), outer.clone(), outer.clone());
+    let alternate = plan_service(
+        outer.clone(),
+        IsolatedRecorder(merge.clone()),
+        IsolatedRecorder(normalization.clone()),
+    );
+    let pack = mixed_pack(
+        "let n = select id, file, span from \"syntax-tree\" where kind = \"alpha_node\";\nemit n subject file key(span);",
+        "let n = select id, file, span from \"syntax-tree\" where kind = \"unknown_kind\";\nemit n subject file key(span);",
+    );
+    let entered = |log: &EventLog, name: &str| {
+        log.events()
+            .iter()
+            .filter(|event| matches!(event,Event::Enter(point) if point==name))
+            .count()
+    };
+    check_merge(&standard, &pack);
+    let outer_merge = entered(&outer, MERGE);
+    let outer_normalize = entered(&outer, NORMALIZE);
+    assert_eq!(outer_merge, 1);
+    assert!(outer_normalize > 0);
+    assert!(merge.events().is_empty());
+    assert!(normalization.events().is_empty());
+    check_merge(&alternate, &pack);
+    assert_eq!(entered(&outer, MERGE), outer_merge);
+    assert_eq!(entered(&outer, NORMALIZE), outer_normalize);
+    assert_eq!(entered(&merge, MERGE), 1);
+    assert_eq!(entered(&normalization, NORMALIZE), outer_normalize);
+    assert_eq!(entered(&merge, NORMALIZE), 0);
+    assert_eq!(entered(&normalization, MERGE), 0);
+}
+
+fn check_merge(
+    service: &impl ryo_plan::lower::interface::Lower,
+    pack: &ryo_plan::lower::types::PackPrograms,
+) {
+    let plan = service.lower(LowerRequest {
+        packs: std::slice::from_ref(pack),
+        hosted: &[],
+        declared: &[],
+        kinds: &alpha_kinds(),
+    });
+    assert_eq!(plan.rules.len(), 1);
+    assert_eq!(plan.unplanned.len(), 1);
+    service.logical(&plan, &first_worker_rule(), |_, nodes| {
+        let (binding, step) = first_binding_and_step();
+        assert_eq!(
+            ryo_plan::lower::service::node(&nodes, binding, step),
+            ryo_operators::PlanNodeId::from(0_u32)
+        );
+    });
 }

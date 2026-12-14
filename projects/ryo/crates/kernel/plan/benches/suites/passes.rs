@@ -15,9 +15,7 @@ use ryo_plan::partition::service::PartitionService;
 use ryo_plan::partition::types::PartitionedRule;
 use ryo_plan::passes::interface::Passes;
 use ryo_plan::passes::service::PassesService;
-use ryo_plan::{
-    LowerParts, LowerService, lower::interface::Lower as _, lower::types::LowerRequest,
-};
+use ryo_plan::{LowerParts, lower::interface::Lower as _, lower::types::LowerRequest};
 use ryo_relations::{CatalogService, DescriptionService, TermsService};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::hint::black_box;
@@ -73,7 +71,14 @@ impl Partition for CapturePartition {
 }
 
 /// Environment capturing real intermediate [`Steps`] without recording instrumentation.
-struct CaptureEnv;
+struct CaptureEnv {
+    /// Source of relation descriptions.
+    catalog: CatalogService,
+    /// Operators available for logical merging.
+    operators: OperatorCatalogService<Off>,
+    /// Recorder for merge and normalization.
+    instruments: Off,
+}
 
 impl LowerEnv for CaptureEnv {
     type Catalog = CatalogService;
@@ -84,15 +89,29 @@ impl LowerEnv for CaptureEnv {
     type Passes = CapturePasses;
     type Partition = CapturePartition;
     type Instruments = Off;
+
+    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
+        ryo_plan::factory::new((
+            &self.catalog,
+            &self.operators,
+            &self.instruments,
+            normalization,
+        ))
+        .merge()
+    }
 }
 
 /// Capture the real unmarked pack [`Steps`] and marked per-rule [`Steps`] outside timing.
 pub(crate) fn capture_steps(inputs: &CorpusInputs) -> Result<CapturedSteps, ReplayError> {
     let saved_pack = Arc::new(Mutex::new(None));
     let saved_rules = Arc::new(Mutex::new(Vec::new()));
-    let runner = LowerService::<CaptureEnv>::new(LowerParts {
-        catalog: CatalogService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+    let runner = ryo_plan::factory::new(LowerParts {
+        sessions: CaptureEnv {
+            catalog: CatalogService,
+            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            instruments: Off,
+        },
         expand: crate::fixtures::build_expansion(
             CatalogService,
             OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
@@ -103,12 +122,13 @@ pub(crate) fn capture_steps(inputs: &CorpusInputs) -> Result<CapturedSteps, Repl
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),
-        typing: ryo_plan::factory::new(
+        typing: ryo_plan::factory::new((
             CatalogService,
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(Off),
-        ),
+        ))
+        .typing(),
         passes: CapturePasses {
             saved: Arc::clone(&saved_pack),
             inner: PassesService::new(Off),
@@ -118,7 +138,8 @@ pub(crate) fn capture_steps(inputs: &CorpusInputs) -> Result<CapturedSteps, Repl
             inner: PartitionService::new(Off),
         },
         instruments: Off,
-    });
+    })
+    .lower();
     let plan = runner.lower(LowerRequest {
         packs: std::slice::from_ref(&inputs.pack),
         hosted: &[],

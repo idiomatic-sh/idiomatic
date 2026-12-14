@@ -34,7 +34,14 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// Lowering environment used by [`real_lower_service`].
-pub(crate) struct ContractLowerEnv;
+pub(crate) struct ContractLowerEnv {
+    /// Source of relation descriptions.
+    catalog: CatalogService,
+    /// Operators available for logical merging.
+    operators: OperatorCatalogService<NoopInstruments>,
+    /// Recorder for merge and normalization.
+    instruments: NoopInstruments,
+}
 
 impl LowerEnv for ContractLowerEnv {
     type Catalog = CatalogService;
@@ -69,16 +76,30 @@ impl LowerEnv for ContractLowerEnv {
     type Passes = PassesService<NoopInstruments>;
     type Partition = PartitionService<NoopInstruments>;
     type Instruments = NoopInstruments;
+
+    fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
+        ryo_plan::factory::new((
+            &self.catalog,
+            &self.operators,
+            &self.instruments,
+            normalization,
+        ))
+        .merge()
+    }
 }
 
 /// Builds a real plan lowering service for adapter contract proofs.
 pub(crate) fn real_lower_service() -> LowerService<ContractLowerEnv> {
-    LowerService::new(LowerParts {
-        catalog: CatalogService,
-        operators: OperatorCatalogService::new(
-            ryo_operators::OperatorItems::all(),
-            NoopInstruments,
-        ),
+    ryo_plan::factory::new(LowerParts {
+        sessions: ContractLowerEnv {
+            catalog: CatalogService,
+            operators: OperatorCatalogService::new(
+                ryo_operators::OperatorItems::all(),
+                NoopInstruments,
+            ),
+            instruments: NoopInstruments,
+        },
         expand: {
             let arguments = ArgumentsService::new(NoopInstruments);
             let parsers = ParsersService::new(arguments.clone(), NoopInstruments);
@@ -97,16 +118,18 @@ pub(crate) fn real_lower_service() -> LowerService<ContractLowerEnv> {
             CompareService::new(ryo_operators::FunctionItems::all(), NoopInstruments),
             NoopInstruments,
         ),
-        typing: ryo_plan::factory::new(
+        typing: ryo_plan::factory::new((
             CatalogService,
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(NoopInstruments),
-        ),
+        ))
+        .typing(),
         passes: PassesService::new(NoopInstruments),
         partition: PartitionService::new(NoopInstruments),
         instruments: NoopInstruments,
     })
+    .lower()
 }
 
 /// Checks raw RyoQL text through the real front checker for judge contract fixtures.
