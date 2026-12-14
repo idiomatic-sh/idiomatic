@@ -1,5 +1,7 @@
 ## 0.7.8
 
+Use cases follow the same directory and declaration rules as application operations.
+
 Require a matching directory for application operations and outbound ports. Their module files contain declarations only.
 
 Keep caller-selected implementations behind the contracts owned by their consumers.

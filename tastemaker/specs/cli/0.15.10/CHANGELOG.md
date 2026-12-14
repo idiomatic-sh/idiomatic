@@ -1,5 +1,7 @@
 ## 0.15.10
 
+Require resources and command declarations to have a matching directory.
+
 Close the renderer directory over the presentation roles. Each declared format requires its own implementation and its own test.
 
 Require a baseline and a replacement case that exercise the real composition path. Compose only the selected command in the crate factory and keep serialization statically dispatched.

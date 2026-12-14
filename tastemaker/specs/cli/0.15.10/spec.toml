@@ -54,13 +54,13 @@ templates = [
   { template = "output-progress-test", file = "src/output/progress_test.rs", description = "The proof of when the progress line is drawn and taken down." },
   # The language providers the build links: present exactly when the command line links any, and then declared by the library root (`crate-root`).
   { template = "languages", file = "src/languages.rs", count = { min = 0 }, description = "The module that links the language providers the command line reads, present exactly when it links any." },
-  { template = "resource", file = "src/resources/{resource}.rs", description = "One resource of the command line: it declares its commands' modules and dispatches a parsed verb to one of them." },
-  { template = "command-module", file = "src/resources/{resource}/{command}.rs", description = "One command's module file, declaring the members every command has; the command's directory is a part." },
+  { template = "resource", file = "src/resources/{resource:dir}.rs", description = "One resource of the command line: it declares its commands' modules and dispatches a parsed verb to one of them." },
+  { template = "command-module", file = "src/resources/{resource}/{command:dir}.rs", description = "One command's module file, declaring the members every command has; the command's directory is a part." },
   # The file the command line crate has beside its commands, a `harness = false` target that must run alone in its process.
 ]
 rules = [
   { rule = "render-layout", include = [{ placed-by = "output-render" }, { placed-by = "render-adapter-module" }, { placed-by = "render-adapter" }, { placed-by = "render-adapter-test" }], description = "Require a complete module, implementation and test per renderer whenever the CLI has a dedicated presentation layer." },
-  { rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "output-render" }, { placed-by = "render-adapters" }, { placed-by = "render-adapter-module" }], params = { case-table = "refused" }, description = "Renderer namespaces contain module declarations only." },
+  { rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "command-module" }, { placed-by = "output-render" }, { placed-by = "render-adapters" }, { placed-by = "render-adapter-module" }], params = { case-table = "refused" }, description = "Renderer and command namespaces contain module declarations only." },
   { rule = "idiomatic.arch/component-module@0.1.0", include = [{ placed-by = "command-module" }], params = { implementation = "command" }, description = "Keep the implementation private and expose its component constructor within the crate." },
   { rule = "entry-dispatch", params = { library = { param = "library" } }, include = ["src/main.rs", "src/resources.rs"], description = "Check the startup and dispatch calls in the command tree." },
   { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["src/main.rs", "src/resources.rs", "src/edge.rs", "src/languages.rs", "src/timings.rs", "src/timings_test.rs", "src/output.rs", "src/output_test.rs", "src/outcome.rs", "src/outcome_test.rs", "src/output/**/*.rs", "src/outcome/*.rs", "src/timings/*.rs", "src/resources/*.rs", "src/resources/*/*.rs", "tests/smoke.rs", "tests/command_tree.rs", "tests/readme.rs", "tests/command_line.rs", "tests/replay/*.rs"], exclude = ["tests/replay/main.rs"], description = "Complete each CLI slot. The nested command owns the files in its directory." },
@@ -92278,4 +92278,28 @@ then.findings = [
   { rule = "idiomatic.arch/cli/render-body(render-interface)#count", path = "apps/beacon" },
   { rule = "idiomatic.arch/cli/render-layout", path = "apps/beacon/src/output/render/adapters/plain.rs" },
   { rule = "idiomatic.arch/test-group-namespace", path = "apps/beacon/src/output/render/adapters/plain.rs", line = 4 },
+]
+
+[[scenarios]]
+id = "resource-and-command-directories"
+scenario = "A resource and each command require a matching directory, and a declared command cannot define a helper beside its roles."
+given.files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
+closed = false
+specs = [
+  { spec = "idiomatic.arch/cli", include = ["apps/{app}"], params = { probe = "light", languages = "none", library = "beacon", markdown = "absent", product = "beacon", writes = [] } },
+]
+'''
+given.files."apps/beacon/src/resources/maps.rs" = "pub(crate) mod locate;"
+given.files."apps/beacon/src/resources/lamp/shine.rs" = "mod command;"
+given.files."apps/beacon/src/resources/lamp/dim.rs" = '''
+mod command;
+pub fn dim(n: u32) -> u32 { n / 2 }
+'''
+given.files."apps/beacon/src/resources/lamp/dim/command.rs" = "struct Dim(u32);"
+then.only = ["idiomatic.arch/cli#closed", "idiomatic.arch/test-group-namespace"]
+then.findings = [
+  { rule = "idiomatic.arch/cli#closed", path = "apps/beacon/src/resources/maps.rs" },
+  { rule = "idiomatic.arch/cli#closed", path = "apps/beacon/src/resources/lamp/shine.rs" },
+  { rule = "idiomatic.arch/test-group-namespace", path = "apps/beacon/src/resources/lamp/dim.rs", line = 2 },
 ]

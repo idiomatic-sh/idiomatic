@@ -6,14 +6,14 @@ specs = [
 ]
 templates = [
   { template = "entries", file = "src/resources.rs", description = "The list of the SDK's resources, one public module each." },
-  { template = "resource", file = "src/resources/{resource}.rs", description = "One resource of the SDK, declaring a module per verb and exposing the types and traits its verbs use." },
+  { template = "resource", file = "src/resources/{resource:dir}.rs", description = "One resource of the SDK, declaring a module per verb and exposing the types and traits its verbs use." },
   # A resource that re-exports traits for implementations to run has their contract beside it, compiled only under `#[cfg(test)]`.
   { template = "contract", file = "src/resources/{resource}/contract.rs", count = { min = 0 }, description = "One resource's contract, when it has one: what an implementation of the resource's re-exported traits runs." },
   # A resource that has a type of its own, or macros for the programs that use it, keeps them in these files and its module declares them; they are not entries.
   { template = "resource-types", file = "src/resources/{resource}/types.rs", count = { min = 0 }, description = "One resource's own types, when it has any: the module declares them `mod types;`." },
   { template = "resource-macros", file = "src/resources/{resource}/macros.rs", count = { min = 0 }, description = "One resource's macros module, when it exports macros: the module declares it `mod macros;`." },
   { template = "resource-macro", file = "src/resources/{resource}/macros/{macro}.rs", count = { min = 0 }, description = "One concern of a resource's macros, a file below its `macros/` directory." },
-  { template = "entry-module", file = "src/resources/{resource}/{entry}.rs", description = "One function's module file, declaring the members every function has; the function's directory is a part." },
+  { template = "entry-module", file = "src/resources/{resource}/{entry:dir}.rs", description = "One function's module file, declaring the members every function has; the function's directory is a part." },
   # A value more than one function shares sits below them, in the SDK's own domain, one concept to a module: a function imports it from `crate::domain`, never from a sibling function or from its resource, and its resource module exposes it.
   { template = "domain", file = "src/domain.rs", count = { min = 0 }, description = "The SDK's own domain, when it has one: one module per concept whose values more than one function shares." },
   { template = "domain-concept", file = "src/domain/{concept:dir}.rs", count = { min = 0 }, description = "One concept of the SDK's own domain: its module, declaring its types and its errors." },
@@ -21,7 +21,8 @@ templates = [
   { template = "domain-errors", file = "src/domain/{concept}/errors.rs", count = { min = 0 }, description = "The failures of one concept of the SDK's own domain, when more than one function hands them back." },
 ]
 rules = [
-  { rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "domain" }, { placed-by = "domain-concept" }], params = { case-table = "refused" }, description = "Declare only the modules under the associated directory. Keep implementations in the fixed role files." },
+  { rule = "resource-declarations", include = [{ placed-by = "resource" }, { placed-by = "entry-module" }, { placed-by = "resource-macro" }], description = "Resource and operation modules declare children and exports. Macro files contain macro definitions only." },
+  { rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "domain" }, { placed-by = "domain-concept" }, { placed-by = "resource-macros" }], params = { case-table = "refused" }, description = "Declare only the modules under the associated directory. Keep implementations in the fixed role files." },
   { rule = "idiomatic.arch/component-module@0.1.0", include = [{ placed-by = "entry-module" }], params = { implementation = "entry" }, description = "Keep the implementation private and expose its component constructor within the crate." },
   { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = [{ placed-by = "contract" }, { placed-by = "domain" }, { placed-by = "domain-concept" }, { placed-by = "domain-errors" }, { placed-by = "domain-types" }, { placed-by = "entries" }, { placed-by = "entry-module" }, { placed-by = "resource" }, { placed-by = "resource-macro" }, { placed-by = "resource-macros" }, { placed-by = "resource-types" }], description = "Replace each named scaffold slot before shipping." },
   { rule = "idiomatic.arch/contract-type-ownership@0.1.1", include = ["src/lib.rs", "src/resources.rs", "src/resources/**/*.rs"], exclude = ["**/*_test.rs", "**/fixtures/**", "**/fixtures.rs"], description = "Keep the caller surface independent of concrete edge and implementation types." },
@@ -11775,3 +11776,22 @@ pub(crate) fn cents(whole: u32) -> u32 { whole.saturating_mul(100) }
 given.files."api/src/domain/currency/types.rs" = "pub struct Currency(pub String);"
 then.only = ["idiomatic.arch/test-group-namespace"]
 then.findings = [{ rule = "idiomatic.arch/test-group-namespace", path = "api/src/domain/currency.rs", line = 2 }]
+
+[[scenarios]]
+id = "resource-and-operation-directories"
+scenario = "A resource and every operation require an adjacent directory. A macro filename accepts only declarations."
+given.files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
+closed = false
+specs = [{ spec = "idiomatic.arch/sdk", include = ["api"] }]
+'''
+given.files."api/src/resources/cities.rs" = "pub mod survey;"
+given.files."api/src/resources/maps.rs" = "pub mod locate;"
+given.files."api/src/resources/maps/locate.rs" = "pub(crate) mod interface;"
+given.files."api/src/resources/maps/macros/point.rs" = "pub fn point(x: u32, y: u32) -> (u32, u32) { (x, y) }"
+then.only = ["idiomatic.arch/sdk#closed", "idiomatic.arch/sdk/resource-declarations"]
+then.findings = [
+  { rule = "idiomatic.arch/sdk#closed", path = "api/src/resources/cities.rs" },
+  { rule = "idiomatic.arch/sdk#closed", path = "api/src/resources/maps/locate.rs" },
+  { rule = "idiomatic.arch/sdk/resource-declarations", path = "api/src/resources/maps/macros/point.rs", line = 1 },
+]

@@ -13,14 +13,14 @@ templates = [
   { template = "application-module", file = "src/application/{application:dir}.rs", count = { min = 0 }, description = "One application operation's module file." },
   { template = "inbound", file = "src/inbound.rs", count = { when = { condition = "library-only" }, then = 0, else = 1 }, imports = { default = "deny", allow = ["use-cases"] }, description = "The core's inbound module, declaring its use cases." },
   { template = "use-cases", file = "src/inbound/use_cases.rs", count = { min = 0 }, imports = { default = "deny", allow = ["use-case-module"] }, description = "The list of the core's use cases, one public module each." },
-  { template = "use-case-module", file = "src/inbound/use_cases/{use-case}.rs", count = { min = 0 }, description = "One use case's module file, beside the use case part." },
+  { template = "use-case-module", file = "src/inbound/use_cases/{use-case:dir}.rs", count = { min = 0 }, description = "One use case's module file, beside the use case part." },
   { template = "domain-concepts", file = "src/domain.rs", count = { min = 0 }, description = "The list of the core's domain concepts, one module each." },
   { alias = "concept-module", template = "idiomatic.arch/part-module@0.1.0", file = "src/domain/{concept:dir}.rs", count = { min = 0 }, description = "One domain concept's module file, beside the concept part." },
   { template = "outbound", file = "src/outbound.rs", count = { min = 0 }, imports = { default = "deny", allow = ["port-module"] }, description = "The list of the core's outbound ports, one private module each." },
   { template = "port-module", file = "src/outbound/{port:dir}.rs", count = { min = 0 }, description = "One port's module file, beside the port part." },
 ]
 rules = [
-  { rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "port-module" }], params = { case-table = "refused" }, description = "Declare only the modules under the associated directory. Keep implementations in the fixed role files." },
+  { rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "use-case-module" }, { placed-by = "port-module" }], params = { case-table = "refused" }, description = "Declare only the modules under the associated directory. Keep implementations in the fixed role files." },
   { rule = "idiomatic.arch/contract-type-ownership@0.1.1", include = ["src/inbound/use_cases/*/interface.rs", "src/inbound/use_cases/*/types.rs", "src/inbound/use_cases/*/errors.rs"], description = "Keep public signatures, requests, reports and error payloads independent of implementation layers." },
   { rule = "idiomatic.arch/layer-matrix@0.1.0", include = ["src/**"], description = "The explicit four-layer matrix over resolved local dependencies, including module files, runtime benchmark code and tests; no blanket exemptions." },
   { rule = "role-filenames", include = ["src/**"], description = "Every file under src/ uses a recognized layer or role filename." },
@@ -303,12 +303,14 @@ then.findings = [{ rule = "idiomatic.arch/unfilled-scaffold", path = "greeting/s
 
 [[scenarios]]
 id = "unpaired-workflow-namespaces"
-scenario = "An application operation or port must have its own directory, even with plausible module declarations."
+scenario = "A use case, application operation or port must have its own directory, even with plausible module declarations."
+given.files."greeting/src/inbound/use_cases/deliver.rs" = "pub mod interface; mod use_case;"
 given.files."greeting/src/application/weigh.rs" = "pub(crate) mod factory; pub(crate) mod interface; mod service;"
 given.files."greeting/src/outbound/rates.rs" = "pub mod interface; #[cfg(test)] pub(crate) mod fixtures;"
 then.only = ["idiomatic.arch/nu-hex#closed"]
 then.findings = [
   { rule = "idiomatic.arch/nu-hex#closed", path = "greeting/src/application/weigh.rs" },
+  { rule = "idiomatic.arch/nu-hex#closed", path = "greeting/src/inbound/use_cases/deliver.rs" },
   { rule = "idiomatic.arch/nu-hex#closed", path = "greeting/src/outbound/rates.rs" },
 ]
 

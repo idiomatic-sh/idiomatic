@@ -1,5 +1,5 @@
-description = "A resource's macros module: the module file that declares the macros the resource exports, with nothing else asked."
-why = "A resource that exports macros for the programs that use it (`link!` and `reads!` for a language) keeps them in a `macros` module of its own, declared `mod macros;` by the resource module, so a macro is not mistaken for a function a user calls. The template is open: it asks that the file exist and states its role, and the declarations are its author's."
+description = "A resource's macros module: the module file that declares the macros the resource exports, with no executable helpers."
+why = "A resource that exports macros for the programs that use it (`link!` and `reads!` for a language) keeps them in a `macros` module of its own, declared `mod macros;` by the resource module, so a macro is not mistaken for a function a user calls. The SDK checks that this module contains only declarations."
 content = '''
 //! The macros of the `{{ resource }}` resource.
 compile_error!("TM: Declare the macro modules of {{ resource }}");
@@ -25,8 +25,7 @@ scenario = 'A file may carry more than its template.'
 given.files.'sdk/src/resources/greeting/macros.rs' = '''
 //! The macros of the `greeting` resource.
 
-/// A thing the template does not ask for.
-pub struct Extra;
+mod link;
 '''
 
 [[scenarios]]
