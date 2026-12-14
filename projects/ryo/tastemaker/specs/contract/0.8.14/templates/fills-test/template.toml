@@ -1,54 +1,70 @@
-description = "Exercise the fills service through its factory and contract."
-why = "The walk builder passes the fills factory to the caller. Each provider must supply this reader and the test for its dispatch behavior."
+description = "Exercise the factory, shared dispatch and provider operation on a single parsed file."
+why = "The worker binds its reader once. Each visit lends the parser model and owns the lazy index. The engine requests only the relations it needs."
 content = '''
 {% if scaffold | default(false) -%}
 use super::interface::FillsServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use ryo_language::walk::interface::SyntaxOutboundPort;
+use ryo_language::{FillDispatch, FillError, FillRequest, FillRows, RelationDemand};
 
-type Input = compile_error!("TM: specify the relation request");
-type Value = compile_error!("TM: specify the observed rows");
-type Failure = compile_error!("TM: specify the dispatch failure");
+type Input = RelationDemand;
+type Value = FillRows;
+type Failure = FillError;
+type Parser = compile_error!("TM: name the syntax fixture type");
 
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("supported relation"),
         word: Word::Succeeds,
-        input: compile_error!("TM: provide a supported relation request"),
-        expect: Expect::Value(compile_error!("TM: supply the expected rows")),
+        input: || compile_error!("TM: request a supported relation"),
+        expect: Expect::Value(compile_error!("TM: provide the independently expected rows")),
     },
     Case {
         name: CaseName("refused relation"),
         word: Word::Refuses,
-        input: compile_error!("TM: provide a refused relation request"),
-        expect: Expect::Error(compile_error!("TM: supply the expected dispatch refusal")),
+        input: || compile_error!("TM: request a refused relation"),
+        expect: Expect::Error(compile_error!("TM: supply the exact expected refusal")),
     },
 ];
 
-fn check(service: &mut impl FillsServicePort) {
+fn check<I: ryo_language::Instruments>(
+    service: &mut impl FillsServicePort<Recorder = I, Syntax = Parser>,
+) where
+    Parser: SyntaxOutboundPort<I>,
+{
+    let mut parser: Parser = compile_error!("TM: supply a parser fixture");
+    let file = parser.read(compile_error!("TM: supply the source and file identity")).expect("parse contract input");
+    let mut index = Default::default();
     assert_eq!(
-        service.fill(compile_error!("TM: supply a supported relation request")),
-        Ok(compile_error!("TM: supply the independent expected rows")),
+        service.fill(FillRequest { file: &file }, &compile_error!("TM: request a supported relation"), &mut index),
+        Ok(compile_error!("TM: provide the independently expected rows")),
     );
     assert_eq!(
-        service.fill(compile_error!("TM: supply an unsupported relation request")),
-        Err(compile_error!("TM: supply the exact dispatch error")),
+        service.fill(FillRequest { file: &file }, &compile_error!("TM: request a refused relation"), &mut index),
+        Err(compile_error!("TM: supply the exact expected refusal")),
     );
+    service.reset_after_file();
 }
 
 fn subject(input: Input) -> Result<Value, Failure> {
-    let instruments = compile_error!("TM: supply the selected recorder");
-    let catalog = compile_error!("TM: supply a catalog fixture");
-    let syntax = compile_error!("TM: supply the injected syntax service");
-    let mut service = super::factory::new(instruments, catalog, syntax);
-    service.fill(input)
+    let mut service = super::factory::new::<Parser, _, _, _>(
+        compile_error!("TM: supply the test recorder"),
+        compile_error!("TM: supply the catalog fixture"),
+        compile_error!("TM: supply the syntax reader"),
+    );
+    let mut parser: Parser = compile_error!("TM: supply a parser fixture");
+    let file = parser.read(compile_error!("TM: supply the source and file identity")).expect("parse case input");
+    let result = service.dispatch(FillRequest { file: &file }, &input, &mut Default::default());
+    service.reset_after_file();
+    result
 }
 
 #[test]
 fn succeeds() {
-    check(&mut super::factory::new(
+    check(&mut super::factory::new::<Parser, _, _, _>(
         compile_error!("TM: supply the test recorder"),
-        compile_error!("TM: supply a test catalog"),
-        compile_error!("TM: supply the test syntax service"),
+        compile_error!("TM: supply the catalog fixture"),
+        compile_error!("TM: supply the syntax reader"),
     ));
     run(CASES, Word::Succeeds, subject);
 }
@@ -76,53 +92,67 @@ scenario = "Exercise the fills service through its factory and contract."
 given.files.'readers/fills/service_test.rs' = '''
 use super::interface::FillsServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::{CatalogFixture, Off, SyntaxFixture};
-use ryo_language::{FillError, FillRequest, FillRows};
+use ryo_language::walk::interface::SyntaxOutboundPort;
+use ryo_language::{FillDispatch, FillError, FillRequest, FillRows, RelationDemand};
 
-type Input = FillRequest<'static, Off>;
+type Input = RelationDemand;
 type Value = FillRows;
 type Failure = FillError;
+type Parser = crate::fixtures::ParserFixture;
 
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("supported relation"),
         word: Word::Succeeds,
-        input: || crate::fixtures::supported_request(),
+        input: || crate::fixtures::supported_relation(),
         expect: Expect::Value(FillRows(2)),
     },
     Case {
         name: CaseName("refused relation"),
         word: Word::Refuses,
-        input: || crate::fixtures::refused_request(),
+        input: || crate::fixtures::refused_relation(),
         expect: Expect::Error(FillError::Missing),
     },
 ];
 
-fn check(service: &mut impl FillsServicePort<Recorder = Off>) {
+fn check<I: ryo_language::Instruments>(
+    service: &mut impl FillsServicePort<Recorder = I, Syntax = Parser>,
+) where
+    Parser: SyntaxOutboundPort<I>,
+{
+    let mut parser: Parser = crate::fixtures::ParserFixture;
+    let file = parser.read(crate::fixtures::walk_request()).expect("parse contract input");
+    let mut index = Default::default();
     assert_eq!(
-        service.fill(crate::fixtures::supported_request()),
+        service.fill(FillRequest { file: &file }, &crate::fixtures::supported_relation(), &mut index),
         Ok(FillRows(2)),
     );
     assert_eq!(
-        service.fill(crate::fixtures::refused_request()),
+        service.fill(FillRequest { file: &file }, &crate::fixtures::refused_relation(), &mut index),
         Err(FillError::Missing),
     );
+    service.reset_after_file();
 }
 
 fn subject(input: Input) -> Result<Value, Failure> {
-    let instruments = Off;
-    let catalog = CatalogFixture;
-    let syntax = SyntaxFixture;
-    let mut service = super::factory::new(instruments, catalog, syntax);
-    service.fill(input)
+    let mut service = super::factory::new::<Parser, _, _, _>(
+        crate::fixtures::Off,
+        crate::fixtures::CatalogFixture,
+        crate::fixtures::SyntaxFixture,
+    );
+    let mut parser: Parser = crate::fixtures::ParserFixture;
+    let file = parser.read(crate::fixtures::walk_request()).expect("parse case input");
+    let result = service.dispatch(FillRequest { file: &file }, &input, &mut Default::default());
+    service.reset_after_file();
+    result
 }
 
 #[test]
 fn succeeds() {
-    check(&mut super::factory::new(
-        Off,
-        CatalogFixture,
-        SyntaxFixture,
+    check(&mut super::factory::new::<Parser, _, _, _>(
+        crate::fixtures::Off,
+        crate::fixtures::CatalogFixture,
+        crate::fixtures::SyntaxFixture,
     ));
     run(CASES, Word::Succeeds, subject);
 }

@@ -1,44 +1,81 @@
-description = "Store the injected instruments, catalog and syntax for relation dispatch."
-why = "The walk builder passes the fills factory to the caller. Each provider must supply this reader and the test for its dispatch behavior."
+description = "Dispatch through the provider's own fill operation with a visit-local index."
+why = "The worker binds its reader once. Each visit lends the parser model and owns the lazy index. The engine requests only the relations it needs."
 content = '''
 use super::interface::FillsServicePort;
-use ryo_language::walk::interface::SyntaxServicePort;
-use ryo_language::{Catalog, FillDispatch, Instruments};
-{% if scaffold | default(false) -%}
-compile_error!("TM: import the shared FillError, FillRequest and FillRows types");
-{% endif -%}
+use core::marker::PhantomData;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxServicePort};
+use ryo_language::{
+    Catalog, FillDispatch, FillError, FillRequest, FillRows, Instruments, RelationDemand,
+};
 
-pub(super) struct FillsService<I, C, S> {
+pub(super) struct FillsService<P, I, C, S> {
     instruments: I,
     catalog: C,
     syntax: S,
+    parser: PhantomData<fn() -> P>,
 }
 
-impl<I: Instruments, C: Catalog, S: SyntaxServicePort> FillsService<I, C, S> {
+impl<P, I, C, S> FillsService<P, I, C, S> {
     pub(super) const fn new(instruments: I, catalog: C, syntax: S) -> Self {
-        Self { instruments, catalog, syntax }
+        Self { instruments, catalog, syntax, parser: PhantomData }
     }
 }
 
-impl<I: Instruments, C: Catalog, S: SyntaxServicePort> FillsServicePort for FillsService<I, C, S> {
-    fn fill(&mut self, request: FillRequest<'_, Self::Recorder>) -> Result<FillRows, FillError> {
-{% if scaffold | default(false) %}
-        compile_error!("TM: read the requested rows through the injected catalog, syntax and instruments")
-{% endif -%}
+impl<P, I, C, S> FillsServicePort for FillsService<P, I, C, S>
+where
+    P: SyntaxOutboundPort<I>,
+    I: Instruments,
+    C: Catalog,
+    S: SyntaxServicePort,
+{
+    fn fill<'visit, 'file: 'visit>(
+        &mut self,
+        request: FillRequest<
+            'visit,
+            'file,
+            <Self::Syntax as SyntaxOutboundPort<Self::Recorder>>::Model<'file>,
+        >,
+        demand: &RelationDemand,
+        index: &mut Self::Index<'visit>,
+    ) -> Result<FillRows, FillError>
+    where
+        Self: 'visit,
+        Self::Syntax: 'file,
+    {
+        {% if scaffold | default(false) %}compile_error!("TM: read demanded rows from request.file and build index entries only when needed"){% endif %}
     }
 }
 
-impl<I: Instruments, C: Catalog, S: SyntaxServicePort> FillDispatch for FillsService<I, C, S> {
+impl<P, I, C, S> FillDispatch for FillsService<P, I, C, S>
+where
+    P: SyntaxOutboundPort<I>,
+    I: Instruments,
+    C: Catalog,
+    S: SyntaxServicePort,
+{
     type Recorder = I;
+    type Syntax = P;
+    type Index<'visit> = {% if scaffold | default(false) %}compile_error!("TM: supply a defaultable visit-local index or () for an unindexed reader"){% else %}(){% endif %} where Self: 'visit;
 
     fn reset_after_file(&mut self) {
-{% if scaffold | default(false) %}
-        compile_error!("TM: release per-file index state before reusing this reader, including after a failed read")
-{% endif -%}
+        {% if scaffold | default(false) %}compile_error!("TM: clear worker scratch on every outcome, leaving the index to its visit"){% endif %}
     }
 
-    fn dispatch(&mut self, request: FillRequest<'_, I>) -> Result<FillRows, FillError> {
-        self.fill(request)
+    fn dispatch<'visit, 'file: 'visit>(
+        &mut self,
+        request: FillRequest<
+            'visit,
+            'file,
+            <Self::Syntax as SyntaxOutboundPort<Self::Recorder>>::Model<'file>,
+        >,
+        demand: &RelationDemand,
+        index: &mut Self::Index<'visit>,
+    ) -> Result<FillRows, FillError>
+    where
+        Self: 'visit,
+        Self::Syntax: 'file,
+    {
+        FillsServicePort::fill(self, request, demand, index)
     }
 }
 '''
@@ -51,33 +88,89 @@ id = "present"
 scenario = "Store the injected instruments, catalog and syntax for relation dispatch."
 given.files.'readers/fills/service.rs' = '''
 use super::interface::FillsServicePort;
-use ryo_language::walk::interface::SyntaxServicePort;
-use ryo_language::{Catalog, FillDispatch, Instruments};
-use ryo_language::{FillError, FillRequest, FillRows};
+use core::marker::PhantomData;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxServicePort};
+use ryo_language::{
+    Catalog, FillDispatch, FillError, FillRequest, FillRows, Instruments, RelationDemand,
+};
 
-pub(super) struct FillsService<I, C, S> {
+pub(super) struct FillsService<P, I, C, S> {
     instruments: I,
     catalog: C,
     syntax: S,
+    parser: PhantomData<fn() -> P>,
 }
 
-impl<I: Instruments, C: Catalog, S: SyntaxServicePort> FillsService<I, C, S> {
+impl<P, I, C, S> FillsService<P, I, C, S> {
     pub(super) const fn new(instruments: I, catalog: C, syntax: S) -> Self {
-        Self { instruments, catalog, syntax }
+        Self { instruments, catalog, syntax, parser: PhantomData }
     }
 }
 
-impl<I: Instruments, C: Catalog, S: SyntaxServicePort> FillsServicePort for FillsService<I, C, S> {
-    fn fill(&mut self, request: FillRequest<'_, Self::Recorder>) -> Result<FillRows, FillError> {
-        self.catalog.rows(self.syntax.kind(request.file.tree), request.demand)
+impl<P, I, C, S> FillsServicePort for FillsService<P, I, C, S>
+where
+    P: SyntaxOutboundPort<I>,
+    I: Instruments,
+    C: Catalog,
+    S: SyntaxServicePort,
+{
+    fn fill<'visit, 'file: 'visit>(
+        &mut self,
+        request: FillRequest<
+            'visit,
+            'file,
+            <Self::Syntax as SyntaxOutboundPort<Self::Recorder>>::Model<'file>,
+        >,
+        demand: &RelationDemand,
+        index: &mut Self::Index<'visit>,
+    ) -> Result<FillRows, FillError>
+    where
+        Self: 'visit,
+        Self::Syntax: 'file,
+    {
+        self.instruments.measure(
+            ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(FillsService.fill))),
+            || {
+                let kind = index.get_or_init(|| {
+                    self.syntax.kind(&request.file.tree, ryo_language::Position::from(0_u32))
+                });
+                self.catalog.rows(*kind, demand)
+            },
+        )
     }
 }
 
-impl<I: Instruments, C: Catalog, S: SyntaxServicePort> FillDispatch for FillsService<I, C, S> {
+impl<P, I, C, S> FillDispatch for FillsService<P, I, C, S>
+where
+    P: SyntaxOutboundPort<I>,
+    I: Instruments,
+    C: Catalog,
+    S: SyntaxServicePort,
+{
     type Recorder = I;
+    type Syntax = P;
+    type Index<'visit> = std::cell::OnceCell<ryo_language::NameText<'static>> where Self: 'visit;
 
-    fn reset_after_file(&mut self) { self.syntax.reset_after_file(); }
-    fn dispatch(&mut self, request: FillRequest<'_, I>) -> Result<FillRows, FillError> { self.fill(request) }
+    fn reset_after_file(&mut self) {
+        // This reader keeps all per-file state in the caller's index.
+    }
+
+    fn dispatch<'visit, 'file: 'visit>(
+        &mut self,
+        request: FillRequest<
+            'visit,
+            'file,
+            <Self::Syntax as SyntaxOutboundPort<Self::Recorder>>::Model<'file>,
+        >,
+        demand: &RelationDemand,
+        index: &mut Self::Index<'visit>,
+    ) -> Result<FillRows, FillError>
+    where
+        Self: 'visit,
+        Self::Syntax: 'file,
+    {
+        FillsServicePort::fill(self, request, demand, index)
+    }
 }
 '''
 

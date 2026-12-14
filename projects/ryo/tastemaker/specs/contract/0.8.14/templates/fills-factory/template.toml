@@ -1,17 +1,18 @@
-description = "Construct the fills service from caller-selected dependencies."
-why = "The walk builder passes the fills factory to the caller. Each provider must supply this reader and the test for its dispatch behavior."
+description = "Link the worker's fills to its parser type without constructing a second parser."
+why = "The worker binds its reader once. Each visit lends the parser model and owns the lazy index. The engine requests only the relations it needs."
 content = '''
-pub(crate) fn new<I, C, S>(
+pub(crate) fn new<P, I, C, S>(
     instruments: I,
     catalog: C,
     syntax: S,
-) -> impl super::interface::FillsServicePort<Recorder = I>
+) -> impl super::interface::FillsServicePort<Recorder = I, Syntax = P>
 where
+    P: ryo_language::walk::interface::SyntaxOutboundPort<I>,
     I: ryo_language::Instruments,
     C: ryo_language::Catalog,
     S: ryo_language::walk::interface::SyntaxServicePort,
 {
-    super::service::FillsService::new(instruments, catalog, syntax)
+    super::service::FillsService::<P, I, C, S>::new(instruments, catalog, syntax)
 }
 '''
 
@@ -22,17 +23,18 @@ file = 'readers/fills/factory.rs'
 id = "present"
 scenario = "Construct the fills service from caller-selected dependencies."
 given.files.'readers/fills/factory.rs' = '''
-pub(crate) fn new<I, C, S>(
+pub(crate) fn new<P, I, C, S>(
     instruments: I,
     catalog: C,
     syntax: S,
-) -> impl super::interface::FillsServicePort<Recorder = I>
+) -> impl super::interface::FillsServicePort<Recorder = I, Syntax = P>
 where
+    P: ryo_language::walk::interface::SyntaxOutboundPort<I>,
     I: ryo_language::Instruments,
     C: ryo_language::Catalog,
     S: ryo_language::walk::interface::SyntaxServicePort,
 {
-    super::service::FillsService::new(instruments, catalog, syntax)
+    super::service::FillsService::<P, I, C, S>::new(instruments, catalog, syntax)
 }
 '''
 

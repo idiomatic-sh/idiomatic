@@ -1,12 +1,23 @@
-description = "Bind the provider service to the shared dispatch contract."
-why = "The walk builder passes the fills factory to the caller. Each provider must supply this reader and the test for its dispatch behavior."
+description = "Borrow one parsed file for the visit while each operation reborrows its index."
+why = "The worker binds its reader once. Each visit lends the parser model and owns the lazy index. The engine requests only the relations it needs."
 content = '''
-{% if scaffold | default(false) -%}
-compile_error!("TM: import the shared FillError, FillRequest and FillRows types");
-{% endif -%}
+use ryo_language::walk::interface::SyntaxOutboundPort;
+use ryo_language::{FillError, FillRequest, FillRows, RelationDemand};
 
 pub(crate) trait FillsServicePort: ryo_language::FillDispatch {
-    fn fill(&mut self, request: FillRequest<'_, Self::Recorder>) -> Result<FillRows, FillError>;
+    fn fill<'visit, 'file: 'visit>(
+        &mut self,
+        request: FillRequest<
+            'visit,
+            'file,
+            <Self::Syntax as SyntaxOutboundPort<Self::Recorder>>::Model<'file>,
+        >,
+        demand: &RelationDemand,
+        index: &mut Self::Index<'visit>,
+    ) -> Result<FillRows, FillError>
+    where
+        Self: 'visit,
+        Self::Syntax: 'file;
 }
 '''
 
@@ -17,10 +28,23 @@ file = 'readers/fills/interface.rs'
 id = "present"
 scenario = "Bind the provider service to the shared dispatch contract."
 given.files.'readers/fills/interface.rs' = '''
-use ryo_language::{FillError, FillRequest, FillRows};
+use ryo_language::walk::interface::SyntaxOutboundPort;
+use ryo_language::{FillError, FillRequest, FillRows, RelationDemand};
 
 pub(crate) trait FillsServicePort: ryo_language::FillDispatch {
-    fn fill(&mut self, request: FillRequest<'_, Self::Recorder>) -> Result<FillRows, FillError>;
+    fn fill<'visit, 'file: 'visit>(
+        &mut self,
+        request: FillRequest<
+            'visit,
+            'file,
+            <Self::Syntax as SyntaxOutboundPort<Self::Recorder>>::Model<'file>,
+        >,
+        demand: &RelationDemand,
+        index: &mut Self::Index<'visit>,
+    ) -> Result<FillRows, FillError>
+    where
+        Self: 'visit,
+        Self::Syntax: 'file;
 }
 '''
 
