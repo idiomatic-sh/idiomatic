@@ -27,6 +27,18 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Walk reader discovery · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Scope | Stacked on [#897](https://github.com/idiomatic-sh/idiomatic/pull/897). [Check the assigned contract](https://github.com/idiomatic-sh/idiomatic/commit/7d488313f), [isolate nested readers](https://github.com/idiomatic-sh/idiomatic/commit/30c8f9f5a) and [check deletion of the entire walk](https://github.com/idiomatic-sh/idiomatic/commit/6ab89b1ea). No Rust implementation changes. |
+| Baseline | The missing walk factory previously hid 53 missing files. All nine providers lack the fills module, factory, interface, service and test. Eight also lack the reader list. Two independent workspace scans found 13,277 findings, up from 13,224. No prior finding disappeared. Suppressions held at 50 and undecided checks at zero. |
+| Scaffold | With one named replay per example, TM 0.1.6 generated 31 domain, 29 domain adapter, 46 CLI, 19 SDK, 107 provider and 21 workflow files in one command per crate. All 253 matched the completed render. The [workflow issue](https://github.com/idiomatic-sh/idiomatic/pull/854) required three more commands for the other 27 files. A second render preserved 280 files including 20 hand-edited factories. |
+| Proof | Hosted TM validated 391 versions. Removing a walk factory and its entire reader tree from the generated provider produced all six reader count failures. Removing the walk produced the parent contract failure. Regeneration restored the missing reader tree. The six unfinished scaffolds still had 997 findings. Generated files alone do not establish behavior or measured coverage. |
+| Review | Claude Opus reviewed the rule and scenarios. The revised checks cover partial scopes, sibling and nested readers, non-Rust project files and the missing walk. |
+| Checks | The final local scan agreed at 13,277. That is 1,974 fewer open diagnostics than the [15,251 pre-migration baseline](specs/inventory.md), including rule corrections. The Asymptote run of formatting, gate checks and TM remained red on TM. [#897 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49266734175) was still running. This branch needs its own verdict. |
+| Next | Align the [walk reader template](specs/language.md#target-dispatch-contract) with the worker's existing typed relation methods before migrating providers. Retain engine control of lazy reads and independent fixture checks. |
+
 ### Shared provider fixture expectations · 2026-12-14
 
 | Evidence | Result |

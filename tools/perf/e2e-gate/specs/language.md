@@ -682,7 +682,13 @@ TM looks for an inline callback and a checked operation on the same probe. The [
 
 The probe rejects a whole fill during a keyed call, a keyed span on storage, and missing or incorrect counters. The [dispatch tests](../../../../projects/ryo/crates/languages/interface/src/connection/service_test.rs) separately check legitimate fallback for unsupported keys. Keep each keyed replay selectable independently of these unit cases.
 
+### Required walk reader layout
+
+The walk requires `readers.rs`, `readers/fills.rs` and four files under `readers/fills/` named `factory.rs`, `interface.rs`, `service.rs` and `service_test.rs`. TM uses the assigned walk contract even when its factory is missing. Removing the factory and all six reader files from a fresh scaffold produced all six reader count failures. Removing the entire walk triggered the parent language spec. The project use case does not acquire a fills service.
+
 ### Target dispatch contract
+
+This sketch describes a proposed worker contract. The current [`FillDispatch`](../../../../projects/ryo/crates/languages/interface/src/connection/interface.rs) operates on individual relation items. The generated worker example still needs alignment with the existing `Fillers` methods before migration.
 
 The walk's `readers/fills` implements only the provider side of this contract. The project use case has no such dependency. The reader exposes `pub(crate) mod factory;` and keeps `mod service;` private. Here `Catalog` denotes the catalog contract supplied by the worker dependencies.
 
