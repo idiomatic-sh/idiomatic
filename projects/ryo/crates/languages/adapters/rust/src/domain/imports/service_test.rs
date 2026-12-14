@@ -67,7 +67,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(
+    let service = super::factory::new(
         crate::fixtures::contract::QuietKit,
         crate::factory::file_view(
             crate::fixtures::contract::QuietKit,
@@ -88,7 +88,9 @@ fn succeeds() {
             crate::domain::scopes::service::ScopesService,
         ),
         ryo_language::NamesService,
-    ));
+    );
+    check(&service);
+    run(CASES, Word::Succeeds, |source| subject(&service, source));
 }
 
 /// Check the full name, local binding, order and source span for a qualified import.
@@ -102,7 +104,6 @@ fn check(service: &impl ImportsServicePort) {
         Lookup as _, NameText, NodeId, Offset, StaticImportRow, Symbol, SymbolTable as _,
         SymbolTableService, TextBytes, TextLookup,
     };
-    run(CASES, Word::Succeeds, |source| subject(service, source));
     nested_imports(service);
     let (elements, mut symbols, source) = table_of(&crate::scripted_tree!(SourceFile {
         Use { UseKw("use"), Whitespace(" "), UseTree {

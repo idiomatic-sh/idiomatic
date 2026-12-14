@@ -76,7 +76,7 @@ fn subject(resolutions: &impl ResolutionsServicePort, scenario: Input) -> Value 
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(
+    let service = super::factory::new(
         crate::fixtures::contract::QuietKit,
         crate::factory::file_view(crate::fixtures::contract::QuietKit, ElementReadsService),
         ElementReadsService,
@@ -90,7 +90,9 @@ fn succeeds() {
             crate::domain::scopes::service::ScopesService,
         ),
         crate::domain::declarations::service::DeclarationsService,
-    ));
+    );
+    check(&service);
+    run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }
 
 /// The inner path of a qualified type is never a plain type of its own.
@@ -103,7 +105,6 @@ fn check(service: &impl ResolutionsServicePort) {
         NodeId, Offset, Position, ResolvesRow, Symbol, SymbolTable as _, SymbolTableService,
         TextBytes,
     };
-    run(CASES, Word::Succeeds, |input| Ok(subject(service, input)));
     let (elements, mut symbols, source) = table_of(&crate::scripted_tree!(SourceFile {
         Struct { StructKw("struct"), Whitespace(" "), Name { Ident("S") }, Semicolon(";") },
         Whitespace(" "),

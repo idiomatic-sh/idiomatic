@@ -89,14 +89,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 #[test]
 fn succeeds() {
     early_drop();
-    check(&super::factory::new(
+    let service = super::factory::new(
         QuietKit,
         crate::factory::file_view(QuietKit, ryo_language::ElementReadsService),
         ryo_language::ElementReadsService,
         ryo_language::CellsService,
         ryo_language::NamesService,
         crate::domain::scopes::service::ScopesService,
-    ));
+    );
+    check(&service);
+    run(CASES, Word::Succeeds, |input| subject(&service, input));
 }
 
 fn attribute_spellings(service: &impl ReferencesServicePort) {
@@ -154,7 +156,6 @@ fn check(service: &impl ReferencesServicePort) {
         ByteSlice, Dictionaries as _, DictionaryFactory, FileId, FrozenDictionary, Intern as _,
         NameText, SymbolTable as _, SymbolTableService, TextBytes,
     };
-    run(CASES, Word::Succeeds, |input| subject(service, input));
     attribute_spellings(service);
     qualified_paths(service);
     let (elements, mut symbols, source) = table_of(&crate::scripted_tree!(SourceFile {
