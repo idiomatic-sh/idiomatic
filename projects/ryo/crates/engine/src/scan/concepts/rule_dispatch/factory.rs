@@ -1,40 +1,36 @@
 //! Bind the active file and worker for the lifetime of a resolved rule.
 
 use super::interface::RuleDispatchServicePort;
-use super::service::{ResolvedRuleService, RuleDispatchService};
-use super::types::{RuleOutputs, RuleTarget};
+use super::service::{FileRuleService, RuleDispatchService};
+use super::types::{RuleDispatchState, RuleLoopContext};
 use crate::scan::concepts::answers::types::AnswerPlace;
 use crate::scan::concepts::fact_access::interface::FactAccess;
-use crate::scan::concepts::file_visit::types::GroupWorkerState;
+use crate::scan::concepts::rule_eval::interface::NodeFactoryServicePort;
 use crate::scan::concepts::rule_eval::types::LentFile;
 use crate::scan::types::FileBytes;
 use instrumentation::Instruments;
-use ryo_operators::{OperatorCatalog, Run};
 use ryo_table::{ByteSpan, Tables};
 
 /// Bind a single rule without resolving table views until screening requires them.
-pub(crate) fn new<'a, Runner, Op, S, F, P, O, Loc, I>(
-    dispatch: &'a RuleDispatchService<Runner, Op, I>,
-    target: &'a RuleTarget<'a, S, P, O, I>,
+pub(crate) fn new<'a, Nodes, S, H, F, P, O, Loc, I>(
+    dispatch: &'a RuleDispatchService<Nodes, I>,
+    loop_ctx: &'a RuleLoopContext<'_, S, P, O>,
     lent: &'a mut Option<LentFile<'_, F, I>>,
-    worker_group: &'a mut GroupWorkerState<S, I>,
+    state: &'a mut RuleDispatchState<'_, '_, S, H, I>,
     locate: &'a mut Loc,
-    outputs: RuleOutputs<'a, S>,
-) -> impl RuleDispatchServicePort<S>
+) -> impl RuleDispatchServicePort
 where
     S: Tables,
-    Runner: Run<S>,
-    Op: OperatorCatalog,
+    Nodes: NodeFactoryServicePort<S, I>,
     F: FactAccess<I>,
     Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
     I: Instruments,
 {
-    ResolvedRuleService {
+    FileRuleService {
         dispatch,
-        target,
+        loop_ctx,
         lent,
-        worker_group,
+        state,
         locate,
-        outputs,
     }
 }

@@ -9,6 +9,7 @@ use crate::scan::concepts::fact_access::types::NoFactSource;
 use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::file_visit::types::{FileDemand, ScanScratch};
 use crate::scan::concepts::outcomes::types::{FileAnswers, ScanCounters, ScanResult};
+use crate::scan::concepts::rule_eval::interface::NodeFactoryServicePort;
 use crate::scan::concepts::rule_eval::types::LentFile;
 use crate::scan::concepts::screening_pass::interface::ScreeningPass;
 use crate::scan::errors::ScanError;
@@ -21,7 +22,6 @@ use ryo_language::{
     ByteSlice, FactSource, FieldRequest, FileProject, NoteRequest, NumberedConsumer, NumberedFile,
     SymbolTable, Symbols, TypedReader, VisitRequest, WalkRequest, WordRequest,
 };
-use ryo_operators::{OperatorCatalog, Run};
 use ryo_table::{Count, Tables};
 use ryo_tree::{Locate, Presence};
 
@@ -49,8 +49,8 @@ where
     NoteRequest::Unwanted
 }
 
-impl<Pass, Runner, Op, I, S, L, H, P, O, X> NumberedConsumer
-    for VisitConsumer<'_, '_, Pass, Runner, Op, I, S, L, H, P, O, X>
+impl<Pass, Nodes, I, S, L, H, P, O, X> NumberedConsumer
+    for VisitConsumer<'_, '_, Pass, Nodes, I, S, L, H, P, O, X>
 where
     S: Tables,
     L: Locate,
@@ -58,8 +58,7 @@ where
     P: ProjectTables<I>,
     O: FileProject,
     Pass: ScreeningPass<S, L, H, P, I>,
-    Runner: Run<S>,
-    Op: OperatorCatalog,
+    Nodes: NodeFactoryServicePort<S, I>,
     I: Instruments,
     X: CrossFileSink<S, I>,
 {
@@ -95,41 +94,32 @@ where
 }
 
 /// Constructed sub-service owning per-file reader delivery and evaluation dispatch.
-pub(crate) struct FileLendService<Pass, Runner, Op, Sym, L, I> {
+pub(crate) struct FileLendService<Pass, Nodes, Sym, L, I> {
     /// Per-file evaluation child service.
-    eval: EvaluationService<Pass, Runner, Op, L, I>,
+    eval: EvaluationService<Pass, Nodes, L, I>,
     /// Language symbol table collaborator for clearing per-visit arenas.
     symbols: Sym,
     /// Measuring adapter.
     instruments: I,
 }
 
-impl<Pass, Runner, Op, Sym, L, I> core::fmt::Debug
-    for FileLendService<Pass, Runner, Op, Sym, L, I>
-{
+impl<Pass, Nodes, Sym, L, I> core::fmt::Debug for FileLendService<Pass, Nodes, Sym, L, I> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct(stringify!(FileLendService))
             .finish_non_exhaustive()
     }
 }
 
-impl<Pass, Runner, Op, Sym, L, I> FileLendService<Pass, Runner, Op, Sym, L, I>
+impl<Pass, Nodes, Sym, L, I> FileLendService<Pass, Nodes, Sym, L, I>
 where
-    Op: OperatorCatalog,
     Sym: SymbolTable,
     L: Locate,
     I: Instruments,
 {
-    /// Constructs a [`FileLendService`] owning `pass`, `runner`, `operators`, `symbols`, and `instruments`.
+    /// Constructs a [`FileLendService`] owning `pass`, `nodes`, `symbols`, and `instruments`.
     #[must_use = "Store FileLendService inside ScanService."]
-    pub(crate) fn new(
-        pass: Pass,
-        runner: Runner,
-        operators: Op,
-        symbols: Sym,
-        instruments: I,
-    ) -> Self {
-        let eval = EvaluationService::new(pass, runner, operators, instruments.clone());
+    pub(crate) fn new(pass: Pass, nodes: Nodes, symbols: Sym, instruments: I) -> Self {
+        let eval = EvaluationService::new(pass, nodes, instruments.clone());
         Self {
             eval,
             symbols,
@@ -170,7 +160,7 @@ where
         P: ProjectTables<I>,
         O: FileProject,
         Pass: ScreeningPass<S, L, H, P, I>,
-        Runner: Run<S>,
+        Nodes: NodeFactoryServicePort<S, I>,
     {
         self.eval.evaluate_file_body::<S, H, P, O, NoFactSource>(
             file, demand, None, scratch, findings, sink,
@@ -189,7 +179,7 @@ where
         P: ProjectTables<I>,
         O: FileProject,
         Pass: ScreeningPass<S, L, H, P, I>,
-        Runner: Run<S>,
+        Nodes: NodeFactoryServicePort<S, I>,
         R: TypedReader<Instruments = I>,
     {
         let read_start = self.instruments.enter(ScanPoint::ScanReadParse.into());

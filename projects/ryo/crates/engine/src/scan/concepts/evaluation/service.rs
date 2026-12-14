@@ -25,11 +25,13 @@ use crate::scan::concepts::file_visit::types::{
 use crate::scan::concepts::outcomes::types::{
     BindingPlace, FileAnswers, PartialRead, RuleAnswer, ScanCounters, ScanResult,
 };
+use crate::scan::concepts::rule_dispatch::interface::RuleDispatchServicePort as _;
 use crate::scan::concepts::rule_dispatch::service::{RuleDispatchService, flush_buffer_counts};
 use crate::scan::concepts::rule_dispatch::types::{
     GroupLayoutKey, PopulatedLayouts, QueuedFrontier, QueuedFrontierKind, RuleDispatchState,
     RuleLoopContext,
 };
+use crate::scan::concepts::rule_eval::interface::NodeFactoryServicePort;
 use crate::scan::concepts::rule_eval::types::LentFile;
 use crate::scan::concepts::screening_pass::interface::ScreeningPass;
 use crate::scan::concepts::screening_pass::types::FileLend;
@@ -45,9 +47,7 @@ use crate::screen::types::Verdict;
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{Bytes, FileProject, ManifestText, SyntaxCompleteness};
-use ryo_operators::{
-    FileBuffers, NativeExtent, OperatorCatalog, PrefixPassInput, RelationInput, Run,
-};
+use ryo_operators::{FileBuffers, NativeExtent, PrefixPassInput, RelationInput};
 use ryo_relations::{
     Expansions, FactForm, FileId, LanguageName, NodeExtent, Relation, RelationName, RowScope,
     TreeReading,
@@ -647,11 +647,11 @@ where
 }
 
 /// Constructed sub-service owning per-file screening, evaluation, and rule dispatch.
-pub(crate) struct EvaluationService<Pass, Runner, Op, L, I> {
+pub(crate) struct EvaluationService<Pass, Nodes, L, I> {
     /// Two-pass per-file screening collaborator.
     pass: Pass,
     /// Per-rule dispatch child service.
-    dispatch: RuleDispatchService<Runner, Op, I>,
+    dispatch: RuleDispatchService<Nodes, I>,
     /// Fused syntax pass shared by prepared groups.
     prefix: ryo_operators::prefix::PrefixService<I>,
     /// Measuring adapter.
@@ -660,23 +660,22 @@ pub(crate) struct EvaluationService<Pass, Runner, Op, L, I> {
     _locate: core::marker::PhantomData<fn() -> L>,
 }
 
-impl<Pass, Runner, Op, L, I> core::fmt::Debug for EvaluationService<Pass, Runner, Op, L, I> {
+impl<Pass, Nodes, L, I> core::fmt::Debug for EvaluationService<Pass, Nodes, L, I> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct(stringify!(EvaluationService))
             .finish_non_exhaustive()
     }
 }
 
-impl<Pass, Runner, Op, L, I> EvaluationService<Pass, Runner, Op, L, I>
+impl<Pass, Nodes, L, I> EvaluationService<Pass, Nodes, L, I>
 where
-    Op: OperatorCatalog,
     L: Locate,
     I: Instruments,
 {
-    /// Constructs an [`EvaluationService`] owning `pass`, `runner`, `operators`, and `instruments`.
+    /// Constructs an [`EvaluationService`] owning `pass`, `nodes`, and `instruments`.
     #[must_use = "Store EvaluationService inside FileLendService."]
-    pub(crate) fn new(pass: Pass, runner: Runner, operators: Op, instruments: I) -> Self {
-        let dispatch = RuleDispatchService::new(runner, operators, instruments.clone());
+    pub(crate) fn new(pass: Pass, nodes: Nodes, instruments: I) -> Self {
+        let dispatch = RuleDispatchService::new(nodes, instruments.clone());
         Self {
             pass,
             dispatch,
@@ -772,7 +771,7 @@ where
         P: ProjectTables<I>,
         O: FileProject,
         Pass: ScreeningPass<S, L, H, P, I>,
-        Runner: Run<S>,
+        Nodes: NodeFactoryServicePort<S, I>,
         F: FactAccess<I>,
     {
         let mut counters = ScanCounters::default();
@@ -829,7 +828,7 @@ where
         S: Tables,
         P: ProjectTables<I>,
         O: FileProject,
-        Runner: Run<S>,
+        Nodes: NodeFactoryServicePort<S, I>,
         F: FactAccess<I>,
     {
         let syntax_rejected = if lent
@@ -930,7 +929,7 @@ where
     ) -> DispatchedRules<S>
     where
         S: Tables,
-        Runner: Run<S>,
+        Nodes: NodeFactoryServicePort<S, I>,
         F: FactAccess<I>,
     {
         let (mut group_batches, mut queued_frontiers, mut certified_rules) =
@@ -996,14 +995,14 @@ where
                 );
             }
             let before_certified = state.counters.certified;
-            self.dispatch.evaluate_enabled_rule(
-                Count::from(rule_idx),
-                enabled,
+            crate::scan::concepts::rule_dispatch::factory::new(
+                &self.dispatch,
                 loop_ctx,
                 lent,
                 &mut state,
                 &mut locate,
-            );
+            )
+            .evaluate_enabled_rule(Count::from(rule_idx), enabled);
             if state.counters.certified != before_certified {
                 let _inserted = certified_rules.insert(Count::from(rule_idx));
             }

@@ -1,10 +1,14 @@
 //! A node execution bound to the current rule, file and worker.
 
-use super::types::{LocalEmitRequest, MaterializedCut};
+use super::types::{LentFile, LocalEmitRequest, MaterializedCut, NodeEvalContext};
+use crate::scan::concepts::answers::types::AnswerPlace;
+use crate::scan::concepts::fact_access::interface::FactAccess;
+use crate::scan::concepts::file_visit::types::GroupWorkerState;
 use crate::scan::concepts::outcomes::types::{PartialRead, RuleAnswer};
 use crate::scan::errors::FileRefusal;
+use crate::scan::types::FileBytes;
 use ryo_operators::PlanNodeId;
-use ryo_table::Tables;
+use ryo_table::{ByteSpan, Tables};
 
 /// Run one node while its worker buffers are exclusively borrowed.
 pub(crate) trait RuleEvalServicePort<S: Tables> {
@@ -20,4 +24,31 @@ pub(crate) trait RuleEvalServicePort<S: Tables> {
         self,
         request: LocalEmitRequest<'_>,
     ) -> Result<RuleAnswer<S>, FileRefusal>;
+}
+
+/// Select the scoped execution type at scan construction. A worker must be
+/// constructible for every provider loan and locator the scan can encounter.
+pub(crate) trait NodeFactoryServicePort<S: Tables, I>: Sized {
+    /// Execution specialized to this provider, locator and borrow window.
+    type Worker<'a, 'f, F, Loc>: RuleEvalServicePort<S>
+        + NodeWorkerServicePort<'a, 'f, Self, S, F, Loc, I>
+    where
+        Self: 'a,
+        S: 'a,
+        I: 'f,
+        F: FactAccess<I> + 'f,
+        Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace + 'a,
+        'f: 'a;
+}
+
+/// Constructor for the worker selected by the injected factory.
+pub(crate) trait NodeWorkerServicePort<'a, 'f, Factory, S: Tables, F: FactAccess<I>, Loc, I> {
+    /// Bind the current node's resources for exactly one execution.
+    fn new(
+        factory: &'a Factory,
+        ctx: &'a NodeEvalContext<'a, S, I>,
+        worker_group: &'a mut GroupWorkerState<S, I>,
+        lent: &'a mut Option<LentFile<'f, F, I>>,
+        locate: &'a mut Loc,
+    ) -> Self;
 }

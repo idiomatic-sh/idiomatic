@@ -11,6 +11,7 @@ use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::file_visit::service::FileVisitService;
 use crate::scan::concepts::file_visit::types::{FileDemand, ScanScratch};
 use crate::scan::concepts::outcomes::types::{BindingPlace, FileAnswers, RuleAnswer, RuleOutcome};
+use crate::scan::concepts::rule_eval::service::RuleEvalService;
 use crate::scan::concepts::screening_pass::service::{ScreeningPassEnv, ScreeningPassService};
 use crate::scan::errors::{FileRefusal, ScanError};
 use crate::scan::service_test::RecordingSink;
@@ -266,19 +267,23 @@ fn make_scan_file<'a>(
     }
 }
 
-fn make_test_lend_svc() -> FileLendService<
+type TestLendService = FileLendService<
     ScreeningPassService<StubPassEnv>,
-    StubRunner,
-    OperatorCatalogService<Off>,
+    RuleEvalService<StubRunner, OperatorCatalogService<Off>, Off>,
     SymbolTableService,
     LocateService<Off>,
     Off,
-> {
+>;
+
+fn make_test_lend_svc() -> TestLendService {
     let pass = ScreeningPassService::<StubPassEnv>::new(StubScreen, SymbolTableService, Off);
     FileLendService::new(
         pass,
-        StubRunner,
-        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        RuleEvalService::new(
+            StubRunner,
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            Off,
+        ),
         SymbolTableService,
         Off,
     )
@@ -521,14 +526,7 @@ fn walk_error_after_delivery_preserves_prior_findings_and_allows_worker_reuse() 
 }
 
 fn visit_test_reader<R>(
-    lend_svc: &FileLendService<
-        ScreeningPassService<StubPassEnv>,
-        StubRunner,
-        OperatorCatalogService<Off>,
-        SymbolTableService,
-        LocateService<Off>,
-        Off,
-    >,
+    lend_svc: &TestLendService,
     file: ScanFile<'_, StubProject, StubObserve>,
     scratch: &mut ScanScratch<'_, TestStore, LocateService<Off>, EmptyHost, (), Off>,
     findings: &mut FileAnswers<TestStore>,

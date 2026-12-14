@@ -385,7 +385,7 @@ where
 }
 
 /// Short-lived exclusive access to the current node's execution resources.
-pub(super) struct NodeExecutionService<'a, 'f, Runner, Op, S: Tables, F: FactAccess<I>, Loc, I> {
+pub(crate) struct NodeExecutionService<'a, 'f, Runner, Op, S: Tables, F: FactAccess<I>, Loc, I> {
     /// Shared execution and profiling services.
     pub(super) eval: &'a RuleEvalService<Runner, Op, I>,
     /// Active rule's input views.

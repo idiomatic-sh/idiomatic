@@ -1,10 +1,10 @@
-//! Execute an already resolved rule against the current file.
+//! Dispatch rules against the selected file and worker.
 
-use crate::scan::concepts::outcomes::types::{PartialRead, RuleAnswer};
-use ryo_table::Tables;
+use crate::scan::types::EnabledRule;
+use ryo_table::Count;
 
-/// Dispatch a single binding against the current file.
-pub(crate) trait RuleDispatchServicePort<S: Tables> {
-    /// Consume the binding's initial coverage and produce its local result.
-    fn evaluate(self, partials: Vec<PartialRead>) -> RuleAnswer<S>;
+/// Dispatch one binding while the file worker is exclusively borrowed.
+pub(crate) trait RuleDispatchServicePort {
+    /// Resolve, screen and publish the outcome for this enabled rule.
+    fn evaluate_enabled_rule(self, rule_idx: Count, enabled: &EnabledRule);
 }

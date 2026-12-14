@@ -2,7 +2,7 @@
 //! Constructed [`RuleDispatchService`] owning fast-path screening, certified publication,
 //! cut-rule carry, and file-local rule dispatch.
 
-use super::interface::RuleDispatchServicePort as _;
+use super::interface::RuleDispatchServicePort;
 use super::types::{
     GroupLayoutKey, QueuedFrontier, QueuedFrontierKind, ResolvedRuleGroup, RuleDispatchState,
     RuleLoopContext, RuleOutputs, RuleTarget,
@@ -27,8 +27,8 @@ use crate::scan::concepts::outcomes::service::{
 use crate::scan::concepts::outcomes::types::{
     FileAnswers, PartialRead, RuleAnswer, RuleOutcome, ScanCounters,
 };
+use crate::scan::concepts::rule_eval::interface::NodeFactoryServicePort;
 use crate::scan::concepts::rule_eval::interface::RuleEvalServicePort;
-use crate::scan::concepts::rule_eval::service::RuleEvalService;
 use crate::scan::concepts::rule_eval::types::{
     LentFile, LocalEmitRequest, MaterializedCut, NodeEvalContext,
 };
@@ -42,7 +42,7 @@ use crate::scan::types::{
 use crate::screen::concepts::screen_results::interface::ScreenResults as _;
 use crate::screen::types::Verdict;
 use instrumentation::Instruments;
-use ryo_operators::{FileBuffers, OperatorCatalog, PreparedProgram, Run, StepCount};
+use ryo_operators::{FileBuffers, PreparedProgram, StepCount};
 use ryo_plan::{Crossing, CrossingBound, Cut, NodeDemand, RuleCut};
 use ryo_programs::BoundKey;
 use ryo_relations::{FileId, NodeExtent};
@@ -134,6 +134,14 @@ where
     })
 }
 
+/// Only split rules publish cross-file frontiers.
+fn cut_presence(cut: &RuleCut) -> Presence {
+    match cut {
+        RuleCut::Split(_) => Presence::Present,
+        RuleCut::FileLocal | RuleCut::ProjectOnly => Presence::Absent,
+    }
+}
+
 /// Result of pre-evaluating a crossing's [`CrossingBound`] before gathering the crossing step.
 enum ResolvedBound {
     /// Bound proved zero rows can match; skip gathering the crossing step.
@@ -144,8 +152,8 @@ enum ResolvedBound {
     FilterColumn(ColumnNumber, Vec<Position>),
 }
 
-/// Constructed sub-service owning per-rule dispatch and its [`RuleEvalService`] child.
-pub(crate) struct RuleDispatchService<Runner, Op, I> {
+/// Constructed sub-service owning per-rule dispatch and an injected node factory.
+pub(crate) struct RuleDispatchService<Nodes, I> {
     /// Publishes exact screen candidates.
     publisher: LocationPublisher<I>,
     /// Determines partial reads before dispatch.
@@ -153,140 +161,32 @@ pub(crate) struct RuleDispatchService<Runner, Op, I> {
     /// Split frontier publication and accounting.
     frontiers: FrontierPublisher<I>,
     /// Per-rule operator evaluation sub-service.
-    eval: RuleEvalService<Runner, Op, I>,
+    eval: Nodes,
     /// Measuring adapter.
     instruments: I,
 }
 
-impl<Runner, Op, I> core::fmt::Debug for RuleDispatchService<Runner, Op, I> {
+impl<Nodes, I> core::fmt::Debug for RuleDispatchService<Nodes, I> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct(stringify!(RuleDispatchService))
             .finish_non_exhaustive()
     }
 }
 
-impl<Runner, Op, I> RuleDispatchService<Runner, Op, I>
+impl<Nodes, I> RuleDispatchService<Nodes, I>
 where
-    Op: OperatorCatalog,
     I: Instruments,
 {
-    /// Constructs a [`RuleDispatchService`] owning `runner`, `operators`, and `instruments`.
+    /// Constructs a [`RuleDispatchService`] owning `nodes`, and `instruments`.
     #[must_use = "Store RuleDispatchService inside EvaluationService."]
-    pub(crate) fn new(runner: Runner, operators: Op, instruments: I) -> Self {
-        let eval = RuleEvalService::new(runner, operators, instruments.clone());
+    pub(crate) fn new(nodes: Nodes, instruments: I) -> Self {
         Self {
             frontiers: FrontierPublisher::new(instruments.clone()),
             coverage: CoverageService::new(instruments.clone()),
             publisher: LocationPublisher::new(instruments.clone()),
-            eval,
+            eval: nodes,
             instruments,
         }
-    }
-
-    /// Evaluates one enabled rule, updating `state`'s findings, carry batches, frontiers, and counters.
-    pub(crate) fn evaluate_enabled_rule<S, F, H, P, O, Loc>(
-        &self,
-        rule_idx: Count,
-        enabled: &EnabledRule,
-        loop_ctx: &RuleLoopContext<'_, S, P, O>,
-        lent: &mut Option<LentFile<'_, F, I>>,
-        state: &mut RuleDispatchState<'_, '_, S, H, I>,
-        locate: &mut Loc,
-    ) where
-        S: Tables,
-        Runner: Run<S>,
-        F: FactAccess<I>,
-        Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
-    {
-        let frame_start = self.instruments.enter(ScanPoint::RuleFrame.into());
-        let shared = state.shared.state();
-        let known_cut = if shared.cut_bindings.contains(&enabled.binding) {
-            Presence::Present
-        } else {
-            Presence::Absent
-        };
-        let resolved = match loop_ctx.initial_refusals.get(&rule_idx) {
-            Some(refusal) => Err(refusal.clone()),
-            None => resolve_rule_group(enabled, loop_ctx.file.language, shared, state.groups)
-                .map_err(FileRefusal::Unbound),
-        };
-        let ResolvedRuleGroup {
-            key,
-            layout,
-            group,
-            worker_group,
-            binding_num,
-        } = match resolved {
-            Ok(found) => found,
-            Err(refusal) => {
-                self.record_refused_slot(
-                    enabled,
-                    known_cut,
-                    refusal,
-                    state.queued_frontiers,
-                    state.findings,
-                    state.counters,
-                );
-                self.instruments.leave(frame_start, &[]);
-                return;
-            }
-        };
-
-        let partials =
-            self.coverage
-                .collect_rule_partials(key, layout, group, binding_num, loop_ctx);
-
-        let is_cut = if matches!(
-            ryo_programs::bound_cut(&group.bound, binding_num),
-            RuleCut::Split(_)
-        ) {
-            Presence::Present
-        } else {
-            Presence::Absent
-        };
-        let verdict = loop_ctx
-            .verdicts
-            .get(usize::from(rule_idx))
-            .copied()
-            .unwrap_or(Verdict::Run);
-        let tree_ref = lent
-            .as_ref()
-            .map_or(state.empty_tree, |lent_file| lent_file.tree);
-        let target = RuleTarget {
-            key,
-            layout,
-            group,
-            binding_num,
-            enabled,
-            verdict,
-            is_cut,
-            loop_ctx,
-            tree_ref,
-            paths: shared.paths,
-            catalog: &shared.catalog,
-            reader_store: state.reader_store,
-            host_tables: state
-                .group_host_tables
-                .get(&key)
-                .unwrap_or(state.empty_hosts),
-            binding_hosted: shared
-                .bindings
-                .get(usize::from(enabled.binding.0))
-                .map_or(&[][..], |spec| spec.hosted.as_ref()),
-        };
-        let outputs = RuleOutputs {
-            group_batches: state.group_batches,
-            next_block: state.next_block,
-            queued_frontiers: state.queued_frontiers,
-            counters: state.counters,
-        };
-        let answer = super::factory::new(self, &target, lent, worker_group, locate, outputs)
-            .evaluate(partials);
-        state.findings.rules.push(RuleOutcome {
-            binding: enabled.binding,
-            answer,
-        });
-        self.instruments.leave(frame_start, &[]);
     }
 
     /// Pushes a refused outcome (and a refused frontier when the binding is a cut rule).
@@ -319,43 +219,178 @@ where
     }
 }
 
-/// A resolved binding borrows the worker only until this rule returns.
-pub(super) struct ResolvedRuleService<'a, 'f, Runner, Op, S: Tables, F: FactAccess<I>, P, O, Loc, I>
-{
+/// A file worker loan scoped to one turn of the dispatch loop.
+pub(super) struct FileRuleService<
+    'a,
+    'data,
+    'f,
+    'state,
+    'scan,
+    Nodes,
+    S: Tables,
+    F: FactAccess<I>,
+    H,
+    P,
+    O,
+    Loc,
+    I,
+> {
     /// Shared dispatch collaborators.
-    pub(super) dispatch: &'a RuleDispatchService<Runner, Op, I>,
-    /// Prepared group and binding identity.
-    pub(super) target: &'a RuleTarget<'a, S, P, O, I>,
-    /// Optional provider loan for lazy reads.
+    pub(super) dispatch: &'a RuleDispatchService<Nodes, I>,
+    /// File inputs and screening verdicts.
+    pub(super) loop_ctx: &'a RuleLoopContext<'data, S, P, O>,
+    /// Optional provider for lazy fills.
     pub(super) lent: &'a mut Option<LentFile<'f, F, I>>,
-    /// Worker buffers and screen scratch.
-    pub(super) worker_group: &'a mut GroupWorkerState<S, I>,
-    /// Span locator bound to the file.
+    /// Exclusive loan of the worker and publication destinations.
+    pub(super) state: &'a mut RuleDispatchState<'state, 'scan, S, H, I>,
+    /// Span locator for this file.
     pub(super) locate: &'a mut Loc,
+}
+
+impl<Nodes, S, F, H, P, O, Loc, I> RuleDispatchServicePort
+    for FileRuleService<'_, '_, '_, '_, '_, Nodes, S, F, H, P, O, Loc, I>
+where
+    S: Tables,
+    Nodes: NodeFactoryServicePort<S, I>,
+    F: FactAccess<I>,
+    Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
+    I: Instruments,
+{
+    fn evaluate_enabled_rule(self, rule_idx: Count, enabled: &EnabledRule) {
+        let Self {
+            dispatch,
+            loop_ctx,
+            lent,
+            state,
+            locate,
+        } = self;
+        let frame_start = dispatch.instruments.enter(ScanPoint::RuleFrame.into());
+        let shared = state.shared.state();
+        let known_cut = if shared.cut_bindings.contains(&enabled.binding) {
+            Presence::Present
+        } else {
+            Presence::Absent
+        };
+        let resolved = match loop_ctx.initial_refusals.get(&rule_idx) {
+            Some(refusal) => Err(refusal.clone()),
+            None => resolve_rule_group(enabled, loop_ctx.file.language, shared, state.groups)
+                .map_err(FileRefusal::Unbound),
+        };
+        let ResolvedRuleGroup {
+            key,
+            layout,
+            group,
+            worker_group,
+            binding_num,
+        } = match resolved {
+            Ok(found) => found,
+            Err(refusal) => {
+                dispatch.record_refused_slot(
+                    enabled,
+                    known_cut,
+                    refusal,
+                    state.queued_frontiers,
+                    state.findings,
+                    state.counters,
+                );
+                dispatch.instruments.leave(frame_start, &[]);
+                return;
+            }
+        };
+
+        let partials =
+            dispatch
+                .coverage
+                .collect_rule_partials(key, layout, group, binding_num, loop_ctx);
+
+        let verdict = loop_ctx
+            .verdicts
+            .get(usize::from(rule_idx))
+            .copied()
+            .unwrap_or(Verdict::Run);
+        let tree_ref = lent
+            .as_ref()
+            .map_or(state.empty_tree, |lent_file| lent_file.tree);
+        let target = RuleTarget {
+            key,
+            layout,
+            group,
+            binding_num,
+            enabled,
+            verdict,
+            is_cut: cut_presence(ryo_programs::bound_cut(&group.bound, binding_num)),
+            loop_ctx,
+            tree_ref,
+            paths: shared.paths,
+            catalog: &shared.catalog,
+            reader_store: state.reader_store,
+            host_tables: state
+                .group_host_tables
+                .get(&key)
+                .unwrap_or(state.empty_hosts),
+            binding_hosted: shared
+                .bindings
+                .get(usize::from(enabled.binding.0))
+                .map_or(&[][..], |spec| spec.hosted.as_ref()),
+        };
+        let outputs = RuleOutputs {
+            group_batches: state.group_batches,
+            next_block: state.next_block,
+            queued_frontiers: state.queued_frontiers,
+            counters: state.counters,
+        };
+        let answer = ResolvedRuleService {
+            dispatch,
+            target: &target,
+            lent,
+            worker_group,
+            locate,
+            outputs,
+        }
+        .evaluate(partials);
+        state.findings.rules.push(RuleOutcome {
+            binding: enabled.binding,
+            answer,
+        });
+        dispatch.instruments.leave(frame_start, &[]);
+    }
+}
+
+/// A resolved binding borrows the worker only until this rule returns.
+struct ResolvedRuleService<'a, 'f, Nodes, S: Tables, F: FactAccess<I>, P, O, Loc, I> {
+    /// Shared dispatch collaborators.
+    dispatch: &'a RuleDispatchService<Nodes, I>,
+    /// Prepared group and binding identity.
+    target: &'a RuleTarget<'a, S, P, O, I>,
+    /// Optional provider loan for lazy reads.
+    lent: &'a mut Option<LentFile<'f, F, I>>,
+    /// Worker buffers and screen scratch.
+    worker_group: &'a mut GroupWorkerState<S, I>,
+    /// Span locator bound to the file.
+    locate: &'a mut Loc,
     /// Publication destinations.
-    pub(super) outputs: RuleOutputs<'a, S>,
+    outputs: RuleOutputs<'a, S>,
 }
 
 /// Only a rule that survives screening needs the resolved input tables.
-struct ActiveRuleService<'a, 'f, Runner, Op, S: Tables, F: FactAccess<I>, P, O, Loc, I> {
+struct ActiveRuleService<'a, 'f, Nodes, S: Tables, F: FactAccess<I>, P, O, Loc, I> {
     /// Resolved rule and its borrowed worker.
-    rule: ResolvedRuleService<'a, 'f, Runner, Op, S, F, P, O, Loc, I>,
+    rule: ResolvedRuleService<'a, 'f, Nodes, S, F, P, O, Loc, I>,
     /// Immutable file view shared across recursive demands.
     eval_ctx: NodeEvalContext<'a, S, I>,
     /// Merged plan of this binding.
     plan: &'a PreparedProgram,
 }
 
-impl<Runner, Op, S, F, P, O, Loc, I> super::interface::RuleDispatchServicePort<S>
-    for ResolvedRuleService<'_, '_, Runner, Op, S, F, P, O, Loc, I>
+impl<Nodes, S, F, P, O, Loc, I> ResolvedRuleService<'_, '_, Nodes, S, F, P, O, Loc, I>
 where
     S: Tables,
-    Runner: Run<S>,
-    Op: OperatorCatalog,
+    Nodes: NodeFactoryServicePort<S, I>,
     F: FactAccess<I>,
     Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
     I: Instruments,
 {
+    /// Run the resolved rule after accounting for the initial coverage.
     fn evaluate(mut self, partials: Vec<PartialRead>) -> RuleAnswer<S> {
         let partials = match self.try_fast_path(partials) {
             Ok(answer) => return answer,
@@ -422,17 +457,7 @@ where
             }
         }
     }
-}
 
-impl<Runner, Op, S, F, P, O, Loc, I> ResolvedRuleService<'_, '_, Runner, Op, S, F, P, O, Loc, I>
-where
-    S: Tables,
-    Runner: Run<S>,
-    Op: OperatorCatalog,
-    F: FactAccess<I>,
-    Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
-    I: Instruments,
-{
     /// Attempts fast-path outcomes (syntax rejection, screen skip, or certified exact candidate).
     fn try_fast_path(
         &mut self,
@@ -538,11 +563,10 @@ where
     }
 }
 
-impl<Runner, Op, S, F, P, O, Loc, I> ActiveRuleService<'_, '_, Runner, Op, S, F, P, O, Loc, I>
+impl<Nodes, S, F, P, O, Loc, I> ActiveRuleService<'_, '_, Nodes, S, F, P, O, Loc, I>
 where
     S: Tables,
-    Runner: Run<S>,
-    Op: OperatorCatalog,
+    Nodes: NodeFactoryServicePort<S, I>,
     F: FactAccess<I>,
     Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
     I: Instruments,

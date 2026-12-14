@@ -27,6 +27,7 @@ use crate::scan::concepts::outcomes::types::{
 use crate::scan::concepts::rule_dispatch::types::{
     GroupLayoutKey, QueuedFrontier, QueuedFrontierKind,
 };
+use crate::scan::concepts::rule_eval::service::RuleEvalService;
 use crate::scan::concepts::screening_pass::service::{ScreeningPassEnv, ScreeningPassService};
 use crate::scan::errors::{FileRefusal, ProjectRefusal, ScanError};
 use crate::scan::service_test::RecordingSink;
@@ -522,8 +523,7 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
     let pass = ScreeningPassService::<PassEnv>::new(EmptyScreen, SymbolTableService, Off);
     let eval_svc = EvaluationService::new(
         pass,
-        EmptyRunner,
-        crate::scan::service_test::test_catalog(),
+        RuleEvalService::new(EmptyRunner, crate::scan::service_test::test_catalog(), Off),
         Off,
     );
     let mut file = ScanFile {
@@ -1262,8 +1262,7 @@ fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
 
     let eval_svc = EvaluationService::new(
         ScreeningPassService::<PassEnv>::new(EmptyScreen, SymbolTableService, Off),
-        EmptyRunner,
-        crate::scan::service_test::test_catalog(),
+        RuleEvalService::new(EmptyRunner, crate::scan::service_test::test_catalog(), Off),
         Off,
     );
     let (mut findings, mut sink) = (FileAnswers::default(), RecordingSink::default());
@@ -1311,8 +1310,7 @@ fn absent_named_relation_materializes_empty_table_without_language_lend() {
     let pass = ScreeningPassService::<PassEnv>::new(EmptyScreen, SymbolTableService, Off);
     let eval_svc = EvaluationService::new(
         pass,
-        EmptyRunner,
-        crate::scan::service_test::test_catalog(),
+        RuleEvalService::new(EmptyRunner, crate::scan::service_test::test_catalog(), Off),
         Off,
     );
     let (mut findings, mut sink) = (FileAnswers::default(), RecordingSink::default());

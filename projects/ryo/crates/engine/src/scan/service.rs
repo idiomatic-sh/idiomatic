@@ -13,6 +13,7 @@ use super::concepts::outcomes::service::inc_rule;
 use super::concepts::outcomes::types::{
     FileAnswers, OpenCounters, RuleAnswer, RuleOutcome, ScanCounters, ScanResult,
 };
+use super::concepts::rule_eval::service::RuleEvalService;
 use super::concepts::screening_pass::interface::ScreeningPass;
 use super::interface::{CrossFileSink, Scan, ScanWorkers, WorkerState};
 use super::types::{
@@ -130,8 +131,7 @@ type EnvFileVisitService<E> = FileVisitService<
 /// Constructed [`FileLendService`] specialized for [`ScanEnv`].
 type EnvFileLendService<E> = FileLendService<
     <E as ScanEnv>::ScreeningPass,
-    <E as ScanEnv>::Run,
-    <E as ScanEnv>::Operators,
+    RuleEvalService<<E as ScanEnv>::Run, <E as ScanEnv>::Operators, <E as ScanEnv>::Instruments>,
     <E as ScanEnv>::Symbols,
     <E as ScanEnv>::Locate,
     <E as ScanEnv>::Instruments,
@@ -201,7 +201,8 @@ where
             trees,
             instruments.clone(),
         );
-        let lend = FileLendService::new(pass, run, operators, symbols, instruments.clone());
+        let nodes = RuleEvalService::new(run, operators, instruments.clone());
+        let lend = FileLendService::new(pass, nodes, symbols, instruments.clone());
         Self {
             demand: FileDemandService::new(instruments.clone()),
             visit,
