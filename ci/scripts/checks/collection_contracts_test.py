@@ -4,6 +4,7 @@ import json
 import subprocess
 
 import pytest
+import tomllib
 
 from ci.scripts.checks.collection_contracts import (
     Contract,
@@ -280,6 +281,84 @@ def write_nested_role(root, content=BINDING):
     definition.parent.mkdir(parents=True)
     definition.write_text(content)
     return definition
+
+
+def test_grouped_crates_discover_siblings_and_retain_historical_contracts(tmp_path):
+    def git(*args):
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init")
+    write_nested_role(tmp_path)
+    (tmp_path / "tastemaker.toml").write_text(
+        '[[specs]]\nspec = "idiomatic.ryo/group"\ninclude = ["crates/{family}"]\n'
+        'exclude = ["crates/retired"]\n'
+    )
+    (tmp_path / "tastemaker.lock").write_text(
+        '[packages."idiomatic.ryo".specs]\ngroup = "0.1.0"\ndemo-crate = "9.9.9"\n'
+    )
+    group = tmp_path / "tastemaker/specs/group/0.1.0/spec.toml"
+    group.parent.mkdir(parents=True)
+    group.write_text("""
+specs = [
+    { spec = "idiomatic.ryo/demo-crate@1.2.3", include = ["{name}"], exclude = ["storage"] },
+    { spec = "idiomatic.ryo/demo-crate@1.2.3", alias = "api", include = ["storage/interface"] },
+    { spec = "idiomatic.ryo/demo-crate@1.2.3", alias = "drivers", include = ["storage/adapters/{driver}"] },
+]
+""")
+    specs = tomllib.loads((tmp_path / "tastemaker.toml").read_text())["specs"]
+    # Excluded directories have no valid interface and cannot be mistaken for packages.
+    for path in ("crates/retired/foo", "crates/core/storage"):
+        (tmp_path / path / "src/map/collections/keys/one").mkdir(parents=True)
+
+    crates = []
+
+    def add(name):
+        crate = tmp_path / "crates/core" / name
+        collection = crate / "src/map/collections/keys"
+        (collection / "one").mkdir(parents=True)
+        (collection / "one/item.rs").touch()
+        (collection / "interface.rs").write_text("trait KeysItem { const NAME: Key; }")
+        crates.append(crate)
+
+    add("first")
+    add("storage/interface")
+    add("storage/adapters/memory")
+    git("add", ".")
+    git(
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=test@example.org",
+        "commit",
+        "-m",
+        "base",
+    )
+    add("second")
+    add("storage/adapters/disk")
+    previous, renamed = base_scope(tmp_path, "HEAD")
+    assert len(previous) == 3
+    actual = placements(tmp_path, crates, specs, previous, renamed)
+    assert actual == {
+        crate: {
+            "map::collections::keys::one::item_test::key_contract": Contract(
+                "cases::check_key", "map::collections::keys::one::item", "function"
+            )
+        }
+        for crate in crates
+    }
+    group.write_text(group.read_text().replace('"{name}"', '"second"'))
+    assert base_scope(tmp_path, "HEAD") == (previous, renamed)
+    with pytest.raises(ValueError, match="removed collection contracts.*first"):
+        placements(tmp_path, crates, specs, previous, renamed)
+
+
+def test_group_cycle_fails_closed(tmp_path):
+    path = tmp_path / "tastemaker/specs/loop/0.1.0/spec.toml"
+    path.parent.mkdir(parents=True)
+    definition = 'specs = [{ spec = "idiomatic.ryo/loop@0.1.0", include = ["."] }]'
+    path.write_text(definition)
+    with pytest.raises(ValueError, match="cyclic crate group"):
+        placements(tmp_path, [], tomllib.loads(definition)["specs"])
 
 
 def test_named_collections_follow_production_declarations(tmp_path):

@@ -6,6 +6,7 @@ import re
 import subprocess
 from argparse import ArgumentParser
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
 import tomllib
@@ -13,10 +14,12 @@ import tomllib
 if __package__:
     from .component_replays import packages
     from .component_timings import base_revision
+    from .crate_roles import child_specs, crate_roles
     from .port_contracts import binaries, library_name
 else:
     from component_replays import packages
     from component_timings import base_revision
+    from crate_roles import child_specs, crate_roles
     from port_contracts import binaries, library_name
 
 
@@ -32,7 +35,7 @@ class Contract:
 def path_pattern(pattern):
     """Convert a TM directory capture to one glob segment."""
     if not isinstance(pattern, str):
-        raise ValueError(f"expected a directory selector, got {pattern!r}")
+        raise TypeError(f"expected a directory selector, got {pattern!r}")
     return re.sub(r"\{[\w-]+\}", "*", pattern)
 
 
@@ -48,25 +51,10 @@ def excluded(path, placement):
 
 
 def role_patterns(specs, read):
-    """Expand only crate-level TM placements, including a pinned historical role."""
-    roles = []
-    for spec in specs:
-        name, _, version = spec["spec"].partition("@")
-        if name.startswith("idiomatic.ryo/") and name.endswith("-crate"):
-            roles.append((spec, name.split("/")[1], version))
-    if not roles:
-        return
-    lock = tomllib.loads(read(Path("tastemaker.lock")))
-    pins = lock.get("packages", {}).get("idiomatic.ryo", {}).get("specs", {})
-    for role, name, version in roles:
-        pinned = version or pins.get(name)
-        if not pinned:
-            raise ValueError(f"unpinned crate spec {name}")
-        if not isinstance(pinned, str):
-            raise TypeError(f"ambiguous crate spec version for {name}")
-        path = Path("tastemaker/specs") / name / pinned / "spec.toml"
-        nested = tomllib.loads(read(path)).get("specs", [])
-        for binding in contract_specs(nested):
+    """Expand contracts from each crate, including pinned historical placements."""
+    read = cache(read)
+    for role in crate_roles(specs, read):
+        for binding in contract_specs(child_specs(role["spec"], read)):
             for crate in role["include"]:
                 for pattern in binding["include"]:
                     yield (

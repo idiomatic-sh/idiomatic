@@ -1,0 +1,54 @@
+"""Resolve Ryo crate placements from the product manifest and its pinned groups."""
+
+from pathlib import Path
+
+import tomllib
+
+
+def child_specs(reference, read):
+    """Follow the reference's own version before consulting the product lock."""
+    name, _, version = reference.removeprefix("idiomatic.ryo/").partition("@")
+    if not version:
+        lock = tomllib.loads(read(Path("tastemaker.lock")))
+        pins = lock.get("packages", {}).get("idiomatic.ryo", {}).get("specs", {})
+        version = pins.get(name)
+    if not version:
+        raise ValueError(f"unpinned crate spec {name}")
+    if not isinstance(version, str):
+        raise TypeError(f"ambiguous crate spec version for {name}")
+    path = Path("tastemaker/specs") / name / version / "spec.toml"
+    return tomllib.loads(read(path)).get("specs", [])
+
+
+def crate_roles(specs, read):
+    """Yield each crate selector with its includes and exclusions rooted at the product."""
+
+    def walk(entries, parent, inherited, ancestors):
+        for entry in entries:
+            reference = entry["spec"]
+            name = reference.partition("@")[0]
+            if (
+                not name.startswith("idiomatic.ryo/")
+                or name == "idiomatic.ryo/collection-contracts"
+            ):
+                continue
+            if reference in ancestors:
+                raise ValueError(f"cyclic crate group {reference}")
+            exclusions = inherited.copy()
+            for pattern in entry.get("exclude", ()):
+                if not isinstance(pattern, str):
+                    raise TypeError(f"expected a path exclusion on {reference}")
+                exclusions.append((parent / pattern).as_posix())
+            for pattern in entry["include"]:
+                path = parent / pattern
+                if name.endswith("-crate"):
+                    yield dict(entry, include=[path.as_posix()], exclude=exclusions)
+                else:
+                    yield from walk(
+                        child_specs(reference, read),
+                        path,
+                        exclusions,
+                        ancestors | {reference},
+                    )
+
+    yield from walk(specs, Path(), [], set())
