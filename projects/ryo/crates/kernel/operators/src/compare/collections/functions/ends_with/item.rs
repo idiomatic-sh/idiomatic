@@ -5,8 +5,8 @@ use crate::operator_catalog::concepts::observation::interface::OperationInstrume
 use instrumentation::Instruments as _;
 
 /// The scalar implementation registered for this function.
-pub(super) struct EndsWithItem<'a, Owner>(pub(super) &'a Owner);
-impl<Owner: OperationInstruments> FunctionsItem for EndsWithItem<'_, Owner> {
+pub(super) struct EndsWithItem<Owner>(pub(super) Owner);
+impl<Owner: OperationInstruments> FunctionsItem for EndsWithItem<Owner> {
     fn apply(
         &self,
         input: FunctionInput<'_>,

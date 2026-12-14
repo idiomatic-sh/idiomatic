@@ -318,6 +318,63 @@ impl crate::operator_catalog::concepts::observation::interface::OperationInstrum
     }
 }
 
+/// Check the public binder against the independent scalar vocabulary, including
+/// text makers whose attempted use as predicates must still be observed.
+fn check_scalar_registration(name: Function, case: &ScalarCase<'_>, module: &str) {
+    use crate::Compare as _;
+    use crate::compare::collections::functions::interface::PredicateMode;
+    let (member, mode) = match name {
+        Function::Camel => ("camel", PredicateMode::Direct),
+        Function::Concat => ("concat", PredicateMode::Direct),
+        Function::EndsWith => ("ends_with", PredicateMode::Direct),
+        Function::FloatTextGreaterOrEqual => ("float_text_gte", PredicateMode::TextOnly),
+        Function::GlobAny => ("glob_any", PredicateMode::Patterns),
+        Function::IntegerSuccessor => ("integer_successor", PredicateMode::Direct),
+        Function::Kebab => ("kebab", PredicateMode::Direct),
+        Function::Lower => ("lower", PredicateMode::Direct),
+        Function::Matches => ("matches", PredicateMode::Pattern),
+        Function::NaturalLess => ("natural_lt", PredicateMode::Direct),
+        Function::NumericGreaterOrEqual => ("numeric_gte", PredicateMode::Direct),
+        Function::Pascal => ("pascal", PredicateMode::Direct),
+        Function::Snake => ("snake", PredicateMode::Direct),
+        Function::StartsWith => ("starts_with", PredicateMode::Direct),
+    };
+    assert_eq!(
+        module,
+        format!("ryo_operators::compare::collections::functions::{member}::item")
+    );
+    assert_eq!(PredicateMode::from(name), mode);
+    let kit = instrumentation::recording::Recorder::default();
+    let binder = crate::CompareService::new(crate::FunctionItems::all(), kit.clone());
+    match case {
+        ScalarCase::Predicate {
+            right,
+            accepted,
+            rejected,
+        } => {
+            assert_eq!(FunctionKind::from(name), FunctionKind::Predicate);
+            let bound = binder.bind(name, (*right).into()).expect("predicate binds");
+            for &subject in *accepted {
+                assert_eq!(holds(&bound, subject.into()), PredicateOutcome::Holds);
+            }
+            for &subject in *rejected {
+                assert_eq!(holds(&bound, subject.into()), PredicateOutcome::Fails);
+            }
+        }
+        ScalarCase::Text { .. } => {
+            assert_eq!(FunctionKind::from(name), FunctionKind::MakeText);
+            assert!(matches!(
+                binder.bind(name, b"x".as_slice().into()),
+                Err(OperatorFault::WrongTest)
+            ));
+        }
+    }
+    let snapshot = kit.snapshot().expect("balanced binding observation");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    let point = format!("operators.compare.bind.{member}");
+    assert_eq!(points[point.as_str()].calls, 1);
+}
+
 /// Exercise the member directly and via the production scalar dispatch table.
 pub(crate) fn check_function<T>(
     subject: &T,
@@ -336,6 +393,7 @@ pub(crate) fn check_function<T>(
         .expect("member type")
         .rsplit_once("::")
         .expect("scalar owner");
+    check_scalar_registration(name, case, module);
     for direct in [true, false] {
         let apply = |input: FunctionInput<'_>| {
             if direct {

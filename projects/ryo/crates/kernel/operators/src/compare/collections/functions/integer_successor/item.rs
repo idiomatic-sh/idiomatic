@@ -23,8 +23,8 @@ use crate::operator_catalog::concepts::observation::interface::OperationInstrume
 use instrumentation::Instruments as _;
 
 /// The scalar implementation registered for this function.
-pub(super) struct IntegerSuccessorItem<'a, Owner>(pub(super) &'a Owner);
-impl<Owner: OperationInstruments> FunctionsItem for IntegerSuccessorItem<'_, Owner> {
+pub(super) struct IntegerSuccessorItem<Owner>(pub(super) Owner);
+impl<Owner: OperationInstruments> FunctionsItem for IntegerSuccessorItem<Owner> {
     fn apply(
         &self,
         input: FunctionInput<'_>,

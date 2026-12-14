@@ -645,10 +645,18 @@ impl crate::ScalarSelectionServicePort for ProbeGlobList<'_> {
 fn glob_list_enters_the_selected_member_once_and_scalar_binders_reject_lists() {
     use super::collections::functions::interface::{FunctionInput, PredicateInput};
     let calls = std::cell::Cell::new(0);
-    let compare = CompareService::new(ProbeGlobList(&calls), Off);
+    let kit = instrumentation::recording::Recorder::default();
+    let compare = CompareService::new(ProbeGlobList(&calls), kit.clone());
     let patterns = ["*.rs".to_owned().into(), "*.py".to_owned().into()];
     let bound = compare.bind_globs(&patterns).expect("two alternatives");
     assert_eq!(calls.get(), 1);
+    let snapshot = kit.snapshot().expect("balanced list binding");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points["operators.compare.bind.glob_any"].calls, 1);
+    assert_eq!(
+        points["ryo_operators::compare::collections::functions::glob_any::item::bind"].calls,
+        1
+    );
     for (text, expected) in [
         ("lib.rs", PredicateOutcome::Holds),
         ("lib.py", PredicateOutcome::Holds),

@@ -24,8 +24,8 @@ use crate::operator_catalog::concepts::observation::interface::OperationInstrume
 use instrumentation::Instruments as _;
 
 /// The scalar implementation registered for this function.
-pub(super) struct NumericGreaterOrEqualItem<'a, Owner>(pub(super) &'a Owner);
-impl<Owner: OperationInstruments> FunctionsItem for NumericGreaterOrEqualItem<'_, Owner> {
+pub(super) struct NumericGreaterOrEqualItem<Owner>(pub(super) Owner);
+impl<Owner: OperationInstruments> FunctionsItem for NumericGreaterOrEqualItem<Owner> {
     fn apply(
         &self,
         input: FunctionInput<'_>,

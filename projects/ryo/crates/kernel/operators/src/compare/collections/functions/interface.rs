@@ -50,7 +50,7 @@ pub(crate) trait FunctionsItem {
 }
 
 /// Scalar capabilities used during static plan preparation.
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum FunctionKind {
     /// Binds a right operand before testing subjects.
     Predicate,
