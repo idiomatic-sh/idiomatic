@@ -10,8 +10,8 @@ use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::errors::FixedNamesError;
 use crate::author::service::FixedVocabulary;
 use crate::author::types::{ByteSlice, Bytes, CheckedNames, SourcePath};
-use crate::connection::concepts::file_visit::interface::FileVisit;
-use crate::connection::concepts::file_visit::types::FileFacts;
+use crate::connection::concepts::file_visit::interface::ParsedVisitServicePort;
+use crate::connection::concepts::file_visit::types::ParsedFile;
 use crate::connection::concepts::language_connection::interface::{NumberedReader, WalkEngine};
 use crate::connection::concepts::language_connection::service::ConnectionBuilder;
 use crate::connection::concepts::language_connection::types::LanguageConnection;
@@ -25,6 +25,7 @@ use crate::connection::concepts::vocabulary::types::{
 };
 use crate::connection::errors::WalkError;
 use crate::connection::interface::{FactSource, Fillers, SyntaxRenderer as _};
+use crate::connection::service::FileSource;
 use crate::connection::types::{
     Coverage, FileRelation, LanguageNaming, NoteRequest, ProjectUse, Recognition, RenderSupport,
     VisitRequest, WordRequest,
@@ -286,17 +287,16 @@ where
     }
 }
 
-impl<W, I, D, C> FileVisit for Lend<'_, W, I, D, C>
+impl<W, I, D, C> ParsedVisitServicePort<W::Worker> for Lend<'_, W, I, D, C>
 where
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: ryo_symbols::Dictionaries<Instruments = I>,
     I: Instruments,
     C: NumberedConsumer<Instruments = I>,
 {
-    type Instruments = I;
-    fn visit<F>(&mut self, file: FileFacts<'_, I, F>)
+    fn visit<'file>(&mut self, file: ParsedFile<'file, I, &mut <W::Worker as Fillers>::File<'file>>)
     where
-        F: FactSource<Instruments = I>,
+        W::Worker: 'file,
     {
         self.visits = Count::from(usize::from(self.visits).saturating_add(1_usize));
         let visit_count = usize::from(self.visits);
@@ -304,13 +304,14 @@ where
         if visit_count > 1_usize {
             return;
         }
-        let FileFacts {
+        let ParsedFile {
             tree,
-            source,
-            facts,
-            ..
+            request,
+            model,
         } = file;
+        let source = request.source;
         let instruments = &self.walk.instruments;
+        let mut facts = FileSource::<W::Worker, I>::new(model, instruments);
         let completeness = facts.completeness();
         let count = usize::from(tree.element_count());
         self.elements = CountAmount::from(u64::try_from(count).unwrap_or(u64::MAX));
@@ -350,7 +351,7 @@ where
                 fields: &self.walk.vocabulary.fields,
                 completeness,
                 notes: self.notes,
-                facts,
+                facts: &mut facts,
             },
             self.symbols,
         );
@@ -425,11 +426,9 @@ where
                 elements: CountAmount::from(0_u64),
                 visits: Count::from(0_usize),
             };
-            let outcome = {
-                let mut visitor = crate::file_visit::factory::new(instruments, &mut lend);
-                crate::walk::factory::new(walk, &mut writer, &mut self.scratch, &mut visitor)
-                    .walk(request)
-            };
+            let outcome =
+                crate::walk::factory::new(walk, &mut writer, &mut self.scratch, &mut lend)
+                    .walk(request);
             (outcome, lend.elements, lend.visits)
         };
 

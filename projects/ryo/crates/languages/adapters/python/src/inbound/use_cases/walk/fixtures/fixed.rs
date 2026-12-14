@@ -2,21 +2,21 @@
 
 use super::super::use_case::PythonWalkScratch;
 use crate::domain::token_links::constants::NEXT_TOKEN;
-use crate::fixtures::contract::ColumnSink;
+use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::fixtures::contracts::walk as python_walk;
 use crate::fixtures::walking::{walk_words, walked_with, whole_demand};
 use crate::outbound::syntax::fixtures::library::fixture_sources;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
     Catalog as _, CatalogService, CellWord, CheckedNames, Connection as _, ConnectionService,
-    Dictionary, FactAnswer, FactSource, FileFacts, FileVisit, FixedWord, Intern as _, Lookup as _,
-    Relation, TextBytes, WalkError, clear,
+    Dictionary, FactAnswer, FactSource as _, FixedWord, Intern as _, Lookup as _, Relation,
+    TextBytes, WalkError, clear,
 };
 
 /// Checks every declared fixed name is unique and non-empty.
 pub(in super::super) fn checked<W>(walk: &W) -> String
 where
-    W: WalkProviderServicePort<Instruments = crate::fixtures::contract::QuietKit>,
+    W: WalkProviderServicePort<Instruments = QuietKit>,
 {
     let names = walk.vocabulary().fixed.0;
     if names.is_empty() {
@@ -31,22 +31,24 @@ where
 /// Visitor filling `TokenLink` to observe the cell written for `next-token`.
 struct FirstLinkVisitor<'a> {
     /// Shared words layer.
-    words: &'a mut Dictionary<crate::fixtures::contract::QuietKit>,
+    words: &'a mut Dictionary<QuietKit>,
     /// Captured first link kind cell.
     cell: Option<CellWord>,
 }
 
-impl FileVisit for FirstLinkVisitor<'_> {
-    type Instruments = crate::fixtures::contract::QuietKit;
-    fn visit<F>(&mut self, file: FileFacts<'_, crate::fixtures::contract::QuietKit, F>)
-    where
-        F: FactSource<Instruments = crate::fixtures::contract::QuietKit>,
+impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
+    for FirstLinkVisitor<'_>
+{
+    fn visit<'file>(
+        &mut self,
+        file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
+    ) where
+        W: 'file,
     {
+        let mut facts = ConnectionService.file_source::<W, _>(file.model, &QuietKit);
         let mut sink = ColumnSink::default();
         let demand = whole_demand(Relation::TokenLink);
-        let answer = file
-            .facts
-            .fill(Relation::TokenLink, &demand, self.words, &mut sink);
+        let answer = facts.fill(Relation::TokenLink, &demand, self.words, &mut sink);
         if matches!(answer, FactAnswer::Answered(_)) {
             self.cell = sink
                 .columns
@@ -59,12 +61,10 @@ impl FileVisit for FirstLinkVisitor<'_> {
 /// Verifies `next-token` writes the exact same fixed cell in two different files even after clearing words.
 pub(in super::super) fn same_cell<W>(walk: &W) -> Result<String, WalkError>
 where
-    W: WalkProviderServicePort<Instruments = crate::fixtures::contract::QuietKit>,
+    W: WalkProviderServicePort<Instruments = QuietKit>,
 {
     let (mut table, mut scratch) = (
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-            crate::fixtures::contract::QuietKit,
-        )),
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
         W::Scratch::default(),
     );
     let mut words = match walk_words(walk) {
@@ -129,19 +129,23 @@ where
 /// Visitor filling every catalog relation on a walked file.
 struct AllRelationsVisitor<'a> {
     /// Shared words layer.
-    words: &'a mut Dictionary<crate::fixtures::contract::QuietKit>,
+    words: &'a mut Dictionary<QuietKit>,
 }
 
-impl FileVisit for AllRelationsVisitor<'_> {
-    type Instruments = crate::fixtures::contract::QuietKit;
-    fn visit<F>(&mut self, file: FileFacts<'_, crate::fixtures::contract::QuietKit, F>)
-    where
-        F: FactSource<Instruments = crate::fixtures::contract::QuietKit>,
+impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
+    for AllRelationsVisitor<'_>
+{
+    fn visit<'file>(
+        &mut self,
+        file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
+    ) where
+        W: 'file,
     {
+        let mut facts = ConnectionService.file_source::<W, _>(file.model, &QuietKit);
         for relation in CatalogService.all() {
             let demand = whole_demand(*relation);
             let mut sink = ColumnSink::default();
-            let _unused = file.facts.fill(*relation, &demand, self.words, &mut sink);
+            let _unused = facts.fill(*relation, &demand, self.words, &mut sink);
         }
     }
 }
@@ -150,9 +154,7 @@ impl FileVisit for AllRelationsVisitor<'_> {
 pub(in super::super) fn declared() -> Result<String, WalkError> {
     let walk = python_walk();
     let (mut table, mut scratch) = (
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-            crate::fixtures::contract::QuietKit,
-        )),
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
         PythonWalkScratch::default(),
     );
     let mut words = match walk_words(&walk) {

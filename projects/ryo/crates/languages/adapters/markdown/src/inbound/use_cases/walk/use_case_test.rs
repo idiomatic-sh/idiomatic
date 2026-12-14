@@ -190,13 +190,8 @@ where
         },
         unsupported: Flag::Lowered,
     };
-    ryo_language::walk::factory::new(
-        instance,
-        &mut tree,
-        &mut scratch,
-        &mut ryo_language::file_visit::factory::new(&QuietKit, &mut visitor),
-    )
-    .walk(request)?;
+    ryo_language::walk::factory::new(instance, &mut tree, &mut scratch, &mut visitor)
+        .walk(request)?;
     Ok(if visitor.unsupported == Flag::Raised {
         "unsupported"
     } else {

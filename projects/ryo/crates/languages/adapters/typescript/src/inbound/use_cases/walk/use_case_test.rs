@@ -19,8 +19,8 @@ use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::{FlowInput, FlowScope, SyntaxSource, WalkBuffers};
 use ryo_language::walk::interface::{WalkProviderServicePort as _, WalkUseCase as _};
 use ryo_language::{
-    ByteSlice, Catalog as _, CatalogService, ColumnNumber, ColumnSet, Count, Demand, FactAnswer,
-    FactSource, FieldRequest, FileFacts, FileId, FileTree, FileTreeWriter, FileVisit,
+    ByteSlice, Catalog as _, CatalogService, ColumnNumber, ColumnSet, Connection as _, Count,
+    Demand, FactAnswer, FactSource as _, FieldRequest, FileId, FileTree, FileTreeWriter,
     FrozenDictionary, LanguageNaming, NoteRequest, ProjectUse, Recognition, Relation, SourcePath,
     SourceWords, WalkError, WalkRequest, writer,
 };
@@ -519,12 +519,16 @@ struct FillListVisit<'a> {
     counts: Vec<usize>,
 }
 
-impl FileVisit for FillListVisit<'_> {
-    type Instruments = QuietKit;
-    fn visit<F>(&mut self, file: FileFacts<'_, QuietKit, F>)
-    where
-        F: FactSource<Instruments = QuietKit>,
+impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
+    for FillListVisit<'_>
+{
+    fn visit<'file>(
+        &mut self,
+        file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
+    ) where
+        W: 'file,
     {
+        let mut facts = ryo_language::ConnectionService.file_source::<W, _>(file.model, &QuietKit);
         let frozen = FrozenDictionary::default();
         let mut words = ryo_language::Dictionaries::layer(
             &ryo_language::DictionaryFactory::new(QuietKit),
@@ -533,7 +537,7 @@ impl FileVisit for FillListVisit<'_> {
         for &rel in self.relations {
             let mut sink = ColumnSink::default();
             let demand = all_columns(rel);
-            let answer = file.facts.fill(rel, &demand, &mut words, &mut sink);
+            let answer = facts.fill(rel, &demand, &mut words, &mut sink);
             assert!(
                 matches!(answer, FactAnswer::Answered(_)),
                 "expected Answered for {rel:?}, got {answer:?}"
@@ -558,7 +562,7 @@ where
         walk,
         &mut writer(&mut tree, W::KIND_COUNT),
         &mut W::Scratch::default(),
-        &mut ryo_language::file_visit::factory::new(&QuietKit, &mut visitor),
+        &mut visitor,
     )
     .walk(WalkRequest {
         path,
@@ -610,18 +614,14 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
         relations,
         counts: Vec::new(),
     };
-    ryo_language::walk::factory::new(
-        &walk,
-        &mut tree_writer,
-        &mut scratch,
-        &mut ryo_language::file_visit::factory::new(&walk.ports.instruments, &mut visit),
-    )
-    .walk(WalkRequest {
-        path: SourcePath::from("lazy.ts"),
-        file: FileId::from(0_u32),
-        source: ByteSlice::from(source.as_bytes()),
-        fields: FieldRequest::Wanted,
-    })?;
+    ryo_language::walk::factory::new(&walk, &mut tree_writer, &mut scratch, &mut visit).walk(
+        WalkRequest {
+            path: SourcePath::from("lazy.ts"),
+            file: FileId::from(0_u32),
+            source: ByteSlice::from(source.as_bytes()),
+            fields: FieldRequest::Wanted,
+        },
+    )?;
     Ok(Outcome::LazyCounts {
         reads: walk.ports.syntax.reads.load(Ordering::Relaxed),
         semantics: walk.ports.syntax.semantics.load(Ordering::Relaxed),

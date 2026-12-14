@@ -6,8 +6,8 @@ use crate::fixtures::contracts::walk as python_walk;
 use crate::fixtures::walking::{declared_keys, walk_words, walked_with, whole_demand};
 use crate::outbound::syntax::fixtures::library::fixture_sources;
 use ryo_language::{
-    CellWord, ColumnNumber, Demand, Dictionary, FactAnswer, FactSource, FileFacts, FileVisit,
-    FillExtent, Relation, WalkError, clear,
+    CellWord, ColumnNumber, Demand, Dictionary, FactAnswer, FactSource as _, FillExtent, Relation,
+    WalkError, clear,
 };
 
 /// Mode of a keyed-fill equivalence check.
@@ -54,17 +54,21 @@ struct KeyChecker<'a> {
     faults: &'a mut Vec<String>,
 }
 
-impl FileVisit for KeyChecker<'_> {
-    type Instruments = QuietKit;
-    fn visit<F>(&mut self, file: FileFacts<'_, QuietKit, F>)
-    where
-        F: FactSource<Instruments = QuietKit>,
+impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
+    for KeyChecker<'_>
+{
+    fn visit<'file>(
+        &mut self,
+        file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
+    ) where
+        W: 'file,
     {
+        let mut facts = ConnectionService.file_source::<W, _>(file.model, &QuietKit);
         match self.asked {
             KeyCheck::Relation(relation) => {
                 let mut whole = ColumnSink::default();
                 let demand = whole_demand(relation);
-                let answer = file.facts.fill(relation, &demand, self.words, &mut whole);
+                let answer = facts.fill(relation, &demand, self.words, &mut whole);
                 if matches!(answer, FactAnswer::Refused(_)) {
                     return;
                 }
@@ -81,7 +85,7 @@ impl FileVisit for KeyChecker<'_> {
                     for key in distinct {
                         let mut by_key = ColumnSink::default();
                         let kd = key_demand(place, key);
-                        let _unused = file.facts.fill(relation, &kd, self.words, &mut by_key);
+                        let _unused = facts.fill(relation, &kd, self.words, &mut by_key);
                         combined.extend(rows_of(&by_key));
                     }
                     combined.sort_unstable();
@@ -98,9 +102,7 @@ impl FileVisit for KeyChecker<'_> {
             KeyCheck::Undeclared => {
                 let mut whole = ColumnSink::default();
                 let demand = whole_demand(Relation::TokenLink);
-                let _unused = file
-                    .facts
-                    .fill(Relation::TokenLink, &demand, self.words, &mut whole);
+                let _unused = facts.fill(Relation::TokenLink, &demand, self.words, &mut whole);
                 let key = whole
                     .columns
                     .get(2_usize)
@@ -108,9 +110,7 @@ impl FileVisit for KeyChecker<'_> {
                     .map_or(0_u64, u64::from);
                 let mut by_key = ColumnSink::default();
                 let kd = key_demand(2_usize, key);
-                let told = file
-                    .facts
-                    .fill(Relation::TokenLink, &kd, self.words, &mut by_key);
+                let told = facts.fill(Relation::TokenLink, &kd, self.words, &mut by_key);
                 let ok_extent = matches!(
                     told,
                     FactAnswer::Answered(FillExtent::Whole) | FactAnswer::Partial(_)

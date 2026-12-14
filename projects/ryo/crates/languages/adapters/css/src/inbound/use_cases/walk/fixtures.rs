@@ -1,12 +1,12 @@
 //! Unit test helpers for the `walk` use case.
 
-use crate::fixtures::contract::ColumnSink;
+use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
-    ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FactSource, FieldRequest,
-    FileFacts, FileId, FileVisit, FrozenDictionary, Relation, SourcePath, WalkError, WalkRequest,
-    writer,
+    ByteSlice, ColumnNumber, ColumnSet, Connection as _, Count, Demand, FactAnswer,
+    FactSource as _, FieldRequest, FileId, FrozenDictionary, Relation, SourcePath, WalkError,
+    WalkRequest, writer,
 };
 
 /// Result of running one walk and filling one relation.
@@ -27,7 +27,7 @@ pub(crate) fn all_columns(count: Count) -> Demand {
     Demand::Columns(ColumnSet(cols.into_boxed_slice()))
 }
 
-/// `FileVisit` callback capturing a single relation fill during unit tests.
+/// Parsed file callback capturing a single relation fill during unit tests.
 struct CaptureFill {
     /// Relation to fill.
     relation: Relation,
@@ -37,20 +37,22 @@ struct CaptureFill {
     summary: Option<FillSummary>,
 }
 
-impl FileVisit for CaptureFill {
-    type Instruments = crate::fixtures::contract::QuietKit;
-    fn visit<F>(&mut self, file: FileFacts<'_, crate::fixtures::contract::QuietKit, F>)
-    where
-        F: FactSource<Instruments = crate::fixtures::contract::QuietKit>,
+impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
+    for CaptureFill
+{
+    fn visit<'file>(
+        &mut self,
+        file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
+    ) where
+        W: 'file,
     {
+        let mut facts = ryo_language::ConnectionService.file_source::<W, _>(file.model, &QuietKit);
         let mut words = ryo_language::Dictionaries::layer(
-            &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+            &ryo_language::DictionaryFactory::new(QuietKit),
             &FrozenDictionary::default(),
         );
         let mut sink = ColumnSink::default();
-        let answer = file
-            .facts
-            .fill(self.relation, &self.demand, &mut words, &mut sink);
+        let answer = facts.fill(self.relation, &self.demand, &mut words, &mut sink);
         let row_count = sink.columns.first().map_or(0, Vec::len);
         self.summary = Some(FillSummary { answer, row_count });
     }
@@ -69,11 +71,9 @@ pub(crate) fn fill_with<W>(
     demand: Demand,
 ) -> Result<FillSummary, WalkError>
 where
-    W: WalkProviderServicePort<Instruments = crate::fixtures::contract::QuietKit>,
+    W: WalkProviderServicePort<Instruments = QuietKit>,
 {
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-        crate::fixtures::contract::QuietKit,
-    ));
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut builder = writer(&mut tree, W::KIND_COUNT);
     let mut scratch = W::Scratch::default();
     let mut capture = CaptureFill {
@@ -81,21 +81,14 @@ where
         demand,
         summary: None,
     };
-    ryo_language::walk::factory::new(
-        walk,
-        &mut builder,
-        &mut scratch,
-        &mut ryo_language::file_visit::factory::new(
-            &crate::fixtures::contract::QuietKit,
-            &mut capture,
-        ),
-    )
-    .walk(WalkRequest {
-        path,
-        file: FileId::from(0_u32),
-        source: ByteSlice::from(source.0),
-        fields: FieldRequest::Wanted,
-    })?;
+    ryo_language::walk::factory::new(walk, &mut builder, &mut scratch, &mut capture).walk(
+        WalkRequest {
+            path,
+            file: FileId::from(0_u32),
+            source: ByteSlice::from(source.0),
+            fields: FieldRequest::Wanted,
+        },
+    )?;
     Ok(capture.summary.unwrap_or(FillSummary {
         answer: FactAnswer::Refused(ryo_language::AbsenceCause::NotYetRead),
         row_count: 0,

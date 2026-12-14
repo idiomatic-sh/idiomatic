@@ -1,17 +1,18 @@
 //! Walking a source with the language's walk, for unit tests: element counts, declared key columns,
-//! seeded fixed-name dictionaries, and generic `FileVisit` runners.
+//! seeded fixed-name dictionaries, and generic `ParsedVisitServicePort` runners.
 
+use crate::fixtures::contract::QuietKit;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellKind, CheckedNames, Column, ColumnNumber,
-    ColumnSet, Demand, Dictionary, FieldRequest, FileId, FileTree, FileVisit, FrozenDictionary,
-    Intern as _, Relation, RelationsItem, SourcePath, TextBytes, TreeRead as _, WalkError,
-    WalkRequest, freeze, writer,
+    ColumnSet, Demand, Dictionary, FieldRequest, FileId, FileTree, FrozenDictionary, Intern as _,
+    Relation, RelationsItem, SourcePath, TextBytes, TreeRead as _, WalkError, WalkRequest, freeze,
+    writer,
 };
 
 /// How many elements the file's own tree has in the walk's table: its nodes, then its tokens; the embedded segments follow.
 #[must_use = "caller bounds own-tree scans using this count"]
-pub(crate) fn walked_own_count(table: &FileTree<crate::fixtures::contract::QuietKit>) -> usize {
+pub(crate) fn walked_own_count(table: &FileTree<QuietKit>) -> usize {
     usize::try_from(u32::from(table.own_end())).unwrap_or(usize::MAX)
 }
 
@@ -67,7 +68,7 @@ pub(crate) fn declared_keys(relation: Relation) -> Vec<(Column, usize, CellKind)
 }
 
 /// Builds a `Demand` asking for every column of `relation`.
-#[must_use = "caller passes this demand to FileFacts::fill"]
+#[must_use = "caller passes this demand to FactSource::fill"]
 pub(crate) fn whole_demand(relation: Relation) -> Demand {
     let count = CatalogService.kinds(relation).len();
     let cols: Box<[ColumnNumber]> = (0..count)
@@ -81,16 +82,14 @@ pub(crate) fn whole_demand(relation: Relation) -> Demand {
 /// # Errors
 ///
 /// Returns `FixedNamesError` if the language's fixed names are duplicated or empty.
-pub(crate) fn walk_words<W>(
-    walk: &W,
-) -> Result<Dictionary<crate::fixtures::contract::QuietKit>, ryo_language::FixedNamesError>
+pub(crate) fn walk_words<W>(walk: &W) -> Result<Dictionary<QuietKit>, ryo_language::FixedNamesError>
 where
-    W: WalkProviderServicePort<Instruments = crate::fixtures::contract::QuietKit>,
+    W: WalkProviderServicePort<Instruments = QuietKit>,
 {
     let names = walk.vocabulary().fixed;
     let _checked = CheckedNames::try_from(names.0.as_slice())?;
     let mut base_words = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+        &ryo_language::DictionaryFactory::new(QuietKit),
         &FrozenDictionary::default(),
     );
     let _empty = base_words.intern(TextBytes::from(&b""[..]));
@@ -100,21 +99,22 @@ where
     }
     let frozen = freeze(base_words);
     Ok(ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+        &ryo_language::DictionaryFactory::new(QuietKit),
         &frozen,
     ))
 }
 
-/// No-op `FileVisit` for tests that only inspect the written `FileTree`.
+/// No-op `ParsedVisitServicePort` for tests that only inspect the written `FileTree`.
 pub(crate) struct NoopVisit;
 
-impl FileVisit for NoopVisit {
-    type Instruments = crate::fixtures::contract::QuietKit;
-    fn visit<F>(
+impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
+    for NoopVisit
+{
+    fn visit<'file>(
         &mut self,
-        _file: ryo_language::FileFacts<'_, crate::fixtures::contract::QuietKit, F>,
+        _file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
     ) where
-        F: ryo_language::FactSource<Instruments = crate::fixtures::contract::QuietKit>,
+        W: 'file,
     {
     }
 }
@@ -128,22 +128,16 @@ pub(crate) fn walked_with<W, V>(
     walk: &W,
     path: &str,
     bytes: &[u8],
-    table: &mut FileTree<crate::fixtures::contract::QuietKit>,
+    table: &mut FileTree<QuietKit>,
     scratch: &mut W::Scratch,
     visit: &mut V,
 ) -> Result<(), WalkError>
 where
-    W: WalkProviderServicePort<Instruments = crate::fixtures::contract::QuietKit>,
-    V: FileVisit<Instruments = crate::fixtures::contract::QuietKit>,
+    W: WalkProviderServicePort<Instruments = QuietKit>,
+    V: ryo_language::ParsedVisitServicePort<W>,
 {
     let mut builder = writer(table, W::KIND_COUNT);
-    ryo_language::walk::factory::new(
-        walk,
-        &mut builder,
-        scratch,
-        &mut ryo_language::file_visit::factory::new(&crate::fixtures::contract::QuietKit, visit),
-    )
-    .walk(WalkRequest {
+    ryo_language::walk::factory::new(walk, &mut builder, scratch, visit).walk(WalkRequest {
         path: SourcePath::from(path),
         file: FileId::from(0_u32),
         source: ByteSlice::from(bytes),
@@ -160,11 +154,11 @@ pub(crate) fn walked<W>(
     walk: &W,
     path: &str,
     bytes: &[u8],
-    table: &mut FileTree<crate::fixtures::contract::QuietKit>,
+    table: &mut FileTree<QuietKit>,
     scratch: &mut W::Scratch,
 ) -> Result<(), WalkError>
 where
-    W: WalkProviderServicePort<Instruments = crate::fixtures::contract::QuietKit>,
+    W: WalkProviderServicePort<Instruments = QuietKit>,
 {
     let mut noop = NoopVisit;
     walked_with(walk, path, bytes, table, scratch, &mut noop)

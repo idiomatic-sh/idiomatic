@@ -199,13 +199,8 @@ where
         },
         unsupported: Flag::Lowered,
     };
-    ryo_language::walk::factory::new(
-        instance,
-        &mut tree,
-        &mut scratch,
-        &mut ryo_language::file_visit::factory::new(&QuietKit, &mut visitor),
-    )
-    .walk(request)?;
+    ryo_language::walk::factory::new(instance, &mut tree, &mut scratch, &mut visitor)
+        .walk(request)?;
     Ok(if visitor.unsupported == Flag::Raised {
         "unsupported"
     } else {
@@ -405,13 +400,8 @@ fn lazy_places() -> Result<&'static str, WalkError> {
             fields: FieldRequest::Wanted,
         };
         let mut writer = ryo_language::writer(&mut tree, Count::from(kind_count_of(&walk)));
-        ryo_language::walk::factory::new(
-            &walk,
-            &mut writer,
-            &mut scratch,
-            &mut ryo_language::file_visit::factory::new(&walk.ports.instruments, &mut visits),
-        )
-        .walk(request)?;
+        ryo_language::walk::factory::new(&walk, &mut writer, &mut scratch, &mut visits)
+            .walk(request)?;
     }
     Ok("one pass per file")
 }

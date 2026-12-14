@@ -1,11 +1,12 @@
 //! Absent-relation proof: a relation the walk does not fill is refused with `AbsenceCause::NotYetRead`.
 
 use super::super::use_case::PythonWalkScratch;
-use crate::fixtures::contract::ColumnSink;
+use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::fixtures::contracts::walk as python_walk;
 use crate::fixtures::walking::{walk_words, walked_with, whole_demand};
 use ryo_language::{
-    AbsenceCause, Dictionary, FactAnswer, FactSource, FileFacts, FileVisit, Relation, WalkError,
+    AbsenceCause, Connection as _, ConnectionService, Dictionary, FactAnswer, FactSource as _,
+    Relation, WalkError,
 };
 
 /// Visitor capturing the `FactAnswer` for a single relation.
@@ -13,19 +14,23 @@ struct AnswerVisitor<'a> {
     /// Relation to query.
     relation: Relation,
     /// Shared words dictionary.
-    words: &'a mut Dictionary<crate::fixtures::contract::QuietKit>,
+    words: &'a mut Dictionary<QuietKit>,
     /// Recorded answer.
     answer: Option<FactAnswer>,
 }
 
-impl FileVisit for AnswerVisitor<'_> {
-    type Instruments = crate::fixtures::contract::QuietKit;
-    fn visit<F>(&mut self, file: FileFacts<'_, crate::fixtures::contract::QuietKit, F>)
-    where
-        F: FactSource<Instruments = crate::fixtures::contract::QuietKit>,
+impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
+    for AnswerVisitor<'_>
+{
+    fn visit<'file>(
+        &mut self,
+        file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
+    ) where
+        W: 'file,
     {
+        let mut facts = ConnectionService.file_source::<W, _>(file.model, &QuietKit);
         let demand = whole_demand(self.relation);
-        self.answer = Some(file.facts.fill(
+        self.answer = Some(facts.fill(
             self.relation,
             &demand,
             self.words,
@@ -38,9 +43,7 @@ impl FileVisit for AnswerVisitor<'_> {
 pub(in super::super) fn check_absent(relation: Relation) -> Result<String, WalkError> {
     let walk = python_walk();
     let (mut table, mut scratch) = (
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-            crate::fixtures::contract::QuietKit,
-        )),
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
         PythonWalkScratch::default(),
     );
     let mut words = walk_words(&walk).map_err(|_err| WalkError::Library)?;

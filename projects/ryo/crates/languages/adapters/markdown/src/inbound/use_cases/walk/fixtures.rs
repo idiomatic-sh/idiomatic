@@ -2,13 +2,13 @@
 
 use crate::domain::file_view::types::MarkdownScratch;
 use crate::domain::syntax::service::kinds;
-use crate::fixtures::contract::ColumnSink;
+use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
-    ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FieldRequest, FileFacts, FileId,
-    FileRelation, FileVisit, Flag, FrozenDictionary, NamedRequest, Relation, SourcePath, WalkError,
-    WalkRequest, writer,
+    ByteSlice, ColumnNumber, ColumnSet, Connection as _, Count, Demand, FactAnswer,
+    FactSource as _, FieldRequest, FileId, FileRelation, Flag, FrozenDictionary, NamedRequest,
+    Relation, SourcePath, WalkError, WalkRequest, writer,
 };
 
 /// Summary of one filled catalog relation.
@@ -41,20 +41,22 @@ struct CaptureFill<'a> {
     summary: Option<FillSummary>,
 }
 
-impl FileVisit for CaptureFill<'_> {
-    type Instruments = crate::fixtures::contract::QuietKit;
-    fn visit<F>(&mut self, file: FileFacts<'_, crate::fixtures::contract::QuietKit, F>)
-    where
-        F: ryo_language::FactSource<Instruments = crate::fixtures::contract::QuietKit>,
+impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
+    for CaptureFill<'_>
+{
+    fn visit<'file>(
+        &mut self,
+        file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
+    ) where
+        W: 'file,
     {
+        let mut facts = ryo_language::ConnectionService.file_source::<W, _>(file.model, &QuietKit);
         let mut words = ryo_language::Dictionaries::layer(
-            &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+            &ryo_language::DictionaryFactory::new(QuietKit),
             &FrozenDictionary::default(),
         );
         let mut sink = ColumnSink::default();
-        let answer = file
-            .facts
-            .fill(self.relation, self.demand, &mut words, &mut sink);
+        let answer = facts.fill(self.relation, self.demand, &mut words, &mut sink);
         let rows = sink.columns.first().map_or(0, Vec::len);
         self.summary = Some(FillSummary {
             answer,
@@ -77,10 +79,7 @@ pub(crate) fn fill_with<W>(
     demand: &Demand,
 ) -> Result<FillSummary, WalkError>
 where
-    W: WalkProviderServicePort<
-            Instruments = crate::fixtures::contract::QuietKit,
-            Scratch = MarkdownScratch,
-        >,
+    W: WalkProviderServicePort<Instruments = QuietKit, Scratch = MarkdownScratch>,
 {
     let request = WalkRequest {
         path,
@@ -89,25 +88,15 @@ where
         fields: FieldRequest::Wanted,
     };
     let mut scratch = MarkdownScratch::default();
-    let mut file_tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-        crate::fixtures::contract::QuietKit,
-    ));
+    let mut file_tree =
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut tree = writer(&mut file_tree, Count::from(kinds().count()));
     let mut visitor = CaptureFill {
         relation,
         demand,
         summary: None,
     };
-    ryo_language::walk::factory::new(
-        walk,
-        &mut tree,
-        &mut scratch,
-        &mut ryo_language::file_visit::factory::new(
-            &crate::fixtures::contract::QuietKit,
-            &mut visitor,
-        ),
-    )
-    .walk(request)?;
+    ryo_language::walk::factory::new(walk, &mut tree, &mut scratch, &mut visitor).walk(request)?;
     visitor.summary.ok_or(WalkError::Unsupported)
 }
 
@@ -119,14 +108,18 @@ pub(crate) struct UnsupportedNamedVisitor {
     pub(crate) unsupported: Flag,
 }
 
-impl FileVisit for UnsupportedNamedVisitor {
-    type Instruments = crate::fixtures::contract::QuietKit;
-    fn visit<F>(&mut self, file: FileFacts<'_, crate::fixtures::contract::QuietKit, F>)
-    where
-        F: ryo_language::FactSource<Instruments = crate::fixtures::contract::QuietKit>,
+impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
+    for UnsupportedNamedVisitor
+{
+    fn visit<'file>(
+        &mut self,
+        file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
+    ) where
+        W: 'file,
     {
+        let mut facts = ryo_language::ConnectionService.file_source::<W, _>(file.model, &QuietKit);
         let mut words = ryo_language::Dictionaries::layer(
-            &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+            &ryo_language::DictionaryFactory::new(QuietKit),
             &FrozenDictionary::default(),
         );
         let mut sink = ColumnSink::default();
@@ -135,7 +128,7 @@ impl FileVisit for UnsupportedNamedVisitor {
             relations: &relations,
             words: &mut words,
         };
-        let answers = file.facts.named(named_req, &mut [&mut sink]);
+        let answers = facts.named(named_req, &mut [&mut sink]);
         if matches!(answers.as_slice(), [Err(WalkError::Unsupported)]) {
             self.unsupported = Flag::Raised;
         }

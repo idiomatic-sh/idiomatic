@@ -81,7 +81,7 @@ where
     }
 }
 
-/// Bridges `FileVisit::visit` from `WalkUseCase::walk` to `NumberedConsumer::consume`.
+/// Bridges `ParsedVisitServicePort::visit` from `WalkUseCase::walk` to `NumberedConsumer::consume`.
 pub(super) struct Lend<'a, W, I, D, C>
 where
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
@@ -107,7 +107,7 @@ where
     pub consume: &'a mut C,
     /// Element count recorded for `language.walk` measurement.
     pub elements: CountAmount,
-    /// Number of times `FileVisit::visit` was invoked during this walk.
+    /// Number of times `ParsedVisitServicePort::visit` was invoked during this walk.
     pub visits: Count,
 }
 

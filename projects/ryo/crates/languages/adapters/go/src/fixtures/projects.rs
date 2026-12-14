@@ -3,16 +3,17 @@
 //! relation is read only in part.
 
 use crate::domain::links::types::Linked;
+use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::{project, walk};
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::walk::interface::{WalkProviderServicePort as _, WalkUseCase as _};
 use ryo_language::{
-    AnalyzedSourceRow, ByteSlice, Bytes, FactSource, FieldRequest, FileFacts, FileId,
-    FilePackageRow, FilePath, FileVisit, Flag, GivenProjectInventory, ManifestDiagnosticRow,
-    ManifestFile, ManifestInput, ManifestItem, ManifestText, Missing, ObservedEntries,
-    PackageDependencyRow, ProjectRequest, ProjectSearchScope, Relation, ReportText, Repository,
-    RootPath, Rows, SourceDependencyRow, SourcePath, Symbol, SymbolTable as _, SymbolTableService,
-    SymbolText, Symbols, WorkspaceMemberRow,
+    AnalyzedSourceRow, ByteSlice, Bytes, Connection as _, FactSource as _, FieldRequest, FileId,
+    FilePackageRow, FilePath, Flag, GivenProjectInventory, ManifestDiagnosticRow, ManifestFile,
+    ManifestInput, ManifestItem, ManifestText, Missing, ObservedEntries, PackageDependencyRow,
+    ProjectRequest, ProjectSearchScope, Relation, ReportText, Repository, RootPath, Rows,
+    SourceDependencyRow, SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText,
+    Symbols, WorkspaceMemberRow,
 };
 
 /// What an item wrote for a repository.
@@ -185,13 +186,17 @@ struct NoteCapture {
     notes: Bytes,
 }
 
-impl FileVisit for NoteCapture {
-    type Instruments = crate::fixtures::contract::QuietKit;
-    fn visit<F>(&mut self, file: FileFacts<'_, crate::fixtures::contract::QuietKit, F>)
-    where
-        F: FactSource<Instruments = crate::fixtures::contract::QuietKit>,
+impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
+    for NoteCapture
+{
+    fn visit<'file>(
+        &mut self,
+        file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
+    ) where
+        W: 'file,
     {
-        file.facts.notes(file.tree, file.source, &mut self.notes);
+        let mut facts = ryo_language::ConnectionService.file_source::<W, _>(file.model, &QuietKit);
+        facts.notes(file.tree, file.request.source, &mut self.notes);
     }
 }
 
@@ -203,9 +208,8 @@ pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
         return Bytes::default();
     }
     let mut scratch = crate::inbound::use_cases::walk::use_case::GoScratch::default();
-    let mut file_tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-        crate::fixtures::contract::QuietKit,
-    ));
+    let mut file_tree =
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut tree = ryo_language::writer(
         &mut file_tree,
         ryo_language::count_from_le_bytes(
@@ -223,13 +227,8 @@ pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
         source: ByteSlice::from(text.as_bytes()),
         fields: FieldRequest::Unwanted,
     };
-    let result = ryo_language::walk::factory::new(
-        &walker,
-        &mut tree,
-        &mut scratch,
-        &mut ryo_language::file_visit::factory::new(&walker.ports.instruments, &mut capture),
-    )
-    .walk(request);
+    let result = ryo_language::walk::factory::new(&walker, &mut tree, &mut scratch, &mut capture)
+        .walk(request);
     match result {
         Ok(()) => capture.notes,
         Err(_) => Bytes::default(),
@@ -246,7 +245,7 @@ pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
 pub(crate) fn reading<Item>(files: &'static [(&'static str, &'static str)]) -> Reading
 where
     <Item::Relation as ryo_language::RelationsItem>::Row: Show,
-    Item: ManifestItem<crate::fixtures::contract::QuietKit, Derived = Linked>,
+    Item: ManifestItem<QuietKit, Derived = Linked>,
     ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
 {
     let wanted = [Relation::SourceDependency, Relation::AnalyzedSource];
@@ -260,7 +259,7 @@ pub(crate) fn read_requested<Item>(
 ) -> Reading
 where
     <Item::Relation as ryo_language::RelationsItem>::Row: Show,
-    Item: ManifestItem<crate::fixtures::contract::QuietKit, Derived = Linked>,
+    Item: ManifestItem<QuietKit, Derived = Linked>,
     ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
 {
     let mut sorted: Vec<(&str, &str)> = files.to_vec();
@@ -315,7 +314,7 @@ where
         causes: Vec::new(),
     };
     (Item::READER.read)(
-        &crate::fixtures::contract::QuietKit,
+        &QuietKit,
         &ManifestInput {
             request: &request,
             derived: &resolved.derived,

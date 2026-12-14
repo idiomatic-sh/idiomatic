@@ -169,16 +169,8 @@ where
         unknown,
         unsupported: Flag::Lowered,
     };
-    ryo_language::walk::factory::new(
-        instance,
-        &mut tree,
-        &mut scratch,
-        &mut ryo_language::file_visit::factory::new(
-            &crate::fixtures::contract::QuietKit,
-            &mut visitor,
-        ),
-    )
-    .walk(request)?;
+    ryo_language::walk::factory::new(instance, &mut tree, &mut scratch, &mut visitor)
+        .walk(request)?;
     if visitor.unsupported == Flag::Raised {
         Ok("unsupported")
     } else {

@@ -10,8 +10,8 @@ use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
-    AbsenceCause, ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FactSource,
-    FieldRequest, FileFacts, FileId, FileRelation, FileVisit, Flag, Instruments, MeasurementCount,
+    AbsenceCause, ByteSlice, ColumnNumber, ColumnSet, Connection as _, Count, Demand, FactAnswer,
+    FactSource as _, FieldRequest, FileId, FileRelation, Flag, Instruments, MeasurementCount,
     NamedRequest, OutcomeName, PointName, Relation, SourcePath, SourceWords, WalkError,
     WalkRequest,
 };
@@ -139,6 +139,8 @@ pub(crate) struct FillSummary {
 
 /// Visitor recording a relation fill's `FactAnswer` and row count.
 pub(crate) struct DemandVisitor<I> {
+    /// Instruments selected for the worker.
+    kit: I,
     /// Worker words selected by the fixture.
     words: ryo_language::Dictionary<I>,
     /// Relation to request during the visit.
@@ -153,16 +155,18 @@ pub(crate) struct DemandVisitor<I> {
     pub(crate) column_count: Count,
 }
 
-impl<I: Instruments> FileVisit for DemandVisitor<I> {
-    type Instruments = I;
-    fn visit<F>(&mut self, file: FileFacts<'_, I, F>)
-    where
-        F: FactSource<Instruments = I>,
+impl<I: Instruments, W: ryo_language::Fillers<Instruments = I>>
+    ryo_language::ParsedVisitServicePort<W> for DemandVisitor<I>
+{
+    fn visit<'file>(
+        &mut self,
+        file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
+    ) where
+        W: 'file,
     {
+        let mut facts = ryo_language::ConnectionService.file_source::<W, _>(file.model, &self.kit);
         let mut sink = ColumnSink::default();
-        let answer = file
-            .facts
-            .fill(self.relation, &self.demand, &mut self.words, &mut sink);
+        let answer = facts.fill(self.relation, &self.demand, &mut self.words, &mut sink);
         self.answer = Some(answer);
         self.column_count = Count::from(sink.columns.len());
         self.row_count = Count::from(sink.columns.first().map_or(0, Vec::len));
@@ -205,6 +209,7 @@ impl<'a, W: WalkProviderServicePort<Instruments = I>, I: Instruments> FillProbe<
         let mut scratch = W::Scratch::default();
         let mut tree = ryo_language::writer(&mut self.tree, W::KIND_COUNT);
         let mut visitor = DemandVisitor {
+            kit: self.kit,
             words: self.words,
             relation,
             demand,
@@ -218,13 +223,8 @@ impl<'a, W: WalkProviderServicePort<Instruments = I>, I: Instruments> FillProbe<
             source: ByteSlice::from(source.0),
             fields: FieldRequest::Wanted,
         };
-        ryo_language::walk::factory::new(
-            self.walk,
-            &mut tree,
-            &mut scratch,
-            &mut ryo_language::file_visit::factory::new(&self.kit, &mut visitor),
-        )
-        .walk(request)?;
+        ryo_language::walk::factory::new(self.walk, &mut tree, &mut scratch, &mut visitor)
+            .walk(request)?;
         let answer = visitor
             .answer
             .unwrap_or(FactAnswer::Refused(AbsenceCause::NotYetRead));
@@ -243,18 +243,22 @@ pub(crate) struct UnsupportedNamedVisitor {
     pub(crate) unsupported: Flag,
 }
 
-impl FileVisit for UnsupportedNamedVisitor {
-    type Instruments = QuietKit;
-    fn visit<F>(&mut self, file: FileFacts<'_, QuietKit, F>)
-    where
-        F: FactSource<Instruments = QuietKit>,
+impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
+    for UnsupportedNamedVisitor
+{
+    fn visit<'file>(
+        &mut self,
+        file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
+    ) where
+        W: 'file,
     {
+        let mut facts = ryo_language::ConnectionService.file_source::<W, _>(file.model, &QuietKit);
         let mut words = ryo_language::Dictionaries::layer(
             &ryo_language::DictionaryFactory::new(QuietKit),
             &ryo_language::FrozenDictionary::default(),
         );
         let mut sink = ColumnSink::default();
-        let results = file.facts.named(
+        let results = facts.named(
             NamedRequest {
                 relations: &[&self.unknown],
                 words: &mut words,

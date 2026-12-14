@@ -1,6 +1,5 @@
-//! Walked file handoff contract and lent `FileFacts` payload.
+//! The typed, borrowed file passed to a walk visitor.
 
-pub mod factory;
 pub mod interface;
 pub mod types;
 #[cfg(test)]

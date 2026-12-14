@@ -1,7 +1,5 @@
 //! `ConnectionService`, `FileSource`, and `link!`.
 
-use super::concepts::file_visit::interface::{FileVisit, ParsedVisitServicePort};
-use super::concepts::file_visit::types::{FileFacts, ParsedFile};
 use super::concepts::filler_writer::types::FillResult;
 use super::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoint};
 use super::constants::UNRENDERED_LANGUAGE_REASON;
@@ -46,56 +44,6 @@ impl<W: Fillers + ?Sized> SyntaxRenderer<W> for NoSyntaxRenderer {
     }
 }
 
-/// Connect a provider's borrowed model to the reader's recorder and consumer.
-pub(crate) struct ParsedVisitService<'a, I, V> {
-    /// Recorder selected when the reader was linked.
-    instruments: &'a I,
-    /// Consumer borrowing the file for this visit only.
-    consumer: &'a mut V,
-}
-
-impl<I, V> core::fmt::Debug for ParsedVisitService<'_, I, V> {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct(stringify!(ParsedVisitService))
-            .finish_non_exhaustive()
-    }
-}
-
-impl<'a, I, V> ParsedVisitService<'a, I, V> {
-    /// Bind the recorder and downstream visitor before parsing starts.
-    #[must_use = "pass this visitor to the scoped walk"]
-    pub(crate) const fn new(instruments: &'a I, consumer: &'a mut V) -> Self {
-        Self {
-            instruments,
-            consumer,
-        }
-    }
-}
-
-impl<W, I, V> ParsedVisitServicePort<W> for ParsedVisitService<'_, I, V>
-where
-    W: Fillers<Instruments = I>,
-    I: Instruments,
-    V: FileVisit<Instruments = I>,
-{
-    fn visit<'file>(&mut self, file: ParsedFile<'file, W::Instruments, &mut W::File<'file>>)
-    where
-        W: 'file,
-    {
-        let mut facts = FileSource::<W, I> {
-            file: file.model,
-            instruments: self.instruments,
-        };
-        self.consumer.visit(FileFacts {
-            tree: file.tree,
-            source: file.request.source,
-            path: file.request.path,
-            file: file.request.file,
-            facts: &mut facts,
-        });
-    }
-}
-
 impl Connection for ConnectionService {
     fn file_source<'a, 'f, W, I>(
         &self,
@@ -107,7 +55,7 @@ impl Connection for ConnectionService {
         I: Instruments,
         'f: 'a,
     {
-        FileSource::<W, I> { file, instruments }
+        FileSource::<W, I>::new(file, instruments)
     }
 
     fn fixed(&self, names: &FixedNames, word: FixedWord) -> TextId {
@@ -188,7 +136,7 @@ impl Connection for ConnectionService {
 }
 
 /// Concrete `FactSource` lent by `Connection::file_source`.
-struct FileSource<'a, 'f, W, I>
+pub(crate) struct FileSource<'a, 'f, W, I>
 where
     W: Fillers<Instruments = I>,
     'f: 'a,
@@ -197,6 +145,17 @@ where
     file: &'a mut W::File<'f>,
     /// Measuring kit held by the language walk.
     instruments: &'a I,
+}
+
+impl<'a, 'f: 'a, W, I> FileSource<'a, 'f, W, I>
+where
+    W: Fillers<Instruments = I>,
+    I: Instruments,
+{
+    /// Bind only this model to the registered reader for the duration of its visit.
+    pub(crate) const fn new(file: &'a mut W::File<'f>, instruments: &'a I) -> Self {
+        Self { file, instruments }
+    }
 }
 
 /// Emits one monomorphized `Fillers` dispatch arm for a `Filled` catalog relation.

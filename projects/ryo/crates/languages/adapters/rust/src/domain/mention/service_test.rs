@@ -14,7 +14,7 @@ use crate::fixtures::decode::Cell;
 use crate::inbound::use_cases::walk::fixtures::CountingKit;
 use ryo_language::walk::interface::WalkUseCase as _;
 use ryo_language::{
-    ByteSlice, CellKind, FactSource, FieldRequest, FileFacts, FileId, FileRows, FileVisit,
+    ByteSlice, CellKind, Connection as _, FactSource as _, FieldRequest, FileId, FileRows,
     NamedRequest, SourcePath, WalkRequest,
 };
 use std::sync::atomic::Ordering;
@@ -49,6 +49,8 @@ const EXPECTED: &[MentionExpectedRow] = &[
 
 /// Visitor invoking `FactSource::named` for `&MENTION`.
 struct MentionVisitor<'a, D> {
+    /// Instruments from the walk under test.
+    kit: &'a CountingKit,
     /// Dictionary for this file's named relation.
     dictionaries: D,
     /// Source bytes being walked.
@@ -65,17 +67,23 @@ struct MentionVisitor<'a, D> {
     complete: bool,
 }
 
-impl<D: ryo_language::Dictionaries<Instruments = CountingKit>> FileVisit for MentionVisitor<'_, D> {
-    type Instruments = CountingKit;
-    fn visit<F>(&mut self, file: FileFacts<'_, CountingKit, F>)
-    where
-        F: FactSource<Instruments = CountingKit>,
+impl<
+    D: ryo_language::Dictionaries<Instruments = CountingKit>,
+    W: ryo_language::Fillers<Instruments = CountingKit>,
+> ryo_language::ParsedVisitServicePort<W> for MentionVisitor<'_, D>
+{
+    fn visit<'file>(
+        &mut self,
+        file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
+    ) where
+        W: 'file,
     {
+        let mut facts = ryo_language::ConnectionService.file_source::<W, _>(file.model, self.kit);
         let mut words = self
             .dictionaries
             .layer(&ryo_language::FrozenDictionary::default());
         let mut sink = ColumnSink::default();
-        let results = file.facts.named(
+        let results = facts.named(
             NamedRequest {
                 relations: &[&MENTION],
                 words: &mut words,
@@ -110,6 +118,7 @@ fn run_mention(shown: &str, source: &str) -> (bool, usize, Vec<Vec<Cell>>) {
         ryo_language::count_from_le_bytes(kinds().count().to_le_bytes()),
     );
     let mut visitor = MentionVisitor {
+        kit: &instance.ports.instruments,
         dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
         source: source.as_bytes(),
         shown,
@@ -118,13 +127,9 @@ fn run_mention(shown: &str, source: &str) -> (bool, usize, Vec<Vec<Cell>>) {
         columns: 0,
         complete: false,
     };
-    let walk_res = ryo_language::walk::factory::new(
-        &instance,
-        &mut tree,
-        &mut scratch,
-        &mut ryo_language::file_visit::factory::new(&instance.ports.instruments, &mut visitor),
-    )
-    .walk(request);
+    let walk_res =
+        ryo_language::walk::factory::new(&instance, &mut tree, &mut scratch, &mut visitor)
+            .walk(request);
     assert_eq!(walk_res, Ok(()));
     assert_eq!(kit.enters.load(Ordering::Relaxed), 1);
     assert_eq!(kit.leaves.load(Ordering::Relaxed), 1);

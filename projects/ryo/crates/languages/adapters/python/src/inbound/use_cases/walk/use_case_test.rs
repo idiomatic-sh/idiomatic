@@ -17,9 +17,9 @@ use crate::fixtures::walking::walked_with;
 use crate::outbound::syntax::fixtures::library::fixture_sources;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
-    ByteSlice, Count, FactSource, FieldRequest, FileFacts, FileId, FileVisit, KindBits,
-    LanguageNaming, NoteRequest, Offset, Relation, SourcePath, TreeRead as _, VisitRequest,
-    WalkError, WalkRequest, WordRequest, writer,
+    ByteSlice, Connection as _, ConnectionService, Count, FactSource as _, FieldRequest, FileId,
+    KindBits, LanguageNaming, NoteRequest, Offset, Relation, SourcePath, TreeRead as _,
+    VisitRequest, WalkError, WalkRequest, WordRequest, writer,
 };
 
 /// Input variants exercised by the `walk` use case case table.
@@ -35,7 +35,7 @@ enum Given {
     Names,
     /// Walking a file at the given path.
     Path(&'static str),
-    /// File numbering propagated to the lent `FileFacts`.
+    /// File numbering propagated to the lent `ParsedFile`.
     Numbered(FileId),
     /// Direct walk parity against `ryo_python::factory::new`.
     Linked,
@@ -344,11 +344,14 @@ struct LawChecker<'a> {
 
 use std::fmt::Write as _;
 
-impl FileVisit for LawChecker<'_> {
-    type Instruments = QuietKit;
-    fn visit<F>(&mut self, file: FileFacts<'_, QuietKit, F>)
-    where
-        F: FactSource<Instruments = QuietKit>,
+impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
+    for LawChecker<'_>
+{
+    fn visit<'file>(
+        &mut self,
+        file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
+    ) where
+        W: 'file,
     {
         self.found.clear();
         for law in broken_laws(file.tree, self.kinds, self.length)
@@ -475,13 +478,16 @@ where
 /// Captures the `FileId` lent during a walk.
 struct Numbering(Option<FileId>);
 
-impl FileVisit for Numbering {
-    type Instruments = QuietKit;
-    fn visit<F>(&mut self, file: FileFacts<'_, QuietKit, F>)
-    where
-        F: FactSource<Instruments = QuietKit>,
+impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
+    for Numbering
+{
+    fn visit<'file>(
+        &mut self,
+        file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
+    ) where
+        W: 'file,
     {
-        self.0 = Some(file.file);
+        self.0 = Some(file.request.file);
     }
 }
 
@@ -499,7 +505,7 @@ where
         walk,
         &mut tree_writer,
         &mut W::Scratch::default(),
-        &mut ryo_language::file_visit::factory::new(&QuietKit, &mut numbering),
+        &mut numbering,
     )
     .walk(WalkRequest {
         path: SourcePath::from("module.py"),
@@ -534,7 +540,7 @@ where
         walk,
         &mut tree_writer,
         &mut W::Scratch::default(),
-        &mut ryo_language::file_visit::factory::new(&QuietKit, &mut numbering),
+        &mut numbering,
     )
     .walk(request)?;
     let connection = match crate::fixtures::contracts::linked() {
@@ -595,13 +601,17 @@ fn check_non_eager_completeness() -> Result<Value, Failure> {
 
     struct CompletenessProbe(Option<FillCompleteness>);
 
-    impl FileVisit for CompletenessProbe {
-        type Instruments = QuietKit;
-        fn visit<F>(&mut self, file: FileFacts<'_, QuietKit, F>)
-        where
-            F: FactSource<Instruments = QuietKit>,
+    impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisitServicePort<W>
+        for CompletenessProbe
+    {
+        fn visit<'file>(
+            &mut self,
+            file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
+        ) where
+            W: 'file,
         {
-            self.0 = Some(file.facts.fills_are_complete());
+            let facts = ConnectionService.file_source::<W, _>(file.model, &QuietKit);
+            self.0 = Some(facts.fills_are_complete());
         }
     }
 
