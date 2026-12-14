@@ -4,7 +4,9 @@ query = '''
 let modules = select id, file, span from "syntax-tree" where kind = "module";
 let bodies = select id from "syntax-tree" where kind = "item-list";
 let inline = select e.parent as id from "syntax-child" as e join bodies as b on e.child = b.id;
-let failures = select m.file as file, m.span as span from modules as m join inline as i on m.id = i.id;
+let redirected = select declaration as id from "decorates" where target = "path" or (target = "cfg_attr" and matches(arguments, "\bpath\s*="));
+let bypassed = union(left=inline, right=redirected);
+let failures = select m.file as file, m.span as span from modules as m join bypassed as i on m.id = i.id;
 emit failures subject "file" key("span");
 '''
 
@@ -33,3 +35,21 @@ mod paths;
 mod comment { include!("../../tests/fixtures/relations/comment/expected.rs"); }
 '''
 then.findings = [{ path = "src/fixtures/relations.rs", line = 2 }]
+
+[[scenarios]]
+id = "redirected"
+scenario = "A path attribute cannot redirect a module around its checked include."
+given.files.'src/fixtures/relations.rs' = '''
+#[path = "../../tests/fixtures/relations/other/expected.rs"]
+mod comment;
+'''
+then.findings = [{ path = "src/fixtures/relations.rs", line = 1 }]
+
+[[scenarios]]
+id = "conditional"
+scenario = "A conditional path cannot substitute another answer in one build."
+given.files.'src/fixtures/relations.rs' = '''
+#[cfg_attr(test, path = "other.rs")]
+mod comment;
+'''
+then.findings = [{ path = "src/fixtures/relations.rs", line = 1 }]
