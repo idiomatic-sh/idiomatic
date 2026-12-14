@@ -318,67 +318,137 @@ fn succeeds() {
     run(CASES, Word::Succeeds, subject);
 }
 
+/// Count the four package passes on the kit selected by the production project factory.
+#[derive(Clone, Debug, Default)]
+struct ProjectKit(std::sync::Arc<[std::sync::atomic::AtomicUsize; 4]>);
+
+impl ProjectKit {
+    fn take_calls(&self) -> [usize; 4] {
+        self.0
+            .each_ref()
+            .map(|count| count.swap(0, std::sync::atomic::Ordering::SeqCst))
+    }
+}
+
+impl ryo_language::Instruments for ProjectKit {
+    type Start = ();
+
+    fn enter(&self, point: ryo_language::PointName) {
+        let points = [
+            "ryo_python::domain::dependencies::service::DependencyReader.wirings_in",
+            "ryo_python::domain::packages::service::PackageReader.holdings_in",
+            "ryo_python::domain::packages::service::PackageReader.placed_in",
+            "ryo_python::domain::patterns::service::WorkspaceMatcher.members_of",
+        ];
+        for (name, calls) in points.into_iter().zip(self.0.iter()) {
+            if ryo_language::PointName::from(name) == point {
+                let _previous = calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+    }
+
+    fn leave(&self, _start: Self::Start, _counts: &[ryo_language::MeasurementCount]) {}
+    fn outcome(&self, _point: ryo_language::PointName, _outcome: ryo_language::OutcomeName) {}
+}
+
 #[test]
 fn package_rows_follow_current_files_and_demand() -> Result<(), ProjectError> {
-    use crate::domain::packages::types::FilePlacement;
-    use ryo_language::FileId;
-    let project = fixtures::support::pep_contract();
-    let manifests = [ManifestFile {
-        path: FilePath::from("pyproject.toml".to_owned()),
-        text: ManifestText::from("[project]\nname = 'app'\ndependencies = ['requests']".to_owned()),
-    }];
-    let first = [FilePath::from("pyproject.toml".to_owned())];
-    let second = ["app.py", "pyproject.toml"].map(|path| FilePath::from(path.to_owned()));
-    let request = ProjectRequest {
-        search_scope: &ProjectSearchScope::default(),
-        given_inventory: &GivenProjectInventory::default(),
-        observed_entries: &ObservedEntries::default(),
-        repository: Repository::Disk,
-        root: &RootPath::from(String::new()),
-        manifests: &manifests,
-        files: &first,
-        notes: &[ByteSlice::from(&[][..])],
-        wanted: &[Relation::PackageDependency],
+    use crate::domain::packages::types::{FilePlacement, WorkspaceMembership};
+    use crate::fixtures::contract::QuietKit;
+    use ryo_language::{FileId, ProjectInputsServicePort as _};
+
+    let kit = ProjectKit::default();
+    let project = crate::factory::build_project(
+        kit.clone(),
+        ryo_language::ProjectDependencies {
+            files: ryo_language::factory::new(QuietKit).files(),
+            context: ryo_language::factory::new(QuietKit).context(),
+        },
+    );
+    let manifests = [
+        ManifestFile {
+            path: FilePath::from("lib/pyproject.toml".to_owned()),
+            text: ManifestText::from("[project]\nname = 'lib'".to_owned()),
+        },
+        ManifestFile {
+            path: FilePath::from("pyproject.toml".to_owned()),
+            text: ManifestText::from("[project]\nname = 'app'\ndependencies = ['lib']\n[tool.uv.workspace]\nmembers = ['lib']".to_owned()),
+        },
+    ];
+    let resolve = |files: &[FilePath], wanted: &[Relation]| {
+        project.resolve(&ProjectRequest {
+            search_scope: &ProjectSearchScope::default(),
+            given_inventory: &GivenProjectInventory::default(),
+            observed_entries: &ObservedEntries::default(),
+            repository: Repository::Disk,
+            root: &RootPath::from(String::new()),
+            manifests: &manifests,
+            files,
+            notes: &vec![ByteSlice::from(&[][..]); files.len()],
+            wanted,
+        })
     };
-    let initial = project.resolve(&request)?.derived;
+    let first =
+        ["lib/pyproject.toml", "pyproject.toml"].map(|path| FilePath::from(path.to_owned()));
+    let second = ["app.py", "lib/pyproject.toml", "pyproject.toml"]
+        .map(|path| FilePath::from(path.to_owned()));
+    let initial = resolve(&first, &[Relation::PackageDependency])?.derived;
     assert_eq!(initial.placements.rows, vec![]);
+    assert_eq!(initial.holdings.rows, vec![]);
     assert_eq!(
         initial
             .wirings
             .rows
             .iter()
-            .map(|row| row.source)
+            .map(|row| (row.source, row.target))
             .collect::<Vec<_>>(),
-        vec![FileId::from(0)]
+        vec![(FileId::from(1), FileId::from(0))]
     );
-    let next = project
-        .resolve(&ProjectRequest {
-            files: &second,
-            notes: &[ByteSlice::from(&[][..]); 2],
-            wanted: &[Relation::PackageDependency, Relation::FilePackage],
-            ..request
-        })?
-        .derived;
+    assert_eq!(kit.take_calls(), [1, 0, 0, 1]);
+
+    let next = resolve(
+        &second,
+        &[Relation::PackageDependency, Relation::WorkspaceMember],
+    )?
+    .derived;
     assert_eq!(
         next.wirings
             .rows
             .iter()
-            .map(|row| row.source)
+            .map(|row| (row.source, row.target))
             .collect::<Vec<_>>(),
-        vec![FileId::from(1)]
+        vec![(FileId::from(2), FileId::from(1))]
     );
+    assert_eq!(next.placements.rows, vec![]);
     assert_eq!(
-        next.placements.rows,
+        next.holdings.rows,
+        vec![WorkspaceMembership {
+            workspace: FileId::from(2),
+            package: FileId::from(1)
+        }]
+    );
+    assert_eq!(kit.take_calls(), [1, 1, 0, 2]);
+
+    let ownership = resolve(&second, &[Relation::FilePackage])?.derived;
+    assert_eq!(ownership.wirings.rows, vec![]);
+    assert_eq!(ownership.holdings.rows, vec![]);
+    assert_eq!(
+        ownership.placements.rows,
         vec![
             FilePlacement {
                 path: FileId::from(0),
-                package: FileId::from(1)
+                package: FileId::from(2)
             },
             FilePlacement {
                 path: FileId::from(1),
                 package: FileId::from(1)
+            },
+            FilePlacement {
+                path: FileId::from(2),
+                package: FileId::from(2)
             }
         ]
     );
+    assert_eq!(kit.take_calls(), [0, 0, 1, 0]);
     Ok(())
 }

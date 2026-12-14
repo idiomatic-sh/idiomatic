@@ -1,4 +1,6 @@
-//! Resolve Python packages from the supplied manifest data.
+//! Resolve package ownership and read Python requirements.
+//! PEP 503 normalization lowercases names and collapses each run of `-`, `_` and `.` to one `-`.
+//! In a PEP 508 requirement such as `name[extras] (>=1) ; marker`, keep the original name and marker alongside the normalized name.
 
 use super::constants::{
     CAUSE_SEPARATOR, DIRECT, FILE_SCHEME, GIT_SCHEME, JOINER, MARKER, NO_MARKER, PARTS, ROOT, UP,

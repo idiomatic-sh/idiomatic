@@ -1,4 +1,5 @@
-//! Resolve Python patterns from the supplied manifest data.
+//! Match workspace globs against relative directories. Within one path component, `*` matches
+//! any run of characters and `?` matches one character. A `**` component matches zero or more components.
 
 use super::interface::PatternsServicePort;
 
