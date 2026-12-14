@@ -27,6 +27,17 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Give typed operator calls public owners for their inputs · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [9d4bb821e](https://github.com/idiomatic-sh/idiomatic/commit/9d4bb821e) on [#938](https://github.com/idiomatic-sh/idiomatic/pull/938). The steps and operands concepts now own the shared graph positions and authored operands. The catalog owns SelectArguments and OperatorName. RegexReason is part of the comparison vocabulary. Construction, representation and dispatch are unchanged. |
+| Compatibility | All 265 capitalized names in the explicit root reexports remain. The new steps and operands paths cover 28 previously exported types. Secondary paths through prepare::types and operator_catalog::types for forwarded data have changed. Import from the defining concept instead. Removing root forwarding is still open. |
+| Review | Opus reviewed both revisions. A separate rustc caller accepted StepInputs, SourceOrdinal, StepNumber and SelectArguments and rejected FileDomain, ItemStorage and NodeAddress with E0603. All three storage details remain crate-private. The public README example tests lookup and preserves the order of two nonconsecutive input steps. |
+| Local | Formatting, strict all-target and all-feature operator Clippy, 664 unit tests, seven allocation tests, 17 integration tests and 24 doctests passed. The inventory retained all 1,590 component and capture pairs and 3,672 positive measurements. |
+| Workspace | TM found 9,360 violations (113 net cleared since #938, 5,891 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 114 findings and added 1. Suppressions moved from 40 to 40. All 107 cleared contract ownership findings and six public surface findings were in operators. One existing length diagnostic changed when the import lines moved. No new rule or suppression was introduced. |
+| Remote | [#938](https://github.com/idiomatic-sh/idiomatic/actions/runs/49361094685) passed its root check and started Ryo CI. Verify this head separately. |
+
 ### Borrow operator arguments through 34 member factories · 2026-12-14
 
 | Evidence | Result |
