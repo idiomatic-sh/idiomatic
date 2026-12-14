@@ -35,30 +35,32 @@ fn check(service: &impl SyntaxRowsServicePort) {
         Relation, TextId,
     };
 
-    let empty = crate::scripted_tree!(SourceFile {});
-    let (elements, mut symbols, text) = table_of(&empty);
-    let mut file = FileParts {
-        tree: Tree {
-            elements: &elements,
-            source: ByteSlice::from(text.as_bytes()),
-            file: FileId::from(0_u32),
-        },
-        symbols: &mut symbols,
-        model: &mut ReadIndexes::default(),
-    };
-    let mut words = DictionaryFactory::new(QuietKit).layer(&FrozenDictionary::default());
-    assert_eq!(
-        service
-            .comment_rows((&mut file).into(), &mut words)
-            .collect::<Vec<_>>(),
-        []
-    );
-    assert_eq!(
-        service
-            .syntax_error_rows(file, &mut words)
-            .collect::<Vec<_>>(),
-        []
-    );
+    {
+        let empty = crate::scripted_tree!(SourceFile {});
+        let (elements, mut symbols, text) = table_of(&empty);
+        let mut file = FileParts {
+            tree: Tree {
+                elements: &elements,
+                source: ByteSlice::from(text.as_bytes()),
+                file: FileId::from(0_u32),
+            },
+            symbols: &mut symbols,
+            model: &mut ReadIndexes::default(),
+        };
+        let mut words = DictionaryFactory::new(QuietKit).layer(&FrozenDictionary::default());
+        assert_eq!(
+            service
+                .comment_rows((&mut file).into(), &mut words)
+                .collect::<Vec<_>>(),
+            []
+        );
+        assert_eq!(
+            service
+                .syntax_error_rows(file, &mut words)
+                .collect::<Vec<_>>(),
+            []
+        );
+    }
     for (raw, body, doc) in [
         ("////", "//", false),
         ("/*** plain */", "** plain ", false),
