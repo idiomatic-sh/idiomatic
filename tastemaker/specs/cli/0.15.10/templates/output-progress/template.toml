@@ -1,6 +1,7 @@
 description = "A command line's progress line: each `progress` event its services emit, drawn as one indicatif line on stderr when stderr is a terminal."
 why = "Says what a long command is doing while it works. Services emit `tracing::info!(target: \"progress\",..)` where a step starts, needing no port; the `timings` module installs this layer, which exists only on a terminal and never under `--quiet`, and `settle` clears the line before any answer, error or planned change."
 content = '''
+{% if present["output-render"] | default(false) -%}
 {% if scaffold | default(false) -%}
 //! Terminal progress.
 #[cfg(test)]
@@ -13,8 +14,8 @@ pub fn settle() {
     compile_error!("TM: clear active progress before writing an answer");
 }
 {% else -%}
-{% if present["output-render"] | default(false) -%}
 //! Injected stderr progress slot without process-global state.
+{% endif -%}
 {% else -%}
 //! One line of progress on stderr while a long command works (clig.dev, Robustness): each
 //! event a service emits with the target `progress`
@@ -42,6 +43,9 @@ pub fn layer<S>() -> Option<impl tracing_subscriber::Layer<S>>
 where
     S: tracing::Subscriber + for<'span> tracing_subscriber::registry::LookupSpan<'span>,
 {
+{%- if scaffold | default(false) %}
+    compile_error!("TM: observe progress on interactive stderr unless quiet")
+{%- else %}
     use std::io::IsTerminal as _;
     let drawn = std::io::stderr().is_terminal()
         && !QUIET.load(std::sync::atomic::Ordering::Relaxed);
@@ -52,6 +56,7 @@ where
                 .with_target("progress", tracing::Level::INFO),
         )
     })
+{%- endif %}
 }
 
 /// Draws each `progress` event's message as the progress line.
@@ -63,6 +68,9 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Progress {
         event: &tracing::Event<'_>,
         _context: tracing_subscriber::layer::Context<'_, S>,
     ) {
+{%- if scaffold | default(false) %}
+        compile_error!("TM: display the current progress message")
+{%- else %}
         let mut message = Message::default();
         event.record(&mut message);
         PROGRESS
@@ -74,6 +82,7 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Progress {
                 line
             })
             .set_message(message.0);
+{%- endif %}
     }
 }
 
@@ -83,15 +92,22 @@ struct Message(String);
 
 impl tracing::field::Visit for Message {
     fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+{%- if scaffold | default(false) %}
+        compile_error!("TM: extract the event message")
+{%- else %}
         if field.name() == "message" {
             self.0 = format!("{value:?}");
         }
+{%- endif %}
     }
 }
 
 /// Clears the progress line, so an answer, an error or a planned change starts on a
 /// clean line; `resources::run` calls it once the command has ended.
 pub fn settle() {
+{%- if scaffold | default(false) %}
+    compile_error!("TM: clear progress before writing an answer")
+{%- else %}
     let line = PROGRESS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -99,8 +115,8 @@ pub fn settle() {
     if let Some(line) = line {
         line.finish_and_clear();
     }
+{%- endif %}
 }
-{% endif -%}
 {% endif -%}
 '''
 

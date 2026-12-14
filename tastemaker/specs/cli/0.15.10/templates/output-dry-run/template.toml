@@ -1,22 +1,6 @@
 description = "A command line's `-n/--dry-run` switch, and `planned`, which says on stderr each change a dry run would make."
 why = "Lets every command that writes say what it would write and write nothing. A command flattens the switch; its composition chooses a planned adapter over the port that writes, which calls `planned` for each change and makes none. The `cli` spec's `writes` names the commands that take it, and `command-tree-contract` holds that each does; a command line may make the switch global, so every command takes it and a command that writes nothing answers as it would. A product adds here the method that turns the switch into its own port's choice (`writes()`)."
 content = '''
-{% if scaffold | default(false) -%}
-//! Dry-run switch and planned changes.
-#[cfg(test)]
-#[path = "dry_run_test.rs"]
-mod tests;
-
-pub struct DryRunSwitch {
-    dry_run: bool,
-}
-
-compile_error!("TM: bind the dry-run flag and expose its value");
-
-pub fn planned(change: &dyn std::fmt::Display) {
-    compile_error!("TM: report planned changes unless quiet");
-}
-{% else -%}
 //! `-n/--dry-run` (clig.dev, Arguments and flags): what a command that writes would write,
 //! and nothing written.
 
@@ -47,14 +31,17 @@ impl DryRunSwitch {
 /// Says one change a `--dry-run` would have made, `would <change>`, on stderr; nothing
 /// under `--quiet`. The planned adapters a command composes under `--dry-run` call it.
 pub fn planned(change: &dyn std::fmt::Display) {
+{%- if scaffold | default(false) %}
+    compile_error!("TM: report planned changes unless quiet")
+{%- else %}
     if super::progress::QUIET.load(std::sync::atomic::Ordering::Relaxed) {
         return;
     }
     super::progress::settle();
     // Nothing is left to say when stderr is gone.
     let _ = writeln!(anstream::stderr(), "would {change}");
+{%- endif %}
 }
-{% endif -%}
 '''
 
 [given]

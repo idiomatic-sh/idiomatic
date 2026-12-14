@@ -25,7 +25,9 @@ struct Cli {
 {% if present["output-render"] | default(false) -%}
 pub struct CliRunner<I> {
     kit: I,
-    dispatch: compile_error!("TM: bind the caller inputs and dispatch the parsed command in CliRunner::run"),
+    dispatch: compile_error!(
+        "TM: bind the caller inputs and dispatch the parsed command in CliRunner::run"
+    ),
 }
 
 #[must_use = "inspect or run the constructed CLI command tree"]
@@ -51,6 +53,16 @@ fn report_panics() {
     compile_error!("TM: set the command panic hook")
 }
 
+{% if not (present["output-render"] | default(false)) -%}
+fn color(arguments: &[std::ffi::OsString]) {
+    compile_error!("TM: apply the no-color flag before parsing")
+}
+
+fn usage(error: &clap::Error) -> crate::outcome::Outcome {
+    compile_error!("TM: print parser output and select its outcome")
+}
+
+{% endif -%}
 #[derive(clap::Subcommand)]
 pub(crate) enum Resource {
 {%- for resource in resources %}
@@ -71,7 +83,8 @@ fn run_from(
     start: StartDirectory,
     build: BuildIdentity,
 ) -> Result<Resource, crate::outcome::Outcome> {
-    let (selected, flags): (Resource, _) = compile_error!("TM: parse the arguments and global flags or return a usage outcome");
+    let (selected, flags): (Resource, _) =
+        compile_error!("TM: parse the arguments and global flags or return a usage outcome");
     let edge = crate::edge::Edge {
         start,
         build,

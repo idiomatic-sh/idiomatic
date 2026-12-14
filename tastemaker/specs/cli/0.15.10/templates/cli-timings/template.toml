@@ -1,35 +1,6 @@
 description = "A CLI's `--timings[=tree|chrome]` flag and the tracing layer behind it: entered wall attribution by crate, hex and port method."
 why = "Attributes entered wall time, per crate, so the slowest crate can be tuned alone: every port method opens a span (`port-spans`), and this file is the one subscriber, installed with the flag or for the output module's progress line on a terminal (`crate::output::progress`, whose layer it adds), that sums the spans into a tree on exit or writes a Chrome trace. One timing owner per CLI, with an optional private diagnostic helper, so every product reports the same way and none grows a timings port of its own. The flag is never an environment variable, and its value is a variant, `off` by default, never an optional field."
 content = '''
-{% if scaffold | default(false) -%}
-//! Command timing and diagnostic observation.
-mod phases;
-
-#[cfg(test)]
-#[path = "timings_test.rs"]
-mod tests;
-
-pub enum Timings {
-    Off,
-    Tree,
-    Chrome,
-}
-
-pub struct TimingsArgs {
-    pub timings: Timings,
-}
-
-compile_error!("TM: bind the timings flag and define the subscriber guard");
-
-pub fn install(
-    timings: Timings,
-    started: std::time::Instant,
-) -> compile_error!("TM: specify the timing guard and error") {
-    compile_error!("TM: install the observer with explicit event targets")
-}
-
-compile_error!("TM: account for overlapping spans and report wall time");
-{% else -%}
 //! `--timings`: entered wall time attributed to crate, hex and port method.
 //!
 //! Busy time is the union of one span's entries; self wall time excludes the union
@@ -113,6 +84,9 @@ pub fn install_with_events(
     started: Instant,
     targets: &'static [&'static str],
 ) -> Result<TimingsGuard, tracing::subscriber::SetGlobalDefaultError> {
+{%- if scaffold | default(false) %}
+    compile_error!("TM: install the selected observer and explicit event targets")
+{%- else %}
     match timings {
         Timings::Off => {
             // The progress line alone, or the diagnostic events alone, install only what
@@ -152,6 +126,7 @@ pub fn install_with_events(
             Ok(TimingsGuard::Chrome(guard))
         }
     }
+{%- endif %}
 }
 
 fn events<S, W>(targets: &'static [&'static str], writer: W) -> impl tracing_subscriber::Layer<S>
@@ -159,6 +134,9 @@ where
     S: tracing::Subscriber + for<'span> tracing_subscriber::registry::LookupSpan<'span>,
     W: for<'writer> tracing_subscriber::fmt::MakeWriter<'writer> + Send + Sync + 'static,
 {
+{%- if scaffold | default(false) %}
+    compile_error!("TM: filter diagnostic events to the selected targets")
+{%- else %}
     tracing_subscriber::fmt::layer()
         .with_writer(writer)
         .with_timer(())
@@ -169,6 +147,7 @@ where
                 && *metadata.level() <= tracing::Level::INFO
                 && targets.contains(&metadata.target())
         }))
+{%- endif %}
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -198,6 +177,9 @@ struct Clock {
 
 impl Clock {
     fn advance(&mut self, now: Duration) {
+{%- if scaffold | default(false) %}
+        compile_error!("TM: attribute busy and self time across overlapping spans")
+{%- else %}
         let elapsed = now.saturating_sub(self.last);
         if self.depth > 0 {
             self.busy += elapsed;
@@ -206,6 +188,7 @@ impl Clock {
             }
         }
         self.last = now;
+{%- endif %}
     }
 
     fn enter(&mut self, now: Duration) -> bool {
@@ -244,6 +227,9 @@ struct State {
 
 impl State {
     fn transition(&mut self, id: u64, entered: bool, now: Duration) {
+{%- if scaffold | default(false) %}
+        compile_error!("TM: propagate span transitions to active parent clocks")
+{%- else %}
         let Some(span) = self.spans.get_mut(&id) else {
             return;
         };
@@ -256,6 +242,7 @@ impl State {
         if changed && let Some(parent) = parent.and_then(|id| self.spans.get_mut(&id)) {
             parent.clock.child(entered, now);
         }
+{%- endif %}
     }
 }
 
@@ -286,6 +273,9 @@ where
         id: &tracing::span::Id,
         context: tracing_subscriber::layer::Context<'_, S>,
     ) {
+{%- if scaffold | default(false) %}
+        compile_error!("TM: record the span key and parent")
+{%- else %}
         let Some(span) = context.span(id) else { return };
         let mut target = span.metadata().target().split("::");
         let key = (
@@ -304,6 +294,7 @@ where
                 },
             );
         }
+{%- endif %}
     }
 
     fn on_enter(
@@ -323,6 +314,9 @@ where
     }
 
     fn on_close(&self, id: tracing::span::Id, _context: tracing_subscriber::layer::Context<'_, S>) {
+{%- if scaffold | default(false) %}
+        compile_error!("TM: aggregate the completed span into its timing row")
+{%- else %}
         if let Ok(mut state) = self.state.lock()
             && let Some(span) = state.spans.remove(&id.into_u64())
         {
@@ -332,6 +326,7 @@ where
                 own: span.clock.own,
             });
         }
+{%- endif %}
     }
 }
 
@@ -342,6 +337,9 @@ impl TimingsTree {
     ///
     /// Returns the writer's error if the report cannot be written.
     pub fn print(&self, wall: Duration, out: &mut impl std::io::Write) -> std::io::Result<()> {
+{%- if scaffold | default(false) %}
+        compile_error!("TM: report elapsed wall time and ordered span totals")
+{%- else %}
         type Hexes<'a> = BTreeMap<&'a str, (TimingsRow, Vec<(&'a str, TimingsRow)>)>;
         let Ok(state) = self.state.lock() else {
             return Ok(());
@@ -383,6 +381,7 @@ impl TimingsTree {
             }
         }
         Ok(())
+{%- endif %}
     }
 }
 
@@ -393,6 +392,9 @@ fn line(
     row: TimingsRow,
     wall: Duration,
 ) -> std::io::Result<()> {
+{%- if scaffold | default(false) %}
+    compile_error!("TM: write one timing row and its share of wall time")
+{%- else %}
     let share = if wall.is_zero() {
         0.0
     } else {
@@ -406,8 +408,8 @@ fn line(
         row.busy.as_secs_f64(),
         row.own.as_secs_f64()
     )
+{%- endif %}
 }
-{% endif -%}
 '''
 
 [given]

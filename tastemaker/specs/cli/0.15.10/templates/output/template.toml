@@ -1,22 +1,13 @@
 description = "A command line crate's output: the `--format` switch, the answer as terminal text (paged on a terminal), JSON or, where offered, markdown, and each error with its next step on stderr; its parts `dry_run`, `pager` and `progress` sit in files of their own."
 why = "Presents every answer in one small module, so a command returns its answer and never knows the format, and no answer's shape is split by format across files: json is serde_json of the answer, markdown its text, and terminal the same text styled with anstyle and written through anstream. Each CLI carries its own copy, generated from this template: the module is small enough that sharing it would cost more than repeating it. It holds the clig.dev guidelines on output: `fail` takes no error without its `crate::outcome::remedy::RemedyServicePort` and prints its next step under it; the dry-run switch, the pager and the progress line are its modules, each a template of its own (`output-dry-run`, `output-pager`, `output-progress`)."
 content = '''
+{% if present["output-render"] | default(false) -%}
 {% if scaffold | default(false) -%}
 //! Output formats, diagnostics and presentation.
-{%- if present["output-dry-run"] | default(false) %}
-pub mod dry_run;
-{%- endif %}
-{%- if present["output-render"] | default(false) %}
 pub(crate) mod pager;
 pub(crate) mod progress;
 pub(crate) mod render;
-{%- else %}
-mod pager;
-pub mod progress;
-{%- endif %}
-{%- if present.schemas | default(false) %}
 pub(crate) mod schemas;
-{%- endif %}
 
 #[cfg(test)]
 #[path = "output_test.rs"]
@@ -35,7 +26,7 @@ pub enum Format {
 }
 
 #[derive(Clone, Copy, Debug, clap::Args)]
-pub{% if present["output-render"] | default(false) %}(crate){% endif %} struct FormatSwitch {
+pub(crate) struct FormatSwitch {
     /// The format the answer is printed in.
     #[arg(long, value_enum, default_value_t)]
     format: Format,
@@ -71,7 +62,6 @@ pub fn present(
 
 compile_error!("TM: implement error remedies, panic reporting and quiet mode");
 {% else -%}
-{% if present["output-render"] | default(false) -%}
 //! How a command's answer is printed through the presentation render port.
 
 pub(crate) mod pager;
@@ -81,6 +71,7 @@ pub(crate) mod schemas;
 
 #[derive(clap::Args)]
 pub(crate) struct FormatSwitch;
+{% endif -%}
 {% else -%}
 //! How a command's answer is printed: one `--format` switch, the one place an answer is
 //! written. A command hands over its answer and never knows the format: json is
@@ -100,6 +91,9 @@ pub(crate) struct FormatSwitch;
 pub mod dry_run;
 mod pager;
 pub mod progress;
+{%- if scaffold | default(false) and present.schemas | default(false) %}
+pub(crate) mod schemas;
+{%- endif %}
 
 #[cfg(test)]
 #[path = "output_test.rs"]
@@ -163,22 +157,30 @@ pub fn present(
     answer: &(impl std::fmt::Display + serde::Serialize),
     outcome: Outcome,
 ) -> Outcome {
+{%- if scaffold | default(false) %}
+    compile_error!("TM: present the answer and handle broken pipes")
+{%- else %}
     progress::settle();
     match print(format, answer) {
         Err(failed) if failed.kind() != std::io::ErrorKind::BrokenPipe => unwritten(&failed),
         _ => outcome,
     }
+{%- endif %}
 }
 
 /// Ends a command whose answer stdout `failed` to take, as [`Outcome::Error`]: the answer
 /// never reached its reader, which stderr says with what to do next.
 fn unwritten(failed: &std::io::Error) -> Outcome {
+{%- if scaffold | default(false) %}
+    compile_error!("TM: report a failed write and select the error outcome")
+{%- else %}
     // Nothing is left to say when stderr is gone; the exit code still says it.
     let _ = writeln!(
         anstream::stderr(),
         "error: could not write the answer to stdout: {failed}\nhelp: give the command a stdout that takes its answer (a full disk or a closed file refuses it), or pass `--quiet`"
     );
     Outcome::Error
+{%- endif %}
 }
 
 /// Says why the command could not answer, `error` with each cause beneath it once
@@ -188,6 +190,9 @@ pub fn fail(
     error: &(impl std::error::Error + crate::outcome::remedy::RemedyServicePort),
     outcome: Outcome,
 ) -> Outcome {
+{%- if scaffold | default(false) %}
+    compile_error!("TM: print the error chain and remedy")
+{%- else %}
     progress::settle();
     let mut message = error.to_string();
     let mut cause = error.source();
@@ -204,11 +209,15 @@ pub fn fail(
         Ok(()) => outcome,
         Err(_) => Outcome::Error,
     }
+{%- endif %}
 }
 
 /// Says that the command panicked: what happened, where, and where to report it, on stderr,
 /// in place of Rust's own text; the command then ends as [`Outcome::Error`].
 pub fn panicked(panic: &std::panic::PanicHookInfo<'_>) {
+{%- if scaffold | default(false) %}
+    compile_error!("TM: report the panic and product support link")
+{%- else %}
     let place = panic
         .location()
         .map(|location| format!(" at {}:{}", location.file(), location.line()))
@@ -227,12 +236,16 @@ pub fn panicked(panic: &std::panic::PanicHookInfo<'_>) {
         env!("cargo-pkg-version"),
         env!("cargo-pkg-repository"),
     );
+{%- endif %}
 }
 
 /// Drops progress and planned changes when `arguments` hold `--quiet` or `-q`, alone or
 /// among other one-letter flags, before any `--`: they are said by the services a
 /// command composes, which never see the command's format.
 pub fn quiet(arguments: &[std::ffi::OsString]) {
+{%- if scaffold | default(false) %}
+    compile_error!("TM: select quiet output from the command arguments")
+{%- else %}
     let asked = arguments
         .iter()
         .skip(1)
@@ -247,6 +260,7 @@ pub fn quiet(arguments: &[std::ffi::OsString]) {
     if asked {
         progress::QUIET.store(true, std::sync::atomic::Ordering::Relaxed);
     }
+{%- endif %}
 }
 
 /// Prints `answer` on stdout in `format`.
@@ -254,6 +268,9 @@ fn print(
     format: Format,
     answer: &(impl std::fmt::Display + serde::Serialize),
 ) -> std::io::Result<()> {
+{%- if scaffold | default(false) %}
+    compile_error!("TM: write the selected format and flush the stream")
+{%- else %}
     if format == Format::Terminal {
         return pager::page(answer);
     }
@@ -268,15 +285,19 @@ fn print(
 {%- endif %}
     }?;
     stdout.flush()
+{%- endif %}
 }
 {%- if markdown == "offered" %}
 
 /// The answer's text as markdown: its text with any style dropped.
 fn markdown(answer: &impl std::fmt::Display) -> String {
+{%- if scaffold | default(false) %}
+    compile_error!("TM: format the answer as unstyled Markdown")
+{%- else %}
     anstream::adapter::strip_str(&answer.to_string()).to_string()
+{%- endif %}
 }
 {%- endif %}
-{% endif -%}
 {% endif -%}
 '''
 
