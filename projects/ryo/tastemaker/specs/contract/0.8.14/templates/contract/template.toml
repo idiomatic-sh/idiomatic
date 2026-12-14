@@ -6,11 +6,12 @@ content = '''
 {% if trait == "ryo_language::walk::interface::WalkUseCase" %}
 use ryo_language::walk::interface::LanguageServicePort;
 use ryo_language::walk::interface::SyntaxOutboundPort;
-
-use ryo_language::ParsedVisitServicePort;
-
-compile_error!("TM: import WalkUseCase and its request, result and capability types");
-compile_error!("TM: import the measurement contract");
+use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::{
+    Count, Expansions, FileRelation, Instruments, OptionalCapability, ParseConfigurationIdentity,
+    ParsedVisitServicePort, ProjectUse, Recognition, Relation, SkippedDirectory, SourcePath,
+    SourceWords, UnknownName, WalkError, WalkRequest,
+};
 
 pub(super) struct WalkPorts<S, I, L, V> {
     pub(crate) language: L,
@@ -90,8 +91,13 @@ where
     }
 }
 {% else %}
-compile_error!("TM: import ProjectUseCase and its request, result and relation types");
-compile_error!("TM: bind the project measurement contract");
+use ryo_language::project::interface::ProjectUseCase;
+use ryo_language::{
+    AnalyzedSource, FilePackage, Instruments, ManifestDiagnostic, ManifestName, ManifestReader,
+    ModuleIdentity, PackageDependency, PerFileHandle, PrimaryFileRole, ProjectEntrySource,
+    ProjectError, ProjectNamespaceMembership, ProjectRequest, Resolved, SourceDependency,
+    SourcePath, Support, WorkspaceMember,
+};
 
 pub(super) struct ProjectUseCaseImpl<I> {
     instruments: I,

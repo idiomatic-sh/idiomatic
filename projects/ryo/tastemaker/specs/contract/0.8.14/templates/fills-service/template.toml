@@ -15,7 +15,7 @@ pub(super) struct FillsService<P, I, C, S> {
     parser: PhantomData<fn() -> P>,
 }
 
-impl<P, I, C, S> FillsService<P, I, C, S> {
+impl<P, I: Instruments, C, S> FillsService<P, I, C, S> {
     pub(super) const fn new(instruments: I, catalog: C, syntax: S) -> Self {
         Self { instruments, catalog, syntax, parser: PhantomData }
     }
@@ -101,7 +101,7 @@ pub(super) struct FillsService<P, I, C, S> {
     parser: PhantomData<fn() -> P>,
 }
 
-impl<P, I, C, S> FillsService<P, I, C, S> {
+impl<P, I: Instruments, C, S> FillsService<P, I, C, S> {
     pub(super) const fn new(instruments: I, catalog: C, syntax: S) -> Self {
         Self { instruments, catalog, syntax, parser: PhantomData }
     }

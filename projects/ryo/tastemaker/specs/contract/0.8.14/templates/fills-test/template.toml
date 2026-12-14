@@ -12,36 +12,47 @@ type Value = FillRows;
 type Failure = FillError;
 type Parser = compile_error!("TM: name the syntax fixture type");
 
+const EXPECTED_ROWS: FillRows = compile_error!("TM: provide the independently expected rows");
+const EXPECTED_REFUSAL: FillError = compile_error!("TM: supply the exact expected refusal");
+
+fn supported() -> RelationDemand {
+    compile_error!("TM: request a supported relation")
+}
+
+fn refused() -> RelationDemand {
+    compile_error!("TM: request a refused relation")
+}
+
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("supported relation"),
         word: Word::Succeeds,
-        input: || compile_error!("TM: request a supported relation"),
-        expect: Expect::Value(compile_error!("TM: provide the independently expected rows")),
+        input: supported,
+        expect: Expect::Value(EXPECTED_ROWS),
     },
     Case {
         name: CaseName("refused relation"),
         word: Word::Refuses,
-        input: || compile_error!("TM: request a refused relation"),
-        expect: Expect::Error(compile_error!("TM: supply the exact expected refusal")),
+        input: refused,
+        expect: Expect::Error(EXPECTED_REFUSAL),
     },
 ];
 
-fn check<I: ryo_language::Instruments>(
-    service: &mut impl FillsServicePort<Recorder = I, Syntax = Parser>,
-) where
+fn check<I>(service: &mut impl FillsServicePort<Recorder = I, Syntax = Parser>)
+where
+    I: ryo_language::Instruments,
     Parser: SyntaxOutboundPort<I>,
 {
     let mut parser: Parser = compile_error!("TM: supply a parser fixture");
     let file = parser.read(compile_error!("TM: supply the source and file identity")).expect("parse contract input");
     let mut index = Default::default();
     assert_eq!(
-        service.fill(FillRequest { file: &file }, &compile_error!("TM: request a supported relation"), &mut index),
-        Ok(compile_error!("TM: provide the independently expected rows")),
+        service.fill(FillRequest { file: &file }, &supported(), &mut index),
+        Ok(EXPECTED_ROWS),
     );
     assert_eq!(
-        service.fill(FillRequest { file: &file }, &compile_error!("TM: request a refused relation"), &mut index),
-        Err(compile_error!("TM: supply the exact expected refusal")),
+        service.fill(FillRequest { file: &file }, &refused(), &mut index),
+        Err(EXPECTED_REFUSAL),
     );
     service.reset_after_file();
 }
@@ -100,36 +111,47 @@ type Value = FillRows;
 type Failure = FillError;
 type Parser = crate::fixtures::ParserFixture;
 
+const EXPECTED_ROWS: FillRows = FillRows(2);
+const EXPECTED_REFUSAL: FillError = FillError::Missing;
+
+fn supported() -> RelationDemand {
+    crate::fixtures::supported_relation()
+}
+
+fn refused() -> RelationDemand {
+    crate::fixtures::refused_relation()
+}
+
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("supported relation"),
         word: Word::Succeeds,
-        input: || crate::fixtures::supported_relation(),
-        expect: Expect::Value(FillRows(2)),
+        input: supported,
+        expect: Expect::Value(EXPECTED_ROWS),
     },
     Case {
         name: CaseName("refused relation"),
         word: Word::Refuses,
-        input: || crate::fixtures::refused_relation(),
-        expect: Expect::Error(FillError::Missing),
+        input: refused,
+        expect: Expect::Error(EXPECTED_REFUSAL),
     },
 ];
 
-fn check<I: ryo_language::Instruments>(
-    service: &mut impl FillsServicePort<Recorder = I, Syntax = Parser>,
-) where
+fn check<I>(service: &mut impl FillsServicePort<Recorder = I, Syntax = Parser>)
+where
+    I: ryo_language::Instruments,
     Parser: SyntaxOutboundPort<I>,
 {
     let mut parser: Parser = crate::fixtures::ParserFixture;
     let file = parser.read(crate::fixtures::walk_request()).expect("parse contract input");
     let mut index = Default::default();
     assert_eq!(
-        service.fill(FillRequest { file: &file }, &crate::fixtures::supported_relation(), &mut index),
-        Ok(FillRows(2)),
+        service.fill(FillRequest { file: &file }, &supported(), &mut index),
+        Ok(EXPECTED_ROWS),
     );
     assert_eq!(
-        service.fill(FillRequest { file: &file }, &crate::fixtures::refused_relation(), &mut index),
-        Err(FillError::Missing),
+        service.fill(FillRequest { file: &file }, &refused(), &mut index),
+        Err(EXPECTED_REFUSAL),
     );
     service.reset_after_file();
 }

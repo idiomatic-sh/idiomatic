@@ -2,54 +2,6 @@ description = "The provider composition root exposes direct linking and registra
 why = "The caller supplies worker dependencies, instruments, dictionaries and a registrar. The registrar selects the result of the single `ryo_language::link!` invocation. The edge binds four private constructors once. It may replace any component and supplies each parser with a writer and each fill dispatcher with the selected syntax service. The worker owns the parser, recognition service and visitor. The engine visitor owns the reader and scratch."
 content = '''
 {%- set library = captures.library | default([]) | first | default("") -%}
-{% if scaffold | default(false) -%}
-//! Link or register this provider with caller-supplied dependencies.
-
-compile_error!("TM: bind the provider contracts and link macro to their owning package");
-compile_error!("TM: bind the measuring interface for the caller's instruments");
-compile_error!("TM: import WalkDependenciesServicePort, BoundWalkServicePort and WalkFactoryServicePort from the public language interface");
-
-fn build_walk<I, D>(
-    instruments: I,
-    dependencies: D,
-) -> impl WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>
-where
-    I: Instruments,
-    D: WalkDependenciesServicePort<I>,
-{
-    let selected = D::Bound::from((
-        dependencies,
-        (
-{% if library %}            crate::outbound::syntax::adapters::{{ library }}::factory::new,
-{% else %}            compile_error!("TM: supply the selected private parser factory"),
-{% endif %}            crate::domain::language::factory::new,
-            crate::domain::syntax::factory::new,
-            crate::inbound::use_cases::walk::readers::fills::factory::new,
-        ),
-    ));
-    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
-}
-
-fn build_project<I: Instruments>(instruments: I) -> impl ProjectUseCase {
-    crate::inbound::use_cases::project::factory::new(instruments)
-}
-
-pub fn new<I, D, R>(
-    instruments: I,
-    dependencies: D,
-    dictionaries: impl Dictionaries<Instruments = I>,
-    registrar: &mut R,
-) -> Result<R::Registered, FixedNamesError>
-where
-    I: Instruments,
-    D: WalkDependenciesServicePort<I>,
-    R: LanguageRegistration<I>,
-{
-    let walk = build_walk(instruments.clone(), dependencies);
-    let project = build_project(instruments.clone());
-    compile_error!("TM: register both use cases with the supplied dictionaries, instruments and registrar")
-}
-{% else -%}
 //! Link or register this provider with caller-supplied dependencies.
 
 use ryo_language::walk::interface::WalkUseCase;
@@ -67,8 +19,9 @@ where
     let selected = D::Bound::from((
         dependencies,
         (
-            crate::outbound::syntax::adapters::{{ library | default("library", true) }}::factory::new,
-            crate::domain::language::factory::new,
+{% if scaffold | default(false) and not library %}            compile_error!("TM: supply the selected private parser factory"),
+{% else %}            crate::outbound::syntax::adapters::{{ library | default("library", true) }}::factory::new,
+{% endif %}            crate::domain::language::factory::new,
             crate::domain::syntax::factory::new,
             crate::inbound::use_cases::walk::readers::fills::factory::new,
         ),
@@ -107,7 +60,6 @@ where
         register: registrar,
     )
 }
-{% endif -%}
 '''
 
 [params]
