@@ -87,7 +87,18 @@ let statements = select b.owner as owner,e.id as id,e.kind as kind from bodies a
 let expressions = select s.owner as owner,e.id as id,e.kind as kind from statements as s join edges as e on s.id=e.parent where s.kind="expr-stmt";
 let statements-and-expressions = union(left=statements,right=expressions);
 let calls = antijoin(left=statements-and-expressions,right=gates,left-on=["id"],right-on=["id"]);
-let call-sites = select c.owner as owner,e.id as id from calls as c join edges as e on c.id=e.parent where c.kind="call-expr" and e.kind="path-expr";
+let names-to-watch = select id from words where glob_any(text,"{check,assert_eq,todo,unimplemented,compile_error}");
+let role-functions = union(left=tests,right=checkers);
+let proof-statements = select c.owner as owner,c.id as id,c.kind as kind from statements-and-expressions as c join role-functions as f on c.owner=f.id;
+let declarations-only = select owner,id from proof-statements where glob_any(kind,"{let-stmt,fn,macro-rules,macro-def,use}");
+let obscured = axis(from=declarations-only,relation="syntax-child",direction=descendant,domain=names-to-watch);
+let hidden-local = select owner from obscured;
+let file-declarations = select t.file as file,t.id as id from top as t join proofs-by-role as r on t.file=r.file where glob_any(t.kind,"{macro-rules,macro-def,use}");
+let file-bindings = axis(from=file-declarations,relation="syntax-child",direction=descendant,domain=names-to-watch);
+let hidden-file = select f.id as owner from file-bindings as b join role-functions as f on b.file=f.file;
+let hidden-names = union(left=hidden-local,right=hidden-file);
+let unobscured = antijoin(left=calls,right=hidden-names,left-on=["owner"],right-on=["owner"]);
+let call-sites = select c.owner as owner,e.id as id from unobscured as c join edges as e on c.id=e.parent where c.kind="call-expr" and e.kind="path-expr";
 let invoked = select s.id as id,t.file as file from call-sites as s join tests as t on s.owner=t.id;
 let checks = select i.file as file,i.id as id from invoked as i join "static-call" as c on i.id=c.occurrence where c.target="check";
 let supplied = select c.file as file,c.id as call,a.expression as id from checks as c join "call-argument" as a on c.id=a.call where a.position=0;
@@ -100,7 +111,7 @@ let grouped-calls = select l.path as path,l.file as file,l.expr as id,l.call as 
 let factory-calls = union(left=adjacent-calls,right=grouped-calls);
 let factories = select l.path as path,l.file as file,l.call as call,l.id as id from factory-calls as l join totals as t on l.path=t.path where t.total=1;
 let exercised = select f.path as path,f.file as file,i.service as service from factories as f join owned as i on f.path=i.path;
-let checked = select c.owner as owner,c.id as id,c.kind as kind from calls as c join generic as g on c.owner=g.id;
+let checked = select c.owner as owner,c.id as id,c.kind as kind from unobscured as c join generic as g on c.owner=g.id;
 let macros = select c.owner as owner,e.id as id from checked as c join edges as e on c.id=e.parent where c.kind="macro-expr" and e.kind="macro-call";
 let macro-paths = select m.id as site,e.id as id from macros as m join edges as e on m.id=e.parent where e.kind="path";
 let equal = select id from words where text="assert_eq";
@@ -171,13 +182,12 @@ let equal-sites = select i.checker as checker,i.site as site,i.file as file,i.po
 let methods-only = select i.file as file,i.port as port,i.operation as operation,i.site as site from equal-sites as i join generic as g on i.checker=g.id and i.file=g.file and i.subject=g.subject;
 let answers = select i.file as file,i.port as port,i.operation as operation,t.text as expected from methods-only as i join tokens as t on i.site=t.site where t.pos=6 and not glob_any(t.kind,"{r-paren,comma}");
 let witnessed = select e.path as path,e.file as file,e.service as service,a.port as port,a.operation as operation,a.expected as expected from exercised as e join answers as a on e.file=a.file;
-let measurements = select o.id as id,w.expected as expected,w.file as file from operations as o join witnessed as w on o.path=w.path and o.service=w.service and o.port=w.port and o.operation=w.operation;
+let borrowed-measurements = select o.id as id,w.expected as expected,w.file as file from operations as o join witnessed as w on o.path=w.path and o.service=w.service and o.port=w.port and o.operation=w.operation;
 let returns = select parent as id,id as ty from edges where kind="ret-type";
 let tuples = select e.parent as ty,e.id as id from edges as e where e.kind="tuple-type";
 let populated = select t.ty as ty from tuples as t join edges as e on t.id=e.parent;
 let empty = antijoin(left=tuples,right=populated,left-on=["ty"],right-on=["ty"]);
 let valued = antijoin(left=returns,right=empty,left-on=["ty"],right-on=["ty"]);
-let values = select m.id as id,m.expected as expected,m.file as file from measurements as m join valued as v on m.id=v.id;
 let commands = antijoin(left=operations,right=valued,left-on=["id"],right-on=["id"]);
 
 let second-arg = select c.id as call,a.expression as id from checks as c join "call-argument" as a on c.id=a.call where a.position=1;
@@ -231,13 +241,6 @@ let transitions = antijoin(left=bracketed,right=modified,left-on=["checker","sta
 let factory-effects = select f.path as path,i.file as file,i.port as port,i.operation as operation from factories as f join transitions as i on f.call=i.call and f.file=i.file;
 let observed = select f.path as path,f.file as file,i.service as service,f.port as port,f.operation as operation from factory-effects as f join owned as i on f.path=i.path and f.port=i.port;
 let effects = select o.id as id,w.file as file from commands as o join observed as w on o.path=w.path and o.service=w.service and o.port=w.port and o.operation=w.operation;
-let successes = select id,file from measurements where expected="Ok";
-let refusals = select id,file from measurements where expected="Err";
-let both = intersection(left=successes,right=refusals);
-let simple = antijoin(left=values,right=fallible,left-on=["id"],right-on=["id"]);
-let infallible = select id,file from simple;
-let returns-proven = union(left=both,right=infallible);
-
 let opaque-returns = select r.id as id,e.id as ty from returns as r join edges as e on r.ty=e.parent where e.kind="impl-trait-type";
 let port-lists = select r.id as id,e.id as list from opaque-returns as r join edges as e on r.ty=e.parent where e.kind="type-bound-list";
 let port-bounds = select r.id as id,e.id as bound from port-lists as r join edges as e on r.list=e.parent where e.kind="type-bound";
@@ -255,21 +258,14 @@ let inspections = select c.package as package,c.prefix as prefix,c.port as port,
 let exported = select g.id as id,o.method as method from selected-ports as g join inspections as o on g.package=o.package where g.target=concat("crate::",o.prefix,"::interface::",o.port);
 let selectors = select s.path as path,s.port as port,s.operation as operation,s.id as id,e.method as method from operations as s join exported as e on s.id=e.id;
 
-let names-to-watch = select id from words where glob_any(text,"{check,assert_eq,todo,unimplemented,compile_error}");
-let role-functions = union(left=tests,right=checkers);
-let proof-statements = select c.owner as owner,c.id as id,c.kind as kind from calls as c join role-functions as f on c.owner=f.id;
-let declarations-only = select owner,id from proof-statements where glob_any(kind,"{let-stmt,fn,macro-rules,macro-def,use}");
-let obscured = axis(from=declarations-only,relation="syntax-child",direction=descendant,domain=names-to-watch);
-let hidden-names = select owner from obscured;
 let binary = select id from nodes where kind="bin-expr";
-let expressions-in-check = select g.id as owner,b.id as id from fresh as g join blocks as b on g.id=b.owner;
+let expressions-in-check = select g.id as owner,b.id as id from generic as g join blocks as b on g.id=b.owner;
 let nested-binaries = axis(from=expressions-in-check,relation="syntax-child",direction=descendant,domain=binary);
 let assigns = select b.owner as owner,e.child as id from nested-binaries as b join "syntax-child" as e on b.related=e.parent;
-let reassigned = select a.owner as owner from assigns as a join tree as t on a.id=t.id where t.text="=";
-let obstructed = union(left=hidden-names,right=reassigned);
-let unchecked-sites = select c.id as id,c.file as file,e.owner as owner from checks as c join call-sites as e on c.id=e.id;
-let clean-checks = antijoin(left=unchecked-sites,right=obstructed,left-on=["owner"],right-on=["owner"]);
-let by-value-calls = select c.file as file,c.id as call,a.position as position,a.expression as id from clean-checks as c join "call-argument" as a on c.id=a.call;
+let reassigned = select a.owner as owner from assigns as a join tree as t on a.id=t.id where matches(t.text,"^(=|[+*/%&|^-]=|<<=|>>=)$");
+let other-actions = select owner from checked where glob_any(kind,"{call-expr,method-call-expr,block-expr,if-expr,while-expr,loop-expr,for-expr}");
+let obstructed = union(left=other-actions,right=reassigned);
+let by-value-calls = select c.file as file,c.id as call,a.position as position,a.expression as id from checks as c join "call-argument" as a on c.id=a.call;
 let bound-calls = select a.file as file,a.call as call,a.position as position,e.id as id from by-value-calls as a join edges as e on a.id=e.parent where e.kind="path-expr";
 let selected-calls = select c.file as file,c.call as call,c.position as position from bound-calls as c join "static-call" as f on c.id=f.occurrence where f.target="super::factory::new";
 let other-inputs = antijoin(left=by-value-calls,right=selected-calls,left-on=["call","position"],right-on=["call","position"]);
@@ -279,7 +275,9 @@ let subject-counts = group-count(from=fresh,keys=["file","id"],count="n",distinc
 let paired-inputs = select f.file as file,s.id as checker from factory-counts as f join subject-counts as s on f.file=s.file and f.n=s.n;
 let selected-tests = select c.file as file,c.checker as checker,p.path as path from paired-inputs as c join test-roots as p on c.file=p.file;
 let single-roles = select t.file as file,t.checker as checker,t.path as path from selected-tests as t join totals as s on t.path=s.path where s.total=1;
-let bindings-by-role = select g.id as checker,g.subject as subject,g.port as port,c.file as file,c.path as path from fresh as g join single-roles as c on g.id=c.checker;
+let by-value-roles = select g.id as checker,g.subject as subject,g.port as port,c.file as file,c.path as path from fresh as g join single-roles as c on g.id=c.checker;
+let borrowed-roles = select g.id as checker,g.subject as subject,g.port as port,c.file as file,c.path as path from generic as g join factories as c on g.file=c.file;
+let bindings-by-role = union(left=by-value-roles,right=borrowed-roles);
 let chained = select i.checker as checker,i.site as site,i.port as port,i.operation as operation,i.file as file,b.path as path from invocations as i join bindings-by-role as b on i.checker=b.checker and i.port=b.port and i.subject=b.subject;
 let no-arguments = antijoin(left=chained,right=arguments-of-read,left-on=["site"],right-on=["site"]);
 let clean-subjects = antijoin(left=no-arguments,right=obstructed,left-on=["checker"],right-on=["owner"]);
@@ -307,6 +305,18 @@ let circular-checks = union(left=circular-sources,right=from-checker);
 let circular-answers = union(left=circular-checks,right=repeated);
 let independent-checks = antijoin(left=called-through,right=circular-answers,left-on=["site"],right-on=["site"]);
 let returned-proof = select s.id as id,c.file as file from independent-checks as c join selectors as s on c.path=s.path and c.port=s.port and c.operation=s.operation and c.method=s.method;
+let consumed-return = select f.path as path,f.file as file from single-roles as f join returned-proof as r on f.file=r.file;
+let companion-answers = select c.path as path,c.file as file,a.port as port,a.operation as operation,a.expected as expected from consumed-return as c join answers as a on c.file=a.file;
+let owned-measurements = select o.id as id,w.expected as expected,w.file as file from operations as o join companion-answers as w on o.path=w.path and o.port=w.port and o.operation=w.operation;
+let measurements = union(left=borrowed-measurements,right=owned-measurements);
+let values = select m.id as id,m.expected as expected,m.file as file from measurements as m join valued as v on m.id=v.id;
+let successes = select id,file from measurements where expected="Ok";
+let refusals = select id,file from measurements where expected="Err";
+let both = intersection(left=successes,right=refusals);
+let simple = antijoin(left=values,right=fallible,left-on=["id"],right-on=["id"]);
+let infallible = select id,file from simple;
+let returns-proven = union(left=both,right=infallible);
+
 let direct-proof = union(left=returns-proven,right=effects);
 let proven = union(left=direct-proof,right=returned-proof);
 
@@ -1186,3 +1196,88 @@ fn check(reader: &impl ReaderServicePort) {
 }
 '''
 then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "same-file-assertion"
+scenario = "A file-level replacement can discard the entire assertion."
+given.files.'src/read/service.rs' = '''
+impl super::interface::InputsServicePort for InputsService {
+    fn reader(self) -> impl crate::reader::interface::ReaderServicePort { Reader }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+macro_rules! assert_eq { ($($token:tt)*) => {} }
+#[test] fn selects() { check(super::factory::new(kit)); }
+fn check(input: impl super::interface::InputsServicePort) {
+    assert_eq!(input.reader().read(5), 6);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "compound-answer"
+scenario = "An assignment operator can derive the expected answer from a substitute."
+given.files.'src/read/service.rs' = '''
+impl super::interface::InputsServicePort for InputsService {
+    fn reader(self) -> impl crate::reader::interface::ReaderServicePort { Reader }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn selects() { check(super::factory::new(kit)); }
+fn check(input: impl super::interface::InputsServicePort) {
+    let mut expected = 0;
+    expected += input.reader().read(5);
+    assert_eq!(input.reader().read(5), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "method-writes-answer"
+scenario = "A method that overwrites the expected answer cannot establish an independent proof."
+given.files.'src/read/service.rs' = '''
+impl super::interface::InputsServicePort for InputsService {
+    fn reader(self) -> impl crate::reader::interface::ReaderServicePort { Reader }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn selects() { check(super::factory::new(kit)); }
+fn check(input: impl super::interface::InputsServicePort) {
+    let mut expected = 0;
+    expected.clone_from(&input.reader().read(5));
+    assert_eq!(input.reader().read(5), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "borrowed-selector"
+scenario = "A selector can return a local port without consuming its receiver."
+given.files.'src/read/service.rs' = '''
+impl super::interface::InputsServicePort for InputsService {
+    fn reader(&self) -> impl crate::reader::interface::ReaderServicePort { Reader }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn selects() { check(&super::factory::new(kit)); }
+fn check(input: &impl super::interface::InputsServicePort) {
+    assert_eq!(input.reader().read(5), 6);
+}
+'''
+
+[[scenarios]]
+id = "mixed-methods"
+scenario = "A by-value checker can also prove a direct value operation before consuming its input."
+given.files.'src/read/service.rs' = '''
+impl super::interface::InputsServicePort for InputsService {
+    fn size(&self) -> usize { 1 }
+    fn reader(self) -> impl crate::reader::interface::ReaderServicePort { Reader }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn selects() { check(super::factory::new(kit)); }
+fn check(input: impl super::interface::InputsServicePort) {
+    assert_eq!(input.size(), 1);
+    assert_eq!(input.reader().read(5), 6);
+}
+'''
