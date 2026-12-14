@@ -297,6 +297,24 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(String::new()),
     },
     Case {
+        name: CaseName("a_child_in_an_empty_group_writes_only_its_own_files"),
+        word: Word::Succeeds,
+        input: || ("extension", "langs/new/extensions/widget"),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("an_excluded_child_cannot_start_an_empty_group"),
+        word: Word::Refuses,
+        input: || ("extension", "langs/new/extensions/reserved"),
+        expect: Expect::Refusal(missing_extension),
+    },
+    Case {
+        name: CaseName("a_child_under_an_unrelated_group_is_refused"),
+        word: Word::Refuses,
+        input: || ("extension", "other/new/extensions/widget"),
+        expect: Expect::Refusal(missing_extension),
+    },
+    Case {
         name: CaseName("an_explicit_capture_writes_the_optional_child_and_its_declaration"),
         word: Word::Succeeds,
         input: || ("lang-part", "langs/selected"),
@@ -549,12 +567,12 @@ fn over(
 
 /// The language scene: one spec placed by a capture of its directory, a required file for each library given with `--set`, a
 /// nested part whose param has the capture in it, a file that waits on a condition, and the files read back.
-fn language(at: &str) -> Result<Value, Failure> {
+fn language(entry: &str, at: &str) -> Result<Value, Failure> {
     let (scaffold, repository) = over(LANGUAGE_WORKSPACE, "q", LANGUAGE_PACKAGE);
     let files = repository.files;
     let report = scaffold.scaffold(ScaffoldRequest {
         start: MachinePath("/fake".into()),
-        entry: DefinitionName("lang-part".into()),
+        entry: DefinitionName(entry.into()),
         at: RepoPath(at.into()),
         set: match at {
             "langs/selected" | "langs/excluded" => BTreeMap::from([
@@ -595,6 +613,16 @@ fn language(at: &str) -> Result<Value, Failure> {
             .map(|found| found.0.to_string())
             .unwrap_or_default()
     };
+    if entry == "extension" {
+        return Ok(against(
+            format!(
+                "{} ; {}",
+                listed(&report.written),
+                text("langs/new/extensions/widget/body.txt")
+            ),
+            "langs/new/extensions/widget/body.txt ; trait=extra::widget",
+        ));
+    }
     if at == "langs/selected" || at == "langs/excluded" {
         let said = format!(
             "{} ; {}",
@@ -656,6 +684,14 @@ fn listed(paths: &[RepoPath]) -> String {
         .map(|path| &*path.0)
         .collect::<Vec<_>>()
         .join(",")
+}
+
+fn missing_extension(error: &ScaffoldError) -> crate::cases::Selection {
+    if matches!(error, ScaffoldError::NoEntry { entry } if entry == "extension") {
+        crate::cases::Selection::Matches
+    } else {
+        crate::cases::Selection::Differs
+    }
 }
 
 fn competing_templates(error: &ScaffoldError) -> crate::cases::Selection {
@@ -809,8 +845,8 @@ fn subject((entry, at): Input) -> Result<Value, Failure> {
     if ["named", "manifest", "generated", "unrenderable", "cycling"].contains(&entry) {
         return named(entry, at);
     }
-    if entry == "lang-part" {
-        return language(at);
+    if matches!(entry, "lang-part" | "extension") {
+        return language(entry, at);
     }
     if entry == "hexish" {
         return hex(at);
