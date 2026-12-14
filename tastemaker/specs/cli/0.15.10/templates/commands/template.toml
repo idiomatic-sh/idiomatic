@@ -16,9 +16,7 @@ pub struct BuildIdentity(pub &'static str);
 pub struct CommandLine(pub Vec<std::ffi::OsString>);
 
 #[derive(clap::Parser)]
-{%- if present["output-render"] | default(false) %}
 #[command(name = "{{ product }}", version, about)]
-{%- endif %}
 #[command(propagate_version = true, after_help = SUPPORT, arg = no_color())]
 struct Cli {
     arguments: compile_error!("TM: declare global options and resource arguments"),

@@ -16,6 +16,10 @@ const PRODUCT: &str = "{{ product }}";
 fn tree() -> clap::Command {
     let mut tree = {{ library }}::resources::command();
     tree.build();
+    assert!(
+        children(&tree).next().is_some(),
+        "`{PRODUCT}` exposes at least one command"
+    );
     tree
 }
 
@@ -70,52 +74,17 @@ fn text(stream: &[u8]) -> String {
     String::from_utf8_lossy(stream).into_owned()
 }
 
-{% if scaffold | default(false) -%}
-#[test]
-fn the_top_level_help_says_where_to_report_a_problem() {
-    compile_error!("TM: prove the top level help says where to report a problem");
-}
-
-#[test]
-fn every_command_answers_help() {
-    compile_error!("TM: prove every command answers help");
-}
-
-#[test]
-fn a_command_line_that_names_no_command_prints_help_and_fails() {
-    compile_error!("TM: prove a command line that names no command prints help and fails");
-}
-
-#[test]
-fn every_command_answers_its_version() {
-    compile_error!("TM: prove every command answers its version");
-}
-
-#[test]
-fn an_unknown_flag_is_a_usage_error_on_stderr() {
-    compile_error!("TM: prove an unknown flag is a usage error on stderr");
-}
-
-#[test]
-fn a_mistyped_or_abbreviated_resource_is_refused_and_named() {
-    compile_error!("TM: prove a mistyped or abbreviated resource is refused and named");
-}
-
-#[test]
-fn help_is_styled_unless_colour_is_turned_off() {
-    compile_error!("TM: prove help is styled unless colour is turned off");
-}
-{% else -%}
 /// clig.dev, "Help": "Provide a support path for feedback and issues. A website or GitHub
 /// link in the top-level help text is common."
 #[test]
 fn the_top_level_help_says_where_to_report_a_problem() {
-    let repository = env!("cargo-pkg-repository");
+    let repository = env!("CARGO_PKG_REPOSITORY");
     assert!(
         repository.starts_with("https://"),
         "the package names its repository"
     );
     let help = run(&["--help"]).unwrap();
+    assert!(help.status.success());
     assert!(text(&help.stdout).contains(&format!("{repository}/issues")));
 }
 
@@ -200,7 +169,7 @@ fn a_command_line_that_names_no_command_prints_help_and_fails() {
 #[test]
 fn every_command_answers_its_version() {
     let tree = tree();
-    let version = format!(" {}\n", env!("cargo-pkg-version"));
+    let version = format!(" {}\n", env!("CARGO_PKG_VERSION"));
     for (path, _) in commands(&tree) {
         let path: Vec<&str> = path.iter().map(String::as_str).collect();
         for flag in ["--version", "-V"] {
@@ -296,27 +265,25 @@ fn a_mistyped_or_abbreviated_resource_is_refused_and_named() {
 #[test]
 fn help_is_styled_unless_colour_is_turned_off() {
     let forced = [("CLICOLOR_FORCE", "1")];
-    assert!(
-        run_with(&["--help"], &forced)
-            .unwrap()
-            .stdout
-            .contains(&0x1b),
-        "`CLICOLOR_FORCE=1 {PRODUCT} --help` is styled"
-    );
     let off = [("CLICOLOR_FORCE", "1"), ("NO_COLOR", "1")];
-    assert!(
-        !run_with(&["--help"], &off).unwrap().stdout.contains(&0x1b),
-        "`NO_COLOR=1` turns styles off"
-    );
-    assert!(
-        !run_with(&["--no-color", "--help"], &forced)
-            .unwrap()
-            .stdout
-            .contains(&0x1b),
-        "`--no-color` turns styles off"
-    );
+    for (arguments, variables, styled) in [
+        (&["--help"][..], &forced[..], true),
+        (&["--help"][..], &off[..], false),
+        (&["--no-color", "--help"][..], &forced[..], false),
+    ] {
+        let output = run_with(arguments, variables).unwrap();
+        assert!(
+            output.status.success(),
+            "`{PRODUCT} {arguments:?}` succeeds"
+        );
+        assert!(text(&output.stdout).contains("Usage:"));
+        assert_eq!(
+            output.stdout.contains(&0x1b),
+            styled,
+            "`{PRODUCT} {arguments:?}` with {variables:?}"
+        );
+    }
 }
-{% endif -%}
 '''
 match = "declarations"
 

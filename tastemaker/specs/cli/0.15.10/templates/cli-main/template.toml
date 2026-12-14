@@ -3,9 +3,6 @@ why = "Starts the command line on jemalloc (mimalloc on Windows), as ruff and uv
 content = '''
 //! The {{ product }} command line.
 
-{% if scaffold | default(false) -%}
-compile_error!("TM: configure the target-specific global allocators");
-{% endif -%}
 /// The allocator on Windows: mimalloc, as ruff and uv ship it.
 #[cfg(target_os = "windows")]
 #[global_allocator]

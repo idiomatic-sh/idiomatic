@@ -33,13 +33,9 @@ pub enum Format {
     Quiet,
 }
 
-{% if present["output-render"] | default(false) -%}
-#[derive(clap::Args)]
-pub(crate) struct FormatSwitch {
-{% else -%}
 #[derive(Clone, Copy, Debug, clap::Args)]
-pub struct FormatSwitch {
-{% endif %}    format: Format,
+pub{% if present["output-render"] | default(false) %}(crate){% endif %} struct FormatSwitch {
+    format: Format,
     json: bool,
     quiet: bool,
 }
