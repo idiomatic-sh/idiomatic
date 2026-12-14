@@ -317,12 +317,21 @@ pub trait WalkUseCase {
 The [reader](../../../../projects/ryo/crates/languages/interface/src/walk/concepts/numbered/service.rs) owns the parser, dictionary layers and reusable scratch. The engine supplies the destination tree and downstream consumer for this visit. They can have shorter lifetimes than the worker. The [constructor](../../../../projects/ryo/crates/languages/interface/src/walk/factory.rs) borrows those resources for the file. Rust statically selects the provider’s implementation through `From`.
 
 ```rust
-// Within TypedWalkReader::visit, after recognition and writer initialization.
+// Within TypedWalkReader::visit, after borrowing the reusable buffers into state.
+let mut lend = crate::connection::concepts::file_visit::factory::new(
+    &self.walk.walk,
+    &self.walk.vocabulary.fields,
+    notes,
+    words,
+    &mut state,
+    consume,
+    instruments,
+);
 let outcome = crate::walk::factory::new(walk, &mut writer, &mut self.scratch, &mut lend)
     .walk(request);
 ```
 
-The reader's scoped visitor implements the [same port](../../../../projects/ryo/crates/languages/interface/src/connection/concepts/file_visit/interface.rs) as a test observer. The provider hands back just the completed tree, original request and typed model. The [JSON implementation](../../../../projects/ryo/crates/languages/adapters/json/src/inbound/use_cases/walk/use_case.rs) and the generated walk use the same handoff.
+The [scoped visitor](../../../../projects/ryo/crates/languages/interface/src/connection/concepts/file_visit/service.rs) implements the [same port](../../../../projects/ryo/crates/languages/interface/src/connection/concepts/file_visit/interface.rs) as a test observer. The provider hands back just the completed tree, original request and typed model. The [JSON implementation](../../../../projects/ryo/crates/languages/adapters/json/src/inbound/use_cases/walk/use_case.rs) and the generated walk use the same handoff.
 
 ```rust
 // In the provider, while the file model is alive.
@@ -348,13 +357,21 @@ pub trait ParsedVisitServicePort<W: Fillers> {
 }
 ```
 
-The short mutable borrow lets a provider reuse its storage after the callback. The [reader](../../../../projects/ryo/crates/languages/interface/src/walk/concepts/numbered/service.rs) binds the model to its registered recorder and lends lazy fact access to the engine through `NumberedConsumer`. A [test visitor](../../../../projects/ryo/crates/languages/adapters/python/src/inbound/use_cases/walk/use_case_test.rs) that only needs the file ID reads `file.request.file` directly. The engine decides which relations to request. A [unit test](../../../../projects/ryo/crates/languages/interface/src/walk/service_test.rs) gives the reader and storage distinct recorders and checks that only the reader records the lazy fill. The model's internal fields still need separate review.
+The short mutable borrow lets a provider reuse its storage after the callback. The visitor binds the model to its registered recorder and lends lazy fact access to the engine through `NumberedConsumer`. A [test visitor](../../../../projects/ryo/crates/languages/adapters/python/src/inbound/use_cases/walk/use_case_test.rs) that only needs the file ID reads `file.request.file` directly. The engine decides which relations to request. A [unit test](../../../../projects/ryo/crates/languages/interface/src/walk/service_test.rs) gives the reader and storage distinct recorders and checks that only the reader records the lazy fill. The model's internal fields still need separate review.
+
+The [visitor test](../../../../projects/ryo/crates/languages/interface/src/connection/concepts/file_visit/service_test.rs) checks the injected sink before and after delivery. It also checks the second delivery leaves the sink unchanged. Run the visitor independently from the Ryo workspace with the saved [operation and expected outputs](../../../../projects/ryo/crates/languages/interface/tests/fixtures/language/vscode/case.toml).
+
+```sh
+python3 ../../ci/scripts/checks/replay_audit.py --package idiomatic-sh-ryo-language --case language.numbered_visit
+```
+
+The `language.numbered_visit` point covers the complete callback. It includes spelling, on-demand notes and the nested `language.consume` call. The `language.walk` point encloses the provider and visitor. These times overlap. The four captures check the path notes, the ordered numbered elements, one successful delivery and the measured element count.
 
 A successful walk must deliver **exactly one** model. Check both the result of `visit` and the consumer count. Counting consumer calls alone misses a second attempt because the reader forwards only the first model. When a provider returns success with zero or multiple visits, the [reader rejects the walk](../../../../projects/ryo/crates/languages/interface/src/walk/concepts/numbered/service_test.rs) with `WalkError::Unsupported`. An explicit provider error takes precedence.
 
 A callback can run before the provider reports an error. The [scan regression](../../../../projects/ryo/crates/engine/src/scan/concepts/file_lend/service_test.rs) seeds a prior result, rejects the failed file’s appended findings and processes the next file on the same worker. This rollback covers the per-file findings vector. Callers that publish external side effects during the callback must handle a later failure.
 
-The operation drops before scratch resets on both success and failure. Adding a writer to the method is a [compile error](../../../../projects/ryo/crates/languages/interface/tests/ui/fail_walk_extra_dependency.rs). This protects the operation signature. The outer `TypedReader::visit` still accepts a tree, symbol arena and consumer. The engine still needs to bind these at its own boundary. The provider’s lower syntax adapters also need migration.
+The operation drops before scratch resets on both success and failure. Adding a writer to the method is a [compile error](../../../../projects/ryo/crates/languages/interface/tests/ui/fail_walk_extra_dependency.rs). This protects the operation signature. The outer `TypedReader::visit` still accepts a tree, symbol arena and consumer. The engine still needs to bind these at its own boundary. The reader still selects the visitor factory directly and the visitor constructs its token-word service. Both choices need to move to the composition root. Each syntax adapter has its own factory. The shared parser and writer contracts still need migration.
 
 For typed registration, supply the edge’s own `LanguageRegistration` implementation. It receives the validated `NumberedWalk` and project engine before conversion to a connection. The two calls below illustrate independent choices of inputs.
 

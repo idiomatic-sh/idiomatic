@@ -816,6 +816,12 @@ counts = { rows = 249 }
 
 [[points]]
 operation = "engine.scan.visit_and_publish"
+point = "language.numbered_visit"
+calls = 10
+counts = { elements = 264 }
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
 point = "language.consume"
 calls = 10
 counts = {}
@@ -1135,6 +1141,12 @@ operation = "engine.cross_file.receive_and_evaluate"
 point = "language.columns.submit"
 calls = 10
 counts = { rows = 63 }
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "language.numbered_visit"
+calls = 10
+counts = { elements = 264 }
 
 [[points]]
 operation = "engine.cross_file.receive_and_evaluate"
