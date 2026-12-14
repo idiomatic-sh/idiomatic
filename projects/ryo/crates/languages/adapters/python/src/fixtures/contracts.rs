@@ -86,12 +86,16 @@ pub(crate) fn project() -> impl ProjectUseCase<Derived = crate::domain::links::t
 }
 
 /// Bind the worker separately from tree and dictionary storage.
-pub(crate) fn probe<I>(worker: I, storage: I) -> super::contract::RelationProbe<I>
+pub(crate) fn probe<I>(
+    worker: I,
+    storage: I,
+) -> super::contract::RelationProbe<I, impl ryo_language::Cells>
 where
     I: ryo_language::Instruments,
 {
     super::contract::RelationProbe::new(
         linked(worker, storage.clone()).expect("link python"),
         ryo_language::FileTreeFactory::new(storage),
+        ryo_language::CellsService,
     )
 }

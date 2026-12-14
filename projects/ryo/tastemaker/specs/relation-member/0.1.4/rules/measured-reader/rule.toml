@@ -3,7 +3,21 @@ why = "The worker and storage must report to the same probe that checks the read
 query = '''
 let files = select path as file from "filesystem.file" where glob_any(path, "{item_test.rs,**/item_test.rs}");
 let source = select id, file, kind, text from "syntax-tree" where glob_any(file, "{item.rs,factory.rs,**/item.rs,**/factory.rs}");
-let explicit = select file from source where kind = "ident" and text = "KeyedFillItem";
+let implementations = select id, file from source where kind = "impl";
+let headers = select i.id as id, i.file as file, e.child as node, e.ordinal as pos from implementations as i join "syntax-child" as e on i.id = e.parent;
+let separators = select h.id as id, h.pos as pos from headers as h join source as s on h.node = s.id where s.kind = "for-kw";
+let traits = select h.file as file, h.node as id from headers as h join separators as f on h.id = f.id where h.pos < f.pos;
+let trait-types = select t.file as file, t.id as id from traits as t join source as s on t.id = s.id where s.kind = "path-type";
+let trait-paths = select t.file as file, e.child as id from trait-types as t join "syntax-child" as e on t.id = e.parent;
+let returns = select id, file from source where kind = "ret-type" and glob_any(file, "{factory.rs,**/factory.rs}");
+let type-paths = select id from source where kind = "path";
+let returned = axis(from=returns, relation="syntax-child", direction=descendant, domain=type-paths);
+let result-paths = select file, related as id from returned;
+let candidates = union(left=trait-paths, right=result-paths);
+let written = select p.file as file, r.target as target from candidates as p join "reference" as r on p.id = r.occurrence;
+let aliases = select w.file as file, i.target as target from written as w join "static-import" as i on w.file = i.file and w.target = i.binding;
+let names = union(left=written, right=aliases);
+let explicit = select file from names where glob_any(target, "{KeyedFillItem,*::KeyedFillItem}");
 let macros = select id, file from source where kind = "macro-call";
 let parts = select m.id as call, m.file as file, c.child as id from macros as m join "syntax-child" as c on m.id = c.parent;
 let fills = select p.call as call from parts as p join "reference" as r on p.id = r.occurrence where glob_any(r.target, "{fills,*::fills}");
@@ -81,7 +95,9 @@ let specialized = select owner, probe, call from complete where method = "verify
 let groups = select occurrence as id from "static-call" where glob_any(target, "{check_keys,*::check_keys}");
 let invocations = axis(from=groups, relation="syntax-child", direction=nearest-ancestor, domain=calls);
 let checks-by-key = select related as id from invocations;
-let callbacks = axis(from=checks-by-key, relation="syntax-child", direction=descendant, domain=methods);
+let group-args = select e.id as id from checks-by-key as g join edges as e on g.id = e.parent where e.kind = "arg-list";
+let check-bodies = select e.id as id from group-args as g join edges as e on g.id = e.parent where e.kind = "closure-expr";
+let callbacks = axis(from=check-bodies, relation="syntax-child", direction=descendant, domain=methods);
 let exercised = select s.owner as owner, s.probe as probe from specialized as s join callbacks as b on s.call = b.related;
 let paired = select w.owner as owner from ordinary as w join exercised as k on w.owner = k.owner and w.probe = k.probe;
 let covered = select p.file as file from proofs as p join ordinary as m on p.id = m.owner;
@@ -490,3 +506,29 @@ given.files.'names/item_test.rs' = '''
 }
 '''
 then.findings = [{ path = "names/item_test.rs" }]
+
+[[scenarios]]
+id = "unrelated-bound"
+scenario = "A dependency with keyed reads does not make this item keyed."
+given.files.'item.rs' = 'use ryo_language::KeyedFillItem; impl<T> FillItem for Thing<T> where T: KeyedFillItem {}'
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| reader.read()).expect("read");
+}
+'''
+
+[[scenarios]]
+id = "eager"
+scenario = "An eager lookup outside the shared checker callback cannot cover the cases."
+given.files.'item.rs' = 'impl KeyedFillItem for Thing {}'
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| reader.read()).expect("read");
+    check_keys(p.verify_keyed_once(slot, || reader.keyed(key)).expect("key"), || cached);
+}
+'''
+then.findings = [{ path = "item_test.rs" }]

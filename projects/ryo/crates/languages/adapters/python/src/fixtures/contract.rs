@@ -2,9 +2,9 @@
 
 use super::reading::{Cell, dfs_order_map, reading, remap_nodes};
 use ryo_language::{
-    ByteSlice, CatalogMembership, CellWord, Cells as _, CellsService, Demand, FactAnswer, FileId,
-    Instruments, Intern as _, KindBits, LanguageConnection, MeasurementCount, OutcomeName,
-    PointName, Position, Relation, RelationsItem, SourcePath, TextBytes,
+    ByteSlice, CatalogMembership, CellWord, Cells, Demand, FactAnswer, FileId, Instruments,
+    Intern as _, KindBits, LanguageConnection, MeasurementCount, OutcomeName, PointName, Position,
+    Relation, RelationsItem, SourcePath, TextBytes,
 };
 
 /// Quiet `Instruments` implementation for unit tests.
@@ -156,22 +156,46 @@ pub(crate) struct Key<'a> {
     pub(crate) value: &'a Cell,
 }
 
-impl Key<'_> {
+/// Run a relation on an already linked worker with separately instrumented tree storage.
+pub(crate) struct RelationProbe<I, C> {
+    /// Cell encoder chosen by the test edge.
+    cells: C,
+    /// The worker chosen at the test edge.
+    language: LanguageConnection<I>,
+    /// Tree construction with its own recorder.
+    trees: ryo_language::FileTreeFactory<I>,
+}
+
+impl<I: Instruments, C: Cells> RelationProbe<I, C> {
+    /// Bind worker and storage before selecting any input.
+    pub(crate) fn new(
+        language: LanguageConnection<I>,
+        trees: ryo_language::FileTreeFactory<I>,
+        cells: C,
+    ) -> Self {
+        Self {
+            cells,
+            language,
+            trees,
+        }
+    }
+
     /// Encode the fixture key in the current visit's tree and word dictionary.
     fn demand(
-        self,
+        &self,
+        selector: Key<'_>,
         file: FileId,
         dfs: &[u32],
-        words: &mut ryo_language::Dictionary<impl Instruments>,
+        words: &mut ryo_language::Dictionary<I>,
     ) -> Demand {
-        let value = match self.value {
+        let value = match selector.value {
             Cell::Node(node) => {
                 let position = dfs
                     .iter()
                     .position(|place| place == node)
                     .and_then(|index| u32::try_from(index).ok())
                     .expect("fixture key outside the visited tree");
-                u64::from(CellsService.node_id(file, Position::from(position)))
+                u64::from(self.cells.node_id(file, Position::from(position)))
             }
             Cell::Name(text) => {
                 u64::from(u32::from(words.intern(TextBytes::from(text.as_bytes()))))
@@ -181,30 +205,12 @@ impl Key<'_> {
             | Cell::File(_)
             | Cell::Span(..)
             | Cell::Number(_)
-            | Cell::Flag(_) => panic!("unsupported fixture key {:?}", self.value),
+            | Cell::Flag(_) => panic!("unsupported fixture key {:?}", selector.value),
         };
         Demand::Key {
-            column: self.column,
+            column: selector.column,
             key: CellWord::from(value),
         }
-    }
-}
-
-/// Run a relation on an already linked worker with separately instrumented tree storage.
-pub(crate) struct RelationProbe<I> {
-    /// The worker chosen at the test edge.
-    language: LanguageConnection<I>,
-    /// Tree construction with its own recorder.
-    trees: ryo_language::FileTreeFactory<I>,
-}
-
-impl<I: Instruments> RelationProbe<I> {
-    /// Bind worker and storage before selecting any input.
-    pub(crate) fn new(
-        language: LanguageConnection<I>,
-        trees: ryo_language::FileTreeFactory<I>,
-    ) -> Self {
-        Self { language, trees }
     }
 
     /// Request every column of the catalog relation through the production worker.
@@ -257,7 +263,7 @@ impl<I: Instruments> RelationProbe<I> {
             .visit(request, &mut tree, &mut symbols, &mut |file, _symbols| {
                 let dfs = dfs_order_map(file.tree);
                 let demand = match key {
-                    Some(selector) => selector.demand(file_id, &dfs, file.fact_words),
+                    Some(selector) => self.demand(selector, file_id, &dfs, file.fact_words),
                     None => super::walking::whole_demand(relation),
                 };
                 let mut sink = ColumnSink::default();

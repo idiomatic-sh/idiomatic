@@ -3,11 +3,10 @@
 use crate::fixtures::contract::{Key, Reading};
 use crate::fixtures::reading::{Cell, Expected, normalize_rows};
 use ryo_language::{
-    Catalog as _, CatalogMembership, CatalogService, CellKind, ColumnNumber, FactAnswer,
-    FillExtent, PartialRows, RelationsItem,
+    CatalogMembership, CellKind, ColumnNumber, FactAnswer, FillExtent, PartialRows, RelationsItem,
 };
 use ryo_replay::KeySlot;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A captured fixture or a boundary with its independently specified result.
 pub(crate) enum Source {
@@ -65,7 +64,7 @@ pub(crate) fn check_keys<Item>(
 {
     let relation = Item::relation();
     assert!(!Item::KEYS.is_empty(), "{relation:?} has no keyed column");
-    let columns = CatalogService.columns(relation);
+    let columns = Item::COLUMNS;
     for (ordinal, name) in Item::KEYS.iter().enumerate() {
         let slot = KeySlot::new(ordinal + 1, Item::KEYS.len()).expect("catalog key slot");
         let index = columns
@@ -101,20 +100,30 @@ pub(crate) fn check_keys<Item>(
         match source {
             Source::Fixture(files, reference) => {
                 assert!(!reference.rows.is_empty(), "{name:?} needs a pinned hit");
-                let mut selected = 0;
+                let mut owners = BTreeMap::new();
                 for &(file, text) in *files {
                     let shown = format!("{}/{file}", reference.relation);
-                    let path = Cell::File(shown.clone());
-                    let rows: Vec<_> = reference
-                        .rows
-                        .iter()
-                        .filter(|row| row.contains(&path))
-                        .cloned()
-                        .collect();
-                    selected += rows.len();
+                    assert!(
+                        owners.insert(shown, (text, Vec::new())).is_none(),
+                        "duplicate fixture path"
+                    );
+                }
+                for row in &reference.rows {
+                    let mut paths = row.iter().filter_map(|cell| {
+                        if let Cell::File(path) = cell {
+                            Some(path)
+                        } else {
+                            None
+                        }
+                    });
+                    let owner = paths.next().expect("missing fixture path");
+                    assert!(paths.next().is_none(), "ambiguous fixture path");
+                    let (_, rows) = owners.get_mut(owner).expect("unmatched fixture path");
+                    rows.push(row.clone());
+                }
+                for (shown, (text, rows)) in owners {
                     check_file(&shown, text, rows, complete.clone());
                 }
-                assert_eq!(selected, reference.rows.len(), "unmatched fixture rows");
             }
             Source::Sample(text, rows) => check_file("item.py", text, rows.clone(), complete),
             Source::Partial(text, evidence) => check_file(
