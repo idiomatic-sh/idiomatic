@@ -23,7 +23,7 @@ pub(super) struct ProjectEntryService<'i, I, P: ?Sized> {
     source: ProjectEntrySource<'i, P>,
 }
 
-impl<'i, I, P: ?Sized> ProjectEntryService<'i, I, P> {
+impl<'i, I: Instruments, P: ?Sized> ProjectEntryService<'i, I, P> {
     /// Borrow the linked project's instruments and provider together.
     pub(super) const fn new(instruments: &'i I, source: ProjectEntrySource<'i, P>) -> Self {
         Self {
