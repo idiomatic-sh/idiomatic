@@ -1,8 +1,8 @@
 # Ryo architecture inventory
 
-## Typed parser and dependency checkpoint
+## Provider scaffold checkpoint
 
-The hosted TM 0.1.6 binary checked the same production sources at [#842](https://github.com/idiomatic-sh/idiomatic/pull/842) and the [typed parser proposal](language.md). The new rules added 1,700 diagnostics and removed 55. The total rose from 13,002 to **14,647**. A missing constructor can cause a file, declaration and contract finding. Multiple findings can describe a single defect.
+The hosted TM 0.1.6 binary checked the same production sources at [#842](https://github.com/idiomatic-sh/idiomatic/pull/842) and the [typed parser proposal](language.md). The new rules added 2,006 diagnostics and removed 55. The total rose from 13,002 to **14,953**. A missing constructor can cause a file, declaration and contract finding. Multiple findings can describe a single defect.
 
 The 52 suppressions on both revisions cover 29 uses of trait objects, 16 file lengths, four static domain interface checks, one collaborator parameter, one deeply nested stored type and one validation boundary. The [plan](../PLAN.md#closed-provider-layout--2026-12-14) tracks migration and CI separately.
 
@@ -22,19 +22,19 @@ The 52 suppressions on both revisions cover 29 uses of trait objects, 16 file le
 | domain-crate | `crates/kernel/symbols` | 70 |
 | domain-crate | `crates/kernel/table/interface` | 112 |
 | domain-crate | `crates/kernel/tree` | 81 |
-| language-crate | `crates/languages/adapters/css` | 317 |
-| language-crate | `crates/languages/adapters/go` | 1,005 |
-| language-crate | `crates/languages/adapters/html` | 328 |
-| language-crate | `crates/languages/adapters/json` | 271 |
-| language-crate | `crates/languages/adapters/markdown` | 333 |
-| language-crate | `crates/languages/adapters/python` | 2,425 |
-| language-crate | `crates/languages/adapters/rust` | 1,373 |
-| language-crate | `crates/languages/adapters/toml` | 346 |
-| language-crate | `crates/languages/adapters/typescript` | 1,242 |
+| language-crate | `crates/languages/adapters/css` | 351 |
+| language-crate | `crates/languages/adapters/go` | 1,039 |
+| language-crate | `crates/languages/adapters/html` | 362 |
+| language-crate | `crates/languages/adapters/json` | 305 |
+| language-crate | `crates/languages/adapters/markdown` | 367 |
+| language-crate | `crates/languages/adapters/python` | 2,459 |
+| language-crate | `crates/languages/adapters/rust` | 1,407 |
+| language-crate | `crates/languages/adapters/toml` | 380 |
+| language-crate | `crates/languages/adapters/typescript` | 1,276 |
 | sdk-crate | `crates/edges/sdk` | 556 |
 | workflow-crate | `crates/workflows/query` | 909 |
 | workflow-crate | `crates/workflows/validate` | 77 |
-| **Total** | **24 crates** | **14,647** |
+| **Total** | **24 crates** | **14,953** |
 
 ## Changes by rule and template
 
@@ -50,6 +50,7 @@ The 52 suppressions on both revisions cover 29 uses of trait objects, 16 file le
 | `idiomatic.arch/behavior-role-name` | 626 | 0 | 0 | 626 |
 | `idiomatic.arch/component-constructor(component-construction)#count` | 480 | 143 | 0 | 623 |
 | `idiomatic.arch/concrete-service-implementation` | 476 | 0 | 0 | 476 |
+| `idiomatic.ryo/benchmark/language-bench-provider#template` | 108 | 306 | 0 | 414 |
 | `idiomatic.ryo/contract/contract#template` | 324 | 9 | 0 | 333 |
 | `idiomatic.ryo/language/language-domain-relations-collections-relations-syntax-tree(relation-module)#template` | 0 | 286 | 0 | 286 |
 | `idiomatic.arch/domain-service-module` | 234 | 0 | 0 | 234 |
@@ -62,7 +63,6 @@ The 52 suppressions on both revisions cover 29 uses of trait objects, 16 file le
 | `idiomatic.ryo/language#closed` | 0 | 141 | 0 | 141 |
 | `idiomatic.arch/domain-collection/member-construction` | 136 | 0 | 0 | 136 |
 | `idiomatic.arch/executable-implements-role` | 133 | 0 | 0 | 133 |
-| `idiomatic.ryo/benchmark/language-bench-provider#template` | 108 | 0 | 0 | 108 |
 | `idiomatic.ryo/domain-benchmarks/service-suites` | 106 | 0 | 0 | 106 |
 | `idiomatic.ryo/language/language-relations#template` | 90 | 0 | 0 | 90 |
 | `idiomatic.ryo/provider-port#closed` | 0 | 67 | 0 | 67 |
@@ -192,7 +192,7 @@ The 52 suppressions on both revisions cover 29 uses of trait objects, 16 file le
 | `idiomatic.ryo/language/language-embedded-adapter-module#template` | 2 | 0 | 2 | 0 |
 | `idiomatic.ryo/language/language-project-adapter#template` | 35 | 0 | 35 | 0 |
 | `idiomatic.ryo/language/language-project-adapter-module#template` | 10 | 0 | 10 | 0 |
-| **Total** | **13,002** | **1,700** | **55** | **14,647** |
+| **Total** | **13,002** | **2,006** | **55** | **14,953** |
 
 ## Hosted 0.1.6 checkpoint
 

@@ -75,9 +75,9 @@ tests/
     └── metadata.tsv
 ```
 
-The first render leaves Cargo dependency tables and parser import lists empty. Bind the interfaces, factories, traversal storage, provider vocabulary, parser behavior, schema conversion, independent fixture expectations and tests. The adapter directory name does not select a crate.
+The first render leaves Cargo dependency bindings to the author. It derives parser imports in the provider and source manifests from the selected library. Bind the interfaces, factories, traversal storage, provider vocabulary, parser behavior, schema conversion, independent fixture expectations and tests. Confirm the Rust import spelling when binding the Cargo package.
 
-The path classifier receives its instruments through `domain::language::factory::new`. The walk delegates recognition to that classifier. The engine visitor retains its own request buffers. Fill in parser capabilities, worker cleanup, file visits and project relation support. The benchmark’s `BenchmarkService::new` receives a reader bound before timing. Supply the production request, pinned corpus, generated workload and measurement implementation.
+The path classifier receives its instruments through `domain::language::factory::new`. The walk delegates recognition to that classifier. The engine visitor retains its own request buffers. Fill in parser capabilities, reader scratch cleanup and project relation support. The benchmark’s `BenchmarkService::new` receives a reader bound before timing. The generated benchmark registers a typed visitor and resets its reader after each attempt. Supply supported relations, the generated source and the pinned allocation fixtures.
 
 ## Discovering provider parts
 

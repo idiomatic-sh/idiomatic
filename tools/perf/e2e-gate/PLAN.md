@@ -27,6 +27,15 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Provider generation · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Local | TM 0.1.6 validated 385 definitions. The 101-file provider rendered twice. In the same Cargo workspace the fresh scaffold went from 306 findings to 228. The remaining findings cover 199 explicit blanks, 12 dependency declarations, six replay selections, two collection checks, eight fixture diagnostics and one README example. See the [feedback log](TASTEMAKER.md). |
+| Existing providers | The benchmark contract added 34 declaration findings per provider, 306 across nine. The [inventory](specs/inventory.md) records **14,953 findings and 52 suppressions**. No production code changed. |
+| Review | Opus reviewed the benchmark and templates. The fixture module is test-only. Reconcile the scope of its helper import with the relation checker. Shared interfaces remain proposed. |
+| Remaining | Generate the selected relation with its proof and factory in the provider command. Resolve the multiline checker bug. A trial kernel wildcard produced a forbidden manifest exclusion and was left out. |
+
 ### Typed parser and dependency checks · 2026-12-14
 
 The [inventory](specs/inventory.md) lists every crate, rule and template. Production code remains at the previous checkpoint.
