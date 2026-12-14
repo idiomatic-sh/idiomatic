@@ -27,6 +27,17 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Make statement typing a caller-selected session · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [e577361fe](https://github.com/idiomatic-sh/idiomatic/commit/e577361fe) on [#931](https://github.com/idiomatic-sh/idiomatic/pull/931). The CLI, SDK, query, validation, engine, plan and program call sites now supply a session to ryo_plan::factory::new. Nine typing components use individual static ports and factories. The prepared query owns private lookup state. The caller can replace the statement session without depending on the internal worker or its mutable state. |
+| Review | Opus identified a split between outer and nested recorders in the first draft. The session now owns one instrument instance, and the outer service borrows it. Tested with a recorder whose clones have independent event logs. Successes and refusals both carry completed step counts. The custom session and resolver tests exercise the real service path. The extra refusal case checks that a hosted declaration contributes exactly one completed step. All 22 fallible operations have checks against explicit expected results. Opus reviewed the corrected recorder and counts. |
+| Compatibility | This replaces the old public TypingService::new constructor. Existing LowerEnv implementations must update the named Typing type and supply their chosen provider. The crate still exposes the concrete type for that associated type. Reducing the remaining public surface and making every nested production selection swappable from the edge remain open. |
+| Local | The seven affected crates passed strict all-target Clippy and 686 unit tests. The eight selected Asymptote tools passed with 12 held metrics and no regressions. The subsequent hosted-count test, replay fixture cleanup and rustdoc example were verified separately with 137 plan unit tests, three contracts, two doctests, strict Clippy, and 393 plan and query replay controls. All 1,590 prior capture pairs and 3,672 positive observations survived across 24 packages. The full suite and workload matrix remain open. |
+| Workspace | TM found 9,682 violations (23 net cleared since #931, 5,569 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 54 findings and added 31. Suppressions moved from 40 to 40. The 22 operation checks and the implementation name collisions from the draft are resolved. Remaining findings include factory ownership, interface shape, instrument binding and the missing direct benchmark call to StatementTypingServicePort::run_typing. The plan check replay reaches that operation indirectly. |
+| Remote | [#931](https://github.com/idiomatic-sh/idiomatic/actions/runs/49352791182) started CI. Verify this head separately. |
+
 ### Scoped engine dispatch and evaluation · 2026-12-14
 
 | Evidence | Result |
