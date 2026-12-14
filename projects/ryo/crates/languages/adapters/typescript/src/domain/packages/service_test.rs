@@ -104,9 +104,14 @@ fn succeeds() {
     );
 }
 
-/// Count completed assemblies on the recorder supplied by the project caller.
+/// Published assembly point shared with manifest replay.
+const ASSEMBLED: &str = "ryo_typescript::domain::packages::service::PackageAssembler.assembled";
+/// Project decision about decoding and linking source notes.
+const DEMAND: &str = "ryo_typescript::domain::manifests::service::ManifestsService.links_demand";
+
+/// Track assembly and every source-link phase on the project recorder.
 #[derive(Clone, Default)]
-struct AssemblyTrace(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+struct AssemblyTrace(std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>);
 
 impl ryo_language::Instruments for AssemblyTrace {
     type Start = ryo_language::PointName;
@@ -116,10 +121,15 @@ impl ryo_language::Instruments for AssemblyTrace {
     }
 
     fn leave(&self, start: Self::Start, _: &[ryo_language::MeasurementCount]) {
-        if <&str>::from(start)
-            == "ryo_typescript::domain::packages::service::PackageAssembler.assembled"
-        {
-            let _previous = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let point = <&str>::from(start);
+        if matches!(
+            point,
+            ASSEMBLED
+                | DEMAND
+                | "ryo_typescript::domain::links::service::LinkResolver.linked"
+                | "ryo_typescript::outbound::notes::adapters::postcard::adapter::NotesPostcardAdapter.note_in"
+        ) {
+            self.0.lock().expect("assembly trace").push(point);
         }
     }
 
@@ -148,9 +158,18 @@ fn workspace_members(
         vec![ryo_language::Relation::WorkspaceMember],
     );
     let resolved = request
-        .with_request(|req| project.resolve(req))
+        .with_request(|req| {
+            assert_eq!(
+                req.notes.len(),
+                crate::fixtures::workspaces::PNPM_MEMBERS.len()
+            );
+            project.resolve(req)
+        })
         .expect("valid workspace");
-    assert_eq!(trace.0.load(std::sync::atomic::Ordering::Relaxed), 1);
+    assert_eq!(
+        *trace.0.lock().expect("assembly trace"),
+        [ASSEMBLED, DEMAND]
+    );
     assert_eq!(resolved.refused, []);
     resolved
         .derived
