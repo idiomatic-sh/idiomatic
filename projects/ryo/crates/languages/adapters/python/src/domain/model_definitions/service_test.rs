@@ -145,3 +145,63 @@ fn succeeds() {
     ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
+
+/// A deletion initially belongs to the nearest function. Routing must follow the binding
+/// past an intervening function and measure the nested scope lookup exactly once.
+#[test]
+fn routed_deletion_follows_nonlocal_binding() {
+    use crate::domain::model_declarations::interface::BuildDeclarations as _;
+    use crate::domain::model_definitions::interface::BuildDefinitions as _;
+    use crate::domain::model_lexical::interface::BuildLexical as _;
+    use crate::domain::model_view::types::SemanticModel;
+    use crate::outbound::syntax::fixtures::model_view::{IndexedModel, module};
+    use ryo_language::Position;
+    const ROUTE: &str =
+        "ryo_python::domain::model_definitions::service::ModelDefinitionsService.routed";
+    const BIND: &str =
+        "ryo_python::domain::model_declarations::service::ModelDeclarationsService.binding_scope";
+    let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit));
+    let parsed = module(
+        "def outer():\n    x = 1\n    def middle():\n        def inner():\n            nonlocal x\n            del x\n",
+        fixture.settings,
+    );
+    let indexed = IndexedModel::new(&mut fixture, &parsed);
+    let file = indexed.view(&mut fixture, FileId::from(0));
+    let tree = file.tree;
+    let mut model = SemanticModel::default();
+    let builder = crate::factory::model_builder(&crate::factory::model_lookups(QuietKit));
+    builder
+        .lexical
+        .build(&mut model.lexical, &mut model.names, tree);
+    builder.declarations.build(&mut model.lexical, tree);
+    builder
+        .definitions
+        .build(&mut model.definitions, &model.lexical, &model.names, tree);
+    let outer = Position::from(1);
+    let [hazard] = model.lexical.hazards.as_slice() else {
+        panic!("one deletion");
+    };
+    assert_ne!(hazard.scope, outer);
+    let route = ryo_replay::PointProbe::new(ROUTE);
+    let bind = ryo_replay::PointProbe::new(BIND);
+    let declarations = crate::domain::model_declarations::factory::new(
+        ModelLexicalService,
+        bind.worker().at_point(BIND),
+    );
+    let service = super::factory::new(
+        ModelLexicalService,
+        declarations,
+        route.worker().at_point(ROUTE),
+    );
+    let result = route
+        .verify_once(|| {
+            bind.verify_once(|| service.routed(&mut model.lexical, &model.definitions, tree))
+        })
+        .expect("one routing pass")
+        .expect("one nested binding lookup");
+    assert_eq!(result, super::types::Routing::Moved);
+    assert_eq!(
+        model.lexical.hazards.first().map(|hazard| hazard.scope),
+        Some(outer)
+    );
+}
