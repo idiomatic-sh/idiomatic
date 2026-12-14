@@ -194,21 +194,3 @@ where
     })?;
     Ok(summary)
 }
-
-/// Checks that `Item`'s relation is answered by `crate::fixtures::contracts::linked()`.
-pub(crate) fn check_item<Item>()
-where
-    Item: ryo_language::FillItem,
-    ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
-{
-    let relation = <Item::Relation as ryo_language::RelationsItem>::relation();
-    let language = match crate::fixtures::contracts::linked() {
-        Ok(linked) => linked,
-        Err(error) => panic!("python language links cleanly for item check: {error}"),
-    };
-    assert_eq!(
-        language.walk().coverage(relation),
-        ryo_language::Coverage::Answers,
-        "item relation {relation:?} must be answered by python walk",
-    );
-}
