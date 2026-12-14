@@ -27,6 +27,16 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Bind Rust references and stream relation rows · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [6a3e259cf](https://github.com/idiomatic-sh/idiomatic/commit/6a3e259cf) on [#949](https://github.com/idiomatic-sh/idiomatic/pull/949). Rust readers use the selected worker view and symbol operations. Six relations stream rows. Declarations reuse path lookup. The existing ReferenceWriter points include iteration and close when a consumer stops early. |
+| Local | All 99 Rust unit tests and strict Clippy passed again with the combined source. Opus review led to fresh dictionaries for import tests. Tests decode the returned spellings, check raw identifiers, nested absolute imports, glob, self and aliases, count the eight new names and require stable IDs on a second read. The test entry and contract checker use the same injected instance. |
+| Workspace | TM found 9,113 violations (49 net cleared since #949, 6,138 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 64 findings and added 15. Suppressions moved from 33 to 33. 12 new contract findings, two closure reports and one NamesService construction remain visible. Moving run from the checker to the test entry removed ten runner and shape reports but cost 16 contract proofs versus the draft. See [TM ledger item 20](TASTEMAKER.md). |
+| Remote | [Python CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49380950098) was running. Verification for this change is pending. |
+| Earlier failure | [#942 Linux](https://github.com/idiomatic-sh/idiomatic/actions/runs/49369813134/job/151939543594) failed architecture checks and reported both wall and thread CPU regressions on cross_file.population.provider for Dagster, Django, Ruff and VS Code. The parent span includes the new collection work. Isolate the cost of collection and recording against the base before drawing a conclusion. The allocation result alone cannot clear this. No tolerances changed. |
+
 ### Bind Python manifest and import services at construction · 2026-12-14
 
 | Evidence | Result |
