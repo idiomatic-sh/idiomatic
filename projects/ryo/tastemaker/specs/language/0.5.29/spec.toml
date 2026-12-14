@@ -1,7 +1,8 @@
 description = "A Ryo language provider implements two inbound use cases. This spec covers their modules, syntax and manifest adapters, vocabulary, fixtures, conformance tests and benchmarks."
 why = "Ryo owns the `WalkUseCase` and `ProjectUseCase` interfaces. A provider supplies file walks and lazy syntax facts through the first and resolves manifests and project relations through the second. The provider factory in `src/factory.rs` uses dependency injection (DI) to supply the selected adapters and the caller’s measuring kit through constructors or typed parts. `factory::new` binds the worker dependencies and instruments once. Each worker gets its own writer and visitor. The caller supplies dictionaries and a registrar to `ryo_language::link!` through the constructor. Provider libraries stay behind the boundary so the engine can depend on Ryo types and contracts. The compiler checks the required trait methods, and conformance tests compare the provider’s answers with its fixtures. Shared engine changes must pass every established language’s declared correctness, allocation and performance gates. Discover benchmarks from their declarations and require complete, successful evidence for each supported CPU, wall time and memory bound. Preserve pinned workloads, settings, source and executable identities, including cold, retained-cache warm and edit conditions where established. A gain in one language or metric cannot offset a regression in another. Keep the existing thresholds."
-closed = false
 specs = [
+  { alias = "relation-member", spec = "idiomatic.ryo/relation-member@0.1.0", include = ["src/domain/relations/collections/relations/{item}"], exclude = ["src/domain/relations/collections/relations/fixtures"], count = { min = 0 }, description = "Every relation owns a private implementation, an injected factory and the collection proof." },
+  { spec = "idiomatic.ryo/file-recognition@0.1.5", include = ["src/domain/language"], params = { lang = { param = "lang" } }, description = "Native path classification with the shared domain concept checks." },
   { spec = "idiomatic.ryo/provider-adapter@0.1.2", include = ["src/outbound/{port}/adapters/{implementation}"], count = { min = 0 }, description = "Discover each adapter and apply the same shared contract proof to every port." },
   { alias = "domain-concept", spec = "idiomatic.arch/concept@0.2.9", include = ["src/domain/{concept}"], exclude = ["src/domain/extras", "src/domain/language", "src/domain/nodes", "src/domain/relations", "src/domain/syntax", "src/domain/tokens"], count = { min = 0 }, params = { item-trait = ["relations=ryo_language::FillItem", "manifests=ryo_language::ManifestItem", "links=ryo_language::ManifestItem"], implements = [], contracts = [] }, description = "Every other domain concept of the language is a concept, with its nested parts and groups of cases: the five this spec places itself (the extras, the nodes, the relations, the syntax and the tokens) are left to it." },
   { alias = "benchmark", spec = "idiomatic.ryo/benchmark@0.2.15", include = ["benchmarks"], count = { min = 1 }, params = { lang = { param = "lang" } }, description = "Comparative lint benchmarks, when this language has begun its rollout; the shared harness audits completeness." },
@@ -9,6 +10,11 @@ specs = [
   { alias = "project-contract", spec = "idiomatic.ryo/contract@0.8.14", include = ["src/inbound/use_cases/project"], params = { lang = { param = "lang" }, trait = "ryo_language::project::interface::ProjectUseCase" }, description = "The provider implements `ProjectUseCase` for manifest resolution and project relations." },
 ]
 templates = [
+  { template = "provider-points", file = "src/types.rs", description = "Keep private measurement point types at the provider boundary." },
+  { template = "provider-proof", file = "src/lib_test.rs", description = "Run the linked provider through its public factory and verify its instrumentation." },
+  { alias = "extra-domain-module", template = "idiomatic.arch/part-module@0.1.0", file = "src/domain/{concept:dir}.rs", exclude = ["src/domain/extras.rs", "src/domain/language.rs", "src/domain/nodes.rs", "src/domain/relations.rs", "src/domain/syntax.rs", "src/domain/tokens.rs"], count = { min = 0 }, description = "A domain module names an actual concept directory and declares only its roles." },
+  { alias = "relation-module", template = "language-domain-relations-collections-relations-syntax-tree", file = "src/domain/relations/collections/relations/{item:dir}.rs", exclude = ["src/domain/relations/collections/relations/fixtures.rs", "src/domain/relations/collections/relations/syntax_tree.rs"], count = { min = 0 }, description = "The sibling module for each relation exposes the item factory and keeps its implementation and proof private." },
+  { alias = "allocation-input", template = "language-tree", file = "tests/fixtures/allocation/{sample}", description = "The original file bytes consumed by each allocation test." },
   { alias = "syntax-component-construction", template = "syntax-factory", file = "src/domain/syntax/factory.rs", description = "Return this component through its contract." },
   { alias = "vocabulary-component-construction", template = "idiomatic.arch/component-constructor@0.1.0", file = "src/domain/{concept}/factory.rs", exclude = ["src/domain/syntax/factory.rs", "src/domain/language/factory.rs"], count = { min = 0 }, description = "Each additional service owns its constructor." },
   { alias = "component-construction", template = "parser-factory", file = "src/outbound/syntax/adapters/{library}/factory.rs", description = "Each syntax adapter supplies its own crate-visible constructor behind its port." },
@@ -81,7 +87,7 @@ templates = [
   { template = "language-outbound", file = "src/outbound.rs", params = { lang = { param = "lang" } }, description = "The outbound ports: the syntax port, which the parser library implements." },
   { template = "language-outbound-syntax", file = "src/outbound/syntax.rs", description = "A file of the syntax port, which the parser library implements: `src/outbound/syntax.rs`." },
   { template = "language-outbound-syntax-adapters", file = "src/outbound/syntax/adapters.rs", description = "A file of the syntax port, which the parser library implements: `src/outbound/syntax/adapters.rs`." },
-  { template = "language-outbound-syntax-adapters-library", file = "src/outbound/syntax/adapters/{library}.rs", description = "A file of a syntax adapter, the implementation of the syntax port for one parser library: `src/outbound/syntax/adapters/<library>/rs`." },
+  { template = "language-outbound-syntax-adapters-library", file = "src/outbound/syntax/adapters/{library:dir}.rs", description = "A file of a syntax adapter, the implementation of the syntax port for one parser library: `src/outbound/syntax/adapters/<library>/rs`." },
   { template = "language-outbound-syntax-adapters-library-adapter", file = "src/outbound/syntax/adapters/{library}/adapter.rs", description = "A file of a syntax adapter, the implementation of the syntax port for one parser library: `src/outbound/syntax/adapters/<library>/adapter.rs`." },
   { template = "language-outbound-syntax-adapters-library-adapter-test", file = "src/outbound/syntax/adapters/{library}/adapter_test.rs", params = { lang = { param = "lang" } }, description = "A file of a syntax adapter, the implementation of the syntax port for one parser library: `src/outbound/syntax/adapters/<library>/adapter_test.rs`." },
   { template = "language-outbound-syntax-adapters-library-constants", file = "src/outbound/syntax/adapters/{library}/constants.rs", description = "A file of a syntax adapter, the implementation of the syntax port for one parser library: `src/outbound/syntax/adapters/<library>/constants.rs`." },
@@ -96,15 +102,20 @@ templates = [
   { template = "language-outbound-syntax-fixtures-fake", file = "src/outbound/syntax/fixtures/fake.rs", description = "A file of the syntax port, which the parser library implements: `src/outbound/syntax/fixtures/fake.rs`." },
   { template = "language-outbound-syntax-fixtures-fake-test", file = "src/outbound/syntax/fixtures/fake_test.rs", description = "A file of the syntax port, which the parser library implements: `src/outbound/syntax/fixtures/fake_test.rs`." },
   { template = "language-outbound-syntax-fixtures-library", file = "src/outbound/syntax/fixtures/library.rs", description = "A file of the syntax port, which the parser library implements: `src/outbound/syntax/fixtures/library.rs`." },
-  { template = "language-project-adapter-module", file = "src/outbound/manifest_reading/adapters/{adapter}.rs", count = { min = 0 }, description = "A file of a manifest reading adapter, the implementation of the manifest reading port for one manifest format or tool: `src/outbound/manifest_reading/adapters/<adapter>.rs`." },
+  { template = "language-project-adapter-module", file = "src/outbound/manifest_reading/adapters/{adapter:dir}.rs", count = { min = 0 }, description = "A file of a manifest reading adapter, the implementation of the manifest reading port for one manifest format or tool: `src/outbound/manifest_reading/adapters/<adapter>.rs`." },
   { template = "language-project-adapter", file = "src/outbound/manifest_reading/adapters/{adapter}/adapter.rs", count = { min = 0 }, description = "A file of a manifest reading adapter, the implementation of the manifest reading port for one manifest format or tool: `src/outbound/manifest_reading/adapters/<adapter>/adapter.rs`." },
   { template = "language-project-adapter-test", file = "src/outbound/manifest_reading/adapters/{adapter}/adapter_test.rs", count = { min = 0 }, description = "A file of a manifest reading adapter, the implementation of the manifest reading port for one manifest format or tool: `src/outbound/manifest_reading/adapters/<adapter>/adapter_test.rs`." },
-  { template = "language-embedded-adapter-module", file = "src/outbound/embedded/adapters/{adapter}.rs", count = { min = 0 }, description = "A file of an embedded adapter, the implementation of the embedded port for one host format or framework: `src/outbound/embedded/adapters/<adapter>.rs`." },
+  { template = "language-embedded-adapter-module", file = "src/outbound/embedded/adapters/{adapter:dir}.rs", count = { min = 0 }, description = "A file of an embedded adapter, the implementation of the embedded port for one host format or framework: `src/outbound/embedded/adapters/<adapter>.rs`." },
   { template = "language-embedded-adapter", file = "src/outbound/embedded/adapters/{adapter}/adapter.rs", count = { min = 0 }, description = "A file of an embedded adapter, the implementation of the embedded port for one host format or framework: `src/outbound/embedded/adapters/<adapter>/adapter.rs`." },
   { template = "language-embedded-adapter-test", file = "src/outbound/embedded/adapters/{adapter}/adapter_test.rs", count = { min = 0 }, description = "A file of an embedded adapter, the implementation of the embedded port for one host format or framework: `src/outbound/embedded/adapters/<adapter>/adapter_test.rs`." },
   { template = "language-relation-input", file = "tests/fixtures/relations/{relation}/input.*", description = "`tests/fixtures/relations/{relation}/input.*` of a language: `input.<extension>`, or `input.<file name>` for a file the language reads only by its whole name (`input.go.mod`)." },
 ]
 rules = [
+  { alias = "root-proof-filled", rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["src/lib_test.rs", "src/types.rs"], description = "Supply the provider points and a checked factory example." },
+  { alias = "root-proof-shape", rule = "idiomatic.arch/test-shape@0.1.0", include = ["src/lib_test.rs"], description = "The provider's factory proof follows the same test shape as a component." },
+  { alias = "root-value-shape", rule = "idiomatic.arch/hollow-types@0.1.0", include = ["src/types.rs"], description = "Only storage types and their representation conversions are part of the provider data." },
+  { alias = "extra-domain-declarations", rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "extra-domain-module" }], params = { case-table = "refused" }, description = "Implementations live in role files, never inside a directory declaration." },
+  { alias = "relation-declarations", rule = "idiomatic.arch/component-module@0.1.0", include = ["src/domain/relations/collections/relations/*.rs"], exclude = ["src/domain/relations/collections/relations/fixtures.rs"], params = { implementation = "item" }, description = "Each relation exposes its factory and keeps the executable item and its proof private." },
   { rule = "replay-route", include = ["tests/conformance.rs", "tests/support.rs", "tests/support/replay.rs"], description = "Route selected replay invocations to provider registration." },
   { rule = "idiomatic.arch/component-factory-shape@0.1.1", include = ["src/domain/syntax/factory.rs"], params = { contracts = ["*ServicePort"] }, description = "Expose one constructor returning the component contract." },
   { rule = "idiomatic.arch/component-factory-shape@0.1.1", include = [{ placed-by = "vocabulary-component-construction" }], params = { contracts = ["*ServicePort"] }, description = "Return the service port." },
@@ -790,10 +801,16 @@ pub(crate) fn check<Item: ryo_language::FillItem>() {
     });
 }
 '''
+files.'demo/src/domain/relations/collections/relations/syntax_tree/factory.rs' = '''
+//! Construct the checked syntax relation.
+use ryo_language::FillItem;
+pub(crate) fn new<I: ryo_language::Instruments>(kit: I) -> impl FillItem { super::item::SyntaxTreeItem::new(kit) }
+'''
 files.'demo/src/domain/relations/collections/relations/syntax_tree.rs' = '''
 //! One item of a collection.
 
-pub(crate) mod item;
+pub(crate) mod factory;
+mod item;
 
 #[cfg(test)]
 mod item_test;
@@ -1666,6 +1683,13 @@ pub(crate) mod factory;
 #[cfg(test)]
 mod use_case_test;
 '''
+files.'demo/src/types.rs' = '''
+pub(crate) enum DemoPoint { Walk, Project }
+'''
+files.'demo/src/lib_test.rs' = '''
+#[test]
+fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
 files.'demo/src/lib.rs' = '''
 #![cfg_attr(doc, doc = include_str!("../README.md"))]
 
@@ -1674,6 +1698,10 @@ pub(crate) mod inbound;
 pub(crate) mod outbound;
 
 mod domain;
+mod types;
+
+#[cfg(test)]
+mod lib_test;
 
 #[cfg(test)]
 pub(crate) mod cases;
@@ -2791,7 +2819,6 @@ fn succeeds() {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -3117,7 +3144,6 @@ fn succeeds() {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -3446,7 +3472,6 @@ fn succeeds() {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -3756,7 +3781,6 @@ fn succeeds() {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -4044,7 +4068,6 @@ fn succeeds() {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -4349,7 +4372,6 @@ fn succeeds() {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -5255,7 +5277,6 @@ pub(super) fn expected() -> Vec<Expected> {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -5716,7 +5737,6 @@ fn succeeds() {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -6276,7 +6296,6 @@ fn succeeds() {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -6643,7 +6662,6 @@ fn succeeds() {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -6973,7 +6991,6 @@ fn succeeds() {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -7300,7 +7317,6 @@ fn succeeds() {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -7627,7 +7643,6 @@ fn succeeds() {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -7910,7 +7925,6 @@ fn succeeds() {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -8225,7 +8239,6 @@ fn succeeds() {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -8595,7 +8608,6 @@ fn succeeds() {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -8964,7 +8976,6 @@ fn build_project<I: ryo_language::Instruments>(instruments: I) -> impl ProjectUs
 
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -9367,6 +9378,10 @@ pub(crate) mod inbound;
 pub(crate) mod outbound;
 
 mod domain;
+mod types;
+
+#[cfg(test)]
+mod lib_test;
 
 #[cfg(test)]
 pub(crate) mod cases;
@@ -9375,7 +9390,6 @@ pub(crate) mod cases;
 pub(crate) mod fixtures;
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -9921,7 +9935,6 @@ fn succeeds() {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -10452,7 +10465,6 @@ fn succeeds() {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -10991,7 +11003,6 @@ fn succeeds() {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -11524,7 +11535,6 @@ fn succeeds() {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -11919,7 +11929,6 @@ fn succeeds() {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -12325,7 +12334,6 @@ pub enum DemoParserError {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -12708,7 +12716,6 @@ fn succeeds() {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -13150,7 +13157,6 @@ fn succeeds() {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -13552,7 +13558,6 @@ fn succeeds() {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -13922,7 +13927,6 @@ impl<I: Instruments> ManifestReadingOutboundPort for ManifestReadingDemoToolAdap
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -14319,7 +14323,6 @@ fn succeeds() {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -14725,7 +14728,6 @@ fn succeeds() {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -15100,7 +15102,6 @@ impl<I: Instruments> EmbeddedOutboundPort for EmbeddedDemoFrameworkAdapter<I> {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -15661,6 +15662,10 @@ pub(crate) mod inbound;
 pub(crate) mod outbound;
 
 mod domain;
+mod types;
+
+#[cfg(test)]
+mod lib_test;
 
 #[cfg(test)]
 pub(crate) mod cases;
@@ -15880,7 +15885,6 @@ pub(crate) fn oracle() -> Oracle {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -16442,6 +16446,10 @@ pub(crate) mod inbound;
 pub(crate) mod outbound;
 
 mod domain;
+mod types;
+
+#[cfg(test)]
+mod lib_test;
 
 #[cfg(test)]
 pub(crate) mod cases;
@@ -16661,7 +16669,6 @@ pub(crate) fn oracle() -> Oracle {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -17097,6 +17104,10 @@ pub(crate) mod inbound;
 pub(crate) mod outbound;
 
 mod domain;
+mod types;
+
+#[cfg(test)]
+mod lib_test;
 
 #[cfg(test)]
 pub(crate) mod cases;
@@ -17316,7 +17327,6 @@ pub(crate) fn oracle() -> Oracle {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -17877,6 +17887,10 @@ pub(crate) mod inbound;
 pub(crate) mod outbound;
 
 mod domain;
+mod types;
+
+#[cfg(test)]
+mod lib_test;
 
 #[cfg(test)]
 pub(crate) mod cases;
@@ -18096,7 +18110,6 @@ pub(crate) fn oracle() -> Oracle {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -18657,6 +18670,10 @@ pub(crate) mod inbound;
 pub(crate) mod outbound;
 
 mod domain;
+mod types;
+
+#[cfg(test)]
+mod lib_test;
 
 #[cfg(test)]
 pub(crate) mod cases;
@@ -18876,7 +18893,6 @@ pub(crate) fn oracle() -> Oracle {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -19206,7 +19222,6 @@ fn succeeds() {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -19602,7 +19617,6 @@ fn succeeds() {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -19996,7 +20010,6 @@ fn succeeds() {
 }
 '''
 given.files.'demo/tastemaker.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 # The parser crates demo reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
 # language's allow-list, and its own `client-at-adapter` below keeps them in its syntax adapter. Its own Cargo.toml names them, and
@@ -20440,4 +20453,23 @@ then.findings = [
   { rule = 'idiomatic.arch/crate-readme', path = 'demo/README.md' },
   { rule = 'idiomatic.ryo/language/readme-package-name', path = 'demo/README.md' },
   { rule = 'idiomatic.ryo/language/readme-states-its-differences', path = 'demo/tests/standard.md', line = 1 },
+]
+
+[[scenarios]]
+id = "reject-unowned-provider-files"
+scenario = "A provider has no loose Rust or data files at its root or below its built-in concepts."
+given.files.'demo/another.rs' = 'pub fn another() -> u32 { 1 }'
+given.files.'demo/notes.txt' = 'stray'
+given.files.'demo/src/domain/syntax/helper.rs' = 'pub fn helper() -> u32 { 1 }'
+given.files.'demo/src/domain/syntax/notes.txt' = 'stray'
+given.files.'demo/src/loose/implementation.rs' = 'pub fn helper() -> u32 { 1 }'
+given.files.'demo/src/domain/loose.rs' = 'pub fn helper() -> u32 { 1 }'
+then.only = ["idiomatic.ryo/language#closed"]
+then.findings = [
+  { rule = "idiomatic.ryo/language#closed", path = "demo/another.rs" },
+  { rule = "idiomatic.ryo/language#closed", path = "demo/notes.txt" },
+  { rule = "idiomatic.ryo/language#closed", path = "demo/src/domain/syntax/helper.rs" },
+  { rule = "idiomatic.ryo/language#closed", path = "demo/src/domain/syntax/notes.txt" },
+  { rule = "idiomatic.ryo/language#closed", path = "demo/src/loose/implementation.rs" },
+  { rule = "idiomatic.ryo/language#closed", path = "demo/src/domain/loose.rs" },
 ]

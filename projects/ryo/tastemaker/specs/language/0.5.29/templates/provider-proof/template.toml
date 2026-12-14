@@ -1,0 +1,23 @@
+description = "The provider's provider proof."
+why = "Every provider owns its measurement names and demonstrates that the injected instrument reaches the linked provider."
+content = '''
+{% if scaffold | default(false) -%}
+#[test]
+fn succeeds() {
+    compile_error!("TM: call the provider factory with a recording kit and assert its results and point counts");
+}
+{% endif -%}
+'''
+
+[given]
+file = "src/lib_test.rs"
+
+[[scenarios]]
+id = "present"
+scenario = "The provider declares this role."
+given.files.'src/lib_test.rs' = '#[test] fn succeeds() { check(); }'
+
+[[scenarios]]
+id = "absent"
+scenario = "A missing role fails placement."
+then.findings = [{ rule = "provider-proof#count", path = "." }]

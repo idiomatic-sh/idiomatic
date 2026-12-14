@@ -1,0 +1,41 @@
+description = "One language relation and its local, independently checked examples."
+why = "A relation is discovered by directory. Give each implementation one caller-bound factory and a sibling proof in addition to its typed fixture and replay checks."
+specs = [
+  { spec = "idiomatic.arch/component-factory@0.1.1", include = ["."], params = { contracts = ["*Item"] }, description = "Construct the private item behind its collection contract." },
+]
+templates = [
+  { template = "implementation", file = "item.rs", description = "Implement this relation through the provider contract." },
+  { template = "proof", file = "item_test.rs", description = "Check independent expected rows and the shared behavior." },
+  { template = "idiomatic.arch/constants@0.1.0", file = "constants.rs", count = { min = 0 }, description = "A relation may have no constants of its own." },
+]
+rules = [
+  { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["item.rs", "item_test.rs"], description = "Fill both implementation and proof before the item can pass." },
+]
+
+[given]
+at = "names"
+files.'names/factory.rs' = 'pub(crate) fn new<I: Instruments>(kit: I) -> impl FillItem { super::item::NamesItem::new(kit) }'
+
+[[scenarios]]
+id = "complete"
+scenario = "The implementation, proof and factory share one directory."
+given.files.'names/item.rs' = 'pub struct NamesItem;'
+given.files.'names/item_test.rs' = '#[test] fn succeeds() { check(); }'
+
+[[scenarios]]
+id = "missing-local-proof"
+scenario = "A relation without its sibling test fails."
+given.files.'names/item.rs' = 'pub struct NamesItem;'
+then.findings = [{ rule = "proof#count", path = "names" }]
+
+[[scenarios]]
+id = "unknown-file"
+scenario = "An extra implementation or loose data file fails even if it looks valid."
+given.files.'names/item.rs' = 'pub struct NamesItem;'
+given.files.'names/item_test.rs' = '#[test] fn succeeds() { check(); }'
+given.files.'names/extra.rs' = 'pub fn another() -> bool { true }'
+given.files.'names/data.txt' = 'unexpected'
+then.findings = [
+  { rule = "#closed", path = "names/extra.rs" },
+  { rule = "#closed", path = "names/data.txt" },
+]

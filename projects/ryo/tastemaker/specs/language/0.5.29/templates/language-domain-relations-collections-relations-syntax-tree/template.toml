@@ -3,7 +3,8 @@ why = "The language is complete or says what it lacks: this file is placed at co
 content = '''
 //! One item of a collection.
 
-pub(crate) mod item;
+pub(crate) mod factory;
+mod item;
 
 #[cfg(test)]
 mod item_test;
@@ -18,7 +19,8 @@ scenario = 'The rendered template passes.'
 given.files.'src/domain/relations/collections/relations/syntax_tree.rs' = '''
 //! One item of a collection.
 
-pub(crate) mod item;
+pub(crate) mod factory;
+mod item;
 
 #[cfg(test)]
 mod item_test;
@@ -30,7 +32,8 @@ scenario = 'A file may carry more than its template.'
 given.files.'src/domain/relations/collections/relations/syntax_tree.rs' = '''
 //! One item of a collection.
 
-pub(crate) mod item;
+pub(crate) mod factory;
+mod item;
 
 #[cfg(test)]
 mod item_test;

@@ -17,6 +17,8 @@ description: Write or revise Tastemaker specs, templates and rules. Automate mis
 
 Use a closed design with required primitives by default. For each zero minimum or condition, name a valid domain instance that omits the feature. Allow variation only at that feature boundary, such as zero collections. Discover each present instance and require its complete shape, contracts and proofs. Reject alternate layouts. Prove absence is valid, then delete a required child and verify TM rejects it. Check the scaffold against the full composed workspace.
 
+**Name the instance, fix the filenames.** Use `{concept}/<role>.rs` with fixed roles inside each discovered directory. A primitive plus its test already needs a directory. Use flat `{concept}.rs` only when the design always has exactly one file per instance. Require a matching directory for module declarations. Keep arbitrary names for input data only. Prove the composed spec rejects an unexpected source file and an unexpected data file outside fixture inputs.
+
 **Specify how each role proves it works.** Include local tests, shared behavior checks, production wiring, replay inputs and independent expected results, profiling points and regression checks in the owning design. Scaffold required files and named blanks. Apply rules to every discovered instance, including nested ones. Keep tool configuration with its runner and make the spec require the relevant checks. A workspace scan alone cannot establish that an isolated instance is complete.
 
 Generalize by default. Write each asset for every instance of the design, even when one crate exposed the gap. Tailor an asset to a particular project, crate or domain concept only when the user explicitly requests it.

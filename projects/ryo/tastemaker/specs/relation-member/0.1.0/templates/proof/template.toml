@@ -1,0 +1,21 @@
+description = "Required relation proof."
+why = "Every provider item owns its proof beside the factory. The language spec checks the declared item and the behavior of its tests."
+content = '''
+{% if scaffold | default(false) -%}
+//! Relation proof.
+compile_error!("TM: check the typed expected rows and run the shared contract through the item factory");
+{% endif -%}
+'''
+
+[given]
+file = "item_test.rs"
+
+[[scenarios]]
+id = "present"
+scenario = "A filled role is present."
+given.files.'item_test.rs' = 'pub struct Example;'
+
+[[scenarios]]
+id = "absent"
+scenario = "An absent role fails placement."
+then.findings = [{ rule = "proof#count", path = "." }]

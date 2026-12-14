@@ -1,4 +1,3 @@
-closed = false
 # The python language's own placement (paths are directory-relative).
 # The parser python reads with is declared here, once, in the variable `libraries`: `imports-allow` allows it, and its own `client-at-adapter`
 # below keeps it in its syntax adapter. The parser's tree types are domain libraries: the domain reads the tree in place. Its own Cargo.toml names them.

@@ -19,7 +19,7 @@ templates = [
   { template = "semantics", file = "semantics.rs", count = { min = 0 }, params = { trait = { param = "trait" } }, description = "The walk use case may supply optional relation implementations in `semantics.rs`." },
   { template = "idiomatic.arch/constants@0.1.0", alias = "contract-constants", file = "constants.rs", count = { min = 0 }, description = "The words the contract's code uses: no literal sits in code." },
   { template = "reader-list", file = "readers.rs", params = { trait = { param = "trait" } }, count = { when = { condition = "readers" }, then = 1, else = 0 }, description = "The list of the contract's reader concepts, one module each, when it has readers." },
-  { template = "reader-module", file = "readers/{concept}.rs", count = { min = 0 }, description = "One reader concept's module file." },
+  { template = "reader-module", file = "readers/{concept:dir}.rs", count = { min = 0 }, description = "One reader concept's module file." },
   { template = "reader-composition", file = "readers/{concept}/composition.rs", count = { min = 0 }, description = "The reader declarations for one concept." },
   { template = "idiomatic.arch/service-interface@0.1.1", alias = "reader-service-interface", file = "readers/{concept}/interface.rs", count = { min = 0 }, description = "The consumer-owned service port." },
   { template = "idiomatic.arch/service@0.1.2", alias = "reader-service", file = "readers/{concept}/service.rs", count = { min = 0 }, description = "The reader service implements its service port." },

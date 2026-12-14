@@ -3,7 +3,6 @@ why = "A language declares the crates it reads with in its own placement, once: 
 match = "declarations"
 content = '''
 {% if scaffold | default(false) -%}
-closed = false
 # Declare the actual parser and domain crate imports with the dependency bindings.
 variables = { domain-libraries = [], libraries = [] }
 imports-allow = [{ variable = "libraries" }, { variable = "domain-libraries" }]
@@ -13,7 +12,6 @@ rules = [
   { rule = "idiomatic.arch/no-library-types-at-boundary", include = ["src/**/*.rs"], params = { libraries = { variable = "libraries" }, domain-libraries = { variable = "domain-libraries" }, contracts = ["ryo_language::*"] } },
 ]
 {% else -%}
-closed = false
 {% set library = captures.library | default(["library"]) | first -%}
 # The {{ lang }} language's own placement (paths are directory-relative).
 # The parser crates {{ lang }} reads with are declared here, once, as the variable `libraries`: `imports-allow` adds them to the
@@ -40,7 +38,6 @@ params = { lang = 'demo' }
 id = 'language-declares-own-placement'
 scenario = 'The language declares its own placement.'
 given.files.'own.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 variables = { domain-libraries = [], libraries = ["library::*"] }
 imports-allow = [{ variable = "libraries" }, { variable = "domain-libraries" }]
@@ -62,7 +59,6 @@ then.findings = [
 id = 'without-client'
 scenario = 'A language with imports-allow and no client-at-adapter placement.'
 given.files.'own.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 imports-allow = ["demo_parser::*"]
 '''
@@ -107,7 +103,6 @@ then.findings = [
 id = 'client-entry-with-an-extra-exclude'
 scenario = 'A client-at-adapter entry that adds an exclude the template does not write (`**/adapters/**`) diverges from the template and is reported.'
 given.files.'own.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 variables = { domain-libraries = [], libraries = ["library::*"] }
 imports-allow = [{ variable = "libraries" }, { variable = "domain-libraries" }]
@@ -124,7 +119,6 @@ then.findings = [
 id = 'client-entry-with-an-extra-include'
 scenario = 'A client-at-adapter entry that adds an include the template does not write (`build.rs`) diverges from the template and is reported.'
 given.files.'own.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 variables = { domain-libraries = [], libraries = ["library::*"] }
 imports-allow = [{ variable = "libraries" }, { variable = "domain-libraries" }]
@@ -141,7 +135,6 @@ then.findings = [
 id = 'client-entry-with-an-extra-param'
 scenario = 'A client-at-adapter entry that adds a param the template does not write (`extra`) diverges from the template and is reported: the param and the `variable` key of its table.'
 given.files.'own.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 variables = { domain-libraries = [], libraries = ["library::*"] }
 imports-allow = [{ variable = "libraries" }, { variable = "domain-libraries" }]
@@ -159,7 +152,6 @@ then.findings = [
 id = 'without-boundary-rule'
 scenario = 'A language whose own placement keeps its libraries at its adapters and lacks the `no-library-types-at-boundary` entry, so nothing holds what it hands across its boundary, is reported.'
 given.files.'own.toml' = '''
-closed = false
 # The demo language's own placement (paths are directory-relative).
 variables = { domain-libraries = [], libraries = ["library::*"] }
 imports-allow = [{ variable = "libraries" }, { variable = "domain-libraries" }]

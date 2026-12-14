@@ -1,0 +1,21 @@
+description = "Required relation implementation."
+why = "Every provider item owns its implementation beside the factory. The language spec checks the declared item and the behavior of its tests."
+content = '''
+{% if scaffold | default(false) -%}
+//! Relation implementation.
+compile_error!("TM: implement the selected relation through its typed FillItem contract");
+{% endif -%}
+'''
+
+[given]
+file = "item.rs"
+
+[[scenarios]]
+id = "present"
+scenario = "A filled role is present."
+given.files.'item.rs' = 'pub struct Example;'
+
+[[scenarios]]
+id = "absent"
+scenario = "An absent role fails placement."
+then.findings = [{ rule = "implementation#count", path = "." }]
