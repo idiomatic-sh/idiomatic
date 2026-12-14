@@ -1,3 +1,7 @@
+## 0.5.42
+
+Use where clauses for project factory bounds so generated code passes the workspace Clippy policy.
+
 ## 0.5.41
 
 Use benchmark 0.2.16 to register provider workloads with the selected symbol table.

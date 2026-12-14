@@ -231,7 +231,10 @@ impl<I> ProjectUseCaseImpl<I> {
     }
 }
 
-impl<I: Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
+impl<I> ProjectUseCase for ProjectUseCaseImpl<I>
+where
+    I: Instruments,
+{
     type Derived = compile_error!("TM: specify the derived project state");
     type PerFile = compile_error!("TM: specify the per-file project state");
 

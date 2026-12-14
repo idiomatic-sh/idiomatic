@@ -17,9 +17,12 @@ where
     super::use_case::WalkProviderService::new(ports)
 }
 {% elif trait == "ryo_language::project::interface::ProjectUseCase" -%}
-pub(crate) fn new<I: ryo_language::Instruments>(
+pub(crate) fn new<I>(
     instruments: I,
-) -> impl ryo_language::project::interface::ProjectUseCase {
+) -> impl ryo_language::project::interface::ProjectUseCase
+where
+    I: ryo_language::Instruments,
+{
     super::use_case::ProjectUseCaseImpl::new(instruments)
 }
 {% else -%}
@@ -59,9 +62,12 @@ id = "project"
 scenario = "The project constructor binds the caller's instruments."
 given.params = { trait = "ryo_language::project::interface::ProjectUseCase" }
 given.files.'factory.rs' = '''
-pub(crate) fn new<I: ryo_language::Instruments>(
+pub(crate) fn new<I>(
     instruments: I,
-) -> impl ryo_language::project::interface::ProjectUseCase {
+) -> impl ryo_language::project::interface::ProjectUseCase
+where
+    I: ryo_language::Instruments,
+{
     super::use_case::ProjectUseCaseImpl::new(instruments)
 }
 '''

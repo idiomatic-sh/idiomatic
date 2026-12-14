@@ -31,7 +31,10 @@ where
 }
 
 /// Bind the project use case once per registration.
-fn build_project<I: ryo_language::Instruments>(instruments: I) -> impl ProjectUseCase {
+fn build_project<I>(instruments: I) -> impl ProjectUseCase
+where
+    I: ryo_language::Instruments,
+{
     crate::inbound::use_cases::project::factory::new(instruments)
 }
 
@@ -103,7 +106,10 @@ where
 }
 
 /// Bind the project use case once per registration.
-fn build_project<I: ryo_language::Instruments>(instruments: I) -> impl ProjectUseCase {
+fn build_project<I>(instruments: I) -> impl ProjectUseCase
+where
+    I: ryo_language::Instruments,
+{
     crate::inbound::use_cases::project::factory::new(instruments)
 }
 
@@ -168,7 +174,10 @@ where
 }
 
 /// Bind the project use case once per registration.
-fn build_project<I: ryo_language::Instruments>(instruments: I) -> impl ProjectUseCase {
+fn build_project<I>(instruments: I) -> impl ProjectUseCase
+where
+    I: ryo_language::Instruments,
+{
     crate::inbound::use_cases::project::factory::new(instruments)
 }
 

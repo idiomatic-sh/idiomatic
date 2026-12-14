@@ -1,3 +1,7 @@
+## 0.4.28
+
+Use where clauses for project factory bounds so generated code passes the workspace Clippy policy.
+
 ## 0.4.27
 
 Require language 0.5.41 and its typed benchmark registration.

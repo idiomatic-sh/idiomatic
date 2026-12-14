@@ -1,3 +1,7 @@
+## 0.8.18
+
+Use where clauses for project factory bounds so generated code passes the workspace Clippy policy.
+
 ## 0.8.17
 
 Bind worker-owned typed readers and keep catalog item dispatch on the existing shared language interface.
