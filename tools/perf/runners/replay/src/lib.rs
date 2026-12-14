@@ -37,6 +37,8 @@ pub use case::{Preparation, ReplayCase};
 pub use collector::{Elapsed, Timed, sample};
 pub use error::ReplayError;
 pub use operation::{CorpusName, OperationId};
-pub use recording::{ComponentKit, PointProbe, RecordingKit, RecordingStart, verify_snapshot};
+pub use recording::{
+    ComponentKit, KeySlot, PointProbe, RecordingKit, RecordingStart, verify_snapshot,
+};
 pub use report::checks::OracleChecks;
 pub use suite::ReplaySuite as Suite;

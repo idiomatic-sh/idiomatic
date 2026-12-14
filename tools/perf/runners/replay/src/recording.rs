@@ -640,6 +640,55 @@ pub fn verify_snapshot(
         .finish()
 }
 
+/// One-based position of a key in a reader's declared key inventory.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct KeySlot {
+    /// Position in declaration order.
+    ordinal: u64,
+    /// Number of declared keys.
+    count: u64,
+}
+
+impl KeySlot {
+    /// Select a key by its one-based ordinal and the total number of keys.
+    ///
+    /// # Errors
+    ///
+    /// Rejects an ordinal outside `1..=count` or values too large for the counters.
+    pub fn new(ordinal: usize, count: usize) -> Result<Self, ReplayError> {
+        if !(1..=count).contains(&ordinal) {
+            return Err(ReplayError::new(format!(
+                "key ordinal {ordinal} outside 1..={count}"
+            )));
+        }
+        Ok(Self {
+            ordinal: u64::try_from(ordinal).map_err(|_overflow| ReplayProblem::InvalidCountSet)?,
+            count: u64::try_from(count).map_err(|_overflow| ReplayProblem::InvalidCountSet)?,
+        })
+    }
+
+    /// Require both inventory counters and no other counters on the keyed call.
+    fn verify(self, name: &RecordedName, counts: &PointCounts) -> Result<(), ReplayError> {
+        let expected = BTreeMap::from([
+            (
+                RecordedName("key_count".into()),
+                ObservationAmount::from(self.count),
+            ),
+            (
+                RecordedName("key_ordinal".into()),
+                ObservationAmount::from(self.ordinal),
+            ),
+        ]);
+        if counts.named != expected {
+            return Err(ReplayError::new(format!(
+                "{name} expected key_count={} key_ordinal={}, observed {:?}",
+                self.count, self.ordinal, counts.named
+            )));
+        }
+        Ok(())
+    }
+}
+
 /// Check which injected recorder receives a provider point during a test.
 #[derive(Debug)]
 pub struct PointProbe {
@@ -682,26 +731,72 @@ impl PointProbe {
     /// Both recordings must be complete. The selected point must run once on
     /// the worker and never on storage. Other completed points are allowed.
     pub fn verify_once<T>(&self, operation: impl FnOnce() -> T) -> Result<T, ReplayError> {
+        self.verify(&self.name, None, operation)
+    }
+
+    /// Check a single `.fill_key` dispatch using the probe for its paired `.fill`.
+    /// Other completed operations are allowed. Run checks sequentially on a probe.
+    ///
+    /// # Errors
+    ///
+    /// Requires a whole-fill point name, complete recordings, a single keyed
+    /// worker call with the expected counters, and no whole fill on either
+    /// recorder or keyed fill on storage.
+    pub fn verify_keyed_once<T>(
+        &self,
+        slot: KeySlot,
+        operation: impl FnOnce() -> T,
+    ) -> Result<T, ReplayError> {
+        if !self.name.0.ends_with(".fill") {
+            return Err(ReplayError::new(format!(
+                "expected a .fill point, got {}",
+                self.name
+            )));
+        }
+        let keyed = RecordedName(format!("{}_key", self.name).into());
+        self.verify(&keyed, Some(slot), operation)
+    }
+
+    /// Start a fresh sample and check dispatch ownership after both recorders close.
+    fn verify<T>(
+        &self,
+        name: &RecordedName,
+        slot: Option<KeySlot>,
+        operation: impl FnOnce() -> T,
+    ) -> Result<T, ReplayError> {
         self.worker.begin_sample();
         self.storage.begin_sample();
         let output = operation();
-        let calls = |kit: &RecordingKit, role: &str| {
+        let observations = |kit: &RecordingKit, role: &str| {
             kit.observations()
-                .map(|observed| {
-                    observed
-                        .points
-                        .get(&self.name)
-                        .map_or(0, |point| point.counts.calls.0)
-                })
-                .map_err(|error| ReplayError::new(format!("{} on {role}: {error}", self.name)))
+                .map_err(|error| ReplayError::new(format!("{name} on {role}: {error}")))
         };
-        let worker = calls(&self.worker, "worker")?;
-        let storage = calls(&self.storage, "storage")?;
-        if worker != 1 || storage != 0 {
+        let worker = observations(&self.worker, "worker")?;
+        let storage = observations(&self.storage, "storage")?;
+        let selected = worker.points.get(name);
+        let calls = selected.map_or(0, |point| point.counts.calls.0);
+        let stored = storage
+            .points
+            .get(name)
+            .map_or(0, |point| point.counts.calls.0);
+        let (Some(point), 1, 0) = (selected, calls, stored) else {
             return Err(ReplayError::new(format!(
-                "{} expected worker=1 storage=0 calls, observed worker={worker} storage={storage}",
-                self.name
+                "{name} expected worker=1 storage=0 calls, observed worker={calls} storage={stored}"
             )));
+        };
+        if let Some(slot) = slot {
+            for (role, recording) in [("worker", &worker), ("storage", &storage)] {
+                if recording.points.contains_key(&self.name) {
+                    return Err(ReplayError::new(format!(
+                        "{name} also recorded {} on {role}",
+                        self.name
+                    )));
+                }
+            }
+            if storage.points.contains_key(name) {
+                return Err(ReplayError::new(format!("{name} recorded on storage")));
+            }
+            slot.verify(name, &point.counts)?;
         }
         Ok(output)
     }

@@ -158,3 +158,169 @@ fn point_probe_rejects_unfinished_spans_on_either_recorder() {
         assert!(error.to_string().contains(role));
     }
 }
+
+/// Independent test counts for the second of three declared keys.
+fn key_counts() -> [instrumentation::MeasurementCount; 2] {
+    [
+        instrumentation::MeasurementCount {
+            name: "key_count".into(),
+            value: 3_u64.into(),
+        },
+        instrumentation::MeasurementCount {
+            name: "key_ordinal".into(),
+            value: 2_u64.into(),
+        },
+    ]
+}
+
+#[test]
+fn key_slot_requires_an_existing_one_based_position() {
+    for (ordinal, count) in [(0, 0), (1, 0), (0, 3), (4, 3)] {
+        let error = crate::KeySlot::new(ordinal, count).expect_err("no such declared key");
+        assert!(error.to_string().contains("outside"));
+    }
+    for (ordinal, count) in [(1, 1), (1, 3), (3, 3)] {
+        let _slot = crate::KeySlot::new(ordinal, count).expect("valid declared key");
+    }
+}
+
+#[test]
+fn keyed_probe_requires_a_whole_fill_name_before_dispatch() {
+    for name in ["provider.read", "provider.fill_key", "provider.fill.extra"] {
+        let probe = crate::PointProbe::new(name);
+        let slot = crate::KeySlot::new(2, 3).unwrap();
+        let mut called = false;
+        assert!(probe.verify_keyed_once(slot, || called = true).is_err());
+        assert!(!called);
+    }
+}
+
+#[test]
+fn keyed_probe_resets_recordings_and_preserves_output_with_other_calls() {
+    use instrumentation::Instruments as _;
+    let probe = crate::PointProbe::new("provider.fill");
+    let slot = crate::KeySlot::new(2, 3).unwrap();
+    let worker = probe.worker();
+    let storage = probe.storage();
+    worker.measure("provider.fill".into(), || ());
+    storage.measure("provider.fill_key".into(), || ());
+    for value in ["first", "second"] {
+        let output = probe
+            .verify_keyed_once(slot, || {
+                worker.measure("visit".into(), || {
+                    worker.measure_component("provider.fill_key".into(), &key_counts(), || {
+                        storage.measure("other.fill".into(), || value.to_owned())
+                    })
+                })
+            })
+            .unwrap();
+        assert_eq!(output, value);
+    }
+}
+
+#[test]
+fn keyed_probe_requires_one_paired_call_on_the_worker_only() {
+    use instrumentation::Instruments as _;
+    let probe = crate::PointProbe::new("provider.fill");
+    let slot = crate::KeySlot::new(2, 3).unwrap();
+    for (workers, stores) in [(0_u64, 0_u64), (2, 0), (0, 1), (1, 1)] {
+        let error = probe
+            .verify_keyed_once(slot, || {
+                probe
+                    .worker()
+                    .measure_component("other.fill_key".into(), &key_counts(), || ());
+                for (kit, calls) in [(probe.worker(), workers), (probe.storage(), stores)] {
+                    for _ in 0..calls {
+                        kit.measure_component("provider.fill_key".into(), &key_counts(), || ());
+                    }
+                }
+            })
+            .unwrap_err();
+        assert!(error.to_string().contains("provider.fill_key"));
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("observed worker={workers} storage={stores}"))
+        );
+    }
+}
+
+#[test]
+fn keyed_probe_rejects_whole_fills_and_unfinished_scopes_on_either_recorder() {
+    use instrumentation::Instruments as _;
+    let probe = crate::PointProbe::new("provider.fill");
+    let slot = crate::KeySlot::new(2, 3).unwrap();
+    let keyed = || {
+        probe
+            .worker()
+            .measure_component("provider.fill_key".into(), &key_counts(), || ());
+    };
+    for (role, kit) in [("worker", probe.worker()), ("storage", probe.storage())] {
+        let whole = probe
+            .verify_keyed_once(slot, || {
+                keyed();
+                kit.measure("provider.fill".into(), || ());
+            })
+            .unwrap_err();
+        assert!(whole.to_string().contains(role));
+        let unfinished = probe
+            .verify_keyed_once(slot, || {
+                keyed();
+                kit.enter("other".into())
+            })
+            .unwrap_err();
+        assert!(unfinished.to_string().contains(role));
+    }
+    assert!(
+        probe
+            .verify_keyed_once(slot, || {
+                keyed();
+                probe
+                    .storage()
+                    .outcome("provider.fill_key".into(), "reported".into());
+            })
+            .is_err()
+    );
+}
+
+#[test]
+fn keyed_probe_checks_exactly_the_declared_counters_on_the_paired_point() {
+    use instrumentation::Instruments as _;
+    let probe = crate::PointProbe::new("provider.fill");
+    let slot = crate::KeySlot::new(2, 3).unwrap();
+    let [count, ordinal] = key_counts();
+    let extra = instrumentation::MeasurementCount {
+        name: "extra".into(),
+        value: 1_u64.into(),
+    };
+    for counts in [
+        &[][..],
+        &[count],
+        &[ordinal],
+        &[count, ordinal, extra],
+        &[count, count, ordinal],
+        &[
+            instrumentation::MeasurementCount {
+                value: 4_u64.into(),
+                ..count
+            },
+            ordinal,
+        ],
+        &[
+            count,
+            instrumentation::MeasurementCount {
+                value: 1_u64.into(),
+                ..ordinal
+            },
+        ],
+    ] {
+        let error = probe
+            .verify_keyed_once(slot, || {
+                let worker = probe.worker();
+                worker.measure_component("other.fill_key".into(), &key_counts(), || ());
+                worker.measure_component("provider.fill_key".into(), counts, || ());
+            })
+            .unwrap_err();
+        assert!(error.to_string().contains("provider.fill_key"));
+    }
+}

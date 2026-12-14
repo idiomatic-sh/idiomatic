@@ -1,6 +1,6 @@
 //! Check `binding_shadow` through the same reader used by the worker.
 
-use super::super::fixtures::contract::{Source, check};
+use super::super::fixtures::contract::{Source, check, check_keys};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contracts::probe;
 use ryo_language::BindingShadow;
@@ -53,6 +53,11 @@ fn subject(source: Input) -> Value {
         ".fill"
     ));
     let reader = probe(point.worker(), point.storage());
+    check_keys::<BindingShadow>(&source, |path, text, key, slot| {
+        point
+            .verify_keyed_once(slot, || reader.keyed::<BindingShadow>(path, text, key))
+            .expect("one worker keyed fill")
+    });
     check(source, |path, text| {
         point
             .verify_once(|| reader.reading::<BindingShadow>(path, text))

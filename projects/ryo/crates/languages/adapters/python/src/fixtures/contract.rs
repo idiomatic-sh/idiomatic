@@ -2,8 +2,9 @@
 
 use super::reading::{Cell, dfs_order_map, reading, remap_nodes};
 use ryo_language::{
-    ByteSlice, CatalogMembership, FactAnswer, Instruments, KindBits, LanguageConnection,
-    MeasurementCount, OutcomeName, PointName, Relation, RelationsItem, SourcePath,
+    ByteSlice, CatalogMembership, CellWord, Cells as _, CellsService, Demand, FactAnswer, FileId,
+    Instruments, Intern as _, KindBits, LanguageConnection, MeasurementCount, OutcomeName,
+    PointName, Position, Relation, RelationsItem, SourcePath, TextBytes,
 };
 
 /// Quiet `Instruments` implementation for unit tests.
@@ -103,9 +104,9 @@ pub(crate) fn bytes_of(text: &str) -> ByteSlice<'_> {
 #[derive(Debug, Default)]
 pub(crate) struct ColumnSink {
     /// Completed column buffers in declaration order.
-    pub(crate) columns: Vec<Vec<ryo_language::CellWord>>,
+    pub(crate) columns: Vec<Vec<CellWord>>,
     /// Recycled spare buffers handed back to `take` on subsequent fills.
-    pub(crate) spare: Vec<Vec<ryo_language::CellWord>>,
+    pub(crate) spare: Vec<Vec<CellWord>>,
     /// Number of `take` calls since creation or the last recycle.
     pub(crate) takes: usize,
     /// Number of `column` calls since creation or the last recycle.
@@ -125,12 +126,12 @@ impl ColumnSink {
 }
 
 impl ryo_language::TableFill for ColumnSink {
-    fn take(&mut self) -> Vec<ryo_language::CellWord> {
+    fn take(&mut self) -> Vec<CellWord> {
         self.takes = self.takes.saturating_add(1_usize);
         self.spare.pop().unwrap_or_default()
     }
 
-    fn column(&mut self, cells: Vec<ryo_language::CellWord>) {
+    fn column(&mut self, cells: Vec<CellWord>) {
         self.puts = self.puts.saturating_add(1_usize);
         self.columns.push(cells);
     }
@@ -144,6 +145,49 @@ pub(crate) struct Reading {
     pub(crate) answer: FactAnswer,
     /// Rows in reader order, retaining repeated occurrences.
     pub(crate) rows: Vec<Vec<Cell>>,
+}
+
+/// A catalog column and its independently specified fixture value.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Key<'a> {
+    /// Column ordinal in the requested relation.
+    pub(crate) column: ryo_language::ColumnNumber,
+    /// DFS node number or symbol spelling from the expected table.
+    pub(crate) value: &'a Cell,
+}
+
+impl Key<'_> {
+    /// Encode the fixture key in the current visit's tree and word dictionary.
+    fn demand(
+        self,
+        file: FileId,
+        dfs: &[u32],
+        words: &mut ryo_language::Dictionary<impl Instruments>,
+    ) -> Demand {
+        let value = match self.value {
+            Cell::Node(node) => {
+                let position = dfs
+                    .iter()
+                    .position(|place| place == node)
+                    .and_then(|index| u32::try_from(index).ok())
+                    .expect("fixture key outside the visited tree");
+                u64::from(CellsService.node_id(file, Position::from(position)))
+            }
+            Cell::Name(text) => {
+                u64::from(u32::from(words.intern(TextBytes::from(text.as_bytes()))))
+            }
+            Cell::Unlocated
+            | Cell::Unknown(_)
+            | Cell::File(_)
+            | Cell::Span(..)
+            | Cell::Number(_)
+            | Cell::Flag(_) => panic!("unsupported fixture key {:?}", self.value),
+        };
+        Demand::Key {
+            column: self.column,
+            key: CellWord::from(value),
+        }
+    }
 }
 
 /// Run a relation on an already linked worker with separately instrumented tree storage.
@@ -169,6 +213,24 @@ impl<I: Instruments> RelationProbe<I> {
         Item: RelationsItem,
         CatalogMembership: From<[Item; 0]>,
     {
+        self.read::<Item>(shown, source, None)
+    }
+
+    /// Request rows matching one independently selected key through the production worker.
+    pub(crate) fn keyed<Item>(&self, shown: &str, source: &str, key: Key<'_>) -> Reading
+    where
+        Item: RelationsItem,
+        CatalogMembership: From<[Item; 0]>,
+    {
+        self.read::<Item>(shown, source, Some(key))
+    }
+
+    /// Visit the file once and retain the worker's answer and all decoded rows.
+    fn read<Item>(&self, shown: &str, source: &str, key: Option<Key<'_>>) -> Reading
+    where
+        Item: RelationsItem,
+        CatalogMembership: From<[Item; 0]>,
+    {
         let walk = self.language.walk();
         let relation = Item::relation();
         assert_eq!(walk.coverage(relation), ryo_language::Coverage::Answers);
@@ -178,14 +240,11 @@ impl<I: Instruments> RelationProbe<I> {
         let kinds = ryo_language::Catalog::kinds(&ryo_language::CatalogService, relation);
         assert_eq!(kinds, Item::kinds());
         let width = kinds.len();
-        let cols: Box<[ryo_language::ColumnNumber]> = (0..width)
-            .map(|idx| ryo_language::ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
-            .collect();
-        let demand = ryo_language::Demand::Columns(ryo_language::ColumnSet(cols));
+        let file_id = FileId::from(0_u32);
         let request = ryo_language::VisitRequest {
             request: ryo_language::WalkRequest {
                 path: SourcePath::from(shown),
-                file: ryo_language::FileId::from(0_u32),
+                file: file_id,
                 source: ByteSlice::from(source.as_bytes()),
                 fields: ryo_language::FieldRequest::Wanted,
             },
@@ -196,6 +255,11 @@ impl<I: Instruments> RelationProbe<I> {
         let mut result = None;
         reader
             .visit(request, &mut tree, &mut symbols, &mut |file, _symbols| {
+                let dfs = dfs_order_map(file.tree);
+                let demand = match key {
+                    Some(selector) => selector.demand(file_id, &dfs, file.fact_words),
+                    None => super::walking::whole_demand(relation),
+                };
                 let mut sink = ColumnSink::default();
                 let answer = file
                     .facts
@@ -213,7 +277,7 @@ impl<I: Instruments> RelationProbe<I> {
                 let rows = if relation == Relation::AnnotationEvaluation {
                     decoded
                 } else {
-                    remap_nodes(decoded, &dfs_order_map(file.tree))
+                    remap_nodes(decoded, &dfs)
                 };
                 assert!(
                     result

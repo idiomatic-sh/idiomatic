@@ -1,8 +1,13 @@
 //! Compare every Python reader with independent typed rows through the production walk.
 
-use crate::fixtures::contract::Reading;
+use crate::fixtures::contract::{Key, Reading};
 use crate::fixtures::reading::{Cell, Expected, normalize_rows};
-use ryo_language::{FactAnswer, FillExtent, PartialRows};
+use ryo_language::{
+    Catalog as _, CatalogMembership, CatalogService, CellKind, ColumnNumber, FactAnswer,
+    FillExtent, PartialRows, RelationsItem,
+};
+use ryo_replay::KeySlot;
+use std::collections::BTreeSet;
 
 /// A captured fixture or a boundary with its independently specified result.
 pub(crate) enum Source {
@@ -47,4 +52,93 @@ pub(crate) fn check(source: Source, read: impl Fn(&str, &str) -> Reading) -> usi
     normalize_rows(actual.relation, &mut actual.rows);
     assert_eq!(actual.rows, expected, "{:?}", actual.relation);
     actual.rows.len()
+}
+
+/// Probe every declared column with the distinct keys from independent expected rows.
+/// Reassemble the answer before normalizing equivalence classes across different keys.
+pub(crate) fn check_keys<Item>(
+    source: &Source,
+    read: impl Fn(&str, &str, Key<'_>, KeySlot) -> Reading,
+) where
+    Item: RelationsItem,
+    CatalogMembership: From<[Item; 0]>,
+{
+    let relation = Item::relation();
+    assert!(!Item::KEYS.is_empty(), "{relation:?} has no keyed column");
+    let columns = CatalogService.columns(relation);
+    for (ordinal, name) in Item::KEYS.iter().enumerate() {
+        let slot = KeySlot::new(ordinal + 1, Item::KEYS.len()).expect("catalog key slot");
+        let index = columns
+            .iter()
+            .position(|column| column == name)
+            .expect("catalog key column");
+        let column = ColumnNumber::from(u32::try_from(index).expect("column fits"));
+        let kind = Item::kinds()[index];
+        let check_file =
+            |shown: &str, text: &str, mut expected: Vec<Vec<Cell>>, answer: FactAnswer| {
+                let keys: BTreeSet<_> = expected.iter().map(|row| &row[index]).collect();
+                let lookup = |value: &Cell| {
+                    let result = read(shown, text, Key { column, value }, slot);
+                    assert_eq!(result.relation, relation);
+                    assert_eq!(result.answer, answer, "{shown} {name:?} {value:?}");
+                    assert!(
+                        result.rows.iter().all(|row| row[index] == *value),
+                        "unrelated row for {shown} {name:?} {value:?}"
+                    );
+                    result.rows
+                };
+                let miss = absent_key(kind, &keys);
+                assert!(
+                    lookup(&miss).is_empty(),
+                    "unexpected rows for {shown} {name:?} {miss:?}"
+                );
+                let mut actual: Vec<_> = keys.into_iter().flat_map(lookup).collect();
+                normalize_rows(relation, &mut expected);
+                normalize_rows(relation, &mut actual);
+                assert_eq!(actual, expected, "{shown} {name:?}");
+            };
+        let complete = FactAnswer::Answered(FillExtent::Asked);
+        match source {
+            Source::Fixture(files, reference) => {
+                assert!(!reference.rows.is_empty(), "{name:?} needs a pinned hit");
+                let mut selected = 0;
+                for &(file, text) in *files {
+                    let shown = format!("{}/{file}", reference.relation);
+                    let path = Cell::File(shown.clone());
+                    let rows: Vec<_> = reference
+                        .rows
+                        .iter()
+                        .filter(|row| row.contains(&path))
+                        .cloned()
+                        .collect();
+                    selected += rows.len();
+                    check_file(&shown, text, rows, complete.clone());
+                }
+                assert_eq!(selected, reference.rows.len(), "unmatched fixture rows");
+            }
+            Source::Sample(text, rows) => check_file("item.py", text, rows.clone(), complete),
+            Source::Partial(text, evidence) => check_file(
+                "item.py",
+                text,
+                Vec::new(),
+                FactAnswer::Partial(evidence.clone()),
+            ),
+        }
+    }
+}
+
+/// Select a gap in the independent rows. The reader also checks that a node exists.
+fn absent_key(kind: CellKind, keys: &BTreeSet<&Cell>) -> Cell {
+    let candidate = match kind {
+        CellKind::Node => (0..=u32::MAX)
+            .map(Cell::Node)
+            .find(|cell| !keys.contains(cell))
+            .expect("missing node"),
+        CellKind::Symbol => Cell::Name("__absent_fixture_name__".to_owned()),
+        CellKind::File | CellKind::Span | CellKind::Number | CellKind::Flag => {
+            panic!("unsupported catalog key kind {kind:?}")
+        }
+    };
+    assert!(!keys.contains(&candidate));
+    candidate
 }

@@ -1,6 +1,6 @@
 //! Check `lookup_scope` through the same reader used by the worker.
 
-use super::super::fixtures::contract::{Source, check};
+use super::super::fixtures::contract::{Source, check, check_keys};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contracts::probe;
 use ryo_language::LookupScope;
@@ -77,6 +77,11 @@ fn subject(source: Input) -> Value {
         ".fill"
     ));
     let reader = probe(point.worker(), point.storage());
+    check_keys::<LookupScope>(&source, |path, text, key, slot| {
+        point
+            .verify_keyed_once(slot, || reader.keyed::<LookupScope>(path, text, key))
+            .expect("one worker keyed fill")
+    });
     check(source, |path, text| {
         point
             .verify_once(|| reader.reading::<LookupScope>(path, text))

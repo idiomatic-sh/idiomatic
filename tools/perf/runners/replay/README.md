@@ -28,6 +28,11 @@ Create a `ryo_replay::PointProbe` with the full worker point name. Inject `probe
 output separately. Each invocation clears both recordings and requires one call to that point on the worker and
 none on storage. Other points may run as long as all spans finish.
 
+For a keyed read, keep the probe on the reader’s `.fill` point. Pass `KeySlot::new(ordinal, count)?` to
+`probe.verify_keyed_once(slot, || ...)`, using the one-based position in the reader’s declared keys and their
+total count. Only the worker may emit the paired `.fill_key` point, exactly once with both counters.
+A whole fill on either recorder fails the check.
+
 ## Challenge the verifier
 
 Run `python3 ci/scripts/checks/replay_audit.py` from the repository root. Use
