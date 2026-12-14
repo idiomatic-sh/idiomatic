@@ -80,12 +80,10 @@ fn shape_keys_consult_the_selected_decoder() -> Value {
         file: FileId::from(0_u32),
     };
     let count = AtomicUsize::new(0);
-    let swapped = super::service::RustShapesService::new(
+    let swapped = crate::factory::rust_shapes(
+        QuietKit,
         ryo_language::ElementReadsService,
         RewrittenText(&count),
-        ryo_language::SymbolTableService,
-        ryo_language::ShapesService,
-        QuietKit,
     );
     assert!(
         swapped

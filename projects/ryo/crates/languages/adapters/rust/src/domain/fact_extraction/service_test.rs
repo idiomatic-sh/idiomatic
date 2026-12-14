@@ -89,10 +89,10 @@ fn module_path_uses_the_injected_decoder() -> Value {
         file: FileId::from(0_u32),
     };
     let count = AtomicUsize::new(0);
-    let swapped = super::service::FactExtractionService::new(
+    let swapped = crate::factory::note_extractor(
+        QuietKit,
         ryo_language::ElementReadsService,
         RewrittenText(&count),
-        QuietKit,
     );
     let note = swapped.note_of(&tree);
     assert_eq!(count.load(Ordering::Relaxed), 1);
