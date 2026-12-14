@@ -7,7 +7,7 @@ This crate defines how language providers recognize files and report syntax and 
 ```rust
 use ryo_language::walk::interface::{LanguageServicePort, WalkProviderServicePort};
 use ryo_language::{
-    Dictionaries, Instruments, LanguageBuild, LanguageConnection, LanguageName,
+    Dictionaries, Instruments, LanguageBuild, LanguageConnection, LanguageName, LanguageRegistration,
     NumberedWalk, OrdinaryRegistration, ProjectEngine, RegistrationServicePort, WalkFactoryServicePort,
 };
 use ryo_language::{
@@ -17,7 +17,10 @@ use ryo_language::{
 
 fn project_inputs<I: Instruments>(
     kit: I,
-) -> ProjectDependencies<impl FilesServicePort, impl ProjectContextServicePort> {
+) -> ProjectDependencies<
+    impl FilesServicePort + Send + Sync + 'static,
+    impl ProjectContextServicePort + Send + Sync + 'static,
+> {
     ProjectDependencies {
         files: ryo_language::factory::new(kit.clone()).files(),
         context: ryo_language::factory::new(kit).context(),
@@ -39,7 +42,9 @@ where
 {
     let mut registrar = OrdinaryRegistration(ryo_language::SymbolTableService);
     let walk = NumberedWalk::new(workers, dictionaries, &registrar, kit)?;
-    let pending = ryo_language::link!(@prepare &mut registrar, name, build, walk, project);
+    let pending = <OrdinaryRegistration<_> as LanguageRegistration<I>>::Pending::from((
+        &mut registrar, name, build, walk, project,
+    ));
     Ok(pending.register())
 }
 

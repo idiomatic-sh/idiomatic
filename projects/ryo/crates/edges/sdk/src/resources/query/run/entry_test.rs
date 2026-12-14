@@ -1478,28 +1478,31 @@ where
     K: Instruments,
 {
     let mut languages = LanguageRegistrations::instrumented(kit);
-    let _ordinal = languages
-        .register_provider(|worker, dictionaries, registrar| {
-            let numbered = NumberedWalk::new(
-                {
-                    let selected = worker.clone();
-                    move || MiniWalk(selected.clone())
-                },
-                dictionaries,
-                registrar,
-                worker,
-            )?;
-            Ok(ryo_language::RegistrationServicePort::register(
-                ryo_language::link!(@prepare
+    let _ordinal =
+        languages
+            .register_provider(|worker, dictionaries, registrar| {
+                let numbered = NumberedWalk::new(
+                    {
+                        let selected = worker.clone();
+                        move || MiniWalk(selected.clone())
+                    },
+                    dictionaries,
                     registrar,
-                    LanguageName::from(String::from("mini")),
-                    LanguageBuild::from(String::from("mini-test")),
-                    numbered,
-                    MiniProjectEngine,
-                ),
-            ))
-        })
-        .expect("unique registration");
+                    worker,
+                )?;
+                Ok(ryo_language::RegistrationServicePort::register(
+                    <ryo_language::OrdinaryRegistration<_> as ryo_language::LanguageRegistration<
+                        K,
+                    >>::Pending::from((
+                        registrar,
+                        LanguageName::from(String::from("mini")),
+                        LanguageBuild::from(String::from("mini-test")),
+                        numbered,
+                        MiniProjectEngine,
+                    )),
+                ))
+            })
+            .expect("unique registration");
     languages
 }
 

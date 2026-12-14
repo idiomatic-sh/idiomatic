@@ -831,13 +831,13 @@ fn preparing_a_custom_registration_defers_the_selected_policy() {
         Off,
     )
     .expect("checked walk");
-    let pending: RecordedLanguage = crate::link!(@prepare
+    let pending = RecordedLanguage::from((
         &mut registrar,
         LanguageName::from(String::from("custom")),
         LanguageBuild::from(String::from("caller")),
         walk,
         crate::LinkedProject::new(StubProjectUseCase, Off),
-    );
+    ));
     assert_eq!(registrar.0.load(Ordering::SeqCst), 0);
     let (name, build) = crate::RegistrationServicePort::register(pending);
     assert_eq!(registrar.0.load(Ordering::SeqCst), 1);
@@ -861,13 +861,16 @@ fn binding_a_language_does_not_publish_it_before_registration() {
         kit.clone(),
     )
     .expect("checked walk");
-    let pending = crate::link!(@prepare
-        &mut registrar,
-        LanguageName::from(String::from("registered")),
-        LanguageBuild::from(String::from("build")),
-        walk,
-        crate::LinkedProject::new(StubProjectUseCase, kit.clone()),
-    );
+    let pending =
+        <crate::OrdinaryRegistration<_> as LanguageRegistration<RegistrationProbe>>::Pending::from(
+            (
+                &mut registrar,
+                LanguageName::from(String::from("registered")),
+                LanguageBuild::from(String::from("build")),
+                walk,
+                crate::LinkedProject::new(StubProjectUseCase, kit.clone()),
+            ),
+        );
     assert_eq!(kit.0.load(Ordering::SeqCst), 0);
     let linked = crate::RegistrationServicePort::register(pending);
     assert_eq!(kit.0.load(Ordering::SeqCst), 2);

@@ -67,13 +67,13 @@ where
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
 {
     /// Name supplied by the provider.
-    name: LanguageName,
+    pub(super) name: LanguageName,
     /// Version of the provider that built the walk.
-    build: LanguageBuild,
+    pub(super) build: LanguageBuild,
     /// Validated vocabulary and worker dependencies.
     pub(super) walk: NumberedWalk<W, I, D, S>,
     /// Project engine from the same provider.
-    project: P,
+    pub(super) project: P,
 }
 
 impl<I: Instruments, S> LanguageRegistration<I> for OrdinaryRegistration<S>
@@ -96,56 +96,8 @@ where
         P: ProjectEngine + 'static;
 }
 
-impl<W, I, D, P, S>
-    From<(
-        &mut OrdinaryRegistration<S>,
-        LanguageName,
-        LanguageBuild,
-        NumberedWalk<W, I, D, S>,
-        P,
-    )> for RegistrationService<W, I, D, P, S>
-where
-    I: Instruments,
-    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-{
-    fn from(
-        (_, name, build, walk, project): (
-            &mut OrdinaryRegistration<S>,
-            LanguageName,
-            LanguageBuild,
-            NumberedWalk<W, I, D, S>,
-            P,
-        ),
-    ) -> Self {
-        Self {
-            name,
-            build,
-            walk,
-            project,
-        }
-    }
-}
-
-/// Publishes a prepared ordinary registration using its original worker recorder.
-pub(super) struct PublicationService<T, I> {
-    /// The checked engines and their registration identity.
-    pending: T,
-    /// Measures the creation of the shared connection.
-    connection: ConnectionBuilder<I>,
-}
-
-impl<T, I: Instruments> PublicationService<T, I> {
-    /// Use the registration's own recorder when sharing the engines.
-    pub(super) fn new(instruments: I, pending: T) -> Self {
-        Self {
-            pending,
-            connection: ConnectionBuilder::new(instruments),
-        }
-    }
-}
-
 impl<W, I, D, P, S: SymbolTable + Send + Sync + 'static> RegistrationServicePort
-    for PublicationService<RegistrationService<W, I, D, P, S>, I>
+    for RegistrationService<W, I, D, P, S>
 where
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     I: Instruments,
@@ -155,11 +107,11 @@ where
     type Registered = LanguageConnection<I>;
 
     fn register(self) -> Self::Registered {
-        self.connection.connect(
-            self.pending.name,
-            self.pending.build,
-            self.pending.walk,
-            self.pending.project,
+        ConnectionBuilder::new(self.walk.instruments.clone()).connect(
+            self.name,
+            self.build,
+            self.walk,
+            self.project,
         )
     }
 }

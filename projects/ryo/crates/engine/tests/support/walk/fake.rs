@@ -384,13 +384,15 @@ where
         kit,
     )
     .expect("demo walk links");
-    let pending = ryo_language::link!(@prepare
+    let pending = <ryo_language::OrdinaryRegistration<_> as ryo_language::LanguageRegistration<
+        I,
+    >>::Pending::from((
         &mut registrar,
         LanguageName::from(name.to_owned()),
         LanguageBuild::from("0.1.0".to_owned()),
         walk,
         NoopProjectEngine,
-    );
+    ));
     ryo_language::RegistrationServicePort::register(pending)
 }
 
