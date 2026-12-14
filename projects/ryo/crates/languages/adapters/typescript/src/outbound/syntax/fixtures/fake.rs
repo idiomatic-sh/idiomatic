@@ -5,7 +5,7 @@ use crate::domain::file_view::types::{FlowFacts, PatternFacts, SemanticFacts, To
 use crate::domain::file_view::types::{FlowInput, FlowScope, ParserScratch, ScriptInput};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
-use crate::domain::syntax::types::{Dialect, Kind};
+use crate::domain::syntax::types::{Dialect, Kind, ScriptPath};
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
 use ryo_language::{
@@ -90,7 +90,10 @@ impl<I: ryo_language::Instruments> ScriptParserServicePort<I> for SyntaxFake {
 
 impl<I: ryo_language::Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
     fn read(&mut self, request: &ryo_language::WalkRequest<'_>) -> Result<(), WalkError> {
-        let _dialect = Dialect::try_from((self.dialect, request.path))?;
+        let _dialect = self
+            .dialect
+            .or_else(|| ScriptPath(request.path).into())
+            .ok_or(WalkError::Unsupported)?;
         let text: &[u8] = request.source.into();
         let builder = &mut *self.builder;
         let buffers = &mut self.scratch.walk;

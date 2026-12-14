@@ -108,22 +108,16 @@ impl From<ScriptSource<'_>> for Recognition {
     }
 }
 
-/// Only native script paths provide a grammar without a selection from the host reader.
-impl TryFrom<(Option<Dialect>, SourcePath<'_>)> for Dialect {
-    type Error = ryo_language::WalkError;
+/// A candidate path for grammar selection when the host supplied no dialect.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ScriptPath<'a>(pub(crate) SourcePath<'a>);
 
-    fn try_from((selected, path): (Option<Dialect>, SourcePath<'_>)) -> Result<Self, Self::Error> {
-        if let Some(dialect) = selected {
-            return Ok(dialect);
-        }
-        if crate::domain::language::constants::EXTENSIONS
+impl From<ScriptPath<'_>> for Option<Dialect> {
+    fn from(ScriptPath(path): ScriptPath<'_>) -> Self {
+        crate::domain::language::constants::EXTENSIONS
             .iter()
             .any(|ext| path.as_ref().ends_with(ext))
-        {
-            Ok(Self::from(path))
-        } else {
-            Err(ryo_language::WalkError::Unsupported)
-        }
+            .then(|| Dialect::from(path))
     }
 }
 

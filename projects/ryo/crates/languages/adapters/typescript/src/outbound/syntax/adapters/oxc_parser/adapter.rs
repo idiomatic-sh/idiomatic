@@ -33,7 +33,7 @@ use crate::domain::file_view::types::{
 };
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{LOWERED_FLAG, RAISED_FLAG, TYPESCRIPT_SYNTAX_FLAG};
-use crate::domain::syntax::types::{Dialect, Kind};
+use crate::domain::syntax::types::{Dialect, Kind, ScriptPath};
 use crate::domain::tokens::types::Token;
 use oxc_ast::{
     AstKind,
@@ -366,7 +366,10 @@ impl<
 > SyntaxReadServicePort for SyntaxOxcParserReader<'_, '_, I, T, F, R>
 {
     fn read(&mut self, request: &ryo_language::WalkRequest<'_>) -> Result<(), WalkError> {
-        let dialect = Dialect::try_from((self.dialect, request.path))?;
+        let dialect = self
+            .dialect
+            .or_else(|| ScriptPath(request.path).into())
+            .ok_or(WalkError::Unsupported)?;
         let mark = self
             .parser
             .passes
