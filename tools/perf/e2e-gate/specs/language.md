@@ -108,7 +108,7 @@ The project worker separately receives a classifier for manifest basenames. For 
 
 A provider may have extra syntax decisions. JSON still chooses the appropriate dialect. TypeScript also accepts embedded scripts. An injected native claim takes priority over embedded detection. Exercise a real visit when those policies can overlap, including a path with no embedded blocks.
 
-The production crate roots still need to move to the single factory described below. The direct recognizer and classifier tests do not establish that the final edge can replace every provider dependency.
+The provider roots expose one factory. Selection of the remaining walk collaborators still needs to move to the edge. The direct recognizer and classifier tests do not establish that the final edge can replace every provider dependency.
 
 ## Discovering provider parts
 
@@ -303,8 +303,9 @@ where
     D: WalkDependenciesServicePort<I>,
     R: LanguageRegistration<I>,
 {
+    let files = dependencies.files();
     let walk = build_walk(instruments.clone(), dependencies);
-    let project = build_project(instruments.clone());
+    let project = build_project(instruments.clone(), files);
     ryo_language::link!(
         crate::domain::language::constants::NAME,
         walk: walk,
@@ -505,7 +506,7 @@ let registered = ryo_grove::factory::new(
 
 ## Target composition of the worker
 
-The following scaffold describes the remaining constructor migration. The edge chooses the parser, recognizer, syntax service and fact reader. The provider calls `parts()` once per worker. The engine owns scheduling and selects the visitor separately. The proposed selection interfaces below still require implementation in the shared crate.
+The following scaffold describes the remaining constructor migration. The edge chooses the parser, recognizer, syntax service and fact reader. The provider calls `parts()` once per worker. The engine owns scheduling and selects the visitor separately. The proposed selection interfaces below still require implementation in the shared crate. In the scaffold, `WalkDependenciesServicePort::files(&self)` returns the caller’s owned classifier before the worker selector moves into `build_walk`. The current providers take that classifier directly.
 
 ```rust
 // src/factory.rs
@@ -529,11 +530,14 @@ where
     move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
 }
 
-fn build_project<I>(instruments: I) -> impl ProjectUseCase
+fn build_project<I>(
+    instruments: I,
+    files: impl ryo_language::Files + Send + Sync,
+) -> impl ProjectUseCase
 where
     I: Instruments,
 {
-    crate::inbound::use_cases::project::factory::new(instruments)
+    crate::inbound::use_cases::project::factory::new(instruments, files)
 }
 ```
 

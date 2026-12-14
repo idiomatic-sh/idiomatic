@@ -221,19 +221,21 @@ use ryo_language::{
     SourcePath, Support, WorkspaceMember,
 };
 
-pub(super) struct ProjectUseCaseImpl<I> {
+pub(super) struct ProjectUseCaseImpl<I, F> {
     instruments: I,
+    files: F,
 }
 
-impl<I> ProjectUseCaseImpl<I> {
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+impl<I, F> ProjectUseCaseImpl<I, F> {
+    pub(super) const fn new(instruments: I, files: F) -> Self {
+        Self { instruments, files }
     }
 }
 
-impl<I> ProjectUseCase for ProjectUseCaseImpl<I>
+impl<I, F> ProjectUseCase for ProjectUseCaseImpl<I, F>
 where
     I: Instruments,
+    F: ryo_language::Files + Send + Sync,
 {
     type Derived = compile_error!("TM: specify the derived project state");
     type PerFile = compile_error!("TM: specify the per-file project state");
@@ -247,7 +249,14 @@ where
     }
 
     fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
-        compile_error!("TM: classify the file's project role under the supplied instruments")
+        self.instruments.measure(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ProjectUseCaseImpl.primary_role)
+            )),
+            || self.files.primary_role_from_manifests(path, self.manifests().iter().copied()),
+        )
     }
 
     fn entry_source(&self) -> ProjectEntrySource<'_, Self> {
@@ -258,7 +267,10 @@ where
         compile_error!("TM: resolve project entries and report consulted inputs and failures")
     }
 {% for relation in ["manifest_diagnostic", "module_identity", "project_namespace_membership", "package_dependency", "workspace_member", "source_dependency", "file_package", "analyzed_source"] %}
-    fn {{ relation }}<Worker: Instruments>(&self) -> Support<ManifestReader<{{ relation | pascal }}, Self::Derived, Worker>> {
+    fn {{ relation }}<Worker>(&self) -> Support<ManifestReader<{{ relation | pascal }}, Self::Derived, Worker>>
+    where
+        Worker: Instruments,
+    {
         compile_error!("TM: supply the {{ relation }} reader or document its reason for absence")
     }
 {% endfor %}

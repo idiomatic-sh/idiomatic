@@ -1,6 +1,6 @@
 ## 0.5.42
 
-Use where clauses for project factory bounds so generated code passes the workspace Clippy policy.
+Bind the caller’s project classifier and use where clauses for factory bounds to match workspace Clippy.
 
 ## 0.5.41
 
