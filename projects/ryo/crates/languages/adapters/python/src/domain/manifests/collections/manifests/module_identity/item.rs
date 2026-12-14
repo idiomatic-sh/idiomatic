@@ -11,10 +11,10 @@ ryo_language::reads! {
         each (&contexts.rows) as module {
             row {
                 file: value(module.file),
-                path: value(ryo_language::SymbolTable::intern_derived(&ryo_language::SymbolTableService, symbols, ryo_language::ByteSlice::from(&[][..]), ryo_language::NameText::from(module.path.0.as_ref()))),
-                module_name: value(ryo_language::SymbolTable::intern_derived(&ryo_language::SymbolTableService, symbols, ryo_language::ByteSlice::from(&[][..]), ryo_language::NameText::from(module.module_name.0.as_ref()))),
-                package_name: value(ryo_language::SymbolTable::intern_derived(&ryo_language::SymbolTableService, symbols, ryo_language::ByteSlice::from(&[][..]), ryo_language::NameText::from(module.package_name.0.as_ref()))),
-                package_root_name: value(ryo_language::SymbolTable::intern_derived(&ryo_language::SymbolTableService, symbols, ryo_language::ByteSlice::from(&[][..]), ryo_language::NameText::from(module.package_root_name.0.as_ref()))),
+                path: value(symbols.intern_manifest(ryo_language::NameText::from(module.path.0.as_ref()))),
+                module_name: value(symbols.intern_manifest(ryo_language::NameText::from(module.module_name.0.as_ref()))),
+                package_name: value(symbols.intern_manifest(ryo_language::NameText::from(module.package_name.0.as_ref()))),
+                package_root_name: value(symbols.intern_manifest(ryo_language::NameText::from(module.package_root_name.0.as_ref()))),
             }
         }
     }

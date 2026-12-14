@@ -31,6 +31,14 @@ pub(crate) struct Shown<'a> {
 impl Shown<'_> {
     /// A name, as its text.
     pub(crate) fn name(&self, symbol: Symbol) -> String {
+        use ryo_language::Terms as _;
+        // The provider reserves reason 22 for a requirement that writes no name.
+        if symbol
+            == ryo_language::TermsService
+                .unknown_symbol(ryo_language::unknown_reason_from_le_bytes([22]))
+        {
+            return String::from("<unnamed>");
+        }
         let text = match SymbolTableService.text_of(self.symbols, ByteSlice::from(&b""[..]), symbol)
         {
             ryo_language::SymbolText::Text(name) => <&str>::from(name),

@@ -121,7 +121,9 @@ impl<I, P: PackagesServicePort, D: DependenciesServicePort> ManifestReadingPipen
                     .file
                     .as_ref()
                     .map_or(DependencyOrigin::Registry, |file| {
-                        self.packages.url_origin(PatternPart(file.0.as_str()))
+                        self.requirements
+                            .packages
+                            .url_origin(PatternPart(file.0.as_str()))
                     })
             };
             let written = match &table.markers {
@@ -130,7 +132,7 @@ impl<I, P: PackagesServicePort, D: DependenciesServicePort> ManifestReadingPipen
             };
             let specifier = Specifier::from(table.version.unwrap_or_default());
             out.push(Requirement {
-                exact: self.dependencies.pep440_exactness(&specifier),
+                exact: self.requirements.dependencies.pep440_exactness(&specifier),
                 specifier,
                 written: Written(written.into()),
                 kind,
@@ -142,7 +144,8 @@ impl<I, P: PackagesServicePort, D: DependenciesServicePort> ManifestReadingPipen
                 },
                 interpreter: Interpreter::default(),
                 reference: table.path.map_or(Reference::Named, |path| {
-                    self.packages
+                    self.requirements
+                        .packages
                         .locating(directory, PatternPart(path.0.as_str()))
                 }),
             });

@@ -5,9 +5,9 @@ use crate::domain::packages::types::MetadataDemand;
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::project::factory as project_factory;
 use crate::inbound::use_cases::project::service::{ProjectPorts, ReaderFactory};
-use crate::outbound::manifest_reading::factory::pep621;
+use crate::outbound::manifest_reading::adapters::pep621;
 use crate::outbound::manifest_reading::fixtures::fake::ManifestReadingFake;
-use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
 use crate::outbound::manifest_reading::types::{Claim, ManifestRead};
 use crate::outbound::module_context::factory::filesystem;
 use crate::outbound::notes::factory::postcard;
@@ -32,11 +32,8 @@ impl ReaderFactory for PepReaders {
         demand_of: &mut impl FnMut(&ManifestFile) -> Option<MetadataDemand>,
         on_reading: &mut impl FnMut(&ManifestFile, ManifestRead),
     ) {
-        let adapter = pep621(
-            crate::fixtures::contract::packages(),
-            crate::fixtures::contract::dependencies(),
-            QuietKit,
-        );
+        let adapter =
+            pep621::factory::new(crate::fixtures::contract::requirement_ports(), QuietKit);
         for manifest in available {
             let Some(demand) = demand_of(manifest) else {
                 continue;

@@ -32,8 +32,7 @@ use ryo_language::{
     MeasurementCount, Missing, NameText, ObservedEntries, ObservedEntryState, PointName,
     PrimaryFileRole, ProjectEntries, ProjectError, ProjectInventoryCompleteness,
     ProjectNamespaceMembershipRow, ProjectRequest, ProjectSearchScope, Refused, Relation,
-    ReportText, Repository, Resolved, RowWriter, Rows, SourcePath, Support, SymbolTable as _,
-    SymbolTableService, Symbols, ToolMessage,
+    ReportText, Repository, Resolved, RowWriter, Rows, SourcePath, Support, Symbols, ToolMessage,
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
@@ -248,9 +247,6 @@ where
             incomplete,
             |path, shape| self.observed_presence(observed, path, shape),
         );
-        let intern = |table: &mut Symbols, text: NameText<'_>| {
-            SymbolTableService.intern_derived(table, ByteSlice::from(&[][..]), text)
-        };
         for incomplete_file in &found.incomplete_notes {
             Rows::<ProjectNamespaceMembershipRow>::partial_at(
                 rows,
@@ -290,10 +286,10 @@ where
             };
             let row = ProjectNamespaceMembershipRow {
                 file: membership.file,
-                root: intern(symbols, NameText::from(membership.root.0.as_ref())),
-                path: intern(symbols, NameText::from(membership.path.0.as_ref())),
-                membership: intern(symbols, NameText::from(state)),
-                kind: intern(symbols, NameText::from(kind)),
+                root: symbols.intern_manifest(NameText::from(membership.root.0.as_ref())),
+                path: symbols.intern_manifest(NameText::from(membership.path.0.as_ref())),
+                membership: symbols.intern_manifest(NameText::from(state)),
+                kind: symbols.intern_manifest(NameText::from(kind)),
             };
             Rows::<ProjectNamespaceMembershipRow>::write(rows, row);
         }

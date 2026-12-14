@@ -260,6 +260,7 @@ fn subject((text, directory, redirects, overrides, holding): Input) -> Value {
 fn succeeds() {
     check(&super::factory::new(
         crate::fixtures::contract::packages(),
+        ryo_language::Symbol::from(41_u32),
         QuietKit,
     ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
@@ -347,6 +348,7 @@ fn check(service: &impl DependenciesServicePort) {
         service.wirings_in(&files(), &set),
         Wired {
             rows: vec![Wiring {
+                unnamed: ryo_language::Symbol::from(41_u32),
                 source: FileId::from(0),
                 target: FileId::from(1),
                 dependency: expected("lib/pyproject.toml")
@@ -439,11 +441,16 @@ const WIRING_CASES: &[Case<PackageSet, usize, Failure>] = &[Case {
 
 fn selected_wiring(set: &PackageSet) -> usize {
     let kit = WiringKit::default();
-    let service = super::factory::new(Vendored(crate::fixtures::contract::packages()), kit.clone());
+    let service = super::factory::new(
+        Vendored(crate::fixtures::contract::packages()),
+        ryo_language::Symbol::from(41_u32),
+        kit.clone(),
+    );
     assert_eq!(
         service.wirings_in(&files(), set),
         Wired {
             rows: vec![Wiring {
+                unnamed: ryo_language::Symbol::from(41_u32),
                 source: FileId::from(0),
                 target: FileId::from(2),
                 dependency: expected("vendor/pyproject.toml")

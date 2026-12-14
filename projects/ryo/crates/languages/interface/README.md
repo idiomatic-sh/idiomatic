@@ -68,6 +68,11 @@ fn read_project(
     Ok((answer, rows))
 }
 
+let mut project_symbols = ryo_language::Symbols::default();
+let name = ryo_language::NameText::from("local-package");
+let package = project_symbols.intern_manifest(name);
+assert_eq!(project_symbols.intern_manifest(name), package);
+
 struct SourceFiles;
 
 impl LanguageServicePort for SourceFiles {

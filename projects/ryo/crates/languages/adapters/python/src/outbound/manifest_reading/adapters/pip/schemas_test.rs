@@ -1,12 +1,12 @@
 //! The requirements file's cases: names, markers, comments, includes, constraints, paths and URLs.
 
+use super::super::factory;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::packages::types::MetadataDemand;
 use crate::fixtures::contract;
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
-use crate::outbound::manifest_reading::factory;
 use crate::outbound::manifest_reading::fixtures::shown::{Files, declared_by};
-use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
 use crate::outbound::manifest_reading::types::AvailableManifests;
 use crate::selects;
 use ryo_language::{DependencyFingerprint, ProjectDependencyState};
@@ -161,9 +161,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(files: Input) -> Result<Value, Failure> {
     declared_by(
         |available| {
-            factory::pip(
-                contract::packages(),
-                contract::dependencies(),
+            factory::new(
+                contract::requirement_ports(),
                 contract::QuietKit,
                 AvailableManifests(available),
             )
@@ -176,9 +175,8 @@ fn subject(files: Input) -> Result<Value, Failure> {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
-    let reading = factory::pip(
-        contract::packages(),
-        contract::dependencies(),
+    let reading = factory::new(
+        contract::requirement_ports(),
         contract::QuietKit,
         AvailableManifests(vec![ryo_language::ManifestFile {
             path: ryo_language::FilePath::from("base.txt".to_owned()),

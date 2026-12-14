@@ -18,6 +18,13 @@ use ryo_tree::KindBits;
 use std::hash::Hasher as _;
 
 impl Symbols {
+    /// Intern a project spelling in this cross-file pool. A manifest name has no
+    /// backing source slice and shares storage with equal derived spellings.
+    #[must_use = "the returned symbol identifies the spelling in this project"]
+    pub fn intern_manifest(&mut self, text: NameText<'_>) -> Symbol {
+        derive(self.engine_mut(), ByteSlice::from(&[][..]), text)
+    }
+
     /// Borrows the internal engine for read access inside the crate.
     #[inline]
     pub(crate) fn engine(&self) -> &SymbolsEngine {

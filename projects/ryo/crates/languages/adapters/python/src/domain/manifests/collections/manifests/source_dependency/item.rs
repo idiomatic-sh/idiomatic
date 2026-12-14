@@ -19,7 +19,7 @@ ryo_language::reads! {
                 source: value(link.source),
                 target: value(link.target),
                 span: value(ryo_language::ByteSpan { start: link.start, end: link.end }),
-                written: value(ryo_language::SymbolTable::intern_derived(&ryo_language::SymbolTableService, symbols, ryo_language::ByteSlice::from(&[][..]), ryo_language::NameText::from(link.written.0.as_ref()))),
+                written: value(symbols.intern_manifest(ryo_language::NameText::from(link.written.0.as_ref()))),
             }
         }
     }

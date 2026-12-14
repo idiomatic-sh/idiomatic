@@ -3,7 +3,7 @@
 use crate::domain::packages::types::{Checkout, Declared, Naming, Reference};
 use crate::domain::patterns::types::Pattern;
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
-use crate::outbound::manifest_reading::interface::ManifestReadingPort;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
 use ryo_language::{DependencyOrigin, FilePath, ManifestFile, ManifestText};
 
 /// The manifests a case gives an adapter: each with its path and its text. The first is the one read; all are available to it.
@@ -122,7 +122,7 @@ pub(crate) fn declared_by<P>(
     files: Files,
 ) -> Result<String, ManifestReadingError>
 where
-    P: ManifestReadingPort,
+    P: ManifestReadingOutboundPort,
 {
     let all: Vec<ManifestFile> = files
         .iter()

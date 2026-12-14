@@ -3,31 +3,40 @@
 
 use crate::domain::dependencies::interface::DependenciesServicePort;
 use crate::domain::packages::interface::PackagesServicePort;
+use crate::outbound::manifest_reading::types::RequirementPorts;
 use ryo_language::{FilePath, ManifestFile, ManifestName};
 
 use super::constants::MANIFESTS;
 use crate::domain::packages::types::MetadataDemand;
 use crate::domain::patterns::constants::SEPARATOR;
-use crate::outbound::manifest_reading::interface::ManifestReadingPort;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
 use crate::outbound::manifest_reading::types::Claim;
 use crate::outbound::manifest_reading::types::ManifestRead;
 
 /// The `pep621` manifest reading adapter.
 #[derive(Debug)]
-pub(crate) struct ManifestReadingPep621Adapter<I, P, D> {
-    /// Resolve package names and local references.
-    pub(crate) packages: P,
-    /// Interpret version constraints and checkout references.
-    pub(crate) dependencies: D,
-    /// Kit chosen by the provider composition root.
-    pub(crate) instruments: I,
+pub(super) struct ManifestReadingPep621Adapter<I, P, D> {
+    /// Policies shared with project resolution.
+    pub(super) requirements: RequirementPorts<P, D>,
+    /// Kit selected by the project root.
+    instruments: I,
+}
+
+impl<I, P, D> ManifestReadingPep621Adapter<I, P, D> {
+    /// Bind this reader once for the project.
+    pub(super) const fn new(requirements: RequirementPorts<P, D>, instruments: I) -> Self {
+        Self {
+            requirements,
+            instruments,
+        }
+    }
 }
 
 impl<
     I: ryo_language::Instruments,
     P: PackagesServicePort + Send + Sync,
     D: DependenciesServicePort + Send + Sync,
-> ManifestReadingPort for ManifestReadingPep621Adapter<I, P, D>
+> ManifestReadingOutboundPort for ManifestReadingPep621Adapter<I, P, D>
 {
     fn manifests(&self) -> &'static [ManifestName] {
         MANIFESTS

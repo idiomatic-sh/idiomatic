@@ -20,11 +20,11 @@ ryo_language::reads! {
                 row {
                     file: value(file.file),
                     span: value(match diagnostic.location { Location::Span(span) => span, Location::FileOrigin => ryo_language::ByteSpan { start: ryo_language::Offset::from(0), end: ryo_language::Offset::from(0) } }),
-                    location_kind: value(ryo_language::SymbolTable::intern_derived(&ryo_language::SymbolTableService, symbols, ryo_language::ByteSlice::from(&[][..]), ryo_language::NameText::from(match diagnostic.location { Location::Span(_) => constants::SPAN, Location::FileOrigin => constants::FILE_ORIGIN }))),
-                    phase: value(ryo_language::SymbolTable::intern_derived(&ryo_language::SymbolTableService, symbols, ryo_language::ByteSlice::from(&[][..]), ryo_language::NameText::from(match diagnostic.phase { Phase::Parse => constants::PARSE, Phase::Validation => constants::VALIDATION }))),
-                    schema: value(ryo_language::SymbolTable::intern_derived(&ryo_language::SymbolTableService, symbols, ryo_language::ByteSlice::from(&[][..]), ryo_language::NameText::from(constants::PROJECT_SCHEMA))),
-                    code: value(ryo_language::SymbolTable::intern_derived(&ryo_language::SymbolTableService, symbols, ryo_language::ByteSlice::from(&[][..]), ryo_language::NameText::from(match diagnostic.phase { Phase::Parse => constants::INVALID_TOML, Phase::Validation => constants::INVALID_PROJECT_METADATA }))),
-                    message: value(ryo_language::SymbolTable::intern_derived(&ryo_language::SymbolTableService, symbols, ryo_language::ByteSlice::from(&[][..]), ryo_language::NameText::from(diagnostic.message.0.as_ref()))),
+                    location_kind: value(symbols.intern_manifest(ryo_language::NameText::from(match diagnostic.location { Location::Span(_) => constants::SPAN, Location::FileOrigin => constants::FILE_ORIGIN }))),
+                    phase: value(symbols.intern_manifest(ryo_language::NameText::from(match diagnostic.phase { Phase::Parse => constants::PARSE, Phase::Validation => constants::VALIDATION }))),
+                    schema: value(symbols.intern_manifest(ryo_language::NameText::from(constants::PROJECT_SCHEMA))),
+                    code: value(symbols.intern_manifest(ryo_language::NameText::from(match diagnostic.phase { Phase::Parse => constants::INVALID_TOML, Phase::Validation => constants::INVALID_PROJECT_METADATA }))),
+                    message: value(symbols.intern_manifest(ryo_language::NameText::from(diagnostic.message.0.as_ref()))),
                 }
             }
         }
