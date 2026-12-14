@@ -115,10 +115,10 @@ impl<
         nodes: G,
         cells: C,
         resolution: R,
-        vocabulary: super::interface::Vocabulary<W, U, Q>,
+        vocabulary: super::interface::LexicalVocabulary<W, U, Q>,
         instruments: I,
     ) -> Self {
-        let super::interface::Vocabulary {
+        let super::interface::LexicalVocabulary {
             batch,
             origins,
             builtins,

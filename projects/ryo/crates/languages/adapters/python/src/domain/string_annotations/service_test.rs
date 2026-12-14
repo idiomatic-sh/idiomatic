@@ -1,6 +1,6 @@
 //! The `string_annotations` service's cases: which strings of a source stand where the language reads a type expression.
 
-use super::interface::StringAnnotationsServicePort as _;
+use super::interface::StringAnnotationsServicePort;
 use super::types::{FormImports, FormSource};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model_view::types::QualifiedPath;
@@ -110,4 +110,65 @@ fn subject(asked: Input) -> &'static str {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+fn check(service: &impl StringAnnotationsServicePort) {
+    use crate::outbound::syntax::fixtures::model_view::{IndexedModel, ModelFixture, module};
+    let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
+    let parsed = module("import typing\nx: 'T'\n", fixture.settings);
+    let indexed = IndexedModel::new(&mut fixture, &parsed);
+    let view = indexed.view(&mut fixture, ryo_language::FileId::from(0));
+    let site = StringSite {
+        at: Position::from(
+            u32::try_from(
+                view.tree
+                    .nodes
+                    .iter()
+                    .position(|node| matches!(node, AnyNodeRef::ExprStringLiteral(_)))
+                    .expect("annotation operand"),
+            )
+            .expect("small fixture"),
+        ),
+        seed: AnnotationSeed::Annotation,
+    };
+    let expected_hosts = vec![Position::from(6)];
+    let alias = Position::from(2);
+    let mut imports = FormImports::default();
+    let expected = FormImports {
+        typing: vec![alias],
+        generic: Vec::new(),
+    };
+    assert_ne!(imports, expected);
+    service.form_imports(view.tree, &[alias], &mut imports);
+    assert_eq!(imports, expected);
+    let mut path = QualifiedPath::default();
+    let mut source = FormSource {
+        tree: view.tree,
+        imports: &imports,
+        model: view.model,
+        built: &mut Built::default(),
+        path: &mut path,
+    };
+    assert_eq!(
+        service.type_position(&mut source, site),
+        crate::domain::semantic_syntax::types::TypeContext::Type
+    );
+    let mut hosts = Vec::new();
+    assert_ne!(hosts, expected_hosts);
+    service.type_strings(&mut source, &[site], &mut hosts);
+    assert_eq!(hosts, expected_hosts);
+}
+
+#[test]
+fn typing_import() {
+    use crate::fixtures::contract::QuietKit;
+    check(&super::factory::new(
+        crate::factory::model_builder(QuietKit),
+        crate::domain::model_lexical::service::ModelLexicalService,
+        crate::factory::lexical_facts(NodeService, QuietKit),
+        crate::domain::semantic_syntax::service::SemanticSyntaxService,
+        QuietKit,
+    ));
 }

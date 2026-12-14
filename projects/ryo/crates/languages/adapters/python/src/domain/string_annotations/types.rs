@@ -18,7 +18,7 @@ pub(crate) enum FormUse {
 
 /// The imports of a file that can name a typing form: the places of the aliases that bring a name of a typing module, and of
 /// those that bring a name of another module with generic classes. Kept by the worker from file to file.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct FormImports {
     /// The aliases of `typing` and `typing_extensions`.
     pub typing: Vec<Position>,

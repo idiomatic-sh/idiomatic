@@ -1,6 +1,6 @@
 //! Bind the worker's lexical facts operations.
 
-use super::interface::{LexicalFactsServicePort, Vocabulary};
+use super::interface::{LexicalFactsServicePort, LexicalVocabulary};
 use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_names::interface::ModelNames;
 use crate::domain::model_names::interface::NameBatchServicePort;
@@ -16,7 +16,7 @@ pub(crate) fn new(
     nodes: impl NodeServicePort + Send + Sync + 'static,
     cells: impl ryo_language::Cells + Send + Sync + 'static,
     resolution: impl ModelResolution + Send + Sync + 'static,
-    vocabulary: Vocabulary<
+    vocabulary: LexicalVocabulary<
         impl NameBatchServicePort + Send + Sync + 'static,
         impl OriginSymbolsServicePort + Send + Sync + 'static,
         impl BuiltinWriterServicePort + Send + Sync + 'static,

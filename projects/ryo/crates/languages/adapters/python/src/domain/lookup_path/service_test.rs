@@ -1,15 +1,20 @@
 //! The clauses of the lookup path, each from a source and the rows of one reference, rendered by source line: the rows (`paths`) and from the semantic model (`stepped`).
 
-use super::interface::LookupPathServicePort as _;
+use super::interface::LookupPathServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model_lexical::interface::ModelLexical as _;
 use crate::domain::model_lexical::service::ModelLexicalService;
+use crate::domain::model_names::service::ModelNamesService;
+use crate::domain::node::service::NodeService;
 use crate::domain::{
     model_flow::types::FlowContext,
     model_lexical::constants::MODULE,
     model_view::interface::SemanticsAccess as _,
     model_view::types::{ModelPart, ModelRead},
 };
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::contracts::{Positions, REBIND, node};
+use crate::outbound::syntax::fixtures::model_view::{IndexedModel, module};
 use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
 use ryo_language::{FileId, Position};
 /// A source, and the line and text of the reference whose rows are rendered.
@@ -122,11 +127,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// One line of a node of the model's tree: `module`, or its line and the first line of its text.
-fn modelled_node(
-    read: ModelRead<'_, crate::fixtures::contract::QuietKit>,
-    source: &str,
-    at: Position,
-) -> String {
+fn modelled_node(read: ModelRead<'_, QuietKit>, source: &str, at: Position) -> String {
     if at == MODULE {
         return "module".to_owned();
     }
@@ -151,9 +152,7 @@ fn subject((source, line, text): Input) -> &'static str {
     let wanted = format!("{line}:{text}");
     let mut rows: Vec<String> = Vec::new();
     viewed(
-        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(
-            crate::fixtures::contract::QuietKit,
-        )),
+        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit)),
         source,
         FileId::from(0),
         &mut |view| {
@@ -193,4 +192,52 @@ const MODELLED: &[Case<Input, Value, Failure>] = &[Case {
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
     run(MODELLED, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// Check the second definition, its predecessor and the read following both assignments.
+fn check(service: &impl LookupPathServicePort) {
+    let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit));
+    let parsed = module(REBIND, fixture.settings);
+    let indexed = IndexedModel::new(&mut fixture, &parsed);
+    let mut file = indexed.view(&mut fixture, FileId::from(0));
+    let mut words = ryo_language::Dictionaries::layer(
+        &ryo_language::DictionaryFactory::new(QuietKit),
+        &ryo_language::FrozenDictionary::default(),
+    );
+
+    assert_eq!(
+        service.context_word(FlowContext::Deletion),
+        ryo_language::NameText::from("deletion")
+    );
+    let read = file.semantics(ModelPart::Flow);
+    let each = read.model.flow.reads.first().expect("one read");
+    let mut known = crate::domain::model_names::types::FactWords::default();
+    let mut steps = Vec::new();
+    service.stepped(read, each, &mut |scope, depth| steps.push((scope, depth)));
+    assert_eq!(steps, [(Position::from(0), ryo_language::Integer::from(0))]);
+
+    let expected_paths = Positions(vec![node(0)]);
+    let mut paths = Positions::default();
+    assert_ne!(paths, expected_paths);
+    service.paths(read, &mut words, &mut paths);
+    assert_eq!(paths, expected_paths);
+
+    let expected_path_rows = Positions(vec![node(0)]);
+    let mut path_rows = Positions::default();
+    assert_ne!(path_rows, expected_path_rows);
+    service.path_rows(read, &mut words, &mut known, each, &mut path_rows);
+    assert_eq!(path_rows, expected_path_rows);
+}
+
+#[test]
+fn semantic_rows() {
+    let facts = crate::factory::lexical_facts(NodeService, QuietKit);
+    check(&super::factory::new(
+        ModelLexicalService,
+        ModelNamesService,
+        facts,
+        crate::domain::model_declarations::service::ModelDeclarationsService,
+        crate::domain::model_definitions::service::ModelDefinitionsService,
+        QuietKit,
+    ));
 }

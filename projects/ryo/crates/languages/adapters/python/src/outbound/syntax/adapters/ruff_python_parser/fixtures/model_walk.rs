@@ -2,7 +2,6 @@
 //! order into a node table (nodes only: the model reads no token), with the library's node of each id. The production walk is
 //! the provider's `node` concept; this one exists so the model is tested without it.
 
-use crate::domain::standard_library::types::TargetVersion;
 use crate::domain::syntax::constants::{
     MODULE_FUTURE_ANNOTATIONS, MODULE_FUTURE_ANNOTATIONS_DISABLED,
     MODULE_FUTURE_ANNOTATIONS_ENABLED,
@@ -70,15 +69,16 @@ impl<'a> SourceOrderVisitor<'a> for Walker<'_, '_, 'a> {
 /// Syntax tree used by model tests.
 type ModelTree = FileTree<crate::fixtures::contract::QuietKit>;
 
-/// Parses `source` under `settings`, walks it into `table`, and lends the finished table, the library's node of each node id
-/// and the settings' language target to `visit`.
-pub(crate) fn walked(
+/// Keep the parsed module alive while a contract borrows its semantic view.
+pub(crate) fn parsed(source: &str, settings: Settings) -> ruff_python_parser::Parsed<Mod> {
+    parse_unchecked(source, options(PythonSourceKind::Python, settings))
+}
+
+/// Number each syntax node in the same order as the model builder.
+pub(crate) fn walked<'a>(
     table: &mut ModelTree,
-    source: &str,
-    settings: Settings,
-    visit: &mut dyn FnMut(&ModelTree, &[AnyNodeRef<'_>], TargetVersion),
-) {
-    let parsed = parse_unchecked(source, options(PythonSourceKind::Python, settings));
+    parsed: &'a ruff_python_parser::Parsed<Mod>,
+) -> Vec<AnyNodeRef<'a>> {
     let module = parsed.syntax();
     let enabled = match module {
         Mod::Module(body) => module_future_annotations(body, &mut Vec::new()).0,
@@ -109,9 +109,6 @@ pub(crate) fn walked(
     }
     walker.leave_node(root);
     let nodes = walker.nodes;
-    visit(
-        finished(&mut table_builder),
-        &nodes,
-        TargetVersion::from(settings.target_version()),
-    );
+    let _published = finished(&mut table_builder);
+    nodes
 }

@@ -164,7 +164,7 @@ pub(crate) fn lexical_facts(
         nodes,
         ryo_language::CellsService,
         ModelResolutionService,
-        crate::domain::lexical_facts::interface::Vocabulary {
+        crate::domain::lexical_facts::interface::LexicalVocabulary {
             batch: crate::domain::model_names::factory::new(ModelNamesService, instruments.clone()),
             origins: crate::domain::unresolved_names::factory::new(
                 crate::domain::unresolved_names::service::UnresolvedNamesService,

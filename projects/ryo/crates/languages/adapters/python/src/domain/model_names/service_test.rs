@@ -73,3 +73,25 @@ fn subject((names, asked): Input) -> Value {
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
+
+fn check(service: &impl super::interface::NameBatchServicePort) {
+    let mut words = ryo_language::Dictionaries::layer(
+        &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+        &ryo_language::FrozenDictionary::default(),
+    );
+    let mut known = super::types::FixedWords::default();
+    let labels = ["import", "local", "import", ""].map(NameText::from);
+    let expected = [0_u32, 1, 0, 0].map(ryo_language::Symbol::from);
+    assert_eq!(
+        service.fixed_words(&mut words, &mut known, labels),
+        expected
+    );
+}
+
+#[test]
+fn ordered_batch() {
+    check(&super::factory::new(
+        ModelNamesService,
+        crate::fixtures::contract::QuietKit,
+    ));
+}

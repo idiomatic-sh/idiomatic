@@ -38,3 +38,33 @@ fn subject(name: Input) -> bool {
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
+
+/// All public builtin names in declaration order.
+#[derive(Default, Debug, PartialEq, Eq)]
+struct Catalog(Vec<&'static str>);
+
+impl super::interface::BuiltinRows for Catalog {
+    fn write(&mut self, builtin: super::types::Builtin) {
+        self.0.push(<&str>::from(builtin.name));
+    }
+}
+
+fn check(service: &impl super::interface::BuiltinWriterServicePort) {
+    let expected = Catalog(
+        include_str!("../../../tests/fixtures/standard/builtin_names.txt")
+            .lines()
+            .collect(),
+    );
+    let mut output = Catalog::default();
+    assert_ne!(output, expected);
+    service.builtin_rows(&mut output);
+    assert_eq!(output, expected);
+}
+
+#[test]
+fn catalog() {
+    check(&super::factory::new(
+        QualificationService,
+        crate::fixtures::contract::QuietKit,
+    ));
+}

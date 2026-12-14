@@ -84,42 +84,77 @@ pub(crate) fn viewed(
     file: FileId,
     visit: &mut dyn FnMut(&mut FixtureView<'_>),
 ) {
-    let model = &mut fixture.model;
-    crate::outbound::syntax::adapters::ruff_python_parser::fixtures::model_walk::walked(
-        &mut fixture.table,
-        source,
-        fixture.settings,
-        &mut |table, nodes, target| {
-            model.target = target;
-            let (parents, ends) = crate::fixtures::syntax_files::outline(table);
-            let postponed = matches!(table.property_of(MODULE, MODULE_FUTURE_ANNOTATIONS), PropertyText::Recorded(value) if <&str>::from(value) == MODULE_FUTURE_ANNOTATIONS_ENABLED);
-            let annotations = if postponed {
-                BindingAnnotationTiming::Deferred
-            } else {
-                BindingAnnotationTiming::Immediate
-            };
-            let declarations = if matches!(table.property_of(MODULE, crate::domain::syntax::constants::MODULE_ANNOTATED_DECLARATIONS), PropertyText::Recorded(value) if <&str>::from(value) == crate::domain::syntax::constants::MODULE_DECLARATIONS_DECLARED)
-            {
-                crate::domain::model::types::AnnotatedDeclarations::Declared
-            } else {
-                crate::domain::model::types::AnnotatedDeclarations::Unbound
-            };
-            let tree = TypedTree {
-                segments: &[],
-                parents: &parents,
-                ends: &ends,
-                nodes,
-                annotations,
-                declarations,
-            };
-            visit(&mut FixtureView {
-                table,
-                tree,
-                file,
-                model,
-                built: Built::default(),
-                asked: Count::from(0),
-            });
-        },
-    );
+    let parsed = module(source, fixture.settings);
+    let indexed = IndexedModel::new(fixture, &parsed);
+    visit(&mut indexed.view(fixture, file));
+}
+
+pub(crate) use crate::outbound::syntax::adapters::ruff_python_parser::fixtures::model_walk::parsed as module;
+
+/// Borrow the parsed nodes while owning their traversal columns.
+pub(crate) struct IndexedModel<'a> {
+    nodes: Vec<ruff_python_ast::AnyNodeRef<'a>>,
+    parents: Vec<ryo_language::Position>,
+    ends: Vec<ryo_language::Position>,
+}
+
+impl<'a> IndexedModel<'a> {
+    /// Prepare one file without borrowing its model while testing individual operations.
+    pub(crate) fn new(
+        fixture: &mut ModelFixture,
+        parsed: &'a ruff_python_parser::Parsed<ruff_python_ast::Mod>,
+    ) -> Self {
+        let nodes =
+            crate::outbound::syntax::adapters::ruff_python_parser::fixtures::model_walk::walked(
+                &mut fixture.table,
+                parsed,
+            );
+        fixture.model.target = crate::domain::standard_library::types::TargetVersion::from(
+            fixture.settings.target_version(),
+        );
+        let (parents, ends) = crate::fixtures::syntax_files::outline(&fixture.table);
+        Self {
+            nodes,
+            parents,
+            ends,
+        }
+    }
+
+    /// Lend the same typed tree to contract tests and callback fixtures.
+    pub(crate) fn view<'v>(
+        &'v self,
+        fixture: &'v mut ModelFixture,
+        file: FileId,
+    ) -> FixtureView<'v> {
+        let table = &fixture.table;
+        let model = &mut fixture.model;
+        let postponed = matches!(table.property_of(MODULE, MODULE_FUTURE_ANNOTATIONS), PropertyText::Recorded(value) if <&str>::from(value) == MODULE_FUTURE_ANNOTATIONS_ENABLED);
+        let annotations = if postponed {
+            BindingAnnotationTiming::Deferred
+        } else {
+            BindingAnnotationTiming::Immediate
+        };
+        let declarations = if matches!(table.property_of(MODULE, crate::domain::syntax::constants::MODULE_ANNOTATED_DECLARATIONS), PropertyText::Recorded(value) if <&str>::from(value) == crate::domain::syntax::constants::MODULE_DECLARATIONS_DECLARED)
+        {
+            crate::domain::model::types::AnnotatedDeclarations::Declared
+        } else {
+            crate::domain::model::types::AnnotatedDeclarations::Unbound
+        };
+        let tree = TypedTree {
+            segments: &[],
+            parents: &self.parents,
+            ends: &self.ends,
+            nodes: &self.nodes,
+            annotations,
+            declarations,
+        };
+        FixtureView {
+            table,
+            tree,
+            file,
+            model,
+            built: Built::default(),
+            asked: Count::from(0),
+        }
+    }
 }

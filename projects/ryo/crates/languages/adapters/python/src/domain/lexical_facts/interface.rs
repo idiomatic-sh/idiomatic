@@ -128,7 +128,7 @@ pub(crate) trait LexicalFactsServicePort {
 }
 
 /// Measured projections for the implicit and qualified name catalogs.
-pub(crate) struct Vocabulary<W, U, Q> {
+pub(crate) struct LexicalVocabulary<W, U, Q> {
     /// Provenance labels, in insertion order.
     pub(crate) batch: W,
     /// Unknown path for an unproven origin.

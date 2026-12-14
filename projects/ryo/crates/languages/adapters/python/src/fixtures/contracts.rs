@@ -123,3 +123,57 @@ pub(crate) fn lookup()
         QuietKit,
     )
 }
+
+/// The file binds x twice and reads its most recent binding.
+pub(crate) const REBIND: &str = "x = 1\nx = 2\nx\n";
+
+/// Expected identities in the source-order walk (which contains syntax nodes only).
+pub(crate) fn node(position: u32) -> ryo_language::NodeId {
+    ryo_language::Cells::node_id(
+        &ryo_language::CellsService,
+        ryo_language::FileId::from(0),
+        ryo_language::Position::from(position),
+    )
+}
+
+/// The exact sequence of occurrences or bindings emitted by a semantic projection.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Positions(pub(crate) Vec<ryo_language::NodeId>);
+
+/// Observe the primary node of each relation in source order. The item fixtures check all columns.
+macro_rules! observe {
+    ($row:ident, $field:ident) => {
+        impl ryo_language::Rows<ryo_language::$row> for Positions {
+            fn write(&mut self, row: ryo_language::$row) {
+                self.0.push(row.$field);
+            }
+            fn partial(
+                &mut self,
+                cause: ryo_language::ReportText<'_>,
+                missing: ryo_language::Missing,
+            ) {
+                panic!("unexpected partial {cause:?} {missing:?}");
+            }
+            fn partial_at(
+                &mut self,
+                file: ryo_language::FileId,
+                cause: ryo_language::ReportText<'_>,
+                missing: ryo_language::Missing,
+            ) {
+                panic!("unexpected partial {file:?} {cause:?} {missing:?}");
+            }
+        }
+    };
+}
+observe!(ScopeRow, child);
+observe!(ReferenceRow, occurrence);
+observe!(ResolvesRow, definition);
+observe!(DefinesRow, id);
+observe!(QualifiedNameRow, id);
+observe!(BindingEventRow, occurrence);
+observe!(BindingReadRow, reference);
+observe!(BindingResolutionRow, event);
+observe!(BindingShadowRow, binding);
+observe!(BindingUseRow, binding);
+observe!(LookupScopeRow, scope);
+observe!(ImplicitSymbolRow, scope);
