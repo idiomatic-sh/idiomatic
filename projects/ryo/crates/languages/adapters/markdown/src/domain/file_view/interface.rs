@@ -10,6 +10,12 @@ use ryo_language::{ByteSpan, Dictionary, NameText, NodeId, Offset, Position, Sou
 pub(crate) trait FileViewServicePort<I: ryo_language::Instruments>:
     Clone + Send + Sync + 'static
 {
+    /// Borrows the worker and its scratch for one file.
+    type Reader<'worker, 'f>: FileViewReadServicePort<'f, I>
+        + From<(&'worker Self, &'f mut MarkdownScratch)>
+    where
+        Self: 'worker;
+
     /// The kind of the element at `at`.
     fn kind(&self, syntax: &MarkdownSyntax<'_, I>, at: Position) -> Kind;
 
@@ -64,11 +70,14 @@ pub(crate) trait FileViewServicePort<I: ryo_language::Instruments>:
         joined: &mut JoinedTarget,
         parts: &mut Vec<TextSlice>,
     );
+}
+
+/// Opens one file with the worker and reusable buffers bound at construction.
+pub(crate) trait FileViewReadServicePort<'f, I: ryo_language::Instruments> {
     /// Bind the completed syntax tree to the file's reusable side tables.
-    fn open<'f>(
-        &self,
+    fn open(
+        self,
         table: &'f ryo_language::FileTree<I>,
         request: &ryo_language::WalkRequest<'f>,
-        scratch: &'f mut MarkdownScratch,
     ) -> MarkdownFile<'f, I>;
 }

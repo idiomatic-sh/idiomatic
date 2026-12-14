@@ -8,6 +8,12 @@ use ryo_language::{ByteSpan, Dictionary, NameText, NodeId, Offset, Position, Sym
 pub(crate) trait FileViewServicePort<I: ryo_language::Instruments>:
     Send + Sync + 'static
 {
+    /// Borrows the worker and its scratch for one file.
+    type Reader<'worker, 'f>: FileViewReadServicePort<'f, I>
+        + From<(&'worker Self, &'f mut CssScratch)>
+    where
+        Self: 'worker;
+
     /// Returns the grammar kind of the element at `at`.
     fn kind(&self, syntax: &Syntax<'_, I>, at: Position) -> Kind;
 
@@ -37,12 +43,14 @@ pub(crate) trait FileViewServicePort<I: ryo_language::Instruments>:
 
     /// Records the decoded `text` for the token spanning `start..end` in `decodings`.
     fn record(&self, decodings: &mut Decodings, start: Offset, end: Offset, text: NameText<'_>);
+}
 
+/// Opens one file with the worker and reusable buffers bound at construction.
+pub(crate) trait FileViewReadServicePort<'f, I: ryo_language::Instruments> {
     /// Bind the completed syntax tree to the file's reusable side tables.
-    fn open<'f>(
-        &self,
+    fn open(
+        self,
         table: &'f ryo_language::FileTree<I>,
         request: &ryo_language::WalkRequest<'f>,
-        scratch: &'f mut CssScratch,
     ) -> CssFile<'f, I>;
 }

@@ -2,6 +2,7 @@
 
 use super::interface::WalkedDocumentsServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::file_view::interface::FileViewReadServicePort as _;
 use crate::domain::file_view::types::{DecodedSlice, Decodings, TomlSyntax};
 use crate::domain::file_view::{
     interface::FileViewServicePort as _,
@@ -162,7 +163,8 @@ where
     let source = b"a=1";
     let request = request(source);
     read(&syntax, &mut writer, &request, &mut scratch.parser);
-    let mut file = view.open(ryo_language::finished(&mut writer), &request, &mut scratch);
+    let mut file = crate::fixtures::reading::file_reader(&view, &mut scratch)
+        .open(ryo_language::finished(&mut writer), &request);
     let key = Position::from(3_u32);
     assert_eq!(file.modelled, Modelled::Waiting);
     assert_eq!(view.key_text(&file.syntax, key), KeyText("a"));

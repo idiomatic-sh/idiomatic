@@ -9,13 +9,12 @@ pub(crate) trait FileViewServicePort<I>
 where
     I: ryo_language::Instruments,
 {
-    /// Borrow the completed tree and bind the file's reusable side tables.
-    fn open<'f>(
-        &self,
-        tree: &'f FileTree<I>,
-        request: &ryo_language::WalkRequest<'f>,
-        scratch: &'f mut HtmlScratch,
-    ) -> HtmlFile<'f, I>;
+    /// Borrows the worker and its scratch for one file.
+    type Reader<'worker, 'f>: FileViewReadServicePort<'f, I>
+        + From<(&'worker Self, &'f mut HtmlScratch)>
+    where
+        Self: 'worker;
+
     /// The kind of the element `at`.
     fn kind(&self, tree: &FileTree<I>, at: Position) -> Kind;
 
@@ -47,4 +46,14 @@ where
 
     /// A text as a row's text cell: a word interned in the file dictionary.
     fn word(&self, words: &mut Dictionary<I>, text: NameText<'_>) -> Symbol;
+}
+
+/// Opens one file with the worker and reusable buffers bound at construction.
+pub(crate) trait FileViewReadServicePort<'f, I: ryo_language::Instruments> {
+    /// Borrow the completed tree and bind the file's reusable side tables.
+    fn open(
+        self,
+        tree: &'f FileTree<I>,
+        request: &ryo_language::WalkRequest<'f>,
+    ) -> HtmlFile<'f, I>;
 }

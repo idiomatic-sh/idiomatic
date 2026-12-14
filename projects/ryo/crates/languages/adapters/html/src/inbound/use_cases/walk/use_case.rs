@@ -3,6 +3,7 @@
 
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;
+use crate::domain::file_view::interface::FileViewReadServicePort as _;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{HtmlFile, HtmlScratch};
 use crate::domain::language::constants::SKIPS;
@@ -286,7 +287,10 @@ where
                 .instruments
                 .span(PointName::from(HtmlPoint::WalkFinished));
             let table = ryo_language::finished(tree);
-            (table, provider.ports.views.open(table, &request, scratch))
+            (
+                table,
+                F::Reader::from((&provider.ports.views, scratch)).open(table, &request),
+            )
         };
         self.visit.visit(ParsedFile {
             tree: finished_tree,

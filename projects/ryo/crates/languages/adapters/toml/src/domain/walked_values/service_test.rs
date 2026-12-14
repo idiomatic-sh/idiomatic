@@ -2,6 +2,7 @@
 
 use super::interface::WalkedValuesServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::file_view::interface::FileViewReadServicePort as _;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{DecodedSlice, Decodings, TomlSyntax};
 use crate::domain::nodes::types::Node;
@@ -153,7 +154,8 @@ where
     let source = br#"a=["x"]"#;
     let request = request(source);
     read(&parser, &mut writer, &request, &mut scratch.parser);
-    let mut file = view.open(ryo_language::finished(&mut writer), &request, &mut scratch);
+    let mut file = crate::fixtures::reading::file_reader(&view, &mut scratch)
+        .open(ryo_language::finished(&mut writer), &request);
     let mut words = ryo_language::Dictionaries::layer(
         &ryo_language::DictionaryFactory::new(storage.clone()),
         &ryo_language::FrozenDictionary::default(),

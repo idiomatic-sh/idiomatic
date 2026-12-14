@@ -1,6 +1,6 @@
 //! Implementation of `FileView`: reading a walked TOML file's syntax and decoded tokens.
 
-use super::interface::FileViewServicePort;
+use super::interface::{FileViewReadServicePort, FileViewServicePort};
 use super::types::{
     DecodedSlice, Decodings, Modelled, TextSlice, TomlFile, TomlScratch, TomlSyntax, WrittenSlice,
 };
@@ -34,6 +34,11 @@ where
     I: ryo_language::Instruments,
     C: ryo_language::Cells + Clone + Send + Sync + 'static,
 {
+    type Reader<'worker, 'f>
+        = FileViewReadService<'worker, 'f, Self>
+    where
+        Self: 'worker;
+
     fn key_text<'a>(&self, tree: &TomlSyntax<'a, I>, at: Position) -> KeyText<'a> {
         KeyText(if self.kind(tree, at) == Kind::Token(Token::UnquotedKey) {
             self.written(tree, at).0
@@ -94,30 +99,6 @@ where
         Symbol::from(u32::from(id))
     }
 
-    fn open<'f>(
-        &self,
-        table: &'f ryo_language::FileTree<I>,
-        request: &ryo_language::WalkRequest<'f>,
-        scratch: &'f mut TomlScratch,
-    ) -> TomlFile<'f, I> {
-        let _open = self.instruments.span(ryo_language::PointName::from(concat!(
-            module_path!(),
-            stringify!(::),
-            stringify!(FileViewService.open)
-        )));
-        TomlFile {
-            syntax: TomlSyntax {
-                table,
-                text: request.source,
-                file: request.file,
-                decodings: &scratch.parser.decodings,
-            },
-            model: &mut scratch.model,
-            line_starts: &mut scratch.line_starts,
-            modelled: Modelled::Waiting,
-        }
-    }
-
     fn record(
         &self,
         decodings: &mut Decodings,
@@ -135,5 +116,53 @@ where
                 end: to,
             },
         );
+    }
+}
+
+/// A single borrow of the file view worker and its reusable buffers.
+#[derive(Debug)]
+pub(super) struct FileViewReadService<'worker, 'f, V> {
+    /// Worker selected by the provider.
+    worker: &'worker V,
+    /// Storage for this file.
+    scratch: &'f mut TomlScratch,
+}
+
+impl<'worker, 'f, V> From<(&'worker V, &'f mut TomlScratch)>
+    for FileViewReadService<'worker, 'f, V>
+{
+    fn from((worker, scratch): (&'worker V, &'f mut TomlScratch)) -> Self {
+        Self { worker, scratch }
+    }
+}
+
+impl<'f, I, C> FileViewReadServicePort<'f, I> for FileViewReadService<'_, 'f, FileViewService<I, C>>
+where
+    I: ryo_language::Instruments,
+{
+    fn open(
+        self,
+        table: &'f ryo_language::FileTree<I>,
+        request: &ryo_language::WalkRequest<'f>,
+    ) -> TomlFile<'f, I> {
+        let Self { worker, scratch } = self;
+        let _open = worker
+            .instruments
+            .span(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(FileViewService.open)
+            )));
+        TomlFile {
+            syntax: TomlSyntax {
+                table,
+                text: request.source,
+                file: request.file,
+                decodings: &scratch.parser.decodings,
+            },
+            model: &mut scratch.model,
+            line_starts: &mut scratch.line_starts,
+            modelled: Modelled::Waiting,
+        }
     }
 }

@@ -5,6 +5,7 @@
 use super::fixtures::{bare, differences, dumped, onto, ours};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
+use crate::domain::file_view::interface::FileViewReadServicePort;
 use crate::domain::file_view::types::{
     DecodedString, Decodings, ElementText, JsonFile, JsonScratch, JsonSyntax,
 };
@@ -390,6 +391,11 @@ where
     I: ryo_language::Instruments,
     V: crate::domain::file_view::interface::FileViewServicePort<I>,
 {
+    type Reader<'worker, 'f>
+        = ObservedReader<'worker, 'f, Self>
+    where
+        Self: 'worker;
+
     fn kind(&self, syntax: &JsonSyntax<'_, I>, at: Position) -> Kind {
         self.inner.kind(syntax, at)
     }
@@ -436,13 +442,33 @@ where
         ));
         self.inner.record(decodings, start, end, text);
     }
-    fn open<'f>(
-        &self,
+}
+
+/// Opens a file through the observed worker.
+struct ObservedReader<'worker, 'f, W> {
+    /// Instrumented test worker.
+    worker: &'worker W,
+    /// Reusable file storage.
+    scratch: &'f mut JsonScratch,
+}
+
+impl<'worker, 'f, W> From<(&'worker W, &'f mut JsonScratch)> for ObservedReader<'worker, 'f, W> {
+    fn from((worker, scratch): (&'worker W, &'f mut JsonScratch)) -> Self {
+        Self { worker, scratch }
+    }
+}
+
+impl<'f, I: ryo_language::Instruments, V> FileViewReadServicePort<'f, I>
+    for ObservedReader<'_, 'f, ObservedView<V>>
+where
+    V: crate::domain::file_view::interface::FileViewServicePort<I>,
+{
+    fn open(
+        self,
         table: &'f FileTree<I>,
         request: &ryo_language::WalkRequest<'f>,
-        scratch: &'f mut JsonScratch,
     ) -> JsonFile<'f, I> {
-        self.inner.open(table, request, scratch)
+        V::Reader::from((&self.worker.inner, self.scratch)).open(table, request)
     }
 }
 

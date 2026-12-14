@@ -1,6 +1,6 @@
 //! Unit tests for `FileViewService`.
 
-use super::interface::FileViewServicePort;
+use super::interface::{FileViewReadServicePort as _, FileViewServicePort};
 use super::types::{CssScratch, Decodings, TextBuffer, TextIndex, TextRange};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
@@ -40,7 +40,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// Check the same decoded span and tree positions against a handwritten stylesheet.
-fn check(view: &impl FileViewServicePort<QuietKit>) {
+fn check<V>(view: &V)
+where
+    V: FileViewServicePort<QuietKit>,
+{
     let text = b"/* hi */";
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut scratch = CssScratch::default();
@@ -88,7 +91,8 @@ fn check(view: &impl FileViewServicePort<QuietKit>) {
         source: ByteSlice::from(text.as_slice()),
         file: FileId::from(0_u32),
     };
-    let file = view.open(ryo_language::finished(&mut sink), &request, &mut scratch);
+    let file =
+        V::Reader::from((view, &mut scratch)).open(ryo_language::finished(&mut sink), &request);
     let syntax = file.syntax;
     assert_eq!(syntax.file, FileId::from(0_u32));
     assert_eq!(<&[u8]>::from(syntax.text), text);
@@ -119,11 +123,10 @@ fn check(view: &impl FileViewServicePort<QuietKit>) {
         ..request
     };
     let table = ryo_language::finished(&mut writer);
-    let mut next_scratch = CssScratch::default();
-    assert_eq!(
-        view.open(table, &another, &mut next_scratch).syntax.file,
-        FileId::from(27_u32)
-    );
+    ryo_language::walk::interface::WalkScratch::reset_after_file(&mut scratch);
+    let reopened = V::Reader::from((view, &mut scratch)).open(table, &another);
+    assert_eq!(reopened.syntax.file, FileId::from(27_u32));
+    assert_eq!(view.decoded(&reopened.syntax, root), None);
     let mut words = ryo_language::Dictionaries::layer(
         &ryo_language::DictionaryFactory::new(QuietKit),
         &FrozenDictionary::default(),
