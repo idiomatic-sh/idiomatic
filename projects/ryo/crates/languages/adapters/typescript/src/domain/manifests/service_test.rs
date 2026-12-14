@@ -1,7 +1,6 @@
 //! Unit cases for `ManifestsService`.
 
-use super::interface::{LinksDemand, Manifests as _};
-use super::service::ManifestsService;
+use super::interface::{LinksDemand, ManifestsServicePort as _};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use ryo_language::Relation;
 
@@ -31,7 +30,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(wanted: Input) -> Value {
-    ManifestsService::new(crate::fixtures::contract::QuietKit).links_demand(wanted)
+    super::factory::new(crate::fixtures::contract::QuietKit).links_demand(wanted)
 }
 
 #[test]

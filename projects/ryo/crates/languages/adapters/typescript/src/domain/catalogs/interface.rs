@@ -1,6 +1,6 @@
 //! Contract for parsing dependency specs, git revisions, overrides, exactness, and resolving workspace catalogs.
 
-use crate::domain::packages::interface::PackageLocations;
+use crate::domain::packages::interface::PackageLocationsServicePort;
 use crate::domain::packages::types::{
     Binding, Catalog, Directory, PackageName, PackageSet, Requirement, Spec, Version,
 };
@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 /// Operations over npm/pnpm/Bun dependency specs and workspace catalogs.
 pub(crate) trait Catalogs: CatalogEntries {
     /// The project operation bound to its root-selected collaborators.
-    type Resolver<I: ryo_language::Instruments, P: PackageLocations, R: ReadRequirements>: ResolveCatalogs;
+    type Resolver<I: ryo_language::Instruments, P: PackageLocationsServicePort, R: ReadRequirements>: ResolveCatalogs;
 
     /// Extracts the git revision fragment from `spec` when `origin == Git`.
     fn revision_of<'a>(&self, spec: &'a Version, origin: DependencyOrigin) -> Spec<'a>;

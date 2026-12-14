@@ -3,8 +3,8 @@
 use super::use_case::ProjectUseCaseImpl;
 use crate::domain::catalogs::interface::ResolveCatalogs;
 use crate::domain::links::interface::ResolveLinks;
-use crate::domain::manifests::interface::Manifests;
-use crate::domain::packages::interface::AssemblePackages;
+use crate::domain::manifests::interface::ManifestsServicePort;
+use crate::domain::packages::interface::PackagesServicePort;
 use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
 use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::types::ProjectPorts;
@@ -24,8 +24,8 @@ where
     Bun: ManifestReadingOutboundPort + 'static,
     Config: ManifestReadingOutboundPort + 'static,
     N: NotesOutboundPort,
-    M: Manifests + Send + Sync,
-    P: AssemblePackages + Send + Sync,
+    M: ManifestsServicePort<Instruments = I>,
+    P: PackagesServicePort<Instruments = I>,
     C: ResolveCatalogs + Send + Sync,
     L: ResolveLinks + Send + Sync,
     X: ryo_language::ProjectContextServicePort + Send + Sync,

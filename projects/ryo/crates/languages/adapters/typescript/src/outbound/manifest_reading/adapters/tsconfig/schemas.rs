@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use super::constants::{CONFIGURATION_EXTENSION, CURRENT, JSON_SUFFIX};
-use crate::domain::packages::interface::ManifestPaths;
+use crate::domain::packages::interface::ManifestPathsServicePort;
 use crate::domain::packages::types::{
     AliasPattern, Declared, Directory, PathAlias, RepositoryPath,
 };
@@ -88,7 +88,7 @@ impl From<TsconfigKeySchema> for AliasPattern {
     }
 }
 
-impl<I, P: ManifestPaths> super::adapter::ManifestReadingTsconfigAdapter<I, P> {
+impl<I, P: ManifestPathsServicePort> super::adapter::ManifestReadingTsconfigAdapter<I, P> {
     /// Decode a manifest and apply the provider's package rules.
     pub(super) fn read(&self, manifest: &ManifestFile) -> Result<Declared, ManifestReadingError> {
         let options = jsonc_parser::ParseOptions {

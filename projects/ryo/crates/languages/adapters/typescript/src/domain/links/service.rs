@@ -11,11 +11,17 @@ use super::types::{
     Unresolved,
 };
 use crate::domain::fact_notes::types::{Note, Specifier};
-use crate::domain::packages::interface::PackageLocations;
+use crate::domain::packages::interface::PackageLocationsServicePort;
 use crate::domain::packages::types::{
     AliasPattern, Directory, ManifestPath, Package, PackageSet, PathAlias, RepositoryPath,
 };
 use ryo_language::{ByteSpan, FileId, FilePath, ManifestInput};
+
+impl AsRef<PackageSet> for Linked {
+    fn as_ref(&self) -> &PackageSet {
+        &self.packages
+    }
+}
 
 /// Stateless service implementing `Links`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -98,7 +104,8 @@ fn matched<'a>(pattern: &AliasPattern, specifier: &'a Specifier) -> Option<Match
 }
 
 impl Links for LinksService {
-    type Resolver<I: ryo_language::Instruments, P: PackageLocations> = LinkResolver<I, Self, P>;
+    type Resolver<I: ryo_language::Instruments, P: PackageLocationsServicePort> =
+        LinkResolver<I, Self, P>;
 
     fn file_id(&self, place: FilePlace) -> FileId {
         FileId::from(u32::try_from(place.0).unwrap_or(u32::MAX))
@@ -117,10 +124,6 @@ impl Links for LinksService {
 
     fn linked_in(&self, input: &ManifestInput<'_, Linked>) -> Linked {
         input.derived.clone()
-    }
-
-    fn packages_in<'a>(&self, input: &ManifestInput<'a, Linked>) -> &'a PackageSet {
-        &input.derived.packages
     }
 
     fn normalized(&self, base: Directory<'_>, path: RepositoryPath<'_>) -> Option<Candidate> {
@@ -171,7 +174,7 @@ impl Links for LinksService {
     }
 }
 
-impl<I: ryo_language::Instruments, L: Links, P: PackageLocations> ResolveLinks
+impl<I: ryo_language::Instruments, L: Links, P: PackageLocationsServicePort> ResolveLinks
     for LinkResolver<I, L, P>
 {
     fn outcome(

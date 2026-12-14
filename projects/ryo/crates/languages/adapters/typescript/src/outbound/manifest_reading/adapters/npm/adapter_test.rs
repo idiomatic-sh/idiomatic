@@ -34,7 +34,7 @@ impl<R: ReadRequirements> ReadRequirements for PinnedRequirements<R> {
 
 /// Treat a separate configuration directory as part of this workspace.
 struct SharedCatalog;
-impl crate::domain::packages::interface::PackageLocations for SharedCatalog {
+impl crate::domain::packages::interface::PackageLocationsServicePort for SharedCatalog {
     fn directory<'a>(&self, _path: RepositoryPath<'a>) -> Directory<'a> {
         Directory("shared")
     }
@@ -61,10 +61,10 @@ fn succeeds() {
     run(CASES, Word::Succeeds, |()| {
         let adapter = super::factory::new(
             crate::fixtures::contract::QuietKit,
-            crate::domain::packages::service::PackagesService,
+            crate::fixtures::contracts::packages(),
             crate::domain::catalogs::service::CatalogsService,
             crate::domain::catalogs::types::RequirementReader {
-                packages: crate::domain::packages::service::PackagesService,
+                packages: crate::fixtures::contracts::packages(),
             },
         );
         check(&adapter);
@@ -94,13 +94,13 @@ fn succeeds() {
             Some(&Version("3".into()))
         );
         let requirements = PinnedRequirements(crate::domain::catalogs::types::RequirementReader {
-            packages: crate::domain::packages::service::PackagesService,
+            packages: crate::fixtures::contracts::packages(),
         });
         let linked = super::factory::new(
             crate::fixtures::contract::QuietKit,
-            crate::domain::packages::service::PackagesService,
+            crate::fixtures::contracts::packages(),
             crate::domain::catalogs::service::CatalogsService,
-            requirements,
+            requirements.clone(),
         );
         let manifest = ManifestFile {
             path: FilePath::from("package.json".to_owned()),
@@ -174,13 +174,12 @@ fn succeeds() {
 
 /// Exercise the reader with alternative policies using the real parser.
 fn selected_policies() {
+    let paths = Relocated(crate::fixtures::contracts::packages());
     let adapter = super::factory::new(
         crate::fixtures::contract::QuietKit,
-        Relocated,
+        paths.clone(),
         SelectedCatalog,
-        crate::domain::catalogs::types::RequirementReader {
-            packages: Relocated,
-        },
+        crate::domain::catalogs::types::RequirementReader { packages: paths },
     );
     let text = r#"{
         "workspaces":["packages/*"],

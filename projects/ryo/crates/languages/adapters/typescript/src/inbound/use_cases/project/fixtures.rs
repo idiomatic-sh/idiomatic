@@ -2,8 +2,6 @@
 
 use crate::domain::catalogs::types::{CatalogResolver, RequirementReader};
 use crate::domain::links::{service::LinksService, types::LinkResolver};
-use crate::domain::packages::service::PackagesService;
-use crate::domain::packages::types::PackageAssembler;
 use crate::outbound::manifest_reading::fixtures::fake::ManifestReadingFake;
 use crate::outbound::notes::fixtures::fake::NotesFake;
 use crate::types::ProjectPorts;
@@ -19,28 +17,26 @@ pub(crate) fn fake_project(
     Derived = crate::domain::links::types::Linked,
     PerFile = ryo_language::NoPerFileProject,
 > {
+    let kit = crate::fixtures::contract::QuietKit;
+    let manifests = crate::domain::manifests::factory::new(kit);
+    let packages = crate::domain::packages::factory::new(kit, manifests.clone());
     super::factory::new(
-        crate::fixtures::contract::QuietKit,
+        kit,
         ProjectPorts {
-            files: ryo_language::factory::new(crate::fixtures::contract::QuietKit).files(),
-            manifests: crate::domain::manifests::service::ManifestsService::new(
-                crate::fixtures::contract::QuietKit,
-            ),
-            packages: PackageAssembler {
-                declarations: PackagesService,
-                instruments: crate::fixtures::contract::QuietKit,
-            },
+            files: ryo_language::factory::new(kit).files(),
+            manifests,
+            packages: packages.clone(),
             catalogs: CatalogResolver {
                 requirements: RequirementReader {
-                    packages: PackagesService,
+                    packages: packages.clone(),
                 },
-                instruments: crate::fixtures::contract::QuietKit,
-                packages: PackagesService,
+                instruments: kit,
+                packages: packages.clone(),
             },
             links: LinkResolver {
-                instruments: crate::fixtures::contract::QuietKit,
+                instruments: kit,
                 links: LinksService,
-                packages: PackagesService,
+                packages,
             },
             context,
 

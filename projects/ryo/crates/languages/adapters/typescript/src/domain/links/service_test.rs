@@ -17,7 +17,7 @@ use ryo_language::{ByteSpan, FileId, FilePath, ManifestInput};
 
 /// A virtual manifest moves relative imports into the shared library.
 struct LibraryRoot;
-impl crate::domain::packages::interface::PackageLocations for LibraryRoot {
+impl crate::domain::packages::interface::PackageLocationsServicePort for LibraryRoot {
     fn directory<'a>(&self, _path: RepositoryPath<'a>) -> Directory<'a> {
         Directory("lib")
     }
@@ -31,7 +31,7 @@ struct VirtualModule;
 impl super::interface::Links for VirtualModule {
     type Resolver<
         I: ryo_language::Instruments,
-        P: crate::domain::packages::interface::PackageLocations,
+        P: crate::domain::packages::interface::PackageLocationsServicePort,
     > = LinkResolver<I, Self, P>;
     fn file_id(&self, _: FilePlace) -> FileId {
         FileId::from(41_u32)
@@ -50,9 +50,6 @@ impl super::interface::Links for VirtualModule {
     }
     fn linked_in(&self, input: &ManifestInput<'_, Linked>) -> Linked {
         LinksService.linked_in(input)
-    }
-    fn packages_in<'a>(&self, input: &ManifestInput<'a, Linked>) -> &'a PackageSet {
-        LinksService.packages_in(input)
     }
 }
 
@@ -214,7 +211,7 @@ fn subject((path, specifier): Input) -> Value {
     let resolver = LinkResolver {
         instruments: crate::fixtures::contract::QuietKit,
         links: LinksService,
-        packages: crate::domain::packages::service::PackagesService,
+        packages: crate::fixtures::contracts::packages(),
     };
     match resolver.outcome(
         &files,
@@ -257,7 +254,7 @@ fn succeeds() {
     let resolver = LinkResolver {
         instruments: crate::fixtures::contract::QuietKit,
         links: LinksService,
-        packages: crate::domain::packages::service::PackagesService,
+        packages: crate::fixtures::contracts::packages(),
     };
     let found = resolver.linked(
         &files,
@@ -271,7 +268,7 @@ fn succeeds() {
     let custom = LinkResolver {
         instruments: crate::fixtures::contract::QuietKit,
         links: VirtualModule,
-        packages: crate::domain::packages::service::PackagesService,
+        packages: crate::fixtures::contracts::packages(),
     };
     assert_eq!(
         custom.outcome(

@@ -1,7 +1,7 @@
 //! The typed shape of `pnpm-workspace.yaml` and its conversion to package declarations.
 
 use crate::domain::catalogs::interface::CatalogEntries;
-use crate::domain::packages::interface::ManifestPaths;
+use crate::domain::packages::interface::ManifestPathsServicePort;
 use crate::domain::packages::types::{
     Binding, CatalogName, CatalogTable, Declared, ManifestKind, ManifestPath, RepositoryPath,
     Version,
@@ -50,7 +50,9 @@ struct PnpmWorkspaceSchema {
     overrides: BTreeMap<PnpmKeySchema, PnpmTextSchema>,
 }
 
-impl<I, P: ManifestPaths, C: CatalogEntries> super::adapter::ManifestReadingPnpmAdapter<I, P, C> {
+impl<I, P: ManifestPathsServicePort, C: CatalogEntries>
+    super::adapter::ManifestReadingPnpmAdapter<I, P, C>
+{
     /// Decode a manifest and apply the provider's package rules.
     pub(super) fn read(
         &self,

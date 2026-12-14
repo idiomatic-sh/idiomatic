@@ -7,8 +7,8 @@ use crate::domain::catalogs::{
 };
 use crate::domain::language::constants::NAME;
 use crate::domain::links::{interface::Links, service::LinksService, types::LinkResolver};
-use crate::domain::packages::types::PackageAssembler;
-use crate::domain::packages::{interface::Packages, service::PackagesService};
+use crate::domain::manifests::interface::ManifestsServicePort;
+use crate::domain::packages::interface::{ManifestPathsServicePort, PackagesServicePort};
 use crate::inbound::use_cases::project;
 use crate::inbound::use_cases::walk::readers::fills;
 use crate::inbound::use_cases::walk::readers::fills::interface::{
@@ -205,6 +205,8 @@ where
 pub(crate) fn build_project<I, F, C>(
     instruments: I,
     dependencies: ryo_language::ProjectDependencies<F, C>,
+    manifests: impl ManifestsServicePort<Instruments = I>,
+    packages: impl PackagesServicePort<Instruments = I> + ManifestPathsServicePort,
 ) -> impl ryo_language::project::interface::ProjectUseCase<
     Derived = crate::domain::links::types::Linked,
     PerFile = ryo_language::NoPerFileProject,
@@ -215,42 +217,36 @@ where
     C: ryo_language::ProjectContextServicePort + Send + Sync + 'static,
 {
     let requirements = RequirementReader {
-        packages: PackagesService,
-    };
-    let packages: <PackagesService as Packages>::Assembler<I, _> = PackageAssembler {
-        declarations: PackagesService,
-        instruments: instruments.clone(),
+        packages: packages.clone(),
     };
     let catalogs: <CatalogsService as Catalogs>::Resolver<I, _, _> = CatalogResolver {
-        requirements,
+        requirements: requirements.clone(),
         instruments: instruments.clone(),
-        packages: PackagesService,
+        packages: packages.clone(),
     };
     let links: <LinksService as Links>::Resolver<I, _> = LinkResolver {
         instruments: instruments.clone(),
         links: LinksService,
-        packages: PackagesService,
+        packages: packages.clone(),
     };
     project::factory::new(
         instruments.clone(),
         ProjectPorts {
             files: dependencies.files,
-            manifests: crate::domain::manifests::service::ManifestsService::new(
-                instruments.clone(),
-            ),
-            packages,
+            manifests,
+            packages: packages.clone(),
             catalogs,
             links,
             context: dependencies.context,
             npm: npm::factory::new(
                 instruments.clone(),
-                PackagesService,
+                packages.clone(),
                 CatalogsService,
                 requirements,
             ),
-            pnpm: pnpm::factory::new(instruments.clone(), PackagesService, CatalogsService),
+            pnpm: pnpm::factory::new(instruments.clone(), packages.clone(), CatalogsService),
             bun: bun::factory::new(instruments.clone(), CatalogsService),
-            tsconfig: tsconfig::factory::new(instruments.clone(), PackagesService),
+            tsconfig: tsconfig::factory::new(instruments.clone(), packages),
             notes: notes_codec::factory::new(instruments),
         },
     )
@@ -278,7 +274,9 @@ where
         crate::domain::language::factory::new,
         tree_readers,
     );
-    let project = build_project(instruments.clone(), dependencies);
+    let manifests = crate::domain::manifests::factory::new(instruments.clone());
+    let packages = crate::domain::packages::factory::new(instruments.clone(), manifests.clone());
+    let project = build_project(instruments.clone(), dependencies, manifests, packages);
     ryo_language::link!(
         NAME,
         walk: walk,

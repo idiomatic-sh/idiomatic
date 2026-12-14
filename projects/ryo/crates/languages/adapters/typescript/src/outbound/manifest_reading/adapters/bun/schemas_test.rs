@@ -78,7 +78,7 @@ fn origins(declared: &crate::domain::packages::types::Declared) -> &'static str 
             format!(
                 "{:?}",
                 crate::domain::catalogs::types::RequirementReader {
-                    packages: crate::domain::packages::service::PackagesService
+                    packages: crate::fixtures::contracts::packages()
                 }
                 .requirement(
                     Directory(""),

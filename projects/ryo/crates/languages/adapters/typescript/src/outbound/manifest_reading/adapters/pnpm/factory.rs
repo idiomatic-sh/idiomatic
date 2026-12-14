@@ -9,7 +9,7 @@ pub(crate) fn new<I, P, C>(
 ) -> impl crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort
 where
     I: ryo_language::Instruments,
-    P: crate::domain::packages::interface::ManifestPaths + Send + Sync,
+    P: crate::domain::packages::interface::ManifestPathsServicePort + Send + Sync,
     C: crate::domain::catalogs::interface::CatalogEntries + Send + Sync,
 {
     super::adapter::ManifestReadingPnpmAdapter::new(instruments, packages, catalogs)

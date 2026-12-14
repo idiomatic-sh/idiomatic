@@ -11,7 +11,7 @@ pub(crate) fn new<I, P, C, R>(
 where
     I: ryo_language::Instruments,
     R: crate::domain::catalogs::interface::ReadRequirements + Send + Sync,
-    P: crate::domain::packages::interface::ManifestPaths + Send + Sync,
+    P: crate::domain::packages::interface::ManifestPathsServicePort + Send + Sync,
     C: crate::domain::catalogs::interface::CatalogEntries + Send + Sync,
 {
     super::adapter::ManifestReadingNpmAdapter::new(instruments, packages, catalogs, requirements)

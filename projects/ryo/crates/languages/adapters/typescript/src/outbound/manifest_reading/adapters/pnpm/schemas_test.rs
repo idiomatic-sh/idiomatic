@@ -54,7 +54,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(text: Input) -> Result<Value, Failure> {
     let declared = super::factory::new(
         crate::fixtures::contract::QuietKit,
-        crate::domain::packages::service::PackagesService,
+        crate::fixtures::contracts::packages(),
         CatalogsService,
     )
     .declared(ManifestRequest {
@@ -90,7 +90,7 @@ fn origins(declared: &crate::domain::packages::types::Declared) -> &'static str 
             format!(
                 "{:?}",
                 crate::domain::catalogs::types::RequirementReader {
-                    packages: crate::domain::packages::service::PackagesService
+                    packages: crate::fixtures::contracts::packages()
                 }
                 .requirement(
                     Directory(""),

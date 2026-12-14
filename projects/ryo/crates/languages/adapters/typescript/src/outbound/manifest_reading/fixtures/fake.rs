@@ -1,7 +1,6 @@
 //! A manifest reading port fake with the empty and refused contract cases.
 
 use super::super::{errors::ManifestReadingError, interface::ManifestReadingOutboundPort};
-use crate::domain::packages::service::PackagesService;
 use crate::domain::packages::types::{
     Binding, Catalog, Containment, Declared, Directory, ManifestKind, ManifestPath, PackageName,
     RepositoryPath, Version,
@@ -52,24 +51,30 @@ impl ManifestReadingOutboundPort for ManifestReadingFake {
 
 /// Resolve all workspace-relative paths below a test prefix.
 #[derive(Clone, Copy)]
-pub(crate) struct Relocated;
+pub(crate) struct Relocated<P>(pub(crate) P);
 
-impl crate::domain::packages::interface::RelativePaths for Relocated {
+impl<P: crate::domain::packages::interface::ManifestPathsServicePort>
+    crate::domain::packages::interface::RelativePathsServicePort for Relocated<P>
+{
     fn relative(&self, _: Directory<'_>, path: RepositoryPath<'_>) -> ManifestPath {
         ManifestPath(format!("selected/{}", path.0).into())
     }
 }
-impl crate::domain::packages::interface::PackageLocations for Relocated {
+impl<P: crate::domain::packages::interface::ManifestPathsServicePort>
+    crate::domain::packages::interface::PackageLocationsServicePort for Relocated<P>
+{
     fn directory<'a>(&self, path: RepositoryPath<'a>) -> Directory<'a> {
-        PackagesService.directory(path)
+        self.0.directory(path)
     }
     fn within(&self, directory: Directory<'_>, path: RepositoryPath<'_>) -> Containment {
-        PackagesService.within(directory, path)
+        self.0.within(directory, path)
     }
 }
-impl crate::domain::packages::interface::ManifestPaths for Relocated {
+impl<P: crate::domain::packages::interface::ManifestPathsServicePort>
+    crate::domain::packages::interface::ManifestPathsServicePort for Relocated<P>
+{
     fn is_package(&self, path: RepositoryPath<'_>) -> ManifestKind {
-        PackagesService.is_package(path)
+        self.0.is_package(path)
     }
 }
 

@@ -8,7 +8,7 @@ pub(crate) fn new<I, P>(
 ) -> impl crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort
 where
     I: ryo_language::Instruments,
-    P: crate::domain::packages::interface::ManifestPaths + Send + Sync,
+    P: crate::domain::packages::interface::ManifestPathsServicePort + Send + Sync,
 {
     super::adapter::ManifestReadingTsconfigAdapter::new(instruments, packages)
 }

@@ -36,7 +36,7 @@ where
 
 impl<
     I: ryo_language::Instruments,
-    P: crate::domain::packages::interface::ManifestPaths + Send + Sync,
+    P: crate::domain::packages::interface::ManifestPathsServicePort + Send + Sync,
 > ManifestReadingOutboundPort for ManifestReadingTsconfigAdapter<I, P>
 {
     fn claims(&self) -> &'static [ManifestName] {

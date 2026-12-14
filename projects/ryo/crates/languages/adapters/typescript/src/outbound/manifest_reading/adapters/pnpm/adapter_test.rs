@@ -21,7 +21,7 @@ fn succeeds() {
     run(CASES, Word::Succeeds, |()| {
         let adapter = super::factory::new(
             crate::fixtures::contract::QuietKit,
-            crate::domain::packages::service::PackagesService,
+            crate::fixtures::contracts::packages(),
             crate::domain::catalogs::service::CatalogsService,
         );
         check(&adapter);
@@ -64,7 +64,7 @@ fn succeeds() {
 fn selected_policies() {
     let adapter = super::factory::new(
         crate::fixtures::contract::QuietKit,
-        Relocated,
+        Relocated(crate::fixtures::contracts::packages()),
         SelectedCatalog,
     );
     let declared = adapter

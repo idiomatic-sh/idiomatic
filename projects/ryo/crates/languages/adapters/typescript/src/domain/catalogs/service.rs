@@ -7,7 +7,7 @@ use super::constants::{
 use super::interface::{Catalogs, ReadRequirements, ResolveCatalogs};
 use super::types::{CatalogResolver, RequirementReader};
 use crate::domain::packages::constants::{SEPARATOR, UNRESOLVED_CATALOG};
-use crate::domain::packages::interface::{PackageLocations, RelativePaths};
+use crate::domain::packages::interface::{PackageLocationsServicePort, RelativePathsServicePort};
 use crate::domain::packages::types::{
     Binding, Catalog, CatalogName, CatalogTable, Containment, Directory, ManifestPath, PackageName,
     PackageSet, RepositoryPath, Requirement, Spec, Version,
@@ -81,8 +81,11 @@ fn spec_of<'a>(
 }
 
 impl Catalogs for CatalogsService {
-    type Resolver<I: ryo_language::Instruments, P: PackageLocations, R: ReadRequirements> =
-        CatalogResolver<I, P, R>;
+    type Resolver<
+        I: ryo_language::Instruments,
+        P: PackageLocationsServicePort,
+        R: ReadRequirements,
+    > = CatalogResolver<I, P, R>;
 
     fn revision_of<'a>(&self, spec: &'a Version, origin: DependencyOrigin) -> Spec<'a> {
         if origin != DependencyOrigin::Git {
@@ -153,7 +156,7 @@ impl super::interface::CatalogEntries for CatalogsService {
     }
 }
 
-impl<P: RelativePaths> ReadRequirements for RequirementReader<P> {
+impl<P: RelativePathsServicePort> ReadRequirements for RequirementReader<P> {
     fn requirement(
         &self,
         base: Directory<'_>,
@@ -205,8 +208,8 @@ impl<P: RelativePaths> ReadRequirements for RequirementReader<P> {
         }
     }
 }
-impl<I: ryo_language::Instruments, P: PackageLocations, R: ReadRequirements> ResolveCatalogs
-    for CatalogResolver<I, P, R>
+impl<I: ryo_language::Instruments, P: PackageLocationsServicePort, R: ReadRequirements>
+    ResolveCatalogs for CatalogResolver<I, P, R>
 {
     fn resolved(&self, packages: &mut PackageSet) -> Vec<Refused> {
         let start = self

@@ -11,9 +11,9 @@ use crate::domain::manifests::collections::manifests::{
     package_dependency::item::PackageDependencyItem, source_dependency::item::SourceDependencyItem,
     workspace_member::item::WorkspaceMemberItem,
 };
-use crate::domain::manifests::interface::{LinksDemand, Manifests};
+use crate::domain::manifests::interface::{LinksDemand, ManifestsServicePort};
 use crate::domain::packages::constants::SEPARATOR;
-use crate::domain::packages::interface::AssemblePackages;
+use crate::domain::packages::interface::PackagesServicePort;
 use crate::domain::packages::types::PackageSet;
 use crate::domain::packages::types::{Fact, ManifestPath};
 use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
@@ -106,8 +106,8 @@ where
     Bun: ManifestReadingOutboundPort + 'static,
     Config: ManifestReadingOutboundPort + 'static,
     N: NotesOutboundPort,
-    M: Manifests + Send + Sync,
-    P: AssemblePackages + Send + Sync,
+    M: ManifestsServicePort<Instruments = I>,
+    P: PackagesServicePort<Instruments = I>,
     C: ResolveCatalogs + Send + Sync,
     L: ResolveLinks + Send + Sync,
     X: ProjectContextServicePort + Send + Sync,

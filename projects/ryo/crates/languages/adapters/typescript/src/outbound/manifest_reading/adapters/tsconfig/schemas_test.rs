@@ -42,7 +42,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(text: Input) -> Result<Value, Failure> {
     super::factory::new(
         crate::fixtures::contract::QuietKit,
-        crate::domain::packages::service::PackagesService,
+        crate::fixtures::contracts::packages(),
     )
     .declared(ManifestRequest {
         manifest: &ManifestFile {

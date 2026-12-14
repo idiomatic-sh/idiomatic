@@ -2,7 +2,7 @@
 //! declaration.
 
 use crate::domain::catalogs::interface::CatalogEntries;
-use crate::domain::packages::interface::ManifestPaths;
+use crate::domain::packages::interface::ManifestPathsServicePort;
 use crate::domain::packages::types::{
     Binding, Declared, ManifestKind, ManifestPath, PackageName, RepositoryPath, Spec, Version,
 };
@@ -112,7 +112,7 @@ impl From<NpmTextSchema> for PackageName {
 
 impl<
     I,
-    P: ManifestPaths,
+    P: ManifestPathsServicePort,
     C: CatalogEntries,
     R: crate::domain::catalogs::interface::ReadRequirements,
 > super::adapter::ManifestReadingNpmAdapter<I, P, C, R>

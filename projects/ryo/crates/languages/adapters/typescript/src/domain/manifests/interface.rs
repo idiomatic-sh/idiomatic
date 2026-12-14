@@ -12,7 +12,10 @@ pub(crate) enum LinksDemand {
 }
 
 /// Interface classifying manifest-level demand for TypeScript project resolution.
-pub(crate) trait Manifests {
+pub(crate) trait ManifestsServicePort: Clone + Send + Sync + 'static {
+    /// The project recorder.
+    type Instruments: ryo_language::Instruments;
+
     /// Answers whether `wanted` requires decoding and linking per-file import notes.
     fn links_demand(&self, wanted: &[Relation]) -> LinksDemand;
 }

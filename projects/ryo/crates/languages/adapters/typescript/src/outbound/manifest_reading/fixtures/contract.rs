@@ -2,8 +2,7 @@
 
 use super::super::interface::ManifestReadingOutboundPort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::packages::interface::PackageLocations as _;
-use crate::domain::packages::service::PackagesService;
+use crate::domain::packages::interface::PackageLocationsServicePort as _;
 use crate::domain::packages::types::{Catalog, CatalogTable, Declared, RepositoryPath};
 use ryo_language::{FilePath, ManifestFile, ManifestText};
 use std::collections::BTreeMap;
@@ -72,9 +71,10 @@ pub(crate) fn check(adapter: &impl ManifestReadingOutboundPort) {
         path: FilePath::from("packages/core/package.json".to_owned()),
         text: ManifestText::from("{}".to_owned()),
     };
+    let paths = crate::fixtures::contracts::packages();
     assert_eq!(
-        PackagesService.directory(RepositoryPath(&adapter.about(&manifest).0)),
-        PackagesService.directory(RepositoryPath(manifest.path.as_ref())),
+        paths.directory(RepositoryPath(&adapter.about(&manifest).0)),
+        paths.directory(RepositoryPath(manifest.path.as_ref())),
         "the facts of a manifest are about a package manifest in its own directory"
     );
     ryo_replay::report::contract_subject(module_path!(), adapter);

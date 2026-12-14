@@ -20,7 +20,7 @@ fn succeeds() {
     run(CASES, Word::Succeeds, |()| {
         check(&super::factory::new(
             crate::fixtures::contract::QuietKit,
-            crate::domain::packages::service::PackagesService,
+            crate::fixtures::contracts::packages(),
         ));
         selected_policies();
         Ok(())
@@ -29,7 +29,10 @@ fn succeeds() {
 
 /// Exercise the reader with alternative policies using the real parser.
 fn selected_policies() {
-    let adapter = super::factory::new(crate::fixtures::contract::QuietKit, Relocated);
+    let adapter = super::factory::new(
+        crate::fixtures::contract::QuietKit,
+        Relocated(crate::fixtures::contracts::packages()),
+    );
     let declared = adapter
         .declared(ManifestRequest {
             manifest: &ManifestFile {

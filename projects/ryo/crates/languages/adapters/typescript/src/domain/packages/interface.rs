@@ -2,63 +2,52 @@
 
 use super::types::{
     Containment, Declared, Dependency, Diagnosed, Directory, Fact, ManifestKind, ManifestPath,
-    Package, PackageName, PackageProjection, PackageSet, RepositoryPath,
+    Package, PackageProjection, RepositoryPath,
 };
-use ryo_language::{FileId, FilePackageRow, FilePath, Symbol, Symbols, WorkspaceMemberRow};
+use ryo_language::{FilePackageRow, FilePath, WorkspaceMemberRow};
 
 /// Resolve a path against the declaring package.
-pub(crate) trait RelativePaths {
+pub(crate) trait RelativePathsServicePort {
     /// Resolves `path` relative to `base`, normalizing `.` and `..`.
     fn relative(&self, base: Directory<'_>, path: RepositoryPath<'_>) -> ManifestPath;
 }
 
 /// Classify workspace members and expand globs against the linked repository.
-pub(crate) trait ManifestPaths: PackageLocations + RelativePaths {
+pub(crate) trait ManifestPathsServicePort:
+    PackageLocationsServicePort + RelativePathsServicePort
+{
     /// Whether `path` names a `package.json` or a configuration file.
     fn is_package(&self, path: RepositoryPath<'_>) -> ManifestKind;
 }
 
-/// Pure operations over TypeScript package manifests and repository files.
-pub(crate) trait Packages: ManifestPaths {
-    /// The project operation bound to its root-selected collaborators.
-    type Assembler<I: ryo_language::Instruments, D: CombineDeclarations>: AssemblePackages;
-
-    /// Nearest enclosing package manifest for `path`.
-    fn owner<'a>(&self, packages: &'a PackageSet, path: RepositoryPath<'_>) -> Option<&'a Package>;
-    /// File id of `path` in `files`, if present.
-    fn file(&self, files: &[FilePath], path: &ManifestPath) -> Option<FileId>;
+/// Project rows from a resolved package set only when a reader asks for them.
+pub(crate) trait PackageRowsServicePort {
     /// Manifest diagnostics for refused manifests listed in `files`.
-    fn diagnoses_in(&self, files: &[FilePath], packages: &PackageSet) -> Vec<Diagnosed>;
+    fn diagnoses_in(&self, files: &[FilePath]) -> Vec<Diagnosed>;
     /// Package dependency projection across all repository manifests.
-    fn dependencies(
-        &self,
-        files: &[FilePath],
-        packages: &PackageSet,
-    ) -> PackageProjection<Dependency>;
+    fn dependencies(&self, files: &[FilePath]) -> PackageProjection<Dependency>;
     /// Workspace member rows across all repository manifests.
-    fn members(&self, files: &[FilePath], packages: &PackageSet) -> Vec<WorkspaceMemberRow>;
+    fn members(&self, files: &[FilePath]) -> Vec<WorkspaceMemberRow>;
     /// Nearest-package ownership rows for all files in `files`.
-    fn ownership(&self, files: &[FilePath], packages: &PackageSet) -> Vec<FilePackageRow>;
-    /// Interns `name` as a derived symbol in `symbols`.
-    fn named(&self, symbols: &mut Symbols, name: &PackageName) -> Symbol;
-    /// Wraps `rows` with the refused manifests of `packages`.
-    fn projected<Row>(&self, packages: &PackageSet, rows: Vec<Row>) -> PackageProjection<Row>;
+    fn ownership(&self, files: &[FilePath]) -> Vec<FilePackageRow>;
 }
 
 /// Reconcile declarations from multiple sources for one manifest.
-pub(crate) trait CombineDeclarations {
+pub(crate) trait CombineDeclarationsServicePort: Clone + Send + Sync + 'static {
     /// Merges two declarations for the same package manifest.
     fn combined(&self, left: Declared, right: Declared) -> Declared;
 }
 
 /// Assemble the package facts of a project.
-pub(crate) trait AssemblePackages {
+pub(crate) trait PackagesServicePort: Clone + Send + Sync + 'static {
+    /// Recorder shared with the project.
+    type Instruments: ryo_language::Instruments;
     /// Assembles per-adapter facts into deduplicated `Package` entries.
     fn assembled(&self, facts: Vec<Fact>) -> Vec<Package>;
 }
 
 /// Locate a manifest relative to package directories.
-pub(crate) trait PackageLocations {
+pub(crate) trait PackageLocationsServicePort {
     /// Directory containing `path` (empty at repository root).
     fn directory<'a>(&self, path: RepositoryPath<'a>) -> Directory<'a>;
     /// Whether `path` lies inside `directory`.

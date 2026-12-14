@@ -200,12 +200,3 @@ pub(crate) enum Containment {
     /// The path is somewhere else.
     Outside,
 }
-
-/// Assemble the package facts of a project.
-#[derive(Debug)]
-pub(crate) struct PackageAssembler<I, D> {
-    /// Package merging rules shared across all manifests.
-    pub declarations: D,
-    /// Measuring kit supplied at provider construction.
-    pub instruments: I,
-}

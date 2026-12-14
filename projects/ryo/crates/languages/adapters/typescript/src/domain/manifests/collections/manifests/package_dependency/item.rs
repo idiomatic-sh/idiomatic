@@ -2,11 +2,8 @@
 
 use crate::domain::catalogs::interface::Catalogs as _;
 use crate::domain::catalogs::service::CatalogsService;
-use crate::domain::links::interface::Links as _;
-use crate::domain::links::service::LinksService;
 use crate::domain::links::types::Linked;
-use crate::domain::packages::interface::Packages as _;
-use crate::domain::packages::service::PackagesService;
+use crate::domain::packages::interface::PackageRowsServicePort as _;
 use crate::domain::packages::types::{Dependency, PackageProjection};
 use ryo_language::{ByteSlice, NameText, SymbolTable as _, SymbolTableService};
 
@@ -15,7 +12,7 @@ pub(crate) struct PackageDependencyItem;
 
 ryo_language::reads! {
     PackageDependencyItem => ryo_language::PackageDependency, manifests(Linked) |input, symbols|
-    model projection: PackageProjection<Dependency> = (Some(PackagesService.dependencies(input.request.files, LinksService.packages_in(input)))) {
+    model projection: PackageProjection<Dependency> = (Some(input.derived.dependencies(input.request.files))) {
         each (&projection.refused) as refused {
             partial refused.reason.as_ref() => ryo_language::Missing::Any;
         }
@@ -23,8 +20,8 @@ ryo_language::reads! {
             row {
                 source: value(dependency.source),
                 target: value(dependency.target),
-                binding: value(PackagesService.named(symbols, &dependency.requirement.binding)),
-                package: value(PackagesService.named(symbols, &dependency.requirement.package)),
+                binding: value(SymbolTableService.intern_derived(symbols, ByteSlice::from(&[][..]), NameText::from(dependency.requirement.binding.0.as_ref()))),
+                package: value(SymbolTableService.intern_derived(symbols, ByteSlice::from(&[][..]), NameText::from(dependency.requirement.package.0.as_ref()))),
                 kind: value(dependency.requirement.kind),
                 condition: value(ryo_language::NO_SYMBOL),
                 optional: value(dependency.requirement.optional),
