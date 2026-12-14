@@ -516,7 +516,7 @@ fn check_link_demand(
         ),
     };
     let slices: Vec<_> = notes.iter().map(ryo_language::Bytes::as_slice).collect();
-    let mut rows = ryo_language::ProjectFileRows::new();
+    let mut batch = ryo_language::ProjectFileRows::new();
     for (relation, points) in [
         (Relation::FilePackage, &[DEMAND][..]),
         (Relation::SourceDependency, &[DEMAND, LINK][..]),
@@ -538,9 +538,9 @@ fn check_link_demand(
         let mut out = super::tables_fake::Collect::default();
         let resolved = linked
             .project()
-            .project(&req, &mut Symbols::default(), &mut rows)
+            .project(&req, &mut Symbols::default(), &mut batch)
             .map_err(|err| format!("select {relation:?}: {err}"))?;
-        rows.drain_into(&mut out);
+        batch.drain_into(&mut out);
         assert!(
             resolved.refused.is_empty(),
             "unexpected project refusal for {relation:?}"

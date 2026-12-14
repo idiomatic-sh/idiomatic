@@ -590,7 +590,7 @@ fn check_link_demand(request: &ProjectRequest<'_>) -> Result<(), String> {
         "ryo_typescript::domain::manifests::service::ManifestsService.links_demand",
     );
     let link = PointName::from("ryo_typescript::domain::links::service::LinkResolver.linked");
-    let mut rows = ryo_language::ProjectFileRows::new();
+    let mut batch = ryo_language::ProjectFileRows::new();
     for (relation, points) in [
         (Relation::FilePackage, &[demand][..]),
         (Relation::SourceDependency, &[demand, link][..]),
@@ -606,9 +606,9 @@ fn check_link_demand(request: &ProjectRequest<'_>) -> Result<(), String> {
         let mut out = Collect::default();
         let resolved = linked
             .project()
-            .project(&req, &mut Symbols::default(), &mut rows)
+            .project(&req, &mut Symbols::default(), &mut batch)
             .map_err(|err| format!("select {relation:?}: {err}"))?;
-        rows.drain_into(&mut out);
+        batch.drain_into(&mut out);
         assert!(
             resolved.refused.is_empty(),
             "unexpected project refusal for {relation:?}"
