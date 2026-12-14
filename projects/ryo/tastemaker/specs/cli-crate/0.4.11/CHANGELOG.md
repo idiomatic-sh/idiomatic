@@ -1,3 +1,7 @@
+## 0.4.11
+
+Require observable, independently checked effects for service operations that return unit.
+
 ## 0.4.10
 
 Check the observed walk result from selected providers.

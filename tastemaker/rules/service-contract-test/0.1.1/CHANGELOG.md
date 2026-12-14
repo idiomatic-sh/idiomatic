@@ -1,5 +1,9 @@
 # service-contract-test
 
+## 0.1.1
+
+Require observable, independently checked effects for service operations that return unit.
+
 ## 0.1.0
 
 The shared checker matches the factory result to the first declared parameter. Line breaks and comments before that parameter no longer cause a finding. A matching port in a later position cannot satisfy the check.

@@ -90,15 +90,15 @@ let calls = antijoin(left=statements-and-expressions,right=gates,left-on=["id"],
 let call-sites = select c.owner as owner,e.id as id from calls as c join edges as e on c.id=e.parent where c.kind="call-expr" and e.kind="path-expr";
 let invoked = select s.id as id,t.file as file from call-sites as s join tests as t on s.owner=t.id;
 let checks = select i.file as file,i.id as id from invoked as i join "static-call" as c on i.id=c.occurrence where c.target="check";
-let supplied = select c.file as file,a.expression as id from checks as c join "call-argument" as a on c.id=a.call where a.position=0;
-let borrowed = select s.file as file,e.id as id from supplied as s join edges as e on s.id=e.parent where e.kind="call-expr";
-let constructors = select b.file as file,e.id as id from borrowed as b join edges as e on b.id=e.parent where e.kind="path-expr";
-let bindings = select b.file as file,c.target as target from constructors as b join "static-call" as c on b.id=c.occurrence;
-let local = select p.path as path,b.file as file,b.target as target from bindings as b join proofs-by-role as p on b.file=p.file;
-let adjacent-calls = select l.path as path,l.file as file from local as l join test-roots as t on l.path=t.path and l.file=t.file where l.target="super::factory::new";
-let grouped-calls = select l.path as path,l.file as file from local as l join groups-of-tests as g on l.path=g.path and l.file=g.file where matches(l.target,"\A(super::){2,}factory::new\z");
+let supplied = select c.file as file,c.id as call,a.expression as id from checks as c join "call-argument" as a on c.id=a.call where a.position=0;
+let borrowed = select s.file as file,s.call as call,e.id as id from supplied as s join edges as e on s.id=e.parent where e.kind="call-expr";
+let constructors = select b.file as file,b.id as expr,b.call as call,e.id as id from borrowed as b join edges as e on b.id=e.parent where e.kind="path-expr";
+let bindings = select b.file as file,b.expr as expr,b.call as call,c.target as target from constructors as b join "static-call" as c on b.id=c.occurrence;
+let local = select p.path as path,b.file as file,b.expr as expr,b.call as call,b.target as target from bindings as b join proofs-by-role as p on b.file=p.file;
+let adjacent-calls = select l.path as path,l.file as file,l.expr as id,l.call as call from local as l join test-roots as t on l.path=t.path and l.file=t.file where l.target="super::factory::new";
+let grouped-calls = select l.path as path,l.file as file,l.expr as id,l.call as call from local as l join groups-of-tests as g on l.path=g.path and l.file=g.file where matches(l.target,"\A(super::){2,}factory::new\z");
 let factory-calls = union(left=adjacent-calls,right=grouped-calls);
-let factories = select l.path as path,l.file as file from factory-calls as l join totals as t on l.path=t.path where t.total=1;
+let factories = select l.path as path,l.file as file,l.call as call,l.id as id from factory-calls as l join totals as t on l.path=t.path where t.total=1;
 let exercised = select f.path as path,f.file as file,i.service as service from factories as f join owned as i on f.path=i.path;
 let checked = select c.owner as owner,c.id as id,c.kind as kind from calls as c join generic as g on c.owner=g.id;
 let macros = select c.owner as owner,e.id as id from checked as c join edges as e on c.id=e.parent where c.kind="macro-expr" and e.kind="macro-call";
@@ -107,16 +107,29 @@ let equal = select id from words where text="assert_eq";
 let comparisons = axis(from=macro-paths,relation="syntax-child",direction=descendant,domain=equal);
 let assertions = select m.owner as owner,m.id as id from macros as m join comparisons as c on m.id=c.site;
 let groups = select a.owner as owner,e.id as id from assertions as a join edges as e on a.id=e.parent where e.kind="token-tree";
-let args = select g.owner as owner,g.id as site,e.child as id,e.ordinal as pos from groups as g join "syntax-child" as e on g.id=e.parent;
+let unequal = select id from words where text="assert_ne";
+let exclusions = axis(from=macro-paths,relation="syntax-child",direction=descendant,domain=unequal);
+let initial = select m.owner as owner,m.id as id from macros as m join exclusions as c on m.id=c.site;
+let pre-groups = select a.owner as owner,e.id as id from initial as a join edges as e on a.id=e.parent where e.kind="token-tree";
+let all-groups = union(left=groups,right=pre-groups);
+let args = select g.owner as owner,g.id as site,e.child as id,e.ordinal as pos from all-groups as g join "syntax-child" as e on g.id=e.parent;
 let significant = select a.owner as owner,a.site as site,a.pos as pos,a.id as id,t.text as text,t.kind as kind from args as a join tree as t on a.id=t.id where not glob_any(t.kind,"{whitespace,comment}");
 let ordering = select l.id as id,r.id as earlier from significant as l join significant as r on l.site=r.site where r.pos<l.pos;
 let positions = group-count(from=ordering,keys=["id"],count="pos",distinct="earlier");
 let tokens = select s.owner as owner,s.site as site,p.pos as pos,s.id as id,s.text as text,s.kind as kind from significant as s join positions as p on s.id=p.id;
-let receivers = select g.file as file,g.port as port,g.subject as subject,t.site as site from generic as g join tokens as t on g.id=t.owner where t.pos=1 and t.text=g.subject;
-let dots = select r.file as file,r.port as port,r.subject as subject,r.site as site from receivers as r join tokens as t on r.site=t.site where t.pos=2 and t.kind="dot";
-let named = select d.file as file,d.port as port,d.subject as subject,d.site as site,t.text as operation from dots as d join tokens as t on d.site=t.site where t.pos=3 and t.kind="ident";
-let invocations = select n.file as file,n.port as port,n.subject as subject,n.site as site,n.operation as operation from named as n join tokens as t on n.site=t.site where t.pos=4 and t.kind="token-tree";
-let ends = select i.file as file,i.port as port,i.subject as subject,i.site as site,i.operation as operation from invocations as i join tokens as t on i.site=t.site where t.pos=5 and t.kind="comma";
+let other-params = select p.checker as checker,p.id as id,p.pos as pos from declared-params as p join later-params as l on p.id=l.id;
+let after-second = select p.id as id from other-params as p join other-params as q on p.checker=q.checker where p.pos>q.pos;
+let second = antijoin(left=other-params,right=after-second,left-on=["id"],right-on=["id"]);
+let observer-pattern = select p.checker as checker,e.id as id from second as p join edges as e on p.id=e.parent where e.kind="ident-pat";
+let observer-words = axis(from=observer-pattern,relation="syntax-child",direction=descendant,domain=words);
+let observers = select o.checker as checker,w.text as observer from observer-words as o join words as w on o.related=w.id;
+let probes = select g.id as id,g.file as file,g.port as port,o.observer as subject from generic as g join observers as o on g.id=o.checker;
+let checked-receivers = union(left=generic,right=probes);
+let receivers = select g.id as checker,g.file as file,g.port as port,g.subject as subject,t.site as site from checked-receivers as g join tokens as t on g.id=t.owner where t.pos=1 and t.text=g.subject;
+let dots = select r.checker as checker,r.file as file,r.port as port,r.subject as subject,r.site as site from receivers as r join tokens as t on r.site=t.site where t.pos=2 and t.kind="dot";
+let named = select d.checker as checker,d.file as file,d.port as port,d.subject as subject,d.site as site,t.text as operation from dots as d join tokens as t on d.site=t.site where t.pos=3 and t.kind="ident";
+let invocations = select n.checker as checker,n.file as file,n.port as port,n.subject as subject,n.site as site,n.operation as operation from named as n join tokens as t on n.site=t.site where t.pos=4 and t.kind="token-tree";
+let ends = select i.checker as checker,i.file as file,i.port as port,i.subject as subject,i.site as site,i.operation as operation from invocations as i join tokens as t on i.site=t.site where t.pos=5 and t.kind="comma";
 let rhs = select t.site as site,t.id as id from tokens as t where t.pos>5;
 let reads = axis(from=rhs,relation="syntax-child",direction=descendant,domain=words);
 let nested-words = select r.site as site,w.text as text from reads as r join words as w on r.related=w.id;
@@ -134,20 +147,90 @@ let indirect = closure(edges=assignments,source="src",destination="dst");
 let inherited = select v.checker as checker,i.dst as stmt from source-values as v join indirect as i on v.stmt=i.src;
 let derived = union(left=source-values,right=inherited);
 let aliases = select s.checker as checker,s.name as name from stores as s join derived as d on s.stmt=d.stmt;
-let uses-in-answer = select g.owner as checker,d.site as site,d.text as name from groups as g join dependencies as d on g.id=d.site;
+let uses-in-answer = select g.owner as checker,d.site as site,d.text as name from all-groups as g join dependencies as d on g.id=d.site;
 let reused = select u.site as site from uses-in-answer as u join aliases as a on u.checker=a.checker and u.name=a.name;
 let direct-cycle = select e.site as site from ends as e join dependencies as d on e.site=d.site where d.text=e.subject or d.text=e.operation or glob_any(d.text,"{check,compile_error,todo,unimplemented}");
 let circular = union(left=direct-cycle,right=reused);
 let independent = antijoin(left=ends,right=circular,left-on=["site"],right-on=["site"]);
-let answers = select i.file as file,i.port as port,i.operation as operation,t.text as expected from independent as i join tokens as t on i.site=t.site where t.pos=6 and not glob_any(t.kind,"{r-paren,comma}");
+let nested-subject = select u.site as site from uses-in-answer as u join generic as g on u.checker=g.id and u.name=g.subject;
+let from-observer = select u.checker as checker,u.stmt as stmt from uses as u join observers as o on u.checker=o.checker and u.name=o.observer;
+let via-observer = select v.checker as checker,i.dst as stmt from from-observer as v join indirect as i on v.stmt=i.src;
+let observed-values = union(left=from-observer,right=via-observer);
+let observed-aliases = select s.checker as checker,s.name as name from stores as s join observed-values as d on s.stmt=d.stmt;
+let coupled = select u.site as site from uses-in-answer as u join observed-aliases as a on u.checker=a.checker and u.name=a.name;
+let self-derived = union(left=coupled,right=nested-subject);
+let observable = antijoin(left=independent,right=self-derived,left-on=["site"],right-on=["site"]);
+let equal-sites = select i.checker as checker,i.site as site,i.file as file,i.port as port,i.operation as operation,i.subject as subject from independent as i join groups as g on i.site=g.id;
+let methods-only = select i.file as file,i.port as port,i.operation as operation,i.site as site from equal-sites as i join generic as g on i.checker=g.id and i.file=g.file and i.subject=g.subject;
+let answers = select i.file as file,i.port as port,i.operation as operation,t.text as expected from methods-only as i join tokens as t on i.site=t.site where t.pos=6 and not glob_any(t.kind,"{r-paren,comma}");
 let witnessed = select e.path as path,e.file as file,e.service as service,a.port as port,a.operation as operation,a.expected as expected from exercised as e join answers as a on e.file=a.file;
 let measurements = select o.id as id,w.expected as expected,w.file as file from operations as o join witnessed as w on o.path=w.path and o.service=w.service and o.port=w.port and o.operation=w.operation;
+let returns = select parent as id,id as ty from edges where kind="ret-type";
+let tuples = select e.parent as ty,e.id as id from edges as e where e.kind="tuple-type";
+let populated = select t.ty as ty from tuples as t join edges as e on t.id=e.parent;
+let empty = antijoin(left=tuples,right=populated,left-on=["ty"],right-on=["ty"]);
+let valued = antijoin(left=returns,right=empty,left-on=["ty"],right-on=["ty"]);
+let values = select m.id as id,m.expected as expected,m.file as file from measurements as m join valued as v on m.id=v.id;
+let commands = antijoin(left=operations,right=valued,left-on=["id"],right-on=["id"]);
+
+let second-arg = select c.id as call,a.expression as id from checks as c join "call-argument" as a on c.id=a.call where a.position=1;
+let ref-paths = select r.parent as id,p.id as path from edges as r join edges as p on r.id=p.parent where r.kind="path-expr" and p.kind="path";
+let refs = select p.id as id,r.target as name from ref-paths as p join "reference" as r on p.path=r.occurrence;
+let refs-only = select r.id as id,r.name as name from refs as r join nodes as n on r.id=n.id where n.kind="ref-expr";
+let observed-args = select a.call as call,r.name as name from second-arg as a join refs-only as r on a.id=r.id;
+let factory-lists = select f.call as call,a.id as id from factories as f join edges as a on f.id=a.parent where a.kind="arg-list";
+let collaborators = select l.call as call,e.id as id from factory-lists as l join edges as e on l.id=e.parent;
+let borrowed-writers = select c.call as call,e.id as id from collaborators as c join edges as e on c.id=e.parent where e.kind="call-expr";
+let direct-writers = select c.call as call,c.id as id from collaborators as c join nodes as n on c.id=n.id where n.kind="call-expr";
+let writers = union(left=borrowed-writers,right=direct-writers);
+let writer-lists = select w.call as call,a.id as id from writers as w join edges as a on w.id=a.parent where a.kind="arg-list";
+let writer-args = select w.call as call,a.id as id from writer-lists as w join edges as a on w.id=a.parent;
+let passed = select a.call as call,r.name as name from writer-args as a join refs-only as r on a.id=r.id;
+let paired-args = select p.call as call from passed as p join observed-args as a on p.call=a.call and p.name=a.name;
+let disconnected = antijoin(left=factories,right=paired-args,left-on=["call"],right-on=["call"]);
+let connected = antijoin(left=factories,right=disconnected,left-on=["file","path"],right-on=["file","path"]);
+let wired = select f.path as path,f.file as file,f.call as call,g.id as checker from connected as f join generic as g on f.file=g.file;
+let shadows = select s.checker as checker from stores as s join checked-receivers as r on s.checker=r.id and s.name=r.subject;
+let active-commands = antijoin(left=checked,right=shadows,left-on=["owner"],right-on=["checker"]);
+let acts = select c.owner as checker,c.id as id,g.subject as subject from active-commands as c join generic as g on c.owner=g.id where c.kind="method-call-expr";
+let received = select a.checker as checker,a.id as id from acts as a join refs as r on a.id=r.id and a.subject=r.name;
+let names-called = select a.checker as checker,a.id as id,e.id as name from received as a join edges as e on a.id=e.parent where e.kind="name-ref";
+let spelled = select n.checker as checker,n.id as id,e.child as word from names-called as n join "syntax-child" as e on n.name=e.parent;
+let invoked-op = select n.checker as checker,n.id as id,w.text as operation from spelled as n join words as w on n.word=w.id;
+let obs-reads = select i.operation as getter,o.id as checker,i.file as file,i.port as port,i.site as site from observable as i join probes as o on i.checker=o.id and i.file=o.file and i.subject=o.subject and i.port=o.port;
+let contents-of-read = select t.site as site,e.child as child from tokens as t join "syntax-child" as e on t.id=e.parent where t.pos=4;
+let arguments-of-read = select c.site as site from contents-of-read as c join tree as t on c.child=t.id where not glob_any(t.kind,"{l-paren,r-paren,whitespace,comment}");
+let readings = antijoin(left=obs-reads,right=arguments-of-read,left-on=["site"],right-on=["site"]);
+let reads-after = select r.getter as getter,r.checker as checker,r.site as site,r.file as file,r.port as port,w.call as call from readings as r join wired as w on r.checker=w.checker and r.file=w.file;
+let single-answer = select site from tokens where pos=7 and glob_any(kind,"{r-paren,comma}");
+let simple-reads = select r.getter as getter,r.call as call,r.checker as checker,r.site as site,r.file as file,r.port as port,t.text as answer from reads-after as r join tokens as t on r.site=t.site where t.pos=6 and not glob_any(t.kind,"{r-paren,comma,token-tree}");
+let independent-reads = select r.getter as getter,r.answer as answer,r.call as call,r.checker as checker,r.site as site,r.file as file,r.port as port from simple-reads as r join single-answer as t on r.site=t.site;
+let lines = select b.owner as checker,e.id as stmt,e.pos as pos from bodies as b join edges as e on b.id=e.parent;
+let line-exprs = select l.checker as checker,l.pos as pos,e.id as id from lines as l join edges as e on l.stmt=e.parent where glob_any(e.kind,"{method-call-expr,macro-expr}");
+let simple-lines = select checker,pos,stmt as id from lines;
+let placed = union(left=simple-lines,right=line-exprs);
+let before = select i.checker as checker,i.operation as operation,p.pos as pos from invoked-op as i join placed as p on i.id=p.id;
+let macro-calls = select i.site as site,i.getter as getter,i.answer as answer,i.call as call,i.checker as checker,i.file as file,i.port as port,e.parent as id from independent-reads as i join edges as e on i.site=e.id;
+let as-macro = select i.site as site,i.getter as getter,i.answer as answer,i.call as call,i.checker as checker,i.file as file,i.port as port,e.parent as id from macro-calls as i join edges as e on i.id=e.id;
+let after = select i.site as site,i.getter as getter,i.answer as answer,i.call as call,i.checker as checker,i.file as file,i.port as port,p.pos as pos from as-macro as i join placed as p on i.id=p.id;
+let prior-reads = select a.call as call,a.checker as checker,a.pos as pos,a.answer as answer,a.getter as getter from after as a join pre-groups as g on a.site=g.id;
+let later-reads = select a.call as call,a.checker as checker,a.pos as pos,a.answer as answer,a.getter as getter,a.file as file,a.port as port from after as a join groups as g on a.site=g.id;
+let pairs = select a.answer as answer,a.getter as getter,a.call as call,b.checker as checker,b.operation as operation,a.file as file,a.port as port,b.pos as prior,a.pos as later from before as b join later-reads as a on b.checker=a.checker where b.pos<a.pos;
+let between = select p.checker as checker,p.prior as prior,p.later as later from pairs as p join lines as l on p.checker=l.checker where p.prior<l.pos and l.pos<p.later;
+let immediate = antijoin(left=pairs,right=between,left-on=["checker","prior","later"],right-on=["checker","prior","later"]);
+let bracketed = select i.call as call,i.file as file,i.port as port,i.operation as operation,i.checker as checker,r.pos as start,i.prior as action from immediate as i join prior-reads as r on i.checker=r.checker and i.call=r.call and i.getter=r.getter and i.answer=r.answer where r.pos<i.prior;
+let modified = select b.checker as checker,b.start as start,b.action as action from bracketed as b join lines as l on b.checker=l.checker where b.start<l.pos and l.pos<b.action;
+let transitions = antijoin(left=bracketed,right=modified,left-on=["checker","start","action"],right-on=["checker","start","action"]);
+let factory-effects = select f.path as path,i.file as file,i.port as port,i.operation as operation from factories as f join transitions as i on f.call=i.call and f.file=i.file;
+let observed = select f.path as path,f.file as file,i.service as service,f.port as port,f.operation as operation from factory-effects as f join owned as i on f.path=i.path and f.port=i.port;
+let effects = select o.id as id,w.file as file from commands as o join observed as w on o.path=w.path and o.service=w.service and o.port=w.port and o.operation=w.operation;
 let successes = select id,file from measurements where expected="Ok";
 let refusals = select id,file from measurements where expected="Err";
 let both = intersection(left=successes,right=refusals);
-let simple = antijoin(left=measurements,right=fallible,left-on=["id"],right-on=["id"]);
+let simple = antijoin(left=values,right=fallible,left-on=["id"],right-on=["id"]);
 let infallible = select id,file from simple;
-let proven = union(left=both,right=infallible);
+let returns-proven = union(left=both,right=infallible);
+let proven = union(left=returns-proven,right=effects);
 let coverage = select o.path as path,o.port as port,o.id as id,p.file as file from operations as o join proven as p on o.id=p.id;
 let needed = group-count(from=operations,keys=["path","port"],count="total",distinct="id");
 let checked-count = group-count(from=coverage,keys=["path","port","file"],count="total",distinct="id");
@@ -167,7 +250,7 @@ proofs = { type = "list<table>", description = "Alternative test locations presc
 [diagnostic]
 primary = "path"
 message = "The shared checker does not prove {service} implements {port}::{operation}."
-help = "In the adjacent test, call check(&super::factory::new(...)) from an active #[test]. In fn check(service: &impl {port}), compare service.method(...) directly with independent expected values using assert_eq!. For Result, check Ok and Err."
+help = "In the adjacent test, call check(&super::factory::new(...)) from an active #[test]. In fn check(service: &impl {port}), compare service.method(...) directly with independent expected values using assert_eq!. For Result, check Ok and Err. For a command returning (), pass the same borrowed observer to the factory and check as its second input. Bracket the command with assert_ne! and assert_eq! on the same observer reading and expected literal or binding."
 
 [given]
 include = ["**/*.rs"]
@@ -508,5 +591,262 @@ fn check(
     assert_eq!(service.read(255), Err(Failure::Overflow));
 }
 #[test] fn succeeds() { check(&super::factory::new(kit), &fixture); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "effect-observed"
+scenario = "A command updates the shared observer before its reading is checked."
+given.files.'src/read/service.rs' = '''
+impl SinkServicePort for SinkService { fn put(&mut self, n: usize) { self.writer.put(n) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn shared() { check(&mut super::factory::new(kit, &mut Writer(&probe)), &probe); }
+fn check(sink: &mut impl SinkServicePort, seen: &Cell<usize>) { assert_ne!(seen.get(), 3); sink.put(3); assert_eq!(seen.get(), 3); }
+'''
+
+[[scenarios]]
+id = "effect-ignored"
+scenario = "Comparing the unit return alone proves no effect."
+given.files.'src/read/service.rs' = '''
+impl SinkServicePort for SinkService { fn put(&mut self, n: usize) { self.writer.put(n) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn shared() { check(&mut super::factory::new(kit, &mut Writer(&probe)), &probe); }
+fn check(sink: &mut impl SinkServicePort, seen: &Cell<usize>) { assert_ne!(seen.get(), 3); assert_eq!(sink.put(3), ()); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "effect-disconnected"
+scenario = "The writer and checker must share an observer."
+given.files.'src/read/service.rs' = '''
+impl SinkServicePort for SinkService { fn put(&mut self, n: usize) { self.writer.put(n) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn shared() { check(&mut super::factory::new(kit, &mut Writer(&other)), &probe); }
+fn check(sink: &mut impl SinkServicePort, seen: &Cell<usize>) { assert_ne!(seen.get(), 3); sink.put(3); assert_eq!(seen.get(), 3); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "effect-before"
+scenario = "Reading before the command cannot witness its effect."
+given.files.'src/read/service.rs' = '''
+impl SinkServicePort for SinkService { fn put(&mut self, n: usize) { self.writer.put(n) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn shared() { check(&mut super::factory::new(kit, &mut Writer(&probe)), &probe); }
+fn check(sink: &mut impl SinkServicePort, seen: &Cell<usize>) { assert_ne!(seen.get(), 3); assert_eq!(seen.get(), 3); sink.put(3); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "effect-substituted"
+scenario = "The test cannot write the answer between invocation and observation."
+given.files.'src/read/service.rs' = '''
+impl SinkServicePort for SinkService { fn put(&mut self, n: usize) { self.writer.put(n) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn shared() { check(&mut super::factory::new(kit, &mut Writer(&probe)), &probe); }
+fn check(sink: &mut impl SinkServicePort, seen: &Cell<usize>) { assert_ne!(seen.get(), 3); sink.put(3); seen.set(3); assert_eq!(seen.get(), 3); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "effect-self-comparison"
+scenario = "A second read of the same observer cannot supply the expected result."
+given.files.'src/read/service.rs' = '''
+impl SinkServicePort for SinkService { fn put(&mut self, n: usize) { self.writer.put(n) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn shared() { check(&mut super::factory::new(kit, &mut Writer(&probe)), &probe); }
+fn check(sink: &mut impl SinkServicePort, seen: &Cell<usize>) { assert_ne!(seen.get(), 3); sink.put(3); assert_eq!(seen.get(), seen.get()); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "effect-empty-tuple"
+scenario = "An explicit unit result also requires an observation."
+given.files.'src/read/service.rs' = '''
+impl SinkServicePort for SinkService { fn put(&mut self, n: usize) -> () { self.writer.put(n) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn shared() { check(&mut super::factory::new(kit, &mut Writer(&probe)), &probe); }
+fn check(sink: &mut impl SinkServicePort, seen: &Cell<usize>) { assert_ne!(seen.get(), 3); assert_eq!(sink.put(3), ()); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "effect-unrelated"
+scenario = "The check must read the parameter wired at construction."
+given.files.'src/read/service.rs' = '''
+impl SinkServicePort for SinkService { fn put(&mut self, n: usize) { self.writer.put(n) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn shared() { check(&mut super::factory::new(kit, &mut Writer(&probe)), &probe); }
+fn check(sink: &mut impl SinkServicePort, seen: &Cell<usize>) { assert_ne!(seen.get(), 3); sink.put(3); assert_eq!(other.get(), 3); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "effect-conditional-effect"
+scenario = "A conditional invocation cannot prove the command runs."
+given.files.'src/read/service.rs' = '''
+impl SinkServicePort for SinkService { fn put(&mut self, n: usize) { self.writer.put(n) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn shared() { check(&mut super::factory::new(kit, &mut Writer(&probe)), &probe); }
+fn check(sink: &mut impl SinkServicePort, seen: &Cell<usize>) { assert_ne!(seen.get(), 3); if ready { sink.put(3); } assert_eq!(seen.get(), 3); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "effect-ordinary-effect"
+scenario = "A side effect alone cannot prove a value-returning operation."
+given.files.'src/read/service.rs' = '''
+impl SinkServicePort for SinkService { fn put(&mut self, n: usize) -> usize { self.writer.put(n) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn shared() { check(&mut super::factory::new(kit, &mut Writer(&probe)), &probe); }
+fn check(sink: &mut impl SinkServicePort, seen: &Cell<usize>) { assert_ne!(seen.get(), 3); sink.put(3); assert_eq!(seen.get(), 3); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "effect-derived"
+scenario = "An alias of the observation cannot supply the answer."
+given.files.'src/read/service.rs' = '''
+impl SinkServicePort for SinkService { fn put(&mut self, n: usize) { self.writer.put(n) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn shared() { check(&mut super::factory::new(kit, &mut Writer(&probe)), &probe); }
+fn check(sink: &mut impl SinkServicePort, seen: &Cell<usize>) { assert_ne!(seen.get(), 3); let expected = seen.get(); sink.put(3); assert_eq!(seen.get(), expected); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "effect-shadowed"
+scenario = "A new local binding cannot substitute for the observer."
+given.files.'src/read/service.rs' = '''
+impl SinkServicePort for SinkService { fn put(&mut self, n: usize) { self.writer.put(n) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn shared() { check(&mut super::factory::new(kit, &mut Writer(&probe)), &probe); }
+fn check(sink: &mut impl SinkServicePort, seen: &Cell<usize>) { assert_ne!(seen.get(), 3); let seen = other; sink.put(3); assert_eq!(seen.get(), 3); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "effect-argument"
+scenario = "A call that supplies a value is not a zero-argument observation."
+given.files.'src/read/service.rs' = '''
+impl SinkServicePort for SinkService { fn put(&mut self, n: usize) { self.writer.put(n) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn shared() { check(&mut super::factory::new(kit, &mut Writer(&probe)), &probe); }
+fn check(sink: &mut impl SinkServicePort, seen: &Cell<usize>) { assert_ne!(seen.get(), 3); sink.put(3); assert_eq!(seen.replace(3), 3); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "effect-other-command"
+scenario = "Invoking an unrelated command does not prove this operation."
+given.files.'src/read/service.rs' = '''
+impl SinkServicePort for SinkService { fn put(&mut self, n: usize) { self.writer.put(n) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn shared() { check(&mut super::factory::new(kit, &mut Writer(&probe)), &probe); }
+fn check(sink: &mut impl SinkServicePort, seen: &Cell<usize>) { assert_ne!(seen.get(), 3); sink.clear(); assert_eq!(seen.get(), 3); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "effect-explicit-unit"
+scenario = "An explicit unit result accepts the same observation as an implicit one."
+given.files.'src/read/service.rs' = '''
+impl SinkServicePort for SinkService { fn put(&mut self, n: usize) -> () { self.writer.put(n) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn shared() { check(&mut super::factory::new(kit, &mut Writer(&probe)), &probe); }
+fn check(sink: &mut impl SinkServicePort, seen: &Cell<usize>) { assert_ne!(seen.get(), 3); sink.put(3); assert_eq!(seen.get(), 3); }
+'''
+
+[[scenarios]]
+id = "mixed-wiring"
+scenario = "One wired invocation cannot mask a disconnected invocation of the checker."
+given.files.'src/read/service.rs' = '''
+impl SinkServicePort for SinkService { fn put(&mut self, n: usize) { self.writer.put(n); } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn shared() {
+    check(&mut super::factory::new(kit, &mut Writer(&probe)), &probe);
+    check(&mut super::factory::new(kit, &mut Writer(&other)), &probe);
+}
+fn check(sink: &mut impl SinkServicePort, seen: &Cell<usize>) {
+    assert_ne!(seen.get(), 3);
+    sink.put(3);
+    assert_eq!(seen.get(), 3);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "effect-unchanged"
+scenario = "The result cannot be assumed to have changed."
+given.files.'src/read/service.rs' = '''
+impl SinkServicePort for SinkService { fn put(&mut self, n: usize) { self.writer.put(n) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn shared() { check(&mut super::factory::new(kit, &mut Writer(&probe)), &probe); }
+fn check(sink: &mut impl SinkServicePort, seen: &Cell<usize>) { sink.put(3); assert_eq!(seen.get(), 3); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "effect-wrong-precondition"
+scenario = "Reading a different starting condition cannot exclude a no-op."
+given.files.'src/read/service.rs' = '''
+impl SinkServicePort for SinkService { fn put(&mut self, n: usize) { self.writer.put(n) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn shared() { check(&mut super::factory::new(kit, &mut Writer(&probe)), &probe); }
+fn check(sink: &mut impl SinkServicePort, seen: &Cell<usize>) { assert_ne!(seen.get(), 2); sink.put(3); assert_eq!(seen.get(), 3); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "effect-unrelated-borrow"
+scenario = "Borrowing the observer beside an unrelated writer cannot connect it."
+given.files.'src/read/service.rs' = '''
+impl SinkServicePort for SinkService { fn put(&mut self, n: usize) { self.writer.put(n) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn shared() { check(&mut super::factory::new(kit, &probe, &mut Writer(&other)), &probe); }
+fn check(sink: &mut impl SinkServicePort, seen: &Cell<usize>) { assert_ne!(seen.get(), 3); sink.put(3); assert_eq!(seen.get(), 3); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "effect-prewrite"
+scenario = "Writing the expected result before the command invalidates the check."
+given.files.'src/read/service.rs' = '''
+impl SinkServicePort for SinkService { fn put(&mut self, n: usize) { self.writer.put(n) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn shared() { check(&mut super::factory::new(kit, &mut Writer(&probe)), &probe); }
+fn check(sink: &mut impl SinkServicePort, seen: &Cell<usize>) { assert_ne!(seen.get(), 3); seen.set(3); sink.put(3); assert_eq!(seen.get(), 3); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "effect-ne-only"
+scenario = "Inequality cannot prove an ordinary return value."
+given.files.'src/read/service.rs' = '''
+impl SinkServicePort for SinkService { fn put(&mut self, n: usize) -> usize { self.writer.put(n) } }
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn shared() { check(&mut super::factory::new(kit, &mut Writer(&probe)), &probe); }
+fn check(sink: &mut impl SinkServicePort, seen: &Cell<usize>) { assert_ne!(sink.put(3), 2); }
 '''
 then.findings = [{ path = "src/read/service.rs" }]

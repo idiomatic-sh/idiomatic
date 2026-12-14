@@ -1,3 +1,7 @@
+## 0.1.2
+
+Require observable, independently checked effects for service operations that return unit.
+
 ## 0.1.1
 
 Apply unit and replay obligations to the same set of executable roles.
