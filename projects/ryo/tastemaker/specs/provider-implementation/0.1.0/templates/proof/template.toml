@@ -1,0 +1,32 @@
+description = "An active contract test of one adapter."
+why = "Check the same factory that production composes with the shared cases of the owning port."
+content = '''
+//! Verify the {{ port }} contract against the local adapter.
+{% if scaffold | default(false) %}
+#[test]
+fn passes_contract() {
+    let adapter = super::factory::new(compile_error!("TM: bind the client and test instruments"));
+    crate::outbound::{{ port }}::fixtures::contract::check(&adapter);
+}
+{% endif %}
+'''
+
+[params]
+port = { type = "identifier", from = "directory-name", description = "The port selected by this placement." }
+
+[given]
+file = "adapter_test.rs"
+params = { port = "cache" }
+
+[[scenarios]]
+id = "filled"
+scenario = "The provider supplies the role at its canonical location."
+given.files.'adapter_test.rs' = '''
+#[test] fn shared() { crate::outbound::cache::fixtures::contract::check(&super::factory::new(kit)); }
+'''
+then.findings = []
+
+[[scenarios]]
+id = "deleted"
+scenario = "Removing this file leaves its role unsatisfied."
+then.findings = [{ rule = "#count", path = "." }]

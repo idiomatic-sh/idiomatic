@@ -1,0 +1,23 @@
+description = "Expose a port contract and a test double."
+why = "Every real adapter and the test double must exercise the same checks."
+content = '''
+//! Shared behavior of this outbound port.
+pub(crate) mod contract;
+pub(crate) mod fake;
+'''
+
+[given]
+file = "fixtures.rs"
+
+[[scenarios]]
+id = "filled"
+scenario = "The provider supplies the role at its canonical location."
+given.files.'fixtures.rs' = '''
+pub(crate) mod contract; pub(crate) mod fake;
+'''
+then.findings = []
+
+[[scenarios]]
+id = "deleted"
+scenario = "Removing this file leaves its role unsatisfied."
+then.findings = [{ rule = "#count", path = "." }]

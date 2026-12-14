@@ -1,0 +1,24 @@
+description = "One registry of provider adapter modules."
+why = "Keep adapter selection visible to the provider factory."
+content = '''
+//! Adapter implementations available for this port.
+{% for implementation in captures.implementation | default([]) %}
+pub(crate) mod {{ implementation }};
+{% endfor %}
+'''
+
+[given]
+file = "adapters.rs"
+
+[[scenarios]]
+id = "filled"
+scenario = "The provider supplies the role at its canonical location."
+given.files.'adapters.rs' = '''
+pub(crate) mod disk;
+'''
+then.findings = []
+
+[[scenarios]]
+id = "deleted"
+scenario = "Removing this file leaves its role unsatisfied."
+then.findings = [{ rule = "#count", path = "." }]

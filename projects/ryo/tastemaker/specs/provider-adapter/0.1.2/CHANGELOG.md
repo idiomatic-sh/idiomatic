@@ -1,5 +1,7 @@
 ## 0.1.2
 
+Require contract proofs independently for every discovered adapter and flag unfilled implementations.
+
 Generate and check component wiring for each discovered instance.
 
 ## 0.1.1
