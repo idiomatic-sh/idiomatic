@@ -1,6 +1,6 @@
 //! Proves how a command's answer is printed in each format, and each error with its next step.
 
-use super::Presentation as _;
+use super::PresentationServicePort as _;
 use super::progress::ProgressSlot;
 use super::render::factory::render;
 use super::render::interface::Encoded;
@@ -234,12 +234,12 @@ fn redirected_answers_and_streams_use_the_injected_buffer() {
             instrumentation::Off,
         );
         render.answer(&Line("value")).expect("answer");
-        render
-            .write_with(|mut out| {
-                out.write_all(b"-stream").expect("stream");
-                out.flush().expect("flush stream");
-            })
-            .expect("open stream");
+        let mut opened = render.open_stream().expect("open destination");
+        let out = opened.stream().expect("even quiet must supply a stream");
+
+        out.write_all(b"-stream").expect("stream");
+        out.flush().expect("flush stream");
+        opened.finish().expect("close stream");
         assert_eq!(dest.take(), expected.as_bytes(), "{format:?}");
     }
 }
@@ -257,14 +257,14 @@ fn captured_terminal_strips_styles_from_answers_and_streams() {
         instrumentation::Off,
     );
     render.answer(&Line("\x1b[1mvalue\x1b[0m")).expect("answer");
-    render
-        .write_with(|mut out| {
-            out.write_all(b"\x1b[").expect("start style");
-            out.flush().expect("flush partial escape");
-            out.write_all(b"1m-stream\x1b[0m").expect("stream");
-            out.flush().expect("flush stream");
-        })
-        .expect("open stream");
+    let mut opened = render.open_stream().expect("open destination");
+    let out = opened.stream().expect("even quiet must supply a stream");
+
+    out.write_all(b"\x1b[").expect("start style");
+    out.flush().expect("flush partial escape");
+    out.write_all(b"1m-stream\x1b[0m").expect("stream");
+    out.flush().expect("flush stream");
+    opened.finish().expect("close stream");
     assert_eq!(dest.take(), b"value-stream");
 }
 

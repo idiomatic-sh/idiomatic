@@ -32,12 +32,10 @@ impl<I: instrumentation::Instruments> Render for QuietRender<I> {
         })
     }
 
-    fn write_with(
-        &self,
-        body: impl FnOnce(crate::output::render::types::Stream),
-    ) -> std::io::Result<()> {
-        body(crate::output::render::types::Stream::Quiet(std::io::sink()));
-        Ok(())
+    fn open_stream(&self) -> std::io::Result<crate::output::render::types::Opened> {
+        Ok(crate::output::render::types::Opened::Direct(
+            crate::output::render::types::Stream::Quiet(std::io::sink()),
+        ))
     }
 
     fn progress_shown(&self) -> ProgressShown {

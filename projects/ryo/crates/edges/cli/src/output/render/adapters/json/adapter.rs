@@ -41,12 +41,10 @@ impl<I: instrumentation::Instruments> Render for JsonRender<I> {
         })
     }
 
-    fn write_with(
-        &self,
-        body: impl FnOnce(crate::output::render::types::Stream),
-    ) -> std::io::Result<()> {
-        self.destination.stream(body);
-        Ok(())
+    fn open_stream(&self) -> std::io::Result<crate::output::render::types::Opened> {
+        Ok(crate::output::render::types::Opened::Direct(
+            self.destination.stream(),
+        ))
     }
 
     fn progress_shown(&self) -> ProgressShown {

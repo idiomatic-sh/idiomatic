@@ -8,7 +8,7 @@ use crate::output::render::adapters::markdown::adapter::MarkdownRender;
 use crate::output::render::adapters::quiet::adapter::QuietRender;
 use crate::output::render::adapters::terminal::adapter::TerminalRender;
 use crate::output::render::interface::{Encoded, Render};
-use crate::output::render::types::{Destination, Document, Format, Stream};
+use crate::output::render::types::{Destination, Document, Format, Opened};
 
 /// Compose each render with the invocation's answer destination.
 #[must_use = "store the chosen Render in Edge"]
@@ -65,12 +65,12 @@ impl<T: Render, J: Render, M: Render, Q: Render> Render for Selected<T, J, M, Q>
         })
     }
 
-    fn write_with(&self, body: impl FnOnce(Stream)) -> std::io::Result<()> {
+    fn open_stream(&self) -> std::io::Result<Opened> {
         match self {
-            Self::Terminal(render) => render.write_with(body),
-            Self::Json(render) => render.write_with(body),
-            Self::Markdown(render) => render.write_with(body),
-            Self::Quiet(render) => render.write_with(body),
+            Self::Terminal(render) => render.open_stream(),
+            Self::Json(render) => render.open_stream(),
+            Self::Markdown(render) => render.open_stream(),
+            Self::Quiet(render) => render.open_stream(),
         }
     }
 

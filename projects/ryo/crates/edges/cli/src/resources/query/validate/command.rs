@@ -1,7 +1,7 @@
 //! `query validate`: parses, checks, composes, calls the service, presents.
 
 use crate::outcome::Outcome;
-use crate::output::{Presentation as _, render::interface::Render};
+use crate::output::{PresentationServicePort as _, render::interface::Render};
 use ryo_operators::operator_catalog::interface::OperatorCatalog;
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;

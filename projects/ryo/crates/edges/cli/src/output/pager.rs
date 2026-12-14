@@ -5,7 +5,7 @@
 //! Missing pager executables fall back to writing straight to the destination; other spawn or wait errors
 //! propagate to the caller.
 
-use crate::output::render::types::{Destination, Stream};
+use crate::output::render::types::{Destination, Opened, Stream};
 use std::io::Write as _;
 
 #[cfg(test)]
@@ -104,19 +104,14 @@ pub(crate) fn page_display(
     }
 }
 
-/// Streams what `body` writes through `pager` for a terminal console, and straight to the destination
-/// otherwise or when paging is disabled or the pager executable is not installed. Closes the pipe
-/// after `body` returns and waits for the pager to exit.
+/// Open the terminal pager when enabled, falling back to the normal destination.
 ///
 /// # Errors
-///
-/// Returns an I/O error if spawning or waiting on the pager fails for reasons other than
-/// `NotFound`.
-pub(crate) fn page_with(
+/// Returns any spawn failure other than a missing pager executable.
+pub(crate) fn open_stream(
     pager: Option<&PagerCommand>,
     destination: &Destination,
-    body: impl FnOnce(Stream),
-) -> std::io::Result<()> {
+) -> std::io::Result<Opened> {
     use std::io::IsTerminal as _;
     let stdout = std::io::stdout();
     let child = match pager
@@ -126,15 +121,11 @@ pub(crate) fn page_with(
         None => None,
     };
     let Some(mut child) = child else {
-        destination.stream(body);
-        return Ok(());
+        return Ok(Opened::Direct(destination.stream()));
     };
     let choice = anstream::AutoStream::choice(&stdout);
-    if let Some(input) = child.stdin.take() {
-        body(Stream::pager(input, choice));
-    }
-    let _: std::process::ExitStatus = child.wait()?;
-    Ok(())
+    let input = child.stdin.take().map(|pipe| Stream::pager(pipe, choice));
+    Ok(Opened::Pager(child, input))
 }
 
 /// Starts `command` with piped stdin; returns `Ok(None)` when the executable is not installed so

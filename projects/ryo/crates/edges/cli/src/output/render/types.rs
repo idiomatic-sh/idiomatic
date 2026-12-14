@@ -53,13 +53,43 @@ impl Destination {
     }
 
     /// Stream a command's rows to a buffered writer.
-    pub(crate) fn stream(&self, body: impl FnOnce(Stream)) {
+    pub(crate) fn stream(&self) -> Stream {
         match self {
-            Self::Console => body(Stream::Console(std::io::BufWriter::new(anstream::stdout()))),
-            Self::Captured(buffer) => body(Stream::Captured(Plain::new(buffer.clone()))),
+            Self::Console => Stream::Console(std::io::BufWriter::new(anstream::stdout())),
+            Self::Captured(buffer) => Stream::Captured(Plain::new(buffer.clone())),
             #[cfg(test)]
-            Self::Full => body(Stream::Full(std::io::Cursor::new([]))),
+            Self::Full => Stream::Full(std::io::Cursor::new([])),
         }
+    }
+}
+
+/// A destination opened after the command successfully computed its rows.
+pub(crate) enum Opened {
+    /// A local stream with no subprocess to reap.
+    Direct(Stream),
+    /// Wait for the pager after dropping its input pipe.
+    Pager(std::process::Child, Option<Stream>),
+}
+
+impl Opened {
+    /// Borrow the writer until delivery finishes. A pager may have no input pipe.
+    pub(crate) fn stream(&mut self) -> Option<&mut Stream> {
+        match self {
+            Self::Direct(out) => Some(out),
+            Self::Pager(_, input) => input.as_mut(),
+        }
+    }
+
+    /// Close the input pipe before waiting for the pager.
+    ///
+    /// # Errors
+    /// Returns an error if the child cannot be reaped.
+    pub(crate) fn finish(self) -> std::io::Result<()> {
+        if let Self::Pager(mut child, input) = self {
+            drop(input);
+            let _: std::process::ExitStatus = child.wait()?;
+        }
+        Ok(())
     }
 }
 

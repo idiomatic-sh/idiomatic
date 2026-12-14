@@ -3,7 +3,7 @@
 //! what its `schemas.rs` writes ([`Encoded`]), markdown is its text, and terminal is its text,
 //! styled where stdout takes styles and paged through `less -FRX` on a terminal.
 //!
-//! On stderr, `Presentation::fail` prints the error and the next step from `crate::outcome::remedy`.
+//! On stderr, `PresentationServicePort::fail` prints the error and the next step from `crate::outcome::remedy`.
 //! Long commands also show one line of [`progress`]. The `--quiet` flag keeps only the error.
 
 pub(crate) mod pager;
@@ -98,10 +98,22 @@ impl FormatSwitch {
     }
 }
 
-impl<R: Render> Presentation for R {}
-
 /// Common delivery and diagnostics for any renderer.
-pub(crate) trait Presentation: Render {
+pub(crate) trait PresentationServicePort: Render {
+    /// Encode an answer when the selected renderer requests one.
+    ///
+    /// # Errors
+    /// Returns any encoding or output error.
+    fn answer(&self, answer: &impl Encoded) -> std::io::Result<()>;
+
+    /// Settle progress and deliver one complete answer.
+    fn present(&self, answer: &impl Encoded, outcome: Outcome) -> Outcome;
+
+    /// Report a failure and its remedy on stderr.
+    fn fail(&self, error: &(impl std::error::Error + Remedy), outcome: Outcome) -> Outcome;
+}
+
+impl<R: Render> PresentationServicePort for R {
     /// Let the selected format decide whether it needs a payload before encoding it.
     fn answer(&self, answer: &impl Encoded) -> std::io::Result<()> {
         match self.answer_writer() {
@@ -115,21 +127,7 @@ pub(crate) trait Presentation: Render {
     /// reader that closed the pipe (`| head`) took what it wanted, so the outcome stands.
     fn present(&self, answer: &impl Encoded, outcome: Outcome) -> Outcome {
         self.settle();
-        match self.answer(answer) {
-            Err(failed) if failed.kind() != std::io::ErrorKind::BrokenPipe => unwritten(&failed),
-            Ok(()) | Err(_) => outcome,
-        }
-    }
-
-    /// Streams the answer `body` writes through `render`: through the pager on a terminal, to stdout
-    /// otherwise, and nowhere under `--quiet`. Ends as [`Outcome::Error`] when the pager cannot be
-    /// spawned or waited for, and as `outcome` otherwise.
-    fn stream(&self, outcome: Outcome, body: impl FnOnce(render::types::Stream)) -> Outcome {
-        self.settle();
-        match self.write_with(body) {
-            Err(failed) if failed.kind() != std::io::ErrorKind::BrokenPipe => unwritten(&failed),
-            Ok(()) | Err(_) => outcome,
-        }
+        delivery(self.answer(answer), outcome)
     }
 
     /// Says why the command could not answer, `error` with each cause beneath it once
@@ -152,6 +150,14 @@ pub(crate) trait Presentation: Render {
             Ok(()) => outcome,
             Err(_) => Outcome::Error,
         }
+    }
+}
+
+/// Preserve the command outcome when the reader intentionally closed its end of the pipe.
+pub(crate) fn delivery(result: std::io::Result<()>, outcome: Outcome) -> Outcome {
+    match result {
+        Err(failed) if failed.kind() != std::io::ErrorKind::BrokenPipe => unwritten(&failed),
+        Ok(()) | Err(_) => outcome,
     }
 }
 

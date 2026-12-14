@@ -22,15 +22,11 @@ pub(crate) trait Render: Send + Sync {
     where
         A: Encoded;
 
-    /// Opens the output stream, runs `body`, closes the stream, and waits for any pager to exit.
+    /// Open the destination once rows are ready to deliver.
     ///
     /// # Errors
-    ///
-    /// Returns an I/O error if spawning or waiting on the pager fails.
-    fn write_with(
-        &self,
-        body: impl FnOnce(crate::output::render::types::Stream),
-    ) -> std::io::Result<()>;
+    /// Returns an error if spawning the selected pager fails.
+    fn open_stream(&self) -> std::io::Result<crate::output::render::types::Opened>;
 
     /// Whether the progress line is drawn, and the slot it is drawn into.
     fn progress_shown(&self) -> ProgressShown;

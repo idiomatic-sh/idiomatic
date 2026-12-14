@@ -909,14 +909,14 @@ fn query_run_crosses_lint_once() {
     );
 }
 
-/// Counting `Render` double that tracks whether `write_with` (output/pager opening) was invoked.
+/// Counting `Render` double that tracks whether `open_stream` (output/pager opening) was invoked.
 #[derive(Default)]
 struct CountingRender {
     /// Completed answers must never be requested for a row stream.
     answer_requests: AtomicUsize,
-    /// Number of times `write_with` was called.
+    /// Number of times `open_stream` was called.
     streams_opened: AtomicUsize,
-    /// Captured bytes written through `write_with`.
+    /// Captured bytes written through `open_stream`.
     bytes: crate::output::render::types::Held,
 }
 
@@ -929,13 +929,11 @@ impl crate::output::render::interface::Render for CountingRender {
         None::<fn(&A) -> std::io::Result<()>>
     }
 
-    fn write_with(
-        &self,
-        body: impl FnOnce(crate::output::render::types::Stream),
-    ) -> std::io::Result<()> {
+    fn open_stream(&self) -> std::io::Result<crate::output::render::types::Opened> {
         let _prev = self.streams_opened.fetch_add(1_usize, Ordering::SeqCst);
-        crate::output::render::types::Destination::Captured(self.bytes.clone()).stream(body);
-        Ok(())
+        Ok(crate::output::render::types::Opened::Direct(
+            crate::output::render::types::Destination::Captured(self.bytes.clone()).stream(),
+        ))
     }
 
     fn progress_shown(&self) -> crate::output::progress::ProgressShown {

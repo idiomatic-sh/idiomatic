@@ -2,7 +2,7 @@
 
 use super::schemas::RunSchemaError as RunRefusal;
 use crate::outcome::Outcome;
-use crate::output::{Presentation as _, render::interface::Render};
+use crate::output::{PresentationServicePort as _, render::interface::Render};
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase;
 use ryo_query::inbound::use_cases::rows::types::{RunReport, RunRequest};
 
@@ -106,9 +106,14 @@ impl<U: RowsUseCase, W: crate::output::render::interface::ReportWriter, R: Rende
             Err(error) => return render.fail(&error, Outcome::Error),
         };
         let mut ended = Ok(());
-        let outcome = render.stream(Outcome::Success, |out| {
-            ended = self.write_finished(&report, out);
+        render.settle();
+        let delivered = render.open_stream().and_then(|mut opened| {
+            if let Some(out) = opened.stream() {
+                ended = self.write_finished(&report, out);
+            }
+            opened.finish()
         });
+        let outcome = crate::output::delivery(delivered, Outcome::Success);
         match super::schemas::delivered(ended) {
             Ok(()) => outcome,
             Err(error) => render.fail(&error, Outcome::Error),

@@ -6,7 +6,7 @@ use std::io::{self, Write as _};
 use super::factory::render;
 use super::interface::{Encoded, Render};
 use super::types::{Destination, Document, Format, Held};
-use crate::output::Presentation as _;
+use crate::output::PresentationServicePort as _;
 use crate::output::progress::{ProgressShown, ProgressSlot};
 use instrumentation::recording::Recorder;
 
@@ -128,16 +128,13 @@ where
         assert_eq!(run.output.take(), bytes.as_bytes());
         run.assert_calls(format, 1);
 
-        let mut called = false;
-        subject
-            .write_with(|mut out| {
-                called = true;
-                out.write_all(b"\x1b[1ma\x1b[0m\n").expect("first row");
-                out.write_all(b"b").expect("second row");
-                out.flush().expect("flush stream");
-            })
-            .expect("open stream");
-        assert!(called, "even quiet must execute the streaming body");
+        let mut opened = subject.open_stream().expect("open destination");
+        let out = opened.stream().expect("even quiet must supply a stream");
+
+        out.write_all(b"\x1b[1ma\x1b[0m\n").expect("first row");
+        out.write_all(b"b").expect("second row");
+        out.flush().expect("flush stream");
+        opened.finish().expect("close stream");
         assert_eq!(run.output.take(), stream.as_bytes());
 
         let result = subject
@@ -186,14 +183,15 @@ where
         };
         let answer = refusing.answer(&Answer::default());
         assert_eq!(answer.map_err(|error| error.kind()), expected);
-        // The callback owns stream writes. Only the callback receives a refused write.
-        let mut streamed = None;
-        refusing
-            .write_with(|mut out| {
-                streamed = Some(out.write_all(b"row").map_err(|error| error.kind()));
-            })
+        let mut opened = refusing
+            .open_stream()
             .expect("opening a full destination still succeeds");
-        assert_eq!(streamed, Some(expected));
+        let out = opened
+            .stream()
+            .expect("a full destination still has a stream");
+        let streamed = out.write_all(b"row").map_err(|error| error.kind());
+        assert_eq!(streamed, expected);
+        opened.finish().expect("close stream");
         full.assert_calls(format, 1);
         ryo_replay::report::contract_subject(
             std::any::type_name_of_val(&Self::check),

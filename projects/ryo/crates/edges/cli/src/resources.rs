@@ -1,7 +1,7 @@
 //! The command tree: `<resource> <command>`, one module per resource, and what the
 //! command line itself answers: help, the version, usage errors, `--no-color` and a panic.
 
-use crate::output::{Presentation as _, render::interface::Render as _};
+use crate::output::{PresentationServicePort as _, render::interface::Render as _};
 
 pub(crate) mod query;
 
