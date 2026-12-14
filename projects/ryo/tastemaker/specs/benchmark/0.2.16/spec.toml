@@ -61,11 +61,13 @@ then.only = ["idiomatic.ryo/benchmark#closed", "idiomatic.ryo/benchmark-linter#c
 
 [[scenarios]]
 id = "unbound-provider-inputs"
-scenario = "The provider reports unbound types and behavior independently."
+scenario = "The benchmark reports each unfinished relation list and source generator independently."
 given.files.'provider/bench.rs' = '''
-compile_error!("TM: import the service contract");
-fn execute() {
-    compile_error!("TM: execute with the supplied dependencies")
+const EXPECTED_RELATIONS: &[Relation] = compile_error!("TM: list the expected supported non-tree relations for demo");
+fn generated(count: usize) -> String {
+    let text = compile_error!("TM: generate representative demo source with count items");
+    assert!(!text.is_empty(), "generated workload must contain source");
+    text
 }
 '''
 then.only = ["idiomatic.arch/unfilled-scaffold"]

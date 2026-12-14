@@ -306,8 +306,14 @@ fn link_provider(workload: Workload<'_, '_>) {
 
 /// Build a representative source with the requested number of items.
 fn generated(count: usize) -> String {
-    let text = {% if scaffold | default(false) %}compile_error!("TM: generate representative {{ lang }} source with count items"){% else %}"pass\n".repeat(count){% endif %};
-    assert!(!text.is_empty(), "generated workload must contain source");
+{% if scaffold | default(false) %}    let text = compile_error!("TM: generate representative {{ lang }} source with count items");
+{% else %}    use core::fmt::Write as _;
+    let mut text = String::new();
+    for index in 0..count {
+        let written = writeln!(text, "def f{index}(): pass");
+        assert_eq!(written, Ok(()), "write generated function");
+    }
+{% endif %}    assert!(!text.is_empty(), "generated workload must contain source");
     text
 }
 
@@ -694,7 +700,12 @@ fn link_provider(workload: Workload<'_, '_>) {
 
 /// Build a representative source with the requested number of items.
 fn generated(count: usize) -> String {
-    let text = "pass\n".repeat(count);
+    use core::fmt::Write as _;
+    let mut text = String::new();
+    for index in 0..count {
+        let written = writeln!(text, "def f{index}(): pass");
+        assert_eq!(written, Ok(()), "write generated function");
+    }
     assert!(!text.is_empty(), "generated workload must contain source");
     text
 }
@@ -775,7 +786,7 @@ fn extra_workload(bencher: divan::Bencher<'_, '_>) {
 
 [[scenarios]]
 id = 'unbound-reader'
-scenario = 'A free read function cannot replace the injected worker and its registrar must supply the selected symbol table.'
+scenario = 'Reject a missing worker, missing symbol policy and discarded corpus identity.'
 given.files.'provider/bench.rs' = '''
 //! Read generated inputs and a pinned corpus with one worker per workload.
 use core::time::Duration;
@@ -802,8 +813,6 @@ const BENCH_FLAG: &str = "--bench";
 const GENERATED_PATH: &str = "generated.demo";
 /// Independently pinned set of supported non-tree relations.
 const EXPECTED_RELATIONS: &[Relation] = &[Relation::Function];
-/// Divan identity retained for this corpus workload.
-const CORPUS_NAME: &str = "corpus_every_relation";
 /// Names of pinned samples that must be empty.
 const EMPTY_SAMPLES: &[&str] = &[];
 
@@ -1068,7 +1077,12 @@ fn link_provider(workload: Workload<'_, '_>) {
 
 /// Build a representative source with the requested number of items.
 fn generated(count: usize) -> String {
-    let text = "pass\n".repeat(count);
+    use core::fmt::Write as _;
+    let mut text = String::new();
+    for index in 0..count {
+        let written = writeln!(text, "def f{index}(): pass");
+        assert_eq!(written, Ok(()), "write generated function");
+    }
     assert!(!text.is_empty(), "generated workload must contain source");
     text
 }
@@ -1106,7 +1120,7 @@ fn pinned_inputs() -> std::io::Result<Vec<(String, String)>> {
 }
 
 /// Read every pinned sample with one worker.
-#[divan::bench(name = CORPUS_NAME)]
+#[divan::bench]
 fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
     let loaded = pinned_inputs();
     assert!(
@@ -1140,6 +1154,8 @@ fn main() {
 }
 '''
 then.findings = [
+  { rule = 'language-bench-provider#template', path = 'provider/bench.rs' },
+  { rule = 'language-bench-provider#template', path = 'provider/bench.rs' },
   { rule = 'language-bench-provider#template', path = 'provider/bench.rs' },
   { rule = 'language-bench-provider#template', path = 'provider/bench.rs' },
 ]
