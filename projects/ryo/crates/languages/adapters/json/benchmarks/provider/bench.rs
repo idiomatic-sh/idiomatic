@@ -218,7 +218,7 @@ where
 /// Measurements selected by the benchmark entry points.
 enum Workload<'a, 'b> {
     /// Check scaling on generated sources.
-    Growth,
+    Growth(usize, &'a mut Duration),
     /// Read one generated source per iteration.
     Generated(divan::Bencher<'a, 'b>, String),
     /// Read the entire pinned corpus in its original order.
@@ -300,13 +300,8 @@ where
         let mut worker =
             BenchmarkService::new(walk.open_typed(), inputs.tree, inputs.symbols, consumer);
         match inputs.workload {
-            Workload::Growth => {
-                let small = worker.timed(&generated(SIZE));
-                let large = worker.timed(&generated(4 * SIZE));
-                assert!(
-                    large < small * GROWTH_LIMIT,
-                    "fourfold input grew from {small:?} to {large:?}"
-                );
+            Workload::Growth(count, elapsed) => {
+                *elapsed = worker.timed(&generated(count));
             }
             Workload::Generated(bencher, text) => {
                 bencher.bench_local(|| {
@@ -369,7 +364,15 @@ fn generated(count: usize) -> String {
 
 /// Compare the two generated sizes on one worker.
 fn complexity() {
-    link_provider(Workload::Growth);
+    // Each growth size starts with an independent worker and fresh buffers.
+    let mut small = Duration::ZERO;
+    let mut large = Duration::ZERO;
+    link_provider(Workload::Growth(SIZE, &mut small));
+    link_provider(Workload::Growth(4 * SIZE, &mut large));
+    assert!(
+        large < small * GROWTH_LIMIT,
+        "fourfold input grew from {small:?} to {large:?}"
+    );
 }
 
 /// Read all supported relations at both generated sizes.
