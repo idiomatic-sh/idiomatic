@@ -363,7 +363,7 @@ pub(crate) fn build_host_scan_service() -> ScanService<HostScanEnv> {
 /// Builds a `ScanBinding` referencing hosted supplier 0, table 0.
 pub(crate) fn make_hosted_scan_binding(load: usize, rule: u32) -> crate::subject::ScanBinding {
     use ryo_operators::{HostedNumber, RuleOrdinal};
-    use ryo_plan::BindingSlice;
+    use ryo_plan::lower::types::BindingSlice;
     crate::subject::ScanBinding {
         load: Count::from(load),
         rule: RuleOrdinal::from(rule),

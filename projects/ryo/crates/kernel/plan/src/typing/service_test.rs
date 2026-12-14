@@ -245,7 +245,7 @@ emit walk subject \"file\" key(\"pos\");";
 
 #[test]
 fn const_typing_service_accepts_a_query_with_select_and_call() {
-    use crate::{Typing as _, TypingService};
+    use crate::{TypingService, typing::interface::Typing as _};
     use instrumentation::Off;
     use ryo_relations::{CatalogService, DescriptionService, TermsService};
     const SERVICE: TypingService<
@@ -331,9 +331,9 @@ pub(super) fn operator_input<'q>(
 }
 
 /// The operator cannot read the named step before it is typed.
-pub(super) fn missing_input(state: &TypingState<'_>) -> crate::TypingError {
-    crate::TypingError::UnknownStep {
-        name: crate::WrittenText::from("n".to_owned()),
+pub(super) fn missing_input(state: &TypingState<'_>) -> crate::typing::errors::TypingError {
+    crate::typing::errors::TypingError::UnknownStep {
+        name: crate::lower::types::WrittenText::from("n".to_owned()),
         span: state.span,
     }
 }
@@ -350,7 +350,11 @@ fn statement_typing_contract() {
 
 fn check(service: &impl super::interface::StatementTypingServicePort) {
     use crate::typing::types::{PreparedTyping, TypingRefusal};
-    use crate::{LocatedFault, TypedQuery, TypingError, WrittenText};
+    use crate::{
+        lower::types::WrittenText,
+        typing::errors::TypingError,
+        typing::types::{LocatedFault, TypedQuery},
+    };
     use ryo_operators::StepCount;
     let query = check_query(crate::cases::ALPHA_ROOT_QUERY);
     let state = crate::cases::typing_state(&query);

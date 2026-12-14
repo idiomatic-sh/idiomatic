@@ -29,7 +29,10 @@ use ryo_operators::{
     FrontierPlace, HeldRows, HostedNumber, InputNumber, NativeExtent, OpenFileBytes, OperatorFault,
     PlanInputs, RelationInput, Resources, RunPhase, TextCarriage,
 };
-use ryo_plan::{BindingNumber, CrossingBound, RuleCut};
+use ryo_plan::{
+    lower::types::BindingNumber,
+    partition::types::{CrossingBound, RuleCut},
+};
 use ryo_programs::InputSource;
 use ryo_relations::{
     catalog::types::{Expansions, FactForm, NodeExtent, Relation, RowScope, TreeReading},

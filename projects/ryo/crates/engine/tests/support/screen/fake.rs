@@ -10,7 +10,7 @@ use crate::subject::{
 use instrumentation::{Instruments, Off};
 use ryo_language::{ByteSlice, IdentifierTest, LanguageNumber, SourcePath, SourceWords, WordForm};
 use ryo_operators::{CompareService, FrontierPlace, OperatorCatalogService};
-use ryo_plan::BindingNumber;
+use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::{
     CatalogService, DescriptionService,
     catalog::types::{Expansions, Relation},

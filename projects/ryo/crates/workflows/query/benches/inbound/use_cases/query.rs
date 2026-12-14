@@ -2,7 +2,7 @@
 
 use instrumentation::Instruments;
 use ryo_language::{FilePath, GivenProjectInventory, ProjectSearchScope, RootPath};
-use ryo_plan::{RuleId, WrittenText};
+use ryo_plan::lower::types::{RuleId, WrittenText};
 use ryo_query::application::pipeline::types::{
     CaseSource, Corpus, CorpusQueryRequest, QueryReport,
 };

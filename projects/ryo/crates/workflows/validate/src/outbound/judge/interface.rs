@@ -1,6 +1,6 @@
 //! What the `judge` port asks of planning: lowering, kind checks, and step counts.
 
-use ryo_plan::{JudgedQuery, PlanError};
+use ryo_plan::{lower::errors::PlanError, lower::types::JudgedQuery};
 use ryo_relations::description::types::KindVocabularies;
 use ryo_ryoql::CheckedQuery;
 

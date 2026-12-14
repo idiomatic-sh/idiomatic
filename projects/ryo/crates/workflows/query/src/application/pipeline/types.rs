@@ -38,7 +38,7 @@ use ryo_language::{
     RootPath,
 };
 use ryo_operators::ParameterName;
-use ryo_plan::{ContextObservation, RuleId};
+use ryo_plan::lower::types::{ContextObservation, RuleId};
 use ryo_programs::Programs;
 use ryo_relations::description::types::HostedRelation;
 use ryo_ryoql::{CatalogIdentity, RyoQlQuery};

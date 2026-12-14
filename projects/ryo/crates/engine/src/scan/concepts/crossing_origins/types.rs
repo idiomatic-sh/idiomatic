@@ -8,7 +8,7 @@ use core::fmt;
 use rustc_hash::FxHashMap;
 use ryo_language::{Bytes, SourcePath};
 use ryo_operators::PlanNodeId;
-use ryo_plan::{BindingNumber, KeyBytes};
+use ryo_plan::{lower::types::BindingNumber, partition::types::KeyBytes};
 use ryo_relations::{
     catalog::types::{NodeExtent, Relation},
     cells::types::FileId,

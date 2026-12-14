@@ -12,7 +12,10 @@ use crate::load::types::{
 };
 use ryo_operators::prepare::service::node_count;
 use ryo_operators::{PlanNodeId, PreparedProgram, PreparedSnapshots, RuleOrdinal};
-use ryo_plan::{RuleCut, RuleEmit, RuleSlice};
+use ryo_plan::{
+    lower::types::RuleEmit,
+    partition::types::{RuleCut, RuleSlice},
+};
 use ryo_symbols::Lookup as _;
 use ryo_symbols::intern::service::{restore_frozen, snapshot_frozen};
 use ryo_table::Count;

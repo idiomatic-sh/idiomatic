@@ -15,7 +15,7 @@ use crate::scan::types::{
 use crate::screen::types::Verdict;
 use rustc_hash::FxHashMap;
 use ryo_language::SourcePath;
-use ryo_plan::BindingNumber;
+use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::description::types::LanguageName;
 use ryo_table::{Count, Tables};
 use ryo_tree::{FileTree, Presence};

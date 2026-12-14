@@ -26,7 +26,7 @@ use instrumentation::{
 };
 use ryo_engine::{CrossFile, ProjectPopulation, RowKeeping, Scan};
 use ryo_language::LanguagePort;
-use ryo_plan::RuleId;
+use ryo_plan::lower::types::RuleId;
 use ryo_table::PackTables;
 
 /// Static collaborator environment binding every port, engine service, memory probe, headings

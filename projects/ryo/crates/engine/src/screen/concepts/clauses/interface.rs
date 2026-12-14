@@ -2,7 +2,7 @@
 
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{ScreenScratch, Screens, Verdict};
-use ryo_plan::BindingNumber;
+use ryo_plan::lower::types::BindingNumber;
 
 /// The contents pass, swappable through `ScreenService::new`.
 /// For an unrecorded pass, bind `ClausesService` to `Off` at the root.

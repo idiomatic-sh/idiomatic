@@ -17,7 +17,7 @@ use crate::walk_fixture::{FIELD_NAME, KIND_FUNC, KIND_ROOT};
 use crate::{blocks, isolated, live_bytes};
 use instrumentation::Off;
 use ryo_operators::{OperatorCall, ProjectArguments, RuleOrdinal, StepNumber};
-use ryo_plan::BindingNumber;
+use ryo_plan::lower::types::BindingNumber;
 use ryo_programs::Programs;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};

@@ -20,7 +20,10 @@ use ryo_language::{
     Coverage, FilePath, LanguageConnection, LanguageNumber, Recognition, SourcePath,
 };
 use ryo_operators::{RuleOrdinal, StepScope};
-use ryo_plan::{BindingSlice, ContextObservation, DeclaredShape, RuleCut};
+use ryo_plan::{
+    lower::types::{BindingSlice, ContextObservation, DeclaredShape},
+    partition::types::RuleCut,
+};
 use ryo_programs::{
     LayoutUse, LinkedLanguage, Parameter, Programs, RelationSupply, Supply,
     admission as program_admission, coverage as program_coverage, hosted as program_hosted,

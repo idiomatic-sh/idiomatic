@@ -32,7 +32,7 @@ use crate::screen::concepts::word_demand::interface::WordDemand;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_operators::{Compare, RuleOrdinal};
-use ryo_plan::BindingNumber;
+use ryo_plan::lower::types::BindingNumber;
 use ryo_programs::{BoundPrograms, Programs, TreeNeed};
 use ryo_relations::{catalog::types::Relation, description::interface::Description};
 use ryo_symbols::{Intern, TextBytes, TextCount};

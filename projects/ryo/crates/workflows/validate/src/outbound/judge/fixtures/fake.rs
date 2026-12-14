@@ -10,7 +10,9 @@ use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    JudgedQuery, LowerParts, LowerService, PlanError, PlanLoweringError, UnknownKind, WrittenText,
+    LowerParts, LowerService,
+    lower::errors::PlanError,
+    lower::types::{JudgedQuery, PlanLoweringError, UnknownKind, WrittenText},
 };
 use ryo_relations::{
     CatalogService, DescriptionService, TermsService,

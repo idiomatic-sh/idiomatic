@@ -22,7 +22,7 @@ use crate::screen::types::{
 };
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
-use ryo_plan::{BindingNumber, RuleCut};
+use ryo_plan::{lower::types::BindingNumber, partition::types::RuleCut};
 use ryo_programs::{BoundPrograms, TreeNeed};
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::{Intern, TextBytes, TextId};

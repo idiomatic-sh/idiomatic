@@ -33,7 +33,7 @@ use ryo_operators::{
     RowCondition, RowFailure, SelectArguments, SelectedColumns, SourceAlias, StepScope,
     StepSummary, StepTest, TreeForm, WholeNumber,
 };
-use ryo_plan::{CrossingBound, Cut, RuleCut};
+use ryo_plan::partition::types::{CrossingBound, Cut, RuleCut};
 use ryo_programs::{BoundPrograms, Programs};
 use ryo_relations::{
     catalog::types::{

@@ -21,8 +21,10 @@ use ryo_operators::{
     RuleOrdinal, StepScope,
 };
 use ryo_plan::{
-    BindingNumber, BindingSlice, PlanEmit, RelationSource, RuleCut, RuleEmit, RuleSlice, StepNodes,
-    WorkerRule,
+    lower::types::{
+        BindingNumber, BindingSlice, PlanEmit, RelationSource, RuleEmit, StepNodes, WorkerRule,
+    },
+    partition::types::{RuleCut, RuleSlice},
 };
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::{FrozenDictionary, Intern, Lookup, TextId};

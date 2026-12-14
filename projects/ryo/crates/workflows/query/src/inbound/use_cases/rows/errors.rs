@@ -8,7 +8,7 @@ use crate::domain::decode::types::QueryPlurality;
 use crate::outbound::corpus::types::{FileSize, ReadFailure};
 use crate::outbound::memory::types::MemoryBytes;
 use crate::outbound::query_headings::types::Message;
-use ryo_plan::RuleId;
+use ryo_plan::lower::types::RuleId;
 use std::path::PathBuf;
 
 /// The seven constructed `query run` failures.

@@ -12,7 +12,7 @@ use crate::load::types::{
 };
 use instrumentation::Off;
 use ryo_operators::{ParameterName, PlanConstant, PlanNumber, RuleOrdinal, WholeNumber};
-use ryo_plan::{
+use ryo_plan::lower::types::{
     ContextEntry, ContextObservation, ContextTable, ContextValue, ObservationProducer,
     PackPrograms, RuleId, RuleRole,
 };

@@ -37,7 +37,8 @@ use ryo_operators::{
     PreparedProgram, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
 };
 use ryo_plan::{
-    BindingSlice, Cut, EmitSubject, Plan, PlanEmit, PlannedRule, RuleCut, RuleEmit, RuleSlice,
+    lower::types::{BindingSlice, EmitSubject, Plan, PlanEmit, PlannedRule, RuleEmit},
+    partition::types::{Cut, RuleCut, RuleSlice},
 };
 use ryo_programs::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,

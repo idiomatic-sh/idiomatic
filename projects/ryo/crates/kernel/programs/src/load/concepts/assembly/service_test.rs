@@ -16,8 +16,12 @@ use ryo_operators::{
     StepNumber,
 };
 use ryo_plan::{
-    PackAlias, Plan, PlanError, PlanLoweringError, RelationSource, RuleCut, RuleRole,
-    UnplannedLine, UnplannedPack, UnplannedRule, WrittenText,
+    lower::errors::PlanError,
+    lower::types::{
+        PackAlias, Plan, PlanLoweringError, RelationSource, RuleRole, UnplannedLine, UnplannedPack,
+        UnplannedRule, WrittenText,
+    },
+    partition::types::RuleCut,
 };
 use ryo_relations::{
     TermsService,
@@ -448,11 +452,11 @@ fn compact_plan_deduplicates_shared_steps_and_materializes_losslessly() {
         expected_steps.len(),
         "identical steps across rules must share one pooled OperatorCall"
     );
-    let worker = ryo_plan::WorkerRule {
+    let worker = ryo_plan::lower::types::WorkerRule {
         rule: ord1,
         given: Vec::new(),
-        binding: ryo_plan::BindingNumber(ryo_table::Count::from(0_usize)),
-        slice: ryo_plan::BindingSlice::Ordinary,
+        binding: ryo_plan::lower::types::BindingNumber(ryo_table::Count::from(0_usize)),
+        slice: ryo_plan::lower::types::BindingSlice::Ordinary,
     };
     let materialized = super::service::materialize_plan_for_workers(&compact, &[worker]);
     assert_eq!(materialized.rules.len(), 1);

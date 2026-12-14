@@ -32,7 +32,10 @@ use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::Coverage;
 use ryo_operators::{BoundSource, PlanNodeId, RelationInput, RuleOrdinal, StepScope, TextCarriage};
-use ryo_plan::{BindingNumber, CrossingBound, NodeDemand, RuleCut, WorkerRule};
+use ryo_plan::{
+    lower::types::{BindingNumber, WorkerRule},
+    partition::types::{CrossingBound, NodeDemand, RuleCut},
+};
 use ryo_programs::{Bind, BindLanguage, BindRequest, InputSource};
 use ryo_relations::{
     catalog::interface::Catalog,

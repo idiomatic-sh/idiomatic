@@ -17,7 +17,10 @@ use ryo_operators::{
     ColumnSet, HostedNumber, LogicalProgram, OperatorFault, PlanNodeId, Prepare, PreparedProgram,
     RelationInput, RuleOrdinal, StepNumber,
 };
-use ryo_plan::{BindingNumber, RelationSource, RuleCut};
+use ryo_plan::{
+    lower::types::{BindingNumber, RelationSource},
+    partition::types::RuleCut,
+};
 use ryo_relations::{CatalogService, catalog::types::Relation, description::types::RelationName};
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{FrozenDictionary, Intern, TextId};
@@ -341,7 +344,7 @@ fn load_programs_with_sliced_rule() -> crate::load::types::Programs {
     use crate::load::interface::Load as _;
     use crate::load::service::LoadService;
     use crate::load::types::{LoadRequest, PackSource, RuleSource};
-    use ryo_plan::RuleRole;
+    use ryo_plan::lower::types::RuleRole;
     use ryo_relations::TermsService;
     use ryo_ryoql::{
         ParseService, QueryText, RuleText, SyntaxService, query_module_catalog_try_new,
@@ -416,7 +419,10 @@ fn load_programs_with_sliced_rule() -> crate::load::types::Programs {
     let planned1 = crate::load::service::planned_rule(&loaded.programs, RuleOrdinal::from(1_u32))
         .expect("rule 1 planned");
     assert!(
-        matches!(planned1.rule.slice, ryo_plan::RuleSlice::Sliced(_)),
+        matches!(
+            planned1.rule.slice,
+            ryo_plan::partition::types::RuleSlice::Sliced(_)
+        ),
         "expected rule 1 to be RuleSlice::Sliced, got slice={:?}, cut={:?}, scopes={:?}",
         planned1.rule.slice,
         planned1.rule.cut,
@@ -427,7 +433,7 @@ fn load_programs_with_sliced_rule() -> crate::load::types::Programs {
 
 #[test]
 fn file_slice_bindings_share_one_prepared_program_across_sibling_groups() {
-    use ryo_plan::{BindingSlice, WorkerRule};
+    use ryo_plan::lower::types::{BindingSlice, WorkerRule};
 
     let programs = load_programs_with_sliced_rule();
     let ord0 = RuleOrdinal::from(0_u32);

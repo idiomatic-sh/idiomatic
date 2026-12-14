@@ -55,8 +55,11 @@ use ryo_operators::{
     FileBuffers, HostedNumber, OperatorFault, PlanInputs, PlanNodeId, PreparedProgram, Resources,
     RuleOrdinal, Run, StepCount,
 };
-use ryo_plan::BindingNumber;
-use ryo_plan::{BindingSlice, Crossing, CrossingBound, Cut, RuleCut};
+use ryo_plan::lower::types::BindingNumber;
+use ryo_plan::{
+    lower::types::BindingSlice,
+    partition::types::{Crossing, CrossingBound, Cut, RuleCut},
+};
 use ryo_programs::{Bind, BindRequest, BoundPrograms, Programs};
 use ryo_programs::{BindEntry, BoundCrossing, BoundEmit, BoundRule, RuleReads};
 use ryo_relations::{

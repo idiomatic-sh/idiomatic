@@ -6,7 +6,7 @@ use super::types::{
 };
 use ryo_language::{ByteSlice, SourcePath};
 use ryo_operators::{FrontierPlace, RuleOrdinal};
-use ryo_plan::BindingNumber;
+use ryo_plan::lower::types::BindingNumber;
 use ryo_programs::{BoundPrograms, Programs};
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::{Intern, TextBytes, TextId, TextLookup};

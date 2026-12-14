@@ -5,7 +5,7 @@ use crate::cases::{
 };
 use crate::lower::interface::Lower as _;
 use crate::lower::types::{LowerRequest, PackPrograms, RuleContext, RuleId, WrittenText};
-use crate::{ArgKeyRef, GivenArgPresence, GivenArgs, PlanLoweringError};
+use crate::{ArgKeyRef, GivenArgPresence, GivenArgs, lower::types::PlanLoweringError};
 use instrumentation::Instruments as _;
 use ryo_operators::{
     AsOfBound, CaptureSeparator, ConstantEntry, ConstantEntryKey, ConstantRow, Direction,
@@ -491,8 +491,8 @@ fn expansion_uses_the_selected_capture_parser_for_source_matches() {
     use crate::cases::{TestEventLog, count_enters, count_leaves};
     use crate::expansion::service::calls;
     use crate::{
-        ArgumentsService, Expand as _, ExpandRequest, ExpansionService, OperatorsService,
-        ParsersService, TextOpsService,
+        ArgumentsService, ExpansionService, OperatorsService, ParsersService, TextOpsService,
+        expansion::interface::{Expand as _, ExpandRequest},
     };
     use ryo_operators::{OperatorCatalogService, OperatorItems};
     use ryo_relations::CatalogService;
@@ -553,8 +553,9 @@ fn expansion_uses_selected_readers_and_row_parser_on_success_and_refusal() {
     use crate::cases::{TestEventLog, count_enters, count_leaves};
     use crate::expansion::service::calls;
     use crate::{
-        ArgumentsService, Expand as _, ExpandRequest, ExpandedFailure, ExpansionService,
-        OperatorsService, ParsersService, TextOpsService,
+        ArgumentsService, ExpansionService, OperatorsService, ParsersService, TextOpsService,
+        expansion::interface::{Expand as _, ExpandRequest},
+        expansion::types::ExpandedFailure,
     };
     use ryo_operators::{OperatorCatalogService, OperatorItems};
     use ryo_relations::CatalogService;

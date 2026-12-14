@@ -19,7 +19,7 @@ use ryo_operators::{
     CompareService, FileBuffers, HostedNumber, KernelsService, OperatorCatalogService, RuleOrdinal,
     RunService, StopsService,
 };
-use ryo_plan::BindingSlice;
+use ryo_plan::lower::types::BindingSlice;
 use ryo_programs::BindService;
 use ryo_relations::{CatalogService, TermsService, cells::types::FileId};
 use ryo_table::{Count, RowCount, Shape, StoredRead as _, TableError, Tables};

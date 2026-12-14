@@ -1,6 +1,6 @@
 //! Determine which bindings need position words and which words require interning.
 
-use ryo_plan::BindingNumber;
+use ryo_plan::lower::types::BindingNumber;
 use ryo_tree::Presence;
 
 /// Determine which bindings need position words and which words require interning.

@@ -1,13 +1,13 @@
-//! The `judge` port adapter forwarding to `ryo_plan::Lower::judge`.
+//! The `judge` port adapter forwarding to `ryo_plan::lower::interface::Lower::judge`.
 
 use crate::outbound::judge::interface::JudgeOutboundPort;
 use crate::outbound::judge::types::JudgePoint;
 use instrumentation::Instruments;
-use ryo_plan::{JudgedQuery, Lower, PlanError};
+use ryo_plan::{lower::errors::PlanError, lower::interface::Lower, lower::types::JudgedQuery};
 use ryo_relations::description::types::KindVocabularies;
 use ryo_ryoql::CheckedQuery;
 
-/// Pass-through adapter bridging `ryo_plan::Lower::judge` to [`JudgeOutboundPort`].
+/// Pass-through adapter bridging `ryo_plan::lower::interface::Lower::judge` to [`JudgeOutboundPort`].
 ///
 /// The `validate.validate.judge` measuring point is emitted by the validator
 /// so every injected `JudgeOutboundPort` implementation records it once.

@@ -25,7 +25,7 @@ use ryo_operators::{
     OperatorFault, PlanInputs, RelationInput, RenderOutcome, RenderReason, RenderRequest,
     RenderRows, Resources, RunPhase, TextCarriage,
 };
-use ryo_plan::Cut;
+use ryo_plan::partition::types::Cut;
 use ryo_relations::{catalog::interface::Catalog, catalog::types::Relation, cells::types::FileId};
 use ryo_symbols::{Dictionary, Intern as _, Lookup as _, TextBytes, TextId};
 use ryo_table::{

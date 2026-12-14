@@ -5,8 +5,13 @@ use crate::fixtures::{Environment, service};
 use instrumentation::{Instruments, Off};
 use ryo_operators::RuleOrdinal;
 use ryo_plan::{
-    DeclaredShape, Lower as _, LowerRequest, LowerService, PackPrograms, PackRule, Plan, PlanError,
-    RuleContext, RuleId, RuleRole, WrittenText,
+    LowerService,
+    lower::errors::PlanError,
+    lower::interface::Lower as _,
+    lower::types::{
+        DeclaredShape, LowerRequest, PackPrograms, PackRule, Plan, RuleContext, RuleId, RuleRole,
+        WrittenText,
+    },
 };
 use ryo_relations::description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};

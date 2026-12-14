@@ -13,8 +13,11 @@ use ryo_operators::{
     RenderSyntaxArguments, RuleOrdinal, StepNumber, StepScope,
 };
 use ryo_plan::{
-    BaseAlias, BindingNumber, BindingSlice, Cut, GivenBase, PlannedRule, RelationSource, RuleCut,
-    RuleEmit, RuleSlice, WorkerRule,
+    lower::types::{
+        BaseAlias, BindingNumber, BindingSlice, GivenBase, PlannedRule, RelationSource, RuleEmit,
+        WorkerRule,
+    },
+    partition::types::{Cut, RuleCut, RuleSlice},
 };
 use ryo_relations::{
     CatalogService,
@@ -401,7 +404,7 @@ fn project_only_input_and_unclaimed_node_table_and_unsliced_refusal() {
 
 #[test]
 fn file_slice_accepts_sliced_project_catalog_relation_as_project_input() {
-    use ryo_plan::FileSlice;
+    use ryo_plan::partition::types::FileSlice;
 
     let ord = RuleOrdinal::from(0_u32);
     let b_slice = BindingNumber(Count::from(0_usize));

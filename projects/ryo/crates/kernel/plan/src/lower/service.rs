@@ -491,7 +491,7 @@ impl<E: LowerEnv> Lower for LowerService<E> {
 ///
 /// ```
 /// use ryo_operators::{PlanNodeId, StepNumber};
-/// use ryo_plan::{BindingNumber, lower::service::{node, step_nodes}};
+/// use ryo_plan::{lower::service::{node, step_nodes}, lower::types::BindingNumber};
 ///
 /// let first = BindingNumber(0.into());
 /// let second = BindingNumber(1.into());

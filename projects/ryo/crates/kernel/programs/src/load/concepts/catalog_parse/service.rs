@@ -7,7 +7,10 @@ use crate::load::constants::MISSING_QUERY_MESSAGE;
 use crate::load::types::{LinkedLanguage, LoadRequest, RuleRefusal, RuleSource};
 use ryo_operators::{ParameterName, PlanConstant, RuleOrdinal};
 use ryo_plan::{
-    DeclaredShape, PackPrograms, PackRule, PlanError, PlanLoweringError, RuleContext, WrittenText,
+    lower::errors::PlanError,
+    lower::types::{
+        DeclaredShape, PackPrograms, PackRule, PlanLoweringError, RuleContext, WrittenText,
+    },
 };
 use ryo_relations::description::types::RelationName;
 use ryo_ryoql::{QuerySourceId, QueryView, RuleProgram, RuleText, UnreadQuery};

@@ -3,7 +3,8 @@
 use instrumentation::Off;
 use ryo_operators::StepScope;
 use ryo_plan::{
-    BindingNumber, BindingSlice, Plan, RelationSource, RuleCut, RuleEmit, RuleSlice, WorkerRule,
+    lower::types::{BindingNumber, BindingSlice, Plan, RelationSource, RuleEmit, WorkerRule},
+    partition::types::{RuleCut, RuleSlice},
 };
 use ryo_replay::{OracleChecks, ReplayError};
 use ryo_table::Count;

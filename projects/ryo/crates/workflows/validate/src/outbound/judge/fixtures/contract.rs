@@ -2,7 +2,7 @@
 
 use super::super::interface::JudgeOutboundPort;
 use super::fake::{checked_query_from, sample_checked_query};
-use ryo_plan::PlanError;
+use ryo_plan::lower::errors::PlanError;
 use ryo_relations::description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName};
 use ryo_ryoql::{StepIdentified, StepName, StepSpelling};
 

@@ -25,7 +25,7 @@ use crate::screen::types::{
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
 use ryo_operators::Comparator;
-use ryo_plan::BindingNumber;
+use ryo_plan::lower::types::BindingNumber;
 use ryo_symbols::TextId;
 use ryo_table::{
     CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, DirectSlice, Position, RowCount,

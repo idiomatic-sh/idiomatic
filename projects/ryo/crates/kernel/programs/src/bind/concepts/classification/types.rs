@@ -4,7 +4,10 @@ use crate::bind::concepts::merge::types::BindingSlot;
 use crate::bind::types::{BoundCrossing, InputSource, TreeNeed};
 use crate::load::types::CompactCatalog;
 use ryo_operators::{HostedNumber, RelationInput, RuleOrdinal, StepNumber};
-use ryo_plan::{BindingNumber, PlanEmit, RuleCut, WorkerRule};
+use ryo_plan::{
+    lower::types::{BindingNumber, PlanEmit, WorkerRule},
+    partition::types::RuleCut,
+};
 use ryo_relations::{
     catalog::types::{FactForm, Relation, RowScope, TreeReading},
     description::types::RelationName,

@@ -17,10 +17,15 @@ use ryo_operators::{
 };
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    BindingNumber, BindingSlice, DeclaredShape, EmitSubject, JudgedQuery, Lower, LowerParts,
-    LowerRequest, LowerService, PackPrograms, Plan, PlanEmit, PlanError, PlanRelation, PlannedRule,
-    RelationSource, RuleCut, RuleEmit, RuleId, RuleRole, RuleSlice, StepNodes, UnplannedRule,
-    WorkerRule, WrittenText,
+    LowerParts, LowerService,
+    lower::errors::PlanError,
+    lower::interface::Lower,
+    lower::types::{
+        BindingNumber, BindingSlice, DeclaredShape, EmitSubject, JudgedQuery, LowerRequest,
+        PackPrograms, Plan, PlanEmit, PlanRelation, PlannedRule, RelationSource, RuleEmit, RuleId,
+        RuleRole, StepNodes, UnplannedRule, WorkerRule, WrittenText,
+    },
+    partition::types::{RuleCut, RuleSlice},
 };
 use ryo_relations::{
     CatalogService, DescriptionService, TermsService,

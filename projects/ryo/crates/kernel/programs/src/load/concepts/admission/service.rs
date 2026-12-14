@@ -10,8 +10,11 @@ use ryo_operators::{
     HostedNumber, OperatorCall, RelationInput, RuleOrdinal, StepNumber, StepScope,
 };
 use ryo_plan::{
-    BindingNumber, BindingSlice, Plan, PlanEmit, PlanError, RelationSource, RuleEmit, RuleRole,
-    RuleSlice, WorkerRule,
+    lower::errors::PlanError,
+    lower::types::{
+        BindingNumber, BindingSlice, Plan, PlanEmit, RelationSource, RuleEmit, RuleRole, WorkerRule,
+    },
+    partition::types::RuleSlice,
 };
 use ryo_relations::{
     CatalogService,

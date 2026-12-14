@@ -33,8 +33,8 @@ use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    ExpansionService, KindCheckService, LowerEnv, LowerParts, LowerService, RuleId, RuleRole,
-    TypingService, WrittenText,
+    ExpansionService, KindCheckService, LowerEnv, LowerParts, LowerService, TypingService,
+    lower::types::{RuleId, RuleRole, WrittenText},
 };
 use ryo_programs::ProgramSnapshots as _;
 use ryo_programs::{
@@ -466,8 +466,13 @@ fn project_and_file_inputs_have_distinct_programs() {
                 descriptor,
                 ryo_programs::program_cut(&item.programs, ordinal)
             ),
-            ("cross_file", ryo_plan::RuleCut::ProjectOnly)
-                | ("filesystem.line-count", ryo_plan::RuleCut::FileLocal)
+            (
+                "cross_file",
+                ryo_plan::partition::types::RuleCut::ProjectOnly
+            ) | (
+                "filesystem.line-count",
+                ryo_plan::partition::types::RuleCut::FileLocal
+            )
         ));
     }
 }

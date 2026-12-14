@@ -5,9 +5,14 @@ use ryo_operators::{
     LogicalProgram, OperatorFault, PlanNodeId, Prepare, PreparedProgram, RuleOrdinal, StepNumber,
 };
 use ryo_plan::{
-    BindingNumber, BindingSlice, ContextObservation, EmitSubject, JudgedQuery, Lower, LowerRequest,
-    ObservationProducer, Plan, PlanEmit, PlanError, PlannedRule, RuleCut, RuleEmit, RuleId,
-    RuleRole, RuleSlice, StepNodes, UnplannedRule, WorkerRule, WrittenText,
+    lower::errors::PlanError,
+    lower::interface::Lower,
+    lower::types::{
+        BindingNumber, BindingSlice, ContextObservation, EmitSubject, JudgedQuery, LowerRequest,
+        ObservationProducer, Plan, PlanEmit, PlannedRule, RuleEmit, RuleId, RuleRole, StepNodes,
+        UnplannedRule, WorkerRule, WrittenText,
+    },
+    partition::types::{RuleCut, RuleSlice},
 };
 use ryo_programs::bind::service::{BindEnv, BindService};
 use ryo_programs::load::service::{LoadEnv, LoadService, symbols};

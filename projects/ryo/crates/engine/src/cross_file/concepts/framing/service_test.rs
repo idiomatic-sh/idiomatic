@@ -22,7 +22,8 @@ use ryo_operators::{
     HostedNumber, PlanNodeId, PreparedProgram, RelationInput, RuleOrdinal, StepNumber,
 };
 use ryo_plan::{
-    BindingSlice, EmitSubject, Plan, PlanEmit, PlannedRule, RuleCut, RuleEmit, RuleSlice,
+    lower::types::{BindingSlice, EmitSubject, Plan, PlanEmit, PlannedRule, RuleEmit},
+    partition::types::{RuleCut, RuleSlice},
 };
 use ryo_programs::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,

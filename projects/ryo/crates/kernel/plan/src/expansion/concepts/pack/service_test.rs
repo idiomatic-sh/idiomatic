@@ -36,7 +36,7 @@ fn expand_pack_inner_expands_rule_and_records_emitted_step() {
     let expanded = owner.expand(request);
     assert_eq!(count_enters(&log.events(), point), 1);
     assert_eq!(count_leaves(&log.events(), point), 1);
-    let crate::RuleEmit::Written(emit) = &expanded.rules[0].emit else {
+    let crate::lower::types::RuleEmit::Written(emit) = &expanded.rules[0].emit else {
         panic!("missing written output")
     };
     assert_eq!(u32::from(emit.subject_column), 1);

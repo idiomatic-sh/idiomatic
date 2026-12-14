@@ -4,7 +4,7 @@ use crate::scan::concepts::file_relations::types::CatalogSnapshot;
 use crate::scan::concepts::file_visit::types::PreparedGroup;
 use crate::scan::types::{BindingLayout, ScanFile};
 use crate::screen::types::Verdict;
-use ryo_plan::BindingNumber;
+use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::description::types::LanguageName;
 use ryo_table::Count;
 

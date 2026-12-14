@@ -8,7 +8,7 @@ use crate::screen::concepts::evaluate::types::{BitWord, WitnessBitMask};
 use crate::screen::concepts::position_set::interface::PositionSet as _;
 use crate::screen::concepts::proved_nodes::interface::ProvedNodes as _;
 use crate::screen::concepts::screen_results::interface::ScreenResults as _;
-use ryo_plan::BindingNumber;
+use ryo_plan::lower::types::BindingNumber;
 use ryo_table::{Count, Position};
 
 fn assert_send_sync<T>()

@@ -6,7 +6,7 @@ use instrumentation::Instruments;
 use ryo_engine::AnswerWords;
 use ryo_language::FilePath;
 use ryo_operators::StepNumber;
-use ryo_plan::{EmitSubject, PlanEmit, RuleId, WrittenText};
+use ryo_plan::lower::types::{EmitSubject, PlanEmit, RuleId, WrittenText};
 use ryo_query::domain::decode::service::{
     append_cross_file_extras, decode_empty_answer, decode_rows_answer, decode_syntax_rejected,
     project_rows,

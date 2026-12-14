@@ -3,7 +3,7 @@
 use super::super::super::interface::JudgeOutboundPort as _;
 use super::super::contract::check;
 use super::{JudgeFake, sample_checked_query};
-use ryo_plan::PlanError;
+use ryo_plan::lower::errors::PlanError;
 use ryo_relations::description::types::KindVocabularies;
 use ryo_ryoql::{StepIdentified, StepName, StepSpelling};
 

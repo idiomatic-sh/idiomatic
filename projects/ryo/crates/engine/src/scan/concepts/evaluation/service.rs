@@ -1325,20 +1325,20 @@ fn activate_surviving_prefix_roots<S, H, P, O, I>(
             continue;
         };
         match ryo_programs::bound_cut(&group.bound, binding_num) {
-            ryo_plan::RuleCut::FileLocal => {
+            ryo_plan::partition::types::RuleCut::FileLocal => {
                 if verdict == Verdict::ExactCandidate && spec.layout == BindingLayout::NoneNeeded {
                     continue;
                 }
                 let root = ryo_programs::bound_emit(&group.bound, binding_num).node;
                 ryo_operators::prefix::activate_root(&mut worker_group.buffers, plan, root);
             }
-            ryo_plan::RuleCut::Split(cut) => {
+            ryo_plan::partition::types::RuleCut::Split(cut) => {
                 for crossing in &cut.crossing {
                     let root = ryo_programs::node(&group.bound, binding_num, crossing.step);
                     ryo_operators::prefix::activate_root(&mut worker_group.buffers, plan, root);
                 }
             }
-            ryo_plan::RuleCut::ProjectOnly => {}
+            ryo_plan::partition::types::RuleCut::ProjectOnly => {}
         }
     }
 }

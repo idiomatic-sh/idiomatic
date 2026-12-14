@@ -45,7 +45,10 @@ use ryo_language::{
     WalkError,
 };
 use ryo_operators::{HostedNumber, PreparedProgram, RuleOrdinal};
-use ryo_plan::{BindingNumber, BindingSlice, RuleCut};
+use ryo_plan::{
+    lower::types::{BindingNumber, BindingSlice},
+    partition::types::RuleCut,
+};
 use ryo_programs::{
     Bind, BindEntry, BindRequest, BoundEmit, BoundPrograms, BoundRule, InputSource, Programs,
     RuleReads,

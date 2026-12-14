@@ -40,7 +40,10 @@ fn check_conditions_accepts_text_equality_and_refuses_kind_mismatch() {
     let err = owner
         .check_conditions(&bad_state, &bad_select.filters, &fields, &[], &[])
         .expect_err("kind mismatch");
-    assert!(matches!(err, crate::TypingError::KindMismatch { .. }));
+    assert!(matches!(
+        err,
+        crate::typing::errors::TypingError::KindMismatch { .. }
+    ));
     assert_eq!(crate::cases::count_enters(&log.events(), point), 2);
     assert_eq!(crate::cases::count_leaves(&log.events(), point), 2);
 }
@@ -68,8 +71,8 @@ emit n subject file key(span);"#,
         panic!("expected function")
     };
     let fields = [open_col(ArgWord("kind".to_owned()), CellKind::Symbol)];
-    let missing = crate::TypingError::UnknownColumn {
-        name: crate::WrittenText::from("kind".to_owned()),
+    let missing = crate::typing::errors::TypingError::UnknownColumn {
+        name: crate::lower::types::WrittenText::from("kind".to_owned()),
         span: state.span,
     };
     assert_eq!(

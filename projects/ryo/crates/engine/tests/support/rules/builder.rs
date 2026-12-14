@@ -10,8 +10,12 @@ use ryo_operators::{
     StepScope, SubjectScope,
 };
 use ryo_plan::{
-    BindingNumber, BindingSlice, Crossing, CrossingBound, Cut, EmitSubject, Lower as _, NodeDemand,
-    Plan, PlanEmit, PlanRelation, PlannedRule, RuleCut, RuleEmit, RuleSlice, WorkerRule,
+    lower::interface::Lower as _,
+    lower::types::{
+        BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
+        RuleEmit, WorkerRule,
+    },
+    partition::types::{Crossing, CrossingBound, Cut, NodeDemand, RuleCut, RuleSlice},
 };
 use ryo_programs::Programs;
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
@@ -235,7 +239,7 @@ pub(crate) fn build_parent_edge_child_field_rule() -> PlannedRule {
 /// `["span", "file", "name", "id"]` with a `CrossingKey` on crossing output column 2 (`name`, raw col 1).
 pub(crate) fn build_reordered_fact_keyed_split_rule() -> PlannedRule {
     use crate::program_builder::{base, catalog_shape};
-    use ryo_plan::{CrossingKey, KeyBytes};
+    use ryo_plan::partition::types::{CrossingKey, KeyBytes};
     use ryo_relations::catalog::types::Relation;
     use ryo_table::{CellKind, ShapeColumn};
 
@@ -520,7 +524,7 @@ pub(crate) fn build_host_join_programs(host_shape: Shape, kind_names: &[&str]) -
         AliasName, CountMark, HostedNumber, ProbeMark, RowCondition, SelectArguments, SelectItem,
         SelectSource, SelectedColumns, SharedItems,
     };
-    use ryo_plan::RelationSource;
+    use ryo_plan::lower::types::RelationSource;
     use ryo_relations::{catalog::types::Relation, description::types::RelationName};
 
     let relations = [

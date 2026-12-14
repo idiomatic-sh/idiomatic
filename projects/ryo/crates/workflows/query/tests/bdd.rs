@@ -25,12 +25,16 @@ use ryo_operators::{
 use ryo_plan::PartitionService;
 use ryo_plan::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
-use ryo_plan::{
-    BindingNumber, BindingSlice, EmitSubject, Lower as _, LowerService, Plan, PlanEmit,
-    PlanRelation, PlannedRule, RelationSource, RuleCut, RuleEmit, RuleId, RuleSlice, WorkerRule,
-    WrittenText,
-};
 use ryo_plan::{LowerEnv, LowerParts};
+use ryo_plan::{
+    LowerService,
+    lower::interface::Lower as _,
+    lower::types::{
+        BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
+        RelationSource, RuleEmit, RuleId, WorkerRule, WrittenText,
+    },
+    partition::types::{RuleCut, RuleSlice},
+};
 use ryo_programs::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
     LoadedRules, RefusedRule, RuleCoverage, RuleRefusal, programs,

@@ -75,7 +75,7 @@ pub enum PlanLoweringError {
     Unread(WrittenText),
 }
 
-/// Text as written in a query, quoted in a refusal or validated into a [`crate::RuleId`].
+/// Text as written in a query, quoted in a refusal or validated into a [`crate::lower::types::RuleId`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct WrittenText(String);
 

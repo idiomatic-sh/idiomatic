@@ -44,7 +44,7 @@ use core::fmt;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use ryo_language::SourcePath;
 use ryo_operators::{FileBuffers, NodeTable, OperatorCatalog, Run};
-use ryo_plan::RuleCut;
+use ryo_plan::partition::types::RuleCut;
 use ryo_relations::catalog::interface::Catalog;
 use ryo_table::{CellWord, Count, PackTables, StoreFactory, StoredRead as _, Tables, WorkerShare};
 use ryo_tree::{Line, LineColumn, Locate};

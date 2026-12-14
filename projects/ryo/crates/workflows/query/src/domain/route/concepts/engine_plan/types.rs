@@ -8,7 +8,7 @@ use ryo_engine::{
 };
 use ryo_language::LanguageBuild;
 use ryo_operators::RuleOrdinal;
-use ryo_plan::{ContextObservation, RuleId};
+use ryo_plan::lower::types::{ContextObservation, RuleId};
 use ryo_programs::{LinkedLanguage, Parameter};
 use ryo_relations::description::types::{HostedRelation, LanguageName};
 use ryo_ryoql::{QueryModuleCatalog, RuleText};

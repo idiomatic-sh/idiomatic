@@ -1,7 +1,7 @@
 //! Refusal errors retained per rule across load and bind.
 
 use ryo_operators::OperatorFault;
-use ryo_plan::PlanError;
+use ryo_plan::lower::errors::PlanError;
 use ryo_relations::description::types::RelationName;
 use ryo_ryoql::UnreadFragment;
 

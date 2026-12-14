@@ -25,7 +25,7 @@ use crate::subject::{
 use crate::walk_fixture::{FIELD_NAME, KIND_CALL, KIND_FUNC, KIND_ROOT};
 use instrumentation::Off;
 use ryo_operators::RuleOrdinal;
-use ryo_plan::BindingNumber;
+use ryo_plan::lower::types::BindingNumber;
 use ryo_programs::Programs;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};

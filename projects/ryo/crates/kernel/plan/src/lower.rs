@@ -6,7 +6,7 @@ pub(crate) mod constants;
 pub mod errors;
 #[cfg(test)]
 mod errors_test;
-/// Public [`crate::Lower`] trait.
+/// Public [`crate::lower::interface::Lower`] trait.
 pub mod interface;
 mod schema;
 #[cfg(test)]

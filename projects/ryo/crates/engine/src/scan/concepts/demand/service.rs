@@ -18,7 +18,7 @@ use crate::screen::concepts::screen_plan::interface::ScreenPlan as _;
 use rustc_hash::FxHashMap;
 use ryo_language::FileRelation;
 use ryo_operators::{ColumnSet, Demand};
-use ryo_plan::{BindingNumber, RuleCut};
+use ryo_plan::{lower::types::BindingNumber, partition::types::RuleCut};
 use ryo_programs::TreeNeed;
 use ryo_programs::{BoundPrograms, InputSource};
 use ryo_relations::catalog::types::Relation;

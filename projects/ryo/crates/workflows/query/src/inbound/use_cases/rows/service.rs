@@ -12,7 +12,7 @@ use crate::outbound::query_headings::interface::QueryHeadingsPort;
 use crate::outbound::query_headings::types::{Heading, Message};
 use instrumentation::Instruments;
 use ryo_language::{GivenProjectInventory, ProjectSearchScope};
-use ryo_plan::{RuleId, WrittenText};
+use ryo_plan::lower::types::{RuleId, WrittenText};
 use ryo_ryoql::RyoQlQuery;
 use ryo_table::ColumnName;
 use std::collections::BTreeMap;

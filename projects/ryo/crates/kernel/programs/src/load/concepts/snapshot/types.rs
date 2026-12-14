@@ -5,7 +5,10 @@ use ryo_operators::{
     HostedNumber, OperatorCall, PlanNodeId, PreparedRestoreFault, PreparedSnapshot, RuleOrdinal,
     StepScope,
 };
-use ryo_plan::{BindingNumber, PlanEmit, PlanRelation, RuleCut, RuleEmit, RuleSlice};
+use ryo_plan::{
+    lower::types::{BindingNumber, PlanEmit, PlanRelation, RuleEmit},
+    partition::types::{RuleCut, RuleSlice},
+};
 use ryo_symbols::TextId;
 use ryo_symbols::intern::types::{DictionaryRestoreFault, DictionarySnapshot};
 use ryo_table::Count;

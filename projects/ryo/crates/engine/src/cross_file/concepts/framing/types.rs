@@ -19,7 +19,7 @@ use ryo_language::{FilePath, SourcePath};
 use ryo_operators::{
     FileBuffers, HostedNumber, InputNumber, PlanNodeId, PreparedProgram, RelationInput, RuleOrdinal,
 };
-use ryo_plan::RuleCut;
+use ryo_plan::partition::types::RuleCut;
 use ryo_programs::{BoundEmit, Programs};
 use ryo_relations::{catalog::types::Relation, cells::types::FileId};
 use ryo_symbols::{Dictionary, FrozenDictionary};

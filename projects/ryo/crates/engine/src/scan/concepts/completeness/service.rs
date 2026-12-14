@@ -436,7 +436,7 @@ impl<I: instrumentation::Instruments> CoverageService<I> {
         key: GroupKey,
         layout: BindingLayout,
         group: &crate::scan::concepts::file_visit::types::PreparedGroup,
-        binding_num: ryo_plan::BindingNumber,
+        binding_num: ryo_plan::lower::types::BindingNumber,
         loop_ctx: &RuleLoopContext<'_, S, P, O>,
     ) -> Vec<PartialRead>
     where

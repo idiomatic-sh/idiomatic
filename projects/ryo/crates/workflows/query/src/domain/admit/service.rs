@@ -14,7 +14,10 @@ use ryo_operators::{
     ConstantEntry, ConstantEntryKey, LiteralText, PlanConstant, PlanNumber, RuleOrdinal,
     WholeNumber,
 };
-use ryo_plan::{ContextObservation, ObservationProducer, PlanError, RuleId};
+use ryo_plan::{
+    lower::errors::PlanError,
+    lower::types::{ContextObservation, ObservationProducer, RuleId},
+};
 use ryo_programs::RuleRefusal;
 use ryo_relations::description::types::{HostKind, HostedRelation};
 use ryo_ryoql::syntax::service::modules;

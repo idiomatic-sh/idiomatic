@@ -26,7 +26,7 @@ use crate::scan::errors::FileRefusal;
 use crate::scan::types::{BindingLayout, ScanFile};
 use crate::screen::types::Verdict;
 use rustc_hash::FxHashSet;
-use ryo_plan::BindingNumber;
+use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::{
     catalog::types::{FactForm, Relation, RowScope},
     description::types::RelationName,

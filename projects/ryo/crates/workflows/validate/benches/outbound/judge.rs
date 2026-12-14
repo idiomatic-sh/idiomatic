@@ -5,7 +5,7 @@ use crate::inbound::use_cases::validate::{
     matches_rows,
 };
 use instrumentation::Instruments;
-use ryo_plan::{JudgedQuery, LowerService, PlanError};
+use ryo_plan::{LowerService, lower::errors::PlanError, lower::types::JudgedQuery};
 use ryo_relations::description::types::KindVocabularies;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::{Check as _, CheckedQuery};

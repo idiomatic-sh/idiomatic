@@ -5,7 +5,7 @@ use crate::outbound::corpus::memory::{
 };
 use instrumentation::Instruments;
 use ryo_language::FilePath;
-use ryo_plan::{RuleId, WrittenText};
+use ryo_plan::lower::types::{RuleId, WrittenText};
 use ryo_programs::RuleRefusal;
 use ryo_query::domain::admit::service::{
     assign_rule_ordinals, classify_rule_refusal, parameter_value_to_constant,

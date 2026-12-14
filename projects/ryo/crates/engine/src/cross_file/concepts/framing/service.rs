@@ -30,7 +30,7 @@ use ryo_language::FilePath;
 use ryo_operators::{
     FileBuffers, HostedNumber, OperatorCatalog, PlanNodeId, RelationInput, RuleOrdinal,
 };
-use ryo_plan::RuleCut;
+use ryo_plan::partition::types::RuleCut;
 use ryo_programs::{BoundEmit, Programs};
 use ryo_relations::{
     RelationsItem as _,

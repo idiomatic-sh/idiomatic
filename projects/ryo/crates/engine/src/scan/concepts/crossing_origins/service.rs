@@ -8,7 +8,10 @@ use super::types::{
 };
 use crate::scan::constants::{NODE_COL_CHILD_BYTES, NODE_COL_ID_BYTES};
 use rustc_hash::FxHashSet;
-use ryo_plan::{BindingNumber, Crossing, CrossingBound, CrossingKey, NodeDemand, RuleCut};
+use ryo_plan::{
+    lower::types::BindingNumber,
+    partition::types::{Crossing, CrossingBound, CrossingKey, NodeDemand, RuleCut},
+};
 use ryo_programs::{BoundKey, BoundPrograms};
 use ryo_relations::catalog::types::NodeExtent;
 use ryo_table::{

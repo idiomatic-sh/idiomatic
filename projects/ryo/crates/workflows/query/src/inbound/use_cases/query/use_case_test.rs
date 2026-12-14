@@ -48,7 +48,7 @@ use ryo_engine::{
     ScanFile, ScanInputs, ScanResult, ScanWorkers,
 };
 use ryo_language::{FilePath, FileProject, SymbolTableService};
-use ryo_plan::WrittenText;
+use ryo_plan::lower::types::WrittenText;
 use ryo_programs::programs;
 use ryo_relations::{
     catalog::types::Relation,

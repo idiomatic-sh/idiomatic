@@ -11,7 +11,11 @@ use ryo_plan::lower::service::{LowerEnv, LowerParts, LowerService};
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
-use ryo_plan::{PlanError, PlanLoweringError, RuleCut, RuleId, RuleRole, WrittenText};
+use ryo_plan::{
+    lower::errors::PlanError,
+    lower::types::{PlanLoweringError, RuleId, RuleRole, WrittenText},
+    partition::types::RuleCut,
+};
 use ryo_programs::load::service::{LoadEnv, LoadService};
 use ryo_programs::{
     LoadedRules, ProgramSnapshots as _, ProgramsSnapshotFault, RuleRefusal, bases, program_cut,

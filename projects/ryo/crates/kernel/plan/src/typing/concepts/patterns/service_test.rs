@@ -49,7 +49,10 @@ fn type_replace_accepts_valid_regex_and_refuses_invalid_regex() {
     let err = owner
         .type_replace(&bad_state, &bad.linked.steps[1].name, bad_call)
         .expect_err("invalid regex");
-    assert!(matches!(err, crate::TypingError::InvalidRegex { .. }));
+    assert!(matches!(
+        err,
+        crate::typing::errors::TypingError::InvalidRegex { .. }
+    ));
     assert_eq!(crate::cases::count_enters(&log.events(), point), 2);
     assert_eq!(crate::cases::count_leaves(&log.events(), point), 2);
 }

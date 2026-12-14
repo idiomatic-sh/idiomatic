@@ -31,8 +31,8 @@ use ryo_operators::{
     SourceAlias, StepNumber, StepScope, SubjectScope,
 };
 use ryo_plan::{
-    Crossing, CrossingBound, Cut, EmitSubject, NodeDemand, Plan, PlanEmit, PlannedRule, RuleCut,
-    RuleEmit, RuleSlice,
+    lower::types::{EmitSubject, Plan, PlanEmit, PlannedRule, RuleEmit},
+    partition::types::{Crossing, CrossingBound, Cut, NodeDemand, RuleCut, RuleSlice},
 };
 use ryo_programs::Programs;
 use ryo_relations::{catalog::types::Relation, cells::types::FileId};

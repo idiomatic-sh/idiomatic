@@ -5,7 +5,9 @@ use crate::fixtures::{Environment, service};
 use crate::suites::kind_check::{PrepSyntaxEnv, expected_lines, load_inputs};
 use instrumentation::{Instruments, Off};
 use ryo_operators::OperatorCatalogService;
-use ryo_plan::{JudgedQuery, Lower as _, LowerService, PlanError};
+use ryo_plan::{
+    LowerService, lower::errors::PlanError, lower::interface::Lower as _, lower::types::JudgedQuery,
+};
 use ryo_relations::{CatalogService, description::types::KindVocabularies};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::syntax::service::{query_module_catalog_try_new, with_modules};
@@ -161,7 +163,8 @@ impl<I: Instruments> ReplayCase<I> for CheckTypingReplay {
     );
     type Expected = Vec<String>;
     type Output<'a>
-        = Vec<Result<ryo_plan::TypedQuery, Box<ryo_plan::LocatedFault>>>
+        =
+        Vec<Result<ryo_plan::typing::types::TypedQuery, Box<ryo_plan::typing::types::LocatedFault>>>
     where
         I: 'a;
 
@@ -191,7 +194,7 @@ impl<I: Instruments> ReplayCase<I> for CheckTypingReplay {
     }
 
     fn run((service, queries): &mut Self::Prepared) -> Self::Output<'_> {
-        use ryo_plan::Typing as _;
+        use ryo_plan::typing::interface::Typing as _;
         queries.iter().map(|query| service.check(query)).collect()
     }
 
@@ -265,7 +268,10 @@ fn verify_typed(
     label: &str,
     prefix: &str,
     expected: &[String],
-    actual: &Result<ryo_plan::TypedQuery, Box<ryo_plan::LocatedFault>>,
+    actual: &Result<
+        ryo_plan::typing::types::TypedQuery,
+        Box<ryo_plan::typing::types::LocatedFault>,
+    >,
     checks: &mut OracleChecks,
 ) {
     let row = match actual {
@@ -292,7 +298,8 @@ pub(crate) struct SelectTypesReplay;
 impl ReplayCase<ryo_replay::RecordingKit> for SelectTypesReplay {
     const OPERATION: OperationId = OperationId::new("plan.typing.select");
     type Prepared = TypedControl;
-    type Output<'a> = Result<ryo_plan::TypedQuery, Box<ryo_plan::LocatedFault>>;
+    type Output<'a> =
+        Result<ryo_plan::typing::types::TypedQuery, Box<ryo_plan::typing::types::LocatedFault>>;
     type Expected = Vec<String>;
     fn prepare(
         capture: &Capture,
@@ -306,7 +313,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for SelectTypesReplay {
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        use ryo_plan::Typing as _;
+        use ryo_plan::typing::interface::Typing as _;
         state.service.check(&state.query)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -323,7 +330,8 @@ pub(crate) struct CallTypesReplay;
 impl ReplayCase<ryo_replay::RecordingKit> for CallTypesReplay {
     const OPERATION: OperationId = OperationId::new("plan.typing.call");
     type Prepared = TypedControl;
-    type Output<'a> = Result<ryo_plan::TypedQuery, Box<ryo_plan::LocatedFault>>;
+    type Output<'a> =
+        Result<ryo_plan::typing::types::TypedQuery, Box<ryo_plan::typing::types::LocatedFault>>;
     type Expected = Vec<String>;
     fn prepare(
         capture: &Capture,
@@ -337,7 +345,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for CallTypesReplay {
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        use ryo_plan::Typing as _;
+        use ryo_plan::typing::interface::Typing as _;
         state.service.check(&state.query)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -354,7 +362,8 @@ pub(crate) struct ConditionTypesReplay;
 impl ReplayCase<ryo_replay::RecordingKit> for ConditionTypesReplay {
     const OPERATION: OperationId = OperationId::new("plan.typing.condition");
     type Prepared = TypedControl;
-    type Output<'a> = Result<ryo_plan::TypedQuery, Box<ryo_plan::LocatedFault>>;
+    type Output<'a> =
+        Result<ryo_plan::typing::types::TypedQuery, Box<ryo_plan::typing::types::LocatedFault>>;
     type Expected = Vec<String>;
     fn prepare(
         capture: &Capture,
@@ -368,7 +377,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for ConditionTypesReplay {
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        use ryo_plan::Typing as _;
+        use ryo_plan::typing::interface::Typing as _;
         state.service.check(&state.query)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -376,7 +385,12 @@ impl ReplayCase<ryo_replay::RecordingKit> for ConditionTypesReplay {
         Self::Prepared: 'a,
     {
         let row = match actual {
-            Err(fault) if matches!(fault.error, ryo_plan::TypingError::KindMismatch { .. }) => {
+            Err(fault)
+                if matches!(
+                    fault.error,
+                    ryo_plan::typing::errors::TypingError::KindMismatch { .. }
+                ) =>
+            {
                 String::from("TYPED-CONDITION\trefusal=KindMismatch")
             }
             Err(fault) => format!("unexpected refusal: {}", fault.error),
@@ -392,7 +406,8 @@ pub(crate) struct SourceTypesReplay;
 impl ReplayCase<ryo_replay::RecordingKit> for SourceTypesReplay {
     const OPERATION: OperationId = OperationId::new("plan.typing.source");
     type Prepared = TypedControl;
-    type Output<'a> = Result<ryo_plan::TypedQuery, Box<ryo_plan::LocatedFault>>;
+    type Output<'a> =
+        Result<ryo_plan::typing::types::TypedQuery, Box<ryo_plan::typing::types::LocatedFault>>;
     type Expected = Vec<String>;
     fn prepare(
         capture: &Capture,
@@ -406,7 +421,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for SourceTypesReplay {
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        use ryo_plan::Typing as _;
+        use ryo_plan::typing::interface::Typing as _;
         state.service.check(&state.query)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -429,7 +444,8 @@ pub(crate) struct OutputChecksReplay;
 impl ReplayCase<ryo_replay::RecordingKit> for OutputChecksReplay {
     const OPERATION: OperationId = OperationId::new("plan.typing.headings");
     type Prepared = TypedControl;
-    type Output<'a> = Result<ryo_plan::TypedQuery, Box<ryo_plan::LocatedFault>>;
+    type Output<'a> =
+        Result<ryo_plan::typing::types::TypedQuery, Box<ryo_plan::typing::types::LocatedFault>>;
     type Expected = Vec<String>;
     fn prepare(
         capture: &Capture,
@@ -443,7 +459,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for OutputChecksReplay {
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        use ryo_plan::Typing as _;
+        use ryo_plan::typing::interface::Typing as _;
         state.service.check(&state.query)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -466,7 +482,8 @@ pub(crate) struct ReshapeTypesReplay;
 impl ReplayCase<ryo_replay::RecordingKit> for ReshapeTypesReplay {
     const OPERATION: OperationId = OperationId::new("plan.typing.reshape");
     type Prepared = TypedControl;
-    type Output<'a> = Result<ryo_plan::TypedQuery, Box<ryo_plan::LocatedFault>>;
+    type Output<'a> =
+        Result<ryo_plan::typing::types::TypedQuery, Box<ryo_plan::typing::types::LocatedFault>>;
     type Expected = Vec<String>;
     fn prepare(
         capture: &Capture,
@@ -480,7 +497,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for ReshapeTypesReplay {
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        use ryo_plan::Typing as _;
+        use ryo_plan::typing::interface::Typing as _;
         state.service.check(&state.query)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -503,7 +520,8 @@ pub(crate) struct BoundsTypesReplay;
 impl ReplayCase<ryo_replay::RecordingKit> for BoundsTypesReplay {
     const OPERATION: OperationId = OperationId::new("plan.typing.bounds");
     type Prepared = TypedControl;
-    type Output<'a> = Result<ryo_plan::TypedQuery, Box<ryo_plan::LocatedFault>>;
+    type Output<'a> =
+        Result<ryo_plan::typing::types::TypedQuery, Box<ryo_plan::typing::types::LocatedFault>>;
     type Expected = Vec<String>;
     fn prepare(
         capture: &Capture,
@@ -517,7 +535,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for BoundsTypesReplay {
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        use ryo_plan::Typing as _;
+        use ryo_plan::typing::interface::Typing as _;
         state.service.check(&state.query)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -534,7 +552,8 @@ pub(crate) struct AxisTypesReplay;
 impl ReplayCase<ryo_replay::RecordingKit> for AxisTypesReplay {
     const OPERATION: OperationId = OperationId::new("plan.typing.axis");
     type Prepared = TypedControl;
-    type Output<'a> = Result<ryo_plan::TypedQuery, Box<ryo_plan::LocatedFault>>;
+    type Output<'a> =
+        Result<ryo_plan::typing::types::TypedQuery, Box<ryo_plan::typing::types::LocatedFault>>;
     type Expected = Vec<String>;
     fn prepare(
         capture: &Capture,
@@ -548,7 +567,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for AxisTypesReplay {
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        use ryo_plan::Typing as _;
+        use ryo_plan::typing::interface::Typing as _;
         state.service.check(&state.query)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -565,7 +584,8 @@ pub(crate) struct ReplaceTypesReplay;
 impl ReplayCase<ryo_replay::RecordingKit> for ReplaceTypesReplay {
     const OPERATION: OperationId = OperationId::new("plan.typing.replace");
     type Prepared = TypedControl;
-    type Output<'a> = Result<ryo_plan::TypedQuery, Box<ryo_plan::LocatedFault>>;
+    type Output<'a> =
+        Result<ryo_plan::typing::types::TypedQuery, Box<ryo_plan::typing::types::LocatedFault>>;
     type Expected = Vec<String>;
     fn prepare(
         capture: &Capture,
@@ -579,7 +599,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for ReplaceTypesReplay {
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        use ryo_plan::Typing as _;
+        use ryo_plan::typing::interface::Typing as _;
         state.service.check(&state.query)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)

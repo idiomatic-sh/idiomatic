@@ -22,8 +22,13 @@ use ryo_operators::{
     SelectSource, SelectedColumns, SourceAlias, StepNumber, StepScope,
 };
 use ryo_plan::{
-    BindingNumber, BindingSlice, ContextObservation, LowerParts, LowerService, ObservationProducer,
-    PlanError, PlanRelation, RelationSource, RuleCut, RuleRole, UnplannedRule,
+    LowerParts, LowerService,
+    lower::errors::PlanError,
+    lower::types::{
+        BindingNumber, BindingSlice, ContextObservation, ObservationProducer, PlanRelation,
+        RelationSource, RuleRole, UnplannedRule,
+    },
+    partition::types::RuleCut,
 };
 use ryo_relations::{
     CatalogService, DescriptionService, TermsService,
@@ -766,7 +771,7 @@ fn assert_real_bind_succeeds(loaded: &Programs, ordinals: &[RuleOrdinal]) {
 
 /// Construct a [`RuleSource`] with no parameters or tables.
 fn simple_rule_source<'a>(
-    id: &'a ryo_plan::RuleId,
+    id: &'a ryo_plan::lower::types::RuleId,
     role: RuleRole,
     text: &'a RuleText,
     observes: &'a [ContextObservation],

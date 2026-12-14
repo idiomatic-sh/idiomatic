@@ -17,7 +17,9 @@ use ryo_language::{
 };
 use ryo_operators::RuleOrdinal;
 use ryo_plan::{
-    BindingNumber, JudgedQuery, Lower, LowerRequest, Plan, PlanError, StepNodes, WorkerRule,
+    lower::errors::PlanError,
+    lower::interface::Lower,
+    lower::types::{BindingNumber, JudgedQuery, LowerRequest, Plan, StepNodes, WorkerRule},
 };
 use ryo_programs::{BoundPrograms, Programs};
 use ryo_query::outbound::corpus::types::OriginatingRoot;

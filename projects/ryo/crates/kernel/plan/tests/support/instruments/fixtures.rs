@@ -7,8 +7,11 @@ use ryo_plan::lower::service::LowerEnv;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{
-    BindingNumber, BindingSlice, LowerParts, LowerService, PackPrograms, PackRule, RuleContext,
-    RuleId, RuleRole, WorkerRule, WrittenText,
+    LowerParts, LowerService,
+    lower::types::{
+        BindingNumber, BindingSlice, PackPrograms, PackRule, RuleContext, RuleId, RuleRole,
+        WorkerRule, WrittenText,
+    },
 };
 use ryo_relations::{
     CatalogService, DescriptionService, TermsService,

@@ -4,7 +4,7 @@ use crate::fixtures::{
     alpha_kinds, check_query, first_binding_and_step, first_worker_rule, mixed_pack, plan_service,
 };
 use crate::recorder::{Event, EventLog, IsolatedRecorder};
-use ryo_plan::{Lower as _, LowerRequest};
+use ryo_plan::{lower::interface::Lower as _, lower::types::LowerRequest};
 use std::collections::BTreeSet;
 
 #[test]
@@ -153,7 +153,11 @@ fn assert_recorded_plan_events(events: &[Event]) {
 use ryo_plan::factory::{QuerySessions, new};
 use ryo_plan::typing::interface::{StatementTypingServicePort, TypingSessionsServicePort};
 use ryo_plan::typing::types::{PreparedTyping, TypingRefusal};
-use ryo_plan::{LocatedFault, TypedQuery, Typing as _, TypingError};
+use ryo_plan::{
+    typing::errors::TypingError,
+    typing::interface::Typing as _,
+    typing::types::{LocatedFault, TypedQuery},
+};
 use ryo_relations::{CatalogService, DescriptionService, TermsService};
 use ryo_ryoql::Attribution;
 

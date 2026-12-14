@@ -8,7 +8,7 @@ use instrumentation::{
     CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
 };
 use ryo_operators::RuleOrdinal;
-use ryo_plan::{ContextObservation, ContextTable, RuleId, RuleRole};
+use ryo_plan::lower::types::{ContextObservation, ContextTable, RuleId, RuleRole};
 use ryo_programs::{LinkedLanguage, Parameter};
 use ryo_relations::description::types::HostedRelation;
 use ryo_ryoql::{QueryModuleCatalog, RuleText};

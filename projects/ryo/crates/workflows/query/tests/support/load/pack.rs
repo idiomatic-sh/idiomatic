@@ -7,7 +7,7 @@ use ryo_operators::{
     MultiplicitySnapshot, OperatorCall, OptionalAdmission, OptionalPreparedStep,
     PrefixConditionSnapshot, RuleOrdinal, ScalarSnapshot, SelectionSnapshot, SnapshotWord,
 };
-use ryo_plan::{RuleId, RuleRole, WrittenText};
+use ryo_plan::lower::types::{RuleId, RuleRole, WrittenText};
 use ryo_programs::{
     LinkedLanguage, Load, LoadRequest, LoadedRules, ProgramSnapshots as _, RelationSupply, Supply,
     bases, program_emit,

@@ -14,7 +14,7 @@ use crate::scan::types::ScanBinding;
 use rustc_hash::FxHashMap;
 use ryo_language::FilePath;
 use ryo_operators::PreparedProgram;
-use ryo_plan::RuleCut;
+use ryo_plan::partition::types::RuleCut;
 use ryo_programs::BoundEmit;
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::Dictionary;

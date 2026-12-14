@@ -23,7 +23,11 @@ use crate::load::types::{
 };
 use instrumentation::Instruments;
 use ryo_operators::{PlanNodeId, Prepare, PreparedProgram, RelationInput, RuleOrdinal, StepNumber};
-use ryo_plan::{BindingNumber, Lower, RuleCut, StepNodes, WorkerRule};
+use ryo_plan::{
+    lower::interface::Lower,
+    lower::types::{BindingNumber, StepNodes, WorkerRule},
+    partition::types::RuleCut,
+};
 use ryo_relations::catalog::interface::Catalog;
 use ryo_symbols::{Dictionaries as _, Intern, Lookup};
 use ryo_table::Count;

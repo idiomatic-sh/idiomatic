@@ -11,7 +11,7 @@ use crate::outbound::query_headings::types::Heading;
 use instrumentation::{
     CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
 };
-use ryo_plan::RuleId;
+use ryo_plan::lower::types::RuleId;
 use ryo_ryoql::RyoQlQuery;
 use ryo_table::{ColumnName, RowCount};
 use std::path::PathBuf;

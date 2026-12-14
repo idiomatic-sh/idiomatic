@@ -28,7 +28,7 @@ use ryo_language::{
 use ryo_operators::{
     CompareService, KernelsService, OperatorCatalogService, RuleOrdinal, RunService, StopsService,
 };
-use ryo_plan::BindingSlice;
+use ryo_plan::lower::types::BindingSlice;
 use ryo_programs::Programs;
 use ryo_relations::workspace_member::WorkspaceMemberRow;
 use ryo_relations::{

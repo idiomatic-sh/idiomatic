@@ -15,8 +15,8 @@ use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    ExpansionService, KindCheckService, LowerEnv, LowerParts, LowerService, RuleId, RuleRole,
-    TypingService, WrittenText,
+    ExpansionService, KindCheckService, LowerEnv, LowerParts, LowerService, TypingService,
+    lower::types::{RuleId, RuleRole, WrittenText},
 };
 use ryo_programs::ProgramSnapshots as _;
 use ryo_programs::{

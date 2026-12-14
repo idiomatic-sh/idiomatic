@@ -19,7 +19,7 @@ use instrumentation::{
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{LanguageNumber, SourceWords};
 use ryo_operators::RuleOrdinal;
-use ryo_plan::BindingNumber;
+use ryo_plan::lower::types::BindingNumber;
 use ryo_programs::TreeNeed;
 use ryo_relations::catalog::types::{Expansions, Relation};
 use ryo_symbols::{TextBytes, TextId};

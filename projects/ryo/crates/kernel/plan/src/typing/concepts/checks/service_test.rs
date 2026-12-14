@@ -55,11 +55,11 @@ fn output_checks_preserve_field_order_and_require_subject_and_every_key() {
     );
     assert!(matches!(
         owner.output_headings(&fields, &absent, &[], span),
-        Err(crate::TypingError::UnknownColumn { .. })
+        Err(crate::typing::errors::TypingError::UnknownColumn { .. })
     ));
     assert!(matches!(
         owner.output_headings(&fields, &file, &[id, absent], span),
-        Err(crate::TypingError::UnknownColumn { .. })
+        Err(crate::typing::errors::TypingError::UnknownColumn { .. })
     ));
     assert_eq!(crate::cases::count_enters(&log.events(), point), 3);
     assert_eq!(crate::cases::count_leaves(&log.events(), point), 3);
@@ -88,8 +88,8 @@ fn check(service: &impl ChecksServicePort) {
     );
     assert_eq!(
         service.output_headings(&fields[..1], &file, &[id], span),
-        Err(crate::TypingError::UnknownColumn {
-            name: crate::WrittenText::from("id".to_owned()),
+        Err(crate::typing::errors::TypingError::UnknownColumn {
+            name: crate::lower::types::WrittenText::from("id".to_owned()),
             span
         })
     );

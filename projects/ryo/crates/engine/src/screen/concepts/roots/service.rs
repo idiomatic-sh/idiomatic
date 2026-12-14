@@ -7,7 +7,10 @@ use crate::screen::types::{ScreenCount, ScreenPoint};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::FxHashSet;
 use ryo_operators::{RuleOrdinal, StepNumber};
-use ryo_plan::{BindingNumber, CrossingBound, NodeDemand};
+use ryo_plan::{
+    lower::types::BindingNumber,
+    partition::types::{CrossingBound, NodeDemand},
+};
 
 /// Memoized traversal state for pattern-word interning analysis across domains and needs.
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -26,7 +26,7 @@ use instrumentation::{
 };
 use ryo_language::{LanguageConnection, LanguageNaming, LanguageNumber, RootPath, SourcePath};
 use ryo_operators::{HostedNumber, RuleOrdinal};
-use ryo_plan::{BindingSlice, GivenBase};
+use ryo_plan::lower::types::{BindingSlice, GivenBase};
 use ryo_programs::{LinkedLanguage, Programs};
 use ryo_relations::cells::types::FileId;
 use ryo_table::Count;

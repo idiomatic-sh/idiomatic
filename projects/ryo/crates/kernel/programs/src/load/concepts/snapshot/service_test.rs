@@ -18,7 +18,8 @@ use ryo_operators::{
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{
-    BindingNumber, BindingSlice, KindCheckService, LowerParts, LowerService, RuleRole, WorkerRule,
+    KindCheckService, LowerParts, LowerService,
+    lower::types::{BindingNumber, BindingSlice, RuleRole, WorkerRule},
 };
 use ryo_relations::{CatalogService, DescriptionService, TermsService};
 use ryo_ryoql::syntax::service::query_module_catalog_try_new;

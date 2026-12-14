@@ -34,7 +34,7 @@ use ryo_language::{
     ByteSlice, FactSource, FileProject, NumberedFile, SymbolTable, SymbolText, Symbols,
 };
 use ryo_operators::FieldWords;
-use ryo_plan::{BindingNumber, RuleCut};
+use ryo_plan::{lower::types::BindingNumber, partition::types::RuleCut};
 use ryo_relations::{NO_SYMBOL, description::types::LanguageName};
 use ryo_symbols::{Dictionary, Intern as _, Lookup as _, TextBytes, TextId, TextLookup};
 use ryo_table::{Count, Tables};

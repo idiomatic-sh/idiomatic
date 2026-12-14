@@ -10,7 +10,7 @@ use crate::outbound::check::interface::CheckOutboundPort;
 use crate::outbound::judge::interface::JudgeOutboundPort;
 use core::fmt;
 use instrumentation::{Instruments, OutcomeName, PointName};
-use ryo_plan::PlanError;
+use ryo_plan::lower::errors::PlanError;
 use ryo_ryoql::syntax::service::root;
 use ryo_ryoql::{ByteOffset, CheckError, QueryRequest, QuerySpan, QueryView, RefusedQuery};
 

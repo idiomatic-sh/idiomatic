@@ -24,7 +24,7 @@ use crate::screen::types::{
 use instrumentation::Off;
 use ryo_language::{ByteSlice, SourcePath};
 use ryo_operators::FrontierPlace;
-use ryo_plan::BindingNumber;
+use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::{CatalogService, catalog::interface::Catalog as _, catalog::types::Relation};
 use ryo_symbols::{TextBytes, TextId, TextLookup};
 use ryo_table::{

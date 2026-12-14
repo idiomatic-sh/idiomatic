@@ -42,7 +42,7 @@ fn select_propagates_a_replacement_resolvers_refusal_before_checking_filters() {
         ) -> Result<TypedStep, TypingError> {
             assert_eq!(state.steps, Vec::<TypedStep>::new());
             Err(TypingError::UnknownStep {
-                name: crate::WrittenText::from(String::from("hidden")),
+                name: crate::lower::types::WrittenText::from(String::from("hidden")),
                 span: source.span,
             })
         }
@@ -124,9 +124,9 @@ emit a subject file key(span);"#,
     origin.span = contract.inputs[0].span;
     assert_eq!(
         service.check_fragment_inputs(&state, contract),
-        Err(crate::TypingError::FragmentContract {
+        Err(crate::typing::errors::TypingError::FragmentContract {
             origin: Box::new(origin),
-            message: crate::WrittenText::from(
+            message: crate::lower::types::WrittenText::from(
                 "expected column `id` of type `node`, found `id` of type `Number`".to_owned()
             )
         })
@@ -134,8 +134,8 @@ emit a subject file key(span);"#,
     state.steps.clear();
     assert_eq!(
         service.type_select(&state, &result.name, select),
-        Err(crate::TypingError::UnknownStep {
-            name: crate::WrittenText::from("n".to_owned()),
+        Err(crate::typing::errors::TypingError::UnknownStep {
+            name: crate::lower::types::WrittenText::from("n".to_owned()),
             span: query.linked.steps[1].span
         })
     );
@@ -148,9 +148,11 @@ emit a subject file key(span);"#,
     );
     assert_eq!(
         service.check_fragment_output(&state, contract),
-        Err(crate::TypingError::FragmentContract {
+        Err(crate::typing::errors::TypingError::FragmentContract {
             origin: Box::new(contract.origin.clone()),
-            message: crate::WrittenText::from("the returned step was not produced".to_owned())
+            message: crate::lower::types::WrittenText::from(
+                "the returned step was not produced".to_owned()
+            )
         })
     );
     state.steps.push(projected);

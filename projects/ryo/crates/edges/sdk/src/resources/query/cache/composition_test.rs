@@ -10,7 +10,7 @@ use instrumentation::{
     Instruments, MeasurementCount, Off as InstrumentsOff, OutcomeName, PointName,
 };
 use ryo_language::{GivenProjectInventory, ProjectSearchScope};
-use ryo_plan::{RuleId, WrittenText};
+use ryo_plan::lower::types::{RuleId, WrittenText};
 use ryo_query::outbound::cache::types::{BuildIdentity, CacheBuild, CacheFailure, Kept};
 use ryo_query::{
     CacheError, CachePort as _, ClosedInventory, Corpus, CorpusListing, NamedQuery,

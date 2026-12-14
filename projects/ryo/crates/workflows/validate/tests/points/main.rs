@@ -24,7 +24,11 @@ use ryo_plan::PassesService;
 use ryo_plan::lower::errors::PlanError;
 use ryo_plan::lower::types::{JudgedQuery, UnknownKind};
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
-use ryo_plan::{Lower, LowerParts, LowerRequest, LowerService, Plan, StepNodes, WorkerRule};
+use ryo_plan::{
+    LowerParts, LowerService,
+    lower::interface::Lower,
+    lower::types::{LowerRequest, Plan, StepNodes, WorkerRule},
+};
 use ryo_relations::{
     CatalogService, DescriptionService, TermsService,
     description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName},
@@ -215,7 +219,7 @@ impl LanguagePort for PointLanguage {
     }
 }
 
-/// Scripted `ryo_plan::Lower` mock to drive uncompilable and unknown-kind traces directly.
+/// Scripted `ryo_plan::lower::interface::Lower` mock to drive uncompilable and unknown-kind traces directly.
 struct ScriptedLower(Mutex<VecDeque<Result<JudgedQuery, PlanError>>>);
 
 impl Lower for ScriptedLower {

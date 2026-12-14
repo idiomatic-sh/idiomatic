@@ -31,29 +31,9 @@ pub use crate::expansion::concepts::state::types::{
 };
 pub use crate::expansion::concepts::text_ops::interface::BuildTextCall;
 pub use crate::expansion::concepts::text_ops::service::TextOpsService;
-pub use crate::expansion::interface::{Expand, ExpandRequest};
 pub use crate::expansion::service::ExpansionService;
-pub use crate::expansion::types::{ExpandedFailure, ExpandedPack, ExpandedRule, ExpandedUnplanned};
-pub use crate::kind_check::interface::KindCheck;
 pub use crate::kind_check::service::KindCheckService;
-pub use crate::kind_check::types::KindVerdict;
-pub use crate::lower::errors::{PlanError, RuleIdSchemaError};
-pub use crate::lower::interface::Lower;
 pub use crate::lower::service::{LowerEnv, LowerParts, LowerService};
-pub use crate::lower::types::{
-    BaseAlias, BindingNumber, BindingSlice, ContextEntry, ContextObservation, ContextTable,
-    ContextValue, DeclaredShape, EmitSubject, GivenBase, JudgedQuery, LowerRequest,
-    ObservationProducer, PackAlias, PackPrograms, PackRule, Plan, PlanEmit, PlanLoweringError,
-    PlanRelation, PlannedRule, RelationSource, RuleContext, RuleEmit, RuleId, RuleRole, StepNodes,
-    UnknownKind, UnplannedLine, UnplannedPack, UnplannedRule, WorkerRule, WrittenText,
-};
 pub use crate::partition::service::PartitionService;
-pub use crate::partition::types::{
-    BaseUse, Crossing, CrossingBound, CrossingKey, Cut, FileSlice, KeyBytes, NodeDemand, RuleCut,
-    RuleSlice,
-};
 pub use crate::passes::service::PassesService;
-pub use crate::typing::errors::TypingError;
-pub use crate::typing::interface::Typing;
 pub use crate::typing::service::TypingService;
-pub use crate::typing::types::{ArgumentFault, LocatedFault, TypedQuery};

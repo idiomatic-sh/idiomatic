@@ -21,7 +21,10 @@ use ryo_language::{
 };
 use ryo_operators::{OperatorFault, OperatorName, StepCount, StepNumber, StepScope};
 use ryo_plan::{
-    JudgedQuery, PackAlias, PlanError, PlanLoweringError, UnknownKind, UnplannedLine, UnplannedPack,
+    lower::errors::PlanError,
+    lower::types::{
+        JudgedQuery, PackAlias, PlanLoweringError, UnknownKind, UnplannedLine, UnplannedPack,
+    },
 };
 use ryo_relations::description::types::{
     KindVocabularies, KindVocabulary, KindWord, LanguageName, RelationName,

@@ -17,9 +17,14 @@ use ryo_operators::{
     RuleOrdinal, StepNumber, StepScope, SubjectScope,
 };
 use ryo_plan::{
-    BaseAlias, BindingNumber, BindingSlice, Crossing, CrossingBound, CrossingKey, Cut, FileSlice,
-    GivenBase, KeyBytes, PlanError, PlannedRule, RuleCut, RuleEmit, RuleSlice, UnplannedRule,
-    WorkerRule,
+    lower::errors::PlanError,
+    lower::types::{
+        BaseAlias, BindingNumber, BindingSlice, GivenBase, PlannedRule, RuleEmit, UnplannedRule,
+        WorkerRule,
+    },
+    partition::types::{
+        Crossing, CrossingBound, CrossingKey, Cut, FileSlice, KeyBytes, RuleCut, RuleSlice,
+    },
 };
 use ryo_relations::{CatalogService, catalog::types::Relation};
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};

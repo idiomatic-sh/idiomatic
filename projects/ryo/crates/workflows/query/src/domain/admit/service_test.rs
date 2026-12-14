@@ -13,7 +13,10 @@ use super::types::{
 };
 use ryo_language::FilePath;
 use ryo_operators::{PlanConstant, PlanNumber, WholeNumber};
-use ryo_plan::{PlanError, RuleId, UnknownKind, WrittenText};
+use ryo_plan::{
+    lower::errors::PlanError,
+    lower::types::{RuleId, UnknownKind, WrittenText},
+};
 use ryo_programs::RuleRefusal;
 use ryo_relations::description::types::{
     HostColumnName, HostKind, HostRelationName, HostedColumn, KindWord,

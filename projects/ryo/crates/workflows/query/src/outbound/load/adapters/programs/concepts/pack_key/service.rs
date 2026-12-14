@@ -5,7 +5,7 @@ use super::super::super::types::{PackGroupKey, PackVersion};
 use super::super::operator_codec::service::PackRelations;
 use crate::outbound::load::types::{LoadGroup, LoadPack, LoadRule, PackBuildIdentity};
 use ryo_operators::{PlanConstant, PlanNumber};
-use ryo_plan::{ContextObservation, ContextTable, RuleRole};
+use ryo_plan::lower::types::{ContextObservation, ContextTable, RuleRole};
 use ryo_programs::{LinkedLanguage, Parameter, Supply};
 use ryo_relations::description::types::{HostKind, HostedRelation};
 use ryo_ryoql::RuleText;

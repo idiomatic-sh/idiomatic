@@ -18,7 +18,11 @@ use ryo_plan::partition::interface::Partition;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::partition::types::PartitionedRule;
 use ryo_plan::passes::service::PassesService;
-use ryo_plan::{Lower as _, LowerParts, LowerRequest, LowerService, Plan};
+use ryo_plan::{
+    LowerParts, LowerService,
+    lower::interface::Lower as _,
+    lower::types::{LowerRequest, Plan},
+};
 use ryo_relations::{CatalogService, DescriptionService, TermsService};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::collections::VecDeque;
@@ -265,12 +269,12 @@ fn prepare_crossing(
 fn verify_crossing(expected: &[String], actual: &Plan, checks: &mut OracleChecks) {
     let mut found = Vec::new();
     if let [rule] = actual.rules.as_slice()
-        && let ryo_plan::RuleCut::Split(cut) = &rule.cut
+        && let ryo_plan::partition::types::RuleCut::Split(cut) = &rule.cut
         && cut.emit == ryo_operators::StepScope::CrossFile
         && cut.steps == rule.scopes
         && let [crossing] = cut.crossing.as_slice()
         && crossing.keys.is_empty()
-        && crossing.bound == ryo_plan::CrossingBound::All
+        && crossing.bound == ryo_plan::partition::types::CrossingBound::All
         && let ryo_operators::SubjectScope::AdmittedBy(subject) = crossing.subject
     {
         let names = ryo_table::table::service::columns(&crossing.shape)
@@ -399,16 +403,16 @@ fn prepare_demand(
 fn verify_demand(expected: &[String], actual: &Plan, checks: &mut OracleChecks) {
     let mut found = Vec::new();
     if let [rule] = actual.rules.as_slice()
-        && let ryo_plan::RuleCut::Split(cut) = &rule.cut
+        && let ryo_plan::partition::types::RuleCut::Split(cut) = &rule.cut
     {
         for crossing in &cut.crossing {
             if let [parent, child, ..] = ryo_table::table::service::columns(&crossing.shape)
                 && parent.name.as_ref() == "parent"
                 && child.name.as_ref() == "child"
-                && let ryo_plan::CrossingBound::KeyedBy {
+                && let ryo_plan::partition::types::CrossingBound::KeyedBy {
                     column,
                     nodes:
-                        ryo_plan::NodeDemand::Column {
+                        ryo_plan::partition::types::NodeDemand::Column {
                             step,
                             column: origin,
                             keys,
@@ -523,7 +527,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for FilterReplay {
         use ryo_operators::{Comparator, OperatorCall, PlanExpression, RowCondition, StepScope};
         let mut found = Vec::new();
         if let [rule] = actual.rules.as_slice()
-            && let ryo_plan::RuleCut::Split(cut) = &rule.cut
+            && let ryo_plan::partition::types::RuleCut::Split(cut) = &rule.cut
             && let [crossing] = cut.crossing.as_slice()
             && rule.scopes.get(usize::from(crossing.step)) == Some(&StepScope::PerFile)
             && let Some(OperatorCall::Select(filter)) = rule.steps.get(usize::from(crossing.step))
@@ -579,7 +583,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for SliceReplay {
     {
         let mut found = Vec::new();
         if let [rule] = actual.rules.as_slice()
-            && let ryo_plan::RuleSlice::Sliced(slice) = &rule.slice
+            && let ryo_plan::partition::types::RuleSlice::Sliced(slice) = &rule.slice
             && slice.steps.len() == rule.steps.len()
             && slice
                 .steps

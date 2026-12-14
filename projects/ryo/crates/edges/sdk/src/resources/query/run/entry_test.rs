@@ -647,8 +647,10 @@ fn check_lint_refuses_unknown_relation() -> Result<RunVerdict, RunCaseError> {
         dir.path().to_path_buf(),
         Corpus::Disk(CorpusListing::Walked),
     );
-    let id = ryo_plan::RuleId::try_from(ryo_plan::WrittenText::from(String::from("bad-rule")))
-        .expect("rule id");
+    let id = ryo_plan::lower::types::RuleId::try_from(ryo_plan::lower::types::WrittenText::from(
+        String::from("bad-rule"),
+    ))
+    .expect("rule id");
     let query = RyoQlQuery::try_from(QueryView::from(
         "let x = select id from \"unknown-relation\";\nemit x subject \"id\" key(\"id\");",
     ))

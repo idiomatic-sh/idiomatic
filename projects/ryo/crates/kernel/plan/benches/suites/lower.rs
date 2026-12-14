@@ -10,8 +10,10 @@ use ryo_operators::PlanNodeId;
 use ryo_plan::expansion::{service::calls, types::Steps};
 use ryo_plan::lower::service::step_nodes_map;
 use ryo_plan::{
-    BindingNumber, JudgedQuery, Lower as _, LowerRequest, LowerService, Plan, PlanError, StepNodes,
-    WorkerRule,
+    LowerService,
+    lower::errors::PlanError,
+    lower::interface::Lower as _,
+    lower::types::{BindingNumber, JudgedQuery, LowerRequest, Plan, StepNodes, WorkerRule},
 };
 use ryo_relations::description::types::KindVocabularies;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};

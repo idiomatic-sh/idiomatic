@@ -15,7 +15,9 @@ use ryo_plan::partition::service::PartitionService;
 use ryo_plan::partition::types::PartitionedRule;
 use ryo_plan::passes::interface::Passes;
 use ryo_plan::passes::service::PassesService;
-use ryo_plan::{Lower as _, LowerParts, LowerRequest, LowerService};
+use ryo_plan::{
+    LowerParts, LowerService, lower::interface::Lower as _, lower::types::LowerRequest,
+};
 use ryo_relations::{CatalogService, DescriptionService, TermsService};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::hint::black_box;

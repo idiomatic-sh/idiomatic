@@ -8,8 +8,11 @@ use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    BindingNumber, BindingSlice, DeclaredShape, LowerParts, LowerService, RuleCut, RuleId,
-    RuleRole, WorkerRule, WrittenText,
+    LowerParts, LowerService,
+    lower::types::{
+        BindingNumber, BindingSlice, DeclaredShape, RuleId, RuleRole, WorkerRule, WrittenText,
+    },
+    partition::types::RuleCut,
 };
 use ryo_programs::load::service::{LoadEnv, LoadService};
 use ryo_programs::{LinkedLanguage, Load as _, LoadRequest, LoadedRules, PackSource, RuleSource};

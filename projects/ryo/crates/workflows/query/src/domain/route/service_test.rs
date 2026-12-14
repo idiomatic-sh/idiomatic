@@ -219,8 +219,11 @@ fn build_proved_sliceable_programs() -> ryo_programs::Programs {
         OperatorCall, PlanNodeId, RelationInput, RuleOrdinal, StepNumber, StepScope,
     };
     use ryo_plan::{
-        BindingSlice, Cut, EmitSubject, FileSlice, Plan, PlanEmit, PlanRelation, PlannedRule,
-        RelationSource, RuleCut, RuleEmit, RuleSlice,
+        lower::types::{
+            BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule, RelationSource,
+            RuleEmit,
+        },
+        partition::types::{Cut, FileSlice, RuleCut, RuleSlice},
     };
     use ryo_programs::{
         Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
@@ -316,7 +319,7 @@ fn build_slot_plan_binds_proved_per_file_rule_as_file_slice_with_zero_closed_rul
     use super::concepts::engine_plan::service::{build_slot_plan, slice_candidate_ordinals};
     use ryo_engine::{BindingLayout, ProjectReach};
     use ryo_operators::RuleOrdinal;
-    use ryo_plan::BindingSlice;
+    use ryo_plan::lower::types::BindingSlice;
     use ryo_table::Count;
 
     let loaded = build_proved_sliceable_programs();

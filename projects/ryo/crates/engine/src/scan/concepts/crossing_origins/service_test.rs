@@ -8,7 +8,10 @@ use super::types::{
 use super::types::{CarriedBlock, CarriedInput, CrossingOutput};
 use crate::scan::service_test::fake_store::Store;
 use ryo_operators::{ColumnSet, PreparedProgram, RuleOrdinal, StepNumber, StepScope, SubjectScope};
-use ryo_plan::{BindingNumber, Crossing, CrossingBound, Cut, RuleCut};
+use ryo_plan::{
+    lower::types::BindingNumber,
+    partition::types::{Crossing, CrossingBound, Cut, RuleCut},
+};
 use ryo_programs::{BindEntry, BoundCrossing, BoundEmit, BoundRule, RuleReads};
 use ryo_table::StoreFactory as _;
 use ryo_table::{

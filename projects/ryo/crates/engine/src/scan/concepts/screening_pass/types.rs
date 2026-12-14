@@ -11,7 +11,7 @@ use crate::screen::types::{Completeness, ParseRecovery, Verdict};
 use core::fmt;
 use ryo_language::{Bytes, FieldNames, FileCompleteness, SourcePath, Symbols};
 use ryo_operators::FileBuffers;
-use ryo_plan::BindingNumber;
+use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::{cells::types::FileId, description::types::LanguageName, terms::types::Symbol};
 use ryo_symbols::{Dictionary, TextId};
 use ryo_table::{CellWord, Tables};

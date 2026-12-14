@@ -15,8 +15,8 @@ use crate::load::types::{
 };
 use ryo_operators::{HostedNumber, OperatorCall, RelationInput, StepNumber};
 use ryo_plan::{
-    BindingSlice, CrossingBound, NodeDemand, RelationSource, RuleCut, RuleEmit, RuleSlice,
-    WorkerRule,
+    lower::types::{BindingSlice, RelationSource, RuleEmit, WorkerRule},
+    partition::types::{CrossingBound, NodeDemand, RuleCut, RuleSlice},
 };
 use ryo_relations::{
     catalog::interface::Catalog,
@@ -529,7 +529,9 @@ impl<C: Catalog, I: instrumentation::Instruments> BindingClassifier<C, I> {
         accum: &mut BindAccum<'_>,
     ) -> Result<StepScan, RuleRefusal> {
         let RuleEmit::Written(emit_info) = &planned.emit else {
-            return Err(RuleRefusal::Plan(ryo_plan::PlanError::MissingEmit));
+            return Err(RuleRefusal::Plan(
+                ryo_plan::lower::errors::PlanError::MissingEmit,
+            ));
         };
         let reach_map = classify_step_reach_into(
             plan,
@@ -652,7 +654,9 @@ impl<C: Catalog, I: instrumentation::Instruments> BindingClassifier<C, I> {
                 .resize(plan.relations.len(), InputSource::Absent);
         }
         let RuleEmit::Written(emit_info) = &planned.emit else {
-            return Err(RuleRefusal::Plan(ryo_plan::PlanError::MissingEmit));
+            return Err(RuleRefusal::Plan(
+                ryo_plan::lower::errors::PlanError::MissingEmit,
+            ));
         };
         if worker.slice == BindingSlice::FileSlice && !matches!(planned.slice, RuleSlice::Sliced(_))
         {

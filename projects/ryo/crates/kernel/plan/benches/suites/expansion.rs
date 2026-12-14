@@ -6,7 +6,11 @@ use crate::fixtures::{Environment, service};
 use crate::suites::kind_check::{CorpusInputs, expected_lines, load_inputs};
 use instrumentation::{Instruments, Off};
 use ryo_operators::OperatorCatalogService;
-use ryo_plan::{Lower as _, LowerRequest, LowerService, Plan, RelationSource, RuleEmit};
+use ryo_plan::{
+    LowerService,
+    lower::interface::Lower as _,
+    lower::types::{LowerRequest, Plan, RelationSource, RuleEmit},
+};
 use ryo_relations::CatalogService;
 use ryo_replay::RecordingKit;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
@@ -748,7 +752,7 @@ impl ReplayCase<RecordingKit> for DecodingReplay {
     const OPERATION: OperationId = OperationId::new("plan.expansion.decode-arguments");
     type Prepared = crate::fixtures::DecodingInput;
     type Expected = Vec<String>;
-    type Output<'a> = Result<Vec<String>, ryo_plan::PlanLoweringError>;
+    type Output<'a> = Result<Vec<String>, ryo_plan::lower::types::PlanLoweringError>;
 
     fn prepare(
         capture: &Capture,

@@ -6,7 +6,7 @@ use crate::fixtures::{
 };
 use instrumentation::{Instruments, Off};
 use ryo_operators::{CompareService, KernelsService, PrepareService, RelationInput};
-use ryo_plan::{LowerService, WorkerRule};
+use ryo_plan::{LowerService, lower::types::WorkerRule};
 use ryo_programs::bind::service::{
     BindEnv, BindService, crossings, cut as bound_cut, emit as bound_emit, input as bound_input,
     reads as bound_reads,

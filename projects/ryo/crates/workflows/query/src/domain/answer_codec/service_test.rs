@@ -15,7 +15,7 @@ use crate::domain::decode::types::{
     SkipReason, Skipped, Slot, Unknown, UnknownExplanation,
 };
 use ryo_language::{EntryObservation, FilePath, ObservedEntryState};
-use ryo_plan::{RuleId, WrittenText};
+use ryo_plan::lower::types::{RuleId, WrittenText};
 use ryo_relations::cells::types::NodeId;
 use ryo_table::{ByteSpan, ColumnName, Offset};
 use ryo_tree::{Line, LineColumn, Place};

@@ -73,8 +73,12 @@ use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    BindingNumber, BindingSlice, EmitSubject, Lower as _, Plan, PlanEmit, PlanRelation,
-    PlannedRule, RelationSource, RuleCut, RuleEmit, RuleId, RuleSlice, WorkerRule, WrittenText,
+    lower::interface::Lower as _,
+    lower::types::{
+        BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
+        RelationSource, RuleEmit, RuleId, WorkerRule, WrittenText,
+    },
+    partition::types::{RuleCut, RuleSlice},
 };
 use ryo_programs::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,

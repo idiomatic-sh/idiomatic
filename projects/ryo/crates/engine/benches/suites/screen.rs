@@ -31,7 +31,7 @@ use ryo_operators::{
     BoundSource, FrontierPlace, InputNumber, OperatorName, PlanNodeId, PreparedProgram,
     RuleOrdinal, TreeForm,
 };
-use ryo_plan::{BindingNumber, BindingSlice, WorkerRule};
+use ryo_plan::lower::types::{BindingNumber, BindingSlice, WorkerRule};
 use ryo_programs::{Bind as _, BindLanguage, BindRequest, BoundPrograms, Programs};
 use ryo_relations::{
     catalog::types::{

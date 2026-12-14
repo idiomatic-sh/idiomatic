@@ -2,7 +2,7 @@
 
 use crate::outbound::corpus::memory::InnerOff;
 use ryo_operators::RuleOrdinal;
-use ryo_plan::{RuleId, RuleRole, WrittenText};
+use ryo_plan::lower::types::{RuleId, RuleRole, WrittenText};
 use ryo_programs::{Load, LoadRequest, LoadedRules};
 use ryo_query::outbound::load::factory::{programs, programs_with_blake3_cache};
 use ryo_query::outbound::load::interface::LoadPort as _;

@@ -2,7 +2,7 @@
 
 use crate::load::types::RuleRefusal;
 use ryo_operators::RuleOrdinal;
-use ryo_plan::{PackPrograms, RuleRole};
+use ryo_plan::lower::types::{PackPrograms, RuleRole};
 use std::collections::HashMap;
 
 /// Metadata retained for each rule in original request order across parse and lowering.

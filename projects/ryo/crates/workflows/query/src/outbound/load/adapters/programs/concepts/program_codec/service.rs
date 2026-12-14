@@ -11,8 +11,11 @@ use ryo_operators::{
 };
 use ryo_plan::partition::service::bytes as key_bytes;
 use ryo_plan::{
-    BindingNumber, Crossing, CrossingBound, CrossingKey, Cut, EmitSubject, FileSlice, KeyBytes,
-    NodeDemand, PlanEmit, PlanRelation, RelationSource, RuleCut, RuleEmit, RuleSlice,
+    lower::types::{BindingNumber, EmitSubject, PlanEmit, PlanRelation, RelationSource, RuleEmit},
+    partition::types::{
+        Crossing, CrossingBound, CrossingKey, Cut, FileSlice, KeyBytes, NodeDemand, RuleCut,
+        RuleSlice,
+    },
 };
 use ryo_programs::{
     AdmittedRecordSnapshot, BindingNodesEntry, CompactCatalogSnapshot, CompactPlannedRuleSnapshot,

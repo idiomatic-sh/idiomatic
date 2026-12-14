@@ -14,7 +14,7 @@ use core::fmt;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{FileRelation, SourcePath, Symbols};
 use ryo_operators::{FileBuffers, FrameColoring, PlanNodeId, TextCarriage};
-use ryo_plan::BindingNumber;
+use ryo_plan::lower::types::BindingNumber;
 use ryo_programs::BoundPrograms;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::{Dictionary, FrozenDictionary, TextId};

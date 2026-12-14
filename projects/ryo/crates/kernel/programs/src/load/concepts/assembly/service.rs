@@ -20,8 +20,13 @@ use ryo_operators::{
     OperatorCall, OperatorFault, PlanNodeId, Prepare, PreparedProgram, RuleOrdinal, StepNumber,
 };
 use ryo_plan::{
-    BindingNumber, BindingSlice, Crossing, Cut, Lower, LowerRequest, Plan, PlanEmit, PlanError,
-    PlannedRule, RelationSource, RuleCut, RuleEmit, RuleSlice, StepNodes, WorkerRule,
+    lower::errors::PlanError,
+    lower::interface::Lower,
+    lower::types::{
+        BindingNumber, BindingSlice, LowerRequest, Plan, PlanEmit, PlannedRule, RelationSource,
+        RuleEmit, StepNodes, WorkerRule,
+    },
+    partition::types::{Crossing, Cut, RuleCut, RuleSlice},
 };
 use ryo_relations::{
     description::types::{HostedRelation, KindVocabularies},

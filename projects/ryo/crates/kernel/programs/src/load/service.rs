@@ -18,7 +18,11 @@ use instrumentation::{
     outcome_literal, point_literal,
 };
 use ryo_operators::{HostedNumber, OperatorCall, Prepare, PreparedProgram, RuleOrdinal};
-use ryo_plan::{BindingSlice, Lower, Plan, PlanEmit, RuleCut, RuleEmit, WorkerRule};
+use ryo_plan::{
+    lower::interface::Lower,
+    lower::types::{BindingSlice, Plan, PlanEmit, RuleEmit, WorkerRule},
+    partition::types::RuleCut,
+};
 use ryo_relations::terms::interface::Terms;
 use ryo_ryoql::Parse;
 use ryo_symbols::{FrozenDictionary, TextId};

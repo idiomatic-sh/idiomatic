@@ -13,8 +13,13 @@ use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    BindingNumber, BindingSlice, EmitSubject, Lower as _, LowerService, Plan, PlanEmit,
-    PlanRelation, PlannedRule, RelationSource, RuleCut, RuleEmit, RuleSlice, WorkerRule,
+    LowerService,
+    lower::interface::Lower as _,
+    lower::types::{
+        BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
+        RelationSource, RuleEmit, WorkerRule,
+    },
+    partition::types::{RuleCut, RuleSlice},
 };
 use ryo_programs::bind::service::BindEnv;
 use ryo_programs::{

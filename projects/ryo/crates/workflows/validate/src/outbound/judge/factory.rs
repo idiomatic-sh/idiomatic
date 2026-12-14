@@ -3,7 +3,7 @@
 use super::adapters::plan::adapter::JudgePlanAdapter;
 use crate::outbound::judge::interface::JudgeOutboundPort;
 use instrumentation::Instruments;
-use ryo_plan::Lower;
+use ryo_plan::lower::interface::Lower;
 
 /// Wraps the plan's lower service as the `judge` port; the edge calls it once.
 #[must_use = "Pass the judge port into the validation factory."]

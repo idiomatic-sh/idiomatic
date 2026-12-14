@@ -12,8 +12,12 @@ use ryo_operators::{
     StepScope,
 };
 use ryo_plan::{
-    Crossing, CrossingBound, Cut, FileSlice, PlanError, PlanLoweringError, PlannedRule,
-    RelationSource, RuleCut, RuleEmit, RuleSlice, UnknownKind, UnplannedRule, WrittenText,
+    lower::errors::PlanError,
+    lower::types::{
+        PlanLoweringError, PlannedRule, RelationSource, RuleEmit, UnknownKind, UnplannedRule,
+        WrittenText,
+    },
+    partition::types::{Crossing, CrossingBound, Cut, FileSlice, RuleCut, RuleSlice},
 };
 use ryo_relations::{
     catalog::types::Relation,
@@ -407,7 +411,7 @@ fn classify_load_candidates_preserves_early_refusals_and_dense_worker_order() {
     use super::types::CandidateSlot;
     use crate::load::concepts::catalog_parse::types::RuleOrderEntry;
     use crate::load::types::RuleRefusal;
-    use ryo_plan::RuleRole;
+    use ryo_plan::lower::types::RuleRole;
     let kit = instrumentation::recording::Recorder::default();
     let service = super::service::CandidateAdmission::new(kit.clone());
     let ids = [0_u32, 1, 2, 3, 4, 5].map(RuleOrdinal::from);

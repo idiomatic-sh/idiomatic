@@ -3,7 +3,7 @@
 use crate::outbound::corpus::memory::{CorpusFixture, expected_lines, load_corpus, matches_rows};
 use instrumentation::Instruments;
 use ryo_language::FilePath;
-use ryo_plan::{RuleId, WrittenText};
+use ryo_plan::lower::types::{RuleId, WrittenText};
 use ryo_query::domain::answer_codec::service::{
     decode_payload, derive_file_key, derive_scope_key, digest_bytes, encode_payload,
 };

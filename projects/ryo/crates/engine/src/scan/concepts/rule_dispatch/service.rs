@@ -43,7 +43,7 @@ use crate::screen::concepts::screen_results::interface::ScreenResults as _;
 use crate::screen::types::Verdict;
 use instrumentation::Instruments;
 use ryo_operators::{FileBuffers, PreparedProgram, StepCount};
-use ryo_plan::{Crossing, CrossingBound, Cut, NodeDemand, RuleCut};
+use ryo_plan::partition::types::{Crossing, CrossingBound, Cut, NodeDemand, RuleCut};
 use ryo_programs::BoundKey;
 use ryo_relations::{catalog::types::NodeExtent, cells::types::FileId};
 use ryo_symbols::{Lookup as _, TextLookup};

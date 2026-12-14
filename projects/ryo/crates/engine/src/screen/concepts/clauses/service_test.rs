@@ -25,7 +25,7 @@ use ryo_operators::{
     SelectArguments, SelectItem, SelectSource, SelectedColumns, SetArguments, SourceAlias,
     StepInputs, StepNumber, StepScope, TreeForm, TreeInput, WholeNumber, WorklistArguments,
 };
-use ryo_plan::BindingNumber;
+use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::{CatalogService, catalog::interface::Catalog as _, catalog::types::Relation};
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{FrozenDictionary, TextBytes, TextId, TextLookup};
@@ -743,7 +743,7 @@ fn file_local_binding_with_filled_reads_retires_early_on_whole_parse_and_defers_
     };
     use crate::screen::types::ScreenTarget;
     use ryo_operators::RuleOrdinal;
-    use ryo_plan::RuleCut;
+    use ryo_plan::partition::types::RuleCut;
     use ryo_programs::{BindEntry, BoundEmit, BoundRule, FilledRead, RuleReads};
 
     let binding = BindingNumber(Count::from(0_usize));
@@ -845,7 +845,7 @@ fn file_local_binding_with_hosted_reads_only_retires_early_on_whole_parse() {
     };
     use crate::screen::types::ScreenTarget;
     use ryo_operators::{HostedNumber, PlanNodeId, PreparedProgram, RuleOrdinal};
-    use ryo_plan::RuleCut;
+    use ryo_plan::partition::types::RuleCut;
     use ryo_programs::{BindEntry, BoundEmit, BoundRule, RuleReads};
     use ryo_table::ColumnNumber;
 

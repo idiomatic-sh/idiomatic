@@ -29,7 +29,7 @@ use ryo_language::{
     ProjectSearchScope, RootPath, SourcePath,
 };
 use ryo_operators::{PlanNodeId, PreparedProgram, RuleOrdinal};
-use ryo_plan::{BindingNumber, RuleCut};
+use ryo_plan::{lower::types::BindingNumber, partition::types::RuleCut};
 use ryo_programs::{BindEntry, BoundEmit, BoundRule, FilledRead, RuleReads};
 use ryo_relations::{
     CatalogService, DescriptionService,

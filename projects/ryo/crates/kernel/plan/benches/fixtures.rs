@@ -11,8 +11,8 @@ use ryo_plan::passes::service::PassesService;
 use ryo_plan::{
     ArgKey, ArgKeyRef, ArgumentsService, BuildOperatorCall as _, BuildTextCall as _,
     DeduplicateArguments as _, GivenArgs, LoweredArg, LoweredArgValue, OperatorSpelling,
-    OperatorsService, ParseArguments as _, ParseCaptures as _, ParsersService, PlanLoweringError,
-    ReadArguments as _, TextOpsService,
+    OperatorsService, ParseArguments as _, ParseCaptures as _, ParsersService, ReadArguments as _,
+    TextOpsService, lower::types::PlanLoweringError,
 };
 use ryo_plan::{LowerParts, LowerService};
 use ryo_relations::{CatalogService, DescriptionService, TermsService};

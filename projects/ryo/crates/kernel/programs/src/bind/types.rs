@@ -2,7 +2,10 @@
 
 use crate::load::types::{LinkedLanguage, RuleRefusal, SharedLoadedPlan};
 use ryo_operators::{Demand, HostedNumber, PlanNodeId, PreparedProgram, RuleOrdinal};
-use ryo_plan::{BindingNumber, RuleCut, StepNodes, WorkerRule};
+use ryo_plan::{
+    lower::types::{BindingNumber, StepNodes, WorkerRule},
+    partition::types::RuleCut,
+};
 use ryo_relations::{catalog::types::Relation, description::types::RelationName};
 use ryo_symbols::TextId;
 use ryo_table::{CellWord, ColumnNumber, Count};

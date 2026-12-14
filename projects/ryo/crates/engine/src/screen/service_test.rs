@@ -58,8 +58,13 @@ use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    BindingNumber, BindingSlice, EmitSubject, Lower as _, LowerService, Plan, PlanEmit,
-    PlanRelation, PlannedRule, RelationSource, RuleCut, RuleEmit, RuleSlice, WorkerRule,
+    LowerService,
+    lower::interface::Lower as _,
+    lower::types::{
+        BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
+        RelationSource, RuleEmit, WorkerRule,
+    },
+    partition::types::{RuleCut, RuleSlice},
 };
 use ryo_programs::{
     Admission, AdmittedRule, BindEntry, BoundEmit, BoundPrograms, BoundRule, HostFiles,
@@ -850,7 +855,7 @@ fn sel(from: usize, columns: SelectedColumns, condition: RowCondition) -> Operat
 fn bind_merged_entries(
     plan: &Plan,
     merged: &PreparedProgram,
-    step_nodes: &ryo_plan::StepNodes,
+    step_nodes: &ryo_plan::lower::types::StepNodes,
 ) -> Vec<BindEntry> {
     let mut bind_entries = Vec::new();
     for (idx, rule) in plan.rules.iter().enumerate() {

@@ -104,7 +104,7 @@ use ryo_language::{
     ProjectSearchScope, RootPath, SourcePath, ToolMessage,
 };
 use ryo_operators::RuleOrdinal;
-use ryo_plan::RuleRole;
+use ryo_plan::lower::types::RuleRole;
 use ryo_programs::{
     LinkedLanguage, Programs, absent_word, bases as program_bases, symbols as program_symbols,
 };

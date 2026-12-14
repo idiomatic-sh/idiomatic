@@ -6,8 +6,11 @@ use ryo_operators::{
     RelationInput, RuleOrdinal, StepNumber, StepScope,
 };
 use ryo_plan::{
-    BindingNumber, BindingSlice, ContextObservation, ContextTable, DeclaredShape, PlanEmit,
-    PlanRelation, RuleCut, RuleEmit, RuleId, RuleRole, RuleSlice, StepNodes, UnplannedRule,
+    lower::types::{
+        BindingNumber, BindingSlice, ContextObservation, ContextTable, DeclaredShape, PlanEmit,
+        PlanRelation, RuleEmit, RuleId, RuleRole, StepNodes, UnplannedRule,
+    },
+    partition::types::{RuleCut, RuleSlice},
 };
 use ryo_relations::{
     catalog::types::Relation,

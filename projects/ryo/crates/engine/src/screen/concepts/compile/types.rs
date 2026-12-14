@@ -8,7 +8,7 @@ use ryo_language::SourceWords;
 use ryo_operators::{
     Comparator, InputNumber, PlanNodeId, PreparedProgram, RuleOrdinal, WholeNumber,
 };
-use ryo_plan::BindingNumber;
+use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::FrozenDictionary;
 use ryo_symbols::TextId;

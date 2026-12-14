@@ -1,7 +1,7 @@
 //! Request-order classification and the dense worker list for shared preparation.
 use crate::load::types::RuleRefusal;
 use ryo_operators::RuleOrdinal;
-use ryo_plan::WorkerRule;
+use ryo_plan::lower::types::WorkerRule;
 use ryo_table::Count;
 
 /// Pre-preparation classification for one non-observed rule in original request order.

@@ -49,7 +49,7 @@ fn source_resolves_catalog_columns_and_reports_a_missing_prior_step() {
     );
     assert!(matches!(
         owner.resolve_source(&state, &second.from),
-        Err(crate::TypingError::UnknownStep { .. })
+        Err(crate::typing::errors::TypingError::UnknownStep { .. })
     ));
     assert_eq!(crate::cases::count_enters(&log.events(), point), 2);
     assert_eq!(crate::cases::count_leaves(&log.events(), point), 2);
@@ -80,8 +80,8 @@ emit m subject file key(id);"#,
     );
     assert_eq!(
         service.resolve_source(&state, &select.from),
-        Err(crate::TypingError::UnknownStep {
-            name: crate::WrittenText::from("n".to_owned()),
+        Err(crate::typing::errors::TypingError::UnknownStep {
+            name: crate::lower::types::WrittenText::from("n".to_owned()),
             span: query.linked.steps[1].span
         })
     );

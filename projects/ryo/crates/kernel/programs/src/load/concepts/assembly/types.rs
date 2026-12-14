@@ -4,7 +4,7 @@ use crate::load::types::{
     AdmittedRecord, CompactCatalog, RefusedRule, RuleCoverage, RuleRefusal, SharedLoadedPlan,
 };
 use ryo_operators::{OperatorFault, PreparedProgram, RuleOrdinal};
-use ryo_plan::{BindingSlice, PlanEmit, StepNodes};
+use ryo_plan::lower::types::{BindingSlice, PlanEmit, StepNodes};
 use ryo_symbols::{FrozenDictionary, TextId};
 use std::sync::Arc;
 

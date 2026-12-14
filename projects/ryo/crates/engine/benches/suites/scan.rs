@@ -27,7 +27,7 @@ use ryo_language::{
 use ryo_operators::{
     CompareService, KernelsService, OperatorCatalogService, RuleOrdinal, RunService, StopsService,
 };
-use ryo_plan::BindingSlice;
+use ryo_plan::lower::types::BindingSlice;
 use ryo_programs::Programs;
 use ryo_relations::{CatalogService, TermsService, description::types::LanguageName};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};

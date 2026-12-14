@@ -49,7 +49,7 @@ use ryo_operators::{
 use ryo_plan::lower::service::{LowerEnv, LowerParts};
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
-use ryo_plan::{BindingNumber, LowerService};
+use ryo_plan::{LowerService, lower::types::BindingNumber};
 use ryo_programs::bind::service::BindEnv;
 use ryo_programs::load::service::LoadEnv;
 use ryo_programs::{BindService, BoundPrograms, LoadService, LoadedRules, Programs};

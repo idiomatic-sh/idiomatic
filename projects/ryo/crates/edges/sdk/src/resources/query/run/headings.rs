@@ -4,7 +4,7 @@ use super::constants::ROOT_SOURCE_ID;
 use core::fmt;
 use instrumentation::Instruments;
 use ryo_language::LanguageConnection;
-use ryo_plan::{Lower, PlanError};
+use ryo_plan::{lower::errors::PlanError, lower::interface::Lower};
 use ryo_query::outbound::memory::errors::MemoryError;
 use ryo_query::outbound::query_headings::types::Heading;
 use ryo_query::{

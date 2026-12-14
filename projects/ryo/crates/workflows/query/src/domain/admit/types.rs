@@ -3,7 +3,7 @@
 use super::constants::{FLAG_LOWERED_TEXT, FLAG_RAISED_TEXT};
 use core::fmt;
 use ryo_operators::{ParameterName, RuleOrdinal};
-use ryo_plan::RuleId;
+use ryo_plan::lower::types::RuleId;
 use ryo_relations::description::types::{
     HostRelationName, HostedColumn, HostedRelation, LanguageName,
 };

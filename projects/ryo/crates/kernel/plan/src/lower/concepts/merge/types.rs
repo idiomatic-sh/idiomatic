@@ -17,7 +17,7 @@ pub(crate) struct MergedNodeKey {
     pub inputs: Vec<OwnedInput>,
 }
 
-/// Intermediate owned logical graph built inside [`crate::Lower::logical`]'s frame.
+/// Intermediate owned logical graph built inside [`crate::lower::interface::Lower::logical`]'s frame.
 pub(crate) struct PreparedLogical<'p> {
     /// Declared external inputs in first-seen order.
     pub declarations: Vec<OwnedDeclaration>,

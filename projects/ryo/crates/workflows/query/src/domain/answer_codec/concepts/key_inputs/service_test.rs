@@ -6,7 +6,7 @@ use super::service::{
 };
 use crate::domain::admit::types::{AdmittedRuleSpec, QueryApplicability};
 use crate::domain::answer_codec::types::{ScopeLanguageSeed, SeedText};
-use ryo_plan::{RuleId, WrittenText};
+use ryo_plan::lower::types::{RuleId, WrittenText};
 use ryo_ryoql::QueryView;
 use ryo_ryoql::syntax::service::{
     query_module_catalog_try_new, query_module_source_try_new, with_modules,

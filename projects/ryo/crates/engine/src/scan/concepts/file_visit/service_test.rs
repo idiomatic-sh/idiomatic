@@ -19,7 +19,7 @@ use crate::screen::types::{ScreenRequirements, ScreenScratch, ScreenTarget, Scre
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_operators::{HostedNumber, OperatorFault, PreparedProgram, RuleOrdinal};
-use ryo_plan::{BindingNumber, BindingSlice};
+use ryo_plan::lower::types::{BindingNumber, BindingSlice};
 use ryo_programs::{Bind, BindEntry, BindRequest, BoundPrograms, Programs, RuleRefusal};
 use ryo_relations::{CatalogService, TermsService};
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern, Lookup as _, TextBytes};

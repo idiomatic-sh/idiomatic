@@ -6,7 +6,7 @@ use crate::fixtures::{
 };
 use instrumentation::{Instruments, Off};
 use ryo_operators::RuleOrdinal;
-use ryo_plan::BindingSlice;
+use ryo_plan::lower::types::BindingSlice;
 use ryo_programs::ProgramSnapshots as _;
 use ryo_programs::load::service::{
     LoadService, absent_word, admission, bases, coverage, cut as load_cut, emit as load_emit,

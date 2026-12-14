@@ -8,7 +8,7 @@ use super::types::{
 use crate::domain::admit::types::FlagState;
 use ryo_engine::AnswerWords;
 use ryo_operators::StepNumber;
-use ryo_plan::{EmitSubject, PlanEmit, RuleId, WrittenText};
+use ryo_plan::lower::types::{EmitSubject, PlanEmit, RuleId, WrittenText};
 use ryo_relations::cells::types::NodeId;
 use ryo_table::{
     ByteSpan, CellKind, CellWord, ColumnName, ColumnNumber, Count, Offset, RowCount, RowNumber,

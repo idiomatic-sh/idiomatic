@@ -2,7 +2,7 @@
 
 use crate::screen::concepts::screen_plan::interface::ScreenPlan;
 use crate::screen::types::LocatedNodes;
-use ryo_plan::BindingNumber;
+use ryo_plan::lower::types::BindingNumber;
 use ryo_table::Count;
 use ryo_tree::Presence;
 

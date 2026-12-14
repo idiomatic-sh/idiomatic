@@ -739,7 +739,7 @@ fn build_mixed_frontier_handover(b0: BindingPlace, req0: RequestPlace) -> Handov
 fn partial_free_empty_cut_frontiers_are_implicit_while_partials_rejected_and_refused_are_retained()
 {
     use crate::cross_file::concepts::joined::service::build_joined_frontiers;
-    use ryo_plan::{Crossing, CrossingBound, Cut};
+    use ryo_plan::partition::types::{Crossing, CrossingBound, Cut};
 
     let factory = Store::default();
     let carry_svc = CarryService::new(Off, DictionaryFactory::new(Off));

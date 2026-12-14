@@ -3,7 +3,7 @@
 use crate::corpus_walk::{ExpectedFile, ExpectedWalk, Source, Walk, verify_walk, walk};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_language::{FilePath, GivenProjectInventory, ProjectSearchScope, RootPath};
-use ryo_plan::{RuleId, WrittenText};
+use ryo_plan::lower::types::{RuleId, WrittenText};
 use ryo_query::application::pipeline::types::{
     Corpus, CorpusQueryRequest, NamedQuery, QueryReport,
 };

@@ -19,10 +19,15 @@ use ryo_operators::{
     PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
 };
 use ryo_plan::{
-    ArgumentsService, BindingNumber, BindingSlice, EmitSubject, Lower as _, LowerEnv, LowerParts,
-    LowerService, OperatorsService, ParsersService, PartitionService, PassesService, Plan,
-    PlanEmit, PlanRelation, PlannedRule, RelationSource, RuleCut, RuleEmit, RuleSlice,
-    TextOpsService, TypingService, WorkerRule, factory::QuerySessions,
+    ArgumentsService, LowerEnv, LowerParts, LowerService, OperatorsService, ParsersService,
+    PartitionService, PassesService, TextOpsService, TypingService,
+    factory::QuerySessions,
+    lower::interface::Lower as _,
+    lower::types::{
+        BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
+        RelationSource, RuleEmit, WorkerRule,
+    },
+    partition::types::{RuleCut, RuleSlice},
 };
 use ryo_programs::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, Load, LoadEntry,

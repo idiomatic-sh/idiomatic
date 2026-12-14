@@ -6,7 +6,7 @@ use super::service::PackKey as _;
 use super::service::PackKeyService;
 use crate::outbound::load::types::{LoadGroup, LoadPack, LoadRule, PackBuildIdentity};
 use ryo_operators::{LiteralText, ParameterName, PlanConstant, RuleOrdinal};
-use ryo_plan::{RuleId, RuleRole, WrittenText};
+use ryo_plan::lower::types::{RuleId, RuleRole, WrittenText};
 use ryo_programs::{LinkedLanguage, Parameter, RelationSupply, Supply};
 
 use ryo_relations::{
