@@ -65,7 +65,8 @@ where
         let start = self
             .instruments
             .enter(PointName::from(LanguagePoint::ProjectCandidates));
-        sort_distinct_paths(entries);
+        entries.0.sort();
+        entries.0.dedup();
         self.instruments.leave(
             start,
             &[MeasurementCount {
@@ -74,12 +75,6 @@ where
             }],
         );
     }
-}
-
-/// Preserve the candidate allocation while sorting and removing duplicates.
-pub(super) fn sort_distinct_paths(entries: &mut ProjectEntries) {
-    entries.0.sort();
-    entries.0.dedup();
 }
 
 /// Populates `out` with borrowed per-file note slices authored by `number`, borrowing `&[]` for others.

@@ -41,6 +41,7 @@ use ryo_relations::{
 };
 use ryo_table::{Count, NameText};
 use ryo_tree::{FileTree, KindBits};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 macro_rules! compact_methods {
@@ -107,6 +108,7 @@ enum ReplyMode {
 struct MockProject {
     manifests: &'static [ManifestName],
     entries: Vec<FilePath>,
+    candidate_buffer: Arc<AtomicUsize>,
     seen_notes: NoteLog,
     mode: ReplyMode,
 }
@@ -130,6 +132,7 @@ impl ProjectEngine for MockProject {
         fn primary_role(&self, _: SourcePath<'_>) -> PrimaryFileRole { PrimaryFileRole::Source }
         fn project_entries(&self, _: &ProjectRequest<'_>, entries: &mut ProjectEntries) {
             entries.0.extend(self.entries.iter().cloned());
+            self.candidate_buffer.store(entries.0.as_ptr().addr(), Ordering::Relaxed);
         }
         fn project(&self, request: &ProjectRequest<'_>, _: &mut Symbols, out: &mut dyn RowWriter) -> Result<Resolved, ProjectError> {
             if let Ok(mut log) = self.seen_notes.lock() {
@@ -205,7 +208,7 @@ compact_methods! {
             LanguageName::from(meta.0.to_owned()),
             LanguageBuild::from(meta.1.to_owned()),
             StubWalk(reasons),
-            MockProject { manifests, entries: entries.iter().map(|entry| file_path(entry)).collect(), seen_notes, mode },
+            MockProject { manifests, candidate_buffer: Arc::default(), entries: entries.iter().map(|entry| file_path(entry)).collect(), seen_notes, mode },
         )
     }
     fn conn(name: &str, mode: ReplyMode) -> LanguageConnection<Recorder> {
@@ -317,19 +320,29 @@ compact_methods! {
 
 #[test]
 fn candidate_inventory_removes_nonadjacent_repeats_without_collapsing_distinct_paths() {
-    let mut candidates = ProjectEntries(vec![
-        file_path("b/x"),
-        file_path("a/x"),
-        file_path("b/x"),
-        file_path("a/X"),
-    ]);
-    let before = candidates.0.as_ptr();
-    super::service::sort_distinct_paths(&mut candidates);
+    let candidate_buffer = Arc::new(AtomicUsize::new(0));
+    let language = LanguageConnection::new(
+        LanguageName::from("alpha".to_owned()),
+        LanguageBuild::from("1".to_owned()),
+        StubWalk(&[]),
+        MockProject {
+            manifests: &[],
+            entries: ["b/x", "a/x", "b/x", "a/X"].map(file_path).to_vec(),
+            candidate_buffer: Arc::clone(&candidate_buffer),
+            seen_notes: NoteLog::default(),
+            mode: ok_mode(Vec::new(), Vec::new(), false),
+        },
+    );
+    let port = LanguagePortService::new(Languages(vec![language]), Recorder::default());
+    let candidates = with_req(&[], &[], |request| port.project_entries(request));
     assert_eq!(
         candidates.0,
         [file_path("a/X"), file_path("a/x"), file_path("b/x")]
     );
-    assert_eq!(before, candidates.0.as_ptr());
+    assert_eq!(
+        candidate_buffer.load(Ordering::Relaxed),
+        candidates.0.as_ptr().addr()
+    );
 }
 
 #[test]
