@@ -148,14 +148,10 @@ where
 }
 
 /// Mutable per-rule outputs split-borrowed from [`RuleDispatchState`].
-pub(crate) struct RuleMutable<'a, S, Loc, I>
+pub(crate) struct RuleOutputs<'a, S>
 where
     S: Tables,
 {
-    /// Mutable per-worker group state.
-    pub worker_group: &'a mut GroupWorkerState<S, I>,
-    /// Span-to-line/column callback backed by the worker's locator.
-    pub locate: &'a mut Loc,
     /// Staged carry batches keyed by group.
     pub group_batches: &'a mut BTreeMap<GroupKey, CarryBatch<S>>,
     /// Monotonic block counter.

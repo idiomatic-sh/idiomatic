@@ -1,8 +1,9 @@
 //! Unit tests for `RuleEvalService`, `locate_answer_rows`, `build_incomplete_reads`, B6
 //! restriction, and typed error preservation.
 
+use super::interface::RuleEvalServicePort as _;
 use super::service::{RuleEvalService, locate_answer_rows};
-use super::types::{LentFile, NodeEvalContext, NodeRunRequest};
+use super::types::{LentFile, NodeEvalContext};
 use crate::scan::concepts::answers::types::{AbsentWord, AnswerPlace, AnswerWords};
 use crate::scan::concepts::completeness::types::IncompleteScope;
 use crate::scan::concepts::crossing_origins::types::CrossingRegistry;
@@ -21,7 +22,7 @@ use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::SourcePath;
 use ryo_operators::{
-    AntijoinArguments, LogicalNode, NodeTable, OperatorCall, PlanInput, PlanInputList, PlanNodeId,
+    AntijoinArguments, LogicalNode, OperatorCall, PlanInput, PlanInputList, PlanNodeId,
     Prepare as _, PrepareService, PreparedProgram, RelationInput, RunService, StepScope,
     StopsService,
 };
@@ -247,7 +248,7 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
     let left_name = RelationName::from("left_rel".to_owned());
     let right_name = RelationName::from("right_rel".to_owned());
     let bound = ryo_programs::bound_programs(
-        PreparedProgram::default(),
+        plan,
         ryo_plan::lower::service::step_nodes(BTreeMap::new()),
         vec![
             InputSource::Named(left_name.clone()),
@@ -359,26 +360,21 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
 
     // 1) Complete right input: Antijoin produces 1 row.
     let mut no_partials = Vec::new();
-    let run_req = NodeRunRequest {
-        plan: &plan,
-        node: anti_node,
-        ctx: &eval_ctx,
-    };
-    let complete_rows = eval_svc
-        .run_node_with_optional_restriction(
-            &run_req,
-            &mut no_partials,
-            &mut worker_group,
-            &mut lent,
-            |bufs, _, _| match ryo_operators::run::service::table(bufs, anti_node) {
-                NodeTable::Materialized(tbl) => {
-                    usize::from(ryo_operators::run::service::read(bufs, &tbl).rows())
-                }
-                NodeTable::Absent | NodeTable::Empty => 0_usize,
-            },
-        )
-        .expect("complete antijoin ok");
-    assert_eq!(complete_rows, 1_usize);
+    let mut locator = LocateService::new(Off);
+    let mut locate =
+        |span, source: FileBytes<'_>| locate_test_span(&mut locator, source.into(), span);
+    let complete_rows = super::factory::new(
+        &eval_svc,
+        &eval_ctx,
+        &mut worker_group,
+        &mut lent,
+        &mut locate,
+    )
+    .evaluate_cut_step(anti_node, &mut no_partials)
+    .expect("complete antijoin ok")
+    .expect("complete antijoin materialized");
+    assert_eq!(usize::from(complete_rows.rows), 1_usize);
+    assert_eq!(no_partials, []);
 
     // 2) Partial right input: restrict_uncertain runs in restricted frame and withholds the row!
     let mut with_partial = vec![PartialRead::named(
@@ -386,23 +382,29 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
         PartialCause::from("right partial".to_owned()),
         Missing::Any,
     )];
-    let restricted_rows = eval_svc
-        .run_node_with_optional_restriction(
-            &run_req,
-            &mut with_partial,
-            &mut worker_group,
-            &mut lent,
-            |bufs, _, _| match ryo_operators::run::service::table(bufs, anti_node) {
-                NodeTable::Materialized(tbl) => {
-                    usize::from(ryo_operators::run::service::read(bufs, &tbl).rows())
-                }
-                NodeTable::Absent | NodeTable::Empty => 0_usize,
-            },
-        )
-        .expect("restricted antijoin ok");
+    let restricted_rows = super::factory::new(
+        &eval_svc,
+        &eval_ctx,
+        &mut worker_group,
+        &mut lent,
+        &mut locate,
+    )
+    .evaluate_cut_step(anti_node, &mut with_partial)
+    .expect("restricted antijoin ok")
+    .map_or(0_usize, |cut| usize::from(cut.rows));
     assert_eq!(
         restricted_rows, 0_usize,
         "restrict_uncertain must withhold uncertain Antijoin rows over a partial right input"
+    );
+
+    // The restricted result must never overwrite the complete memoized answer.
+    let restored = ryo_operators::run::service::table(&worker_group.buffers, anti_node);
+    let ryo_operators::NodeTable::Materialized(original) = restored else {
+        panic!("complete antijoin table lost when leaving the restricted frame");
+    };
+    assert_eq!(
+        ryo_operators::run::service::read(&mut worker_group.buffers, &original).rows(),
+        RowCount::from(1_usize)
     );
 
     // 3) Typed ProviderFault refusal is preserved across OperatorFault (not flattened to string).
@@ -420,21 +422,17 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
         named_errors: &provider_errors,
         ..eval_ctx
     };
-    let err_req = NodeRunRequest {
-        plan: &plan,
-        node: anti_node,
-        ctx: &err_ctx,
-    };
     ryo_operators::run::service::ended(&mut worker_group.buffers);
-    let err = eval_svc
-        .run_node_with_optional_restriction(
-            &err_req,
-            &mut Vec::new(),
-            &mut worker_group,
-            &mut lent,
-            |_, _, _| (),
-        )
-        .expect_err("expected typed provider refusal");
+    let err = super::factory::new(
+        &eval_svc,
+        &err_ctx,
+        &mut worker_group,
+        &mut lent,
+        &mut locate,
+    )
+    .evaluate_cut_step(anti_node, &mut Vec::new())
+    .map(|_| ())
+    .expect_err("expected typed provider refusal");
     assert_eq!(err, expected);
 }
 

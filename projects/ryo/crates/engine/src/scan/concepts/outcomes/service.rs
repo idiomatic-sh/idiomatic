@@ -5,7 +5,7 @@ use super::types::{FileAnswers, PartialRead, PartialRelation};
 use super::types::{RuleAnswer, RuleCount};
 use crate::scan::concepts::crossing_origins::types::CarriedInput;
 use crate::scan::concepts::rule_dispatch::types::{
-    QueuedFrontier, QueuedFrontierKind, RuleMutable, RuleTarget,
+    QueuedFrontier, QueuedFrontierKind, RuleOutputs,
 };
 use crate::scan::errors::{FileRefusal, PartialCause};
 use crate::scan::types::EnabledRule;
@@ -90,13 +90,14 @@ impl<I: instrumentation::Instruments> FrontierPublisher<I> {
     }
     /// Finalizes counters, queues a non-empty or partial/refused [`QueuedFrontier`] (leaving
     /// partial-free empty cut frontiers implicit), and returns its local [`RuleAnswer`].
-    pub(crate) fn finish_cut_rule_frontier<S, P, O, Loc>(
+    pub(crate) fn finish_cut_rule_frontier<S>(
         &self,
-        target: &RuleTarget<'_, S, P, O, I>,
+        enabled: &EnabledRule,
+        group: crate::scan::concepts::file_visit::types::GroupKey,
         carry_error: Option<FileRefusal>,
         inputs_carried: Option<Vec<CarriedInput>>,
         partials: Vec<PartialRead>,
-        muts: &mut RuleMutable<'_, S, Loc, I>,
+        outputs: &mut RuleOutputs<'_, S>,
     ) -> RuleAnswer<S>
     where
         S: Tables,
@@ -105,14 +106,14 @@ impl<I: instrumentation::Instruments> FrontierPublisher<I> {
             .instruments
             .enter(crate::scan::types::ScanPoint::RuleFrontier.into());
         let (frontier_kind, answer) = if let Some(refusal) = carry_error {
-            inc_rule(&mut muts.counters.refused);
+            inc_rule(&mut outputs.counters.refused);
             (
                 Some(QueuedFrontierKind::Refused(refusal.clone())),
                 RuleAnswer::Refused(refusal),
             )
         } else {
             let kind = if let Some(inputs) = inputs_carried {
-                inc_rule(&mut muts.counters.productive);
+                inc_rule(&mut outputs.counters.productive);
                 let frontier_partials = if partials.is_empty() {
                     Vec::new()
                 } else {
@@ -123,9 +124,9 @@ impl<I: instrumentation::Instruments> FrontierPublisher<I> {
                     partial: frontier_partials,
                 })
             } else {
-                inc_rule(&mut muts.counters.empty);
+                inc_rule(&mut outputs.counters.empty);
                 if partials.is_empty() {
-                    maybe_push_empty_request_witness(target.enabled, muts.queued_frontiers);
+                    maybe_push_empty_request_witness(enabled, outputs.queued_frontiers);
                     None
                 } else {
                     Some(QueuedFrontierKind::Empty {
@@ -136,10 +137,10 @@ impl<I: instrumentation::Instruments> FrontierPublisher<I> {
             (kind, RuleAnswer::Empty { partial: partials })
         };
         if let Some(kind) = frontier_kind {
-            muts.queued_frontiers.push(QueuedFrontier {
-                binding: target.enabled.binding,
-                request: target.enabled.request,
-                group: Some(target.key),
+            outputs.queued_frontiers.push(QueuedFrontier {
+                binding: enabled.binding,
+                request: enabled.request,
+                group: Some(group),
                 kind,
             });
         }

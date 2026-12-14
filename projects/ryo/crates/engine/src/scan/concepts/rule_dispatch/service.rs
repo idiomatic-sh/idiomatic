@@ -1,13 +1,14 @@
-// ignore: idiomatic.arch/file-length - Cohesive per-rule dispatch service combining fast-path screening, certified publication, bounded split-rule carry, and file-local rule dispatch under one RuleDispatchService impl.
+// ignore: idiomatic.arch/file-length - Cohesive per-rule dispatch service combining fast-path screening, certified publication, bounded split-rule carry, and file-local rule dispatch for one resolved binding.
 //! Constructed [`RuleDispatchService`] owning fast-path screening, certified publication,
 //! cut-rule carry, and file-local rule dispatch.
 
+use super::interface::RuleDispatchServicePort as _;
 use super::types::{
     GroupLayoutKey, QueuedFrontier, QueuedFrontierKind, ResolvedRuleGroup, RuleDispatchState,
-    RuleLoopContext, RuleMutable, RuleTarget,
+    RuleLoopContext, RuleOutputs, RuleTarget,
 };
 use crate::scan::concepts::answers::service::{CertifiedLocationContext, LocationPublisher};
-use crate::scan::concepts::answers::types::{AnswerPlace, AnswerWords};
+use crate::scan::concepts::answers::types::AnswerPlace;
 use crate::scan::concepts::completeness::service::CoverageService;
 use crate::scan::concepts::crossing_origins::service::{
     FilteredCrossing, ancestors_of, descendants_of, extent_limit, extract_filtered_node_ids,
@@ -26,9 +27,10 @@ use crate::scan::concepts::outcomes::service::{
 use crate::scan::concepts::outcomes::types::{
     FileAnswers, PartialRead, RuleAnswer, RuleOutcome, ScanCounters,
 };
+use crate::scan::concepts::rule_eval::interface::RuleEvalServicePort;
 use crate::scan::concepts::rule_eval::service::RuleEvalService;
 use crate::scan::concepts::rule_eval::types::{
-    LentFile, LocalEmitRequest, MaterializedCut, NodeEvalContext, NodeRunRequest,
+    LentFile, LocalEmitRequest, MaterializedCut, NodeEvalContext,
 };
 use crate::scan::constants::{
     MSG_BINDING_MISSING, MSG_BINDING_OUT_OF_RANGE, MSG_TARGET_NOT_PREPARED,
@@ -38,7 +40,7 @@ use crate::scan::types::{
     BindingLayout, EnabledRule, FileBytes, FileLanguage, ScanOutcome, ScanPoint, SyntaxGate,
 };
 use crate::screen::concepts::screen_results::interface::ScreenResults as _;
-use crate::screen::types::{LocatedNodes, Verdict};
+use crate::screen::types::Verdict;
 use instrumentation::Instruments;
 use ryo_operators::{FileBuffers, OperatorCatalog, PreparedProgram, Run, StepCount};
 use ryo_plan::{Crossing, CrossingBound, Cut, NodeDemand, RuleCut};
@@ -77,79 +79,6 @@ fn push_carried_input(
         *slot = Some(vec);
     } else {
         // Keep frontier allocation deferred until a crossing produces at least one row.
-    }
-}
-
-/// Reports whether `partials` is empty, `verdict` permits screen-absent skips, and `crossing_idx`
-/// was proved absent by screening.
-fn crossing_screened_absent<S, P, O, I>(
-    target: &RuleTarget<'_, S, P, O, I>,
-    partials: &[PartialRead],
-    worker_group: &GroupWorkerState<S, I>,
-    crossing_idx: Count,
-) -> CrossingScreen
-where
-    S: Tables,
-{
-    if partials.is_empty()
-        && matches!(target.verdict, Verdict::Absent | Verdict::DeferredEmpty)
-        && worker_group
-            .screen_scratch
-            .absent(target.binding_num)
-            .get(usize::from(crossing_idx))
-            == Some(&Presence::Absent)
-    {
-        CrossingScreen::ScreenedAbsent
-    } else {
-        CrossingScreen::Active
-    }
-}
-
-/// Stages one gathered crossing result (or records a shared empty) and updates `inputs_carried`.
-fn record_gathered_crossing<S, P, O, Loc, I>(
-    target: &RuleTarget<'_, S, P, O, I>,
-    crossing: &Crossing,
-    reg_out: Option<crate::scan::concepts::crossing_origins::types::CrossingOutput>,
-    partials: &[PartialRead],
-    gathered: Option<FilteredCrossing<S::Table>>,
-    muts: &mut RuleMutable<'_, S, Loc, I>,
-) -> CarriedInput
-where
-    S: Tables,
-{
-    if let Some(FilteredCrossing {
-        table,
-        rows: rc,
-        ownership,
-    }) = gathered
-    {
-        let restriction = if partials.is_empty() {
-            CarryRestriction::Unrestricted
-        } else {
-            CarryRestriction::Restricted
-        };
-        let batch = muts.group_batches.entry(target.key).or_default();
-        batch.stage_entry(
-            StageCarry {
-                output: reg_out,
-                restriction,
-                table,
-                row_count: rc,
-                retained: &crossing.columns.0,
-                ownership,
-            },
-            muts.next_block,
-        )
-    } else {
-        if partials.is_empty()
-            && let Some(out_id) = reg_out
-        {
-            muts.group_batches
-                .entry(target.key)
-                .or_default()
-                .record_shared_empty(out_id);
-        }
-        CarriedInput::Empty
     }
 }
 
@@ -203,19 +132,6 @@ where
         worker_group,
         binding_num,
     })
-}
-
-/// Shared immutable context passed through crossing bound resolution and gathering.
-struct CrossingEvalCtx<'a, S, P, O, I>
-where
-    S: Tables,
-{
-    /// Target rule metadata and prepared group.
-    target: &'a RuleTarget<'a, S, P, O, I>,
-    /// Merged prepared operator graph.
-    plan: &'a PreparedProgram,
-    /// Per-file evaluation context.
-    eval_ctx: &'a NodeEvalContext<'a, S, I>,
 }
 
 /// Result of pre-evaluating a crossing's [`CrossingBound`] before gathering the crossing step.
@@ -358,18 +274,14 @@ where
                 .get(usize::from(enabled.binding.0))
                 .map_or(&[][..], |spec| spec.hosted.as_ref()),
         };
-        let mut muts = RuleMutable {
-            worker_group,
-            locate,
+        let outputs = RuleOutputs {
             group_batches: state.group_batches,
             next_block: state.next_block,
             queued_frontiers: state.queued_frontiers,
             counters: state.counters,
         };
-        let answer = match self.try_fast_path(&target, partials, &mut muts) {
-            Ok(fast_answer) => fast_answer,
-            Err(remaining) => self.run_rule_body(&target, remaining, lent, &mut muts),
-        };
+        let answer = super::factory::new(self, &target, lent, worker_group, locate, outputs)
+            .evaluate(partials);
         state.findings.rules.push(RuleOutcome {
             binding: enabled.binding,
             answer,
@@ -405,147 +317,52 @@ where
             answer: RuleAnswer::Refused(refusal),
         });
     }
+}
 
-    /// Attempts fast-path outcomes (syntax rejection, screen skip, or certified exact candidate).
-    fn try_fast_path<S, P, O, Loc>(
-        &self,
-        target: &RuleTarget<'_, S, P, O, I>,
-        partials: Vec<PartialRead>,
-        muts: &mut RuleMutable<'_, S, Loc, I>,
-    ) -> Result<RuleAnswer<S>, Vec<PartialRead>>
-    where
-        S: Tables,
-        Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
-    {
-        if target.enabled.syntax == SyntaxGate::AcceptedOnly
-            && target.loop_ctx.syntax_rejected == Presence::Present
-        {
-            inc_rule(&mut muts.counters.skipped);
-            self.instruments
-                .outcome(ScanPoint::ScanChecks.into(), ScanOutcome::Skipped.into());
-            if target.is_cut == Presence::Present {
-                muts.queued_frontiers.push(QueuedFrontier {
-                    binding: target.enabled.binding,
-                    request: target.enabled.request,
-                    group: Some(target.key),
-                    kind: QueuedFrontierKind::SyntaxRejected,
-                });
-            }
-            return Ok(RuleAnswer::SyntaxRejected);
-        }
-        if target.verdict == Verdict::Skip
-            || (target.verdict == Verdict::DeferredEmpty && partials.is_empty())
-        {
-            inc_rule(&mut muts.counters.skipped);
-            self.instruments
-                .outcome(ScanPoint::ScanChecks.into(), ScanOutcome::Skipped.into());
-            if target.is_cut == Presence::Present {
-                if partials.is_empty() {
-                    maybe_push_empty_request_witness(target.enabled, muts.queued_frontiers);
-                } else {
-                    muts.queued_frontiers.push(QueuedFrontier {
-                        binding: target.enabled.binding,
-                        request: target.enabled.request,
-                        group: Some(target.key),
-                        kind: QueuedFrontierKind::Empty {
-                            partial: partials.clone(),
-                        },
-                    });
-                }
-            }
-            return Ok(RuleAnswer::Empty { partial: partials });
-        }
-        if target.verdict == Verdict::ExactCandidate
-            && target.is_cut == Presence::Absent
-            && target.layout == BindingLayout::NoneNeeded
-            && partials.is_empty()
-            && let Some(located) = muts
-                .worker_group
-                .screen_scratch
-                .located(&target.group.screens, target.binding_num)
-                .next()
-        {
-            return Ok(self.evaluate_certified_candidate(
-                target,
-                located,
-                &muts.worker_group.answer_words,
-                &mut muts.worker_group.buffers,
-                muts.locate,
-                muts.counters,
-            ));
-        }
-        Err(partials)
-    }
+/// A resolved binding borrows the worker only until this rule returns.
+pub(super) struct ResolvedRuleService<'a, 'f, Runner, Op, S: Tables, F: FactAccess<I>, P, O, Loc, I>
+{
+    /// Shared dispatch collaborators.
+    pub(super) dispatch: &'a RuleDispatchService<Runner, Op, I>,
+    /// Prepared group and binding identity.
+    pub(super) target: &'a RuleTarget<'a, S, P, O, I>,
+    /// Optional provider loan for lazy reads.
+    pub(super) lent: &'a mut Option<LentFile<'f, F, I>>,
+    /// Worker buffers and screen scratch.
+    pub(super) worker_group: &'a mut GroupWorkerState<S, I>,
+    /// Span locator bound to the file.
+    pub(super) locate: &'a mut Loc,
+    /// Publication destinations.
+    pub(super) outputs: RuleOutputs<'a, S>,
+}
 
-    /// Publishes one screen-certified `ExactCandidate` rule directly from proved tree locations.
-    fn evaluate_certified_candidate<S, P, O, Loc>(
-        &self,
-        target: &RuleTarget<'_, S, P, O, I>,
-        located: LocatedNodes<'_>,
-        answer_words: &AnswerWords,
-        buffers: &mut FileBuffers<S>,
-        locate: &mut Loc,
-        counters: &mut ScanCounters,
-    ) -> RuleAnswer<S>
-    where
-        S: Tables,
-        Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
-    {
-        let emit_desc = ryo_programs::bound_emit(&target.group.bound, target.binding_num);
-        let file_id: FileId = target.loop_ctx.file.file;
-        let source_bytes: FileBytes<'_> = target.loop_ctx.source_bytes;
-        let ctx = CertifiedLocationContext {
-            located,
-            subject: emit_desc.subject,
-            keys: &emit_desc.key,
-            rows: target.enabled.rows,
-            file: file_id,
-            paths: target.paths,
-            tree: target.tree_ref,
+/// Only a rule that survives screening needs the resolved input tables.
+struct ActiveRuleService<'a, 'f, Runner, Op, S: Tables, F: FactAccess<I>, P, O, Loc, I> {
+    /// Resolved rule and its borrowed worker.
+    rule: ResolvedRuleService<'a, 'f, Runner, Op, S, F, P, O, Loc, I>,
+    /// Immutable file view shared across recursive demands.
+    eval_ctx: NodeEvalContext<'a, S, I>,
+    /// Merged plan of this binding.
+    plan: &'a PreparedProgram,
+}
+
+impl<Runner, Op, S, F, P, O, Loc, I> super::interface::RuleDispatchServicePort<S>
+    for ResolvedRuleService<'_, '_, Runner, Op, S, F, P, O, Loc, I>
+where
+    S: Tables,
+    Runner: Run<S>,
+    Op: OperatorCatalog,
+    F: FactAccess<I>,
+    Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
+    I: Instruments,
+{
+    fn evaluate(mut self, partials: Vec<PartialRead>) -> RuleAnswer<S> {
+        let partials = match self.try_fast_path(partials) {
+            Ok(answer) => return answer,
+            Err(remaining) => remaining,
         };
-        let res = self.publisher.publish(answer_words, buffers, &ctx, |span| {
-            locate(span, source_bytes)
-        });
-        match res {
-            Ok(rows) if usize::from(rows.rows()) > 0_usize => {
-                inc_rule(&mut counters.certified);
-                inc_rule(&mut counters.productive);
-                RuleAnswer::Rows {
-                    rows,
-                    words: answer_words.clone(),
-                    partial: Vec::new(),
-                }
-            }
-            Ok(_) => {
-                inc_rule(&mut counters.certified);
-                inc_rule(&mut counters.empty);
-                RuleAnswer::Empty {
-                    partial: Vec::new(),
-                }
-            }
-            Err(refusal) => {
-                inc_rule(&mut counters.refused);
-                RuleAnswer::Refused(refusal)
-            }
-        }
-    }
-
-    /// Executes a split cut rule or a file-local rule after fast-path screening did not exit,
-    /// returning an empty local answer for project-only rules evaluated by `CrossFile`.
-    fn run_rule_body<S, F, P, O, Loc>(
-        &self,
-        target: &RuleTarget<'_, S, P, O, I>,
-        partials: Vec<PartialRead>,
-        lent: &mut Option<LentFile<'_, F, I>>,
-        muts: &mut RuleMutable<'_, S, Loc, I>,
-    ) -> RuleAnswer<S>
-    where
-        S: Tables,
-        Runner: Run<S>,
-        F: FactAccess<I>,
-        Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
-    {
-        inc_rule(&mut muts.counters.evaluated);
+        inc_rule(&mut self.outputs.counters.evaluated);
+        let target = self.target;
         let project_map: &[_] = match target.layout {
             BindingLayout::Selected(layout) => target
                 .loop_ctx
@@ -588,53 +405,260 @@ where
             paths: target.paths,
             file_language: target.key.language,
         };
-        let cut = ryo_programs::bound_cut(&target.group.bound, target.binding_num);
-        match cut {
-            RuleCut::Split(split_cut) => {
-                self.evaluate_cut_rule(target, split_cut, partials, &eval_ctx, lent, muts)
-            }
-            RuleCut::FileLocal => self.evaluate_local_rule(target, partials, &eval_ctx, lent, muts),
+        let mut active = ActiveRuleService {
+            eval_ctx,
+            rule: self,
+            plan: ryo_programs::bound_plan(&target.group.bound),
+        };
+
+        match ryo_programs::bound_cut(&target.group.bound, target.binding_num) {
+            RuleCut::Split(split_cut) => active.evaluate_cut_rule(split_cut, partials),
+            RuleCut::FileLocal => active.evaluate_local_rule(partials),
             RuleCut::ProjectOnly => {
-                inc_rule(&mut muts.counters.empty);
+                inc_rule(&mut active.rule.outputs.counters.empty);
                 RuleAnswer::Empty {
                     partial: Vec::new(),
                 }
             }
         }
     }
+}
+
+impl<Runner, Op, S, F, P, O, Loc, I> ResolvedRuleService<'_, '_, Runner, Op, S, F, P, O, Loc, I>
+where
+    S: Tables,
+    Runner: Run<S>,
+    Op: OperatorCatalog,
+    F: FactAccess<I>,
+    Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
+    I: Instruments,
+{
+    /// Attempts fast-path outcomes (syntax rejection, screen skip, or certified exact candidate).
+    fn try_fast_path(
+        &mut self,
+        partials: Vec<PartialRead>,
+    ) -> Result<RuleAnswer<S>, Vec<PartialRead>> {
+        let target = self.target;
+        let outputs = &mut self.outputs;
+        if target.enabled.syntax == SyntaxGate::AcceptedOnly
+            && target.loop_ctx.syntax_rejected == Presence::Present
+        {
+            inc_rule(&mut outputs.counters.skipped);
+            self.dispatch
+                .instruments
+                .outcome(ScanPoint::ScanChecks.into(), ScanOutcome::Skipped.into());
+            if target.is_cut == Presence::Present {
+                outputs.queued_frontiers.push(QueuedFrontier {
+                    binding: target.enabled.binding,
+                    request: target.enabled.request,
+                    group: Some(target.key),
+                    kind: QueuedFrontierKind::SyntaxRejected,
+                });
+            }
+            return Ok(RuleAnswer::SyntaxRejected);
+        }
+        if target.verdict == Verdict::Skip
+            || (target.verdict == Verdict::DeferredEmpty && partials.is_empty())
+        {
+            inc_rule(&mut outputs.counters.skipped);
+            self.dispatch
+                .instruments
+                .outcome(ScanPoint::ScanChecks.into(), ScanOutcome::Skipped.into());
+            if target.is_cut == Presence::Present {
+                if partials.is_empty() {
+                    maybe_push_empty_request_witness(target.enabled, outputs.queued_frontiers);
+                } else {
+                    outputs.queued_frontiers.push(QueuedFrontier {
+                        binding: target.enabled.binding,
+                        request: target.enabled.request,
+                        group: Some(target.key),
+                        kind: QueuedFrontierKind::Empty {
+                            partial: partials.clone(),
+                        },
+                    });
+                }
+            }
+            return Ok(RuleAnswer::Empty { partial: partials });
+        }
+        if target.verdict == Verdict::ExactCandidate
+            && target.is_cut == Presence::Absent
+            && target.layout == BindingLayout::NoneNeeded
+            && partials.is_empty()
+            && let Some(located) = self
+                .worker_group
+                .screen_scratch
+                .located(&target.group.screens, target.binding_num)
+                .next()
+        {
+            let answer_words = &self.worker_group.answer_words;
+            let buffers = &mut self.worker_group.buffers;
+            let counters = &mut *outputs.counters;
+            let emit_desc = ryo_programs::bound_emit(&target.group.bound, target.binding_num);
+            let file_id: FileId = target.loop_ctx.file.file;
+            let source_bytes: FileBytes<'_> = target.loop_ctx.source_bytes;
+            let ctx = CertifiedLocationContext {
+                located,
+                subject: emit_desc.subject,
+                keys: &emit_desc.key,
+                rows: target.enabled.rows,
+                file: file_id,
+                paths: target.paths,
+                tree: target.tree_ref,
+            };
+            let res = self
+                .dispatch
+                .publisher
+                .publish(answer_words, buffers, &ctx, |span| {
+                    (self.locate)(span, source_bytes)
+                });
+            return Ok(match res {
+                Ok(rows) if usize::from(rows.rows()) > 0_usize => {
+                    inc_rule(&mut counters.certified);
+                    inc_rule(&mut counters.productive);
+                    RuleAnswer::Rows {
+                        rows,
+                        words: answer_words.clone(),
+                        partial: Vec::new(),
+                    }
+                }
+                Ok(_) => {
+                    inc_rule(&mut counters.certified);
+                    inc_rule(&mut counters.empty);
+                    RuleAnswer::Empty {
+                        partial: Vec::new(),
+                    }
+                }
+                Err(refusal) => {
+                    inc_rule(&mut counters.refused);
+                    RuleAnswer::Refused(refusal)
+                }
+            });
+        }
+        Err(partials)
+    }
+}
+
+impl<Runner, Op, S, F, P, O, Loc, I> ActiveRuleService<'_, '_, Runner, Op, S, F, P, O, Loc, I>
+where
+    S: Tables,
+    Runner: Run<S>,
+    Op: OperatorCatalog,
+    F: FactAccess<I>,
+    Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
+    I: Instruments,
+{
+    /// Reports whether `partials` is empty, `verdict` permits screen-absent skips, and `crossing_idx`
+    /// was proved absent by screening.
+    fn crossing_screened_absent(
+        &self,
+        partials: &[PartialRead],
+        crossing_idx: Count,
+    ) -> CrossingScreen {
+        if partials.is_empty()
+            && matches!(
+                self.rule.target.verdict,
+                Verdict::Absent | Verdict::DeferredEmpty
+            )
+            && self
+                .rule
+                .worker_group
+                .screen_scratch
+                .absent(self.rule.target.binding_num)
+                .get(usize::from(crossing_idx))
+                == Some(&Presence::Absent)
+        {
+            CrossingScreen::ScreenedAbsent
+        } else {
+            CrossingScreen::Active
+        }
+    }
+
+    /// Stages one gathered crossing result (or records a shared empty) and updates `inputs_carried`.
+    fn record_gathered_crossing(
+        &mut self,
+        crossing: &Crossing,
+        reg_out: Option<crate::scan::concepts::crossing_origins::types::CrossingOutput>,
+        partials: &[PartialRead],
+        gathered: Option<FilteredCrossing<S::Table>>,
+    ) -> CarriedInput {
+        if let Some(FilteredCrossing {
+            table,
+            rows: rc,
+            ownership,
+        }) = gathered
+        {
+            let restriction = if partials.is_empty() {
+                CarryRestriction::Unrestricted
+            } else {
+                CarryRestriction::Restricted
+            };
+            let batch = self
+                .rule
+                .outputs
+                .group_batches
+                .entry(self.rule.target.key)
+                .or_default();
+            batch.stage_entry(
+                StageCarry {
+                    output: reg_out,
+                    restriction,
+                    table,
+                    row_count: rc,
+                    retained: &crossing.columns.0,
+                    ownership,
+                },
+                self.rule.outputs.next_block,
+            )
+        } else {
+            if partials.is_empty()
+                && let Some(out_id) = reg_out
+            {
+                self.rule
+                    .outputs
+                    .group_batches
+                    .entry(self.rule.target.key)
+                    .or_default()
+                    .record_shared_empty(out_id);
+            }
+            CarriedInput::Empty
+        }
+    }
+
+    /// Reborrow the worker for one node while keeping recursive demands independent.
+    fn node_execution(&mut self) -> impl RuleEvalServicePort<S> {
+        crate::scan::concepts::rule_eval::factory::new(
+            &self.rule.dispatch.eval,
+            &self.eval_ctx,
+            self.rule.worker_group,
+            self.rule.lent,
+            self.rule.locate,
+        )
+    }
 
     /// Evaluates all crossing steps of one split cut rule, staging blocks and queueing its frontier.
-    fn evaluate_cut_rule<S, F, P, O, Loc>(
-        &self,
-        target: &RuleTarget<'_, S, P, O, I>,
+    fn evaluate_cut_rule(
+        &mut self,
         split_cut: &Cut,
         mut partials: Vec<PartialRead>,
-        eval_ctx: &NodeEvalContext<'_, S, I>,
-        lent: &mut Option<LentFile<'_, F, I>>,
-        muts: &mut RuleMutable<'_, S, Loc, I>,
-    ) -> RuleAnswer<S>
-    where
-        S: Tables,
-        Runner: Run<S>,
-        F: FactAccess<I>,
-    {
-        let plan = ryo_programs::bound_plan(&target.group.bound);
+    ) -> RuleAnswer<S> {
+        let target = self.rule.target;
+        let instruments = &self.rule.dispatch.instruments;
         let bound_crossings = ryo_programs::crossings(&target.group.bound, target.binding_num);
-        let carry_start = self.instruments.enter(ScanPoint::RuleCarry.into());
+        let carry_start = instruments.enter(ScanPoint::RuleCarry.into());
         let crossing_count = Count::from(split_cut.crossing.len());
         let mut inputs_carried: Option<Vec<CarriedInput>> = None;
         let mut carry_error: Option<FileRefusal> = None;
 
         let all_screened_absent = !split_cut.crossing.is_empty()
             && (0_usize..usize::from(crossing_count)).all(|idx| {
-                crossing_screened_absent(target, &partials, muts.worker_group, Count::from(idx))
+                self.crossing_screened_absent(&partials, Count::from(idx))
                     == CrossingScreen::ScreenedAbsent
             });
 
         if !all_screened_absent {
             for (c_idx, crossing) in split_cut.crossing.iter().enumerate() {
                 let crossing_ord = Count::from(c_idx);
-                if crossing_screened_absent(target, &partials, muts.worker_group, crossing_ord)
+                if self.crossing_screened_absent(&partials, crossing_ord)
                     == CrossingScreen::ScreenedAbsent
                 {
                     push_carried_input(
@@ -651,7 +675,9 @@ where
                 });
                 if partials.is_empty()
                     && let Some(out_id) = reg_out
-                    && let Some(existing) = muts
+                    && let Some(existing) = self
+                        .rule
+                        .outputs
                         .group_batches
                         .get(&target.key)
                         .and_then(|batch| batch.shared_input(out_id))
@@ -662,26 +688,13 @@ where
                 let bound_keys = bound_crossings
                     .get(c_idx)
                     .map_or(&[][..], |bc| bc.keys.as_ref());
-                let gather_start = self.instruments.enter(ScanPoint::CarryGather.into());
-                let crossing_ctx = CrossingEvalCtx {
-                    target,
-                    plan,
-                    eval_ctx,
-                };
-                let eval_res = self.gather_crossing(
-                    &crossing_ctx,
-                    crossing,
-                    bound_keys,
-                    &mut partials,
-                    muts.worker_group,
-                    lent,
-                );
-                self.instruments.leave(gather_start, &[]);
+                let gather_start = instruments.enter(ScanPoint::CarryGather.into());
+                let eval_res = self.gather_crossing(crossing, bound_keys, &mut partials);
+                instruments.leave(gather_start, &[]);
                 match eval_res {
                     Ok(gathered) => {
-                        let input = record_gathered_crossing(
-                            target, crossing, reg_out, &partials, gathered, muts,
-                        );
+                        let input =
+                            self.record_gathered_crossing(crossing, reg_out, &partials, gathered);
                         push_carried_input(
                             &mut inputs_carried,
                             crossing_ord,
@@ -690,61 +703,61 @@ where
                         );
                     }
                     Err(refusal) => {
-                        flush_buffer_counts(&muts.worker_group.buffers, muts.counters);
-                        ryo_operators::run::service::ended(&mut muts.worker_group.buffers);
-                        ryo_operators::run::service::request_ended(&mut muts.worker_group.buffers);
+                        flush_buffer_counts(
+                            &self.rule.worker_group.buffers,
+                            self.rule.outputs.counters,
+                        );
+                        ryo_operators::run::service::ended(&mut self.rule.worker_group.buffers);
+                        ryo_operators::run::service::request_ended(
+                            &mut self.rule.worker_group.buffers,
+                        );
                         carry_error = Some(refusal);
                         break;
                     }
                 }
             }
         }
-        self.instruments.outcome(
+        instruments.outcome(
             ScanPoint::RuleCarry.into(),
             carry_outcome(carry_error.as_ref(), &partials).into(),
         );
-        self.instruments.leave(carry_start, &[]);
+        instruments.leave(carry_start, &[]);
 
-        self.frontiers
-            .finish_cut_rule_frontier(target, carry_error, inputs_carried, partials, muts)
+        self.rule.dispatch.frontiers.finish_cut_rule_frontier(
+            target.enabled,
+            target.key,
+            carry_error,
+            inputs_carried,
+            partials,
+            &mut self.rule.outputs,
+        )
     }
 
     /// Evaluates one crossing step, enforcing its [`CrossingBound`] and [`BoundKey`] filters
     /// whenever local coverage is complete.
-    fn gather_crossing<S, F, P, O>(
-        &self,
-        cx: &CrossingEvalCtx<'_, S, P, O, I>,
+    fn gather_crossing(
+        &mut self,
         crossing: &Crossing,
         bound_keys: &[BoundKey],
         partials: &mut Vec<PartialRead>,
-        worker_group: &mut GroupWorkerState<S, I>,
-        lent: &mut Option<LentFile<'_, F, I>>,
-    ) -> Result<Option<FilteredCrossing<S::Table>>, FileRefusal>
-    where
-        S: Tables,
-        Runner: Run<S>,
-        F: FactAccess<I>,
-    {
-        let node = ryo_programs::node(&cx.target.group.bound, cx.target.binding_num, crossing.step);
+    ) -> Result<Option<FilteredCrossing<S::Table>>, FileRefusal> {
+        let node = ryo_programs::node(
+            &self.rule.target.group.bound,
+            self.rule.target.binding_num,
+            crossing.step,
+        );
         if partials.is_empty()
-            && cx.eval_ctx.syntax_rejected == Presence::Absent
+            && self.eval_ctx.syntax_rejected == Presence::Absent
             && matches!(
-                ryo_operators::run::service::table(&worker_group.buffers, node),
+                ryo_operators::run::service::table(&self.rule.worker_group.buffers, node),
                 ryo_operators::NodeTable::Empty
             )
         {
             return Ok(None);
         }
-        let shape = ryo_operators::prepare::service::shape(cx.plan, node);
+        let shape = ryo_operators::prepare::service::shape(self.plan, node);
         let key_filter = if partials.is_empty() {
-            match self.resolve_crossing_bound(
-                cx,
-                shape,
-                &crossing.bound,
-                partials,
-                worker_group,
-                lent,
-            )? {
+            match self.resolve_crossing_bound(shape, &crossing.bound, partials)? {
                 ResolvedBound::Empty => return Ok(None),
                 ResolvedBound::Unfiltered => None,
                 ResolvedBound::FilterColumn(col, nodes) => Some((col, nodes)),
@@ -752,14 +765,8 @@ where
         } else {
             None
         };
-        let run_req = NodeRunRequest {
-            plan: cx.plan,
-            node,
-            ctx: cx.eval_ctx,
-        };
         let Some(MaterializedCut { table, rows }) =
-            self.eval
-                .evaluate_cut_step(&run_req, partials, worker_group, lent)?
+            self.node_execution().evaluate_cut_step(node, partials)?
         else {
             return Ok(None);
         };
@@ -778,8 +785,8 @@ where
             allowed: nodes.as_slice(),
         });
         Ok(filter_crossing_table(
-            cx.eval_ctx.reader_store,
-            &mut worker_group.buffers,
+            self.eval_ctx.reader_store,
+            &mut self.rule.worker_group.buffers,
             shape,
             table,
             rows,
@@ -790,26 +797,21 @@ where
 
     /// Resolves a crossing's [`CrossingBound`] into an optional `(column, sorted_nodes)` filter
     /// or an early `Empty` proof before evaluating the crossing step itself.
-    fn resolve_crossing_bound<S, F, P, O>(
-        &self,
-        cx: &CrossingEvalCtx<'_, S, P, O, I>,
+    fn resolve_crossing_bound(
+        &mut self,
         crossing_shape: &Shape,
         bound: &CrossingBound,
         partials: &mut Vec<PartialRead>,
-        worker_group: &mut GroupWorkerState<S, I>,
-        lent: &mut Option<LentFile<'_, F, I>>,
-    ) -> Result<ResolvedBound, FileRefusal>
-    where
-        S: Tables,
-        Runner: Run<S>,
-        F: FactAccess<I>,
-    {
+    ) -> Result<ResolvedBound, FileRefusal> {
         match bound {
             CrossingBound::All => Ok(ResolvedBound::Unfiltered),
             CrossingBound::BelowAncestorDomain(domain_step) => {
-                let domain_node =
-                    ryo_programs::node(&cx.target.group.bound, cx.target.binding_num, *domain_step);
-                let domain_shape = ryo_operators::prepare::service::shape(cx.plan, domain_node);
+                let domain_node = ryo_programs::node(
+                    &self.rule.target.group.bound,
+                    self.rule.target.binding_num,
+                    *domain_step,
+                );
+                let domain_shape = ryo_operators::prepare::service::shape(self.plan, domain_node);
                 let Some(id_col) = find_node_column(domain_shape, NodeColumnRole::Id) else {
                     return Ok(ResolvedBound::Unfiltered);
                 };
@@ -823,14 +825,9 @@ where
                 else {
                     return Ok(ResolvedBound::Unfiltered);
                 };
-                let run_req = NodeRunRequest {
-                    plan: cx.plan,
-                    node: domain_node,
-                    ctx: cx.eval_ctx,
-                };
-                let Some(MaterializedCut { table, rows }) =
-                    self.eval
-                        .evaluate_cut_step(&run_req, partials, worker_group, lent)?
+                let Some(MaterializedCut { table, rows }) = self
+                    .node_execution()
+                    .evaluate_cut_step(domain_node, partials)?
                 else {
                     return Ok(if partials.is_empty() {
                         ResolvedBound::Empty
@@ -844,16 +841,16 @@ where
                 if usize::from(rows) == 0_usize {
                     return Ok(ResolvedBound::Empty);
                 }
-                let limit = extent_limit(cx.eval_ctx.tree, NodeExtent::Embedded);
+                let limit = extent_limit(self.eval_ctx.tree, NodeExtent::Embedded);
                 let seeds = extract_filtered_node_ids(
-                    cx.eval_ctx.reader_store,
+                    self.eval_ctx.reader_store,
                     &table,
                     rows,
                     id_col,
                     &[],
                     limit,
                 );
-                let descendants = descendants_of(cx.eval_ctx.tree, &seeds, limit);
+                let descendants = descendants_of(self.eval_ctx.tree, &seeds, limit);
                 if descendants.is_empty() {
                     Ok(ResolvedBound::Empty)
                 } else {
@@ -861,7 +858,7 @@ where
                 }
             }
             CrossingBound::KeyedBy { column, nodes } => {
-                let demanded = self.eval_node_demand(cx, nodes, partials, worker_group, lent)?;
+                let demanded = self.eval_node_demand(nodes, partials)?;
                 if !partials.is_empty() {
                     return Ok(ResolvedBound::Unfiltered);
                 }
@@ -875,7 +872,7 @@ where
                 let Some(id_col) = find_node_column(crossing_shape, NodeColumnRole::Id) else {
                     return Ok(ResolvedBound::Unfiltered);
                 };
-                let demanded = self.eval_node_demand(cx, nodes, partials, worker_group, lent)?;
+                let demanded = self.eval_node_demand(nodes, partials)?;
                 if !partials.is_empty() {
                     return Ok(ResolvedBound::Unfiltered);
                 }
@@ -889,31 +886,21 @@ where
     }
 
     /// Evaluates a [`NodeDemand`] tree in the current file, returning sorted distinct node positions.
-    fn eval_node_demand<S, F, P, O>(
-        &self,
-        cx: &CrossingEvalCtx<'_, S, P, O, I>,
+    fn eval_node_demand(
+        &mut self,
         demand: &NodeDemand,
         partials: &mut Vec<PartialRead>,
-        worker_group: &mut GroupWorkerState<S, I>,
-        lent: &mut Option<LentFile<'_, F, I>>,
-    ) -> Result<Vec<Position>, FileRefusal>
-    where
-        S: Tables,
-        Runner: Run<S>,
-        F: FactAccess<I>,
-    {
+    ) -> Result<Vec<Position>, FileRefusal> {
         let mut out = match demand {
             NodeDemand::Column { step, column, keys } => {
-                let step_node =
-                    ryo_programs::node(&cx.target.group.bound, cx.target.binding_num, *step);
-                let run_req = NodeRunRequest {
-                    plan: cx.plan,
-                    node: step_node,
-                    ctx: cx.eval_ctx,
-                };
-                let Some(MaterializedCut { table, rows }) =
-                    self.eval
-                        .evaluate_cut_step(&run_req, partials, worker_group, lent)?
+                let step_node = ryo_programs::node(
+                    &self.rule.target.group.bound,
+                    self.rule.target.binding_num,
+                    *step,
+                );
+                let Some(MaterializedCut { table, rows }) = self
+                    .node_execution()
+                    .evaluate_cut_step(step_node, partials)?
                 else {
                     return Ok(Vec::new());
                 };
@@ -922,7 +909,9 @@ where
                 }
                 let mut key_words = Vec::with_capacity(keys.len());
                 for key in keys {
-                    match worker_group
+                    match self
+                        .rule
+                        .worker_group
                         .dictionary
                         .find(ryo_plan::partition::service::bytes(&key.text))
                     {
@@ -935,9 +924,9 @@ where
                         TextLookup::Missing => return Ok(Vec::new()),
                     }
                 }
-                let limit = extent_limit(cx.eval_ctx.tree, NodeExtent::Embedded);
+                let limit = extent_limit(self.eval_ctx.tree, NodeExtent::Embedded);
                 extract_filtered_node_ids(
-                    cx.eval_ctx.reader_store,
+                    self.eval_ctx.reader_store,
                     &table,
                     rows,
                     *column,
@@ -946,14 +935,14 @@ where
                 )
             }
             NodeDemand::Children(inner, extent) => {
-                let parents = self.eval_node_demand(cx, inner, partials, worker_group, lent)?;
+                let parents = self.eval_node_demand(inner, partials)?;
                 if !partials.is_empty() || parents.is_empty() {
                     return Ok(Vec::new());
                 }
-                let limit_raw = u32::from(extent_limit(cx.eval_ctx.tree, *extent));
+                let limit_raw = u32::from(extent_limit(self.eval_ctx.tree, *extent));
                 let mut rows = Vec::new();
                 for parent in parents {
-                    for child in cx.eval_ctx.tree.child_rows(parent) {
+                    for child in self.eval_ctx.tree.child_rows(parent) {
                         if u32::from(child) < limit_raw {
                             rows.push(child);
                         }
@@ -962,25 +951,25 @@ where
                 rows
             }
             NodeDemand::Below(inner, extent) => {
-                let from = self.eval_node_demand(cx, inner, partials, worker_group, lent)?;
+                let from = self.eval_node_demand(inner, partials)?;
                 if !partials.is_empty() || from.is_empty() {
                     return Ok(Vec::new());
                 }
-                let limit = extent_limit(cx.eval_ctx.tree, *extent);
-                descendants_of(cx.eval_ctx.tree, &from, limit)
+                let limit = extent_limit(self.eval_ctx.tree, *extent);
+                descendants_of(self.eval_ctx.tree, &from, limit)
             }
             NodeDemand::Above(inner, extent) => {
-                let from = self.eval_node_demand(cx, inner, partials, worker_group, lent)?;
+                let from = self.eval_node_demand(inner, partials)?;
                 if !partials.is_empty() || from.is_empty() {
                     return Ok(Vec::new());
                 }
-                let limit = extent_limit(cx.eval_ctx.tree, *extent);
-                ancestors_of(cx.eval_ctx.tree, &from, limit)
+                let limit = extent_limit(self.eval_ctx.tree, *extent);
+                ancestors_of(self.eval_ctx.tree, &from, limit)
             }
             NodeDemand::Union(parts) => {
                 let mut all = Vec::new();
                 for part in parts {
-                    let sub = self.eval_node_demand(cx, part, partials, worker_group, lent)?;
+                    let sub = self.eval_node_demand(part, partials)?;
                     if !partials.is_empty() {
                         return Ok(Vec::new());
                     }
@@ -995,62 +984,46 @@ where
     }
 
     /// Evaluates and publishes one file-local rule emit node.
-    fn evaluate_local_rule<S, F, P, O, Loc>(
-        &self,
-        target: &RuleTarget<'_, S, P, O, I>,
-        partials: Vec<PartialRead>,
-        eval_ctx: &NodeEvalContext<'_, S, I>,
-        lent: &mut Option<LentFile<'_, F, I>>,
-        muts: &mut RuleMutable<'_, S, Loc, I>,
-    ) -> RuleAnswer<S>
-    where
-        S: Tables,
-        Runner: Run<S>,
-        F: FactAccess<I>,
-        Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
-    {
-        let plan = ryo_programs::bound_plan(&target.group.bound);
-        let rule_eval_start = self.instruments.enter(ScanPoint::RuleEvaluate.into());
+    fn evaluate_local_rule(&mut self, partials: Vec<PartialRead>) -> RuleAnswer<S> {
+        let target = self.rule.target;
+        let instruments = &self.rule.dispatch.instruments;
+        let rule_eval_start = instruments.enter(ScanPoint::RuleEvaluate.into());
         let emit_desc = ryo_programs::bound_emit(&target.group.bound, target.binding_num);
-        let source_bytes = eval_ctx.source_bytes;
         let local_req = LocalEmitRequest {
-            plan,
             emit_desc,
             rows: target.enabled.rows,
             partials,
-            ctx: eval_ctx,
         };
-        let ans = match self
-            .eval
-            .evaluate_local_emit(local_req, muts.worker_group, lent, |span| {
-                (muts.locate)(span, source_bytes)
-            }) {
+        let evaluated = self.node_execution().evaluate_local_emit(local_req);
+        let ans = match evaluated {
             Err(refusal) => {
-                flush_buffer_counts(&muts.worker_group.buffers, muts.counters);
-                ryo_operators::run::service::ended(&mut muts.worker_group.buffers);
-                ryo_operators::run::service::request_ended(&mut muts.worker_group.buffers);
-                inc_rule(&mut muts.counters.refused);
-                self.instruments
-                    .outcome(ScanPoint::RuleEvaluate.into(), ScanOutcome::Refused.into());
+                flush_buffer_counts(&self.rule.worker_group.buffers, self.rule.outputs.counters);
+                ryo_operators::run::service::ended(&mut self.rule.worker_group.buffers);
+                ryo_operators::run::service::request_ended(&mut self.rule.worker_group.buffers);
+                inc_rule(&mut self.rule.outputs.counters.refused);
+                instruments.outcome(ScanPoint::RuleEvaluate.into(), ScanOutcome::Refused.into());
                 RuleAnswer::Refused(refusal)
             }
             Ok(local_ans) => {
                 let (bucket, label) = match &local_ans {
-                    RuleAnswer::Rows { .. } => {
-                        (&mut muts.counters.productive, ScanOutcome::Productive)
-                    }
+                    RuleAnswer::Rows { .. } => (
+                        &mut self.rule.outputs.counters.productive,
+                        ScanOutcome::Productive,
+                    ),
                     RuleAnswer::Empty { .. } | RuleAnswer::SyntaxRejected => {
-                        (&mut muts.counters.empty, ScanOutcome::Empty)
+                        (&mut self.rule.outputs.counters.empty, ScanOutcome::Empty)
                     }
-                    RuleAnswer::Refused(_) => (&mut muts.counters.refused, ScanOutcome::Refused),
+                    RuleAnswer::Refused(_) => (
+                        &mut self.rule.outputs.counters.refused,
+                        ScanOutcome::Refused,
+                    ),
                 };
                 inc_rule(bucket);
-                self.instruments
-                    .outcome(ScanPoint::RuleEvaluate.into(), label.into());
+                instruments.outcome(ScanPoint::RuleEvaluate.into(), label.into());
                 local_ans
             }
         };
-        self.instruments.leave(rule_eval_start, &[]);
+        instruments.leave(rule_eval_start, &[]);
         ans
     }
 }
