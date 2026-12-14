@@ -98,7 +98,7 @@ templates = [
   { template = "language-domain-tokens-types", file = "src/domain/tokens/types.rs", params = { lang = { param = "lang" } }, description = "The types.rs of the `tokens` concept: the tokens of the language's trees, named as its standard names them: its plain data: the types of the concept, with public fields and derives." },
   { template = "language-fixtures", file = "src/fixtures.rs", description = "The root of the typed fixtures of the language: the module that gathers how its kinds are shown and the rows each relation fixture gives, and `expected`, which the conformance test reads." },
   { template = "language-fixtures-contract", file = "src/fixtures/contract.rs", description = "The shared measuring kit for language tests." },
-  { template = "language-fixtures-contracts", file = "src/fixtures/contracts.rs", description = "The contracts of the language over its own ports, for this provider’s own tests." },
+  { template = "language-fixtures-contracts", file = "src/fixtures/contracts.rs", description = "Test the provider through its production factory with a caller-selected registrar." },
   { template = "language-kinds", file = "src/fixtures/kinds.rs", description = "How each kind of the language's trees is shown: the sample that holds it, or the reason no relation reads it." },
   { template = "language-fixtures-reading", file = "src/fixtures/reading.rs", description = "Reading a source with the language's own parse, for the tests of the items of a relation: every row the item writes for it and the causes for which it reads the relation only in part." },
   { template = "language-relations", file = "src/fixtures/relations.rs", description = "The rows each relation the language reads must give for its fixture, one module for each relation, each the `expected.rs` of its fixture." },
@@ -152,6 +152,7 @@ rules = [
   { rule = "idiomatic.arch/factory-boundary@0.1.1", params = { contracts = ["Registered"] }, include = ["src/lib.rs", "src/factory.rs"], description = "Expose factory::new with the result type selected by the caller’s registrar." },
   { rule = "worker-construction", include = ["src/factory.rs"], description = "Worker factories construct from their bound dependencies." },
   { rule = "worker-binding", include = ["src/factory.rs"], description = "Bind the private walk constructor directly to the caller-selected parts." },
+  { rule = "fixture-registration", include = [{ placed-by = "language-fixtures-contracts" }], description = "Return test connections from the same provider factory as production." },
   { rule = "named-fill", include = ["src/inbound/use_cases/walk/service.rs"], params = { lang = { param = "lang" } }, description = "The language owns its named fills." },
   { rule = "idiomatic.arch/adapter-writer-layering@0.1.0", include = ["src/outbound/syntax/adapters/*/*.rs"], description = "The parser adapter orchestrates its writer; schemas and data never call the traversal back." },
   { rule = "idiomatic.arch/schema-visibility@0.1.0", include = ["src/outbound/syntax/adapters/*/writer.rs"], description = "Serialization entry points remain inside the owning adapter." },
@@ -1372,28 +1373,9 @@ use super::contract::QuietKit;
 /// Use the production link and selected kit for policy and reader checks.
 pub(crate) fn linked() -> Result<ryo_language::LanguageConnection<QuietKit>, ryo_language::FixedNamesError> {
     let kit = QuietKit;
-    struct OrdinaryRegistration;
-    impl<I: ryo_language::Instruments> ryo_language::LanguageRegistration<I> for OrdinaryRegistration {
-        type Registered = ryo_language::LanguageConnection<I>;
-
-        fn register<W, P, D>(
-            &mut self,
-            name: ryo_language::LanguageName,
-            build: ryo_language::LanguageBuild,
-            walk: ryo_language::NumberedWalk<W, I, D>,
-            project: P,
-        ) -> Self::Registered
-        where
-            W: ryo_language::walk::interface::WalkUseCase<Instruments=I>,
-            D: ryo_language::Dictionaries<Instruments=I>,
-            P: ryo_language::ProjectEngine + 'static,
-        {
-            ryo_language::RegisteredWalk::into_connection(walk, name, build, project)
-        }
-    }
     let dependencies = ryo_language::WalkDependencies::new(kit);
     let dictionaries = ryo_language::DictionaryFactory::new(kit);
-    crate::factory::new(kit, dependencies, dictionaries, &mut OrdinaryRegistration)
+    crate::factory::new(kit, dependencies, dictionaries, &mut ryo_language::OrdinaryRegistration)
 }
 '''
 files.'demo/src/fixtures/reading.rs' = '''
@@ -21469,3 +21451,14 @@ then.findings = [
   { rule = "idiomatic.ryo/language#closed", path = "demo/tests/frozen/helpers.rs" },
   { rule = "idiomatic.ryo/language#closed", path = "demo/tests/frozen/unowned.tsv" },
 ]
+
+[[scenarios]]
+id = 'fixture-connection-through-provider'
+scenario = 'A fixture cannot assemble its own connection in place of the provider factory.'
+given.files.'demo/src/fixtures/contracts.rs' = '''
+pub(crate) fn linked() -> Result<ryo_language::LanguageConnection<QuietKit>, ryo_language::FixedNamesError> {
+    build_locally()
+}
+'''
+then.only = ['idiomatic.ryo/language/fixture-registration']
+then.findings = [{ rule = 'idiomatic.ryo/language/fixture-registration', path = 'demo/src/fixtures/contracts.rs', line = 1 }]
