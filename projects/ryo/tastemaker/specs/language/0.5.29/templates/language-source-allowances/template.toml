@@ -3,7 +3,7 @@ why = "Every language's source scope needs its import allowance, `src/tastemaker
 content = '''
 {% if scaffold | default(false) -%}
 # Match the provider's declared library imports.
-imports-allow = []
+imports-allow = [{% for library in captures.library | default([]) %}"{{ library }}::*"{% if not loop.last %}, {% endif %}{% endfor %}]
 {% else -%}
 imports-allow = [{% for library in captures.library | default(["library"]) %}"{{ library }}::*"{% if not loop.last %}, {% endif %}{% endfor %}]
 {% endif -%}

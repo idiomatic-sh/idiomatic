@@ -4,8 +4,18 @@ content = '''
 {% if scaffold | default(false) -%}
 //! Map parser vocabulary to provider vocabulary.
 
-compile_error!("TM: define the parser event schema");
-compile_error!("TM: convert every parser event to a provider kind and report invalid data");
+use super::types::Piece;
+use crate::domain::syntax::types::Kind;
+
+pub(super) struct PieceSchema(pub Piece);
+
+impl From<PieceSchema> for Kind {
+    fn from(schema: PieceSchema) -> Self {
+        match schema.0 {
+            _ => compile_error!("TM: map each parser event to its provider kind, including recovery events"),
+        }
+    }
+}
 
 #[cfg(test)]
 #[path = "schemas_test.rs"]

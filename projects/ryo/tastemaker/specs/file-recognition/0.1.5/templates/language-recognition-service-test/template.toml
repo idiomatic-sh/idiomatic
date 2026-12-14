@@ -37,11 +37,11 @@ fn subject(input: Input) -> Result<Value, Failure> {
 fn check(service: &impl LanguageServicePort) {
     assert_eq!(
         service.recognizes(compile_error!("TM: supply a recognized path")),
-        compile_error!("TM: give the expected classification"),
+        ryo_language::Recognition::Reads,
     );
     assert_eq!(
         service.recognizes(compile_error!("TM: supply a declined path")),
-        compile_error!("TM: give the expected refusal classification"),
+        ryo_language::Recognition::Declines,
     );
 }
 

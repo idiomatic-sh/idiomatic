@@ -4,7 +4,7 @@ match = "declarations"
 content = '''
 {% if scaffold | default(false) -%}
 # Declare the actual parser and domain crate imports with the dependency bindings.
-variables = { domain-libraries = [], libraries = [] }
+variables = { domain-libraries = [], libraries = [{% for library in captures.library | default([]) %}"{{ library }}::*"{% if not loop.last %}, {% endif %}{% endfor %}] }
 imports-allow = [{ variable = "libraries" }, { variable = "domain-libraries" }]
 rules = [
   { rule = "idiomatic.ryo/source-import-allowlist", include = ["tastemaker.toml", "src/tastemaker.toml"] },
