@@ -9,36 +9,32 @@ use crate::domain::syntax::service::{
 };
 use crate::domain::syntax::types::{Kind, Rootness};
 use ryo_language::{
-    ChildOrdinal, Dictionary, ElementReads, NameText, Rows, SymbolTable, SyntaxError,
-    SyntaxErrorRow,
+    ChildOrdinal, Dictionary, ElementReads, NameText, Rows, SyntaxError, SyntaxErrorRow,
 };
 
 /// The reader implementing the `syntax_error` relation's rows.
-pub(crate) struct SyntaxErrorItem<I, V, E, S> {
+pub(crate) struct SyntaxErrorItem<I, V, E> {
     /// Recorder selected by the worker.
     instruments: I,
     /// Traversal and dictionary access for this file.
     view: V,
     /// Read syntax elements.
     elements: E,
-    /// Intern diagnostic text.
-    symbols: S,
 }
 
-impl<I, V, E, S> SyntaxErrorItem<I, V, E, S> {
+impl<I, V, E> SyntaxErrorItem<I, V, E> {
     /// Bind the direct inputs for this reader at worker construction.
-    pub(crate) const fn new(instruments: I, view: V, elements: E, symbols: S) -> Self {
+    pub(crate) const fn new(instruments: I, view: V, elements: E) -> Self {
         Self {
             instruments,
             view,
             elements,
-            symbols,
         }
     }
 }
 
-impl<I: ryo_language::Instruments, V: FileViewServicePort, E: ElementReads, S: SymbolTable> RustFill
-    for SyntaxErrorItem<I, V, E, S>
+impl<I: ryo_language::Instruments, V: FileViewServicePort, E: ElementReads> RustFill
+    for SyntaxErrorItem<I, V, E>
 {
     type Relation = SyntaxError;
 
@@ -68,17 +64,17 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort, E: ElementReads, S: S
                     for (index, diagnostic) in self.elements.diagnostics(tree.elements).enumerate()
                     {
                         let number = ChildOrdinal::from(u32::try_from(index).unwrap_or(u32::MAX));
-                        let phase = self.symbols.intern_derived(
+                        let phase = self.view.intern_derived(
                             symbols,
                             tree.source,
                             NameText::from(PARSE_PHASE),
                         );
-                        let impact = self.symbols.intern_derived(
+                        let impact = self.view.intern_derived(
                             symbols,
                             tree.source,
                             NameText::from(INCOMPLETE_IMPACT),
                         );
-                        let code = self.symbols.intern_derived(
+                        let code = self.view.intern_derived(
                             symbols,
                             tree.source,
                             NameText::from(UNSPECIFIED_CODE),

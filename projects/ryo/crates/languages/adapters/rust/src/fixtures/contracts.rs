@@ -58,7 +58,10 @@ where
     crate::factory::build_worker(
         instruments.clone(),
         crate::domain::language::factory::new(instruments.clone()),
-        crate::factory::file_view(instruments),
+        crate::factory::file_view(instruments, ryo_language::ElementReadsService),
+        ryo_language::ElementReadsService,
+        ryo_language::CellsService,
+        crate::domain::scopes::service::ScopesService,
     )
 }
 

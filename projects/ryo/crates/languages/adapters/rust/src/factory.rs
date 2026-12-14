@@ -89,26 +89,9 @@ type RustExtractor<I> = crate::domain::fact_extraction::service::FactExtractionS
 /// Select preorder traversal for a Rust worker.
 pub(crate) fn file_view(
     instruments: impl Instruments,
+    elements: impl ryo_language::ElementReads + Clone + Send + Sync,
 ) -> impl crate::domain::file_view::interface::FileViewServicePort + Clone + Send + Sync {
-    crate::domain::file_view::factory::new(
-        instruments,
-        ryo_language::ElementReadsService,
-        ryo_language::SymbolTableService,
-    )
-}
-
-/// Bind the mention traversal to its file and element readers.
-pub(crate) fn mentions(
-    kit: impl Instruments,
-    view: impl crate::domain::file_view::interface::FileViewServicePort + Send + Sync,
-) -> impl crate::domain::mention::interface::MentionServicePort + Send + Sync {
-    crate::domain::mention::factory::new(
-        kit,
-        view,
-        ryo_language::ElementReadsService,
-        ryo_language::CellsService,
-        crate::domain::scopes::service::ScopesService,
-    )
+    crate::domain::file_view::factory::new(instruments, elements, ryo_language::SymbolTableService)
 }
 
 /// Keep each typed reader on the worker. Each getter borrows its selected implementation.
@@ -163,10 +146,10 @@ relation_readers! {
 fn relation_readers(
     instruments: impl Instruments,
     view: impl crate::domain::file_view::interface::FileViewServicePort + Clone + Send + Sync,
+    elements: impl ryo_language::ElementReads + Copy + Send + Sync + 'static,
+    cells: impl ryo_language::Cells + Copy + Send + Sync + 'static,
+    scopes: impl crate::domain::scopes::interface::Scopes + Copy + Send + Sync + 'static,
 ) -> impl crate::domain::file_view::interface::RelationReadersServicePort + Send + Sync {
-    let elements = ryo_language::ElementReadsService;
-    let cells = ryo_language::CellsService;
-    let scopes = crate::domain::scopes::service::ScopesService;
     let bindings = BindingWriter::new(
         instruments.clone(),
         view.clone(),
@@ -250,12 +233,7 @@ fn relation_readers(
                 scopes,
             ),
         ),
-        syntax_error: SyntaxErrorItem::new(
-            instruments.clone(),
-            view.clone(),
-            elements,
-            ryo_language::SymbolTableService,
-        ),
+        syntax_error: SyntaxErrorItem::new(instruments.clone(), view.clone(), elements),
         visibility: VisibilityItem::new(
             instruments.clone(),
             visibilities::factory::new(instruments, view, elements, cells),
@@ -543,10 +521,14 @@ where
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
 {
     move || {
+        let elements = ryo_language::ElementReadsService;
         build_worker(
             instruments.clone(),
             language(instruments.clone()),
-            file_view(instruments.clone()),
+            file_view(instruments.clone(), elements),
+            elements,
+            ryo_language::CellsService,
+            crate::domain::scopes::service::ScopesService,
         )
     }
 }
@@ -556,6 +538,9 @@ pub(crate) fn build_worker<I>(
     instruments: I,
     language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     view: impl crate::domain::file_view::interface::FileViewServicePort + Clone + Send + Sync + 'static,
+    elements: impl ryo_language::ElementReads + Copy + Send + Sync + 'static,
+    cells: impl ryo_language::Cells + Copy + Send + Sync + 'static,
+    scopes: impl crate::domain::scopes::interface::Scopes + Copy + Send + Sync + 'static,
 ) -> RustWalk<
     RustWalkPorts<
         impl SyntaxOutboundPort,
@@ -578,8 +563,14 @@ where
             files: view.clone(),
             model: crate::domain::model::service::ModelService,
             fields: FieldsService.classifier(instruments.clone()),
-            mentions: mentions(instruments.clone(), view.clone()),
-            readers: relation_readers(instruments.clone(), view),
+            mentions: crate::domain::mention::factory::new(
+                instruments.clone(),
+                view.clone(),
+                elements,
+                cells,
+                scopes,
+            ),
+            readers: relation_readers(instruments.clone(), view, elements, cells, scopes),
             language,
             syntax: crate::outbound::syntax::adapters::ra_ap_syntax::factory::new(
                 OpaqueMacros(&OPAQUE_MACROS),

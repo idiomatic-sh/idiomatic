@@ -377,17 +377,20 @@ fn detached_identifiers_do_not_produce_mentions() -> Value {
     let mut swapped = ColumnSink::default();
     let selected = super::factory::new(
         QuietKit,
-        crate::factory::file_view(QuietKit),
+        crate::factory::file_view(QuietKit, ryo_language::ElementReadsService),
         Detached(ryo_language::ElementReadsService),
         ryo_language::CellsService,
         crate::domain::scopes::service::ScopesService,
     );
     assert!(matches!(
-        crate::factory::mentions(QuietKit, crate::factory::file_view(QuietKit)).fill(
-            &mut file,
-            &mut words,
-            &mut baseline
-        ),
+        super::factory::new(
+            QuietKit,
+            crate::factory::file_view(QuietKit, ryo_language::ElementReadsService),
+            ryo_language::ElementReadsService,
+            ryo_language::CellsService,
+            crate::domain::scopes::service::ScopesService
+        )
+        .fill(&mut file, &mut words, &mut baseline),
         FileRows::Complete
     ));
     assert!(matches!(

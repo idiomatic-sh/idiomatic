@@ -44,7 +44,10 @@ fn subject(source: Input) -> Result<Value, Failure> {
             .ok_or(())?;
     let found: Vec<&'static str> = super::factory::new(
         crate::fixtures::contract::QuietKit,
-        crate::factory::file_view(crate::fixtures::contract::QuietKit),
+        crate::factory::file_view(
+            crate::fixtures::contract::QuietKit,
+            ryo_language::ElementReadsService,
+        ),
         ryo_language::ElementReadsService,
         ryo_language::CellsService,
         crate::domain::scopes::service::ScopesService,

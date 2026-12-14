@@ -1,6 +1,6 @@
 //! Unit tests for the `file_view` domain service.
 
-use super::interface::FileViewServicePort;
+use super::interface::{FileViewServicePort, RelationScopeServicePort as _};
 use super::types::{FileParts, RustFile, VisitScope};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::ReadIndexes;
@@ -45,7 +45,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Runs one `file_view` test scenario.
 fn subject(scenario: Scenario) -> &'static str {
-    let view = crate::factory::file_view(QuietKit);
+    let view = crate::factory::file_view(QuietKit, ryo_language::ElementReadsService);
     match scenario {
         Scenario::SplitAndVisit => {
             let piece =
@@ -104,7 +104,8 @@ fn check(service: &impl FileViewServicePort) {
         model: &mut model,
     };
     assert_eq!(service.split(&mut file).tree.file, FileId::from(9_u32));
-    let (parts, _span) = service.fill_relation(&mut file);
+    let mut scope = service.fill_relation(&mut file);
+    let parts = scope.parts();
     assert_eq!(parts.tree.file, FileId::from(9_u32));
     assert_eq!(
         service
@@ -122,9 +123,16 @@ fn check(service: &impl FileViewServicePort) {
         parts.tree.elements,
         ryo_language::Position::from(1_u32),
     );
-    assert_ne!(
-        service.cell(name, parts.symbols, parts.tree.source, &mut words),
-        NO_SYMBOL
+    let derived = service.intern_derived(
+        parts.symbols,
+        parts.tree.source,
+        ryo_language::NameText::from("hello"),
+    );
+    let cell = service.cell(name, parts.symbols, parts.tree.source, &mut words);
+    assert_ne!(cell, NO_SYMBOL);
+    assert_eq!(
+        service.cell(derived, parts.symbols, parts.tree.source, &mut words),
+        cell
     );
     assert_eq!(
         service.cell(

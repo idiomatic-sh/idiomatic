@@ -1,6 +1,6 @@
 //! Implementation of `FileViewServicePort`: splitting a walked Rust file view, iterating positions, and converting cells.
 
-use super::interface::FileViewServicePort;
+use super::interface::{FileViewServicePort, RelationScopeServicePort};
 use super::types::{FileParts, RustFile, VisitScope};
 use ryo_language::{
     ByteSlice, Dictionary, ElementReads, Elements, Instruments, Intern as _, NO_SYMBOL, Position,
@@ -53,6 +53,15 @@ impl<I: Instruments, E: ElementReads, S: SymbolTable> FileViewServicePort
         (0_u32..end).map(Position::from)
     }
 
+    fn intern_derived(
+        &self,
+        symbols: &mut Symbols,
+        source: ByteSlice<'_>,
+        text: ryo_language::NameText<'_>,
+    ) -> Symbol {
+        self.symbols.intern_derived(symbols, source, text)
+    }
+
     fn cell(
         &self,
         value: Symbol,
@@ -69,7 +78,10 @@ impl<I: Instruments, E: ElementReads, S: SymbolTable> FileViewServicePort
         }
     }
 
-    fn fill_relation<'a>(&self, file: &'a mut RustFile<'_>) -> (FileParts<'a>, impl Drop + '_) {
+    fn fill_relation<'a>(
+        &'a self,
+        file: &'a mut RustFile<'_>,
+    ) -> impl RelationScopeServicePort + 'a {
         let start = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -77,22 +89,36 @@ impl<I: Instruments, E: ElementReads, S: SymbolTable> FileViewServicePort
                 stringify!(::),
                 stringify!(FileViewService.fill_relation)
             )));
-        (
-            self.split(file),
-            RelationSpan {
-                instruments: &self.instruments,
-                start: Some(start),
-            },
-        )
+        RelationSpan {
+            parts: self.split(file),
+            instruments: &self.instruments,
+            start: Some(start),
+        }
     }
 }
 
 /// Keep the measurement open across the caller's typed row dispatch.
 struct RelationSpan<'a, I: Instruments> {
+    /// Keep the file borrow with the measurement that covers its use.
+    parts: FileParts<'a>,
     /// Recorder that started the span.
     instruments: &'a I,
     /// Consumed once when the reader returns.
     start: Option<I::Start>,
+}
+
+impl<I: Instruments> RelationScopeServicePort for RelationSpan<'_, I> {
+    fn parts(&mut self) -> FileParts<'_> {
+        FileParts {
+            tree: Tree {
+                elements: self.parts.tree.elements,
+                source: self.parts.tree.source,
+                file: self.parts.tree.file,
+            },
+            symbols: self.parts.symbols,
+            model: self.parts.model,
+        }
+    }
 }
 
 impl<I: Instruments> Drop for RelationSpan<'_, I> {

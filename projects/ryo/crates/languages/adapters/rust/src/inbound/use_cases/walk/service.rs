@@ -3,7 +3,7 @@
 //! and the vocabulary Rust states for the whole run.
 
 use super::use_case::{WalkFile, WalkPorts};
-use crate::domain::file_view::interface::RustFill as _;
+use crate::domain::file_view::interface::{RelationScopeServicePort as _, RustFill as _};
 use crate::domain::file_view::types::{FileParts, RustWalk};
 use crate::domain::labels::interface::{Labels as _, Vocabulary as _};
 use crate::domain::labels::service::LabelsService;
@@ -34,8 +34,8 @@ macro_rules! written {
                 )));
                 file.ensure_elements();
                 {
-                    let (parts, _span) = file.ports.files.fill_relation(&mut file.view);
-                    file.ports.readers.$module().fill(parts, words, rows);
+                    let mut scope = file.ports.files.fill_relation(&mut file.view);
+                    file.ports.readers.$module().fill(scope.parts(), words, rows);
                 }
                 let answer = Fill::Written(match demand {
                     Demand::Columns(_) | Demand::Exists => FillExtent::Asked,

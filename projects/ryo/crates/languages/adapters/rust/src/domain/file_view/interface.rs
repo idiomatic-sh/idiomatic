@@ -31,6 +31,14 @@ pub(crate) trait FileViewServicePort {
     /// Iterates element positions in preorder according to `scope`.
     fn visited(&self, elements: &Elements, scope: VisitScope) -> impl Iterator<Item = Position>;
 
+    /// Record derived text using the same symbol table that resolves the resulting cell.
+    fn intern_derived(
+        &self,
+        symbols: &mut Symbols,
+        source: ByteSlice<'_>,
+        text: ryo_language::NameText<'_>,
+    ) -> Symbol;
+
     /// Intern the source text of a symbol in the per-file dictionary.
     fn cell(
         &self,
@@ -41,7 +49,17 @@ pub(crate) trait FileViewServicePort {
     ) -> Symbol;
 
     /// Lend a split view to one relation and measure its lifetime through the last row.
-    fn fill_relation<'a>(&self, file: &'a mut RustFile<'_>) -> (FileParts<'a>, impl Drop + '_);
+    #[must_use = "hold the relation scope until the last row has been written"]
+    fn fill_relation<'a>(
+        &'a self,
+        file: &'a mut RustFile<'_>,
+    ) -> impl RelationScopeServicePort + 'a;
+}
+
+/// The split data cannot outlive the measured scope that lends it.
+pub(crate) trait RelationScopeServicePort {
+    /// Reborrow the file for the duration of the relation read.
+    fn parts(&mut self) -> FileParts<'_>;
 }
 
 /// Typed relation readers selected when the provider builds a worker.

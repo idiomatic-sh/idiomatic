@@ -29,7 +29,14 @@ impl ryo_language::walk::interface::LanguageServicePort for DeclineFiles {
 
 /// Keep the production walk's exact collaborators except for the source selection policy.
 pub(crate) fn declining_walk() -> impl WalkProviderServicePort {
-    crate::factory::build_worker(QuietKit, DeclineFiles, crate::factory::file_view(QuietKit))
+    crate::factory::build_worker(
+        QuietKit,
+        DeclineFiles,
+        crate::factory::file_view(QuietKit, ryo_language::ElementReadsService),
+        ryo_language::ElementReadsService,
+        ryo_language::CellsService,
+        crate::domain::scopes::service::ScopesService,
+    )
 }
 
 /// Thread-safe `Instruments` spy counting enter/leave pairs for error-path span-balance tests.
@@ -83,7 +90,10 @@ where
     let selected = crate::factory::build_worker(
         instruments.clone(),
         crate::domain::language::factory::new(instruments.clone()),
-        crate::factory::file_view(instruments),
+        crate::factory::file_view(instruments, ryo_language::ElementReadsService),
+        ryo_language::ElementReadsService,
+        ryo_language::CellsService,
+        crate::domain::scopes::service::ScopesService,
     )
     .ports;
     RustWalk {

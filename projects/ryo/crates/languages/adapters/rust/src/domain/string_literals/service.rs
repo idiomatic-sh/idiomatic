@@ -8,10 +8,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{child, end, is_inside, kind, kind_bits, parent, start};
 use crate::domain::syntax::types::{Containment, Kind};
 use crate::domain::tokens::types::Token;
-use ryo_language::{
-    ByteSpan, Decoded as _, DecodedService, DecodedText, StringLiteralRow, SymbolTable as _,
-    SymbolTableService,
-};
+use ryo_language::{ByteSpan, Decoded as _, DecodedService, DecodedText, StringLiteralRow};
 use ryo_language::{Position, Tree};
 
 /// Reads string literal rows for one requested file.
@@ -79,7 +76,7 @@ impl<
             else {
                 continue;
             };
-            let value = SymbolTableService.intern_derived(symbols, tree.source, decoded);
+            let value = self.view.intern_derived(symbols, tree.source, decoded);
             let owner = self.scopes.owner(&tree, at);
             rows.write(StringLiteralRow {
                 occurrence: self.cells.node_id(tree.file, at),

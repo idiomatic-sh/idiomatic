@@ -14,9 +14,7 @@ use crate::domain::syntax::constants::{NUMBER_UNREAD, NUMERIC_KIND, NUMERIC_VALU
 use crate::domain::syntax::service::{child, end, kind_bits, start};
 use crate::domain::syntax::types::{Kind, LexemeText};
 use crate::domain::tokens::types::Token;
-use ryo_language::{
-    ByteSpan, Missing, NumericLiteralRow, ReportText, SymbolTable as _, SymbolTableService,
-};
+use ryo_language::{ByteSpan, Missing, NumericLiteralRow, ReportText};
 use ryo_language::{
     Decoded as _, DecodedService, DecodedText, Flag, FloatBits, NameText, Position, Tree,
 };
@@ -87,8 +85,8 @@ impl<
                     rows.partial(ReportText::from(NUMBER_UNREAD), Missing::Any);
                 }
                 LiteralNumber::Known { kind, value, exact } => {
-                    let kind_sym = SymbolTableService.intern_derived(symbols, tree.source, kind);
-                    let value_sym = SymbolTableService.intern_derived(symbols, tree.source, value);
+                    let kind_sym = self.view.intern_derived(symbols, tree.source, kind);
+                    let value_sym = self.view.intern_derived(symbols, tree.source, value);
                     rows.write(NumericLiteralRow {
                         id: self.cells.node_id(tree.file, at),
                         kind: self.view.cell(kind_sym, symbols, tree.source, words),

@@ -6,7 +6,7 @@ use super::fixtures::{
     failing_walk, failing_walk_with,
 };
 use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
-use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::interface::{FileViewServicePort, RelationScopeServicePort};
 use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
 use crate::domain::mention::constants::MENTION;
 use crate::domain::syntax::service::{kind_bits, kinds};
@@ -318,6 +318,31 @@ fn probe_demand_columns() -> Result<&'static str, WalkError> {
 
 /// A non-shape fill leaves the lazy index untouched. A shape fill prepares one index for all rows.
 fn probe_shape_demand() -> Result<&'static str, WalkError> {
+    for point in [
+        "ryo_rust::domain::file_view::service::FileViewService.fill_relation",
+        "ryo_rust::domain::relations::collections::relations::expression_shape::item::ExpressionShapeItem.fill",
+        "ryo_rust::domain::rust_shapes::service::RustShapesService.prepare",
+    ] {
+        let kit = CountingKit {
+            point: Some(point.into()),
+            ..CountingKit::default()
+        };
+        let summary = FillProbe::new(&walk_with(kit.clone()), kit.clone()).fill(
+            SourcePath::from("sample.rs"),
+            SyntaxSource(include_bytes!(
+                "../../../../tests/fixtures/relations/syntax_error/input.rs"
+            )),
+            Relation::ExpressionShape,
+            all_columns(Count::from(4_usize)),
+        )?;
+        assert!(
+            matches!(summary.answer, FactAnswer::Partial(_)),
+            "{:?}",
+            summary.answer
+        );
+        assert_eq!(kit.enters.load(Ordering::Relaxed), 1, "enter {point}");
+        assert_eq!(kit.leaves.load(Ordering::Relaxed), 1, "leave {point}");
+    }
     let kit = CountingKit {
         point: Some("ryo_rust::domain::rust_shapes::service::RustShapesService.prepare".into()),
         ..CountingKit::default()
@@ -370,6 +395,15 @@ impl<V: FileViewServicePort> FileViewServicePort for ObservedView<V> {
         self.view.visited(elements, scope)
     }
 
+    fn intern_derived(
+        &self,
+        symbols: &mut Symbols,
+        source: ByteSlice<'_>,
+        text: ryo_language::NameText<'_>,
+    ) -> Symbol {
+        self.view.intern_derived(symbols, source, text)
+    }
+
     fn cell(
         &self,
         value: Symbol,
@@ -381,8 +415,44 @@ impl<V: FileViewServicePort> FileViewServicePort for ObservedView<V> {
         self.view.cell(value, symbols, source, words)
     }
 
-    fn fill_relation<'a>(&self, file: &'a mut RustFile<'_>) -> (FileParts<'a>, impl Drop + '_) {
+    fn fill_relation<'a>(
+        &'a self,
+        file: &'a mut RustFile<'_>,
+    ) -> impl RelationScopeServicePort + 'a {
         self.view.fill_relation(file)
+    }
+}
+
+/// Simulate a parser that could not recover function names.
+#[derive(Clone, Copy)]
+struct WithoutFunctionNames;
+
+impl crate::domain::scopes::interface::Scopes for WithoutFunctionNames {
+    fn enclosing_function(&self, tree: &ryo_language::Tree<'_>, at: Position) -> Option<Position> {
+        crate::domain::scopes::service::ScopesService.enclosing_function(tree, at)
+    }
+
+    fn enclosing_scope(&self, tree: &ryo_language::Tree<'_>, at: Position) -> Position {
+        crate::domain::scopes::service::ScopesService.enclosing_scope(tree, at)
+    }
+
+    fn owner(&self, tree: &ryo_language::Tree<'_>, at: Position) -> ryo_language::NodeId {
+        crate::domain::scopes::service::ScopesService.owner(tree, at)
+    }
+
+    fn is_nameless_function(
+        &self,
+        tree: &ryo_language::Tree<'_>,
+        at: Position,
+    ) -> crate::domain::scopes::types::Namelessness {
+        use crate::domain::scopes::types::Namelessness;
+        if crate::domain::syntax::service::kind(tree, at)
+            == Kind::Node(crate::domain::nodes::types::Node::Fn)
+        {
+            Namelessness::Nameless
+        } else {
+            Namelessness::Named
+        }
     }
 }
 
@@ -392,7 +462,7 @@ fn probe_selected_view() -> Result<&'static str, WalkError> {
     use ryo_language::RelationsItem as _;
 
     let selected = ObservedView {
-        view: crate::factory::file_view(QuietKit),
+        view: crate::factory::file_view(QuietKit, ryo_language::ElementReadsService),
         own: Arc::default(),
         expanded: Arc::default(),
         cells: Arc::default(),
@@ -401,6 +471,9 @@ fn probe_selected_view() -> Result<&'static str, WalkError> {
         QuietKit,
         crate::domain::language::factory::new(QuietKit),
         selected.clone(),
+        ryo_language::ElementReadsService,
+        ryo_language::CellsService,
+        WithoutFunctionNames,
     );
     let ordinary = walk();
     for (relation, columns, own, expanded, cells) in [
@@ -414,16 +487,16 @@ fn probe_selected_view() -> Result<&'static str, WalkError> {
         (
             Relation::Function,
             ryo_language::Function::columns().len(),
-            2,
+            1,
             0,
-            2,
+            1,
         ),
         (
             Relation::NumericLiteral,
             ryo_language::NumericLiteral::columns().len(),
-            2,
+            0,
             1,
-            4,
+            2,
         ),
     ] {
         let path = SourcePath::from("sample.rs");
@@ -445,10 +518,28 @@ fn probe_selected_view() -> Result<&'static str, WalkError> {
             assert_eq!(usize::from(answer.rows), 1);
             assert_eq!(usize::from(answer.columns), columns);
         }
-        assert_eq!(selected.own.load(Ordering::Relaxed), own);
-        assert_eq!(selected.expanded.load(Ordering::Relaxed), expanded);
-        assert_eq!(selected.cells.load(Ordering::Relaxed), cells);
+        assert_eq!(selected.own.swap(0, Ordering::Relaxed), own);
+        assert_eq!(selected.expanded.swap(0, Ordering::Relaxed), expanded);
+        assert_eq!(selected.cells.swap(0, Ordering::Relaxed), cells);
     }
+    let path = SourcePath::from("sample.rs");
+    let source = SyntaxSource(b"fn sample() {}");
+    let columns = Count::from(ryo_language::Scope::columns().len());
+    let expected = FillProbe::new(&ordinary, QuietKit).fill(
+        path,
+        source,
+        Relation::Scope,
+        all_columns(columns),
+    )?;
+    let actual = FillProbe::new(&worker, QuietKit).fill(
+        path,
+        source,
+        Relation::Scope,
+        all_columns(columns),
+    )?;
+    assert_eq!(actual.answer, FactAnswer::Answered(FillExtent::Asked));
+    assert_eq!(usize::from(expected.rows), 2);
+    assert_eq!(usize::from(actual.rows), 1);
     Ok("observed")
 }
 

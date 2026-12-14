@@ -50,7 +50,10 @@ fn subject(scenario: Scenario) -> &'static str {
                 .and_then(|at| {
                     super::factory::new(
                         crate::fixtures::contract::QuietKit,
-                        crate::factory::file_view(crate::fixtures::contract::QuietKit),
+                        crate::factory::file_view(
+                            crate::fixtures::contract::QuietKit,
+                            ElementReadsService,
+                        ),
                         ElementReadsService,
                         ryo_language::CellsService,
                         crate::domain::scopes::service::ScopesService,
