@@ -27,6 +27,16 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Private factories for the remaining relations · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Published | [Template fix](https://github.com/idiomatic-sh/idiomatic/commit/e6af1c1b8) and [worker changes](https://github.com/idiomatic-sh/idiomatic/commit/19e040f52) on top of [#890](https://github.com/idiomatic-sh/idiomatic/pull/890). The parent CI run is still in progress. |
+| Local TM | 88 new factories complete 143/143 collection members. The full scan went from 14,196 to 13,741 findings. 502 cleared and 47 appeared, including 39 about Rust test identity or shared cases. Suppressions remain at 50. No undecided results. |
+| Scaffold | TM 0.1.6 verified 390 asset versions from scratch. Six crate renders produced 274 files and six replay drafts. All 280 hashes survived a second render including edits to 20 factories. |
+| Local verification | Strict Clippy and 534 unit tests passed on the interface and three changed providers. All 15 provider suites, 27 compiler cases, workspace check and the 1,795-case replay audit passed. Asymptote 0.2.4 selected format, docs, gate, memory, port and collection checks held all 12 performance baselines. |
+| Review and gaps | Claude Opus reviewed each provider patch. The 20 Rust fixtures check all sorted cells with multiplicity. They do not check order or prove recorder identity for every reader. Separate noncollection readers and fixture registration still need attention. Test the remaining 123 members with pinned answers, reconcile TM findings and verify failures on altered rows. |
+
 ### Align the generated reader and the streaming contract across nine providers · 2026-12-14
 
 | Evidence | Result |

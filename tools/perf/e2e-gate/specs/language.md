@@ -139,6 +139,20 @@ run(CASES, Word::Succeeds, |source| Ok(reading(&mut item, source)));
 
 The factory exposes the capabilities of its reader. An ordinary reader returns `impl FillItem`. A reader with a declared key returns `impl KeyedFillItem` from the same `factory::new` so the worker can request keyed dispatch. The [keyed example](../../../../projects/ryo/crates/languages/interface/tests/ui/pass_fills_by_key.rs) selects one of three links by source. Both variants get their column order from the catalog declaration.
 
+The keyed implementation lives on the same reader. Its key declarations are checked against the catalog at compile time. The [worker-owned example](../../../../projects/ryo/crates/languages/adapters/python/src/domain/relations/collections/relations/binding_shadow/item.rs) uses this form.
+
+```rust
+impl<I: Instruments> KeyedFillItem for BindingShadowItem<I> {
+    ryo_language::fills! {
+        method BindingShadowItem, self, kit = &self.instruments;
+        keys(ryo_language::BindingShadow);
+        key(Column::BindingShadow(BindingShadowColumn::Binding)) |file, words, key, rows| {
+            file.keyed.binding_shadow_rows_of(file, words, key, rows);
+        }
+    }
+}
+```
+
 The test table borrows independent, literal expectations. The observed `Reading` owns the decoded rows and every report of incomplete coverage. This example uses a five-cell row for the token link from file 1, position 0 to position 1 with link kind 7 and span 0..1.
 
 ```rust
@@ -599,7 +613,7 @@ let answer = facts.fill(relation, demand, words, out);
 self.ports.readers.assigns().filled(&mut file.file, words, demand, rows);
 ```
 
-The [Go worker](../../../../projects/ryo/crates/languages/adapters/go/src/inbound/use_cases/walk/service.rs) uses this path for all 19 relations. The [Python worker](../../../../projects/ryo/crates/languages/adapters/python/src/inbound/use_cases/walk/service.rs) selects 15 projections and five grammar readers. The [Rust worker](../../../../projects/ryo/crates/languages/adapters/rust/src/inbound/use_cases/walk/service.rs) holds 21 relation readers. All nine providers now use the same instance contract. The reader owns its collaborators. The shared dispatch returns `Asked` for a whole request or a matched key and `Whole` when it must scan the relation for an unsupported key. Remaining work includes member factories, sibling proofs and removing collaborators from file data in Rust hydration and notes.
+The [Go worker](../../../../projects/ryo/crates/languages/adapters/go/src/inbound/use_cases/walk/service.rs) uses this path for all 19 relations. The [Python worker](../../../../projects/ryo/crates/languages/adapters/python/src/inbound/use_cases/walk/service.rs) selects 15 projections and five grammar readers. The [Rust worker](../../../../projects/ryo/crates/languages/adapters/rust/src/inbound/use_cases/walk/service.rs) holds 21 relation readers. All nine providers now use the same instance contract. The reader owns its collaborators. The shared dispatch returns `Asked` for a whole request or a matched key and `Whole` when it must scan the relation for an unsupported key. All 143 relation collection members have a factory and a private implementation. At [19e040f52](https://github.com/idiomatic-sh/idiomatic/commit/19e040f52), 20 Rust siblings compare decoded rows, 19 Go siblings check counts and 104 siblings still need tests. Other work includes removing collaborators from file data in Rust hydration and notes and proving recorder identity at each member.
 
 Verify each selected reader through the production constructor. Swap a collaborator on the same input, compare exact rows and assert that both whole and keyed measurement points belong to the worker recorder. Keep a distinct recorder on storage to detect incorrect attribution. The [dispatch tests](../../../../projects/ryo/crates/languages/interface/src/connection/service_test.rs) exercise a keyed read and a whole-table fallback.
 
