@@ -1,3 +1,7 @@
+## 0.4.21
+
+Verify test-only collection support through the enclosing Rust module declarations. Keep production references subject to the fixture rule.
+
 ## 0.4.20
 
 Require each reader test to distinguish worker instrumentation from storage while checking the typed answer.

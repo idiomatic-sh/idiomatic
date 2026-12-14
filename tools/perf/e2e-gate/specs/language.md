@@ -6,6 +6,8 @@ This proposal covers the first render of `idiomatic.ryo/language`, `file-recogni
 tm scaffold language-crate --at providers/grove --set library=willow --set relation=paths --set sample=sample.grove
 ```
 
+Run the check inside a Cargo workspace that lists the generated provider as a member and supplies its inherited package metadata and lints. Without the Cargo workspace, TM cannot establish which Rust modules the crate reaches. Resolve the resulting orphan findings before interpreting fixture diagnostics.
+
 On TM 0.1.6 this command writes 106 files. The tree groups related modules and omits their declaration files. TM leaves the six evidence files listed below for the author to supply.
 
 ```text
@@ -112,6 +114,7 @@ The provider name, domain concepts and collection members are directory names. A
 
 ```text
 src/domain/relations/collections/relations/
+├── fixtures.rs
 ├── fixtures/contract.rs
 ├── {relation}.rs
 └── {relation}/
@@ -120,7 +123,20 @@ src/domain/relations/collections/relations/
     └── item_test.rs
 ```
 
-The module exposes the constructor and hides implementation details.
+The collection declares its shared test support with these two modules.
+
+```rust
+// src/domain/relations/collections/relations.rs
+#[cfg(test)]
+pub(crate) mod fixtures;
+
+// src/domain/relations/collections/relations/fixtures.rs
+pub(crate) mod contract;
+```
+
+The [fixture rule](../../../../tastemaker/rules/no-runtime-fixtures/0.2.1/rule.toml) checks the enclosing declaration, the fixtures module and the named child. A directory called `fixtures` alone grants no exemption. Removing the gate makes both files subject to production checks. In a fresh scaffold that exposes two fixture references. An adjacent production item that imports the same fixture fails independently. A production path override or `include!` in the checked sources can make the module’s ownership ambiguous. In that case the rule keeps checking for runtime references.
+
+The item module exposes the constructor and hides implementation details.
 
 ```rust
 pub(crate) mod factory;
@@ -299,7 +315,7 @@ let connection = ryo_python::factory::new(
 )?;
 ```
 
-A fixed grammar needs no settings file. When a provider has a real configuration choice, scaffold `provider-settings` at the provider root. Declare `pub mod settings;` in `src/lib.rs`. The only new file is `src/settings.rs`. The [record rule](../../../../projects/ryo/tastemaker/specs/language/0.5.34/rules/provider-settings/rule.toml) requires a public `Settings` struct with typed fields and a derived default. The [input rule](../../../../projects/ryo/tastemaker/specs/language/0.5.34/rules/settings-input/rule.toml) checks that the factory receives `settings: crate::settings::Settings` as its fifth argument. The CLI generator discovers this file and passes the provider’s default. Other callers can select a different value.
+A fixed grammar needs no settings file. When a provider has a real configuration choice, scaffold `provider-settings` at the provider root. Declare `pub mod settings;` in `src/lib.rs`. The only new file is `src/settings.rs`. The [record rule](../../../../projects/ryo/tastemaker/specs/language/0.5.35/rules/provider-settings/rule.toml) requires a public `Settings` struct with typed fields and a derived default. The [input rule](../../../../projects/ryo/tastemaker/specs/language/0.5.35/rules/settings-input/rule.toml) checks that the factory receives `settings: crate::settings::Settings` as its fifth argument. The CLI generator discovers this file and passes the provider’s default. Other callers can select a different value.
 
 The caller chooses the symbol table through the registrar. A custom `LanguageRegistration` supplies its `Table` through `symbol_table(&self)`. The same provider factory accepts either registrar. The worker uses the selected table when the query requests token spellings.
 
@@ -325,7 +341,7 @@ pub(crate) fn linked() -> Result<ryo_language::LanguageConnection<QuietKit>, ryo
 }
 ```
 
-The [fixture rule](../../../../projects/ryo/tastemaker/specs/language/0.5.34/rules/fixture-registration/rule.toml) requires the returned connection to come from the provider factory. A different registrar is allowed. Dropping the factory result and returning a separate connection fails.
+The [fixture rule](../../../../projects/ryo/tastemaker/specs/language/0.5.35/rules/fixture-registration/rule.toml) requires the returned connection to come from the provider factory. A different registrar is allowed. Dropping the factory result and returning a separate connection fails.
 
 ### Checked worker construction
 
