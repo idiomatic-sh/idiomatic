@@ -27,6 +27,15 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Bind every provider parser behind its adapter factory · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Published | [Parser factories](https://github.com/idiomatic-sh/idiomatic/commit/1203f0276) and [final Go bindings and lint fixes](https://github.com/idiomatic-sh/idiomatic/commit/c48587cd3) above [#879](https://github.com/idiomatic-sh/idiomatic/pull/879). All nine providers now bind the parser under `outbound/syntax/adapters/{library}/factory.rs`. The caller gets the syntax contract. Go also accepts discovery and ordering through their traits. |
+| Local | 396 provider unit tests and 45 suites across allocation, conformance, numbered files, points and routes passed. All 640 saved language audit entries passed. Clippy with warnings denied passed across 14 packages after correcting four diagnostics. All-target workspace compilation passed. Opus reviewed the parser patch, lint changes and Go contract updates. |
+| Workspace | The first pass left ambiguous module imports and a concrete Go collaborator. The final TM 0.1.6 scan removed 215 findings and added none by rule, path and message. The new total is **14,376 findings and 50 suppressions**. The provider-specific syntax contracts still need the shared parser and writer interfaces described in the scaffold. |
+| Remote | [#879](https://github.com/idiomatic-sh/idiomatic/actions/runs/49226074616/job/151438803382) passed its root, TM and Asymptote checks. Ryo was pending at 06:28 UTC. [#872](https://github.com/idiomatic-sh/idiomatic/actions/runs/49214915105/job/151403095438) and [#873](https://github.com/idiomatic-sh/idiomatic/actions/runs/49217162274/job/151410256301) failed with architecture and boundary findings plus 9 and 20 timing flags respectively. Reproduce timing flags on quiet workers. Worker construction and benchmark binding still need migration across all providers. |
+
 ### Distinguish Rust trait bounds from concrete role choices · 2026-12-14
 
 | Evidence | Result |
