@@ -4,7 +4,8 @@ use crate::author::types::{EntryObservation, FilePath, ObservedEntries, Observed
 
 /// Exact-path lookups and receipt extraction over an `ObservedEntries` batch.
 pub trait ProjectContextServicePort {
-    /// Borrow the exact ordered receipt without copying entries.
+    /// Borrow every original observation in order, including duplicates.
+    /// The host rejects any differing receipt before delivering project rows.
     fn receipt<'a>(&'a self, entries: &'a ObservedEntries) -> &'a [EntryObservation];
 
     /// Looks up the unique observed state of `path`, returning `Unknown` for duplicates or absent paths.

@@ -1,8 +1,8 @@
 format = 1
-corpus = "Project observation state"
+corpus = "Project observation state, explicitly missing"
 corpus_revision = "5cb49cef4778a5ce499b782c2aac78790b9c5893"
-engine_revision = "5cb49cef4778a5ce499b782c2aac78790b9c5893"
-workload = "Look up an explicitly missing path between a directory and an existing sibling."
+engine_revision = "816c2f30f866f57a8aadbf63a18a108a6200b3a5"
+workload = "Look up an explicitly missing path in a batch containing a duplicate sibling."
 producer = "Handwritten project observations and an independent answer from the project context contract."
 
 [components]
@@ -26,7 +26,7 @@ counts = {}
 [[files]]
 path = "entries.txt"
 roles = ["input"]
-sha256 = "1047431ee110b0a3b1ffe8ef43e934c519e616f905cbf874a54236b6b39eb470"
+sha256 = "29fc5515f55ca22946b74dabe968344bc7c908f2caf9fe43f5f41b2ea1a537ce"
 
 [[files]]
 path = "path.txt"

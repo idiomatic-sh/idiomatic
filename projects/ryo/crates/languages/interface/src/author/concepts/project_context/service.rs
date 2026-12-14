@@ -12,7 +12,7 @@ pub(super) struct ProjectContextService<I> {
     instruments: I,
 }
 
-impl<I> ProjectContextService<I> {
+impl<I: Instruments> ProjectContextService<I> {
     /// Keep the selected recorder for both access paths.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
@@ -25,14 +25,22 @@ where
 {
     fn receipt<'a>(&'a self, entries: &'a ObservedEntries) -> &'a [EntryObservation] {
         self.instruments.measure(
-            PointName::from(concat!(module_path!(), "::ProjectContextService.receipt")),
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ProjectContextService.receipt)
+            )),
             || entries.as_slice(),
         )
     }
 
     fn state(&self, entries: &ObservedEntries, path: &FilePath) -> ObservedEntryState {
         self.instruments.measure(
-            PointName::from(concat!(module_path!(), "::ProjectContextService.state")),
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ProjectContextService.state)
+            )),
             || {
                 let slice = entries.as_slice();
                 let Ok(index) = slice.binary_search_by(|entry| entry.path.cmp(path)) else {

@@ -61,6 +61,23 @@ const STACK_WINDOW: usize = 4096_usize;
 #[repr(align(16))]
 struct StackPad<const BYTES: usize>([u8; BYTES]);
 
+/// Replay the borrowed receipt and independently timed exact path lookups.
+fn replay_project_context(suite: &mut Suite) -> Result<(), ReplayError> {
+    let context =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/project_context");
+    suite.run::<project::ReceiptReplay>(context.join("receipt/case.toml"))?;
+    // Each lookup has its own production clock and independent answer.
+    for case in [
+        "state",
+        "state_directory",
+        "state_duplicate",
+        "state_absent",
+    ] {
+        suite.run::<project::StateReplay>(context.join(case).join("case.toml"))?;
+    }
+    Ok(())
+}
+
 /// Replay all four language interface services across the standard four-corpus matrix.
 fn replay() -> Result<(), ReplayError> {
     let subject_dir =
@@ -69,10 +86,7 @@ fn replay() -> Result<(), ReplayError> {
     let roles = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/file_roles");
     suite.run::<file_roles::FileRoleReplay<true>>(roles.join("manifest/case.toml"))?;
     suite.run::<file_roles::FileRoleReplay<false>>(roles.join("suffix/case.toml"))?;
-    let context =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/project_context");
-    suite.run::<file_roles::ReceiptReplay>(context.join("receipt/case.toml"))?;
-    suite.run::<file_roles::StateReplay>(context.join("state/case.toml"))?;
+    replay_project_context(&mut suite)?;
     suite.run::<kind_requests::KindReplay>(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/author/kind_names/case.toml"),

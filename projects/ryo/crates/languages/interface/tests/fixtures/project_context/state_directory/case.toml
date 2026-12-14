@@ -1,0 +1,39 @@
+format = 1
+corpus = "Project observation state, unique directory"
+corpus_revision = "5cb49cef4778a5ce499b782c2aac78790b9c5893"
+engine_revision = "816c2f30f866f57a8aadbf63a18a108a6200b3a5"
+workload = "Look up a directory observed exactly once."
+producer = "Handwritten project observations and an independent answer from the project context contract."
+
+[components]
+"language.project_context.state" = "src/author/concepts/project_context/service.rs"
+
+[entry_clocks]
+"language.project_context.state" = "ryo_language::author::concepts::project_context::service::ProjectContextService.state"
+
+[operations]
+"language.project_context.state" = 1
+
+[expected_outputs]
+"language.project_context.state" = ["entry-state"]
+
+[[points]]
+operation = "language.project_context.state"
+point = "ryo_language::author::concepts::project_context::service::ProjectContextService.state"
+calls = 1
+counts = {}
+
+[[files]]
+path = "entries.txt"
+roles = ["input"]
+sha256 = "29fc5515f55ca22946b74dabe968344bc7c908f2caf9fe43f5f41b2ea1a537ce"
+
+[[files]]
+path = "path.txt"
+roles = ["input"]
+sha256 = "f238df2ae16f95a3461bb262b8db52df5808bb03a6f2d85471442835bb31c65b"
+
+[[files]]
+path = "answer.txt"
+roles = ["expected"]
+sha256 = "9f794faef912191ac5cf1107429ada4e03bf84b1960f117215fc45b2f1ea0fd0"

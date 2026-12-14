@@ -443,13 +443,14 @@ fn every_provider_uses_the_classifier_chosen_at_the_edge() {
     }
 }
 
-/// Observe which registered providers consulted the selected policy, even on early returns.
-struct RecordedContext<C> {
+/// Deliberately omit the first observation. A provider must use this selected policy,
+/// and the host must reject the resulting incomplete answer.
+struct TruncatedContext<C> {
     context: C,
     receipts: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
-impl<C> ryo_language::ProjectContextServicePort for RecordedContext<C>
+impl<C> ryo_language::ProjectContextServicePort for TruncatedContext<C>
 where
     C: ryo_language::ProjectContextServicePort,
 {
@@ -460,7 +461,10 @@ where
         let _previous = self
             .receipts
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.context.receipt(entries)
+        match self.context.receipt(entries) {
+            [_, rest @ ..] => rest,
+            [] => &[],
+        }
     }
 
     fn state(
@@ -486,7 +490,7 @@ fn every_project_uses_the_selected_context_even_when_no_relation_matches() {
     let registry = LanguageRegistry::new(
         Off,
         ryo_language::author::concepts::files::factory::new,
-        |kit| RecordedContext {
+        |kit| TruncatedContext {
             context: ryo_language::author::concepts::project_context::factory::new(kit),
             receipts: Arc::clone(&receipts),
         },
@@ -529,7 +533,7 @@ fn every_project_uses_the_selected_context_even_when_no_relation_matches() {
             let answer = project
                 .project(&request, &mut symbols, &mut rows)
                 .expect("project read");
-            assert_eq!(answer.observed_entries, observed.as_slice());
+            assert_eq!(answer.observed_entries, &observed.as_slice()[1..]);
             assert_eq!(
                 receipts.load(Ordering::Relaxed),
                 before + 1,
@@ -547,7 +551,7 @@ fn every_project_uses_the_selected_context_even_when_no_relation_matches() {
                         &mut rows,
                     )
                     .expect("unmatched per-file read");
-                assert_eq!(local.observed_entries, per_file.as_slice());
+                assert_eq!(local.observed_entries, []);
                 assert_eq!(
                     receipts.load(Ordering::Relaxed),
                     before + 2,
@@ -557,4 +561,39 @@ fn every_project_uses_the_selected_context_even_when_no_relation_matches() {
             }
         }
     }
+
+    assert_incomplete_receipt_rejected(registered.languages, &observed);
+}
+
+/// Validate independently of the selected policy before committing any provider output.
+fn assert_incomplete_receipt_rejected(
+    languages: ryo_language::Languages<Off>,
+    observed: &ryo_language::ObservedEntries,
+) {
+    use ryo_language::{
+        GivenProjectInventory, LanguageError, LanguagePort as _, LanguagePortService,
+        ProjectFileRows, ProjectSearchScope, ProjectToRead, Relation, Repository, Symbols,
+    };
+    let host = LanguagePortService::new(languages, Off);
+    let project = ProjectToRead {
+        root: &RootPath::from("repo".to_owned()),
+        repository: Repository::Given,
+        search_scope: &ProjectSearchScope::default(),
+        given_inventory: &GivenProjectInventory::default(),
+        observed_entries: observed,
+        manifests: &[],
+        files: &[],
+        notes: &[],
+        wanted: &[Relation::PackageDependency],
+    };
+    let rejected = host.project(
+        &project,
+        &mut Symbols::default(),
+        &mut ProjectFileRows::new(),
+    );
+    let LanguageError::Manifest { reason } = rejected.expect_err("incomplete receipt");
+    assert_eq!(
+        reason.as_ref(),
+        "project observation receipt differs from the engine's batch"
+    );
 }

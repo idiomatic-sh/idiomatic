@@ -6,7 +6,7 @@ use super::interface::LanguagePort;
 use super::types::{
     FileNote, LanguageNumber, ManifestReading, ProjectAnswer, ProjectToRead, RefusedManifest,
 };
-use crate::author::concepts::project_context::CandidateInventory;
+use crate::author::concepts::project_context::service::CandidateInventory;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     ByteSlice, FilePath, ProjectDependency, ProjectDependencyState, ProjectEntries, ToolMessage,
@@ -128,6 +128,7 @@ fn run_project(
     delivery: ProjectDelivery<'_, impl RowWriter + ?Sized, impl Instruments>,
 ) -> Result<ProjectAnswer, LanguageError> {
     let mut buffered = ProjectFileRows::new();
+    let mut verified_receipt = None;
     let mut refused = Vec::new();
     let mut unlisted: Vec<FilePath> = Vec::new();
     let mut consulted: Vec<ProjectDependency> = Vec::new();
@@ -153,6 +154,8 @@ fn run_project(
                 reason: ToolMessage::from(OBSERVATION_RECEIPT_DIFFERS.to_owned()),
             });
         }
+        // Reuse a verified answer. No provider runs when the requested relations are unsupported.
+        verified_receipt = Some(resolved.observed_entries);
         consulted.extend(resolved.consulted);
         if !resolved.unlisted.is_empty() {
             resolved.unlisted.sort();
@@ -187,7 +190,8 @@ fn run_project(
         refused,
         unlisted,
         consulted,
-        observed_entries: project.observed_entries.as_slice().to_vec(),
+        observed_entries: verified_receipt
+            .unwrap_or_else(|| project.observed_entries.as_slice().to_vec()),
     })
 }
 

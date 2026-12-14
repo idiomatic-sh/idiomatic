@@ -2,7 +2,6 @@
 
 pub mod factory;
 pub mod interface;
-mod service;
-pub(crate) use service::CandidateInventory;
+pub(crate) mod service;
 #[cfg(test)]
 mod service_test;

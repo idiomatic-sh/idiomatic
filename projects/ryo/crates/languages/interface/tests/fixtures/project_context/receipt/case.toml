@@ -1,7 +1,7 @@
 format = 1
 corpus = "Project observation receipt"
 corpus_revision = "5cb49cef4778a5ce499b782c2aac78790b9c5893"
-engine_revision = "5cb49cef4778a5ce499b782c2aac78790b9c5893"
+engine_revision = "816c2f30f866f57a8aadbf63a18a108a6200b3a5"
 workload = "Borrow the sorted observation batch while preserving both states for a repeated path."
 producer = "Handwritten project observations and an independent answer from the project context contract."
 

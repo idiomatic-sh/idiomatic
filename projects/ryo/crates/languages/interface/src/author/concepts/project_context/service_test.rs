@@ -1,6 +1,6 @@
 //! Unit tests for `ProjectContextService` sorted lookup, duplicates, and missing states.
 
-use super::interface::ProjectContextServicePort as _;
+use super::interface::ProjectContextServicePort;
 use crate::author::types::{EntryObservation, FilePath, ObservedEntries, ObservedEntryState};
 
 /// Helper constructing an `EntryObservation` from a path string and state.
@@ -13,7 +13,11 @@ fn entry(path: &str, state: ObservedEntryState) -> EntryObservation {
 
 #[test]
 fn sorted_lookup_preserves_unique_states_and_returns_unknown_for_duplicates_or_absent_paths() {
-    let context = super::factory::new(instrumentation::Off);
+    check(&super::factory::new(instrumentation::Off));
+}
+
+/// Verify that the selected context borrows the original batch and resolves only unique paths.
+fn check(context: &impl ProjectContextServicePort) {
     let batch = ObservedEntries::new(vec![
         entry("d.src", ObservedEntryState::Missing),
         entry("c", ObservedEntryState::Unknown),
@@ -23,19 +27,21 @@ fn sorted_lookup_preserves_unique_states_and_returns_unknown_for_duplicates_or_a
     ]);
     let shared = batch.clone();
     assert!(std::ptr::eq(context.receipt(&batch), batch.as_slice()));
-    let ordered: Vec<&str> = context
-        .receipt(&batch)
-        .iter()
-        .map(|each| each.path.as_ref())
-        .collect();
+    let expected = [
+        entry("a", ObservedEntryState::Directory),
+        entry("a", ObservedEntryState::File),
+        entry("b.src", ObservedEntryState::File),
+        entry("c", ObservedEntryState::Unknown),
+        entry("d.src", ObservedEntryState::Missing),
+    ];
     assert_eq!(
-        ordered,
-        vec!["a", "a", "b.src", "c", "d.src"],
+        context.receipt(&batch),
+        expected,
         "entries are stably sorted while retaining duplicate paths"
     );
     assert_eq!(
-        context.receipt(&batch),
         context.receipt(&shared),
+        expected,
         "cloned batches produce identical receipts"
     );
     assert_eq!(
