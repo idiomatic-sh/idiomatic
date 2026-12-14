@@ -10,13 +10,12 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    let linked = support::contract::FixtureLanguage::linked(support::contract::QuietKit);
-    assert!(
-        linked.is_ok(),
-        "python language should link cleanly: {:?}",
-        linked.err()
+    assert_eq!(
+        support::run(
+            "allocation",
+            support::ManifestDir(env!("CARGO_MANIFEST_DIR"))
+        ),
+        Ok(()),
+        "allocation checks must pass"
     );
-    if let Ok(linked) = linked {
-        support::run("allocation", Some(&linked), env!("CARGO_MANIFEST_DIR"));
-    }
 }

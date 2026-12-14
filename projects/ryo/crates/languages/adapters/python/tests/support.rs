@@ -12,47 +12,40 @@ pub(crate) mod table_fill;
 
 use contract::{FixtureLanguage, QuietKit};
 
-/// Runs the named integration suite against `language` (when provided) and `manifest_dir`.
-pub(crate) fn run(suite: &str, language: Option<&FixtureLanguage<QuietKit>>, manifest_dir: &str) {
-    match suite {
-        "replay" => assert_eq!(
-            replay::run(manifest_dir).map_err(|err| err.to_string()),
-            Ok(()),
-            "provider replay must match its capture"
-        ),
-        "conformance" => {
-            if let Some(linked) = language {
-                conformance::conformance(linked, manifest_dir);
+/// Root of this provider's captured fixtures.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ManifestDir(pub(crate) &'static str);
+
+/// Dispatch a provider check, returning the selected replay verdict unchanged.
+///
+/// # Errors
+///
+/// Returns a provider setup failure, a failed replay or an unknown check.
+pub(crate) fn run(check: &str, root: ManifestDir) -> Result<(), String> {
+    match check {
+        "allocation" | "conformance" => {
+            let language = FixtureLanguage::linked(QuietKit)
+                .map_err(|error| format!("could not link the Python provider: {error:?}"))?;
+            if check == "allocation" {
+                allocation::allocations_of_linked(&language, root.0);
             } else {
-                let linked = FixtureLanguage::linked(QuietKit);
-                assert!(
-                    linked.is_ok(),
-                    "python language should link cleanly: {:?}",
-                    linked.err()
-                );
-                if let Ok(linked) = linked {
-                    conformance::conformance(&linked, manifest_dir);
-                }
+                conformance::conformance(&language, root.0);
             }
+            Ok(())
         }
-        "allocation" => {
-            if let Some(linked) = language {
-                allocation::allocations_of_linked(linked, manifest_dir);
-            } else {
-                let linked = FixtureLanguage::linked(QuietKit);
-                assert!(
-                    linked.is_ok(),
-                    "python language should link cleanly: {:?}",
-                    linked.err()
-                );
-                if let Ok(linked) = linked {
-                    allocation::allocations_of_linked(&linked, manifest_dir);
-                }
-            }
+        "replay" => replay::run(root.0).map_err(|error| error.to_string()),
+        "routes" => {
+            routes::run();
+            Ok(())
         }
-        "routes" => routes::run(),
-        "numbered" => numbered::run(),
-        "points" => points::run(),
-        other => assert!(other.is_empty(), "unknown integration test suite `{other}`"),
+        "numbered" => {
+            numbered::run();
+            Ok(())
+        }
+        "points" => {
+            points::run();
+            Ok(())
+        }
+        _ => Err(format!("unknown provider check {check}")),
     }
 }

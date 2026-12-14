@@ -6,5 +6,9 @@ mod support;
 
 #[test]
 fn a_python_file_is_lent_numbered() {
-    support::run("numbered", None, env!("CARGO_MANIFEST_DIR"));
+    assert_eq!(
+        support::run("numbered", support::ManifestDir(env!("CARGO_MANIFEST_DIR"))),
+        Ok(()),
+        "numbered visit checks must pass"
+    );
 }

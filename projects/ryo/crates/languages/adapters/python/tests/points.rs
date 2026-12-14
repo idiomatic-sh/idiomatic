@@ -6,7 +6,11 @@ mod support;
 
 #[test]
 fn python_enters_every_point() {
-    support::run("points", None, env!("CARGO_MANIFEST_DIR"));
+    assert_eq!(
+        support::run("points", support::ManifestDir(env!("CARGO_MANIFEST_DIR"))),
+        Ok(()),
+        "instrumentation point checks must pass"
+    );
 }
 
 /// Every collection-owned public fill must return its independent rows on the root recorder.

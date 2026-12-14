@@ -56,6 +56,16 @@ The method rule previously counted any identifier in a benchmark, including a mo
 
 The [24-crate inventory](specs/inventory.md#crate-inventory) records **13,085 findings and 98 suppressions**. Checking instrument bounds added one and checking visible calls added 44 since the provider selector change. No prior finding disappeared. Each [rule delta](specs/inventory.md#changes-by-rule-and-template) is relative to the tool pin with identical production sources. The generated allocation executable, CLI and SDK examples, domain services, workflow callers and provider selection were exercised in disposable workspaces. These results establish that the corrected designs can be implemented. Existing product failures remain open.
 
+### Python provider verdict
+
+The Python conformance binary now returns the selected replay result through the generated support interface. The old path panicked on an unknown case. The same request now exits unsuccessfully with the reason. The selector list is unchanged. All 192 selected operations and 192 capture audits with wrong-answer controls passed locally, along with Asymptote formatting, Python tests and all-feature test Clippy with warnings denied. Opus reviewed the route change. The full local scan removed three findings and added none, leaving **13,082 findings and 98 suppressions**. Remote verification is separate.
+
+### Outstanding exceptions and portability
+
+The 98 suppressions include 62 dynamic dispatch sites and four static interface sites. All 66 directives already fail the separate forbidden-suppression check. Another 39 dynamic dispatch findings appear directly. Remove the underlying uses, including the TOML receiver, and their directives. The remaining suppressions cover 16 file lengths, seven concrete dependencies, five validation placements and one each for error coverage, a collaborator parameter, a lint allowance and a stored type.
+
+Audit shared definitions separately from product placements. The active Rust cache policy names `ryo_kept` and the table copy check queries `ryo_table` directly. Product constraints belong with their owner. The sibling projects still use older CLI and nu-hex versions.
+
 ### Hosted Tastemaker 0.1.6
 
 The [release](https://github.com/idiomatic-sh/idiomatic/releases/tag/idiomatic-sh-tastemaker-v0.1.6) completed. The Linux ARM64 archive matched both the GitHub digest and the published checksums. The installed CLI and all nine tool pins agree. The installer reads the root pin. The [collision reproduction](TASTEMAKER.md#bugs-to-fix-immediately) now rejects both competing writers before creating any files.
