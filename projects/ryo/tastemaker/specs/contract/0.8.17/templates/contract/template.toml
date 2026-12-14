@@ -1,17 +1,19 @@
 description = "One contract's body: the implementation of the engine's `WalkUseCase` or `ProjectUseCase` trait, imported by its path."
-why = "The provider imports the engine trait and implements it for the owner in use_case.rs. Each provider binds WalkPorts once. The reader supplies scratch, the writer and a scoped visitor at construction. WalkProviderService owns metadata and lazy fills. WalkUseCaseImpl receives just the request and propagates parser failures before handing off the file. ProjectUseCaseImpl owns the project's dependencies."
+why = "The provider imports the engine trait and implements it for the owner in use_case.rs. Each provider binds WalkPorts once. The reader supplies scratch, the writer and a scoped visitor at construction. WalkProviderService delegates coverage and each typed fill to the selected FillsServicePort. WalkUseCaseImpl receives just the request and propagates parser failures before handing off the file. ProjectUseCaseImpl owns the project's dependencies."
 content = '''
 {% if scaffold | default(false) -%}
 //! The provider's {{ part }} use case.
 {% if trait == "ryo_language::walk::interface::WalkUseCase" %}
 use ryo_language::walk::interface::LanguageServicePort;
+use super::readers::fills::interface::{FillsServicePort, each_reader};
+use crate::domain::syntax::types::RelationFile;
 use ryo_language::walk::interface::SyntaxOutboundPort;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{FileTreeWriter, Fillers, ParsedFile, ParsedVisitServicePort};
 use ryo_language::{
     Count, Expansions, FileRelation, Instruments, OptionalCapability, ParseConfigurationIdentity,
-    FillDispatch, ProjectUse, Recognition, Relation, SkippedDirectory, SourcePath,
+    ProjectUse, Recognition, Relation, SkippedDirectory, SourcePath,
     SourceWords, UnknownName, WalkError, WalkRequest,
 };
 
@@ -33,11 +35,74 @@ impl<P> WalkProviderService<P> {
     }
 }
 
+/// Forward supported catalog requests through the typed readers selected for this worker.
+macro_rules! forward {
+    ($( $module:ident: $relation:ident; )*) => {
+        $(
+            fn $module(
+                &self,
+                file: &mut Self::File<'_>,
+                words: &mut ryo_language::Dictionary<I>,
+                demand: &ryo_language::Demand,
+                rows: &mut impl ryo_language::Rows<<ryo_language::$relation as ryo_language::RelationsItem>::Row>,
+            ) -> ryo_language::Fill {
+                self.ports.fills.$module(file, words, demand, rows)
+            }
+        )*
+    };
+}
+
+impl<S, I, L, V> Fillers for WalkProviderService<WalkPorts<S, I, L, V>>
+where
+    I: Instruments,
+    S: SyntaxOutboundPort<I> + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
+    V: FillsServicePort<I>,
+{
+    type Instruments = I;
+    type File<'f> = RelationFile<'f, I> where Self: 'f;
+    type Renderer = compile_error!("TM: select the syntax renderer for this provider");
+
+    fn instruments(&self) -> &I {
+        &self.ports.instruments
+    }
+
+    fn coverage(&self, relation: Relation) -> ryo_language::Coverage {
+        self.ports.fills.coverage(relation)
+    }
+
+    each_reader!(forward);
+    compile_error!("TM: implement the remaining catalog methods with the absence cause for each relation");
+
+    fn completeness(file: &Self::File<'_>) -> ryo_language::FileCompleteness {
+        compile_error!("TM: report syntax and lexical completeness of the file")
+    }
+
+    fn fills_are_complete(file: &Self::File<'_>) -> ryo_language::FillCompleteness {
+        compile_error!("TM: report known completeness without building deferred indexes")
+    }
+
+    fn named<Sink: ryo_language::TableFill + ?Sized>() -> ryo_language::NamedFills<Self, Sink> {
+        compile_error!("TM: select the named relation writer or declare no named relations")
+    }
+
+    fn notes() -> ryo_language::FileNotes<Self> {
+        compile_error!("TM: select the note writer and its required file inputs")
+    }
+
+    fn spells(&self, kind: ryo_language::KindBits) -> ryo_language::TextCarriage {
+        compile_error!("TM: identify which token kinds carry source text")
+    }
+
+    fn vocabulary(&self) -> ryo_language::WalkVocabulary {
+        compile_error!("TM: return the registered kinds, fields and fixed names")
+    }
+}
+
 impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
-    Self: Fillers<Instruments = I>,
-    S: SyntaxOutboundPort<I>,
-    V: FillDispatch<Recorder = I, Syntax = S>,
+    S: SyntaxOutboundPort<I> + 'static,
+    V: FillsServicePort<I>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
 {
@@ -122,7 +187,9 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
 
 impl<S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, I, L, V>>, C>
 where
-    WalkProviderService<WalkPorts<S, I, L, V>>: WalkProviderServicePort<Instruments = I>,
+    S: SyntaxOutboundPort<I> + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
+    V: FillsServicePort<I>,
     C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,
     I: Instruments,
 {
@@ -132,7 +199,10 @@ where
         let scratch = &mut *self.scratch;
         let (finished_tree, mut model) = provider.ports.instruments.measure(
             ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
-            || compile_error!("TM: parse request through the selected syntax, write tree and return the borrowed view and model backed by scratch and the selected fills"),
+            || {
+                let parser = &provider.ports.syntax;
+                compile_error!("TM: read request with parser into tree using scratch and return the completed tree and borrowed RelationFile or WalkError")
+            },
         )?;
         self.visit.visit(ParsedFile {
             tree: finished_tree,
@@ -201,12 +271,14 @@ use crate::domain::extras::types::Extra;
 use ryo_language::walk::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
+use super::readers::fills::interface::{FillsServicePort, each_reader};
+use crate::domain::syntax::types::RelationFile;
 use ryo_language::walk::interface::SyntaxOutboundPort;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{FileTreeWriter, Fillers, ParsedFile, ParsedVisitServicePort};
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments, FillDispatch,
+    Count, Expansions, FileRelation, Instruments,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
@@ -238,17 +310,80 @@ pub(super) struct WalkPorts<S, I, L, V> {
     pub(crate) fills: V,
 }
 
+/// Forward supported catalog requests through the typed readers selected for this worker.
+macro_rules! forward {
+    ($( $module:ident: $relation:ident; )*) => {
+        $(
+            fn $module(
+                &self,
+                file: &mut Self::File<'_>,
+                words: &mut ryo_language::Dictionary<I>,
+                demand: &ryo_language::Demand,
+                rows: &mut impl ryo_language::Rows<<ryo_language::$relation as ryo_language::RelationsItem>::Row>,
+            ) -> ryo_language::Fill {
+                self.ports.fills.$module(file, words, demand, rows)
+            }
+        )*
+    };
+}
+
+impl<S, I, L, V> Fillers for WalkProviderService<WalkPorts<S, I, L, V>>
+where
+    I: Instruments,
+    S: SyntaxOutboundPort<I> + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
+    V: FillsServicePort<I>,
+{
+    type Instruments = I;
+    type File<'f> = RelationFile<'f, I> where Self: 'f;
+    type Renderer = ryo_language::NoSyntaxRenderer;
+
+    fn instruments(&self) -> &I {
+        &self.ports.instruments
+    }
+
+    fn coverage(&self, relation: Relation) -> ryo_language::Coverage {
+        self.ports.fills.coverage(relation)
+    }
+
+    each_reader!(forward);
+    absent_relations!();
+
+    fn completeness(file: &Self::File<'_>) -> ryo_language::FileCompleteness {
+        file.completeness()
+    }
+
+    fn fills_are_complete(file: &Self::File<'_>) -> ryo_language::FillCompleteness {
+        file.fills_are_complete()
+    }
+
+    fn named<Sink: ryo_language::TableFill + ?Sized>() -> ryo_language::NamedFills<Self, Sink> {
+        ryo_language::NamedFills::Unsupported
+    }
+
+    fn notes() -> ryo_language::FileNotes<Self> {
+        ryo_language::FileNotes::Absent
+    }
+
+    fn spells(&self, kind: ryo_language::KindBits) -> ryo_language::TextCarriage {
+        crate::domain::syntax::spells(kind)
+    }
+
+    fn vocabulary(&self) -> ryo_language::WalkVocabulary {
+        crate::domain::syntax::vocabulary()
+    }
+}
+
 impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
-    Self: Fillers<Instruments = I>,
-    S: SyntaxOutboundPort<I>,
-    V: FillDispatch<Recorder = I, Syntax = S>,
+    S: SyntaxOutboundPort<I> + 'static,
+    V: FillsServicePort<I>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
 {
     type UseCase<'a, 'tree: 'a, C: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<'a, 'tree, Self, C>;
-    type Scratch = ();
+    type Scratch = crate::domain::syntax::types::Scratch;
 
     const KIND_COUNT: Count =
         count_from_le_bytes((Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes());
@@ -329,7 +464,9 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
 
 impl<S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, I, L, V>>, C>
 where
-    WalkProviderService<WalkPorts<S, I, L, V>>: WalkProviderServicePort<Instruments = I>,
+    S: SyntaxOutboundPort<I> + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
+    V: FillsServicePort<I>,
     C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,
     I: Instruments,
 {
@@ -339,7 +476,7 @@ where
         let scratch = &mut *self.scratch;
         let (finished_tree, mut model) = provider.ports.instruments.measure(
             ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
-            || self.parse(request),
+            || provider.ports.syntax.read(request, tree, scratch),
         )?;
         self.visit.visit(ParsedFile {
             tree: finished_tree,
@@ -456,12 +593,14 @@ use crate::domain::extras::types::Extra;
 use ryo_language::walk::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
+use super::readers::fills::interface::{FillsServicePort, each_reader};
+use crate::domain::syntax::types::RelationFile;
 use ryo_language::walk::interface::SyntaxOutboundPort;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{FileTreeWriter, Fillers, ParsedFile, ParsedVisitServicePort};
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments, FillDispatch,
+    Count, Expansions, FileRelation, Instruments,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
@@ -493,17 +632,80 @@ pub(super) struct WalkPorts<S, I, L, V> {
     pub(crate) fills: V,
 }
 
+/// Forward supported catalog requests through the typed readers selected for this worker.
+macro_rules! forward {
+    ($( $module:ident: $relation:ident; )*) => {
+        $(
+            fn $module(
+                &self,
+                file: &mut Self::File<'_>,
+                words: &mut ryo_language::Dictionary<I>,
+                demand: &ryo_language::Demand,
+                rows: &mut impl ryo_language::Rows<<ryo_language::$relation as ryo_language::RelationsItem>::Row>,
+            ) -> ryo_language::Fill {
+                self.ports.fills.$module(file, words, demand, rows)
+            }
+        )*
+    };
+}
+
+impl<S, I, L, V> Fillers for WalkProviderService<WalkPorts<S, I, L, V>>
+where
+    I: Instruments,
+    S: SyntaxOutboundPort<I> + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
+    V: FillsServicePort<I>,
+{
+    type Instruments = I;
+    type File<'f> = RelationFile<'f, I> where Self: 'f;
+    type Renderer = ryo_language::NoSyntaxRenderer;
+
+    fn instruments(&self) -> &I {
+        &self.ports.instruments
+    }
+
+    fn coverage(&self, relation: Relation) -> ryo_language::Coverage {
+        self.ports.fills.coverage(relation)
+    }
+
+    each_reader!(forward);
+    absent_relations!();
+
+    fn completeness(file: &Self::File<'_>) -> ryo_language::FileCompleteness {
+        file.completeness()
+    }
+
+    fn fills_are_complete(file: &Self::File<'_>) -> ryo_language::FillCompleteness {
+        file.fills_are_complete()
+    }
+
+    fn named<Sink: ryo_language::TableFill + ?Sized>() -> ryo_language::NamedFills<Self, Sink> {
+        ryo_language::NamedFills::Unsupported
+    }
+
+    fn notes() -> ryo_language::FileNotes<Self> {
+        ryo_language::FileNotes::Absent
+    }
+
+    fn spells(&self, kind: ryo_language::KindBits) -> ryo_language::TextCarriage {
+        crate::domain::syntax::spells(kind)
+    }
+
+    fn vocabulary(&self) -> ryo_language::WalkVocabulary {
+        crate::domain::syntax::vocabulary()
+    }
+}
+
 impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
-    Self: Fillers<Instruments = I>,
-    S: SyntaxOutboundPort<I>,
-    V: FillDispatch<Recorder = I, Syntax = S>,
+    S: SyntaxOutboundPort<I> + 'static,
+    V: FillsServicePort<I>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
 {
     type UseCase<'a, 'tree: 'a, C: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<'a, 'tree, Self, C>;
-    type Scratch = ();
+    type Scratch = crate::domain::syntax::types::Scratch;
 
     const KIND_COUNT: Count =
         count_from_le_bytes((Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes());
@@ -584,7 +786,9 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
 
 impl<S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, I, L, V>>, C>
 where
-    WalkProviderService<WalkPorts<S, I, L, V>>: WalkProviderServicePort<Instruments = I>,
+    S: SyntaxOutboundPort<I> + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
+    V: FillsServicePort<I>,
     C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,
     I: Instruments,
 {
@@ -594,7 +798,7 @@ where
         let scratch = &mut *self.scratch;
         let (finished_tree, mut model) = provider.ports.instruments.measure(
             ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
-            || self.parse(request),
+            || provider.ports.syntax.read(request, tree, scratch),
         )?;
         self.visit.visit(ParsedFile {
             tree: finished_tree,
@@ -618,12 +822,14 @@ use crate::domain::extras::types::Extra;
 use ryo_language::walk::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
+use super::readers::fills::interface::{FillsServicePort, each_reader};
+use crate::domain::syntax::types::RelationFile;
 use ryo_language::walk::interface::SyntaxOutboundPort;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{FileTreeWriter, Fillers, ParsedFile, ParsedVisitServicePort};
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments, FillDispatch,
+    Count, Expansions, FileRelation, Instruments,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
@@ -655,17 +861,80 @@ pub(super) struct WalkPorts<S, I, L, V> {
     pub(crate) fills: V,
 }
 
+/// Forward supported catalog requests through the typed readers selected for this worker.
+macro_rules! forward {
+    ($( $module:ident: $relation:ident; )*) => {
+        $(
+            fn $module(
+                &self,
+                file: &mut Self::File<'_>,
+                words: &mut ryo_language::Dictionary<I>,
+                demand: &ryo_language::Demand,
+                rows: &mut impl ryo_language::Rows<<ryo_language::$relation as ryo_language::RelationsItem>::Row>,
+            ) -> ryo_language::Fill {
+                self.ports.fills.$module(file, words, demand, rows)
+            }
+        )*
+    };
+}
+
+impl<S, I, L, V> Fillers for WalkProviderService<WalkPorts<S, I, L, V>>
+where
+    I: Instruments,
+    S: SyntaxOutboundPort<I> + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
+    V: FillsServicePort<I>,
+{
+    type Instruments = I;
+    type File<'f> = RelationFile<'f, I> where Self: 'f;
+    type Renderer = ryo_language::NoSyntaxRenderer;
+
+    fn instruments(&self) -> &I {
+        &self.ports.instruments
+    }
+
+    fn coverage(&self, relation: Relation) -> ryo_language::Coverage {
+        self.ports.fills.coverage(relation)
+    }
+
+    each_reader!(forward);
+    absent_relations!();
+
+    fn completeness(file: &Self::File<'_>) -> ryo_language::FileCompleteness {
+        file.completeness()
+    }
+
+    fn fills_are_complete(file: &Self::File<'_>) -> ryo_language::FillCompleteness {
+        file.fills_are_complete()
+    }
+
+    fn named<Sink: ryo_language::TableFill + ?Sized>() -> ryo_language::NamedFills<Self, Sink> {
+        ryo_language::NamedFills::Unsupported
+    }
+
+    fn notes() -> ryo_language::FileNotes<Self> {
+        ryo_language::FileNotes::Absent
+    }
+
+    fn spells(&self, kind: ryo_language::KindBits) -> ryo_language::TextCarriage {
+        crate::domain::syntax::spells(kind)
+    }
+
+    fn vocabulary(&self) -> ryo_language::WalkVocabulary {
+        crate::domain::syntax::vocabulary()
+    }
+}
+
 impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
-    Self: Fillers<Instruments = I>,
-    S: SyntaxOutboundPort<I>,
-    V: FillDispatch<Recorder = I, Syntax = S>,
+    S: SyntaxOutboundPort<I> + 'static,
+    V: FillsServicePort<I>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
 {
     type UseCase<'a, 'tree: 'a, C: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<'a, 'tree, Self, C>;
-    type Scratch = ();
+    type Scratch = crate::domain::syntax::types::Scratch;
 
     const KIND_COUNT: Count =
         count_from_le_bytes((Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes());
@@ -746,7 +1015,9 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
 
 impl<S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, I, L, V>>, C>
 where
-    WalkProviderService<WalkPorts<S, I, L, V>>: WalkProviderServicePort<Instruments = I>,
+    S: SyntaxOutboundPort<I> + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
+    V: FillsServicePort<I>,
     C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,
     I: Instruments,
 {
@@ -756,7 +1027,7 @@ where
         let scratch = &mut *self.scratch;
         let (finished_tree, mut model) = provider.ports.instruments.measure(
             ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
-            || self.parse(request),
+            || provider.ports.syntax.read(request, tree, scratch),
         )?;
         self.visit.visit(ParsedFile {
             tree: finished_tree,
@@ -792,12 +1063,14 @@ use crate::domain::extras::types::Extra;
 use ryo_language::walk::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
+use super::readers::fills::interface::{FillsServicePort, each_reader};
+use crate::domain::syntax::types::RelationFile;
 use ryo_language::walk::interface::SyntaxOutboundPort;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{FileTreeWriter, Fillers, ParsedFile, ParsedVisitServicePort};
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments, FillDispatch,
+    Count, Expansions, FileRelation, Instruments,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
@@ -829,17 +1102,80 @@ pub(super) struct WalkPorts<S, I, L, V> {
     pub(crate) fills: V,
 }
 
+/// Forward supported catalog requests through the typed readers selected for this worker.
+macro_rules! forward {
+    ($( $module:ident: $relation:ident; )*) => {
+        $(
+            fn $module(
+                &self,
+                file: &mut Self::File<'_>,
+                words: &mut ryo_language::Dictionary<I>,
+                demand: &ryo_language::Demand,
+                rows: &mut impl ryo_language::Rows<<ryo_language::$relation as ryo_language::RelationsItem>::Row>,
+            ) -> ryo_language::Fill {
+                self.ports.fills.$module(file, words, demand, rows)
+            }
+        )*
+    };
+}
+
+impl<S, I, L, V> Fillers for WalkProviderService<WalkPorts<S, I, L, V>>
+where
+    I: Instruments,
+    S: SyntaxOutboundPort<I> + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
+    V: FillsServicePort<I>,
+{
+    type Instruments = I;
+    type File<'f> = RelationFile<'f, I> where Self: 'f;
+    type Renderer = ryo_language::NoSyntaxRenderer;
+
+    fn instruments(&self) -> &I {
+        &self.ports.instruments
+    }
+
+    fn coverage(&self, relation: Relation) -> ryo_language::Coverage {
+        self.ports.fills.coverage(relation)
+    }
+
+    each_reader!(forward);
+    absent_relations!();
+
+    fn completeness(file: &Self::File<'_>) -> ryo_language::FileCompleteness {
+        file.completeness()
+    }
+
+    fn fills_are_complete(file: &Self::File<'_>) -> ryo_language::FillCompleteness {
+        file.fills_are_complete()
+    }
+
+    fn named<Sink: ryo_language::TableFill + ?Sized>() -> ryo_language::NamedFills<Self, Sink> {
+        ryo_language::NamedFills::Unsupported
+    }
+
+    fn notes() -> ryo_language::FileNotes<Self> {
+        ryo_language::FileNotes::Absent
+    }
+
+    fn spells(&self, kind: ryo_language::KindBits) -> ryo_language::TextCarriage {
+        crate::domain::syntax::spells(kind)
+    }
+
+    fn vocabulary(&self) -> ryo_language::WalkVocabulary {
+        crate::domain::syntax::vocabulary()
+    }
+}
+
 impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
-    Self: Fillers<Instruments = I>,
-    S: SyntaxOutboundPort<I>,
-    V: FillDispatch<Recorder = I, Syntax = S>,
+    S: SyntaxOutboundPort<I> + 'static,
+    V: FillsServicePort<I>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
 {
     type UseCase<'a, 'tree: 'a, C: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<'a, 'tree, Self, C>;
-    type Scratch = ();
+    type Scratch = crate::domain::syntax::types::Scratch;
 
     const KIND_COUNT: Count =
         count_from_le_bytes((Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes());
@@ -920,7 +1256,9 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
 
 impl<S, I, L, V, C> WalkUseCase for OtherWalk<'_, '_, WalkProviderService<WalkPorts<S, I, L, V>>, C>
 where
-    WalkProviderService<WalkPorts<S, I, L, V>>: WalkProviderServicePort<Instruments = I>,
+    S: SyntaxOutboundPort<I> + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
+    V: FillsServicePort<I>,
     C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,
     I: Instruments,
 {
@@ -930,7 +1268,7 @@ where
         let scratch = &mut *self.scratch;
         let (finished_tree, mut model) = provider.ports.instruments.measure(
             ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
-            || self.parse(request),
+            || provider.ports.syntax.read(request, tree, scratch),
         )?;
         self.visit.visit(ParsedFile {
             tree: finished_tree,
@@ -974,6 +1312,19 @@ pub(super) struct WalkPorts<S, I, V> {
 
 '''
 then.findings = [
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
   { rule = 'contract#template', path = 'use_case.rs' },
   { rule = 'contract#template', path = 'use_case.rs' },
   { rule = 'contract#template', path = 'use_case.rs' },
@@ -1171,12 +1522,14 @@ use crate::domain::extras::types::Extra;
 use ryo_language::walk::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
+use super::readers::fills::interface::{FillsServicePort, each_reader};
+use crate::domain::syntax::types::RelationFile;
 use ryo_language::walk::interface::SyntaxOutboundPort;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{FileTreeWriter, Fillers, ParsedFile, ParsedVisitServicePort};
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments, FillDispatch,
+    Count, Expansions, FileRelation, Instruments,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
@@ -1208,17 +1561,80 @@ pub struct WalkPorts<S, I, L, V> {
     pub(crate) fills: V,
 }
 
+/// Forward supported catalog requests through the typed readers selected for this worker.
+macro_rules! forward {
+    ($( $module:ident: $relation:ident; )*) => {
+        $(
+            fn $module(
+                &self,
+                file: &mut Self::File<'_>,
+                words: &mut ryo_language::Dictionary<I>,
+                demand: &ryo_language::Demand,
+                rows: &mut impl ryo_language::Rows<<ryo_language::$relation as ryo_language::RelationsItem>::Row>,
+            ) -> ryo_language::Fill {
+                self.ports.fills.$module(file, words, demand, rows)
+            }
+        )*
+    };
+}
+
+impl<S, I, L, V> Fillers for WalkProviderService<WalkPorts<S, I, L, V>>
+where
+    I: Instruments,
+    S: SyntaxOutboundPort<I> + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
+    V: FillsServicePort<I>,
+{
+    type Instruments = I;
+    type File<'f> = RelationFile<'f, I> where Self: 'f;
+    type Renderer = ryo_language::NoSyntaxRenderer;
+
+    fn instruments(&self) -> &I {
+        &self.ports.instruments
+    }
+
+    fn coverage(&self, relation: Relation) -> ryo_language::Coverage {
+        self.ports.fills.coverage(relation)
+    }
+
+    each_reader!(forward);
+    absent_relations!();
+
+    fn completeness(file: &Self::File<'_>) -> ryo_language::FileCompleteness {
+        file.completeness()
+    }
+
+    fn fills_are_complete(file: &Self::File<'_>) -> ryo_language::FillCompleteness {
+        file.fills_are_complete()
+    }
+
+    fn named<Sink: ryo_language::TableFill + ?Sized>() -> ryo_language::NamedFills<Self, Sink> {
+        ryo_language::NamedFills::Unsupported
+    }
+
+    fn notes() -> ryo_language::FileNotes<Self> {
+        ryo_language::FileNotes::Absent
+    }
+
+    fn spells(&self, kind: ryo_language::KindBits) -> ryo_language::TextCarriage {
+        crate::domain::syntax::spells(kind)
+    }
+
+    fn vocabulary(&self) -> ryo_language::WalkVocabulary {
+        crate::domain::syntax::vocabulary()
+    }
+}
+
 impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
-    Self: Fillers<Instruments = I>,
-    S: SyntaxOutboundPort<I>,
-    V: FillDispatch<Recorder = I, Syntax = S>,
+    S: SyntaxOutboundPort<I> + 'static,
+    V: FillsServicePort<I>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
 {
     type UseCase<'a, 'tree: 'a, C: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<'a, 'tree, Self, C>;
-    type Scratch = ();
+    type Scratch = crate::domain::syntax::types::Scratch;
 
     const KIND_COUNT: Count =
         count_from_le_bytes((Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes());
@@ -1299,7 +1715,9 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
 
 impl<S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, I, L, V>>, C>
 where
-    WalkProviderService<WalkPorts<S, I, L, V>>: WalkProviderServicePort<Instruments = I>,
+    S: SyntaxOutboundPort<I> + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
+    V: FillsServicePort<I>,
     C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,
     I: Instruments,
 {
@@ -1309,7 +1727,7 @@ where
         let scratch = &mut *self.scratch;
         let (finished_tree, mut model) = provider.ports.instruments.measure(
             ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
-            || self.parse(request),
+            || provider.ports.syntax.read(request, tree, scratch),
         )?;
         self.visit.visit(ParsedFile {
             tree: finished_tree,
@@ -1336,12 +1754,14 @@ use crate::domain::extras::types::Extra;
 use ryo_language::walk::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
+use super::readers::fills::interface::{FillsServicePort, each_reader};
+use crate::domain::syntax::types::RelationFile;
 use ryo_language::walk::interface::SyntaxOutboundPort;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{FileTreeWriter, Fillers, ParsedFile, ParsedVisitServicePort};
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments, FillDispatch,
+    Count, Expansions, FileRelation, Instruments,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
@@ -1373,17 +1793,80 @@ pub(super) struct WalkPorts<S, I, L, V> {
     pub(crate) fills: V,
 }
 
+/// Forward supported catalog requests through the typed readers selected for this worker.
+macro_rules! forward {
+    ($( $module:ident: $relation:ident; )*) => {
+        $(
+            fn $module(
+                &self,
+                file: &mut Self::File<'_>,
+                words: &mut ryo_language::Dictionary<I>,
+                demand: &ryo_language::Demand,
+                rows: &mut impl ryo_language::Rows<<ryo_language::$relation as ryo_language::RelationsItem>::Row>,
+            ) -> ryo_language::Fill {
+                self.ports.fills.$module(file, words, demand, rows)
+            }
+        )*
+    };
+}
+
+impl<S, I, L, V> Fillers for WalkProviderService<WalkPorts<S, I, L, V>>
+where
+    I: Instruments,
+    S: SyntaxOutboundPort<I> + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
+    V: FillsServicePort<I>,
+{
+    type Instruments = I;
+    type File<'f> = RelationFile<'f, I> where Self: 'f;
+    type Renderer = ryo_language::NoSyntaxRenderer;
+
+    fn instruments(&self) -> &I {
+        &self.ports.instruments
+    }
+
+    fn coverage(&self, relation: Relation) -> ryo_language::Coverage {
+        self.ports.fills.coverage(relation)
+    }
+
+    each_reader!(forward);
+    absent_relations!();
+
+    fn completeness(file: &Self::File<'_>) -> ryo_language::FileCompleteness {
+        file.completeness()
+    }
+
+    fn fills_are_complete(file: &Self::File<'_>) -> ryo_language::FillCompleteness {
+        file.fills_are_complete()
+    }
+
+    fn named<Sink: ryo_language::TableFill + ?Sized>() -> ryo_language::NamedFills<Self, Sink> {
+        ryo_language::NamedFills::Unsupported
+    }
+
+    fn notes() -> ryo_language::FileNotes<Self> {
+        ryo_language::FileNotes::Absent
+    }
+
+    fn spells(&self, kind: ryo_language::KindBits) -> ryo_language::TextCarriage {
+        crate::domain::syntax::spells(kind)
+    }
+
+    fn vocabulary(&self) -> ryo_language::WalkVocabulary {
+        crate::domain::syntax::vocabulary()
+    }
+}
+
 impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
-    Self: Fillers<Instruments = I>,
-    S: SyntaxOutboundPort<I>,
-    V: FillDispatch<Recorder = I, Syntax = S>,
+    S: SyntaxOutboundPort<I> + 'static,
+    V: FillsServicePort<I>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
 {
     type UseCase<'a, 'tree: 'a, C: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<'a, 'tree, Self, C>;
-    type Scratch = ();
+    type Scratch = crate::domain::syntax::types::Scratch;
 
     const KIND_COUNT: Count =
         count_from_le_bytes((Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes());
@@ -1464,7 +1947,9 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
 
 impl<S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, I, L, V>>, C>
 where
-    WalkProviderService<WalkPorts<S, I, L, V>>: WalkProviderServicePort<Instruments = I>,
+    S: SyntaxOutboundPort<I> + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
+    V: FillsServicePort<I>,
     C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,
     I: Instruments,
 {
@@ -1474,7 +1959,7 @@ where
         let scratch = &mut *self.scratch;
         let (finished_tree, mut model) = provider.ports.instruments.measure(
             ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
-            || self.parse(request),
+            || provider.ports.syntax.read(request, tree, scratch),
         )?;
         self.visit.visit(ParsedFile {
             tree: finished_tree,

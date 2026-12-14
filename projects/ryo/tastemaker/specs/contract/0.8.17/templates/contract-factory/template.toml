@@ -1,18 +1,18 @@
 description = "Bind the selected worker parts to the private use case."
-why = "The external caller chooses a parser with its writer and a fill dispatcher with its syntax service. The provider owns the selected fill dispatcher. The reader binds the writer, scratch and visitor before the request."
+why = "The walk binds the selected parser, path recognizer and typed relation readers to one worker. The project constructor takes only its own dependencies."
 content = '''
 {% if trait == "ryo_language::walk::interface::WalkUseCase" -%}
 pub(crate) fn new<I, S, L, V>(
     instruments: I,
-    parts: ryo_language::WalkWorkerParts<S, L, V>,
+    parts: (S, L, V),
 ) -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>
 where
     I: ryo_language::Instruments,
-    S: ryo_language::walk::interface::SyntaxOutboundPort<I>,
+    S: ryo_language::walk::interface::SyntaxOutboundPort<I> + 'static,
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    V: ryo_language::FillDispatch<Recorder = I, Syntax = S>,
+    V: super::readers::fills::interface::FillsServicePort<I>,
 {
-    let ryo_language::WalkWorkerParts { parser, language, fills } = parts;
+    let (parser, language, fills) = parts;
     let ports = super::use_case::WalkPorts { syntax: parser, instruments, language, fills };
     super::use_case::WalkProviderService::new(ports)
 }
@@ -40,15 +40,15 @@ scenario = "The worker constructor binds all supplied ports to the private owner
 given.files.'factory.rs' = '''
 pub(crate) fn new<I, S, L, V>(
     instruments: I,
-    parts: ryo_language::WalkWorkerParts<S, L, V>,
+    parts: (S, L, V),
 ) -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>
 where
     I: ryo_language::Instruments,
-    S: ryo_language::walk::interface::SyntaxOutboundPort<I>,
+    S: ryo_language::walk::interface::SyntaxOutboundPort<I> + 'static,
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    V: ryo_language::FillDispatch<Recorder = I, Syntax = S>,
+    V: super::readers::fills::interface::FillsServicePort<I>,
 {
-    let ryo_language::WalkWorkerParts { parser, language, fills } = parts;
+    let (parser, language, fills) = parts;
     let ports = super::use_case::WalkPorts { syntax: parser, instruments, language, fills };
     super::use_case::WalkProviderService::new(ports)
 }

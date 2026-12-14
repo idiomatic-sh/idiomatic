@@ -1,3 +1,7 @@
+## 0.5.40
+
+Bind worker-owned typed readers and keep catalog item dispatch on the existing shared language interface.
+
 ## 0.5.39
 
 Require the walk reader and its fills component even when the walk factory is missing. Reserve the complete fills layout for the walk.
