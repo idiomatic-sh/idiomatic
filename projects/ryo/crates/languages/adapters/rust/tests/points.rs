@@ -1,4 +1,4 @@
-//! Instrumentation points integration test: verifies every `RustPoint` is entered and left in pairs.
+//! Instrumentation points integration test: verifies every Rust point is entered and left in pairs.
 
 /// Test support owned by this provider.
 mod support;

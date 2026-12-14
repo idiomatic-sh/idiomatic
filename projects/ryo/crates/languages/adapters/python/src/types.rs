@@ -8,7 +8,7 @@ use ryo_language::PointName;
 
 /// Measurement points emitted by the Python language provider during file walks and project reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PythonPoint {
+pub(crate) enum PythonPoint {
     /// Parsing a Python file and writing its syntax tree into the file tree writer.
     WalkSyntax,
     /// Finishing the file tree writer for a walked Python file.

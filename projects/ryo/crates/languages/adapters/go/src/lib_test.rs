@@ -1,8 +1,8 @@
 //! Crate-level smoke tests for `ryo_go::factory::new` and `GoPoint`.
 
-use crate::GoPoint;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
+use crate::types::GoPoint;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     FixedNamesError, Instruments, LanguageBuild, LanguageName, LanguageRegistration, NumberedWalk,

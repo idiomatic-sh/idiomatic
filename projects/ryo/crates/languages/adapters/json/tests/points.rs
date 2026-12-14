@@ -1,4 +1,4 @@
-//! Instrumentation points integration test: verifies every `JsonPoint` is entered and left in
+//! Instrumentation points integration test: verifies every JSON point is entered and left in
 //! LIFO pairs.
 
 /// Test support owned by this provider.

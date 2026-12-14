@@ -10,8 +10,6 @@ mod domain;
 pub mod settings;
 mod types;
 
-pub use types::PythonPoint;
-
 #[cfg(test)]
 pub(crate) mod cases;
 

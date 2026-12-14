@@ -10,9 +10,19 @@ use ryo_language::{
     ProjectInventoryCompleteness, ProjectRequest, ProjectSearchScope, Relation, Repository,
     RootPath, SourcePath, Symbols, VisitRequest, WalkError, WalkRequest, WordRequest,
 };
-use ryo_python::PythonPoint;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
+
+/// Expected point for the walk syntax stage.
+const WALK_SYNTAX: &str = "python.walk.syntax";
+/// Expected point for the walk finished stage.
+const WALK_FINISHED: &str = "python.walk.finished";
+/// Expected point for the walk model stage.
+const WALK_MODEL: &str = "python.walk.model";
+/// Expected point for the project manifest stage.
+const PROJECT_MANIFEST: &str = "python.project.manifest";
+/// Expected point for the project context stage.
+const PROJECT_CONTEXT: &str = "python.project.context";
 
 /// LIFO span token returned by `PointLog::enter`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,24 +186,13 @@ impl PointLog {
             .collect()
     }
 
-    /// Counts how many times `point` entered.
-    fn enters(&self, point: PythonPoint) -> usize {
-        let wanted = <&str>::from(PointName::from(point));
-        let guard = match self.state.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        guard.entered.iter().filter(|name| **name == wanted).count()
-    }
-
     /// Counts how many times `point` left.
-    fn leaves(&self, point: PythonPoint) -> usize {
-        let wanted = <&str>::from(PointName::from(point));
+    fn leaves(&self, point: &str) -> usize {
         let guard = match self.state.lock() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
         };
-        guard.left.iter().filter(|name| **name == wanted).count()
+        guard.left.iter().filter(|name| **name == point).count()
     }
 
     /// Returns whether `child` was entered directly inside `parent`.
@@ -380,15 +379,15 @@ fn exercise_walk_points(
     assert!(
         log.entered_inside(
             "ryo_python::outbound::syntax::adapters::ruff_python_parser::adapter::SyntaxRuffPythonParserAdapter.read",
-            <&str>::from(PointName::from(PythonPoint::WalkSyntax))
+            WALK_SYNTAX
         ) && log.entered_inside(
-            <&str>::from(PointName::from(PythonPoint::WalkFinished)),
+            WALK_FINISHED,
             "ryo_python::outbound::syntax::adapters::ruff_python_parser::adapter::SyntaxRuffPythonParserAdapter.read"
         ),
         "WalkFinished must nest strictly inside WalkSyntax"
     );
     assert!(
-        log.enters(PythonPoint::WalkModel) >= 1_usize,
+        log.scope_count(WALK_MODEL) >= 1_usize,
         "WalkModel must enter when string annotations are evaluated"
     );
     assert!(
@@ -429,22 +428,22 @@ fn exercise_walk_error_points(
         "parse-error walk should complete with diagnostics: {broken_walked:?}"
     );
     assert_eq!(
-        log.enters(PythonPoint::WalkSyntax),
+        log.scope_count(WALK_SYNTAX),
         1_usize,
         "parse-error walk should enter WalkSyntax once"
     );
     assert_eq!(
-        log.leaves(PythonPoint::WalkSyntax),
+        log.leaves(WALK_SYNTAX),
         1_usize,
         "parse-error walk should leave WalkSyntax once"
     );
     assert_eq!(
-        log.enters(PythonPoint::WalkFinished),
+        log.scope_count(WALK_FINISHED),
         1_usize,
         "parse-error walk should enter WalkFinished once"
     );
     assert_eq!(
-        log.leaves(PythonPoint::WalkFinished),
+        log.leaves(WALK_FINISHED),
         1_usize,
         "parse-error walk should leave WalkFinished once"
     );
@@ -470,7 +469,7 @@ fn exercise_walk_error_points(
         "non-Python file must return WalkError::Unsupported"
     );
     assert_eq!(
-        log.enters(PythonPoint::WalkSyntax),
+        log.scope_count(WALK_SYNTAX),
         0_usize,
         "Unsupported must return before entering WalkSyntax"
     );
@@ -533,22 +532,22 @@ fn exercise_project_points(
         "project resolve should succeed: {resolved:?}"
     );
     assert_eq!(
-        log.enters(PythonPoint::ProjectManifest),
+        log.scope_count(PROJECT_MANIFEST),
         1_usize,
         "happy project should enter ProjectManifest once"
     );
     assert_eq!(
-        log.leaves(PythonPoint::ProjectManifest),
+        log.leaves(PROJECT_MANIFEST),
         1_usize,
         "happy project should leave ProjectManifest once"
     );
     assert_eq!(
-        log.enters(PythonPoint::ProjectContext),
+        log.scope_count(PROJECT_CONTEXT),
         1_usize,
         "happy project should enter ProjectContext once"
     );
     assert_eq!(
-        log.leaves(PythonPoint::ProjectContext),
+        log.leaves(PROJECT_CONTEXT),
         1_usize,
         "happy project should leave ProjectContext once"
     );
@@ -617,12 +616,12 @@ fn exercise_project_error_points(
         "malformed manifest should record refusal without failing project(): {bad_res:?}"
     );
     assert_eq!(
-        log.enters(PythonPoint::ProjectManifest),
+        log.scope_count(PROJECT_MANIFEST),
         1_usize,
         "bad manifest should enter ProjectManifest once"
     );
     assert_eq!(
-        log.leaves(PythonPoint::ProjectManifest),
+        log.leaves(PROJECT_MANIFEST),
         1_usize,
         "bad manifest should leave ProjectManifest once"
     );
@@ -667,17 +666,17 @@ fn exercise_project_error_points(
         "invalid disk root must return ProjectError::Context: {ctx_err:?}"
     );
     assert_eq!(
-        log.enters(PythonPoint::ProjectContext),
+        log.scope_count(PROJECT_CONTEXT),
         1_usize,
         "project context error should enter ProjectContext once"
     );
     assert_eq!(
-        log.leaves(PythonPoint::ProjectContext),
+        log.leaves(PROJECT_CONTEXT),
         1_usize,
         "project context error should leave ProjectContext once"
     );
     assert_eq!(
-        log.enters(PythonPoint::ProjectManifest),
+        log.scope_count(PROJECT_MANIFEST),
         0,
         "module identity alone must skip manifest reading"
     );
@@ -704,7 +703,7 @@ fn check_linked_vocabulary(log: &PointLog) {
     log.assert_balanced_and_reset("linked walk vocabulary");
 }
 
-/// Verifies every `PythonPoint` enters and leaves in strict LIFO order across happy and error paths.
+/// Verifies every Python point enters and leaves in strict LIFO order across happy and error paths.
 pub(crate) fn run() {
     let log = PointLog::default();
     let language = crate::support::contract::FixtureLanguage::linked(log.clone());

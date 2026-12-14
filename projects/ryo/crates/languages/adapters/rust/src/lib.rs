@@ -9,8 +9,6 @@ pub(crate) mod outbound;
 mod domain;
 mod types;
 
-pub use types::RustPoint;
-
 #[cfg(test)]
 pub(crate) mod cases;
 

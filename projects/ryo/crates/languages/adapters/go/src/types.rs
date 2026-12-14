@@ -1,11 +1,11 @@
-//! Public measurement points emitted by the Go language provider.
+//! Measurement points emitted by the Go language provider.
 
 use crate::domain::language::constants::{POINT_WALK_FINISHED, POINT_WALK_SYNTAX, POINT_WALK_TREE};
 use ryo_language::PointName;
 
 /// Measuring points entered by the Go language walk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GoPoint {
+pub(crate) enum GoPoint {
     /// Parsing Go source or `go.mod` text and writing its syntax elements into the tree writer.
     WalkSyntax,
     /// Finalizing the file tree writer at the end of a file walk.

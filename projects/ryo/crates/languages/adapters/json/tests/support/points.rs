@@ -1,13 +1,15 @@
 //! Verifies that the instrumented provider enters and leaves
-//! every `JsonPoint` variant (`WalkSyntax`, `WalkFinished`) in strict LIFO pairs, including on
+//! every JSON point in strict LIFO pairs, including on
 //! declined paths.
 
-use ryo_json::JsonPoint;
 use ryo_language::{
     ByteSlice, FieldRequest, FileId, Instruments, LanguageNaming, MeasurementCount, NoteRequest,
     OutcomeName, PointName, SourcePath, Symbols, VisitRequest, WalkRequest, WordRequest,
 };
 use std::sync::{Arc, Mutex};
+
+/// Expected JSON measurement point names.
+const EXPECTED_POINTS: &[&str] = &["json.walk.syntax", "json.walk.finished"];
 
 /// One recorded enter or leave event.
 #[derive(Clone, Debug)]
@@ -55,7 +57,7 @@ impl Instruments for PointLog {
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
-/// Verifies that every `JsonPoint` variant was entered and left in strict LIFO balance.
+/// Verifies that every JSON point was entered and left in strict LIFO balance.
 fn assert_all_points_lifo_balanced(events: &[Event]) {
     let mut stack: Vec<&'static str> = Vec::new();
     for event in events {
@@ -76,8 +78,7 @@ fn assert_all_points_lifo_balanced(events: &[Event]) {
         stack.is_empty(),
         "unclosed instrumentation points remained on stack: {stack:?}"
     );
-    for point in [JsonPoint::WalkSyntax, JsonPoint::WalkFinished] {
-        let name = <&str>::from(PointName::from(point));
+    for &name in EXPECTED_POINTS {
         let enters = events
             .iter()
             .filter(|ev| matches!(ev, Event::Enter(recorded) if *recorded == name))
@@ -97,7 +98,7 @@ fn assert_all_points_lifo_balanced(events: &[Event]) {
     }
 }
 
-/// Runs the `JsonPoint` instrumentation check across valid, JSONC, syntax-error, and declined walks.
+/// Runs the JSON instrumentation check across valid, JSONC, syntax-error, and declined walks.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let log = PointLog::default();
     let linked = super::contract::provider(log.clone())

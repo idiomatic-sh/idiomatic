@@ -1,7 +1,6 @@
 //! Crate-level smoke tests for `ryo_json::factory::new`, `JsonPoint`, and
 //! fixture/contract wiring.
 
-use crate::JsonPoint;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::relations::collections::relations::{
     comment::item::CommentItem, entry::item::EntryItem, fixtures::contract::check as check_item,
@@ -12,6 +11,7 @@ use crate::domain::relations::collections::relations::{
 use crate::fixtures::contract::{OracleRows, QuietKit, Shape};
 use crate::fixtures::contracts::project;
 use crate::fixtures::reading::reading;
+use crate::types::JsonPoint;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{

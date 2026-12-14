@@ -1,4 +1,4 @@
-//! Public measurement points emitted by the Rust language provider.
+//! Measurement points emitted by the Rust language provider.
 
 use crate::domain::language::constants::{
     POINT_PROJECT_SPREAD, POINT_WALK_FINISHED, POINT_WALK_SYNTAX, POINT_WALK_TREE,
@@ -7,7 +7,7 @@ use ryo_language::PointName;
 
 /// Measuring points entered by the Rust language walk and project reader.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RustPoint {
+pub(crate) enum RustPoint {
     /// Parsing Rust source text into the syntax tape and element table.
     WalkSyntax,
     /// Finalizing the file tree writer at the end of a file walk.

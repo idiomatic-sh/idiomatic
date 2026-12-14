@@ -1,4 +1,4 @@
-//! Telemetry contract for `ryo_python`: every `PythonPoint` enters and leaves paired and records
+//! Telemetry contract for `ryo_python`: every Python point enters and leaves paired and records
 //! its associated measurement counts when exercised through the provider factory.
 
 /// Test support owned by this provider.

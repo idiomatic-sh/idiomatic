@@ -1,4 +1,4 @@
-//! Public measurement points emitted by the TypeScript language provider.
+//! Measurement points emitted by the TypeScript language provider.
 
 use crate::domain::language::constants::{
     POINT_WALK_FINISHED, POINT_WALK_RECOGNIZE, POINT_WALK_SYNTAX,
@@ -7,7 +7,7 @@ use ryo_language::PointName;
 
 /// Measuring points entered by the TypeScript language walk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TypescriptPoint {
+pub(crate) enum TypescriptPoint {
     /// Parsing TypeScript or JavaScript source text and writing the file tree.
     WalkSyntax,
     /// Finalizing the file tree writer at the end of a file walk.

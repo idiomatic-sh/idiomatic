@@ -1,13 +1,15 @@
 //! Verifies that the instrumented provider enters and leaves
-//! every `GoPoint` variant (`WalkSyntax`, `WalkTree`, `WalkFinished`) in strict LIFO pairs across
+//! every Go point in strict LIFO pairs across
 //! Go source walks, `go.mod` walks, and declined walks.
 
-use ryo_go::GoPoint;
 use ryo_language::{
     ByteSlice, FieldRequest, FileId, Instruments, LanguageNaming, MeasurementCount, NoteRequest,
     OutcomeName, PointName, SourcePath, Symbols, VisitRequest, WalkRequest, WordRequest,
 };
 use std::sync::{Arc, Mutex};
+
+/// Expected Go measurement point names.
+const EXPECTED_POINTS: &[&str] = &["go.walk.syntax", "go.walk.tree", "go.walk.finished"];
 
 /// One recorded enter or leave event.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,7 +57,7 @@ impl Instruments for PointLog {
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
-/// Verifies strict LIFO nesting and that every `GoPoint` variant was entered and left in pairs.
+/// Verifies strict LIFO nesting and that every Go point was entered and left in pairs.
 fn assert_all_points_paired(events: &[Event]) {
     const PREFIX: &str = "language.source.prefix";
     const GRAMMAR: &str = "ryo_go::domain::grammar::service::GrammarAssembler.assemble";
@@ -96,12 +98,7 @@ fn assert_all_points_paired(events: &[Event]) {
         "unclosed instrument points remained open: {stack:?}"
     );
 
-    for point in [
-        GoPoint::WalkSyntax,
-        GoPoint::WalkTree,
-        GoPoint::WalkFinished,
-    ] {
-        let name = <&str>::from(PointName::from(point));
+    for &name in EXPECTED_POINTS {
         let enters = events
             .iter()
             .filter(|ev| matches!(ev, Event::Enter(recorded) if *recorded == name))
@@ -369,7 +366,7 @@ fn assert_batch_boundaries(events: &[Event], point: &'static str, item: &'static
     );
 }
 
-/// Runs the `GoPoint` instrumentation check across `.go`, `go.mod`, and declined walks.
+/// Runs the Go instrumentation check across `.go`, `go.mod`, and declined walks.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     check_file_demands()?;
     check_shape_productions()?;

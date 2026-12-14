@@ -1,5 +1,5 @@
 //! Verifies that the instrumented provider enters and leaves
-//! every `RustPoint` variant (`WalkSyntax`, `WalkTree`, `WalkFinished`, `ProjectSpread`) in pairs.
+//! every Rust point in pairs.
 
 use super::tables_fake::Collect;
 use ryo_language::{
@@ -8,8 +8,15 @@ use ryo_language::{
     OutcomeName, PointName, ProjectRequest, ProjectSearchScope, Relation, Repository, RootPath,
     SourcePath, Symbols, VisitRequest, WalkRequest, WordRequest,
 };
-use ryo_rust::RustPoint;
 use std::sync::{Arc, Mutex};
+
+/// Expected Rust measurement point names.
+const EXPECTED_POINTS: &[&str] = &[
+    "rust.walk.syntax",
+    "rust.walk.tree",
+    "rust.walk.finished",
+    "rust.project.spread",
+];
 
 /// One recorded enter or leave event.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,15 +81,9 @@ impl Instruments for PointLog {
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
-/// Verifies that every `RustPoint` variant was entered and left in balanced pairs.
+/// Verifies that every Rust point was entered and left in balanced pairs.
 fn assert_all_points_paired(events: &[Event]) {
-    for point in [
-        RustPoint::WalkSyntax,
-        RustPoint::WalkTree,
-        RustPoint::WalkFinished,
-        RustPoint::ProjectSpread,
-    ] {
-        let name = <&str>::from(PointName::from(point));
+    for &name in EXPECTED_POINTS {
         let enters = events
             .iter()
             .filter(|ev| matches!(ev, Event::Enter(recorded) if *recorded == name))
@@ -157,7 +158,7 @@ where
     Ok(())
 }
 
-/// Runs the `RustPoint` instrumentation check across both walk and project phases.
+/// Runs the Rust instrumentation check across both walk and project phases.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     check_field_names()?;
     check_manifest_roles()?;

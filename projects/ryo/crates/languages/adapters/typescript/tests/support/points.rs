@@ -1,4 +1,4 @@
-//! Instrumentation points integration checks: verifies every `TypescriptPoint` is entered and left
+//! Instrumentation points integration checks: verifies every TypeScript point is entered and left
 //! in LIFO pairs across TypeScript, embedded Vue/Svelte, project resolution, and declined walks.
 
 use super::contract::all_columns;
@@ -10,8 +10,14 @@ use ryo_language::{
     ProjectRequest, ProjectSearchScope, Relation, Repository, RootPath, SourcePath, Symbols,
     VisitRequest, WalkRequest, WordRequest,
 };
-use ryo_typescript::TypescriptPoint;
 use std::sync::{Arc, Mutex};
+
+/// Expected TypeScript measurement point names.
+const EXPECTED_POINTS: &[&str] = &[
+    "typescript.walk.recognize",
+    "typescript.walk.syntax",
+    "typescript.walk.finished",
+];
 
 /// One instrumentation lifecycle event.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -220,7 +226,7 @@ fn check_binding_index_lifetime() -> Result<(), String> {
     Ok(())
 }
 
-/// Runs the `TypescriptPoint` instrumentation check across TypeScript, Vue, Svelte, project, and declined walks.
+/// Runs the TypeScript instrumentation check across TypeScript, Vue, Svelte, project, and declined walks.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     check_binding_index_lifetime()?;
     check_field_projections()?;
@@ -324,16 +330,13 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
 
 /// Check all three stages of the linked walk.
 fn assert_walk_points(events: &[Event]) {
-    for expected in [
-        PointName::from(TypescriptPoint::WalkRecognize),
-        PointName::from(TypescriptPoint::WalkSyntax),
-        PointName::from(TypescriptPoint::WalkFinished),
-    ] {
+    for &name in EXPECTED_POINTS {
+        let expected = PointName::from(name);
         assert!(
             events
                 .iter()
                 .any(|event| matches!(event, Event::Enter(point) if *point == expected)),
-            "expected TypescriptPoint {expected:?} to be entered during walks"
+            "expected TypeScript point {expected:?} to be entered during walks"
         );
     }
 }

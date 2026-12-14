@@ -1,4 +1,4 @@
-//! Instrumentation points integration test: verifies every `GoPoint` is entered and left in pairs.
+//! Instrumentation points integration test: verifies every Go point is entered and left in pairs.
 
 /// Test support owned by this provider.
 mod support;
