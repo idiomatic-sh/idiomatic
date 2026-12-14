@@ -4,7 +4,7 @@ use super::super::super::types::CodecPrimitives;
 use super::super::call_args_codec::service::CallArgsCodecService;
 use super::super::operator_codec::service::OperatorCodecService;
 use super::super::pack_wire::service::{PackWire as _, PackWireService};
-use super::super::pack_wire::types::{WireBytes, WireWriter};
+use super::super::pack_wire::types::{WireBytes, WireOwnedBytes};
 use super::service::{CallCodec as _, CallCodecService};
 use ryo_operators::OperatorCall;
 
@@ -21,21 +21,21 @@ fn preserves_the_call_pool_and_distinguishes_logical_and_prepared_spans() {
         },
         kit.clone(),
     );
-    let encoder = CallCodecService::new(wire.clone(), operators, arguments, kit.clone());
+    let codec = CallCodecService::new(wire.clone(), operators, arguments, kit.clone());
     let calls = [
         OperatorCall::Base(3_u32.into()),
         OperatorCall::Base(1_u32.into()),
     ];
     for pool in [CallPool::Prepared, CallPool::Catalog] {
-        let mut writer = WireWriter::default();
-        encoder.enc_calls(&mut writer, pool, &calls);
-        assert_eq!(writer.bytes.0, [2, 3, 3, 3, 1]);
-        let mut reader = wire.reader_new(WireBytes(&writer.bytes.0));
+        let mut encoded = WireOwnedBytes::default();
+        codec.enc_calls(&mut encoded, pool, &calls);
+        assert_eq!(encoded.0, [2, 3, 3, 3, 1]);
+        let mut unread = WireBytes(&encoded.0);
         let actual = wire
-            .read_vec(&mut reader, |cur| encoder.dec_call(cur))
+            .read_vec(&mut unread, |cur| codec.dec_call(cur))
             .expect("operator calls");
         assert_eq!(actual, calls);
-        assert_eq!(wire.finish_reader(&reader), Ok(()));
+        assert_eq!(wire.check_exhausted(unread), Ok(()));
     }
     let snapshot = kit.snapshot().expect("closed pool spans");
     let points = &snapshot.threads[&std::thread::current().id()].points;

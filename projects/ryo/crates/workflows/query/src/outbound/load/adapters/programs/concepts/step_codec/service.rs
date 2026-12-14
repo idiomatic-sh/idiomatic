@@ -3,8 +3,8 @@
 use super::super::super::types::CodecPrimitives;
 use super::super::super::types::PackDecodeFault;
 use super::super::pack_wire::types::{
-    WireBytes, WireDepth, WireI128, WireReader, WireStr, WireTag, WireU8, WireU16, WireU32,
-    WireU64, WireWriter,
+    WireBytes, WireDepth, WireI128, WireOwnedBytes, WireStr, WireTag, WireU8, WireU16, WireU32,
+    WireU64,
 };
 use ryo_operators::{
     BoundOperationSnapshot, BoundPredicateSnapshot, CandidatesSnapshot, FaultRiskSnapshot,
@@ -47,18 +47,18 @@ pub(in crate::outbound::load) trait StepCodec: Send + Sync {
     /// Recorder selected by the load factory.
     type Instruments: instrumentation::Instruments;
     /// Pack the physical node's execution flags.
-    fn enc_profile(&self, writer: &mut WireWriter, profile: &NodeProfileSnapshot);
+    fn enc_profile(&self, encoded: &mut WireOwnedBytes, profile: &NodeProfileSnapshot);
     /// Restore and validate a node profile.
     fn dec_profile(
         &self,
-        reader: &mut WireReader<'_>,
+        unread: &mut WireBytes<'_>,
     ) -> Result<NodeProfileSnapshot, PackDecodeFault>;
     /// Write [`PreparedStepSnapshot`].
-    fn enc_prepared_step(&self, writer: &mut WireWriter, step: &PreparedStepSnapshot);
+    fn enc_prepared_step(&self, encoded: &mut WireOwnedBytes, step: &PreparedStepSnapshot);
     /// Read [`PreparedStepSnapshot`].
     fn dec_prepared_step(
         &self,
-        reader: &mut WireReader<'_>,
+        unread: &mut WireBytes<'_>,
     ) -> Result<PreparedStepSnapshot, PackDecodeFault>;
 }
 
@@ -89,21 +89,21 @@ impl<
     }
 
     /// Write [`MembershipSnapshot`].
-    fn enc_membership(&self, writer: &mut WireWriter, mode: MembershipSnapshot) {
+    fn enc_membership(&self, encoded: &mut WireOwnedBytes, mode: MembershipSnapshot) {
         let tag = match mode {
             MembershipSnapshot::Inside => 0_u8,
             MembershipSnapshot::Outside => 1_u8,
             MembershipSnapshot::OutsidePresent => 2_u8,
         };
-        self.primitives.wire.write_tag(writer, WireTag(tag));
+        self.primitives.wire.write_tag(encoded, WireTag(tag));
     }
 
     /// Read [`MembershipSnapshot`].
     fn dec_membership(
         &self,
-        reader: &mut WireReader<'_>,
+        unread: &mut WireBytes<'_>,
     ) -> Result<MembershipSnapshot, PackDecodeFault> {
-        match self.primitives.wire.read_tag(reader)?.0 {
+        match self.primitives.wire.read_tag(unread)?.0 {
             0_u8 => Ok(MembershipSnapshot::Inside),
             1_u8 => Ok(MembershipSnapshot::Outside),
             2_u8 => Ok(MembershipSnapshot::OutsidePresent),
@@ -112,14 +112,14 @@ impl<
     }
 
     /// Write [`OptionalFloatBits`].
-    fn enc_opt_float(&self, writer: &mut WireWriter, value: OptionalFloatBits) {
+    fn enc_opt_float(&self, encoded: &mut WireOwnedBytes, value: OptionalFloatBits) {
         match value {
-            OptionalFloatBits::Absent => self.primitives.wire.write_tag(writer, WireTag(0_u8)),
+            OptionalFloatBits::Absent => self.primitives.wire.write_tag(encoded, WireTag(0_u8)),
             OptionalFloatBits::Bits(bits) => {
-                self.primitives.wire.write_tag(writer, WireTag(1_u8));
+                self.primitives.wire.write_tag(encoded, WireTag(1_u8));
                 self.primitives
                     .wire
-                    .write_u64_fixed(writer, WireU64(bits.0));
+                    .write_u64_fixed(encoded, WireU64(bits.0));
             }
         }
     }
@@ -127,58 +127,58 @@ impl<
     /// Read [`OptionalFloatBits`].
     fn dec_opt_float(
         &self,
-        reader: &mut WireReader<'_>,
+        unread: &mut WireBytes<'_>,
     ) -> Result<OptionalFloatBits, PackDecodeFault> {
-        match self.primitives.wire.read_tag(reader)?.0 {
+        match self.primitives.wire.read_tag(unread)?.0 {
             0_u8 => Ok(OptionalFloatBits::Absent),
             1_u8 => Ok(OptionalFloatBits::Bits(FloatBitPattern(
-                self.primitives.wire.read_u64_fixed(reader)?.0,
+                self.primitives.wire.read_u64_fixed(unread)?.0,
             ))),
             _ => Err(PackDecodeFault::InvalidPayload),
         }
     }
 
     /// Write [`BoundPredicateSnapshot`].
-    fn enc_predicate(&self, writer: &mut WireWriter, pred: &BoundPredicateSnapshot) {
+    fn enc_predicate(&self, encoded: &mut WireOwnedBytes, pred: &BoundPredicateSnapshot) {
         let wire = &self.primitives.wire;
         match pred {
             BoundPredicateSnapshot::Prefix(bytes) => {
-                wire.write_tag(writer, WireTag(0_u8));
-                wire.write_bytes(writer, WireBytes(&bytes.0));
+                wire.write_tag(encoded, WireTag(0_u8));
+                wire.write_bytes(encoded, WireBytes(&bytes.0));
             }
             BoundPredicateSnapshot::Suffix(bytes) => {
-                wire.write_tag(writer, WireTag(1_u8));
-                wire.write_bytes(writer, WireBytes(&bytes.0));
+                wire.write_tag(encoded, WireTag(1_u8));
+                wire.write_bytes(encoded, WireBytes(&bytes.0));
             }
             BoundPredicateSnapshot::Regex(id) => {
-                wire.write_tag(writer, WireTag(2_u8));
-                wire.write_u32(writer, WireU32(id.0));
+                wire.write_tag(encoded, WireTag(2_u8));
+                wire.write_u32(encoded, WireU32(id.0));
             }
             BoundPredicateSnapshot::Globs(id) => {
-                wire.write_tag(writer, WireTag(3_u8));
-                wire.write_u32(writer, WireU32(id.0));
+                wire.write_tag(encoded, WireTag(3_u8));
+                wire.write_u32(encoded, WireU32(id.0));
             }
             BoundPredicateSnapshot::Natural(text) => {
-                wire.write_tag(writer, WireTag(4_u8));
-                wire.write_str(writer, WireStr(text.as_ref()));
+                wire.write_tag(encoded, WireTag(4_u8));
+                wire.write_str(encoded, WireStr(text.as_ref()));
             }
             BoundPredicateSnapshot::Numeric(val) => {
-                wire.write_tag(writer, WireTag(5_u8));
-                self.enc_opt_float(writer, *val);
+                wire.write_tag(encoded, WireTag(5_u8));
+                self.enc_opt_float(encoded, *val);
             }
             BoundPredicateSnapshot::Finite(val) => {
-                wire.write_tag(writer, WireTag(6_u8));
-                self.enc_opt_float(writer, *val);
+                wire.write_tag(encoded, WireTag(6_u8));
+                self.enc_opt_float(encoded, *val);
             }
             BoundPredicateSnapshot::Successor(val) => {
-                wire.write_tag(writer, WireTag(7_u8));
+                wire.write_tag(encoded, WireTag(7_u8));
                 match val {
                     OptionalSuccessor::Absent => {
-                        wire.write_tag(writer, WireTag(0_u8));
+                        wire.write_tag(encoded, WireTag(0_u8));
                     }
                     OptionalSuccessor::Value(num) => {
-                        wire.write_tag(writer, WireTag(1_u8));
-                        wire.write_i128(writer, WireI128(num.0));
+                        wire.write_tag(encoded, WireTag(1_u8));
+                        wire.write_i128(encoded, WireI128(num.0));
                     }
                 }
             }
@@ -188,31 +188,31 @@ impl<
     /// Read [`BoundPredicateSnapshot`].
     fn dec_predicate(
         &self,
-        reader: &mut WireReader<'_>,
+        unread: &mut WireBytes<'_>,
     ) -> Result<BoundPredicateSnapshot, PackDecodeFault> {
         let wire = &self.primitives.wire;
-        match wire.read_tag(reader)?.0 {
+        match wire.read_tag(unread)?.0 {
             0_u8 => Ok(BoundPredicateSnapshot::Prefix(SnapshotBytes(
-                wire.read_bytes(reader)?.0,
+                wire.read_bytes(unread)?.0,
             ))),
             1_u8 => Ok(BoundPredicateSnapshot::Suffix(SnapshotBytes(
-                wire.read_bytes(reader)?.0,
+                wire.read_bytes(unread)?.0,
             ))),
             2_u8 => Ok(BoundPredicateSnapshot::Regex(RegexPoolId(
-                wire.read_u32(reader)?.0,
+                wire.read_u32(unread)?.0,
             ))),
             3_u8 => Ok(BoundPredicateSnapshot::Globs(GlobPoolId(
-                wire.read_u32(reader)?.0,
+                wire.read_u32(unread)?.0,
             ))),
             4_u8 => Ok(BoundPredicateSnapshot::Natural(LiteralText::from(
-                wire.read_string(reader)?.0,
+                wire.read_string(unread)?.0,
             ))),
-            5_u8 => Ok(BoundPredicateSnapshot::Numeric(self.dec_opt_float(reader)?)),
-            6_u8 => Ok(BoundPredicateSnapshot::Finite(self.dec_opt_float(reader)?)),
+            5_u8 => Ok(BoundPredicateSnapshot::Numeric(self.dec_opt_float(unread)?)),
+            6_u8 => Ok(BoundPredicateSnapshot::Finite(self.dec_opt_float(unread)?)),
             7_u8 => {
-                let val = match wire.read_tag(reader)?.0 {
+                let val = match wire.read_tag(unread)?.0 {
                     0_u8 => OptionalSuccessor::Absent,
-                    1_u8 => OptionalSuccessor::Value(SuccessorValue(wire.read_i128(reader)?.0)),
+                    1_u8 => OptionalSuccessor::Value(SuccessorValue(wire.read_i128(unread)?.0)),
                     _ => return Err(PackDecodeFault::InvalidPayload),
                 };
                 Ok(BoundPredicateSnapshot::Successor(val))
@@ -222,72 +222,72 @@ impl<
     }
 
     /// Write [`ScalarSnapshot`].
-    fn enc_scalar(&self, writer: &mut WireWriter, scalar: &ScalarSnapshot) {
+    fn enc_scalar(&self, encoded: &mut WireOwnedBytes, scalar: &ScalarSnapshot) {
         let operators = &self.primitives.operators;
         let wire = &self.primitives.wire;
         match scalar {
             ScalarSnapshot::Column(src, col, kind) => {
-                wire.write_tag(writer, WireTag(0_u8));
+                wire.write_tag(encoded, WireTag(0_u8));
                 wire.write_u64(
-                    writer,
+                    encoded,
                     WireU64(u64::try_from(usize::from(*src)).unwrap_or(u64::MAX)),
                 );
-                wire.write_u32(writer, WireU32(u32::from(*col)));
-                operators.enc_cell_kind(writer, *kind);
+                wire.write_u32(encoded, WireU32(u32::from(*col)));
+                operators.enc_cell_kind(encoded, *kind);
             }
             ScalarSnapshot::Value(kind, word) => {
-                wire.write_tag(writer, WireTag(1_u8));
-                operators.enc_cell_kind(writer, *kind);
-                wire.write_u64(writer, WireU64(u64::from(*word)));
+                wire.write_tag(encoded, WireTag(1_u8));
+                operators.enc_cell_kind(encoded, *kind);
+                wire.write_u64(encoded, WireU64(u64::from(*word)));
             }
             ScalarSnapshot::Compare(op, lhs, rhs) => {
-                wire.write_tag(writer, WireTag(2_u8));
-                operators.enc_comparator(writer, *op);
-                self.enc_scalar(writer, lhs);
-                self.enc_scalar(writer, rhs);
+                wire.write_tag(encoded, WireTag(2_u8));
+                operators.enc_comparator(encoded, *op);
+                self.enc_scalar(encoded, lhs);
+                self.enc_scalar(encoded, rhs);
             }
             ScalarSnapshot::And(lhs, rhs) => {
-                wire.write_tag(writer, WireTag(3_u8));
-                self.enc_scalar(writer, lhs);
-                self.enc_scalar(writer, rhs);
+                wire.write_tag(encoded, WireTag(3_u8));
+                self.enc_scalar(encoded, lhs);
+                self.enc_scalar(encoded, rhs);
             }
             ScalarSnapshot::Or(lhs, rhs) => {
-                wire.write_tag(writer, WireTag(4_u8));
-                self.enc_scalar(writer, lhs);
-                self.enc_scalar(writer, rhs);
+                wire.write_tag(encoded, WireTag(4_u8));
+                self.enc_scalar(encoded, lhs);
+                self.enc_scalar(encoded, rhs);
             }
             ScalarSnapshot::Not(inner) => {
-                wire.write_tag(writer, WireTag(5_u8));
-                self.enc_scalar(writer, inner);
+                wire.write_tag(encoded, WireTag(5_u8));
+                self.enc_scalar(encoded, inner);
             }
             ScalarSnapshot::Member(subj, items, mode) => {
-                wire.write_tag(writer, WireTag(6_u8));
-                self.enc_scalar(writer, subj);
-                wire.write_slice(writer, items, |buf, item| self.enc_scalar(buf, item));
-                self.enc_membership(writer, *mode);
+                wire.write_tag(encoded, WireTag(6_u8));
+                self.enc_scalar(encoded, subj);
+                wire.write_slice(encoded, items, |buf, item| self.enc_scalar(buf, item));
+                self.enc_membership(encoded, *mode);
             }
             ScalarSnapshot::MemberSet(subj, kind, id, mode) => {
-                wire.write_tag(writer, WireTag(7_u8));
-                self.enc_scalar(writer, subj);
-                operators.enc_cell_kind(writer, *kind);
-                wire.write_u32(writer, WireU32(id.0));
-                self.enc_membership(writer, *mode);
+                wire.write_tag(encoded, WireTag(7_u8));
+                self.enc_scalar(encoded, subj);
+                operators.enc_cell_kind(encoded, *kind);
+                wire.write_u32(encoded, WireU32(id.0));
+                self.enc_membership(encoded, *mode);
             }
             ScalarSnapshot::Test(pred, subj) => {
-                wire.write_tag(writer, WireTag(8_u8));
-                self.enc_predicate(writer, pred);
-                self.enc_scalar(writer, subj);
+                wire.write_tag(encoded, WireTag(8_u8));
+                self.enc_predicate(encoded, pred);
+                self.enc_scalar(encoded, subj);
             }
             ScalarSnapshot::RejectedPattern(pat, reason, args) => {
-                wire.write_tag(writer, WireTag(9_u8));
-                wire.write_str(writer, WireStr(pat.as_ref()));
-                wire.write_str(writer, WireStr(reason.as_ref()));
-                wire.write_slice(writer, args, |buf, item| self.enc_scalar(buf, item));
+                wire.write_tag(encoded, WireTag(9_u8));
+                wire.write_str(encoded, WireStr(pat.as_ref()));
+                wire.write_str(encoded, WireStr(reason.as_ref()));
+                wire.write_slice(encoded, args, |buf, item| self.enc_scalar(buf, item));
             }
             ScalarSnapshot::Call(func, args) => {
-                wire.write_tag(writer, WireTag(10_u8));
-                operators.enc_function(writer, *func);
-                wire.write_slice(writer, args, |buf, item| self.enc_scalar(buf, item));
+                wire.write_tag(encoded, WireTag(10_u8));
+                operators.enc_function(encoded, *func);
+                wire.write_slice(encoded, args, |buf, item| self.enc_scalar(buf, item));
             }
         }
     }
@@ -295,143 +295,143 @@ impl<
     /// Read [`ScalarSnapshot`] with bounded nesting depth.
     fn dec_scalar(
         &self,
-        reader: &mut WireReader<'_>,
+        unread: &mut WireBytes<'_>,
         depth: WireDepth,
     ) -> Result<ScalarSnapshot, PackDecodeFault> {
         let operators = &self.primitives.operators;
         let wire = &self.primitives.wire;
         let next = wire.descend_depth(depth)?;
-        match wire.read_tag(reader)?.0 {
+        match wire.read_tag(unread)?.0 {
             0_u8 => {
-                let raw = wire.read_u64(reader)?.0;
+                let raw = wire.read_u64(unread)?.0;
                 let src = usize::try_from(raw).map_err(|_err| PackDecodeFault::InvalidDomain)?;
-                let col = ColumnNumber::from(wire.read_u32(reader)?.0);
-                let kind = operators.dec_cell_kind(reader)?;
+                let col = ColumnNumber::from(wire.read_u32(unread)?.0);
+                let kind = operators.dec_cell_kind(unread)?;
                 Ok(ScalarSnapshot::Column(SourceOrdinal::from(src), col, kind))
             }
             1_u8 => Ok(ScalarSnapshot::Value(
-                operators.dec_cell_kind(reader)?,
-                CellWord::from(wire.read_u64(reader)?.0),
+                operators.dec_cell_kind(unread)?,
+                CellWord::from(wire.read_u64(unread)?.0),
             )),
             2_u8 => Ok(ScalarSnapshot::Compare(
-                operators.dec_comparator(reader)?,
-                Box::new(self.dec_scalar(reader, next)?),
-                Box::new(self.dec_scalar(reader, next)?),
+                operators.dec_comparator(unread)?,
+                Box::new(self.dec_scalar(unread, next)?),
+                Box::new(self.dec_scalar(unread, next)?),
             )),
             3_u8 => Ok(ScalarSnapshot::And(
-                Box::new(self.dec_scalar(reader, next)?),
-                Box::new(self.dec_scalar(reader, next)?),
+                Box::new(self.dec_scalar(unread, next)?),
+                Box::new(self.dec_scalar(unread, next)?),
             )),
             4_u8 => Ok(ScalarSnapshot::Or(
-                Box::new(self.dec_scalar(reader, next)?),
-                Box::new(self.dec_scalar(reader, next)?),
+                Box::new(self.dec_scalar(unread, next)?),
+                Box::new(self.dec_scalar(unread, next)?),
             )),
             5_u8 => Ok(ScalarSnapshot::Not(Box::new(
-                self.dec_scalar(reader, next)?,
+                self.dec_scalar(unread, next)?,
             ))),
             6_u8 => Ok(ScalarSnapshot::Member(
-                Box::new(self.dec_scalar(reader, next)?),
-                wire.read_vec(reader, |cur| self.dec_scalar(cur, next))?,
-                self.dec_membership(reader)?,
+                Box::new(self.dec_scalar(unread, next)?),
+                wire.read_vec(unread, |cur| self.dec_scalar(cur, next))?,
+                self.dec_membership(unread)?,
             )),
             7_u8 => Ok(ScalarSnapshot::MemberSet(
-                Box::new(self.dec_scalar(reader, next)?),
-                operators.dec_cell_kind(reader)?,
-                SymbolSetPoolId(wire.read_u32(reader)?.0),
-                self.dec_membership(reader)?,
+                Box::new(self.dec_scalar(unread, next)?),
+                operators.dec_cell_kind(unread)?,
+                SymbolSetPoolId(wire.read_u32(unread)?.0),
+                self.dec_membership(unread)?,
             )),
             8_u8 => Ok(ScalarSnapshot::Test(
-                self.dec_predicate(reader)?,
-                Box::new(self.dec_scalar(reader, next)?),
+                self.dec_predicate(unread)?,
+                Box::new(self.dec_scalar(unread, next)?),
             )),
             9_u8 => Ok(ScalarSnapshot::RejectedPattern(
-                LiteralText::from(wire.read_string(reader)?.0),
-                RegexReason::from(wire.read_string(reader)?.0),
-                wire.read_vec(reader, |cur| self.dec_scalar(cur, next))?,
+                LiteralText::from(wire.read_string(unread)?.0),
+                RegexReason::from(wire.read_string(unread)?.0),
+                wire.read_vec(unread, |cur| self.dec_scalar(cur, next))?,
             )),
             10_u8 => Ok(ScalarSnapshot::Call(
-                operators.dec_function(reader)?,
-                wire.read_vec(reader, |cur| self.dec_scalar(cur, next))?,
+                operators.dec_function(unread)?,
+                wire.read_vec(unread, |cur| self.dec_scalar(cur, next))?,
             )),
             _ => Err(PackDecodeFault::InvalidPayload),
         }
     }
 
     /// Write [`SelectionSnapshot`].
-    fn enc_selection(&self, writer: &mut WireWriter, sel: &SelectionSnapshot) {
+    fn enc_selection(&self, encoded: &mut WireOwnedBytes, sel: &SelectionSnapshot) {
         let wire = &self.primitives.wire;
         match &sel.select_admission {
-            OptionalAdmission::Absent => wire.write_tag(writer, WireTag(0_u8)),
+            OptionalAdmission::Absent => wire.write_tag(encoded, WireTag(0_u8)),
             OptionalAdmission::Fault(fault) => {
-                wire.write_tag(writer, WireTag(1_u8));
-                self.primitives.operators.enc_fault(writer, fault);
+                wire.write_tag(encoded, WireTag(1_u8));
+                self.primitives.operators.enc_fault(encoded, fault);
             }
         }
         match &sel.select_candidates {
-            CandidatesSnapshot::All => wire.write_tag(writer, WireTag(0_u8)),
+            CandidatesSnapshot::All => wire.write_tag(encoded, WireTag(0_u8)),
             CandidatesSnapshot::Literal { column, key } => {
-                wire.write_tag(writer, WireTag(1_u8));
-                wire.write_u32(writer, WireU32(u32::from(*column)));
-                wire.write_u64(writer, WireU64(u64::from(*key)));
+                wire.write_tag(encoded, WireTag(1_u8));
+                wire.write_u32(encoded, WireU32(u32::from(*column)));
+                wire.write_u64(encoded, WireU64(u64::from(*key)));
             }
             CandidatesSnapshot::Member { column, keys } => {
-                wire.write_tag(writer, WireTag(2_u8));
-                wire.write_u32(writer, WireU32(u32::from(*column)));
-                wire.write_slice(writer, &keys.0, |buf, word| {
+                wire.write_tag(encoded, WireTag(2_u8));
+                wire.write_u32(encoded, WireU32(u32::from(*column)));
+                wire.write_slice(encoded, &keys.0, |buf, word| {
                     wire.write_u64(buf, WireU64(word.0));
                 });
             }
             CandidatesSnapshot::Pair { left, right } => {
-                wire.write_tag(writer, WireTag(3_u8));
-                wire.write_u32(writer, WireU32(u32::from(*left)));
-                wire.write_u32(writer, WireU32(u32::from(*right)));
+                wire.write_tag(encoded, WireTag(3_u8));
+                wire.write_u32(encoded, WireU32(u32::from(*left)));
+                wire.write_u32(encoded, WireU32(u32::from(*right)));
             }
         }
-        wire.write_slice(writer, &sel.select_values, |buf, item| {
+        wire.write_slice(encoded, &sel.select_values, |buf, item| {
             self.enc_scalar(buf, item);
         });
-        self.enc_scalar(writer, &sel.select_condition);
+        self.enc_scalar(encoded, &sel.select_condition);
         let mult_tag = match sel.select_multiplicity {
             MultiplicitySnapshot::All => 0_u8,
             MultiplicitySnapshot::Distinct => 1_u8,
         };
-        wire.write_tag(writer, WireTag(mult_tag));
+        wire.write_tag(encoded, WireTag(mult_tag));
     }
 
     /// Read [`SelectionSnapshot`].
     fn dec_selection(
         &self,
-        reader: &mut WireReader<'_>,
+        unread: &mut WireBytes<'_>,
     ) -> Result<SelectionSnapshot, PackDecodeFault> {
         let wire = &self.primitives.wire;
-        let select_admission = match wire.read_tag(reader)?.0 {
+        let select_admission = match wire.read_tag(unread)?.0 {
             0_u8 => OptionalAdmission::Absent,
             1_u8 => {
-                OptionalAdmission::Fault(Box::new(self.primitives.operators.dec_fault(reader)?))
+                OptionalAdmission::Fault(Box::new(self.primitives.operators.dec_fault(unread)?))
             }
             _ => return Err(PackDecodeFault::InvalidPayload),
         };
-        let select_candidates = match wire.read_tag(reader)?.0 {
+        let select_candidates = match wire.read_tag(unread)?.0 {
             0_u8 => CandidatesSnapshot::All,
             1_u8 => CandidatesSnapshot::Literal {
-                column: ColumnNumber::from(wire.read_u32(reader)?.0),
-                key: CellWord::from(wire.read_u64(reader)?.0),
+                column: ColumnNumber::from(wire.read_u32(unread)?.0),
+                key: CellWord::from(wire.read_u64(unread)?.0),
             },
             2_u8 => CandidatesSnapshot::Member {
-                column: ColumnNumber::from(wire.read_u32(reader)?.0),
+                column: ColumnNumber::from(wire.read_u32(unread)?.0),
                 keys: WordList(
-                    wire.read_vec(reader, |cur| Ok(SnapshotWord(wire.read_u64(cur)?.0)))?,
+                    wire.read_vec(unread, |cur| Ok(SnapshotWord(wire.read_u64(cur)?.0)))?,
                 ),
             },
             3_u8 => CandidatesSnapshot::Pair {
-                left: ColumnNumber::from(wire.read_u32(reader)?.0),
-                right: ColumnNumber::from(wire.read_u32(reader)?.0),
+                left: ColumnNumber::from(wire.read_u32(unread)?.0),
+                right: ColumnNumber::from(wire.read_u32(unread)?.0),
             },
             _ => return Err(PackDecodeFault::InvalidPayload),
         };
-        let select_values = wire.read_vec(reader, |cur| self.dec_scalar(cur, WireDepth(0_u8)))?;
-        let select_condition = self.dec_scalar(reader, WireDepth(0_u8))?;
-        let select_multiplicity = match wire.read_tag(reader)?.0 {
+        let select_values = wire.read_vec(unread, |cur| self.dec_scalar(cur, WireDepth(0_u8)))?;
+        let select_condition = self.dec_scalar(unread, WireDepth(0_u8))?;
+        let select_multiplicity = match wire.read_tag(unread)?.0 {
             0_u8 => MultiplicitySnapshot::All,
             1_u8 => MultiplicitySnapshot::Distinct,
             _ => return Err(PackDecodeFault::InvalidPayload),
@@ -454,7 +454,7 @@ impl<
 {
     type Instruments = I;
     /// Write [`NodeProfileSnapshot`].
-    fn enc_profile(&self, writer: &mut WireWriter, profile: &NodeProfileSnapshot) {
+    fn enc_profile(&self, encoded: &mut WireOwnedBytes, profile: &NodeProfileSnapshot) {
         let wire = &self.primitives.wire;
         let mut flags = 0_u8;
         if matches!(profile.heavy_traversal, TraversalCostSnapshot::Heavy) {
@@ -481,35 +481,35 @@ impl<
         ) {
             flags |= PROFILE_FLAG_PROBE_REACHABLE;
         }
-        wire.write_u8(writer, WireU8(flags));
-        wire.write_u16(writer, WireU16(profile.subgraph_weight.0));
+        wire.write_u8(encoded, WireU8(flags));
+        wire.write_u16(encoded, WireU16(profile.subgraph_weight.0));
         let mult = match profile.multiplicity_blind {
             MultiplicityBlindnessSnapshot::Observing => 0_u8,
             MultiplicityBlindnessSnapshot::BlindDirectDedup => 1_u8,
             MultiplicityBlindnessSnapshot::Blind => 2_u8,
         };
-        wire.write_tag(writer, WireTag(mult));
-        wire.write_u64(writer, WireU64(profile.relation_deps_mask.0));
+        wire.write_tag(encoded, WireTag(mult));
+        wire.write_u64(encoded, WireU64(profile.relation_deps_mask.0));
     }
 
     /// Read [`NodeProfileSnapshot`].
     fn dec_profile(
         &self,
-        reader: &mut WireReader<'_>,
+        unread: &mut WireBytes<'_>,
     ) -> Result<NodeProfileSnapshot, PackDecodeFault> {
         let wire = &self.primitives.wire;
-        let flags = wire.read_u8(reader)?.0;
+        let flags = wire.read_u8(unread)?.0;
         if (flags & !PROFILE_FLAGS_MASK) != 0_u8 {
             return Err(PackDecodeFault::InvalidDomain);
         }
-        let subgraph_weight = SubgraphWeightValue(wire.read_u16(reader)?.0);
-        let multiplicity_blind = match wire.read_tag(reader)?.0 {
+        let subgraph_weight = SubgraphWeightValue(wire.read_u16(unread)?.0);
+        let multiplicity_blind = match wire.read_tag(unread)?.0 {
             0_u8 => MultiplicityBlindnessSnapshot::Observing,
             1_u8 => MultiplicityBlindnessSnapshot::BlindDirectDedup,
             2_u8 => MultiplicityBlindnessSnapshot::Blind,
             _ => return Err(PackDecodeFault::InvalidPayload),
         };
-        let relation_deps_mask = RelationDepsMask(wire.read_u64(reader)?.0);
+        let relation_deps_mask = RelationDepsMask(wire.read_u64(unread)?.0);
         Ok(NodeProfileSnapshot {
             heavy_traversal: if (flags & PROFILE_FLAG_HEAVY_TRAVERSAL) != 0_u8 {
                 TraversalCostSnapshot::Heavy
@@ -547,60 +547,60 @@ impl<
         })
     }
 
-    fn enc_prepared_step(&self, writer: &mut WireWriter, step: &PreparedStepSnapshot) {
+    fn enc_prepared_step(&self, encoded: &mut WireOwnedBytes, step: &PreparedStepSnapshot) {
         let wire = &self.primitives.wire;
         self.primitives
             .operators
-            .enc_operator_name(writer, step.operator);
+            .enc_operator_name(encoded, step.operator);
         match &step.payload {
-            BoundOperationSnapshot::Read => wire.write_tag(writer, WireTag(0_u8)),
+            BoundOperationSnapshot::Read => wire.write_tag(encoded, WireTag(0_u8)),
             BoundOperationSnapshot::Pattern(res) => {
-                wire.write_tag(writer, WireTag(1_u8));
+                wire.write_tag(encoded, WireTag(1_u8));
                 match res {
                     Ok(id) => {
-                        wire.write_tag(writer, WireTag(0_u8));
-                        wire.write_u32(writer, WireU32(id.0));
+                        wire.write_tag(encoded, WireTag(0_u8));
+                        wire.write_u32(encoded, WireU32(id.0));
                     }
                     Err(fault) => {
-                        wire.write_tag(writer, WireTag(1_u8));
-                        self.primitives.operators.enc_fault(writer, fault);
+                        wire.write_tag(encoded, WireTag(1_u8));
+                        self.primitives.operators.enc_fault(encoded, fault);
                     }
                 }
             }
             BoundOperationSnapshot::Select(sel) => {
-                wire.write_tag(writer, WireTag(2_u8));
+                wire.write_tag(encoded, WireTag(2_u8));
                 self.instruments.measure(
                     concat!(module_path!(), stringify!(::enc_selection)).into(),
                     || {
-                        self.enc_selection(writer, sel);
+                        self.enc_selection(encoded, sel);
                     },
                 );
             }
             BoundOperationSnapshot::Ranks(res) => {
-                wire.write_tag(writer, WireTag(3_u8));
+                wire.write_tag(encoded, WireTag(3_u8));
                 match res {
                     Ok(pairs) => {
-                        wire.write_tag(writer, WireTag(0_u8));
-                        wire.write_slice(writer, pairs, |buf, pair| {
+                        wire.write_tag(encoded, WireTag(0_u8));
+                        wire.write_slice(encoded, pairs, |buf, pair| {
                             wire.write_bytes(buf, WireBytes(&pair.spelling.0));
                             wire.write_u64(buf, WireU64(u64::from(pair.word)));
                         });
                     }
                     Err(fault) => {
-                        wire.write_tag(writer, WireTag(1_u8));
-                        self.primitives.operators.enc_fault(writer, fault);
+                        wire.write_tag(encoded, WireTag(1_u8));
+                        self.primitives.operators.enc_fault(encoded, fault);
                     }
                 }
             }
             BoundOperationSnapshot::Columns(cols) => {
-                wire.write_tag(writer, WireTag(4_u8));
-                wire.write_slice(writer, cols, |buf, &col| {
+                wire.write_tag(encoded, WireTag(4_u8));
+                wire.write_slice(encoded, cols, |buf, &col| {
                     wire.write_u32(buf, WireU32(u32::from(col)));
                 });
             }
             BoundOperationSnapshot::Rows(rows) => {
-                wire.write_tag(writer, WireTag(5_u8));
-                wire.write_slice(writer, rows, |buf, row| {
+                wire.write_tag(encoded, WireTag(5_u8));
+                wire.write_slice(encoded, rows, |buf, row| {
                     wire.write_slice(buf, row, |inner, &id| {
                         wire.write_u32(inner, WireU32(u32::from(id)));
                     });
@@ -611,42 +611,42 @@ impl<
             RecipeScopeSnapshot::Graph => 0_u8,
             RecipeScopeSnapshot::Worker => 1_u8,
         };
-        wire.write_tag(writer, WireTag(scope_tag));
+        wire.write_tag(encoded, WireTag(scope_tag));
     }
 
     fn dec_prepared_step(
         &self,
-        reader: &mut WireReader<'_>,
+        unread: &mut WireBytes<'_>,
     ) -> Result<PreparedStepSnapshot, PackDecodeFault> {
         let wire = &self.primitives.wire;
-        let operator = self.primitives.operators.dec_operator_name(reader)?;
-        let payload = match wire.read_tag(reader)?.0 {
+        let operator = self.primitives.operators.dec_operator_name(unread)?;
+        let payload = match wire.read_tag(unread)?.0 {
             0_u8 => BoundOperationSnapshot::Read,
-            1_u8 => BoundOperationSnapshot::Pattern(match wire.read_tag(reader)?.0 {
-                0_u8 => Ok(RegexPoolId(wire.read_u32(reader)?.0)),
-                1_u8 => Err(self.primitives.operators.dec_fault(reader)?),
+            1_u8 => BoundOperationSnapshot::Pattern(match wire.read_tag(unread)?.0 {
+                0_u8 => Ok(RegexPoolId(wire.read_u32(unread)?.0)),
+                1_u8 => Err(self.primitives.operators.dec_fault(unread)?),
                 _ => return Err(PackDecodeFault::InvalidPayload),
             }),
-            2_u8 => BoundOperationSnapshot::Select(self.dec_selection(reader)?),
-            3_u8 => BoundOperationSnapshot::Ranks(match wire.read_tag(reader)?.0 {
-                0_u8 => Ok(wire.read_vec(reader, |cur| {
+            2_u8 => BoundOperationSnapshot::Select(self.dec_selection(unread)?),
+            3_u8 => BoundOperationSnapshot::Ranks(match wire.read_tag(unread)?.0 {
+                0_u8 => Ok(wire.read_vec(unread, |cur| {
                     Ok(RankMappingSnapshot {
                         spelling: SnapshotBytes(wire.read_bytes(cur)?.0),
                         word: CellWord::from(wire.read_u64(cur)?.0),
                     })
                 })?),
-                1_u8 => Err(self.primitives.operators.dec_fault(reader)?),
+                1_u8 => Err(self.primitives.operators.dec_fault(unread)?),
                 _ => return Err(PackDecodeFault::InvalidPayload),
             }),
             4_u8 => BoundOperationSnapshot::Columns(
-                wire.read_vec(reader, |cur| Ok(ColumnNumber::from(wire.read_u32(cur)?.0)))?,
+                wire.read_vec(unread, |cur| Ok(ColumnNumber::from(wire.read_u32(cur)?.0)))?,
             ),
-            5_u8 => BoundOperationSnapshot::Rows(wire.read_vec(reader, |cur| {
+            5_u8 => BoundOperationSnapshot::Rows(wire.read_vec(unread, |cur| {
                 wire.read_vec(cur, |inner| Ok(TextId::from(wire.read_u32(inner)?.0)))
             })?),
             _ => return Err(PackDecodeFault::InvalidPayload),
         };
-        let recipe_scope = match wire.read_tag(reader)?.0 {
+        let recipe_scope = match wire.read_tag(unread)?.0 {
             0_u8 => RecipeScopeSnapshot::Graph,
             1_u8 => RecipeScopeSnapshot::Worker,
             _ => return Err(PackDecodeFault::InvalidPayload),

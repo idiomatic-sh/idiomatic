@@ -3,7 +3,7 @@ use super::super::super::types::CodecPrimitives;
 use super::super::operator_codec::service::OperatorCodecService;
 use super::super::pack_wire::service::PackWire as _;
 use super::super::pack_wire::service::PackWireService;
-use super::super::pack_wire::types::{WireBytes, WireWriter};
+use super::super::pack_wire::types::{WireBytes, WireOwnedBytes};
 use super::service::{StepCodec as _, StepCodecService};
 use ryo_operators::{
     BoundOperationSnapshot, CandidatesSnapshot, MultiplicitySnapshot, OperatorName,
@@ -17,14 +17,14 @@ fn writes_literal_probe_predicate_and_scope_in_wire_order() {
     let kit = instrumentation::Off;
     let wire = PackWireService::new(kit);
     let operators = OperatorCodecService::new(wire.clone(), ryo_relations::CatalogService, kit);
-    let encoder = StepCodecService::new(
+    let codec = StepCodecService::new(
         CodecPrimitives {
             wire: wire.clone(),
             operators,
         },
         kit,
     );
-    let mut writer = WireWriter::default();
+    let mut encoded = WireOwnedBytes::default();
     let step = PreparedStepSnapshot {
         operator: OperatorName::Select,
         payload: BoundOperationSnapshot::Select(SelectionSnapshot {
@@ -39,10 +39,10 @@ fn writes_literal_probe_predicate_and_scope_in_wire_order() {
         }),
         recipe_scope: RecipeScopeSnapshot::Worker,
     };
-    encoder.enc_prepared_step(&mut writer, &step);
+    codec.enc_prepared_step(&mut encoded, &step);
     let captured = [27, 2, 0, 1, 1, 58, 0, 1, 5, 1, 1, 1];
-    assert_eq!(writer.bytes.0, captured);
-    let mut reader = wire.reader_new(WireBytes(&captured));
-    assert_eq!(encoder.dec_prepared_step(&mut reader), Ok(step));
-    assert_eq!(wire.finish_reader(&reader), Ok(()));
+    assert_eq!(encoded.0, captured);
+    let mut unread = WireBytes(&captured);
+    assert_eq!(codec.dec_prepared_step(&mut unread), Ok(step));
+    assert_eq!(wire.check_exhausted(unread), Ok(()));
 }

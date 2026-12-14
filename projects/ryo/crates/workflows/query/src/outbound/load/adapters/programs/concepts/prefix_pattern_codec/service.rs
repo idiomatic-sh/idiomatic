@@ -4,7 +4,7 @@
 use super::super::super::types::CodecPrimitives;
 use super::super::super::types::PackDecodeFault;
 use super::super::pack_wire::types::{
-    WireDepth, WireI64, WireReader, WireTag, WireU8, WireU32, WireU64, WireWriter,
+    WireBytes, WireDepth, WireI64, WireOwnedBytes, WireTag, WireU8, WireU32, WireU64,
 };
 use ryo_operators::{
     AnchorPlanSnapshot, AxisIndex, AxisPatternDirSnapshot, BranchWeight, CheckPolaritySnapshot,
@@ -26,27 +26,27 @@ pub(in crate::outbound::load) trait PrefixPatternCodec:
     /// Recorder selected by the load factory.
     type Instruments: instrumentation::Instruments;
     /// Write a slice of [`SnapshotWord`]s.
-    fn enc_words(&self, writer: &mut WireWriter, words: &[SnapshotWord]);
+    fn enc_words(&self, encoded: &mut WireOwnedBytes, words: &[SnapshotWord]);
     /// Read a vector of [`SnapshotWord`]s.
-    fn dec_words(&self, reader: &mut WireReader<'_>) -> Result<Vec<SnapshotWord>, PackDecodeFault>;
-    /// Condition writer for the single-node matcher variant.
+    fn dec_words(&self, unread: &mut WireBytes<'_>) -> Result<Vec<SnapshotWord>, PackDecodeFault>;
+    /// Condition encoded for the single-node matcher variant.
     fn enc_node_filter(
         &self,
-        writer: &mut WireWriter,
+        encoded: &mut WireOwnedBytes,
         kinds: &[SnapshotWord],
         condition: &PrefixConditionSnapshot,
     );
     /// Read [`PrefixConditionSnapshot`].
     fn dec_cond(
         &self,
-        reader: &mut WireReader<'_>,
+        unread: &mut WireBytes<'_>,
     ) -> Result<PrefixConditionSnapshot, PackDecodeFault>;
     /// Write [`TreePatternSnapshot`].
-    fn enc_tree_pattern(&self, writer: &mut WireWriter, pat: &TreePatternSnapshot);
+    fn enc_tree_pattern(&self, encoded: &mut WireOwnedBytes, pat: &TreePatternSnapshot);
     /// Read [`TreePatternSnapshot`].
     fn dec_tree_pattern(
         &self,
-        reader: &mut WireReader<'_>,
+        unread: &mut WireBytes<'_>,
     ) -> Result<TreePatternSnapshot, PackDecodeFault>;
 }
 
@@ -77,7 +77,7 @@ impl<
     }
 
     /// Write [`AxisPatternDirSnapshot`].
-    fn enc_axis_dir(&self, writer: &mut WireWriter, dir: AxisPatternDirSnapshot) {
+    fn enc_axis_dir(&self, encoded: &mut WireOwnedBytes, dir: AxisPatternDirSnapshot) {
         let tag = match dir {
             AxisPatternDirSnapshot::Parent => 0_u8,
             AxisPatternDirSnapshot::Child => 1_u8,
@@ -87,15 +87,15 @@ impl<
             AxisPatternDirSnapshot::PreviousSibling => 5_u8,
             AxisPatternDirSnapshot::Descendant => 6_u8,
         };
-        self.primitives.wire.write_tag(writer, WireTag(tag));
+        self.primitives.wire.write_tag(encoded, WireTag(tag));
     }
 
     /// Read [`AxisPatternDirSnapshot`].
     fn dec_axis_dir(
         &self,
-        reader: &mut WireReader<'_>,
+        unread: &mut WireBytes<'_>,
     ) -> Result<AxisPatternDirSnapshot, PackDecodeFault> {
-        match self.primitives.wire.read_tag(reader)?.0 {
+        match self.primitives.wire.read_tag(unread)?.0 {
             0_u8 => Ok(AxisPatternDirSnapshot::Parent),
             1_u8 => Ok(AxisPatternDirSnapshot::Child),
             2_u8 => Ok(AxisPatternDirSnapshot::Ancestor),
@@ -108,84 +108,84 @@ impl<
     }
 
     /// Write [`PrefixAtomSnapshot`].
-    fn enc_atom(&self, writer: &mut WireWriter, atom: &PrefixAtomSnapshot) {
+    fn enc_atom(&self, encoded: &mut WireOwnedBytes, atom: &PrefixAtomSnapshot) {
         let wire = &self.primitives.wire;
         match atom {
             PrefixAtomSnapshot::Text(id) => {
-                wire.write_tag(writer, WireTag(0_u8));
-                wire.write_u32(writer, WireU32(id.0));
+                wire.write_tag(encoded, WireTag(0_u8));
+                wire.write_u32(encoded, WireU32(id.0));
             }
             PrefixAtomSnapshot::NotText(id) => {
-                wire.write_tag(writer, WireTag(1_u8));
-                wire.write_u32(writer, WireU32(id.0));
+                wire.write_tag(encoded, WireTag(1_u8));
+                wire.write_u32(encoded, WireU32(id.0));
             }
             PrefixAtomSnapshot::SpanRegex(id) => {
-                wire.write_tag(writer, WireTag(2_u8));
-                wire.write_u32(writer, WireU32(id.0));
+                wire.write_tag(encoded, WireTag(2_u8));
+                wire.write_u32(encoded, WireU32(id.0));
             }
             PrefixAtomSnapshot::KindEq(word) => {
-                wire.write_tag(writer, WireTag(3_u8));
-                wire.write_u64(writer, WireU64(word.0));
+                wire.write_tag(encoded, WireTag(3_u8));
+                wire.write_u64(encoded, WireU64(word.0));
             }
             PrefixAtomSnapshot::KindNe(word) => {
-                wire.write_tag(writer, WireTag(4_u8));
-                wire.write_u64(writer, WireU64(word.0));
+                wire.write_tag(encoded, WireTag(4_u8));
+                wire.write_u64(encoded, WireU64(word.0));
             }
             PrefixAtomSnapshot::KindIn(words) => {
-                wire.write_tag(writer, WireTag(5_u8));
-                self.enc_words(writer, words);
+                wire.write_tag(encoded, WireTag(5_u8));
+                self.enc_words(encoded, words);
             }
             PrefixAtomSnapshot::KindNotIn(words) => {
-                wire.write_tag(writer, WireTag(6_u8));
-                self.enc_words(writer, words);
+                wire.write_tag(encoded, WireTag(6_u8));
+                self.enc_words(encoded, words);
             }
         }
     }
 
     /// Read [`PrefixAtomSnapshot`].
-    fn dec_atom(&self, reader: &mut WireReader<'_>) -> Result<PrefixAtomSnapshot, PackDecodeFault> {
+    fn dec_atom(&self, unread: &mut WireBytes<'_>) -> Result<PrefixAtomSnapshot, PackDecodeFault> {
         let wire = &self.primitives.wire;
-        match wire.read_tag(reader)?.0 {
+        match wire.read_tag(unread)?.0 {
             0_u8 => Ok(PrefixAtomSnapshot::Text(PredicateIndex(
-                wire.read_u32(reader)?.0,
+                wire.read_u32(unread)?.0,
             ))),
             1_u8 => Ok(PrefixAtomSnapshot::NotText(PredicateIndex(
-                wire.read_u32(reader)?.0,
+                wire.read_u32(unread)?.0,
             ))),
             2_u8 => Ok(PrefixAtomSnapshot::SpanRegex(PredicateIndex(
-                wire.read_u32(reader)?.0,
+                wire.read_u32(unread)?.0,
             ))),
             3_u8 => Ok(PrefixAtomSnapshot::KindEq(SnapshotWord(
-                wire.read_u64(reader)?.0,
+                wire.read_u64(unread)?.0,
             ))),
             4_u8 => Ok(PrefixAtomSnapshot::KindNe(SnapshotWord(
-                wire.read_u64(reader)?.0,
+                wire.read_u64(unread)?.0,
             ))),
-            5_u8 => Ok(PrefixAtomSnapshot::KindIn(self.dec_words(reader)?)),
-            6_u8 => Ok(PrefixAtomSnapshot::KindNotIn(self.dec_words(reader)?)),
+            5_u8 => Ok(PrefixAtomSnapshot::KindIn(self.dec_words(unread)?)),
+            6_u8 => Ok(PrefixAtomSnapshot::KindNotIn(self.dec_words(unread)?)),
             _ => Err(PackDecodeFault::InvalidPayload),
         }
     }
 
     /// Write [`PrefixExprSnapshot`].
-    fn enc_expr(&self, writer: &mut WireWriter, expr: &PrefixExprSnapshot) {
+    fn enc_expr(&self, encoded: &mut WireOwnedBytes, expr: &PrefixExprSnapshot) {
         let wire = &self.primitives.wire;
         match expr {
             PrefixExprSnapshot::Atom(atom) => {
-                wire.write_tag(writer, WireTag(0_u8));
-                self.enc_atom(writer, atom);
+                wire.write_tag(encoded, WireTag(0_u8));
+                self.enc_atom(encoded, atom);
             }
             PrefixExprSnapshot::Not(inner) => {
-                wire.write_tag(writer, WireTag(1_u8));
-                self.enc_expr(writer, inner);
+                wire.write_tag(encoded, WireTag(1_u8));
+                self.enc_expr(encoded, inner);
             }
             PrefixExprSnapshot::And(items) => {
-                wire.write_tag(writer, WireTag(2_u8));
-                wire.write_slice(writer, items, |buf, item| self.enc_expr(buf, item));
+                wire.write_tag(encoded, WireTag(2_u8));
+                wire.write_slice(encoded, items, |buf, item| self.enc_expr(buf, item));
             }
             PrefixExprSnapshot::Or(items) => {
-                wire.write_tag(writer, WireTag(3_u8));
-                wire.write_slice(writer, items, |buf, item| self.enc_expr(buf, item));
+                wire.write_tag(encoded, WireTag(3_u8));
+                wire.write_slice(encoded, items, |buf, item| self.enc_expr(buf, item));
             }
         }
     }
@@ -193,66 +193,66 @@ impl<
     /// Read [`PrefixExprSnapshot`] with bounded nesting depth.
     fn dec_expr(
         &self,
-        reader: &mut WireReader<'_>,
+        unread: &mut WireBytes<'_>,
         depth: WireDepth,
     ) -> Result<PrefixExprSnapshot, PackDecodeFault> {
         let wire = &self.primitives.wire;
         let next = wire.descend_depth(depth)?;
-        match wire.read_tag(reader)?.0 {
-            0_u8 => Ok(PrefixExprSnapshot::Atom(self.dec_atom(reader)?)),
+        match wire.read_tag(unread)?.0 {
+            0_u8 => Ok(PrefixExprSnapshot::Atom(self.dec_atom(unread)?)),
             1_u8 => Ok(PrefixExprSnapshot::Not(Box::new(
-                self.dec_expr(reader, next)?,
+                self.dec_expr(unread, next)?,
             ))),
             2_u8 => Ok(PrefixExprSnapshot::And(
-                wire.read_vec(reader, |cur| self.dec_expr(cur, next))?,
+                wire.read_vec(unread, |cur| self.dec_expr(cur, next))?,
             )),
             3_u8 => Ok(PrefixExprSnapshot::Or(
-                wire.read_vec(reader, |cur| self.dec_expr(cur, next))?,
+                wire.read_vec(unread, |cur| self.dec_expr(cur, next))?,
             )),
             _ => Err(PackDecodeFault::InvalidPayload),
         }
     }
 
     /// Write [`PrefixConditionSnapshot`].
-    fn enc_cond(&self, writer: &mut WireWriter, cond: &PrefixConditionSnapshot) {
+    fn enc_cond(&self, encoded: &mut WireOwnedBytes, cond: &PrefixConditionSnapshot) {
         let wire = &self.primitives.wire;
         match cond {
             PrefixConditionSnapshot::Always => {
-                wire.write_tag(writer, WireTag(0_u8));
+                wire.write_tag(encoded, WireTag(0_u8));
             }
             PrefixConditionSnapshot::All(atoms) => {
-                wire.write_tag(writer, WireTag(1_u8));
-                wire.write_slice(writer, atoms, |buf, item| self.enc_atom(buf, item));
+                wire.write_tag(encoded, WireTag(1_u8));
+                wire.write_slice(encoded, atoms, |buf, item| self.enc_atom(buf, item));
             }
             PrefixConditionSnapshot::Tree(expr) => {
-                wire.write_tag(writer, WireTag(2_u8));
-                self.enc_expr(writer, expr);
+                wire.write_tag(encoded, WireTag(2_u8));
+                self.enc_expr(encoded, expr);
             }
         }
     }
 
     /// Write [`FieldConditionSnapshot`].
-    fn enc_field(&self, writer: &mut WireWriter, field: &FieldConditionSnapshot) {
+    fn enc_field(&self, encoded: &mut WireOwnedBytes, field: &FieldConditionSnapshot) {
         match field {
             FieldConditionSnapshot::Positive {
                 words,
                 matches_empty,
             } => {
-                self.primitives.wire.write_tag(writer, WireTag(0_u8));
-                self.enc_words(writer, words);
+                self.primitives.wire.write_tag(encoded, WireTag(0_u8));
+                self.enc_words(encoded, words);
                 self.primitives
                     .operators
-                    .enc_presence(writer, *matches_empty);
+                    .enc_presence(encoded, *matches_empty);
             }
             FieldConditionSnapshot::Negative {
                 words,
                 matches_empty,
             } => {
-                self.primitives.wire.write_tag(writer, WireTag(1_u8));
-                self.enc_words(writer, words);
+                self.primitives.wire.write_tag(encoded, WireTag(1_u8));
+                self.enc_words(encoded, words);
                 self.primitives
                     .operators
-                    .enc_presence(writer, *matches_empty);
+                    .enc_presence(encoded, *matches_empty);
             }
         }
     }
@@ -260,36 +260,36 @@ impl<
     /// Read [`FieldConditionSnapshot`].
     fn dec_field(
         &self,
-        reader: &mut WireReader<'_>,
+        unread: &mut WireBytes<'_>,
     ) -> Result<FieldConditionSnapshot, PackDecodeFault> {
-        match self.primitives.wire.read_tag(reader)?.0 {
+        match self.primitives.wire.read_tag(unread)?.0 {
             0_u8 => Ok(FieldConditionSnapshot::Positive {
-                words: self.dec_words(reader)?,
-                matches_empty: self.primitives.operators.dec_presence(reader)?,
+                words: self.dec_words(unread)?,
+                matches_empty: self.primitives.operators.dec_presence(unread)?,
             }),
             1_u8 => Ok(FieldConditionSnapshot::Negative {
-                words: self.dec_words(reader)?,
-                matches_empty: self.primitives.operators.dec_presence(reader)?,
+                words: self.dec_words(unread)?,
+                matches_empty: self.primitives.operators.dec_presence(unread)?,
             }),
             _ => Err(PackDecodeFault::InvalidPayload),
         }
     }
 
     /// Write [`NodeCheckSnapshot`].
-    fn enc_node_check(&self, writer: &mut WireWriter, check: &NodeCheckSnapshot) {
+    fn enc_node_check(&self, encoded: &mut WireOwnedBytes, check: &NodeCheckSnapshot) {
         let operators = &self.primitives.operators;
-        self.enc_words(writer, &check.kinds);
-        self.enc_cond(writer, &check.cond);
-        self.enc_field(writer, &check.field_cond);
-        operators.enc_presence(writer, check.flags.must_have_parent);
-        operators.enc_presence(writer, check.flags.reads_base_text);
-        operators.enc_presence(writer, check.flags.needs_text);
-        operators.enc_presence(writer, check.flags.needs_span);
+        self.enc_words(encoded, &check.kinds);
+        self.enc_cond(encoded, &check.cond);
+        self.enc_field(encoded, &check.field_cond);
+        operators.enc_presence(encoded, check.flags.must_have_parent);
+        operators.enc_presence(encoded, check.flags.reads_base_text);
+        operators.enc_presence(encoded, check.flags.needs_text);
+        operators.enc_presence(encoded, check.flags.needs_span);
         match check.seed_matcher {
-            OptionalSeed::Absent => self.primitives.wire.write_tag(writer, WireTag(0_u8)),
+            OptionalSeed::Absent => self.primitives.wire.write_tag(encoded, WireTag(0_u8)),
             OptionalSeed::Matcher(id) => {
-                self.primitives.wire.write_tag(writer, WireTag(1_u8));
-                self.primitives.wire.write_u32(writer, WireU32(id.0));
+                self.primitives.wire.write_tag(encoded, WireTag(1_u8));
+                self.primitives.wire.write_u32(encoded, WireU32(id.0));
             }
         }
     }
@@ -297,21 +297,21 @@ impl<
     /// Read [`NodeCheckSnapshot`].
     fn dec_node_check(
         &self,
-        reader: &mut WireReader<'_>,
+        unread: &mut WireBytes<'_>,
     ) -> Result<NodeCheckSnapshot, PackDecodeFault> {
         let operators = &self.primitives.operators;
-        let kinds = self.dec_words(reader)?;
-        let cond = self.dec_cond(reader)?;
-        let field_cond = self.dec_field(reader)?;
+        let kinds = self.dec_words(unread)?;
+        let cond = self.dec_cond(unread)?;
+        let field_cond = self.dec_field(unread)?;
         let flags = NodeCheckFlags {
-            must_have_parent: operators.dec_presence(reader)?,
-            reads_base_text: operators.dec_presence(reader)?,
-            needs_text: operators.dec_presence(reader)?,
-            needs_span: operators.dec_presence(reader)?,
+            must_have_parent: operators.dec_presence(unread)?,
+            reads_base_text: operators.dec_presence(unread)?,
+            needs_text: operators.dec_presence(unread)?,
+            needs_span: operators.dec_presence(unread)?,
         };
-        let seed_matcher = match self.primitives.wire.read_tag(reader)?.0 {
+        let seed_matcher = match self.primitives.wire.read_tag(unread)?.0 {
             0_u8 => OptionalSeed::Absent,
-            1_u8 => OptionalSeed::Matcher(MatcherIndex(self.primitives.wire.read_u32(reader)?.0)),
+            1_u8 => OptionalSeed::Matcher(MatcherIndex(self.primitives.wire.read_u32(unread)?.0)),
             _ => return Err(PackDecodeFault::InvalidPayload),
         };
         Ok(NodeCheckSnapshot {
@@ -324,16 +324,16 @@ impl<
     }
 
     /// Write [`ExistentialCheckSnapshot`].
-    fn enc_check(&self, writer: &mut WireWriter, check: &ExistentialCheckSnapshot) {
+    fn enc_check(&self, encoded: &mut WireOwnedBytes, check: &ExistentialCheckSnapshot) {
         let wire = &self.primitives.wire;
-        wire.write_u8(writer, WireU8(check.host_reg.0));
+        wire.write_u8(encoded, WireU8(check.host_reg.0));
         let pol = match check.check_polarity {
             CheckPolaritySnapshot::Exists => 0_u8,
             CheckPolaritySnapshot::NotExists => 1_u8,
         };
-        wire.write_tag(writer, WireTag(pol));
-        self.enc_node_check(writer, &check.host_check);
-        wire.write_slice(writer, &check.probe_steps, |buf, step| match step {
+        wire.write_tag(encoded, WireTag(pol));
+        self.enc_node_check(encoded, &check.host_check);
+        wire.write_slice(encoded, &check.probe_steps, |buf, step| match step {
             ProbeStepSnapshot::ToParent {
                 child_field,
                 target,
@@ -380,17 +380,17 @@ impl<
     /// Read [`ExistentialCheckSnapshot`].
     fn dec_check(
         &self,
-        reader: &mut WireReader<'_>,
+        unread: &mut WireBytes<'_>,
     ) -> Result<ExistentialCheckSnapshot, PackDecodeFault> {
         let wire = &self.primitives.wire;
-        let host_reg = PatternRegIndex(wire.read_u8(reader)?.0);
-        let check_polarity = match wire.read_tag(reader)?.0 {
+        let host_reg = PatternRegIndex(wire.read_u8(unread)?.0);
+        let check_polarity = match wire.read_tag(unread)?.0 {
             0_u8 => CheckPolaritySnapshot::Exists,
             1_u8 => CheckPolaritySnapshot::NotExists,
             _ => return Err(PackDecodeFault::InvalidPayload),
         };
-        let host_check = self.dec_node_check(reader)?;
-        let probe_steps = wire.read_vec(reader, |cur| match wire.read_tag(cur)?.0 {
+        let host_check = self.dec_node_check(unread)?;
+        let probe_steps = wire.read_vec(unread, |cur| match wire.read_tag(cur)?.0 {
             0_u8 => Ok(ProbeStepSnapshot::ToParent {
                 child_field: self.dec_field(cur)?,
                 target: self.dec_node_check(cur)?,
@@ -437,65 +437,65 @@ impl<
 {
     type Instruments = I;
 
-    fn enc_words(&self, writer: &mut WireWriter, words: &[SnapshotWord]) {
+    fn enc_words(&self, encoded: &mut WireOwnedBytes, words: &[SnapshotWord]) {
         self.primitives
             .wire
-            .write_slice(writer, words, |buf, word| {
+            .write_slice(encoded, words, |buf, word| {
                 self.primitives.wire.write_u64(buf, WireU64(word.0));
             });
     }
 
-    fn dec_words(&self, reader: &mut WireReader<'_>) -> Result<Vec<SnapshotWord>, PackDecodeFault> {
-        self.primitives.wire.read_vec(reader, |cur| {
+    fn dec_words(&self, unread: &mut WireBytes<'_>) -> Result<Vec<SnapshotWord>, PackDecodeFault> {
+        self.primitives.wire.read_vec(unread, |cur| {
             Ok(SnapshotWord(self.primitives.wire.read_u64(cur)?.0))
         })
     }
 
     fn enc_node_filter(
         &self,
-        writer: &mut WireWriter,
+        encoded: &mut WireOwnedBytes,
         kinds: &[SnapshotWord],
         condition: &PrefixConditionSnapshot,
     ) {
         self.instruments.measure(
             concat!(module_path!(), stringify!(::enc_node_filter)).into(),
             || {
-                self.enc_words(writer, kinds);
-                self.enc_cond(writer, condition);
+                self.enc_words(encoded, kinds);
+                self.enc_cond(encoded, condition);
             },
         );
     }
 
     fn dec_cond(
         &self,
-        reader: &mut WireReader<'_>,
+        unread: &mut WireBytes<'_>,
     ) -> Result<PrefixConditionSnapshot, PackDecodeFault> {
-        match self.primitives.wire.read_tag(reader)?.0 {
+        match self.primitives.wire.read_tag(unread)?.0 {
             0_u8 => Ok(PrefixConditionSnapshot::Always),
             1_u8 => Ok(PrefixConditionSnapshot::All(
                 self.primitives
                     .wire
-                    .read_vec(reader, |cur| self.dec_atom(cur))?,
+                    .read_vec(unread, |cur| self.dec_atom(cur))?,
             )),
             2_u8 => Ok(PrefixConditionSnapshot::Tree(
-                self.dec_expr(reader, WireDepth(0_u8))?,
+                self.dec_expr(unread, WireDepth(0_u8))?,
             )),
             _ => Err(PackDecodeFault::InvalidPayload),
         }
     }
 
-    fn enc_tree_pattern(&self, writer: &mut WireWriter, pat: &TreePatternSnapshot) {
+    fn enc_tree_pattern(&self, encoded: &mut WireOwnedBytes, pat: &TreePatternSnapshot) {
         let operators = &self.primitives.operators;
         let wire = &self.primitives.wire;
-        wire.write_slice(writer, &pat.reg_nodes, |buf, item| {
+        wire.write_slice(encoded, &pat.reg_nodes, |buf, item| {
             self.enc_node_check(buf, item);
         });
-        wire.write_slice(writer, &pat.axis_specs, |buf, axis| {
+        wire.write_slice(encoded, &pat.axis_specs, |buf, axis| {
             self.enc_axis_dir(buf, axis.axis_dir);
             self.enc_node_check(buf, &axis.domain_check);
             operators.enc_exists_mark(buf, axis.exists_mark);
         });
-        wire.write_slice(writer, &pat.pattern_guards, |buf, guard| match *guard {
+        wire.write_slice(encoded, &pat.pattern_guards, |buf, guard| match *guard {
             PatternGuardSnapshot::RegNe(lhs, rhs) => {
                 wire.write_tag(buf, WireTag(0_u8));
                 wire.write_u8(buf, WireU8(lhs.0));
@@ -521,17 +521,17 @@ impl<
                 wire.write_i64(buf, WireI64(lit.0));
             }
         });
-        wire.write_slice(writer, &pat.witness_checks, |buf, item| {
+        wire.write_slice(encoded, &pat.witness_checks, |buf, item| {
             self.enc_check(buf, item);
         });
-        wire.write_slice(writer, &pat.count_specs, |buf, spec| {
+        wire.write_slice(encoded, &pat.count_specs, |buf, spec| {
             self.enc_node_check(buf, &spec.child_check);
             wire.write_slice(buf, &spec.child_ordinals, |inner, ord| {
                 operators.enc_comparator(inner, ord.op);
                 wire.write_u32(inner, WireU32(ord.ordinal.0));
             });
         });
-        wire.write_slice(writer, &pat.anchor_plans, |buf, plan| {
+        wire.write_slice(encoded, &pat.anchor_plans, |buf, plan| {
             wire.write_u8(buf, WireU8(plan.anchor_reg.0));
             wire.write_slice(buf, &plan.hop_ops, |inner, hop| match *hop {
                 HopOpSnapshot::ToParent { from, target } => {
@@ -558,32 +558,32 @@ impl<
             });
             wire.write_u8(buf, WireU8(plan.weight.0));
         });
-        wire.write_slice(writer, &pat.emitted_regs, |buf, reg| {
+        wire.write_slice(encoded, &pat.emitted_regs, |buf, reg| {
             wire.write_u8(buf, WireU8(reg.0));
         });
-        self.enc_words(writer, &pat.demands.upstream_text_kinds);
-        self.enc_words(writer, &pat.demands.upstream_text_fields);
-        self.enc_words(writer, &pat.demands.rhs_text_kinds);
-        self.enc_words(writer, &pat.demands.rhs_text_fields);
-        operators.enc_presence(writer, pat.demands.upstream_all_spans);
-        operators.enc_presence(writer, pat.demands.rhs_all_spans);
+        self.enc_words(encoded, &pat.demands.upstream_text_kinds);
+        self.enc_words(encoded, &pat.demands.upstream_text_fields);
+        self.enc_words(encoded, &pat.demands.rhs_text_kinds);
+        self.enc_words(encoded, &pat.demands.rhs_text_fields);
+        operators.enc_presence(encoded, pat.demands.upstream_all_spans);
+        operators.enc_presence(encoded, pat.demands.rhs_all_spans);
     }
 
     fn dec_tree_pattern(
         &self,
-        reader: &mut WireReader<'_>,
+        unread: &mut WireBytes<'_>,
     ) -> Result<TreePatternSnapshot, PackDecodeFault> {
         let operators = &self.primitives.operators;
         let wire = &self.primitives.wire;
-        let reg_nodes = wire.read_vec(reader, |cur| self.dec_node_check(cur))?;
-        let axis_specs = wire.read_vec(reader, |cur| {
+        let reg_nodes = wire.read_vec(unread, |cur| self.dec_node_check(cur))?;
+        let axis_specs = wire.read_vec(unread, |cur| {
             Ok(PatternAxisSpecSnapshot {
                 axis_dir: self.dec_axis_dir(cur)?,
                 domain_check: self.dec_node_check(cur)?,
                 exists_mark: operators.dec_exists_mark(cur)?,
             })
         })?;
-        let pattern_guards = wire.read_vec(reader, |cur| match wire.read_tag(cur)?.0 {
+        let pattern_guards = wire.read_vec(unread, |cur| match wire.read_tag(cur)?.0 {
             0_u8 => Ok(PatternGuardSnapshot::RegNe(
                 PatternRegIndex(wire.read_u8(cur)?.0),
                 PatternRegIndex(wire.read_u8(cur)?.0),
@@ -606,8 +606,8 @@ impl<
             )),
             _ => Err(PackDecodeFault::InvalidPayload),
         })?;
-        let witness_checks = wire.read_vec(reader, |cur| self.dec_check(cur))?;
-        let count_specs = wire.read_vec(reader, |cur| {
+        let witness_checks = wire.read_vec(unread, |cur| self.dec_check(cur))?;
+        let count_specs = wire.read_vec(unread, |cur| {
             Ok(ChildCountSpecSnapshot {
                 child_check: self.dec_node_check(cur)?,
                 child_ordinals: wire.read_vec(cur, |inner| {
@@ -618,7 +618,7 @@ impl<
                 })?,
             })
         })?;
-        let anchor_plans = wire.read_vec(reader, |cur| {
+        let anchor_plans = wire.read_vec(unread, |cur| {
             Ok(AnchorPlanSnapshot {
                 anchor_reg: PatternRegIndex(wire.read_u8(cur)?.0),
                 hop_ops: wire.read_vec(cur, |inner| match wire.read_tag(inner)?.0 {
@@ -645,14 +645,14 @@ impl<
             })
         })?;
         let emitted_regs =
-            wire.read_vec(reader, |cur| Ok(PatternRegIndex(wire.read_u8(cur)?.0)))?;
+            wire.read_vec(unread, |cur| Ok(PatternRegIndex(wire.read_u8(cur)?.0)))?;
         let demands = PatternDemandSnapshot {
-            upstream_text_kinds: self.dec_words(reader)?,
-            upstream_text_fields: self.dec_words(reader)?,
-            rhs_text_kinds: self.dec_words(reader)?,
-            rhs_text_fields: self.dec_words(reader)?,
-            upstream_all_spans: operators.dec_presence(reader)?,
-            rhs_all_spans: operators.dec_presence(reader)?,
+            upstream_text_kinds: self.dec_words(unread)?,
+            upstream_text_fields: self.dec_words(unread)?,
+            rhs_text_kinds: self.dec_words(unread)?,
+            rhs_text_fields: self.dec_words(unread)?,
+            upstream_all_spans: operators.dec_presence(unread)?,
+            rhs_all_spans: operators.dec_presence(unread)?,
         };
         Ok(TreePatternSnapshot {
             reg_nodes,

@@ -1,7 +1,7 @@
 //! Ordered shape pool encoding.
 use super::super::super::types::PackDecodeFault;
 use super::super::pack_wire::service::{PackWire as _, PackWireService};
-use super::super::pack_wire::types::{WireBytes, WireWriter};
+use super::super::pack_wire::types::{WireBytes, WireOwnedBytes};
 use super::service::{OperatorCodec as _, OperatorCodecService, PackRelations};
 use ryo_relations::{CatalogService, Relation};
 use ryo_table::Count;
@@ -11,8 +11,8 @@ use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
 fn retains_empty_and_populated_shapes_in_pool_order() {
     let kit = instrumentation::Off;
     let wire = PackWireService::new(kit);
-    let encoder = OperatorCodecService::new(wire.clone(), CatalogService, kit);
-    let mut writer = WireWriter::default();
+    let codec = OperatorCodecService::new(wire.clone(), CatalogService, kit);
+    let mut encoded = WireOwnedBytes::default();
     let shapes = [
         Shape::from(Vec::new()),
         Shape::from(vec![ShapeColumn {
@@ -20,14 +20,14 @@ fn retains_empty_and_populated_shapes_in_pool_order() {
             kind: CellKind::Node,
         }]),
     ];
-    encoder.enc_shapes(&mut writer, &shapes);
-    assert_eq!(writer.bytes.0, [2, 0, 1, 2, b'i', b'd', 0]);
-    let mut reader = wire.reader_new(WireBytes(&writer.bytes.0));
+    codec.enc_shapes(&mut encoded, &shapes);
+    assert_eq!(encoded.0, [2, 0, 1, 2, b'i', b'd', 0]);
+    let mut unread = WireBytes(&encoded.0);
     let actual = wire
-        .read_vec(&mut reader, |cur| encoder.dec_shape(cur))
+        .read_vec(&mut unread, |cur| codec.dec_shape(cur))
         .expect("shape pool");
     assert_eq!(actual, shapes);
-    assert_eq!(wire.finish_reader(&reader), Ok(()));
+    assert_eq!(wire.check_exhausted(unread), Ok(()));
 }
 
 /// Keep all canonical assignments and admit one extra decode-only alias.
@@ -50,9 +50,9 @@ fn rejects_an_extra_ordinal_for_an_existing_relation() {
     let kit = instrumentation::Off;
     let wire = PackWireService::new(kit);
     let codec = OperatorCodecService::new(wire.clone(), ExtraAlias, kit);
-    let mut reader = wire.reader_new(WireBytes(&[0xff, 0xff, 0x03]));
+    let mut unread = WireBytes(&[0xff, 0xff, 0x03]);
     assert_eq!(
-        codec.dec_relation(&mut reader),
+        codec.dec_relation(&mut unread),
         Err(PackDecodeFault::InvalidDomain)
     );
 }

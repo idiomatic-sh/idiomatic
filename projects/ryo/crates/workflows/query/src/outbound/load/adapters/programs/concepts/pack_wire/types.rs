@@ -1,9 +1,5 @@
 //! Typed wrappers for compact binary wire encoding and fail-closed decoding.
 
-/// Byte offset cursor inside [`WireReader`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct WireOffset(pub(crate) usize);
-
 /// Current recursion nesting depth for tree decoders.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct WireDepth(pub(crate) u8);
@@ -40,11 +36,11 @@ pub(crate) struct WireI128(pub(crate) i128);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct WireLen(pub(crate) usize);
 
-/// Borrowed byte slice to write onto the wire.
+/// Borrowed payload bytes. Decoding consumes the slice from the front.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct WireBytes<'a>(pub(crate) &'a [u8]);
 
-/// Owned byte vector decoded from the wire.
+/// Owned bytes of an encoded payload or a decoded byte string.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct WireOwnedBytes(pub(crate) Vec<u8>);
 
@@ -55,19 +51,3 @@ pub(crate) struct WireStr<'a>(pub(crate) &'a str);
 /// Owned UTF-8 string decoded from the wire.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct WireString(pub(crate) String);
-
-/// Append-only binary buffer accumulating an encoded `.ryopack` payload.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct WireWriter {
-    /// Accumulated payload bytes.
-    pub(crate) bytes: WireOwnedBytes,
-}
-
-/// Bounds-checked binary cursor decoding a `.ryopack` payload.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct WireReader<'a> {
-    /// Full payload slice.
-    pub(crate) bytes: WireBytes<'a>,
-    /// Current read cursor offset.
-    pub(crate) pos: WireOffset,
-}

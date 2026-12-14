@@ -1,106 +1,108 @@
 //! Unit proofs for [`super::service`] wire encoding, bounds checking, and fail-closed decoding.
 use super::service::{PackWire as _, PackWireService};
 
-use super::types::{WireBytes, WireI64, WireI128, WireStr, WireU16, WireU32, WireU64, WireWriter};
+use super::types::{
+    WireBytes, WireI64, WireI128, WireOwnedBytes, WireStr, WireU16, WireU32, WireU64,
+};
 use crate::outbound::load::adapters::programs::types::PackDecodeFault;
 
 #[test]
 fn wire_primitives_round_trip_and_reject_truncation_overflow_and_trailing_bytes() {
     let wire = PackWireService::new(instrumentation::Off);
-    let mut writer = WireWriter::default();
-    wire.write_u16(&mut writer, WireU16(0xBEEF_u16));
-    wire.write_u32(&mut writer, WireU32(0x1234_5678_u32));
-    wire.write_u64(&mut writer, WireU64(u64::MAX));
-    wire.write_u64_fixed(&mut writer, WireU64(0xDEAD_BEEF_CAFE_BABE_u64));
-    wire.write_i64(&mut writer, WireI64(i64::MIN));
-    wire.write_i64(&mut writer, WireI64(i64::MAX));
-    wire.write_i128(&mut writer, WireI128(i128::MIN));
-    wire.write_bytes(&mut writer, WireBytes(b"\x00\xff"));
-    wire.write_str(&mut writer, WireStr("hello-wire"));
-    wire.write_slice(&mut writer, &[1_u32, 2_u32, 3_u32], |buf, &val| {
+    let mut encoded = WireOwnedBytes::default();
+    wire.write_u16(&mut encoded, WireU16(0xBEEF_u16));
+    wire.write_u32(&mut encoded, WireU32(0x1234_5678_u32));
+    wire.write_u64(&mut encoded, WireU64(u64::MAX));
+    wire.write_u64_fixed(&mut encoded, WireU64(0xDEAD_BEEF_CAFE_BABE_u64));
+    wire.write_i64(&mut encoded, WireI64(i64::MIN));
+    wire.write_i64(&mut encoded, WireI64(i64::MAX));
+    wire.write_i128(&mut encoded, WireI128(i128::MIN));
+    wire.write_bytes(&mut encoded, WireBytes(b"\x00\xff"));
+    wire.write_str(&mut encoded, WireStr("hello-wire"));
+    wire.write_slice(&mut encoded, &[1_u32, 2_u32, 3_u32], |buf, &val| {
         wire.write_u32(buf, WireU32(val));
     });
 
-    let mut reader = wire.reader_new(WireBytes(&writer.bytes.0));
+    let mut unread = WireBytes(&encoded.0);
     assert_eq!(
-        wire.read_u16(&mut reader).expect("u16"),
+        wire.read_u16(&mut unread).expect("u16"),
         WireU16(0xBEEF_u16)
     );
     assert_eq!(
-        wire.read_u32(&mut reader).expect("u32"),
+        wire.read_u32(&mut unread).expect("u32"),
         WireU32(0x1234_5678_u32)
     );
-    assert_eq!(wire.read_u64(&mut reader).expect("u64"), WireU64(u64::MAX));
+    assert_eq!(wire.read_u64(&mut unread).expect("u64"), WireU64(u64::MAX));
     assert_eq!(
-        wire.read_u64_fixed(&mut reader).expect("u64_fixed"),
+        wire.read_u64_fixed(&mut unread).expect("u64_fixed"),
         WireU64(0xDEAD_BEEF_CAFE_BABE_u64)
     );
     assert_eq!(
-        wire.read_i64(&mut reader).expect("i64 min"),
+        wire.read_i64(&mut unread).expect("i64 min"),
         WireI64(i64::MIN)
     );
     assert_eq!(
-        wire.read_i64(&mut reader).expect("i64 max"),
+        wire.read_i64(&mut unread).expect("i64 max"),
         WireI64(i64::MAX)
     );
     assert_eq!(
-        wire.read_i128(&mut reader).expect("i128 min"),
+        wire.read_i128(&mut unread).expect("i128 min"),
         WireI128(i128::MIN)
     );
-    assert_eq!(wire.read_bytes(&mut reader).expect("bytes").0, b"\x00\xff");
+    assert_eq!(wire.read_bytes(&mut unread).expect("bytes").0, b"\x00\xff");
     assert_eq!(
-        wire.read_string(&mut reader).expect("string").0,
+        wire.read_string(&mut unread).expect("string").0,
         "hello-wire"
     );
     let list = wire
-        .read_vec(&mut reader, |cur| wire.read_u32(cur).map(|val| val.0))
+        .read_vec(&mut unread, |cur| wire.read_u32(cur).map(|val| val.0))
         .expect("vec");
     assert_eq!(list, vec![1_u32, 2_u32, 3_u32]);
-    wire.finish_reader(&reader).expect("no trailing bytes");
+    wire.check_exhausted(unread).expect("no trailing bytes");
 
     // Trailing byte must fail.
-    let mut extra = writer.bytes.0;
+    let mut extra = encoded.0;
     extra.push(0_u8);
-    let mut extra_reader = wire.reader_new(WireBytes(&extra));
-    let _first = wire.read_u16(&mut extra_reader).expect("u16");
+    let mut trailing = WireBytes(&extra);
+    let _first = wire.read_u16(&mut trailing).expect("u16");
     assert_eq!(
-        wire.finish_reader(&extra_reader).unwrap_err(),
+        wire.check_exhausted(trailing).unwrap_err(),
         PackDecodeFault::InvalidPayload
     );
 
     // Forged huge length prefix must fail without OOM.
-    let mut forged = WireWriter::default();
+    let mut forged = WireOwnedBytes::default();
     wire.write_u64(&mut forged, WireU64(u64::MAX));
-    let mut forged_reader = wire.reader_new(WireBytes(&forged.bytes.0));
+    let mut oversized = WireBytes(&forged.0);
     assert_eq!(
-        wire.read_vec(&mut forged_reader, |cur| wire.read_u32(cur))
+        wire.read_vec(&mut oversized, |cur| wire.read_u32(cur))
             .unwrap_err(),
         PackDecodeFault::InvalidPayload
     );
 
     // Invalid UTF-8 bytes must fail.
-    let mut bad_utf8 = WireWriter::default();
+    let mut bad_utf8 = WireOwnedBytes::default();
     wire.write_bytes(&mut bad_utf8, WireBytes(&[0xFF_u8, 0xFE_u8]));
-    let mut utf8_reader = wire.reader_new(WireBytes(&bad_utf8.bytes.0));
+    let mut invalid_text = WireBytes(&bad_utf8.0);
     assert_eq!(
-        wire.read_string(&mut utf8_reader).unwrap_err(),
+        wire.read_string(&mut invalid_text).unwrap_err(),
         PackDecodeFault::InvalidPayload
     );
 
     // Non-canonical varint (redundant trailing zero byte) must fail.
-    let mut non_canonical = wire.reader_new(WireBytes(&[0x80_u8, 0x00_u8]));
+    let mut non_canonical = WireBytes(&[0x80_u8, 0x00_u8]);
     assert_eq!(
         wire.read_u64(&mut non_canonical).unwrap_err(),
         PackDecodeFault::InvalidPayload
     );
 
     // Forged multi-byte element count exceeding actual payload fails cleanly without OOM.
-    let mut amplified = WireWriter::default();
+    let mut amplified = WireOwnedBytes::default();
     wire.write_u64(&mut amplified, WireU64(2_000_u64));
-    amplified.bytes.0.resize(2_048_usize, 0_u8);
-    let mut amp_reader = wire.reader_new(WireBytes(&amplified.bytes.0));
+    amplified.0.resize(2_048_usize, 0_u8);
+    let mut truncated = WireBytes(&amplified.0);
     assert_eq!(
-        wire.read_vec(&mut amp_reader, |cur| wire.read_i128(cur))
+        wire.read_vec(&mut truncated, |cur| wire.read_i128(cur))
             .unwrap_err(),
         PackDecodeFault::InvalidPayload
     );
@@ -109,14 +111,27 @@ fn wire_primitives_round_trip_and_reject_truncation_overflow_and_trailing_bytes(
 #[test]
 fn starts_a_payload_with_the_complete_length_prefixed_pool() {
     let kit = instrumentation::recording::Recorder::default();
-    let encoder = PackWireService::new(kit.clone());
+    let codec = PackWireService::new(kit.clone());
     let pool = [0xA5_u8; 128];
-    let writer = encoder.writer_with_bytes(WireBytes(&pool));
-    assert_eq!(
-        writer.bytes.0.split_at(2),
-        (&[0x80_u8, 1][..], pool.as_slice())
-    );
+    let encoded = codec.writer_with_bytes(WireBytes(&pool));
+    assert_eq!(encoded.0.split_at(2), (&[0x80_u8, 1][..], pool.as_slice()));
     let snapshot = kit.snapshot().expect("completed byte pool span");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_query::outbound::load::adapters::programs::concepts::pack_wire::service::writer_with_bytes"];
     assert_eq!(point.calls, 1_u64);
+}
+
+#[test]
+fn fixed_fields_consume_exactly_their_width_or_leave_truncated_bytes_intact() {
+    let wire = PackWireService::new(instrumentation::Off);
+    let mut unread = WireBytes(&[1, 2, 3, 4, 5, 6, 7, 8, 0xab, 0xcd]);
+    assert_eq!(
+        wire.read_u64_fixed(&mut unread),
+        Ok(WireU64(0x0807_0605_0403_0201))
+    );
+    assert_eq!(unread, WireBytes(&[0xab, 0xcd]));
+    assert_eq!(
+        wire.read_u64_fixed(&mut unread),
+        Err(PackDecodeFault::InvalidPayload)
+    );
+    assert_eq!(unread, WireBytes(&[0xab, 0xcd]));
 }
