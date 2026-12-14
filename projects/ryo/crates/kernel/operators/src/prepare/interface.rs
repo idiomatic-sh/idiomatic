@@ -27,7 +27,7 @@
 /// ```
 ///
 /// ```compile_fail,E0603
-/// use ryo_operators::kernels::types::BoundOperation;
+/// use ryo_operators::kernels::concepts::recipe::types::BoundOperation;
 /// ```
 ///
 /// ```compile_fail,E0046

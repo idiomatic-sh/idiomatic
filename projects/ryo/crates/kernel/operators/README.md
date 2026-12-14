@@ -1,29 +1,17 @@
 # idiomatic-sh-ryo-operators
 
-Typed relational calls, their schemas and worker-local query execution.
+Ryo uses this catalog of relational operators to resolve query names, check output schemas and prepare calls that workers can execute.
 
-## Domains
+## Public API
 
-### compare
+```rust
+use ryo_operators::{
+    OperatorCatalog, OperatorCatalogService, OperatorItems, OperatorLookup, OperatorName,
+};
 
-Compare typed expressions and bound row values.
-
-### kernels
-
-Execute prepared relational operators against table readers and writers.
-
-### operator_catalog
-
-Resolve operators, arguments and output schemas.
-
-### prepare
-
-Prepare an operator graph and its storage requirements.
-
-### run
-
-Run the graph with worker-local buffers and the caller’s store.
-
-### stops
-
-Resolve the graph nodes required for a requested result.
+let catalog = OperatorCatalogService::new(OperatorItems::all(), instrumentation::Off);
+assert!(matches!(
+    catalog.find("join".into()),
+    OperatorLookup::Named(OperatorName::Join)
+));
+```

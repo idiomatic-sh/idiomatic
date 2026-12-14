@@ -1,21 +1,15 @@
 # idiomatic-sh-ryo-table
 
-What a table is, in logical words only: its columns, their kinds, its rows, its cells.
+This crate defines table shapes, row keys and the reader and writer interfaces that let Ryo operators work with different storage implementations.
 
-## Domains
+## Public API
 
-### row_key
+```rust
+use ryo_table::{CellWord, row_key::service::from_cells};
+use std::collections::HashSet;
 
-A row key holds short rows inline and supports lookup by a borrowed word slice.
-
-### row_lookup
-
-A column index lends each key's row ordinals in source order and returns its buffers to the worker for reuse.
-
-### store_factory
-
-A store factory opens the job's store on each worker.
-
-### table
-
-Readers, cursors, writers and fillers use shared shapes, logical cell words, row keys and word translations.
+let cells = [CellWord::from(3_u64), CellWord::from(7_u64)];
+let mut seen = HashSet::new();
+seen.insert(from_cells(&cells));
+assert!(seen.contains(cells.as_slice()));
+```

@@ -1,17 +1,14 @@
 # idiomatic-sh-ryo-engine
 
-Pure in-memory query execution VM combining file screening, per-file scanning, and cross-file evaluation for Ryo.
+Ryo’s in-memory engine screens files, scans each candidate and combines results across files. Callers can control memory use by supplying a budget that the engine checks before each cross-file rule.
 
-## Domains
+## Public API
 
-### cross_file
+```rust
+use ryo_engine::{BudgetCheck, RuleBudget, UnboundedBudget};
+use ryo_operators::RuleOrdinal;
 
-Cross-file handover transfer, project population joining, repeat memoization, cell budgeting, and repository-wide rule evaluation.
-
-### scan
-
-Per-file relation filling, host table binding, screening pass orchestration, answer publication, and partial-completeness propagation.
-
-### screen
-
-Content-level prerequisite clauses, witness program compilation, fixed-cost ordering, exact-certificate proofs, and per-file witness evaluation.
+let budget = UnboundedBudget::new(instrumentation::Off);
+let first_rule = RuleOrdinal::from(0_u32);
+assert_eq!(budget.check(first_rule).unwrap(), BudgetCheck::Fits);
+```

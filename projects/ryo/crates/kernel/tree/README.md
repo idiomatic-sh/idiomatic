@@ -1,25 +1,20 @@
 # idiomatic-sh-ryo-tree
 
-Store and query the syntax of one parsed file. A worker can read a finished tree and reuse the same storage for its next parser pass.
+This crate stores the syntax tree of a parsed file and indexes its source locations. Workers can traverse the tree and turn byte offsets into line and column numbers for diagnostics.
 
-## Domains
+## Public API
 
-### locate
+```rust
+use ryo_tree::{Locate, LocateService, Place};
 
-Translate byte offsets to one-based line and character positions in a single source file.
-
-### numbering
-
-Assign preorder positions and sibling ordinals while the parser emits nodes and tokens.
-
-### tree_read
-
-Read element structure and cached posting lists from a finished file.
-
-### tree_text
-
-Borrow decoded spellings, scalar properties, embedded segments and parser diagnostics.
-
-### tree_write
-
-Record parser events into reusable columns and publish a finished syntax tree.
+let mut locator = LocateService::new(instrumentation::Off);
+let source = b"first\nsecond";
+let place = locator.place_of(source.as_slice().into(), 6.into());
+assert_eq!(
+    place,
+    Place::At {
+        line: 2.into(),
+        column: 1.into()
+    }
+);
+```

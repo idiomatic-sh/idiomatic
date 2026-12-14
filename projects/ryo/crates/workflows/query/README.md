@@ -1,21 +1,24 @@
 # idiomatic-sh-ryo-query
 
-Runs RyoQL query requests (`QueryUseCase`) and tabular `query run` evaluations (`RowsUseCase`) over repository corpora using the pure in-memory `ryo_engine` and explicit outbound ports.
+This workflow selects repository files, runs RyoQL queries over them and turns engine results into findings or table rows. It gives callers a shared way to filter paths and limit the rows they keep.
 
-## Domains
+## Public API
 
-### admit
+```rust
+use ryo_language::FilePath;
+use ryo_query::outbound::path_globs::factory::globset;
+use ryo_query::{Glob, GlobPathOrdinal, GlobSchema, PathGlobsPort, SortedPaths};
 
-Validates request host relations, parameter bindings, language admission, and load refusals.
+let paths = SortedPaths::from(vec![
+    FilePath::from("README.md".to_owned()),
+    FilePath::from("src/lib.rs".to_owned()),
+]);
+let filters = globset(instrumentation::Off);
+let pattern = Glob::try_from(GlobSchema("src/*.rs".to_owned())).unwrap();
+let include = filters.compile(&[pattern]).unwrap();
+let exclude = filters.compile(&[]).unwrap();
+let mut selected = Vec::new();
+filters.select(&paths, &[&include], &exclude, &mut selected);
 
-### answer_codec
-
-Encodes and decodes cached scope payloads and derives deterministic scope and file keys.
-
-### decode
-
-Decodes engine `RuleAnswer` rows into public cells, skips, unknowns, and tabular projections.
-
-### route
-
-Merges repository overlays, partitions files into balanced shards, and normalizes hosted rows.
+assert_eq!(selected, vec![GlobPathOrdinal(1)]);
+```

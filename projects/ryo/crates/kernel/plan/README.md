@@ -1,29 +1,20 @@
 # idiomatic-sh-ryo-plan
 
-Lower checked RyoQL rule packs into per-rule plans, cuts, merged logical programs, and typed judgments.
+This crate turns checked RyoQL rules into query plans. It maps each rule’s steps to nodes in a shared program so several rules can reuse the same computation.
 
-## Domains
+## Public API
 
-### expansion
+```rust
+use ryo_operators::{PlanNodeId, StepNumber};
+use ryo_plan::{
+    BindingNumber,
+    lower::service::{node, step_nodes},
+};
 
-Expand parsed RyoQL rules and fragments into hash-consed operator steps and reader adjacency.
-
-### kind_check
-
-Verify syntax-tree kind comparisons and patterns against the linked language vocabularies.
-
-### lower
-
-Orchestrate pack lowering, per-rule splitting, logical program merging, and query judgment.
-
-### partition
-
-Compute each rule's file-local or cross-file cut, crossing columns, keys, bounds, and file slice.
-
-### passes
-
-Mark expanded steps with semijoin, count, axis, and filtered-probe optimizations.
-
-### typing
-
-Validate column kinds, scopes, closed vocabularies, and literal patterns during query judgment.
+let first = BindingNumber(0.into());
+let second = BindingNumber(1.into());
+let shared = PlanNodeId::from(0);
+let nodes = step_nodes([(first, vec![shared]), (second, vec![shared])].into());
+let start = StepNumber::from(0_usize);
+assert_eq!(node(&nodes, first, start), node(&nodes, second, start));
+```

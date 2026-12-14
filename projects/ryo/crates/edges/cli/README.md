@@ -1,3 +1,26 @@
 # idiomatic-sh-ryo
 
-The `ryo` command line: `query run` and `query validate` over all nine linked language providers, with one output format selected by `--format`.
+The `ryo` command lets developers validate RyoQL queries and run them against a repository from a shell. Rust callers can capture the same output and exit status in memory.
+
+## Public API
+
+```rust
+use ryo_cli::resources::{CliRunner, CommandLine};
+use ryo_language::RootPath;
+use ryo_query::WorkerCount;
+use std::process::ExitCode;
+
+let runner = CliRunner::new(
+    RootPath::from(".".to_owned()),
+    WorkerCount::from(1_u32),
+    instrumentation::Off,
+);
+let query = r#"let files = select path from "filesystem.file";
+emit files subject "path" key("path");"#;
+let args = ["ryo", "query", "validate", "--text", query];
+let (status, output) =
+    runner.run_captured(CommandLine(args.into_iter().map(Into::into).collect()));
+
+assert_eq!(status, ExitCode::SUCCESS);
+assert!(!output.is_empty());
+```

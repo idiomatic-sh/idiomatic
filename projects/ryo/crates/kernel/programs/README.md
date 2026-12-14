@@ -1,13 +1,19 @@
 # idiomatic-sh-ryo-programs
 
-Load compatible rule packs into shared immutable plans and bind selected rules once per language before worker spread.
+This crate prepares compatible rules together and binds them to each language. Workers inherit the same symbol dictionary so they can interpret values in shared plans consistently.
 
-## Domains
+## Public API
 
-### bind
+```rust
+use ryo_programs::{absent_word, programs, symbols};
+use ryo_symbols::{Dictionaries, DictionaryFactory, FrozenDictionary, Intern, freeze};
 
-Bind one compatible load and language into a merged prepared program, per-binding file reads, and interned crossing keys.
+let factory = DictionaryFactory::new(instrumentation::Off);
+let mut words = factory.layer(&FrozenDictionary::default());
+let empty = b"".as_slice().into();
+let absent = words.reserve(empty);
+let loaded = programs(freeze(words), absent, vec![], vec![]);
 
-### load
-
-Parse compatible module catalogs once, lower rule packs, prepare each rule's own plan, and compute admission and coverage.
+let mut worker = factory.seeded(symbols(&loaded));
+assert_ne!(worker.intern(empty), absent_word(&loaded));
+```
