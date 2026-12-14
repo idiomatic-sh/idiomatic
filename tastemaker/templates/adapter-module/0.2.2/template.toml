@@ -4,6 +4,9 @@ content = '''
 //! The {{ port }} port, implemented with {{ implementation }}.
 
 mod adapter;
+{%- if (scaffold | default(false)) and subconcept is defined %}
+mod concepts;
+{%- endif %}
 pub(crate) mod factory;
 {%- if present["writer"] | default(false) %}
 mod writer;

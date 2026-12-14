@@ -6,8 +6,8 @@ specs = [
 conditions = { has-service = { description = "A service implementation owns its construction and proof.", rule = { rule = "service-present", include = ["service.rs"] } } }
 templates = [
   { alias = "component-construction", template = "idiomatic.arch/component-constructor@0.1.0", file = "factory.rs", count = { when = { condition = "has-service" }, then = 1, else = 0 }, description = "Each service has one constructor. Data alone requires none." },
-  { template = "concepts-module", file = "concepts.rs", count = { min = 0 }, description = "Declares the concept's private sub-concepts under `concepts/`." },
-  { template = "subconcept-module", file = "concepts/{subconcept:dir}.rs", count = { min = 0 }, description = "A sub-concept declares its role modules." },
+  { template = "idiomatic.arch/concepts-module@0.1.0", file = "concepts.rs", count = { min = 0 }, description = "Declares the concept's private sub-concepts under `concepts/`." },
+  { template = "idiomatic.arch/subconcept-module@0.1.0", file = "concepts/{subconcept:dir}.rs", count = { min = 0 }, description = "A sub-concept declares its role modules." },
   { alias = "service", template = "idiomatic.arch/service@0.1.2", file = "service.rs", count = { min = 0 }, description = "A service implementing the consumer’s contract over injected ports." },
   { alias = "service-test", template = "idiomatic.arch/service-test@0.1.2", file = "service_test.rs", count = { when = { condition = "has-service" }, then = 1, else = 0 }, params = { kind = "domain" }, description = "Proof of the concept's service role." },
   { template = "types", file = "types.rs", count = { min = 0 }, description = "Named domain data, scalar wrappers and their conversions." },

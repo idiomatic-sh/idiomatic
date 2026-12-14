@@ -15,7 +15,7 @@ templates = [
   { template = "use-cases", file = "src/inbound/use_cases.rs", count = { min = 0 }, imports = { default = "deny", allow = ["use-case-module"] }, description = "The list of the core's use cases, one public module each." },
   { template = "use-case-module", file = "src/inbound/use_cases/{use-case:dir}.rs", count = { min = 0 }, description = "One use case's module file, beside the use case part." },
   { template = "domain-concepts", file = "src/domain.rs", count = { min = 0 }, description = "The list of the core's domain concepts, one module each." },
-  { alias = "concept-module", template = "idiomatic.arch/part-module@0.1.0", file = "src/domain/{concept:dir}.rs", count = { min = 0 }, description = "One domain concept's module file, beside the concept part." },
+  { template = "idiomatic.arch/concept-module@0.1.0", file = "src/domain/{concept:dir}.rs", count = { min = 0 }, description = "One domain concept's module file, beside the concept part." },
   { template = "outbound", file = "src/outbound.rs", count = { min = 0 }, imports = { default = "deny", allow = ["port-module"] }, description = "The list of the core's outbound ports, one private module each." },
   { template = "port-module", file = "src/outbound/{port:dir}.rs", count = { min = 0 }, description = "One port's module file, beside the port part." },
 ]

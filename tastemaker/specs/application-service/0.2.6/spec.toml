@@ -12,8 +12,8 @@ templates = [
   { template = "idiomatic.arch/errors@0.1.0", file = "errors.rs", count = { min = 0 }, params = { kind = "concept" }, description = "Failures owned by this operation." },
   { template = "idiomatic.arch/constants@0.1.0", file = "constants.rs", count = { min = 0 }, description = "Constants of this operation." },
   { template = "fixtures", file = "fixtures.rs", count = { min = 0 }, description = "Shared test data for the operation. Tests with inline inputs omit this file." },
-  { alias = "concepts-module", template = "idiomatic.arch/part-module@0.1.0", file = "concepts.rs", count = { min = 0 }, description = "Declares private sub-concepts of this operation." },
-  { alias = "subconcept-module", template = "idiomatic.arch/part-module@0.1.0", file = "concepts/{subconcept:dir}.rs", count = { min = 0 }, description = "Module file of one private sub-concept." },
+  { template = "idiomatic.arch/concepts-module@0.1.0", file = "concepts.rs", count = { min = 0 }, description = "Declares private sub-concepts of this operation." },
+  { template = "idiomatic.arch/subconcept-module@0.1.0", file = "concepts/{subconcept:dir}.rs", count = { min = 0 }, description = "Module file of one private sub-concept." },
 ]
 rules = [
   { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["*.rs", "fixtures/**/*.rs", "concepts/*.rs"], exclude = ["factory.rs"], description = "Fill each required Rust slot in this role." },

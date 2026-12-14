@@ -1,32 +1,26 @@
-description = "The module beside a flat domain concept."
-why = "Expose only this concept's present contract roles. Service implementations stay private behind a crate-visible factory."
+description = "The module beside a nested domain subconcept."
+why = "Expose only this subconcept's present contract roles. Service implementations stay private behind a crate-visible factory."
 content = '''
-//! The `{{ concept }}` concept.
+//! The `{{ subconcept }}` subconcept.
 {%- if scaffold | default(false) %}
-{%- if present["collections"] | default(false) or collection is defined %}
-pub(crate) mod collections;
-{%- endif %}
-{%- if present["concepts-module"] | default(false) or subconcept is defined %}
-pub(crate) mod concepts;
-{%- endif %}
 {%- if present.constants | default(false) %}
 pub(crate) mod constants;
 {%- endif %}
 {%- if present.errors | default(false) %}
-pub mod errors;
+pub(crate) mod errors;
 {%- endif %}
 {%- if present.interface | default(false) or present.service | default(false) %}
-pub mod interface;
+pub(crate) mod interface;
 {%- endif %}
 {%- if present.schema | default(false) %}
-pub mod schema;
+pub(crate) mod schema;
 {%- endif %}
 {%- if present.service | default(false) %}
 pub(crate) mod factory;
 mod service;
 {%- endif %}
 {%- if present.types | default(false) %}
-pub mod types;
+pub(crate) mod types;
 {%- endif %}
 {%- if present["constants-test"] | default(false) %}
 #[cfg(test)]
@@ -56,21 +50,21 @@ mod types_test;
 '''
 
 [params]
-concept = { type = "identifier", description = "The flat concept named by the module file." }
+subconcept = { type = "identifier", description = "The nested concept named by the module file." }
 
 [given]
-file = 'src/prism.rs'
-params = { concept = 'prism' }
+file = 'concepts/prism.rs'
+params = { subconcept = 'prism' }
 
 [[scenarios]]
-id = "authored-concept"
-scenario = "Authored visibility and role selection stay with the concept."
-given.files.'src/prism.rs' = '''
-//! A data-only concept.
+id = "authored-subconcept"
+scenario = "Authored visibility and role selection stay with the subconcept."
+given.files.'concepts/prism.rs' = '''
+//! A data-only subconcept.
 pub(crate) mod types;
 '''
 
 [[scenarios]]
-id = "missing-concept"
-scenario = "The module beside a placed concept is required."
-then.findings = [{ rule = "#count", path = "." }]
+id = "missing-subconcept"
+scenario = "The module beside a placed subconcept is required."
+then.findings = [{ rule = "#count", path = "tastemaker.toml" }]

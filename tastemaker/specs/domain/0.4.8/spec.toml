@@ -6,7 +6,7 @@ specs = [
   { spec = "idiomatic.arch/concept@0.3.10", include = ["src/{concept}"], description = "Each concept contributes its own named responsibilities." },
 ]
 templates = [
-  { template = "concept-module", file = "src/{concept:dir}.rs", description = "The concept declares its role modules." },
+  { template = "idiomatic.arch/concept-module@0.1.0", file = "src/{concept:dir}.rs", description = "The concept declares its role modules." },
 ]
 rules = [
   { rule = "idiomatic.arch/domain-service-module@0.1.1", include = ["src/*.rs", "src/*/service.rs", "src/*/interface.rs", "src/*/concepts/*.rs", "src/*/concepts/*/service.rs", "src/*/concepts/*/interface.rs"], description = "Each service declares its contract and constructor beside the private implementation." },

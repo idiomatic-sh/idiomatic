@@ -22,8 +22,7 @@ let valid-dom-conv = project(from=dom-conv, columns=["path"]);
 
 let dom-sub-files = capture(from=all-src, path="rel", pattern="domain/{concept}/concepts/{sub}/{file}", captures=["concept", "sub", "file"]);
 let valid-dom-sub-roles = select path from dom-sub-files where glob_any(file, "{factory.rs,interface.rs,interface_test.rs,service.rs,service_test.rs,types.rs,types_test.rs,schema.rs,schema_test.rs,errors.rs,errors_test.rs,constants.rs,constants_test.rs}");
-let dom-sub-conv = capture(from=all-src, path="rel", pattern="domain/{concept}/concepts/{sub}/types/conversions.rs", captures=["concept", "sub"]);
-let valid-dom-sub-conv = project(from=dom-sub-conv, columns=["path"]);
+let valid-sub-conv = select path from all-src where glob_any(rel, "{domain/*,application/*,outbound/*/adapters/*}/concepts/*/types/conversions.rs");
 let dom-sub-beneath = capture(from=all-src, path="rel", pattern="domain/{concept}/concepts/{sub}/{*rest}", captures=["concept", "sub", "rest"]);
 let dom-sub-dirs = project(from=dom-sub-beneath, columns=["prefix", "concept", "sub"]);
 let dom-sub-shells = capture(from=all-src, path="rel", pattern="domain/{concept}/concepts/{sub}.rs", captures=["concept", "sub"]);
@@ -126,7 +125,7 @@ let u1 = union(left=roots, right=valid-dom-shells);
 let u2 = union(left=u1, right=valid-dom-roles);
 let u3 = union(left=u2, right=valid-dom-conv);
 let u4 = union(left=u3, right=valid-dom-sub-roles);
-let u5 = union(left=u4, right=valid-dom-sub-conv);
+let u5 = union(left=u4, right=valid-sub-conv);
 let u6 = union(left=u5, right=valid-dom-sub-shells);
 let u7 = union(left=u6, right=valid-dom-concepts-shells);
 let u8 = union(left=u7, right=valid-dom-coll-items);
@@ -186,6 +185,9 @@ given.files.'src/domain/tables/concepts/packed_words.rs' = ''
 given.files.'src/domain/tables/concepts/packed_words/types.rs' = ''
 given.files.'src/domain/tables/concepts/packed_words/service.rs' = ''
 given.files.'src/domain/tables/concepts/packed_words/service_test.rs' = ''
+given.files.'src/domain/tables/concepts/packed_words/types/conversions.rs' = ''
+given.files.'src/application/pack/concepts/width/types/conversions.rs' = ''
+given.files.'src/outbound/clock/adapters/system/concepts/epoch/types/conversions.rs' = ''
 given.files.'src/outbound.rs' = ''
 given.files.'src/outbound/clock.rs' = ''
 given.files.'src/outbound/clock/interface.rs' = ''
@@ -210,6 +212,8 @@ given.files.'src/domain/tables/service.rs' = ''
 given.files.'src/domain/tables/stores.rs' = ''
 given.files.'src/domain/tables/stores/value.rs' = ''
 given.files.'src/domain/tables/helper.rs' = ''
+given.files.'src/application/pack/concepts/width/types/helper.rs' = ''
+given.files.'src/outbound/clock/adapters/system/types/conversions.rs' = ''
 given.files.'src/domain/tables/concepts.rs' = ''
 given.files.'src/domain/tables/concepts/packed_words.rs' = ''
 given.files.'src/domain/tables/concepts/packed_words/service.rs' = ''
@@ -220,6 +224,8 @@ then.findings = [
   { path = "src/domain/tables/stores.rs" },
   { path = "src/domain/tables/stores/value.rs" },
   { path = "src/domain/tables/helper.rs" },
+  { path = "src/application/pack/concepts/width/types/helper.rs" },
+  { path = "src/outbound/clock/adapters/system/types/conversions.rs" },
   { path = "src/domain/tables/concepts/packed_words/concepts.rs" },
   { path = "src/domain/tables/concepts/packed_words/concepts/deep.rs" },
   { path = "src/domain/tables/concepts/packed_words/concepts/deep/service.rs" },

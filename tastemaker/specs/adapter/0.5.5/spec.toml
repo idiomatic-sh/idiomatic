@@ -16,8 +16,8 @@ templates = [
   { template = "idiomatic.arch/errors@0.1.0", file = "errors.rs", count = { min = 0 }, params = { kind = "adapter" }, description = "Adapter errors." },
   { template = "idiomatic.arch/schemas@0.1.0", file = "schemas.rs", count = { min = 0 }, params = { kind = "adapter" }, description = "External wire shapes and checked TryFrom/From conversions." },
   { template = "idiomatic.arch/schemas-test@0.1.0", file = "schemas_test.rs", count = { min = 0 }, params = { kind = "adapter" }, description = "Plain #[test] proofs for schemas.rs." },
-  { alias = "concepts-module", template = "idiomatic.arch/part-module@0.1.0", file = "concepts.rs", count = { min = 0 }, description = "Declares adapter-private sub-concepts." },
-  { alias = "subconcept-module", template = "idiomatic.arch/part-module@0.1.0", file = "concepts/{subconcept:dir}.rs", count = { min = 0 }, description = "Module file of one adapter-private sub-concept." },
+  { template = "idiomatic.arch/concepts-module@0.1.0", file = "concepts.rs", count = { min = 0 }, description = "Declares adapter-private sub-concepts." },
+  { template = "idiomatic.arch/subconcept-module@0.1.0", file = "concepts/{subconcept:dir}.rs", count = { min = 0 }, description = "Module file of one adapter-private sub-concept." },
 ]
 rules = [
   { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["*.rs", "fixtures/**/*.rs", "concepts/*.rs"], exclude = ["factory.rs"], description = "Report each missing Rust input in files owned by this role." },

@@ -3,6 +3,9 @@ why = "Callers use the local factory and the operation interface. The implementa
 content = '''
 //! The `{{ application }}` operation.
 {% if scaffold | default(false) %}
+{%- if subconcept is defined %}
+mod concepts;
+{%- endif %}
 pub(crate) mod factory;
 pub(crate) mod interface;
 mod service;

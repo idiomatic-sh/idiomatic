@@ -23,4 +23,4 @@ given.files.'concepts.rs' = 'pub(crate) mod hues; pub(crate) mod textures;'
 [[scenarios]]
 id = 'missing-list'
 scenario = 'The subconcept list is absent.'
-then.findings = [{ rule = "concepts-module#count", path = "." }]
+then.findings = [{ rule = "concepts-module#count", path = "tastemaker.toml" }]
