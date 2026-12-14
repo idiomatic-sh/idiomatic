@@ -55,7 +55,11 @@ fn subject(input: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    let readers = crate::factory::build_readers(QuietKit);
+    let readers = crate::factory::build_readers(
+        QuietKit,
+        crate::domain::file_view::factory::new(QuietKit, ryo_language::CellsService),
+        crate::domain::model::service::ModelService::new(QuietKit),
+    );
     check(&super::factory::new(QuietKit, readers));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

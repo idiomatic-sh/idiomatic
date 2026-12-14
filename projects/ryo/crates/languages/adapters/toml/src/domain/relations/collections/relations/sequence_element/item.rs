@@ -1,34 +1,42 @@
 //! The `sequence_element` relation of the language: every value of an array, and every member of an array of tables, in its place:
 //! the two spellings of a sequence give the same rows.
 
-use crate::domain::file_view::types::{FileViews, TomlFile};
-use crate::domain::walked_documents::interface::WalkedDocuments as _;
-use crate::domain::walked_documents::service::WalkedDocumentsService;
-use crate::domain::walked_values::interface::WalkedValues as _;
-use crate::domain::walked_values::service::WalkedValuesService;
+use crate::domain::file_view::types::TomlFile;
+use crate::domain::walked_documents::interface::WalkedDocumentsServicePort;
+use crate::domain::walked_values::interface::WalkedValuesServicePort;
 use ryo_language::SequenceElement;
 use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// The filler of the `sequence_element` relation, which reads its rows from a file's tree.
-pub(super) struct SequenceElementItem<I> {
+pub(super) struct SequenceElementItem<I, D, W> {
     /// Measuring kit bound once for this worker.
     instruments: I,
+    /// Selected by the provider.
+    values: W,
+    /// Selected by the provider.
+    walked: D,
 }
 
-impl<I> SequenceElementItem<I> {
-    /// Bind the measuring kit selected by the provider.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+impl<I, D, W> SequenceElementItem<I, D, W> {
+    /// Bind the collaborators selected by the provider.
+    pub(super) const fn new(instruments: I, values: W, walked: D) -> Self {
+        Self {
+            instruments,
+            values,
+            walked,
+        }
     }
 }
 
-impl<I> FillItem for SequenceElementItem<I>
+impl<I, D, W> FillItem for SequenceElementItem<I, D, W>
 where
     I: Instruments,
+    W: WalkedValuesServicePort<I>,
+    D: WalkedDocumentsServicePort<I>,
 {
     type Instruments = I;
     type Relation = SequenceElement;
-    type File<'a> = TomlFile<'a, FileViews<I>, I>;
+    type File<'a> = TomlFile<'a, I>;
 
     ryo_language::fills! {
         method SequenceElementItem, self, kit = &self.instruments;
@@ -37,8 +45,8 @@ where
             words: &mut Dictionary<I>,
             rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
         ) {
-            let document = WalkedDocumentsService.modelled(file);
-            WalkedValuesService::new(kit).sequence_element_rows(document, words, rows);
+            let document = self.walked.modelled(file);
+            self.values.sequence_element_rows(document, words, rows);
         }
     }
 }

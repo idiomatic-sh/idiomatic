@@ -23,15 +23,18 @@ use ryo_language::{Count, FileTreeWriter, Offset, TreeWrite as _, WalkError};
 
 /// The `toml_parser` syntax adapter.
 #[derive(Debug)]
-pub(super) struct SyntaxTomlParserAdapter<I, S> {
+pub(super) struct SyntaxTomlParserAdapter<I, S, V> {
     /// Parser passes bound to the provider kit and source reader.
     passes: TomlPasses<I, S>,
+    /// Token decoder storage selected for this worker.
+    view: V,
 }
 
-impl<I, S> SyntaxTomlParserAdapter<I, S> {
+impl<I, S, V> SyntaxTomlParserAdapter<I, S, V> {
     /// Bind the parser inputs selected by the provider.
-    pub(super) const fn new(instruments: I, source: S) -> Self {
+    pub(super) const fn new(instruments: I, view: V, source: S) -> Self {
         Self {
+            view,
             passes: TomlPasses {
                 instruments,
                 source,
@@ -40,8 +43,11 @@ impl<I, S> SyntaxTomlParserAdapter<I, S> {
     }
 }
 
-impl<I: ryo_language::Instruments, S: ryo_language::Trees + Send + Sync> SyntaxOutboundPort<I>
-    for SyntaxTomlParserAdapter<I, S>
+impl<
+    I: ryo_language::Instruments,
+    S: ryo_language::Trees + Send + Sync,
+    V: crate::domain::file_view::interface::FileViewServicePort<I>,
+> SyntaxOutboundPort<I> for SyntaxTomlParserAdapter<I, S, V>
 {
     fn read(
         &self,
@@ -64,7 +70,7 @@ impl<I: ryo_language::Instruments, S: ryo_language::Trees + Send + Sync> SyntaxO
             Offset::from(0_u32),
         );
         let parsed = self.passes.parse_events(
-            Numbered::new(builder, decodings, &mut scratch.numbered_open),
+            Numbered::new(&self.view, builder, decodings, &mut scratch.numbered_open),
             text,
             &mut scratch.writer_open,
             &mut scratch.held,

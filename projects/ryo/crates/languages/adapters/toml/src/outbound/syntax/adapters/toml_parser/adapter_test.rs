@@ -3,6 +3,10 @@
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
+use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::types::{
+    DecodedSlice, Decodings, TomlFile, TomlScratch, TomlSyntax, WrittenSlice,
+};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{kind_name, kind_of, kinds};
 use crate::domain::syntax::types::Kind;
@@ -282,7 +286,13 @@ fn differences(mine: &Shape, theirs: &Shape, path: &str) -> Option<String> {
 /// must say it is refused, with a piece of text it could not read or a diagnostic.
 fn against(bytes: &[u8], dump: &str) -> Option<String> {
     let tree = tree_of(
-        &crate::factory::build_syntax(crate::fixtures::contract::QuietKit),
+        &crate::factory::build_syntax(
+            crate::fixtures::contract::QuietKit,
+            crate::domain::file_view::factory::new(
+                crate::fixtures::contract::QuietKit,
+                ryo_language::CellsService,
+            ),
+        ),
         bytes,
     );
     if dump.starts_with("refused") {
@@ -336,7 +346,13 @@ fn subject(given: Input) -> Result<Value, Failure> {
     match given {
         Given::Diagnostics(bytes) => {
             let tree = tree_of(
-                &crate::factory::build_syntax(crate::fixtures::contract::QuietKit),
+                &crate::factory::build_syntax(
+                    crate::fixtures::contract::QuietKit,
+                    crate::domain::file_view::factory::new(
+                        crate::fixtures::contract::QuietKit,
+                        ryo_language::CellsService,
+                    ),
+                ),
                 bytes,
             );
             Ok(Cow::Owned(
@@ -345,7 +361,13 @@ fn subject(given: Input) -> Result<Value, Failure> {
         }
         Given::Tree(text) => {
             let shown = elements_of(
-                &crate::factory::build_syntax(crate::fixtures::contract::QuietKit),
+                &crate::factory::build_syntax(
+                    crate::fixtures::contract::QuietKit,
+                    crate::domain::file_view::factory::new(
+                        crate::fixtures::contract::QuietKit,
+                        ryo_language::CellsService,
+                    ),
+                ),
                 text,
             )
             .iter()
@@ -410,9 +432,22 @@ impl ryo_language::Instruments for PrefixLog {
 fn check_source_reader() {
     use ryo_language::{SourceTextService, TreesService};
 
-    let plain = parse_with(TreesService);
+    let recording =
+        crate::domain::file_view::factory::new(PrefixLog::default(), ryo_language::CellsService);
+    let plain = parse_with(TreesService, recording.clone());
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = CountedTokens {
+        inner: recording,
+        calls: Arc::clone(&calls),
+    };
+    let observed = parse_with(TreesService, counted);
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert_eq!(observed.element_count(), plain.element_count());
     let log = PrefixLog::default();
-    let measured = parse_with(SourceTextService::owned(log.clone()));
+    let measured = parse_with(
+        SourceTextService::owned(log.clone()),
+        crate::domain::file_view::factory::new(PrefixLog::default(), ryo_language::CellsService),
+    );
     assert_eq!(log.0.load(Ordering::Relaxed), 1);
     assert!(usize::from(plain.element_count()) > 1);
     assert_eq!(plain.element_count(), measured.element_count());
@@ -425,24 +460,98 @@ fn check_source_reader() {
     }
 }
 
+/// Track parser writes while preserving the decoded text and its source span.
+#[derive(Clone)]
+struct CountedTokens<T> {
+    inner: T,
+    calls: Arc<AtomicUsize>,
+}
+
+impl<T: FileViewServicePort<PrefixLog>> FileViewServicePort<PrefixLog> for CountedTokens<T> {
+    fn kind(&self, syntax: &TomlSyntax<'_, PrefixLog>, at: Position) -> Kind {
+        self.inner.kind(syntax, at)
+    }
+    fn children<'f>(&self, syntax: &TomlSyntax<'f, PrefixLog>, at: Position) -> &'f [Position] {
+        self.inner.children(syntax, at)
+    }
+    fn parent(&self, syntax: &TomlSyntax<'_, PrefixLog>, at: Position) -> Position {
+        self.inner.parent(syntax, at)
+    }
+    fn between<'f>(
+        &self,
+        syntax: &TomlSyntax<'f, PrefixLog>,
+        start: ryo_language::Offset,
+        end: ryo_language::Offset,
+    ) -> WrittenSlice<'f> {
+        self.inner.between(syntax, start, end)
+    }
+    fn written<'f>(&self, syntax: &TomlSyntax<'f, PrefixLog>, at: Position) -> WrittenSlice<'f> {
+        self.inner.written(syntax, at)
+    }
+    fn decoded<'f>(
+        &self,
+        syntax: &TomlSyntax<'f, PrefixLog>,
+        at: Position,
+    ) -> Option<DecodedSlice<'f>> {
+        self.inner.decoded(syntax, at)
+    }
+    fn span_at(&self, syntax: &TomlSyntax<'_, PrefixLog>, at: Position) -> ryo_language::ByteSpan {
+        self.inner.span_at(syntax, at)
+    }
+    fn node_cell(&self, syntax: &TomlSyntax<'_, PrefixLog>, at: Position) -> ryo_language::NodeId {
+        self.inner.node_cell(syntax, at)
+    }
+    fn word(
+        &self,
+        words: &mut ryo_language::Dictionary<PrefixLog>,
+        text: ryo_language::NameText<'_>,
+    ) -> ryo_language::Symbol {
+        self.inner.word(words, text)
+    }
+    fn open<'f>(
+        &self,
+        writer: &'f mut ryo_language::FileTreeWriter<'_, PrefixLog>,
+        request: &ryo_language::WalkRequest<'f>,
+        scratch: &'f mut TomlScratch,
+    ) -> TomlFile<'f, PrefixLog> {
+        self.inner.open(writer, request, scratch)
+    }
+
+    fn record(
+        &self,
+        decodings: &mut Decodings,
+        start: ryo_language::Offset,
+        end: ryo_language::Offset,
+        text: DecodedSlice<'_>,
+    ) {
+        let _previous = self.calls.fetch_add(1, Ordering::Relaxed);
+        self.inner.record(decodings, start, end, text);
+    }
+}
+
 /// Parse the same nonempty document with a separately observed parser kit.
-fn parse_with(reader: impl ryo_language::Trees + Send + Sync) -> FileTree<PrefixLog> {
-    use crate::domain::file_view::types::{Decodings, ParserScratch};
+fn parse_with(
+    reader: impl ryo_language::Trees + Send + Sync,
+    recording: impl FileViewServicePort<PrefixLog>,
+) -> FileTree<PrefixLog> {
+    use crate::domain::file_view::types::ParserScratch;
     use crate::outbound::syntax::{interface::SyntaxOutboundPort as _, types::SyntaxSource};
     use ryo_language::{Count, FileTreeFactory, FileTrees as _, finished, writer};
 
     let parser = PrefixLog::default();
-    let adapter = super::factory::new(parser.clone(), reader);
+    let adapter = super::factory::new(parser.clone(), recording, reader);
     let mut tree = FileTreeFactory::new(parser.clone()).empty();
     let mut sink = writer(&mut tree, Count::from(64_usize));
+    let mut decodings = Decodings::default();
     adapter
         .read(
             SyntaxSource(b"[package]\nname = \"demo\"\n"),
-            &mut Decodings::default(),
+            &mut decodings,
             &mut ParserScratch::default(),
             &mut sink,
         )
         .expect("valid TOML");
+    assert_eq!(decodings.text.0, "demo");
     let _finished = finished(&mut sink);
     assert_eq!(parser.0.load(Ordering::Relaxed), 0);
     tree
@@ -450,7 +559,13 @@ fn parse_with(reader: impl ryo_language::Trees + Send + Sync) -> FileTree<Prefix
 
 /// The recursion limit applies to nested values. A flat key can have more parts.
 fn check_depth_boundaries() {
-    let adapter = crate::factory::build_syntax(crate::fixtures::contract::QuietKit);
+    let adapter = crate::factory::build_syntax(
+        crate::fixtures::contract::QuietKit,
+        crate::domain::file_view::factory::new(
+            crate::fixtures::contract::QuietKit,
+            ryo_language::CellsService,
+        ),
+    );
     let dotted = format!("{}'leaf' = true", "part.".repeat(82));
     let items = elements_of(&adapter, &dotted);
     assert_eq!(
@@ -493,6 +608,10 @@ fn succeeds() {
     check_source_reader();
     check(&crate::factory::build_syntax(
         crate::fixtures::contract::QuietKit,
+        crate::domain::file_view::factory::new(
+            crate::fixtures::contract::QuietKit,
+            ryo_language::CellsService,
+        ),
     ));
     run(CASES, Word::Succeeds, subject);
 }

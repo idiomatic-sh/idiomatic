@@ -10,7 +10,7 @@ use crate::domain::key_slots::{
 use ryo_language::{CountName, Instruments, MeasurementCount, PointName};
 
 /// Resets the model without releasing reusable capacity.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct ModelService<I> {
     /// Instruments selected when linking this provider.
     instruments: I,

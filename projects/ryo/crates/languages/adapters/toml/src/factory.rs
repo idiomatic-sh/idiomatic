@@ -1,19 +1,22 @@
 //! Link or register this provider with caller-supplied dependencies.
 
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TomlScratch;
 use crate::inbound::use_cases::walk::{self, readers::fills};
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::Instruments;
 
 /// Bind the parser and its UTF-8 source reader to the provider's kit.
-pub(crate) fn build_syntax<I>(instruments: I) -> impl SyntaxOutboundPort<I>
+pub(crate) fn build_syntax<I>(
+    instruments: I,
+    view: impl FileViewServicePort<I>,
+) -> impl SyntaxOutboundPort<I>
 where
     I: Instruments,
 {
     crate::outbound::syntax::adapters::toml_parser::factory::new(
         instruments.clone(),
+        view,
         ryo_language::SourceTextService::owned(instruments),
     )
 }
@@ -35,18 +38,41 @@ where
 /// Bind every reader to the worker's measuring kit.
 pub(crate) fn build_readers<I>(
     instruments: I,
+    view: impl FileViewServicePort<I>,
+    model: impl crate::domain::model::interface::Model + Clone + Send + Sync + 'static,
 ) -> impl fills::interface::RelationReadersServicePort<I>
 where
     I: Instruments,
 {
     use crate::domain::relations::collections::relations;
+    let documents = crate::domain::documents::factory::new(instruments.clone(), view.clone());
+    let walked = crate::domain::walked_documents::factory::new(
+        instruments.clone(),
+        view.clone(),
+        documents,
+        crate::domain::key_slots::service::KeySlotsService,
+        model,
+    );
+    let values = crate::domain::walked_values::factory::new(
+        instruments.clone(),
+        view.clone(),
+        walked.clone(),
+    );
     fills::interface::Readers {
-        comment: relations::comment::factory::new(instruments.clone()),
-        entry: relations::entry::factory::new(instruments.clone()),
-        mapping: relations::mapping::factory::new(instruments.clone()),
-        sequence_element: relations::sequence_element::factory::new(instruments.clone()),
-        source_location: relations::source_location::factory::new(instruments.clone()),
-        string_literal: relations::string_literal::factory::new(instruments.clone()),
+        comment: relations::comment::factory::new(instruments.clone(), view.clone()),
+        entry: relations::entry::factory::new(instruments.clone(), values.clone(), walked.clone()),
+        mapping: relations::mapping::factory::new(
+            instruments.clone(),
+            walked.clone(),
+            view.clone(),
+        ),
+        sequence_element: relations::sequence_element::factory::new(
+            instruments.clone(),
+            values.clone(),
+            walked,
+        ),
+        source_location: relations::source_location::factory::new(instruments.clone(), view),
+        string_literal: relations::string_literal::factory::new(instruments.clone(), values),
         syntax_error: relations::syntax_error::factory::new(instruments),
     }
 }
@@ -59,11 +85,13 @@ pub(crate) fn build_worker<I>(
 where
     I: Instruments,
 {
-    let readers = build_readers(instruments.clone());
+    let views =
+        crate::domain::file_view::factory::new(instruments.clone(), ryo_language::CellsService);
+    let model = crate::domain::model::service::ModelService::new(instruments.clone());
+    let readers = build_readers(instruments.clone(), views.clone(), model.clone());
     let fills = fills::factory::new(instruments.clone(), readers);
-    let syntax = build_syntax(instruments.clone());
-    let views = FileViewService.opener(instruments.clone());
-    walk::factory::new(instruments, syntax, language, views, fills)
+    let syntax = build_syntax(instruments.clone(), views.clone());
+    walk::factory::new(instruments, syntax, language, views, model, fills)
 }
 
 /// Bind the project use case for both linking and registration.

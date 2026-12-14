@@ -1,32 +1,16 @@
 //! Unit cases for `DocumentsService`.
 
-use super::interface::Documents as _;
-use super::service::DocumentsService;
+use super::interface::DocumentsServicePort;
 use super::types::Keyness;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
+use crate::fixtures::contract::QuietKit;
 
-/// Exercise an individual key or a complete document.
-#[derive(Clone, Copy, Debug)]
-enum Scenario {
-    /// Whether a token belongs to the key.
-    Key(Kind),
-    /// A refused table followed by an accepted array member.
-    Blocks,
-}
-/// Independently expected classification or resolved owner/entry pairs.
-#[derive(Debug, PartialEq, Eq)]
-enum Answer {
-    /// Classification of the given syntax kind.
-    Key(Keyness),
-    /// Table and pair positions.
-    Pairs(std::borrow::Cow<'static, [(u32, u32)]>),
-}
-/// The document scenario under test.
-type Input = Scenario;
-/// The expected classification or resolved owner list.
-type Value = Answer;
+/// The key token under test.
+type Input = Kind;
+/// Expected classification.
+type Value = Keyness;
 /// Infallible unit test.
 type Failure = ();
 
@@ -35,45 +19,67 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("unquoted_key_is_a_key_part"),
         word: Word::Succeeds,
-        input: || Input::Key(Kind::Token(Token::UnquotedKey)),
-        expect: Expect::Value(Value::Key(Keyness::Part)),
+        input: || Kind::Token(Token::UnquotedKey),
+        expect: Expect::Value(Keyness::Part),
     },
     Case {
         name: CaseName("basic_string_is_a_key_part"),
         word: Word::Succeeds,
-        input: || Input::Key(Kind::Token(Token::BasicString)),
-        expect: Expect::Value(Value::Key(Keyness::Part)),
+        input: || Kind::Token(Token::BasicString),
+        expect: Expect::Value(Keyness::Part),
     },
     Case {
         name: CaseName("multiline_string_is_not_a_key_part"),
         word: Word::Succeeds,
-        input: || Input::Key(Kind::Token(Token::MlBasicString)),
-        expect: Expect::Value(Value::Key(Keyness::Other)),
-    },
-    Case {
-        name: CaseName("refused_header_hides_its_entries_until_an_accepted_header"),
-        word: Word::Succeeds,
-        input: || Input::Blocks,
-        expect: Expect::Value(Value::Pairs(std::borrow::Cow::Borrowed(&[(0, 1), (4, 5)]))),
+        input: || Kind::Token(Token::MlBasicString),
+        expect: Expect::Value(Keyness::Other),
     },
 ];
 
 /// Classify one key or collect a document's resolved entries.
 fn subject(kind: Input) -> Value {
-    match kind {
-        Input::Key(of) => Value::Key(DocumentsService.keyness(of)),
-        Input::Blocks => document_blocks(),
-    }
+    let service = super::factory::new(
+        QuietKit,
+        crate::domain::file_view::factory::new(QuietKit, ryo_language::CellsService),
+    );
+    service.keyness(kind)
 }
 
 #[test]
 fn succeeds() {
+    check(
+        &super::factory::new(
+            QuietKit,
+            crate::domain::file_view::factory::new(QuietKit, ryo_language::CellsService),
+        ),
+        QuietKit,
+    );
+    let point = ryo_replay::PointProbe::new(
+        "ryo_toml::domain::documents::service::DocumentReader.visit_document",
+    );
+    point
+        .verify_once(|| {
+            check(
+                &super::factory::new(
+                    point.worker(),
+                    crate::domain::file_view::factory::new(
+                        point.worker(),
+                        ryo_language::CellsService,
+                    ),
+                ),
+                point.storage(),
+            );
+        })
+        .expect("one visit");
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 /// Header refusal suppresses its own entries until the next accepted header.
-fn document_blocks() -> Value {
-    use super::{interface::VisitDocument as _, types::Header};
+fn check<I>(service: &impl DocumentsServicePort<I>, storage: I)
+where
+    I: ryo_language::Instruments,
+{
+    use super::types::Header;
     use crate::domain::file_view::types::{Decodings, TomlSyntax};
     use crate::domain::nodes::types::Node;
     use crate::domain::syntax::{
@@ -81,9 +87,7 @@ fn document_blocks() -> Value {
         types::Field,
     };
     use ryo_language::{ByteSlice, Count, FileId, Offset, Position, TreeWrite as _};
-    let mut file = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-        crate::fixtures::contract::QuietKit,
-    ));
+    let mut file = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(storage));
     let mut writer = ryo_language::writer(&mut file, Count::from(32_usize));
     let zero = Offset::from(0_u32);
     let empty = field_bits(Field::None);
@@ -104,17 +108,21 @@ fn document_blocks() -> Value {
         text: ByteSlice::from(&b""[..]),
     };
     let mut pairs = Vec::new();
-    DocumentsService
-        .reader(&crate::fixtures::contract::QuietKit)
-        .visit_document(
-            &syntax,
-            Position::from(0_u32),
-            &mut pairs,
-            |_, header| match header {
-                Header::Table(_) => None,
-                Header::Member(at) => Some(at),
-            },
-            |seen, owner, at| seen.push((u32::from(owner), u32::from(at))),
-        );
-    Value::Pairs(std::borrow::Cow::Owned(pairs))
+    assert_eq!(
+        service.keyness(Kind::Token(Token::BasicString)),
+        Keyness::Part
+    );
+    let expected = vec![(0_u32, 1_u32), (4, 5)];
+    assert_ne!(pairs, expected);
+    service.visit_document(
+        &syntax,
+        Position::from(0_u32),
+        &mut pairs,
+        |_, header| match header {
+            Header::Table(_) => None,
+            Header::Member(at) => Some(at),
+        },
+        |seen, owner, at| seen.push((u32::from(owner), u32::from(at))),
+    );
+    assert_eq!(pairs, expected);
 }

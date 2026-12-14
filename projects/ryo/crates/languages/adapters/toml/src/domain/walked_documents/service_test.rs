@@ -1,12 +1,10 @@
 //! Unit cases for `WalkedDocumentsService`.
 
-use super::interface::WalkedDocuments as _;
-use super::service::WalkedDocumentsService;
+use super::interface::WalkedDocumentsServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::{DecodedSlice, Decodings, TomlSyntax};
 use crate::domain::file_view::{
-    interface::FileView as _,
-    service::FileViewService,
+    interface::FileViewServicePort as _,
     types::{Modelled, TomlFile},
 };
 use crate::domain::model::types::{Readability, TomlModel};
@@ -14,7 +12,13 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::types::Token;
+use crate::domain::{documents, file_view, key_slots, model};
+use crate::fixtures::contract::QuietKit;
 use ryo_language::{ByteSlice, Count, FileId, Offset, TreeWrite as _, ValueKind};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 /// A one-key source, its value token, end offset and parser-provided decodings.
 type Input = (&'static [u8], Token, u32, Decodings);
@@ -42,7 +46,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || {
             let mut decodings = Decodings::default();
-            FileViewService.record(
+            file_view::factory::new(QuietKit, ryo_language::CellsService).record(
                 &mut decodings,
                 Offset::from(4_u32),
                 Offset::from(6_u32),
@@ -56,9 +60,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Build one key-value tree with the same token and decoding contract as the parser.
 fn subject((text, token, end, decodings): Input) -> Value {
-    let mut file_tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-        crate::fixtures::contract::QuietKit,
-    ));
+    let mut file_tree =
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut writer = ryo_language::writer(&mut file_tree, Count::from(32_usize));
     writer.enter_node(
         kind_bits(Kind::Node(Node::Toml)),
@@ -104,32 +107,37 @@ fn subject((text, token, end, decodings): Input) -> Value {
         decodings: &decodings,
     };
     let mut model = TomlModel::default();
-    let views = CountedReader {
-        reader: FileViewService.opener(crate::fixtures::contract::QuietKit),
-        calls: std::cell::Cell::new(0),
-    };
+    let view = file_view::factory::new(QuietKit, ryo_language::CellsService);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let reader = super::factory::new(
+        QuietKit,
+        view.clone(),
+        documents::factory::new(QuietKit, view.clone()),
+        key_slots::service::KeySlotsService,
+        CountedReset {
+            calls: Arc::clone(&calls),
+            model: model::service::ModelService::new(QuietKit),
+        },
+    );
     let mut file = TomlFile {
-        views: &views,
         syntax,
         modelled: Modelled::Waiting,
         line_starts: &mut Vec::new(),
         model: &mut model,
     };
-    assert_eq!(views.calls.get(), 0);
-    let _first = WalkedDocumentsService.modelled(&mut file);
-    assert_eq!(views.calls.get(), 1);
-    let _again = WalkedDocumentsService.modelled(&mut file);
-    assert_eq!(views.calls.get(), 1);
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    let _first = reader.modelled(&mut file);
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    let _again = reader.modelled(&mut file);
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
     (
         model.mappings.len(),
         model.entries.len(),
         model.elements.len(),
         model.entries.first().map(|entry| {
-            assert_eq!(FileViewService.written(&syntax, entry.occurrence).0, "a");
+            assert_eq!(view.written(&syntax, entry.occurrence).0, "a");
             assert_eq!(
-                entry
-                    .value
-                    .map(|at| FileViewService.written(&syntax, at).0.as_bytes()),
+                entry.value.map(|at| view.written(&syntax, at).0.as_bytes()),
                 text.get(4..)
             );
             (entry.kind, entry.readability)
@@ -137,22 +145,95 @@ fn subject((text, token, end, decodings): Input) -> Value {
     )
 }
 
+/// Compare key text and the complete set of entries for a single assignment.
+fn check<I>(service: &impl WalkedDocumentsServicePort<I>, storage: I)
+where
+    I: ryo_language::Instruments,
+{
+    use crate::domain::key_slots::types::KeyText;
+    use crate::domain::model::types::EntryFact;
+    use crate::outbound::syntax::{interface::SyntaxOutboundPort as _, types::SyntaxSource};
+    use ryo_language::{Integer, Position};
+    let view = file_view::factory::new(storage.clone(), ryo_language::CellsService);
+    let syntax = crate::factory::build_syntax(storage.clone(), view.clone());
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(storage));
+    let mut writer = ryo_language::writer(&mut tree, Count::from(32_usize));
+    let mut scratch = file_view::types::TomlScratch::default();
+    let source = b"a=1";
+    syntax
+        .read(
+            SyntaxSource(source),
+            &mut scratch.decodings,
+            &mut scratch.parser,
+            &mut writer,
+        )
+        .expect("parse assignment");
+    let request = ryo_language::WalkRequest {
+        path: ryo_language::SourcePath::from("a.toml"),
+        file: FileId::from(0_u32),
+        source: ByteSlice::from(source.as_slice()),
+        fields: ryo_language::FieldRequest::Wanted,
+    };
+    let mut file = view.open(&mut writer, &request, &mut scratch);
+    let key = Position::from(3_u32);
+    assert_eq!(file.modelled, Modelled::Waiting);
+    assert_eq!(service.key_text(&file.syntax, key), KeyText("a"));
+    assert_eq!(file.modelled, Modelled::Waiting);
+    let expected = vec![EntryFact {
+        occurrence: key,
+        kind: ValueKind::Integer,
+        owner: Position::from(0_u32),
+        ordinal: Integer::from(0_i64),
+        value: Some(Position::from(5_u32)),
+        readability: Readability::Readable,
+    }];
+    assert_eq!(service.modelled(&mut file).model.entries, expected);
+    assert_eq!(file.modelled, Modelled::Done);
+    assert_eq!(service.modelled(&mut file).model.entries, expected);
+}
+
 #[test]
 fn succeeds() {
+    let view = file_view::factory::new(QuietKit, ryo_language::CellsService);
+    check(
+        &super::factory::new(
+            QuietKit,
+            view.clone(),
+            documents::factory::new(QuietKit, view),
+            key_slots::service::KeySlotsService,
+            model::service::ModelService::new(QuietKit),
+        ),
+        QuietKit,
+    );
+    let point =
+        ryo_replay::PointProbe::new("ryo_toml::domain::walked_documents::service::FileViews.build");
+    let measured_view = file_view::factory::new(point.storage(), ryo_language::CellsService);
+    point
+        .verify_once(|| {
+            check(
+                &super::factory::new(
+                    point.worker(),
+                    measured_view.clone(),
+                    documents::factory::new(point.storage(), measured_view),
+                    key_slots::service::KeySlotsService,
+                    model::service::ModelService::new(point.storage()),
+                ),
+                point.storage(),
+            );
+        })
+        .expect("only the first demand builds the document");
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
-/// Delegates to the production reader and observes whether repeat fills use the cache.
-struct CountedReader<R> {
-    reader: R,
-    calls: std::cell::Cell<usize>,
+/// Observe the injected reset on the first model demand.
+#[derive(Clone)]
+struct CountedReset<M> {
+    model: M,
+    calls: Arc<AtomicUsize>,
 }
-
-impl<R: crate::domain::walked_documents::interface::BuildDocument>
-    crate::domain::walked_documents::interface::BuildDocument for CountedReader<R>
-{
-    fn build(&self, tree: &TomlSyntax<'_, impl ryo_language::Instruments>, model: &mut TomlModel) {
-        self.calls.set(self.calls.get() + 1);
-        self.reader.build(tree, model);
+impl<M: model::interface::Model> model::interface::Model for CountedReset<M> {
+    fn clear(&self, model: &mut TomlModel) {
+        let _previous = self.calls.fetch_add(1, Ordering::Relaxed);
+        self.model.clear(model);
     }
 }

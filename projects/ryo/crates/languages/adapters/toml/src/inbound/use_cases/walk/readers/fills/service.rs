@@ -1,7 +1,7 @@
 //! Dispatch each demand through the typed reader selected for this worker.
 
 use super::interface::{FillsServicePort, RelationReadersServicePort};
-use crate::domain::file_view::types::{FileViews, TomlFile};
+use crate::domain::file_view::types::TomlFile;
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, Fill, FillDispatch as _, Instruments, PointName,
     Relation, RelationsItem, Rows,
@@ -34,7 +34,7 @@ macro_rules! dispatch {
         $(
             fn $method(
                 &self,
-                file: &mut TomlFile<'_, FileViews<I>, I>,
+                file: &mut TomlFile<'_, I>,
                 words: &mut Dictionary<I>,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,

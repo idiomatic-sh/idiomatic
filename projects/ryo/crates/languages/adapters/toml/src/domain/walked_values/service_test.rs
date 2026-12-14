@@ -1,16 +1,18 @@
 //! Unit cases for `WalkedValuesService`.
 
-use super::interface::WalkedValues as _;
-use super::service::WalkedValuesService;
+use super::interface::WalkedValuesServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{DecodedSlice, Decodings, TomlSyntax};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::types::Token;
+use crate::domain::walked_documents::interface::WalkedDocumentsServicePort;
+use crate::domain::{documents, file_view, key_slots, model, walked_documents};
+use crate::fixtures::contract::QuietKit;
 use ryo_language::{ByteSlice, Count, FileId, Flag, Offset, Position, TreeWrite as _};
+use ryo_language::{Instruments, Integer, Symbol, ValueKind};
 
 /// Case input type.
 type Input = (Token, &'static str, &'static str);
@@ -49,9 +51,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Evaluates `integer`, `radix`, and `boolean` on one scalar token.
 fn subject((token, raw, decoded): Input) -> Value {
-    let mut file_tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-        crate::fixtures::contract::QuietKit,
-    ));
+    let mut file_tree =
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut writer = ryo_language::writer(&mut file_tree, Count::from(32_usize));
     let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
     writer.enter_node(
@@ -68,7 +69,8 @@ fn subject((token, raw, decoded): Input) -> Value {
     writer.leave_node(end);
     let table = ryo_language::finished(&mut writer);
     let mut decodings = Decodings::default();
-    FileViewService.record(
+    let view = file_view::factory::new(QuietKit, ryo_language::CellsService);
+    view.record(
         &mut decodings,
         Offset::from(0_u32),
         end,
@@ -80,7 +82,7 @@ fn subject((token, raw, decoded): Input) -> Value {
         file: FileId::from(0_u32),
         decodings: &decodings,
     };
-    let values = WalkedValuesService::new(&crate::fixtures::contract::QuietKit);
+    let values = super::factory::new(QuietKit, view.clone(), reader(QuietKit, view));
     let pos = Some(Position::from(1_u32));
     (
         i64::from(values.integer(&syntax, pos)),
@@ -89,7 +91,154 @@ fn subject((token, raw, decoded): Input) -> Value {
     )
 }
 
+/// Use the production traversal to obtain the same syntax and model for all row checks.
+fn reader<I>(storage: I, view: impl FileViewServicePort<I>) -> impl WalkedDocumentsServicePort<I>
+where
+    I: Instruments,
+{
+    walked_documents::factory::new(
+        storage.clone(),
+        view.clone(),
+        documents::factory::new(storage.clone(), view),
+        key_slots::service::KeySlotsService,
+        model::service::ModelService::new(storage),
+    )
+}
+
+/// Selected cells in emission order.
+#[derive(Default, Debug, PartialEq, Eq)]
+struct Captured(Vec<(u64, Symbol)>);
+
+/// Observe the node identity and text cell of each relation.
+macro_rules! capture {
+    ($row:ident,$field:ident) => {
+        impl ryo_language::Rows<ryo_language::$row> for Captured {
+            fn write(&mut self, row: ryo_language::$row) {
+                self.0.push((u64::from(row.occurrence), row.$field));
+            }
+            fn partial(
+                &mut self,
+                report: ryo_language::ReportText<'_>,
+                missing: ryo_language::Missing,
+            ) {
+                panic!("unexpected partial output {report:?}: {missing:?}");
+            }
+            fn partial_at(
+                &mut self,
+                file: FileId,
+                report: ryo_language::ReportText<'_>,
+                missing: ryo_language::Missing,
+            ) {
+                panic!("unexpected partial output for {file:?} {report:?}: {missing:?}");
+            }
+        }
+    };
+}
+capture!(EntryRow, key);
+capture!(SequenceElementRow, decoded);
+capture!(StringLiteralRow, value);
+
+/// Exercise every conversion and all three nonempty row streams.
+fn check<I>(service: &impl WalkedValuesServicePort<I>, storage: I)
+where
+    I: Instruments,
+{
+    use crate::outbound::syntax::{interface::SyntaxOutboundPort as _, types::SyntaxSource};
+    let view = file_view::factory::new(storage.clone(), ryo_language::CellsService);
+    let parser = crate::factory::build_syntax(storage.clone(), view.clone());
+    let mut tree =
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(storage.clone()));
+    let mut writer = ryo_language::writer(&mut tree, Count::from(32_usize));
+    let mut scratch = file_view::types::TomlScratch::default();
+    let source = br#"a=["x"]"#;
+    parser
+        .read(
+            SyntaxSource(source),
+            &mut scratch.decodings,
+            &mut scratch.parser,
+            &mut writer,
+        )
+        .expect("parse an array");
+    let request = ryo_language::WalkRequest {
+        path: ryo_language::SourcePath::from("a.toml"),
+        file: FileId::from(0_u32),
+        source: ByteSlice::from(source.as_slice()),
+        fields: ryo_language::FieldRequest::Wanted,
+    };
+    let mut file = view.open(&mut writer, &request, &mut scratch);
+    let mut words = ryo_language::Dictionaries::layer(
+        &ryo_language::DictionaryFactory::new(storage.clone()),
+        &ryo_language::FrozenDictionary::default(),
+    );
+    let document = reader(storage, view).modelled(&mut file);
+    let syntax = &document.syntax;
+    let key = Position::from(4_u32);
+    let string = Position::from(7_u32);
+    assert_eq!(
+        service.key_name(syntax, &mut words, key),
+        Symbol::from(0_u32)
+    );
+    assert_eq!(
+        service.spanned(syntax, &mut words, string),
+        Symbol::from(1_u32)
+    );
+    assert_eq!(
+        service.decoded_name(syntax, &mut words, string),
+        Some(Symbol::from(2_u32))
+    );
+    assert_eq!(
+        service.said(syntax, &mut words, Some(string)),
+        Symbol::from(2_u32)
+    );
+    assert_eq!(service.boolean(syntax, Some(string)), Flag::Lowered);
+    assert_eq!(service.integer(syntax, Some(string)), Integer::from(0_i64));
+    assert_eq!(service.radix(syntax, Some(string)), Integer::from(0_i64));
+    assert_eq!(
+        service.decoded_as(syntax, &mut words, Some(string), ValueKind::String),
+        Symbol::from(2_u32)
+    );
+    assert_eq!(
+        service.stringness(syntax, string),
+        model::types::Stringness::Value
+    );
+    let expected_entries = Captured(vec![(4, Symbol::from(0_u32))]);
+    let mut entries = Captured::default();
+    assert_ne!(entries, expected_entries);
+    service.entry_rows(document, &mut words, &mut entries);
+    assert_eq!(entries, expected_entries);
+    let expected_values = Captured(vec![(7, Symbol::from(2_u32))]);
+    let mut elements = Captured::default();
+    assert_ne!(elements, expected_values);
+    service.sequence_element_rows(document, &mut words, &mut elements);
+    assert_eq!(elements, expected_values);
+    let mut literals = Captured::default();
+    assert_ne!(literals, expected_values);
+    service.string_literal_rows(*syntax, &mut words, &mut literals);
+    assert_eq!(literals, expected_values);
+}
+
 #[test]
 fn succeeds() {
+    let view = file_view::factory::new(QuietKit, ryo_language::CellsService);
+    check(
+        &super::factory::new(QuietKit, view.clone(), reader(QuietKit, view)),
+        QuietKit,
+    );
+    let point = ryo_replay::PointProbe::new(
+        "ryo_toml::domain::walked_values::service::WalkedValuesService.entry_rows",
+    );
+    let measured_view = file_view::factory::new(point.storage(), ryo_language::CellsService);
+    point
+        .verify_once(|| {
+            check(
+                &super::factory::new(
+                    point.worker(),
+                    measured_view.clone(),
+                    reader(point.storage(), measured_view),
+                ),
+                point.storage(),
+            );
+        })
+        .expect("one entry stream");
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

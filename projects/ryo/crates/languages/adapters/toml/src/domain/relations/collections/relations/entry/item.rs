@@ -3,34 +3,42 @@
 //! entry, and the restated key stays in `syntax_tree` as written. A key-value whose value TOML cannot read keeps its entry, and the
 //! relation says the value is read in part.
 
-use crate::domain::file_view::types::{FileViews, TomlFile};
-use crate::domain::walked_documents::interface::WalkedDocuments as _;
-use crate::domain::walked_documents::service::WalkedDocumentsService;
-use crate::domain::walked_values::interface::WalkedValues as _;
-use crate::domain::walked_values::service::WalkedValuesService;
+use crate::domain::file_view::types::TomlFile;
+use crate::domain::walked_documents::interface::WalkedDocumentsServicePort;
+use crate::domain::walked_values::interface::WalkedValuesServicePort;
 use ryo_language::Entry;
 use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// The filler of the `entry` relation, which reads its rows from a file's tree.
-pub(super) struct EntryItem<I> {
+pub(super) struct EntryItem<I, D, W> {
     /// Measuring kit bound once for this worker.
     instruments: I,
+    /// Selected by the provider.
+    values: W,
+    /// Selected by the provider.
+    walked: D,
 }
 
-impl<I> EntryItem<I> {
-    /// Bind the measuring kit selected by the provider.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+impl<I, D, W> EntryItem<I, D, W> {
+    /// Bind the collaborators selected by the provider.
+    pub(super) const fn new(instruments: I, values: W, walked: D) -> Self {
+        Self {
+            instruments,
+            values,
+            walked,
+        }
     }
 }
 
-impl<I> FillItem for EntryItem<I>
+impl<I, D, W> FillItem for EntryItem<I, D, W>
 where
     I: Instruments,
+    W: WalkedValuesServicePort<I>,
+    D: WalkedDocumentsServicePort<I>,
 {
     type Instruments = I;
     type Relation = Entry;
-    type File<'a> = TomlFile<'a, FileViews<I>, I>;
+    type File<'a> = TomlFile<'a, I>;
 
     ryo_language::fills! {
         method EntryItem, self, kit = &self.instruments;
@@ -39,8 +47,8 @@ where
             words: &mut Dictionary<I>,
             rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
         ) {
-            let document = WalkedDocumentsService.modelled(file);
-            WalkedValuesService::new(kit).entry_rows(document, words, rows);
+            let document = self.walked.modelled(file);
+            self.values.entry_rows(document, words, rows);
         }
     }
 }

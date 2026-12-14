@@ -3,10 +3,10 @@
 
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::interface::OpenFile as _;
-use crate::domain::file_view::types::{FileViews, TomlFile, TomlScratch};
+use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::types::{TomlFile, TomlScratch};
 use crate::domain::language::constants::SKIPS;
-use crate::domain::model::interface::Model as _;
+use crate::domain::model::interface::Model;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::syntax::service::{field_name, fields, kind_names, kind_of};
@@ -32,7 +32,7 @@ use strum::EnumCount as _;
 
 /// Collaborators injected into the TOML walk use case.
 #[derive(Debug)]
-pub(super) struct WalkPorts<S, I, L, R>
+pub(super) struct WalkPorts<S, I, L, R, F, M>
 where
     I: Instruments,
 {
@@ -43,7 +43,9 @@ where
     /// Measuring kit injected at link time.
     pub(super) instruments: I,
     /// File views selected by the provider.
-    pub(super) views: FileViews<I>,
+    pub(super) views: F,
+    /// Reusable table reset.
+    pub(super) model: M,
     /// Coverage and dispatch for the worker's typed relation readers.
     pub(super) fills: R,
 }
@@ -123,9 +125,11 @@ impl WalkScratch for TomlScratch {
     }
 }
 
-impl<S, I, L, R> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, R>>
+impl<S, I, L, R, F, M> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, R, F, M>>
 where
     R: FillsServicePort<I>,
+    F: FileViewServicePort<I>,
+    M: Model + Send + Sync + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,
     I: Instruments,
@@ -296,14 +300,16 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, I, L, R, V> WalkUseCase
-    for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, I, L, R>>, V>
+impl<S, I, L, R, F, M, V> WalkUseCase
+    for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, I, L, R, F, M>>, V>
 where
     R: FillsServicePort<I>,
+    F: FileViewServicePort<I>,
+    M: Model + Send + Sync + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,
     I: Instruments,
-    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, R>>>,
+    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, R, F, M>>>,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;
@@ -336,7 +342,7 @@ where
             });
         }
         // Release the document after the final fill, before the reader trims oversized buffers.
-        provider.ports.views.model.clear(&mut scratch.model);
+        provider.ports.model.clear(&mut scratch.model);
         Ok(())
     }
 }
@@ -375,19 +381,21 @@ macro_rules! absent {
     };
 }
 
-impl<S, I, L, R> Fillers for WalkProviderService<WalkPorts<S, I, L, R>>
+impl<S, I, L, R, F, M> Fillers for WalkProviderService<WalkPorts<S, I, L, R, F, M>>
 where
     I: Instruments,
     S: SyntaxOutboundPort<I> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
+    F: FileViewServicePort<I>,
+    M: Model + Send + Sync + 'static,
 {
     type Instruments = I;
     fn instruments(&self) -> &Self::Instruments {
         &self.ports.instruments
     }
     type File<'f>
-        = TomlFile<'f, FileViews<I>, I>
+        = TomlFile<'f, I>
     where
         Self: 'f;
 

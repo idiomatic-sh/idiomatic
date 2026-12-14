@@ -1,6 +1,6 @@
 //! The `syntax_error` relation of the language: every diagnostic of the parser, kept beside the recovered tree.
 
-use crate::domain::file_view::types::{FileViews, TomlFile};
+use crate::domain::file_view::types::TomlFile;
 use ryo_language::{DiagnosticRows as _, DiagnosticRowsService, SyntaxError};
 use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
@@ -11,7 +11,7 @@ pub(super) struct SyntaxErrorItem<I> {
 }
 
 impl<I> SyntaxErrorItem<I> {
-    /// Bind the measuring kit selected by the provider.
+    /// Bind the collaborators selected by the provider.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
@@ -23,7 +23,7 @@ where
 {
     type Instruments = I;
     type Relation = SyntaxError;
-    type File<'a> = TomlFile<'a, FileViews<I>, I>;
+    type File<'a> = TomlFile<'a, I>;
 
     ryo_language::fills! {
         method SyntaxErrorItem, self, kit = &self.instruments;

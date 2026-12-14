@@ -17,10 +17,3 @@ pub(crate) enum Header {
     /// Array-of-tables member header.
     Member(ryo_language::Position),
 }
-
-/// A document operation borrowing its caller's selected worker kit.
-#[derive(Debug)]
-pub(crate) struct DocumentReader<'i, I> {
-    /// The requesting worker's instrumentation.
-    pub(crate) instruments: &'i I,
-}
