@@ -1,3 +1,7 @@
+## 0.5.36
+
+Require every catalog fill to use the relation collection so its factory, shared behavior and instrumentation checks are discovered.
+
 ## 0.5.35
 
 Verify test-only collection support through the enclosing Rust module declarations. Keep production references subject to the fixture rule.

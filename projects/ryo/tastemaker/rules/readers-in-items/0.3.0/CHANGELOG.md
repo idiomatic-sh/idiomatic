@@ -1,3 +1,7 @@
+## 0.3.0
+
+Discover direct and macro fill implementations in the relation collection. Remove the obsolete composition path and configurable locations.
+
 # readers-in-items
 
 ## 0.2.0
