@@ -1,3 +1,7 @@
+## 0.8.19
+
+Bind the edge-selected project context and file classifier together. Require the same receipt policy on early returns and resolved projects.
+
 ## 0.8.18
 
 Bind the caller’s project classifier and use where clauses for factory bounds to match workspace Clippy.

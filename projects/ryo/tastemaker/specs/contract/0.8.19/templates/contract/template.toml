@@ -1,5 +1,5 @@
 description = "One contract's body: the implementation of the engine's `WalkUseCase` or `ProjectUseCase` trait, imported by its path."
-why = "The provider imports the engine trait and implements it for the owner in use_case.rs. Each provider binds WalkPorts once. The reader supplies scratch, the writer and a scoped visitor at construction. WalkProviderService delegates coverage and each typed fill to the selected FillsServicePort. WalkUseCaseImpl receives just the request and propagates parser failures before handing off the file. ProjectUseCaseImpl owns the project's dependencies."
+why = "The provider imports the engine trait and implements it for the owner in use_case.rs. Each provider binds WalkPorts once. The reader supplies scratch, the writer and a scoped visitor at construction. WalkProviderService delegates coverage and each typed fill to the selected FillsServicePort. WalkUseCaseImpl receives just the request and propagates parser failures before handing off the file. ProjectUseCaseImpl owns the selected file classifier and observation context. Each successful resolution uses the context's receipt."
 content = '''
 {% if scaffold | default(false) -%}
 //! The provider's {{ part }} use case.
@@ -221,21 +221,27 @@ use ryo_language::{
     SourcePath, Support, WorkspaceMember,
 };
 
-pub(super) struct ProjectUseCaseImpl<I, F> {
+pub(super) struct ProjectUseCaseImpl<I, F, C> {
+    /// The measuring kit selected for this provider.
     instruments: I,
+    /// Classifies paths against the provider's manifests.
     files: F,
+    /// Supplies the observation receipt for each resolution.
+    context: C,
 }
 
-impl<I, F> ProjectUseCaseImpl<I, F> {
-    pub(super) const fn new(instruments: I, files: F) -> Self {
-        Self { instruments, files }
+impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
+    /// Bind the project reader to the caller's choices.
+    pub(super) const fn new(instruments: I, files: F, context: C) -> Self {
+        Self { instruments, files, context }
     }
 }
 
-impl<I, F> ProjectUseCase for ProjectUseCaseImpl<I, F>
+impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
 where
     I: Instruments,
     F: ryo_language::Files + Send + Sync,
+    C: ryo_language::ProjectContext + Send + Sync,
 {
     type Derived = compile_error!("TM: specify the derived project state");
     type PerFile = compile_error!("TM: specify the per-file project state");
@@ -263,8 +269,18 @@ where
         compile_error!("TM: specify how to obtain project entries")
     }
 
+    fn receipt<'a>(&'a self, observed: &'a ryo_language::ObservedEntries) -> &'a [ryo_language::EntryObservation] {
+        self.context.receipt(observed)
+    }
+
     fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<Self::Derived>, ProjectError> {
-        compile_error!("TM: resolve project entries and report consulted inputs and failures")
+        Ok(Resolved {
+            observed_entries: self.receipt(request.observed_entries).to_vec(),
+            refused: compile_error!("TM: report refused project inputs"),
+            unlisted: compile_error!("TM: report unlisted project inputs"),
+            consulted: compile_error!("TM: report consulted project inputs"),
+            derived: compile_error!("TM: resolve project entries and report failures"),
+        })
     }
 {% for relation in ["manifest_diagnostic", "module_identity", "project_namespace_membership", "package_dependency", "workspace_member", "source_dependency", "file_package", "analyzed_source"] %}
     fn {{ relation }}<Worker>(&self) -> Support<ManifestReader<{{ relation | pascal }}, Self::Derived, Worker>>
@@ -509,19 +525,28 @@ use ryo_language::{
 };
 
 /// `{{ part }}`, implementing `{{ trait }}`.
-pub(super) struct ProjectUseCaseImpl<I> {
+pub(super) struct ProjectUseCaseImpl<I, F, C> {
     /// The measuring kit selected for this provider.
     instruments: I,
+    /// Classifies paths against the provider's manifests.
+    files: F,
+    /// Supplies the observation receipt for each resolution.
+    context: C,
 }
 
-impl<I> ProjectUseCaseImpl<I> {
-    /// Build the project reader with the provider's kit.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
+    /// Bind the project reader to the caller's choices.
+    pub(super) const fn new(instruments: I, files: F, context: C) -> Self {
+        Self { instruments, files, context }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
+impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+where
+    I: ryo_language::Instruments,
+    F: ryo_language::Files + Send + Sync,
+    C: ryo_language::ProjectContext + Send + Sync,
+{
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -540,23 +565,19 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
                 stringify!(::),
                 stringify!(ProjectUseCaseImpl.primary_role)
             )),
-            || {
-                let raw = <&str>::from(path);
-                let basename = raw.rsplit('/').next().unwrap_or(raw);
-                if self.manifests().iter().any(|name| <&str>::from(*name) == basename) {
-                    PrimaryFileRole::Configuration
-                } else {
-                    PrimaryFileRole::Source
-                }
-            },
+            || self.files.primary_role_from_manifests(path, self.manifests().iter().copied()),
         )
     }
 
     fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> { ryo_language::ProjectEntrySource::Absent }
 
+    fn receipt<'a>(&'a self, observed: &'a ryo_language::ObservedEntries) -> &'a [ryo_language::EntryObservation] {
+        self.context.receipt(observed)
+    }
+
     fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<()>, ProjectError> {
         Ok(Resolved {
-            observed_entries: request.observed_entries.as_slice().to_vec(),
+            observed_entries: self.receipt(request.observed_entries).to_vec(),
             refused: Vec::new(),
             unlisted: Vec::new(),
             consulted: Vec::new(),
@@ -1375,19 +1396,28 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(super) struct ProjectUseCaseImpl<I> {
+pub(super) struct ProjectUseCaseImpl<I, F, C> {
     /// The measuring kit selected for this provider.
     instruments: I,
+    /// Classifies paths against the provider's manifests.
+    files: F,
+    /// Supplies the observation receipt for each resolution.
+    context: C,
 }
 
-impl<I> ProjectUseCaseImpl<I> {
-    /// Build the project reader with the provider's kit.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
+    /// Bind the project reader to the caller's choices.
+    pub(super) const fn new(instruments: I, files: F, context: C) -> Self {
+        Self { instruments, files, context }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
+impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+where
+    I: ryo_language::Instruments,
+    F: ryo_language::Files + Send + Sync,
+    C: ryo_language::ProjectContext + Send + Sync,
+{
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -1406,23 +1436,19 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
                 stringify!(::),
                 stringify!(ProjectUseCaseImpl.primary_role)
             )),
-            || {
-                let raw = <&str>::from(path);
-                let basename = raw.rsplit('/').next().unwrap_or(raw);
-                if self.manifests().iter().any(|name| <&str>::from(*name) == basename) {
-                    PrimaryFileRole::Configuration
-                } else {
-                    PrimaryFileRole::Source
-                }
-            },
+            || self.files.primary_role_from_manifests(path, self.manifests().iter().copied()),
         )
     }
 
     fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> { ryo_language::ProjectEntrySource::Absent }
 
+    fn receipt<'a>(&'a self, observed: &'a ryo_language::ObservedEntries) -> &'a [ryo_language::EntryObservation] {
+        self.context.receipt(observed)
+    }
+
     fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<()>, ProjectError> {
         Ok(Resolved {
-            observed_entries: request.observed_entries.as_slice().to_vec(),
+            observed_entries: self.receipt(request.observed_entries).to_vec(),
             refused: Vec::new(),
             unlisted: Vec::new(),
             consulted: Vec::new(),
@@ -1470,7 +1496,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
 
 [[scenarios]]
 id = 'example-project-generic'
-scenario = 'A generic ProjectUseCaseImpl<E> with const fn new passes.'
+scenario = 'A project reader with a generic measuring kit and const fn new passes.'
 given.file = 'use_case.rs'
 given.params = { lang = 'python', part = 'project', trait = 'ryo_language::project::interface::ProjectUseCase' }
 given.files.'use_case.rs' = '''
@@ -1480,18 +1506,28 @@ use ryo_language::{
     ProjectError, ProjectRequest, Resolved, SourcePath, Support,
 };
 
-pub(super) struct ProjectUseCaseImpl<E> {
-    env: E,
+pub(super) struct ProjectUseCaseImpl<E, F, C> {
+    /// The measuring kit selected for this provider.
+    instruments: E,
+    /// Classifies paths against the provider's manifests.
+    files: F,
+    /// Supplies the observation receipt for each resolution.
+    context: C,
 }
 
-impl<E> ProjectUseCaseImpl<E> {
-    #[must_use = "the project contract is passed to language linking"]
-    pub(super) const fn new(env: E) -> Self {
-        Self { env }
+impl<E, F, C> ProjectUseCaseImpl<E, F, C> {
+    /// Bind the project reader to the caller's choices.
+    pub(super) const fn new(instruments: E, files: F, context: C) -> Self {
+        Self { instruments, files, context }
     }
 }
 
-impl<E> ProjectUseCase for ProjectUseCaseImpl<E> {
+impl<E, F, C> ProjectUseCase for ProjectUseCaseImpl<E, F, C>
+where
+    E: ryo_language::Instruments,
+    F: ryo_language::Files + Send + Sync,
+    C: ryo_language::ProjectContext + Send + Sync,
+{
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -1500,12 +1536,20 @@ impl<E> ProjectUseCase for ProjectUseCaseImpl<E> {
     }
 
     fn manifests(&self) -> &'static [ManifestName] { &[] }
-    fn primary_role(&self, _path: SourcePath<'_>) -> PrimaryFileRole { PrimaryFileRole::Source }
+    fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
+        self.instruments.measure(
+            ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(ProjectUseCaseImpl.primary_role))),
+            || self.files.primary_role_from_manifests(path, self.manifests().iter().copied()),
+        )
+    }
     fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> { ryo_language::ProjectEntrySource::Absent }
+    fn receipt<'a>(&'a self, observed: &'a ryo_language::ObservedEntries) -> &'a [ryo_language::EntryObservation] {
+        self.context.receipt(observed)
+    }
+
     fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<()>, ProjectError> {
-        let _ = &self.env;
         Ok(Resolved {
-            observed_entries: request.observed_entries.as_slice().to_vec(),
+            observed_entries: self.receipt(request.observed_entries).to_vec(),
             refused: Vec::new(),
             unlisted: Vec::new(),
             consulted: Vec::new(),
@@ -1998,29 +2042,119 @@ use ryo_language::{
     ProjectError, ProjectRequest, Resolved, SourcePath, Support,
 };
 
-pub(super) struct ProjectUseCaseImpl<I> {
+pub(super) struct ProjectUseCaseImpl<I, F, C> {
     /// The measuring kit selected for this provider.
     instruments: I,
+    /// Classifies paths against the provider's manifests.
+    files: F,
+    /// Supplies the observation receipt for each resolution.
+    context: C,
 }
 
-impl<I> ProjectUseCaseImpl<I> {
-    /// Build the project reader with the provider's kit.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
+    /// Bind the project reader to the caller's choices.
+    pub(super) const fn new(instruments: I, files: F, context: C) -> Self {
+        Self { instruments, files, context }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
+impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+where
+    I: ryo_language::Instruments,
+    F: ryo_language::Files + Send + Sync,
+    C: ryo_language::ProjectContext + Send + Sync,
+{
     type Derived = ();
     type PerFile = NoPerFileProject;
 
 
     fn manifests(&self) -> &'static [ManifestName] { &[] }
-    fn primary_role(&self, _path: SourcePath<'_>) -> PrimaryFileRole { PrimaryFileRole::Source }
+    fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
+        self.instruments.measure(
+            ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(ProjectUseCaseImpl.primary_role))),
+            || self.files.primary_role_from_manifests(path, self.manifests().iter().copied()),
+        )
+    }
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> { ryo_language::ProjectEntrySource::Absent }
+    fn receipt<'a>(&'a self, observed: &'a ryo_language::ObservedEntries) -> &'a [ryo_language::EntryObservation] {
+        self.context.receipt(observed)
+    }
+
+    fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<()>, ProjectError> {
+        Ok(Resolved {
+            observed_entries: self.receipt(request.observed_entries).to_vec(),
+            refused: Vec::new(),
+            unlisted: Vec::new(),
+            consulted: Vec::new(),
+            derived: (),
+        })
+    }
+    fn manifest_diagnostic<Worker>(&self) -> Support<ManifestReader<ryo_language::ManifestDiagnostic, (), Worker>> where Worker: ryo_language::Instruments { ryo_language::absent(AbsenceCause::NotYetRead) }
+    fn module_identity<Worker>(&self) -> Support<ManifestReader<ryo_language::ModuleIdentity, (), Worker>> where Worker: ryo_language::Instruments { ryo_language::absent(AbsenceCause::NotYetRead) }
+    fn project_namespace_membership<Worker>(&self) -> Support<ManifestReader<ryo_language::ProjectNamespaceMembership, (), Worker>> where Worker: ryo_language::Instruments { ryo_language::absent(AbsenceCause::NotYetRead) }
+    fn package_dependency<Worker>(&self) -> Support<ManifestReader<ryo_language::PackageDependency, (), Worker>> where Worker: ryo_language::Instruments { ryo_language::absent(AbsenceCause::NotYetRead) }
+    fn workspace_member<Worker>(&self) -> Support<ManifestReader<ryo_language::WorkspaceMember, (), Worker>> where Worker: ryo_language::Instruments { ryo_language::absent(AbsenceCause::NotYetRead) }
+    fn source_dependency<Worker>(&self) -> Support<ManifestReader<ryo_language::SourceDependency, (), Worker>> where Worker: ryo_language::Instruments { ryo_language::absent(AbsenceCause::NotYetRead) }
+    fn file_package<Worker>(&self) -> Support<ManifestReader<ryo_language::FilePackage, (), Worker>> where Worker: ryo_language::Instruments { ryo_language::absent(AbsenceCause::NotYetRead) }
+    fn analyzed_source<Worker>(&self) -> Support<ManifestReader<ryo_language::AnalyzedSource, (), Worker>> where Worker: ryo_language::Instruments { ryo_language::absent(AbsenceCause::NotYetRead) }
+}
+'''
+then.findings = [{ rule = 'contract#template', path = 'use_case.rs' }]
+
+[[scenarios]]
+id = 'missing-receipt'
+scenario = 'A project must expose its observation receipt even when resolution calls the context directly.'
+given.file = 'use_case.rs'
+given.params = { lang = 'demo', part = 'project', trait = 'ryo_language::project::interface::ProjectUseCase' }
+given.files.'use_case.rs' = '''
+//! The `project` use case implementing `ryo_language::project::interface::ProjectUseCase`.
+
+use ryo_language::project::interface::ProjectUseCase;
+use ryo_language::{
+    AbsenceCause, ManifestName, ManifestReader, NoPerFileProject, PrimaryFileRole,
+    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+};
+
+pub(super) struct ProjectUseCaseImpl<I, F, C> {
+    /// The measuring kit selected for this provider.
+    instruments: I,
+    /// Classifies paths against the provider's manifests.
+    files: F,
+    /// Supplies the observation receipt for each resolution.
+    context: C,
+}
+
+impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
+    /// Bind the project reader to the caller's choices.
+    pub(super) const fn new(instruments: I, files: F, context: C) -> Self {
+        Self { instruments, files, context }
+    }
+}
+
+impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+where
+    I: ryo_language::Instruments,
+    F: ryo_language::Files + Send + Sync,
+    C: ryo_language::ProjectContext + Send + Sync,
+{
+    type Derived = ();
+    type PerFile = NoPerFileProject;
+
+    fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
+        ryo_language::PerFileHandle::Unsupported
+    }
+
+    fn manifests(&self) -> &'static [ManifestName] { &[] }
+    fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
+        self.instruments.measure(
+            ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(ProjectUseCaseImpl.primary_role))),
+            || self.files.primary_role_from_manifests(path, self.manifests().iter().copied()),
+        )
+    }
     fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> { ryo_language::ProjectEntrySource::Absent }
     fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<()>, ProjectError> {
         Ok(Resolved {
-            observed_entries: request.observed_entries.as_slice().to_vec(),
+            observed_entries: self.context.receipt(request.observed_entries).to_vec(),
             refused: Vec::new(),
             unlisted: Vec::new(),
             consulted: Vec::new(),

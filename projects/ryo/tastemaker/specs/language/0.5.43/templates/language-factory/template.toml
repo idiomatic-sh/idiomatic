@@ -31,14 +31,16 @@ where
 }
 
 /// Bind the project use case once per registration.
-fn build_project<I>(
+fn build_project<I, F, C>(
     instruments: I,
-    files: impl ryo_language::Files + Send + Sync,
+    dependencies: ryo_language::ProjectDependencies<F, C>,
 ) -> impl ProjectUseCase
 where
     I: ryo_language::Instruments,
+    F: ryo_language::Files + Send + Sync,
+    C: ryo_language::ProjectContext + Send + Sync,
 {
-    crate::inbound::use_cases::project::factory::new(instruments, files)
+    crate::inbound::use_cases::project::factory::new(instruments, dependencies)
 }
 
 /// Registers {{ lang }}'s concrete walk and project reader with `registrar`.
@@ -57,9 +59,9 @@ where
     D: ryo_language::WalkDependenciesServicePort<I>,
     R: ryo_language::LanguageRegistration<I>,
 {
-    let files = dependencies.files();
+    let project_inputs = dependencies.project();
     let walk = build_walk(instruments.clone(), dependencies);
-    let project = build_project(instruments.clone(), files);
+    let project = build_project(instruments.clone(), project_inputs);
     ryo_language::link!(
         crate::domain::language::constants::NAME,
         walk: walk,
@@ -110,14 +112,16 @@ where
 }
 
 /// Bind the project use case once per registration.
-fn build_project<I>(
+fn build_project<I, F, C>(
     instruments: I,
-    files: impl ryo_language::Files + Send + Sync,
+    dependencies: ryo_language::ProjectDependencies<F, C>,
 ) -> impl ProjectUseCase
 where
     I: ryo_language::Instruments,
+    F: ryo_language::Files + Send + Sync,
+    C: ryo_language::ProjectContext + Send + Sync,
 {
-    crate::inbound::use_cases::project::factory::new(instruments, files)
+    crate::inbound::use_cases::project::factory::new(instruments, dependencies)
 }
 
 /// Registers demo's concrete walk and project reader with `registrar`.
@@ -136,9 +140,9 @@ where
     D: ryo_language::WalkDependenciesServicePort<I>,
     R: ryo_language::LanguageRegistration<I>,
 {
-    let files = dependencies.files();
+    let project_inputs = dependencies.project();
     let walk = build_walk(instruments.clone(), dependencies);
-    let project = build_project(instruments.clone(), files);
+    let project = build_project(instruments.clone(), project_inputs);
     ryo_language::link!(
         crate::domain::language::constants::NAME,
         walk: walk,
@@ -182,14 +186,16 @@ where
 }
 
 /// Bind the project use case once per registration.
-fn build_project<I>(
+fn build_project<I, F, C>(
     instruments: I,
-    files: impl ryo_language::Files + Send + Sync,
+    dependencies: ryo_language::ProjectDependencies<F, C>,
 ) -> impl ProjectUseCase
 where
     I: ryo_language::Instruments,
+    F: ryo_language::Files + Send + Sync,
+    C: ryo_language::ProjectContext + Send + Sync,
 {
-    crate::inbound::use_cases::project::factory::new(instruments, files)
+    crate::inbound::use_cases::project::factory::new(instruments, dependencies)
 }
 
 /// Registers demo's concrete walk and project reader with `registrar`.
@@ -208,9 +214,9 @@ where
     D: ryo_language::WalkDependenciesServicePort<I>,
     R: ryo_language::LanguageRegistration<I>,
 {
-    let files = dependencies.files();
+    let project_inputs = dependencies.project();
     let walk = build_walk(instruments.clone(), dependencies);
-    let project = build_project(instruments.clone(), files);
+    let project = build_project(instruments.clone(), project_inputs);
     ryo_language::link!(
         crate::domain::language::constants::NAME,
         walk: walk,

@@ -15,6 +15,9 @@ enum Given {
 
 type Input = Given;
 {% else -%}
+use crate::fixtures::contract::QuietKit;
+use ryo_language::project::interface::ProjectUseCase as _;
+
 type Input = compile_error!("TM: specify the request fixture type");
 {% endif -%}
 type Value = compile_error!("TM: specify the observable result type");
@@ -43,8 +46,15 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(input: Input) -> Result<Value, Failure> {
-    let subject = compile_error!("TM: construct the {{ part }} use case through production wiring with supplied test dependencies");
-    compile_error!("TM: exercise the {{ part }} contract on input and return the observed result")
+{% if part == "walk" %}    let subject = compile_error!("TM: construct the {{ part }} use case through production wiring with supplied test dependencies");
+{% else %}    let subject = super::factory::new(
+        QuietKit,
+        ryo_language::ProjectDependencies {
+            files: ryo_language::author::concepts::files::factory::new(QuietKit),
+            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+        },
+    );
+{% endif %}    compile_error!("TM: exercise the {{ part }} contract on input and return the observed result")
 }
 
 #[test]
@@ -165,7 +175,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 
 fn subject((): Input) -> Result<Value, Failure> {
-    let project = crate::build_project(QuietKit);
+    let project = super::factory::new(
+        QuietKit,
+        ryo_language::ProjectDependencies {
+            files: ryo_language::author::concepts::files::factory::new(QuietKit),
+            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+        },
+    );
     let resolved = project.resolve(&ProjectRequest {
         root: &RootPath::from(String::new()),
         repository: Repository::Disk,
@@ -333,7 +349,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 
 fn subject((): Input) -> Result<Value, Failure> {
-    let project = crate::build_project(QuietKit);
+    let project = super::factory::new(
+        QuietKit,
+        ryo_language::ProjectDependencies {
+            files: ryo_language::author::concepts::files::factory::new(QuietKit),
+            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+        },
+    );
     let resolved = project.resolve(&ProjectRequest {
         root: &RootPath::from(String::new()),
         repository: Repository::Disk,

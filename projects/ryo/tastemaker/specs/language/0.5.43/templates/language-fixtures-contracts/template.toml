@@ -8,7 +8,7 @@ use super::contract::QuietKit;
 /// Use the production link and selected kit for policy and reader checks.
 pub(crate) fn linked() -> Result<ryo_language::LanguageConnection<QuietKit>, ryo_language::FixedNamesError> {
     let kit = QuietKit;
-{% if scaffold | default(false) %}    let dependencies = compile_error!("TM: bind the worker dependencies to the test kit");
+{% if scaffold | default(false) %}    let dependencies = compile_error!("TM: bind the worker dependencies to the test kit and supply ProjectDependencies through project()");
 {% else %}    let dependencies = ryo_language::WalkDependencies::new(kit);
 {% endif %}    let dictionaries = ryo_language::DictionaryFactory::new(kit);
     crate::factory::new(kit, dependencies, dictionaries, &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService))

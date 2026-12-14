@@ -1,3 +1,7 @@
+## 0.2.17
+
+Bind the edge-selected project context and file classifier together. Require the same receipt policy on early returns and resolved projects.
+
 ## 0.2.16
 
 Pass the benchmark’s symbol table through typed registration. Keep the existing Divan workload names when binding the corpus replay.

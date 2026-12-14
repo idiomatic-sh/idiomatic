@@ -1,5 +1,5 @@
 description = "Bind the selected worker parts to the private use case."
-why = "The walk binds the selected parser, path recognizer and typed relation readers to one worker. The project constructor takes only its own dependencies."
+why = "The walk binds the selected parser, path recognizer and typed relation readers to one worker. The project constructor binds the caller's classifier and observation context."
 content = '''
 {% if trait == "ryo_language::walk::interface::WalkUseCase" -%}
 pub(crate) fn new<I, S, L, V>(
@@ -17,14 +17,16 @@ where
     super::use_case::WalkProviderService::new(ports)
 }
 {% elif trait == "ryo_language::project::interface::ProjectUseCase" -%}
-pub(crate) fn new<I>(
+pub(crate) fn new<I, F, C>(
     instruments: I,
-    files: impl ryo_language::Files + Send + Sync,
+    dependencies: ryo_language::ProjectDependencies<F, C>,
 ) -> impl ryo_language::project::interface::ProjectUseCase
 where
     I: ryo_language::Instruments,
+    F: ryo_language::Files + Send + Sync,
+    C: ryo_language::ProjectContext + Send + Sync,
 {
-    super::use_case::ProjectUseCaseImpl::new(instruments, files)
+    super::use_case::ProjectUseCaseImpl::new(instruments, dependencies.files, dependencies.context)
 }
 {% else -%}
 compile_error!("TM: supply a supported provider use case contract");
@@ -60,17 +62,19 @@ where
 
 [[scenarios]]
 id = "project"
-scenario = "The project constructor binds the caller's instruments and file classifier."
+scenario = "The project constructor binds the caller's instruments, file classifier and observation context."
 given.params = { trait = "ryo_language::project::interface::ProjectUseCase" }
 given.files.'factory.rs' = '''
-pub(crate) fn new<I>(
+pub(crate) fn new<I, F, C>(
     instruments: I,
-    files: impl ryo_language::Files + Send + Sync,
+    dependencies: ryo_language::ProjectDependencies<F, C>,
 ) -> impl ryo_language::project::interface::ProjectUseCase
 where
     I: ryo_language::Instruments,
+    F: ryo_language::Files + Send + Sync,
+    C: ryo_language::ProjectContext + Send + Sync,
 {
-    super::use_case::ProjectUseCaseImpl::new(instruments, files)
+    super::use_case::ProjectUseCaseImpl::new(instruments, dependencies.files, dependencies.context)
 }
 '''
 
