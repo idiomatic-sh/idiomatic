@@ -62,6 +62,16 @@ impl<I: Instruments, E: ElementReads, S: SymbolTable> FileViewServicePort
         self.symbols.intern_derived(symbols, source, text)
     }
 
+    /// Read source or derived spelling from this worker's symbol table.
+    fn text_of<'a>(
+        &self,
+        symbols: &'a Symbols,
+        source: ByteSlice<'a>,
+        value: Symbol,
+    ) -> SymbolText<'a> {
+        self.symbols.text_of(symbols, source, value)
+    }
+
     fn cell(
         &self,
         value: Symbol,
@@ -69,7 +79,7 @@ impl<I: Instruments, E: ElementReads, S: SymbolTable> FileViewServicePort
         source: ByteSlice<'_>,
         words: &mut Dictionary<impl Instruments>,
     ) -> Symbol {
-        match self.symbols.text_of(symbols, source, value) {
+        match self.text_of(symbols, source, value) {
             SymbolText::Text(text) => {
                 let id = words.intern(TextBytes::from(<&str>::from(text).as_bytes()));
                 Symbol::from(u32::from(id))

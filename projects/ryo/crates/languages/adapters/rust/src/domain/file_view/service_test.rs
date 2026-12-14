@@ -119,6 +119,10 @@ fn check(service: &impl FileViewServicePort) {
         parts.tree.source,
         ryo_language::NameText::from("hello"),
     );
+    assert_eq!(
+        service.text_of(parts.symbols, parts.tree.source, derived),
+        ryo_language::SymbolText::Text(ryo_language::NameText::from("hello"))
+    );
     let cell = service.cell(name, parts.symbols, parts.tree.source, &mut words);
     assert_ne!(cell, NO_SYMBOL);
     assert_eq!(

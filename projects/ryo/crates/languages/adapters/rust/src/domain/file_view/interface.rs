@@ -19,6 +19,14 @@ pub(crate) trait FileViewServicePort {
         text: ryo_language::NameText<'_>,
     ) -> Symbol;
 
+    /// Read source or derived spelling from this worker's symbol table.
+    fn text_of<'a>(
+        &self,
+        symbols: &'a Symbols,
+        source: ByteSlice<'a>,
+        value: Symbol,
+    ) -> ryo_language::SymbolText<'a>;
+
     /// Intern the source text of a symbol in the per-file dictionary.
     fn cell(
         &self,

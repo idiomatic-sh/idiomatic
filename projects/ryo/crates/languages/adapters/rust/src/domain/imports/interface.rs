@@ -1,6 +1,6 @@
 //! Contract for the `imports` domain concept.
 
-use super::types::{Ending, Import, Imported, Rooting};
+use super::types::Import;
 use ryo_language::Tree;
 
 /// Operations provided by the `imports` domain concept.
@@ -26,21 +26,4 @@ pub(crate) trait ImportsServicePort {
         symbols: &mut ryo_language::Symbols,
         leaf: ryo_language::Position,
     ) -> Option<Import>;
-    /// The path `prefix` followed by the path at `path` (or nothing), and a glob when `ending` is one.
-    fn joined(
-        &self,
-        tree: &Tree<'_>,
-        symbols: &mut ryo_language::Symbols,
-        prefix: Option<Imported>,
-        path: Option<ryo_language::Position>,
-        rooting: Rooting,
-        ending: Ending,
-    ) -> Option<Imported>;
-    /// The path the `use` tree at `use_tree` names, with the groups above it: a `self` and a tree that writes no path name the group.
-    fn through(
-        &self,
-        tree: &Tree<'_>,
-        symbols: &mut ryo_language::Symbols,
-        use_tree: ryo_language::Position,
-    ) -> Option<Imported>;
 }

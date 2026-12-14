@@ -38,10 +38,10 @@ fn rooting_of(tree: &Tree<'_>, use_tree: ryo_language::Position) -> Rooting {
 }
 
 /// The leaves of the `use` tree at `use_tree`, in source order: the trees that name what they bring in, none of the groups above them.
-fn leaves<'a>(
-    tree: Tree<'a>,
+fn leaves(
+    tree: Tree<'_>,
     use_tree: ryo_language::Position,
-) -> impl Iterator<Item = ryo_language::Position> + 'a {
+) -> impl Iterator<Item = ryo_language::Position> + '_ {
     (u32::from(use_tree)..=u32::from(last_descendant(&tree, use_tree)))
         .map(ryo_language::Position::from)
         .filter(move |at| {
@@ -52,7 +52,7 @@ fn leaves<'a>(
 
 /// Reads static import rows for one requested file.
 #[derive(Debug)]
-pub(super) struct ImportsService<I, V, E, C, S, P, N, T> {
+pub(super) struct ImportsService<I, V, E, C, S, P, N> {
     /// Kit selected when linking the provider.
     instruments: I,
     /// Walked file traversal and cell conversion.
@@ -65,11 +65,11 @@ pub(super) struct ImportsService<I, V, E, C, S, P, N, T> {
     scopes: S,
     /// Shared path reader.
     references: P,
-    /// Companion reader for binding lookup.
-    spelling: super::types::ImportNames<N, T>,
+    /// Build a qualified name from its segments.
+    names: N,
 }
 
-impl<I: ryo_language::Instruments, V, E, C, S, P, N, T> ImportsService<I, V, E, C, S, P, N, T> {
+impl<I: ryo_language::Instruments, V, E, C, S, P, N> ImportsService<I, V, E, C, S, P, N> {
     /// Bind the worker kit and file access once.
     pub(super) const fn new(
         instruments: I,
@@ -78,7 +78,7 @@ impl<I: ryo_language::Instruments, V, E, C, S, P, N, T> ImportsService<I, V, E, 
         cells: C,
         scopes: S,
         references: P,
-        spelling: super::types::ImportNames<N, T>,
+        names: N,
     ) -> Self {
         Self {
             instruments,
@@ -87,7 +87,7 @@ impl<I: ryo_language::Instruments, V, E, C, S, P, N, T> ImportsService<I, V, E, 
             cells,
             scopes,
             references,
-            spelling,
+            names,
         }
     }
 }
@@ -100,8 +100,7 @@ impl<
     S: crate::domain::scopes::interface::Scopes,
     P: ReferencesServicePort,
     N: ryo_language::Names,
-    T: ryo_language::SymbolTable,
-> super::interface::ImportsServicePort for ImportsService<I, V, E, C, S, P, N, T>
+> super::interface::ImportsServicePort for ImportsService<I, V, E, C, S, P, N>
 {
     fn static_import_rows(
         &self,
@@ -171,7 +170,7 @@ impl<
                     .and_then(|name| name_text(tree, name))
                 {
                     Some(name) => name,
-                    None => self.spelling.table.intern_derived(
+                    None => self.view.intern_derived(
                         symbols,
                         tree.source,
                         ryo_language::NameText::from(UNDERSCORE),
@@ -185,6 +184,11 @@ impl<
             target: target.target,
         })
     }
+}
+
+impl<I, V: FileViewServicePort, E, C, S, P: ReferencesServicePort, N: ryo_language::Names>
+    ImportsService<I, V, E, C, S, P, N>
+{
     /// The path `prefix` followed by the path at `path` (or nothing), and a glob when `ending` is one.
     fn joined(
         &self,
@@ -196,17 +200,14 @@ impl<
         ending: Ending,
     ) -> Option<Imported> {
         let mut last = prefix.map_or(ryo_language::NO_SYMBOL, |each| each.last);
-        let from = self.spelling.names.begin_name(symbols);
+        let from = self.names.begin_name(symbols);
         let mut first = true;
         match (prefix, rooting) {
             (Some(each), _) => {
-                self.spelling
-                    .names
-                    .push_name(symbols, tree.source, each.target);
+                self.names.push_name(symbols, tree.source, each.target);
                 first = false;
             }
             (None, Rooting::Absolute) => self
-                .spelling
                 .names
                 .push_text(symbols, ryo_language::NameText::from(ROOT)),
             (None, Rooting::Relative) => {}
@@ -214,36 +215,31 @@ impl<
         if let Some(path) = path {
             for segment in self.references.segments(tree, path) {
                 if !first {
-                    self.spelling
-                        .names
+                    self.names
                         .push_text(symbols, ryo_language::NameText::from(SEPARATOR));
                 }
                 first = false;
-                self.spelling.names.push_name(symbols, tree.source, segment);
+                self.names.push_name(symbols, tree.source, segment);
                 last = segment;
             }
         }
         if ending == Ending::Glob {
             if !first {
-                self.spelling
-                    .names
+                self.names
                     .push_text(symbols, ryo_language::NameText::from(SEPARATOR));
             }
             first = false;
-            self.spelling
-                .names
+            self.names
                 .push_text(symbols, ryo_language::NameText::from(GLOB));
-            last = self.spelling.table.intern_derived(
-                symbols,
-                tree.source,
-                ryo_language::NameText::from(GLOB),
-            );
+            last =
+                self.view
+                    .intern_derived(symbols, tree.source, ryo_language::NameText::from(GLOB));
         }
         if first {
             return None;
         }
         Some(Imported {
-            target: self.spelling.names.end_name(symbols, tree.source, from),
+            target: self.names.end_name(symbols, tree.source, from),
             last,
         })
     }
@@ -256,11 +252,11 @@ impl<
         use_tree: ryo_language::Position,
     ) -> Option<Imported> {
         let list = parent(tree, use_tree);
-        let group = parent(tree, list);
-        let prefix = if kind(tree, list) == Kind::Node(Node::UseTreeList)
-            && kind(tree, group) == Kind::Node(Node::UseTree)
-        {
-            self.through(tree, symbols, group)
+        let prefix = if kind(tree, list) == Kind::Node(Node::UseTreeList) {
+            let group = parent(tree, list);
+            (kind(tree, group) == Kind::Node(Node::UseTree))
+                .then(|| self.through(tree, symbols, group))
+                .flatten()
         } else {
             None
         };
@@ -275,11 +271,7 @@ impl<
         let only_self = count == 1_i32
             && prefix.is_some()
             && matches!(
-                self.spelling.table.text_of(
-                    symbols,
-                    tree.source,
-                    only,
-                ),
+                self.view.text_of(symbols, tree.source, only),
                 ryo_language::SymbolText::Text(text) if <&str>::from(text) == SELF_SEGMENT
             );
         if only_self || count == 0 {

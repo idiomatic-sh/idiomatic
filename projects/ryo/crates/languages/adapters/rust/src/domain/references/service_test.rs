@@ -88,6 +88,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 #[test]
 fn succeeds() {
+    early_drop();
     check(&super::factory::new(
         QuietKit,
         crate::factory::file_view(QuietKit, ryo_language::ElementReadsService),
@@ -124,6 +125,13 @@ fn attribute_spellings(service: &impl ReferencesServicePort) {
         ryo_language::NameText::from(""),
     );
     assert_eq!(arguments.first(), Some(&empty));
+    let written = crate::domain::syntax::service::written(
+        &tree,
+        &mut symbols,
+        ryo_language::Offset::from(18),
+        ryo_language::Offset::from(30),
+    );
+    assert_eq!(arguments.get(1), Some(&written));
     let names = arguments
         .into_iter()
         .map(|arguments| {
@@ -148,6 +156,7 @@ fn check(service: &impl ReferencesServicePort) {
     };
     run(CASES, Word::Succeeds, |input| subject(service, input));
     attribute_spellings(service);
+    qualified_paths(service);
     let (elements, mut symbols, source) = table_of(&crate::scripted_tree!(SourceFile {
         Attr { Pound("#"), LBrack("["), PathMeta { Path { PathSegment { NameRef { Ident("x") } } } }, RBrack("]") },
         CallExpr {
@@ -297,4 +306,83 @@ fn expected_rows(
             span: span(0, 4),
         }],
     )
+}
+
+/// Decode raw identifiers and omit type arguments and type-only qualifiers.
+fn qualified_paths(service: &impl ReferencesServicePort) {
+    use ryo_language::{ByteSlice, FileId, NameText, SymbolTable as _, SymbolTableService};
+    let (elements, mut symbols, source) = table_of(&crate::scripted_tree!(SourceFile {
+        Path {
+            Path { PathSegment { NameRef { Ident("r#type") }, GenericArgList { Colon2("::"), LAngle("<"), Ident("B"), RAngle(">") } } },
+            Colon2("::"), PathSegment { NameRef { Ident("r#match") } }
+        },
+        Path {
+            Path { PathSegment { LAngle("<"), Ident("T"), AsKw(" as "), Ident("Tr"), RAngle(">") } },
+            Colon2("::"), PathSegment { NameRef { Ident("x") } }
+        }
+    }));
+    let tree = Tree {
+        elements: &elements,
+        source: ByteSlice::from(source.as_bytes()),
+        file: FileId::from(0),
+    };
+    let [prefix, suffix, full, qualified] =
+        ["r#type", "r#match", "r#type::r#match", "x"].map(|text| {
+            SymbolTableService.intern_derived(&mut symbols, tree.source, NameText::from(text))
+        });
+    let first = Position::from(1);
+    let second = Position::from(15);
+    assert_eq!(
+        service.segments(&tree, first).collect::<Vec<_>>(),
+        [prefix, suffix]
+    );
+    assert_eq!(service.name(&tree, &mut symbols, first), Some(full));
+    assert_eq!(
+        service.segments(&tree, second).collect::<Vec<_>>(),
+        [qualified]
+    );
+}
+
+/// A reader can stop as soon as it has a match. The clock must close with the iterator.
+fn early_drop() {
+    use crate::domain::file_view::types::FileParts;
+    use crate::domain::model::types::ReadIndexes;
+    use crate::inbound::use_cases::walk::fixtures::CountingKit;
+    use ryo_language::{
+        ByteSlice, Dictionaries as _, DictionaryFactory, ElementReadsService, FileId,
+        FrozenDictionary, NodeId,
+    };
+    use std::sync::atomic::Ordering;
+    let kit = CountingKit {
+        point: Some("ryo_rust::domain::references::service::ReferenceWriter.reference_rows".into()),
+        ..CountingKit::default()
+    };
+    let service = super::factory::new(
+        kit.clone(),
+        crate::factory::file_view(kit.clone(), ElementReadsService),
+        ElementReadsService,
+        ryo_language::CellsService,
+        ryo_language::NamesService,
+        crate::domain::scopes::service::ScopesService,
+    );
+    let (elements, mut symbols, source) = table_of(&crate::scripted_tree!(SourceFile {
+        Path { PathSegment { NameRef { Ident("one") } } }, Path { PathSegment { NameRef { Ident("two") } } }
+    }));
+    let tree = Tree {
+        elements: &elements,
+        source: ByteSlice::from(source.as_bytes()),
+        file: FileId::from(0),
+    };
+    let mut words = DictionaryFactory::new(QuietKit).layer(&FrozenDictionary::default());
+    let input = FileParts {
+        tree,
+        symbols: &mut symbols,
+        model: &mut ReadIndexes::default(),
+    };
+    let mut rows = service.reference_rows(input, &mut words);
+    assert_eq!(rows.next().expect("first path").occurrence, NodeId::from(1));
+    assert_eq!(kit.enters.load(Ordering::Relaxed), 1);
+    assert_eq!(kit.leaves.load(Ordering::Relaxed), 0);
+    drop(rows);
+    assert_eq!(kit.leaves.load(Ordering::Relaxed), 1);
 }

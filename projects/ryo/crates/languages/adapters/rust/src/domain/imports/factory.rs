@@ -11,10 +11,7 @@ pub(crate) fn new(
     cells: impl ryo_language::Cells + Send + Sync,
     scopes: impl crate::domain::scopes::interface::Scopes + Send + Sync,
     references: impl crate::domain::references::interface::ReferencesServicePort + Send + Sync,
-    spelling: super::types::ImportNames<
-        impl ryo_language::Names + Send + Sync,
-        impl ryo_language::SymbolTable + Send + Sync,
-    >,
+    names: impl ryo_language::Names + Send + Sync,
 ) -> impl ImportsServicePort + Send + Sync {
     super::service::ImportsService::new(
         instruments,
@@ -23,6 +20,6 @@ pub(crate) fn new(
         cells,
         scopes,
         references,
-        spelling,
+        names,
     )
 }

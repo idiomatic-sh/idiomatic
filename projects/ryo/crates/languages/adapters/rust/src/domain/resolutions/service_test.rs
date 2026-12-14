@@ -1,6 +1,6 @@
 //! Unit tests for the `resolutions` domain service.
 
-use super::interface::ResolutionsServicePort as _;
+use super::interface::ResolutionsServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind;
@@ -31,7 +31,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 
 /// Runs one `resolutions` test scenario.
-fn subject(scenario: Input) -> Value {
+fn subject(resolutions: &impl ResolutionsServicePort, scenario: Input) -> Value {
     match scenario {
         Scenario::PlainStructType => {
             let piece = crate::scripted_tree!(SourceFile {
@@ -59,24 +59,7 @@ fn subject(scenario: Input) -> Value {
                 source: ByteSlice::from(text.as_bytes()),
                 file: FileId::from(0_u32),
             };
-            let resolutions = super::factory::new(
-                crate::fixtures::contract::QuietKit,
-                crate::factory::file_view(crate::fixtures::contract::QuietKit, ElementReadsService),
-                ElementReadsService,
-                ryo_language::CellsService,
-                crate::domain::references::factory::new(
-                    crate::fixtures::contract::QuietKit,
-                    crate::factory::file_view(
-                        crate::fixtures::contract::QuietKit,
-                        ElementReadsService,
-                    ),
-                    ElementReadsService,
-                    ryo_language::CellsService,
-                    ryo_language::NamesService,
-                    crate::domain::scopes::service::ScopesService,
-                ),
-                crate::domain::declarations::service::DeclarationsService,
-            );
+
             let resolved = ElementReadsService
                 .positions(&elements)
                 .find(|at| kind(&tree, *at) == Kind::Node(Node::PathType))
@@ -93,5 +76,75 @@ fn subject(scenario: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    check(&super::factory::new(
+        crate::fixtures::contract::QuietKit,
+        crate::factory::file_view(crate::fixtures::contract::QuietKit, ElementReadsService),
+        ElementReadsService,
+        ryo_language::CellsService,
+        crate::domain::references::factory::new(
+            crate::fixtures::contract::QuietKit,
+            crate::factory::file_view(crate::fixtures::contract::QuietKit, ElementReadsService),
+            ElementReadsService,
+            ryo_language::CellsService,
+            ryo_language::NamesService,
+            crate::domain::scopes::service::ScopesService,
+        ),
+        crate::domain::declarations::service::DeclarationsService,
+    ));
+}
+
+/// The inner path of a qualified type is never a plain type of its own.
+fn check(service: &impl ResolutionsServicePort) {
+    use crate::domain::file_view::types::FileParts;
+    use crate::domain::model::types::ReadIndexes;
+    use crate::fixtures::contract::QuietKit;
+    use ryo_language::{
+        ByteSpan, Dictionaries as _, DictionaryFactory, FrozenDictionary, Intern as _, NameText,
+        NodeId, Offset, Position, ResolvesRow, Symbol, SymbolTable as _, SymbolTableService,
+        TextBytes,
+    };
+    run(CASES, Word::Succeeds, |input| Ok(subject(service, input)));
+    let (elements, mut symbols, source) = table_of(&crate::scripted_tree!(SourceFile {
+        Struct { StructKw("struct"), Whitespace(" "), Name { Ident("S") }, Semicolon(";") },
+        Whitespace(" "),
+        TypeAlias { TypeKw("type"), Whitespace(" "), Name { Ident("A") }, Whitespace(" "), Eq("="), Whitespace(" "),
+            PathType { Path { PathSegment { NameRef { Ident("S") } } } }, Semicolon(";") },
+        PathType { Path { Path { PathSegment { NameRef { Ident("m") } } }, Colon2("::"), PathSegment { NameRef { Ident("S") } } } }
+    }));
+    let file = FileId::from(0);
+    let tree = Tree {
+        elements: &elements,
+        source: ByteSlice::from(source.as_bytes()),
+        file,
+    };
+    let symbol = SymbolTableService.intern_derived(&mut symbols, tree.source, NameText::from("S"));
+    let at = Position::from(16);
+    assert_eq!(service.plain_type_name(&tree, at), Some(symbol));
+    assert_eq!(service.plain_type_name(&tree, Position::from(22)), None);
+    assert_eq!(
+        service.binding_of(&tree, at, symbol),
+        Some(Position::from(1))
+    );
+    assert_eq!(service.holder(&tree, at), NodeId::from(8));
+    let mut words = DictionaryFactory::new(QuietKit).layer(&FrozenDictionary::default());
+    let name = Symbol::from(u32::from(words.intern(TextBytes::from("S".as_bytes()))));
+    let input = FileParts {
+        tree,
+        symbols: &mut symbols,
+        model: &mut ReadIndexes::default(),
+    };
+    assert_eq!(
+        service.resolves_rows(input, &mut words).collect::<Vec<_>>(),
+        [ResolvesRow {
+            occurrence: NodeId::from(16),
+            owner: NodeId::from(8),
+            definition: NodeId::from(1),
+            name,
+            file,
+            span: ByteSpan {
+                start: Offset::from(19),
+                end: Offset::from(20)
+            }
+        }]
+    );
 }

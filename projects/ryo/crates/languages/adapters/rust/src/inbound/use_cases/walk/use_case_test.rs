@@ -408,6 +408,16 @@ impl<V: FileViewServicePort> FileViewServicePort for ObservedView<V> {
         self.view.intern_derived(symbols, source, text)
     }
 
+    /// Read source or derived spelling from this worker's symbol table.
+    fn text_of<'a>(
+        &self,
+        symbols: &'a Symbols,
+        source: ByteSlice<'a>,
+        value: Symbol,
+    ) -> ryo_language::SymbolText<'a> {
+        self.view.text_of(symbols, source, value)
+    }
+
     fn cell(
         &self,
         value: Symbol,
@@ -661,6 +671,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
 
 #[test]
 fn succeeds() {
+    check_path_readers();
     run(CASES, Word::Succeeds, subject);
 }
 
@@ -812,4 +823,46 @@ fn check_source_words_declared_columns() {
         checked_rows > 0_usize,
         "contract test must verify emitted identifier rows"
     );
+}
+
+/// An alternate view sees the same decoded paths and the root kit records the stream.
+fn check_path_readers() {
+    let kit = CountingKit {
+        point: Some("ryo_rust::domain::references::service::ReferenceWriter.reference_rows".into()),
+        ..CountingKit::default()
+    };
+    let selected = ObservedView {
+        view: crate::factory::file_view(kit.clone(), ryo_language::ElementReadsService),
+        own: Arc::default(),
+        expanded: Arc::default(),
+        cells: Arc::default(),
+        derived: Arc::default(),
+    };
+    let worker = crate::factory::build_worker(
+        kit.clone(),
+        crate::domain::language::factory::new(kit.clone()),
+        selected.clone(),
+        ryo_language::ElementReadsService,
+        ryo_language::CellsService,
+        crate::domain::scopes::service::ScopesService,
+    );
+    let source = include_str!("../../../../tests/fixtures/relations/reference/input.rs");
+    let expected = crate::fixtures::relation_fixture("reference").rows;
+    assert_eq!(
+        FillProbe::new(&worker, kit.clone())
+            .read::<ryo_language::Reference>("reference/input.rs", source),
+        expected
+    );
+    assert_eq!(selected.expanded.load(Ordering::Relaxed), 1);
+    assert_eq!(selected.cells.swap(0, Ordering::Relaxed), expected.len());
+    assert_eq!(kit.enters.load(Ordering::Relaxed), 1);
+    assert_eq!(kit.leaves.load(Ordering::Relaxed), 1);
+    let inherits = include_str!("../../../../tests/fixtures/relations/inherits/input.rs");
+    let bounds = crate::fixtures::relation_fixture("inherits").rows;
+    assert_eq!(
+        FillProbe::new(&worker, kit).read::<ryo_language::Inherits>("inherits/input.rs", inherits),
+        bounds
+    );
+    assert_eq!(selected.cells.load(Ordering::Relaxed), bounds.len());
+    assert_eq!(selected.own.load(Ordering::Relaxed), 1);
 }

@@ -160,10 +160,7 @@ where
                 cells,
                 scopes,
                 references,
-                imports::types::ImportNames {
-                    names,
-                    table: ryo_language::SymbolTableService,
-                },
+                names,
             ),
         ),
         string_literal: relations::string_literal::factory::new(
