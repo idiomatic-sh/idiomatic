@@ -1,6 +1,7 @@
 description = "An additional outbound port of a language provider."
 why = "Every port beyond the shared parser contract has its own trait, implementations and test cases. The provider composition root passes the chosen adapter to its consumer. Parser-only languages omit this role."
 templates = [
+  { template = "adapter-module", file = "adapters/{implementation:dir}.rs", count = { min = 0 }, description = "Declare each local factory, implementation and shared test beside its directory." },
   { template = "idiomatic.arch/interface@0.1.1", file = "interface.rs", params = { kind = "port" }, description = "Name the boundary in the provider's own terms." },
   { template = "registry", file = "adapters.rs", description = "Register each independently selectable adapter." },
   { template = "fixtures", file = "fixtures.rs", description = "Expose the port's contract and fake for tests." },
@@ -70,7 +71,6 @@ specs = [
 ]
 templates = [
   { template = "idiomatic.arch/part-module", file = "demo/src/outbound/{port:dir}.rs" },
-  { template = "idiomatic.arch/adapter-module", file = "demo/src/outbound/{port}/adapters/{implementation:dir}.rs" },
 ]
 '''
 given.files.'demo/src/outbound/cache.rs' = 'pub(crate) mod adapters; pub(crate) mod interface; #[cfg(test)] pub(crate) mod fixtures;'

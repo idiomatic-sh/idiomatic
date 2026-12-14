@@ -1,7 +1,7 @@
 description = "A file of a manifest reading adapter, the implementation of the manifest reading port for one manifest format or tool: `src/outbound/manifest_reading/adapters/<adapter>/adapter.rs`."
 why = "Each manifest_reading adapter receives the provider’s kit at construction. The scaffold shows measured operations. The provider owns the exact interface, format-specific helpers and shared contract cases."
 content = '''
-//! The manifest reading port, implemented for `{{ adapter }}`.
+//! The manifest reading port, implemented for `{{ implementation }}`.
 
 use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
 use ryo_language::Instruments;
@@ -11,17 +11,17 @@ use crate::outbound::manifest_reading::errors::ManifestReadingError;
 use crate::outbound::manifest_reading::types::ManifestRequest;
 {% endif %}
 #[derive(Debug)]
-pub(super) struct ManifestReading{{ adapter | pascal }}Adapter<I: Instruments> {
+pub(super) struct ManifestReading{{ implementation | pascal }}Adapter<I: Instruments> {
     instruments: I,
 }
 
-impl<I: Instruments> ManifestReading{{ adapter | pascal }}Adapter<I> {
+impl<I: Instruments> ManifestReading{{ implementation | pascal }}Adapter<I> {
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: Instruments> ManifestReadingOutboundPort for ManifestReading{{ adapter | pascal }}Adapter<I> {
+impl<I: Instruments> ManifestReadingOutboundPort for ManifestReading{{ implementation | pascal }}Adapter<I> {
 {% if scaffold | default(false) %}    // Match this provider's interface and implement the format-specific helpers here.
     fn declared(&self, request: ManifestRequest<'_>) -> Result<Declared, ManifestReadingError> {
         self.instruments.measure(concat!(module_path!(), "::declared").into(), || {
@@ -33,7 +33,7 @@ impl<I: Instruments> ManifestReadingOutboundPort for ManifestReading{{ adapter |
 '''
 
 [given]
-file = 'src/outbound/manifest_reading/adapters/{adapter}/adapter.rs'
+file = 'src/outbound/manifest_reading/adapters/{implementation}/adapter.rs'
 
 [[scenarios]]
 id = 'rendered-template-passes'

@@ -1,7 +1,7 @@
 description = "A file of an embedded adapter, the implementation of the embedded port for one host format or framework: `src/outbound/embedded/adapters/<adapter>/adapter.rs`."
 why = "Each embedded adapter receives the provider’s kit at construction. The scaffold shows measured operations. The provider owns the exact interface, format-specific helpers and shared contract cases."
 content = '''
-//! The embedded port, implemented for `{{ adapter }}` files.
+//! The embedded port, implemented for `{{ implementation }}` files.
 
 use crate::outbound::embedded::interface::EmbeddedOutboundPort;
 use ryo_language::Instruments;
@@ -10,17 +10,17 @@ use crate::outbound::embedded::types::{Blocks, Markup};
 use ryo_language::{Recognition, SourcePath};
 {% endif %}
 #[derive(Debug)]
-pub(super) struct Embedded{{ adapter | pascal }}Adapter<I: Instruments> {
+pub(super) struct Embedded{{ implementation | pascal }}Adapter<I: Instruments> {
     instruments: I,
 }
 
-impl<I: Instruments> Embedded{{ adapter | pascal }}Adapter<I> {
+impl<I: Instruments> Embedded{{ implementation | pascal }}Adapter<I> {
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: Instruments> EmbeddedOutboundPort for Embedded{{ adapter | pascal }}Adapter<I> {
+impl<I: Instruments> EmbeddedOutboundPort for Embedded{{ implementation | pascal }}Adapter<I> {
 {% if scaffold | default(false) %}    // Match this provider's interface and implement the format-specific helpers here.
     fn claims(&self, path: SourcePath<'_>) -> Recognition {
         self.instruments.measure(concat!(module_path!(), "::claims").into(), || {
@@ -38,7 +38,7 @@ impl<I: Instruments> EmbeddedOutboundPort for Embedded{{ adapter | pascal }}Adap
 '''
 
 [given]
-file = 'src/outbound/embedded/adapters/{adapter}/adapter.rs'
+file = 'src/outbound/embedded/adapters/{implementation}/adapter.rs'
 
 [[scenarios]]
 id = 'rendered-template-passes'

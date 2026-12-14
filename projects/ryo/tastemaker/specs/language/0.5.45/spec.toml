@@ -16,7 +16,6 @@ specs = [
 ]
 templates = [
   { alias = "additional-port-module", template = "idiomatic.arch/part-module@0.1.0", file = "src/outbound/{port:dir}.rs", exclude = ["src/outbound/syntax.rs"], count = { min = 0 }, description = "Declare every additional port beside its directory. A syntax-only provider omits these modules." },
-  { alias = "additional-adapter-module", template = "idiomatic.arch/adapter-module@0.2.2", file = "src/outbound/{port}/adapters/{implementation:dir}.rs", exclude = ["src/outbound/syntax/adapters/*.rs", "src/outbound/manifest_reading/adapters/*.rs", "src/outbound/embedded/adapters/*.rs"], count = { min = 0 }, description = "Declare an additional adapter's private implementation, local constructor and test. Dedicated syntax, manifest and embedding modules have their own placements." },
   { template = "provider-points", file = "src/types.rs", description = "Keep private measurement point types at the provider boundary." },
   { template = "provider-proof", file = "src/lib_test.rs", description = "Run the linked provider through its public factory and verify its instrumentation." },
   { alias = "extra-domain-module", template = "idiomatic.arch/part-module@0.1.0", file = "src/domain/{concept:dir}.rs", exclude = ["src/domain/extras.rs", "src/domain/language.rs", "src/domain/nodes.rs", "src/domain/relations.rs", "src/domain/syntax.rs", "src/domain/tokens.rs"], count = { min = 0 }, description = "A domain module names an actual concept directory and declares only its roles." },
@@ -15863,7 +15862,7 @@ The official test suite of the language and where it is published.
 
 The release or commit of the suite that is pinned here.
 '''
-then.only = ['idiomatic.ryo/language-parts', 'idiomatic.ryo/language/adapter-contract', 'idiomatic.ryo/provider-manifest-port/language-project-adapter#template', 'idiomatic.ryo/provider-manifest-port/language-project-adapter-module#template', 'idiomatic.ryo/provider-manifest-port/language-project-adapter-test#template']
+then.only = ['idiomatic.ryo/language-parts', 'idiomatic.ryo/language/adapter-contract', 'idiomatic.ryo/provider-manifest-port/language-project-adapter#template', 'idiomatic.ryo/provider-port/adapter-module#template', 'idiomatic.ryo/provider-manifest-port/language-project-adapter-test#template']
 
 [[scenarios]]
 id = 'project-adapter-without-test'
@@ -16242,7 +16241,7 @@ The official test suite of the language and where it is published.
 
 The release or commit of the suite that is pinned here.
 '''
-then.only = ['idiomatic.ryo/language-parts', 'idiomatic.ryo/language/adapter-contract', 'idiomatic.ryo/provider-manifest-port/language-project-adapter#template', 'idiomatic.ryo/provider-manifest-port/language-project-adapter-module#template', 'idiomatic.ryo/provider-manifest-port/language-project-adapter-test#template']
+then.only = ['idiomatic.ryo/language-parts', 'idiomatic.ryo/language/adapter-contract', 'idiomatic.ryo/provider-manifest-port/language-project-adapter#template', 'idiomatic.ryo/provider-port/adapter-module#template', 'idiomatic.ryo/provider-manifest-port/language-project-adapter-test#template']
 then.findings = [
   { rule = 'idiomatic.ryo/language-parts', path = 'demo/src/outbound/manifest_reading/adapters/demo_tool/adapter.rs' },
 ]
@@ -16648,7 +16647,7 @@ The official test suite of the language and where it is published.
 
 The release or commit of the suite that is pinned here.
 '''
-then.only = ['idiomatic.ryo/language-parts', 'idiomatic.ryo/language/adapter-contract', 'idiomatic.ryo/provider-manifest-port/language-project-adapter#template', 'idiomatic.ryo/provider-manifest-port/language-project-adapter-module#template', 'idiomatic.ryo/provider-manifest-port/language-project-adapter-test#template']
+then.only = ['idiomatic.ryo/language-parts', 'idiomatic.ryo/language/adapter-contract', 'idiomatic.ryo/provider-manifest-port/language-project-adapter#template', 'idiomatic.ryo/provider-port/adapter-module#template', 'idiomatic.ryo/provider-manifest-port/language-project-adapter-test#template']
 then.findings = [
   { rule = 'idiomatic.ryo/language/adapter-contract', path = 'demo/src/outbound/manifest_reading/adapters/demo_tool/adapter_test.rs', line = 3 },
 ]
@@ -17063,7 +17062,7 @@ The official test suite of the language and where it is published.
 
 The release or commit of the suite that is pinned here.
 '''
-then.only = ['idiomatic.ryo/language-parts', 'idiomatic.ryo/language/adapter-contract', 'idiomatic.ryo/provider-embedded-port/language-embedded-adapter#template', 'idiomatic.ryo/provider-embedded-port/language-embedded-adapter-module#template', 'idiomatic.ryo/provider-embedded-port/language-embedded-adapter-test#template']
+then.only = ['idiomatic.ryo/language-parts', 'idiomatic.ryo/language/adapter-contract', 'idiomatic.ryo/provider-embedded-port/language-embedded-adapter#template', 'idiomatic.ryo/provider-port/adapter-module#template', 'idiomatic.ryo/provider-embedded-port/language-embedded-adapter-test#template']
 
 [[scenarios]]
 id = 'embedded-adapter-without-test'
@@ -17447,7 +17446,7 @@ The official test suite of the language and where it is published.
 
 The release or commit of the suite that is pinned here.
 '''
-then.only = ['idiomatic.ryo/language-parts', 'idiomatic.ryo/language/adapter-contract', 'idiomatic.ryo/provider-embedded-port/language-embedded-adapter#template', 'idiomatic.ryo/provider-embedded-port/language-embedded-adapter-module#template', 'idiomatic.ryo/provider-embedded-port/language-embedded-adapter-test#template']
+then.only = ['idiomatic.ryo/language-parts', 'idiomatic.ryo/language/adapter-contract', 'idiomatic.ryo/provider-embedded-port/language-embedded-adapter#template', 'idiomatic.ryo/provider-port/adapter-module#template', 'idiomatic.ryo/provider-embedded-port/language-embedded-adapter-test#template']
 then.findings = [
   { rule = 'idiomatic.ryo/language-parts', path = 'demo/src/outbound/embedded/adapters/demo_framework/adapter.rs' },
 ]

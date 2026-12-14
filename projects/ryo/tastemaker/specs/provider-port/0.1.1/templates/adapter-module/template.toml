@@ -1,0 +1,42 @@
+description = "The module of one provider adapter."
+why = "Keep the implementation private and expose the local factory and its contract test."
+content = '''
+//! The port implementation for `{{ implementation }}`.
+mod adapter;
+pub(crate) mod factory;
+#[cfg(test)]
+mod adapter_test;
+'''
+
+[given]
+file = 'adapters/{implementation}.rs'
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.files.'adapters/demo_tool.rs' = '''
+//! The port implementation for `demo_tool`.
+mod adapter;
+pub(crate) mod factory;
+#[cfg(test)]
+mod adapter_test;
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry more than its template.'
+given.files.'adapters/demo_tool.rs' = '''
+//! The port implementation for `demo_tool`.
+mod adapter;
+pub(crate) mod factory;
+#[cfg(test)]
+mod adapter_test;
+// More.
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'adapter-module#count', path = '.' },
+]
