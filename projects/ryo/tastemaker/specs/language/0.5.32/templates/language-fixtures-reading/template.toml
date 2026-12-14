@@ -4,11 +4,31 @@ content = '''
 //! Reading a source with the language's own parse, for the tests of the items of a relation: the rows the language writes of the
 //! item's relation, each in full, and the causes for which it says the relation is read only in part.
 
-use ryo_language::FillItem;
-
-use crate::fixtures::contract::Reading;
+use crate::domain::syntax::types::RelationFile;
+use crate::fixtures::contract::{QuietKit, Reading};
 
 {% if scaffold | default(false) %}
+use ryo_language::{FileId, Missing, ReportText, Rows};
+
+struct Capture<R> {
+    rows: Vec<R>,
+    reports: Vec<(Option<FileId>, String, Missing)>,
+}
+
+impl<R> Rows<R> for Capture<R> {
+    fn write(&mut self, row: R) {
+        self.rows.push(row);
+    }
+
+    fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
+        self.reports.push((None, <&str>::from(report).to_owned(), missing));
+    }
+
+    fn partial_at(&mut self, file: FileId, report: ReportText<'_>, missing: Missing) {
+        self.reports.push((Some(file), <&str>::from(report).to_owned(), missing));
+    }
+}
+
 pub(crate) const SHOWN: &str = compile_error!("TM: supply the path used for relation samples");
 {% endif %}
 
@@ -17,12 +37,19 @@ pub(crate) const SHOWN: &str = compile_error!("TM: supply the path used for rela
 /// # Panics
 ///
 /// When the source cannot be read.
-pub(crate) fn reading(item: &mut impl FillItem, source: &'static str) -> Reading {
+pub(crate) fn reading<T>(item: &mut T, source: &'static str) -> Reading
+where
+    for<'a> T: ryo_language::FillItem<Instruments = QuietKit, File<'a> = RelationFile<'a, QuietKit>>,
+    ryo_language::CatalogMembership: From<[T::Relation; 0]>,
+{
 {% if scaffold | default(false) %}    let language = crate::fixtures::contracts::linked().expect("the provider links");
     let path = ryo_language::SourcePath::from(SHOWN);
-    let mut file = compile_error!("TM: parse source through language at path and borrow its file view");
-    let rows = item.fill(&mut file).expect("the relation can be read");
-    compile_error!("TM: decode rows and any partial reading causes into the fixture representation")
+    let mut parsed = compile_error!("TM: parse source through language at path and retain the worker state");
+    let (mut file, mut words) = compile_error!("TM: borrow the RelationFile and its writable Dictionary from parsed");
+    let mut capture = Capture { rows: Vec::new(), reports: Vec::new() };
+    item.fill(&mut file, &mut words, &mut capture);
+    let Capture { rows, reports } = capture;
+    compile_error!("TM: decode every row using T::Relation and words, preserving order and every report's scope, text and missing rows in Reading")
 {% else %}    crate::fixtures::contract::reading(
         item,
         &crate::fixtures::contracts::linked().expect("the provider links"),
@@ -43,9 +70,8 @@ given.files.'src/fixtures/reading.rs' = '''
 //! Reading a source with the language's own parse, for the tests of the items of a relation: the rows the language writes of the
 //! item's relation, each in full, and the causes for which it says the relation is read only in part.
 
-use ryo_language::FillItem;
-
-use crate::fixtures::contract::Reading;
+use crate::domain::syntax::types::RelationFile;
+use crate::fixtures::contract::{QuietKit, Reading};
 
 
 /// What the item writes for `source`, read with the language's own parse.
@@ -53,7 +79,11 @@ use crate::fixtures::contract::Reading;
 /// # Panics
 ///
 /// When the source cannot be read.
-pub(crate) fn reading(item: &mut impl FillItem, source: &'static str) -> Reading {
+pub(crate) fn reading<T>(item: &mut T, source: &'static str) -> Reading
+where
+    for<'a> T: ryo_language::FillItem<Instruments = QuietKit, File<'a> = RelationFile<'a, QuietKit>>,
+    ryo_language::CatalogMembership: From<[T::Relation; 0]>,
+{
     crate::fixtures::contract::reading(
         item,
         &crate::fixtures::contracts::linked().expect("the provider links"),
@@ -71,9 +101,8 @@ given.files.'src/fixtures/reading.rs' = '''
 //! Reading a source with the language's own parse, for the tests of the items of a relation: the rows the language writes of the
 //! item's relation, each in full, and the causes for which it says the relation is read only in part.
 
-use ryo_language::FillItem;
-
-use crate::fixtures::contract::Reading;
+use crate::domain::syntax::types::RelationFile;
+use crate::fixtures::contract::{QuietKit, Reading};
 
 
 /// What the item writes for `source`, read with the language's own parse.
@@ -82,7 +111,11 @@ use crate::fixtures::contract::Reading;
 ///
 /// When the source cannot be read.
 #[must_use = "the reading holds the rows to assert on"]
-pub(crate) fn reading(item: &mut impl FillItem, source: &'static str) -> Reading {
+pub(crate) fn reading<T>(item: &mut T, source: &'static str) -> Reading
+where
+    for<'a> T: ryo_language::FillItem<Instruments = QuietKit, File<'a> = RelationFile<'a, QuietKit>>,
+    ryo_language::CatalogMembership: From<[T::Relation; 0]>,
+{
     crate::fixtures::contract::reading(
         item,
         &crate::fixtures::contracts::linked().expect("the provider links"),

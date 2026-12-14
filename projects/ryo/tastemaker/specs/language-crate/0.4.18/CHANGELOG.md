@@ -1,3 +1,7 @@
+## 0.4.18
+
+Scaffold the instance-based relation contract for every provider.
+
 ## 0.4.17
 
 Use the language fixture that supplies the registration policy.

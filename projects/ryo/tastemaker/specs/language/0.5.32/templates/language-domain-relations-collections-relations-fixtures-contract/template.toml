@@ -3,8 +3,15 @@ why = "The language is complete or says what it lacks: this file is placed at co
 content = '''
 //! What every item of the `relations` collection must pass: the rows owned by this provider.
 
+use crate::domain::syntax::types::RelationFile;
+use super::QuietKit;
+
 /// Checks this provider's rows against one item.
-pub(crate) fn check(item: &mut impl ryo_language::FillItem) {
+pub(crate) fn check<T>(item: &mut T)
+where
+    for<'a> T: ryo_language::FillItem<Instruments = QuietKit, File<'a> = RelationFile<'a, QuietKit>>,
+    ryo_language::CatalogMembership: From<[T::Relation; 0]>,
+{
     super::check_item(item);
 }
 '''
@@ -18,8 +25,15 @@ scenario = 'The rendered template passes.'
 given.files.'src/domain/relations/collections/relations/fixtures/contract.rs' = '''
 //! What every item of the `relations` collection must pass: the rows owned by this provider.
 
+use crate::domain::syntax::types::RelationFile;
+use super::QuietKit;
+
 /// Checks this provider's rows against one item.
-pub(crate) fn check(item: &mut impl ryo_language::FillItem) {
+pub(crate) fn check<T>(item: &mut T)
+where
+    for<'a> T: ryo_language::FillItem<Instruments = QuietKit, File<'a> = RelationFile<'a, QuietKit>>,
+    ryo_language::CatalogMembership: From<[T::Relation; 0]>,
+{
     super::check_item(item);
 }
 '''
@@ -30,8 +44,15 @@ scenario = 'A file may carry more than its template.'
 given.files.'src/domain/relations/collections/relations/fixtures/contract.rs' = '''
 //! What every item of the `relations` collection must pass: the rows owned by this provider.
 
+use crate::domain::syntax::types::RelationFile;
+use super::QuietKit;
+
 /// Checks this provider's rows against one item.
-pub(crate) fn check(item: &mut impl ryo_language::FillItem) {
+pub(crate) fn check<T>(item: &mut T)
+where
+    for<'a> T: ryo_language::FillItem<Instruments = QuietKit, File<'a> = RelationFile<'a, QuietKit>>,
+    ryo_language::CatalogMembership: From<[T::Relation; 0]>,
+{
     super::check_item(item);
 }
 

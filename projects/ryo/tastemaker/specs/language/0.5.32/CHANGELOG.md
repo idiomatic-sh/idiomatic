@@ -1,3 +1,7 @@
+## 0.5.32
+
+Exercise the selected reader with its own instrument kit and capture all emitted rows and partial results.
+
 ## 0.5.31
 
 Choose the token spelling policy in the registration fixture and pass it to the production factory.

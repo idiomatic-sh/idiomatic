@@ -4,7 +4,7 @@ conditions = { growth-proof = { description = "The provider runs a separate grow
 specs = [
   { spec = "idiomatic.ryo/provider-port@0.1.0", include = ["src/outbound/{port}"], exclude = ["src/outbound/syntax"], count = { min = 0 }, description = "A parser-only language needs no extra ports. Each additional port owns an interface, registry and shared proof." },
   { spec = "idiomatic.ryo/provider-implementation@0.1.0", include = ["src/outbound/{port}/adapters/{implementation}"], exclude = ["src/outbound/syntax/adapters/*", "src/outbound/manifest_reading/adapters/*", "src/outbound/embedded/adapters/*"], count = { min = 0 }, description = "Require the implementation and proof of each adapter without a specialized parser, manifest reader or embedding scaffold." },
-  { alias = "relation-member", spec = "idiomatic.ryo/relation-member@0.1.0", include = ["src/domain/relations/collections/relations/{relation}"], exclude = ["src/domain/relations/collections/relations/fixtures"], description = "Every relation owns a private implementation, an injected factory and the collection proof." },
+  { alias = "relation-member", spec = "idiomatic.ryo/relation-member@0.1.1", include = ["src/domain/relations/collections/relations/{relation}"], exclude = ["src/domain/relations/collections/relations/fixtures"], description = "Every relation owns a private implementation, an injected factory and the collection proof." },
   { spec = "idiomatic.ryo/file-recognition@0.1.5", include = ["src/domain/language"], params = { lang = { param = "lang" } }, description = "Native path classification with the shared domain concept checks." },
   { spec = "idiomatic.ryo/provider-adapter@0.1.2", include = ["src/outbound/{port}/adapters/{implementation}"], count = { min = 0 }, description = "Discover each adapter and apply the same shared contract proof to every port." },
   { alias = "domain-concept", spec = "idiomatic.arch/concept@0.2.10", include = ["src/domain/{concept}"], exclude = ["src/domain/extras", "src/domain/language", "src/domain/nodes", "src/domain/relations", "src/domain/syntax", "src/domain/tokens"], count = { min = 0 }, params = { item-trait = ["relations=ryo_language::FillItem", "manifests=ryo_language::ManifestItem", "links=ryo_language::ManifestItem"], implements = [], contracts = [] }, description = "Every other domain concept of the language is a concept, with its nested parts and groups of cases: the five this spec places itself (the extras, the nodes, the relations, the syntax and the tokens) are left to it." },
@@ -800,49 +800,29 @@ pub(crate) mod fixtures;
 files.'demo/src/domain/relations/collections/relations/fixtures.rs' = '''
 //! The test support of the `relations` collection: the cases every item shares.
 
-use crate::fixtures::contract::check_item;
+use crate::fixtures::contract::{QuietKit, check_item};
 pub(crate) mod contract;
 '''
 files.'demo/src/domain/relations/collections/relations/fixtures/contract.rs' = '''
-//! What every item of the `relations` collection must pass.
+//! What every item of the `relations` collection must pass: the rows owned by this provider.
 
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use ryo_language;
+use crate::domain::syntax::types::RelationFile;
+use super::QuietKit;
 
-/// What a shared row is given: nothing, the item is asked about itself.
-type Input = ();
-/// Whether the relation the item writes has columns.
-type Value = bool;
-/// What a shared row expects when it is refused.
-type Failure = ();
-
-/// The shared rows: a name, one case word, an input and the expected value or error variant. Every item runs them.
-pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("each_item_writes_a_relation_with_columns"),
-    word: Word::Succeeds,
-    input: || (),
-    expect: Expect::Value(true),
-}];
-
-/// Runs the shared rows against one item.
-///
-/// # Panics
-///
-/// When the item breaks the contract.
-pub(crate) fn check<Item: ryo_language::FillItem>(item: &mut Item) {
+/// Checks this provider's rows against one item.
+pub(crate) fn check<T>(item: &mut T)
+where
+    for<'a> T: ryo_language::FillItem<Instruments = QuietKit, File<'a> = RelationFile<'a, QuietKit>>,
+    ryo_language::CatalogMembership: From<[T::Relation; 0]>,
+{
     super::check_item(item);
-    run(CASES, Word::Succeeds, |()| {
-        Ok(!<Item::Relation as ryo_language::CatalogRelation>::columns().is_empty())
-    });
 }
 '''
 files.'demo/src/domain/relations/collections/relations/syntax_tree/factory.rs' = '''
-//! Construct the checked syntax relation.
-use ryo_language::FillItem;
-pub(crate) fn new<I: ryo_language::Instruments, S: ryo_language::walk::interface::SyntaxServicePort, W: ryo_language::Intern>(
-    kit: I, syntax: S, words: W,
-) -> impl FillItem {
-    super::item::SyntaxTreeItem::new(kit, syntax, words)
+pub(crate) fn new<I: ryo_language::Instruments, D>(
+    kit: I, dependencies: D,
+) -> impl for<'a> ryo_language::FillItem<Instruments = I, Relation = ryo_language::SyntaxTree, File<'a> = crate::domain::syntax::types::RelationFile<'a, I>> {
+    super::item::SyntaxTreeItem::new(kit, dependencies)
 }
 '''
 files.'demo/src/fixtures/relations/syntax_tree.rs' = 'include!("../../../tests/fixtures/relations/syntax_tree/expected.rs");'
@@ -897,123 +877,76 @@ mod item;
 mod item_test;
 '''
 files.'demo/src/domain/relations/collections/relations/syntax_tree/item.rs' = '''
-//! The syntax tree in preorder, including every token.
+//! Read syntax_tree from the open file.
 
-use ryo_language::walk::interface::SyntaxServicePort;
-use crate::domain::syntax::types::DemoFile;
-use ryo_language::{FillError, FillItem, Instruments, Intern, PointName, Position, Symbol, SyntaxTree, SyntaxTreeRow, TextBytes, TreeRead as _};
+use crate::domain::syntax::types::RelationFile;
+use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
-pub(super) struct SyntaxTreeItem<I, S, W> {
+pub(super) type CatalogRelation = ryo_language::SyntaxTree;
+
+pub(super) struct SyntaxTreeItem<I, D> {
     instruments: I,
-    syntax: S,
-    words: W,
-    pending: Vec<Position>,
+    dependencies: D,
 }
 
-impl<I, S, W> SyntaxTreeItem<I, S, W> {
-    pub(super) const fn new(instruments: I, syntax: S, words: W) -> Self {
-        Self { instruments, syntax, words, pending: Vec::new() }
+impl<I, D> SyntaxTreeItem<I, D> {
+    pub(super) const fn new(instruments: I, dependencies: D) -> Self {
+        Self { instruments, dependencies }
     }
 }
 
-impl<I: Instruments, S: SyntaxServicePort, W: Intern> FillItem for SyntaxTreeItem<I, S, W> {
-    type Relation = SyntaxTree;
-    type File<'a> = DemoFile<'a>;
-    type Rows = Vec<SyntaxTreeRow>;
+impl<I: Instruments, D: crate::domain::syntax::interface::SyntaxServicePort> FillItem for SyntaxTreeItem<I, D> {
+    type Instruments = I;
+    type Relation = CatalogRelation;
+    type File<'a> = RelationFile<'a, I>;
 
-    fn fill(&mut self, file: &mut Self::File<'_>) -> Result<Self::Rows, FillError> {
-        let Self { instruments, syntax, words, pending } = self;
-        instruments.measure(PointName::from(concat!(module_path!(), "::SyntaxTreeItem.fill")), || {
-            pending.clear();
-            pending.push(Position::from(0_u32));
-            let mut rows = Vec::new();
-            while let Some(at) = pending.pop() {
-                let kind = <&str>::from(syntax.kind(file.table, at));
-                let text = <&[u8]>::from(syntax.token_text(file.table, file.source, at));
-                rows.push(SyntaxTreeRow {
-                    id: syntax.node(file.file, at),
-                    kind: Symbol::from(u32::from(words.intern(TextBytes::from(kind.as_bytes())))),
-                    text: Symbol::from(u32::from(words.intern(TextBytes::from(text)))),
-                    file: file.file,
-                    span: file.table.span_of(at),
-                });
-                pending.extend(file.table.children_of(at).iter().rev().copied());
-            }
-            Ok(rows)
-        })
+    ryo_language::fills! {
+        method SyntaxTreeItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut Self::File<'_>,
+            words: &mut Dictionary<I>,
+            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
+        ) {
+            self.dependencies.stream(file, words, rows);
+        }
     }
 }
 '''
 files.'demo/src/domain/relations/collections/relations/syntax_tree/item_test.rs' = '''
-//! The `syntax_tree` item's cases, every row as its cells, and the collection's shared cases.
+//! Check syntax_tree through the same reader used by the worker.
 
 use super::super::fixtures::contract::check;
-use crate::fixtures::contract::QuietKit;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::reading::{SHOWN, reading};
-use crate::fixtures::contract::{Reading, want_file, want_name, want_node, want_span};
+use crate::fixtures::contract::{QuietKit, Reading};
+use crate::fixtures::reading::reading;
 
-/// The source the item reads.
 type Input = &'static str;
-/// What the item writes for it: every cell of every row, and why it reads the relation only in part.
 type Value = Reading;
 type Failure = ();
 
-/// The rows of this part's cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
-        name: CaseName("an_empty_file_is_its_root_node_alone"),
-        word: Word::Succeeds,
-        input: || "",
-        expect: Expect::Value(Reading {
-            rows: &[&[
-                want_node(0),
-                want_name("source-file"),
-                want_name(""),
-                want_file(SHOWN),
-                want_span((1, 1), (1, 1)),
-            ]],
-            causes: &[],
-        }),
-    },
-    Case {
-        name: CaseName("the_text_of_a_file_is_a_token_under_its_root"),
+        name: CaseName("the_source_emits_the_expected_syntax_tree_rows"),
         word: Word::Succeeds,
         input: || "a",
-        expect: Expect::Value(Reading {
-            rows: &[
-                &[
-                    want_node(0),
-                    want_name("source-file"),
-                    want_name(""),
-                    want_file(SHOWN),
-                    want_span((1, 1), (1, 2)),
-                ],
-                &[
-                    want_node(1),
-                    want_name("text"),
-                    want_name("a"),
-                    want_file(SHOWN),
-                    want_span((1, 1), (1, 2)),
-                ],
-            ],
-            causes: &[],
-        }),
+        expect: Expect::Value(Reading::root_with_token("a")),
+    },
+    Case {
+        name: CaseName("the_boundary_source_reports_the_expected_syntax_tree_coverage"),
+        word: Word::Succeeds,
+        input: || "",
+        expect: Expect::Value(Reading::empty_root()),
     },
 ];
 
-fn subject(source: Input) -> Value {
-    let syntax = crate::domain::syntax::factory::new(QuietKit, ryo_language::CellsService::default());
-    use ryo_language::Dictionaries as _;
-    let words = ryo_language::DictionaryFactory::new(QuietKit).layer(&ryo_language::FrozenDictionary::default());
-    let mut item = super::factory::new(QuietKit, syntax, words);
-    check(&mut item);
-    reading(&mut item, source)
-}
-
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let mut item = super::factory::new(
+        QuietKit,
+        crate::domain::syntax::factory::new(QuietKit),
+    );
+    check(&mut item);
+    run(CASES, Word::Succeeds, |source| Ok(reading(&mut item, source)));
 }
 '''
 files.'demo/src/domain/syntax.rs' = '''
@@ -1385,13 +1318,8 @@ files.'demo/src/fixtures/reading.rs' = '''
 //! Reading a source with the language's own parse, for the tests of the items of a relation: the rows the language writes of the
 //! item's relation, each in full, and the causes for which it says the relation is read only in part.
 
-use ryo_language::FillItem;
-
-use crate::fixtures::contract::Reading;
-
-
-/// The path every source is read as, which a file cell of a row shows.
-pub(crate) const SHOWN: &str = "item.demo";
+use crate::domain::syntax::types::RelationFile;
+use crate::fixtures::contract::{QuietKit, Reading};
 
 
 /// What the item writes for `source`, read with the language's own parse.
@@ -1399,8 +1327,11 @@ pub(crate) const SHOWN: &str = "item.demo";
 /// # Panics
 ///
 /// When the source cannot be read.
-#[must_use]
-pub(crate) fn reading(item: &mut impl FillItem, source: &'static str) -> Reading {
+pub(crate) fn reading<T>(item: &mut T, source: &'static str) -> Reading
+where
+    for<'a> T: ryo_language::FillItem<Instruments = QuietKit, File<'a> = RelationFile<'a, QuietKit>>,
+    ryo_language::CatalogMembership: From<[T::Relation; 0]>,
+{
     crate::fixtures::contract::reading(
         item,
         &crate::fixtures::contracts::linked().expect("the provider links"),
@@ -16516,36 +16447,18 @@ given.files.'demo/src/domain/relations/collections/relations/fixtures.rs' = '''
 pub(crate) mod contract;
 '''
 given.files.'demo/src/domain/relations/collections/relations/fixtures/contract.rs' = '''
-//! What every item of the `relations` collection must pass.
+//! What every item of the `relations` collection must pass: the rows owned by this provider.
 
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use ryo_language;
+use crate::domain::syntax::types::RelationFile;
+use super::QuietKit;
 
-/// What a shared row is given: nothing, the item is asked about itself.
-type Input = ();
-/// Whether the relation the item writes has columns.
-type Value = bool;
-/// What a shared row expects when it is refused.
-type Failure = ();
-
-/// The shared rows: a name, one case word, an input and the expected value or error variant. Every item runs them.
-pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("each_item_writes_a_relation_with_columns"),
-    word: Word::Succeeds,
-    input: || (),
-    expect: Expect::Value(true),
-}];
-
-/// Runs the shared rows against one item.
-///
-/// # Panics
-///
-/// When the item breaks the contract.
-pub(crate) fn check<Item: ryo_language::FillItem>(item: &mut Item) {
-    crate::fixtures::contract::check_item(item);
-    run(CASES, Word::Succeeds, |()| {
-        Ok(!<Item::Relation as ryo_language::CatalogRelation>::columns().is_empty())
-    });
+/// Checks this provider's rows against one item.
+pub(crate) fn check<T>(item: &mut T)
+where
+    for<'a> T: ryo_language::FillItem<Instruments = QuietKit, File<'a> = RelationFile<'a, QuietKit>>,
+    ryo_language::CatalogMembership: From<[T::Relation; 0]>,
+{
+    super::check_item(item);
 }
 '''
 given.files.'demo/src/fixtures/kinds.rs' = '''
@@ -16588,13 +16501,8 @@ given.files.'demo/src/fixtures/reading.rs' = '''
 //! Reading a source with the language's own parse, for the tests of the items of a relation: the rows the language writes of the
 //! item's relation, each in full, and the causes for which it says the relation is read only in part.
 
-use ryo_language::FillItem;
-
-use crate::fixtures::contract::Reading;
-
-
-/// The path every source is read as, which a file cell of a row shows.
-pub(crate) const SHOWN: &str = "item.demo";
+use crate::domain::syntax::types::RelationFile;
+use crate::fixtures::contract::{QuietKit, Reading};
 
 
 /// What the item writes for `source`, read with the language's own parse.
@@ -16602,8 +16510,11 @@ pub(crate) const SHOWN: &str = "item.demo";
 /// # Panics
 ///
 /// When the source cannot be read.
-#[must_use]
-pub(crate) fn reading(item: &mut impl FillItem, source: &'static str) -> Reading {
+pub(crate) fn reading<T>(item: &mut T, source: &'static str) -> Reading
+where
+    for<'a> T: ryo_language::FillItem<Instruments = QuietKit, File<'a> = RelationFile<'a, QuietKit>>,
+    ryo_language::CatalogMembership: From<[T::Relation; 0]>,
+{
     crate::fixtures::contract::reading(
         item,
         &crate::fixtures::contracts::linked().expect("the provider links"),
@@ -17353,36 +17264,18 @@ given.files.'demo/src/domain/relations/collections/relations/fixtures.rs' = '''
 pub(crate) mod contract;
 '''
 given.files.'demo/src/domain/relations/collections/relations/fixtures/contract.rs' = '''
-//! What every item of the `relations` collection must pass.
+//! What every item of the `relations` collection must pass: the rows owned by this provider.
 
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use ryo_language;
+use crate::domain::syntax::types::RelationFile;
+use super::QuietKit;
 
-/// What a shared row is given: nothing, the item is asked about itself.
-type Input = ();
-/// Whether the relation the item writes has columns.
-type Value = bool;
-/// What a shared row expects when it is refused.
-type Failure = ();
-
-/// The shared rows: a name, one case word, an input and the expected value or error variant. Every item runs them.
-pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("each_item_writes_a_relation_with_columns"),
-    word: Word::Succeeds,
-    input: || (),
-    expect: Expect::Value(true),
-}];
-
-/// Runs the shared rows against one item.
-///
-/// # Panics
-///
-/// When the item breaks the contract.
-pub(crate) fn check<Item: ryo_language::FillItem>(item: &mut Item) {
-    crate::fixtures::contract::check_item(item);
-    run(CASES, Word::Succeeds, |()| {
-        Ok(!<Item::Relation as ryo_language::CatalogRelation>::columns().is_empty())
-    });
+/// Checks this provider's rows against one item.
+pub(crate) fn check<T>(item: &mut T)
+where
+    for<'a> T: ryo_language::FillItem<Instruments = QuietKit, File<'a> = RelationFile<'a, QuietKit>>,
+    ryo_language::CatalogMembership: From<[T::Relation; 0]>,
+{
+    super::check_item(item);
 }
 '''
 given.files.'demo/src/fixtures/kinds.rs' = '''
@@ -17425,13 +17318,8 @@ given.files.'demo/src/fixtures/reading.rs' = '''
 //! Reading a source with the language's own parse, for the tests of the items of a relation: the rows the language writes of the
 //! item's relation, each in full, and the causes for which it says the relation is read only in part.
 
-use ryo_language::FillItem;
-
-use crate::fixtures::contract::Reading;
-
-
-/// The path every source is read as, which a file cell of a row shows.
-pub(crate) const SHOWN: &str = "item.demo";
+use crate::domain::syntax::types::RelationFile;
+use crate::fixtures::contract::{QuietKit, Reading};
 
 
 /// What the item writes for `source`, read with the language's own parse.
@@ -17439,8 +17327,11 @@ pub(crate) const SHOWN: &str = "item.demo";
 /// # Panics
 ///
 /// When the source cannot be read.
-#[must_use]
-pub(crate) fn reading(item: &mut impl FillItem, source: &'static str) -> Reading {
+pub(crate) fn reading<T>(item: &mut T, source: &'static str) -> Reading
+where
+    for<'a> T: ryo_language::FillItem<Instruments = QuietKit, File<'a> = RelationFile<'a, QuietKit>>,
+    ryo_language::CatalogMembership: From<[T::Relation; 0]>,
+{
     crate::fixtures::contract::reading(
         item,
         &crate::fixtures::contracts::linked().expect("the provider links"),
@@ -18191,36 +18082,18 @@ given.files.'demo/src/domain/relations/collections/relations/fixtures.rs' = '''
 pub(crate) mod contract;
 '''
 given.files.'demo/src/domain/relations/collections/relations/fixtures/contract.rs' = '''
-//! What every item of the `relations` collection must pass.
+//! What every item of the `relations` collection must pass: the rows owned by this provider.
 
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use ryo_language;
+use crate::domain::syntax::types::RelationFile;
+use super::QuietKit;
 
-/// What a shared row is given: nothing, the item is asked about itself.
-type Input = ();
-/// Whether the relation the item writes has columns.
-type Value = bool;
-/// What a shared row expects when it is refused.
-type Failure = ();
-
-/// The shared rows: a name, one case word, an input and the expected value or error variant. Every item runs them.
-pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("each_item_writes_a_relation_with_columns"),
-    word: Word::Succeeds,
-    input: || (),
-    expect: Expect::Value(true),
-}];
-
-/// Runs the shared rows against one item.
-///
-/// # Panics
-///
-/// When the item breaks the contract.
-pub(crate) fn check<Item: ryo_language::FillItem>(item: &mut Item) {
-    crate::fixtures::contract::check_item(item);
-    run(CASES, Word::Succeeds, |()| {
-        Ok(!<Item::Relation as ryo_language::CatalogRelation>::columns().is_empty())
-    });
+/// Checks this provider's rows against one item.
+pub(crate) fn check<T>(item: &mut T)
+where
+    for<'a> T: ryo_language::FillItem<Instruments = QuietKit, File<'a> = RelationFile<'a, QuietKit>>,
+    ryo_language::CatalogMembership: From<[T::Relation; 0]>,
+{
+    super::check_item(item);
 }
 '''
 given.files.'demo/src/fixtures/kinds.rs' = '''
@@ -18263,13 +18136,8 @@ given.files.'demo/src/fixtures/reading.rs' = '''
 //! Reading a source with the language's own parse, for the tests of the items of a relation: the rows the language writes of the
 //! item's relation, each in full, and the causes for which it says the relation is read only in part.
 
-use ryo_language::FillItem;
-
-use crate::fixtures::contract::Reading;
-
-
-/// The path every source is read as, which a file cell of a row shows.
-pub(crate) const SHOWN: &str = "item.demo";
+use crate::domain::syntax::types::RelationFile;
+use crate::fixtures::contract::{QuietKit, Reading};
 
 
 /// What the item writes for `source`, read with the language's own parse.
@@ -18277,8 +18145,11 @@ pub(crate) const SHOWN: &str = "item.demo";
 /// # Panics
 ///
 /// When the source cannot be read.
-#[must_use]
-pub(crate) fn reading(item: &mut impl FillItem, source: &'static str) -> Reading {
+pub(crate) fn reading<T>(item: &mut T, source: &'static str) -> Reading
+where
+    for<'a> T: ryo_language::FillItem<Instruments = QuietKit, File<'a> = RelationFile<'a, QuietKit>>,
+    ryo_language::CatalogMembership: From<[T::Relation; 0]>,
+{
     crate::fixtures::contract::reading(
         item,
         &crate::fixtures::contracts::linked().expect("the provider links"),
@@ -18873,36 +18744,18 @@ given.files.'demo/src/domain/relations/collections/relations/fixtures.rs' = '''
 pub(crate) mod contract;
 '''
 given.files.'demo/src/domain/relations/collections/relations/fixtures/contract.rs' = '''
-//! What every item of the `relations` collection must pass.
+//! What every item of the `relations` collection must pass: the rows owned by this provider.
 
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use ryo_language;
+use crate::domain::syntax::types::RelationFile;
+use super::QuietKit;
 
-/// What a shared row is given: nothing, the item is asked about itself.
-type Input = ();
-/// Whether the relation the item writes has columns.
-type Value = bool;
-/// What a shared row expects when it is refused.
-type Failure = ();
-
-/// The shared rows: a name, one case word, an input and the expected value or error variant. Every item runs them.
-pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("each_item_writes_a_relation_with_columns"),
-    word: Word::Succeeds,
-    input: || (),
-    expect: Expect::Value(true),
-}];
-
-/// Runs the shared rows against one item.
-///
-/// # Panics
-///
-/// When the item breaks the contract.
-pub(crate) fn check<Item: ryo_language::FillItem>(item: &mut Item) {
-    crate::fixtures::contract::check_item(item);
-    run(CASES, Word::Succeeds, |()| {
-        Ok(!<Item::Relation as ryo_language::CatalogRelation>::columns().is_empty())
-    });
+/// Checks this provider's rows against one item.
+pub(crate) fn check<T>(item: &mut T)
+where
+    for<'a> T: ryo_language::FillItem<Instruments = QuietKit, File<'a> = RelationFile<'a, QuietKit>>,
+    ryo_language::CatalogMembership: From<[T::Relation; 0]>,
+{
+    super::check_item(item);
 }
 '''
 given.files.'demo/src/fixtures/kinds.rs' = '''
@@ -18945,13 +18798,8 @@ given.files.'demo/src/fixtures/reading.rs' = '''
 //! Reading a source with the language's own parse, for the tests of the items of a relation: the rows the language writes of the
 //! item's relation, each in full, and the causes for which it says the relation is read only in part.
 
-use ryo_language::FillItem;
-
-use crate::fixtures::contract::Reading;
-
-
-/// The path every source is read as, which a file cell of a row shows.
-pub(crate) const SHOWN: &str = "item.demo";
+use crate::domain::syntax::types::RelationFile;
+use crate::fixtures::contract::{QuietKit, Reading};
 
 
 /// What the item writes for `source`, read with the language's own parse.
@@ -18959,8 +18807,11 @@ pub(crate) const SHOWN: &str = "item.demo";
 /// # Panics
 ///
 /// When the source cannot be read.
-#[must_use]
-pub(crate) fn reading(item: &mut impl FillItem, source: &'static str) -> Reading {
+pub(crate) fn reading<T>(item: &mut T, source: &'static str) -> Reading
+where
+    for<'a> T: ryo_language::FillItem<Instruments = QuietKit, File<'a> = RelationFile<'a, QuietKit>>,
+    ryo_language::CatalogMembership: From<[T::Relation; 0]>,
+{
     crate::fixtures::contract::reading(
         item,
         &crate::fixtures::contracts::linked().expect("the provider links"),
@@ -19708,36 +19559,18 @@ given.files.'demo/src/domain/relations/collections/relations/fixtures.rs' = '''
 pub(crate) mod contract;
 '''
 given.files.'demo/src/domain/relations/collections/relations/fixtures/contract.rs' = '''
-//! What every item of the `relations` collection must pass.
+//! What every item of the `relations` collection must pass: the rows owned by this provider.
 
-use crate::cases::{Case, CaseName, Expect, Word, run};
-use ryo_language;
+use crate::domain::syntax::types::RelationFile;
+use super::QuietKit;
 
-/// What a shared row is given: nothing, the item is asked about itself.
-type Input = ();
-/// Whether the relation the item writes has columns.
-type Value = bool;
-/// What a shared row expects when it is refused.
-type Failure = ();
-
-/// The shared rows: a name, one case word, an input and the expected value or error variant. Every item runs them.
-pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("each_item_writes_a_relation_with_columns"),
-    word: Word::Succeeds,
-    input: || (),
-    expect: Expect::Value(true),
-}];
-
-/// Runs the shared rows against one item.
-///
-/// # Panics
-///
-/// When the item breaks the contract.
-pub(crate) fn check<Item: ryo_language::FillItem>(item: &mut Item) {
-    crate::fixtures::contract::check_item(item);
-    run(CASES, Word::Succeeds, |()| {
-        Ok(!<Item::Relation as ryo_language::CatalogRelation>::columns().is_empty())
-    });
+/// Checks this provider's rows against one item.
+pub(crate) fn check<T>(item: &mut T)
+where
+    for<'a> T: ryo_language::FillItem<Instruments = QuietKit, File<'a> = RelationFile<'a, QuietKit>>,
+    ryo_language::CatalogMembership: From<[T::Relation; 0]>,
+{
+    super::check_item(item);
 }
 '''
 given.files.'demo/src/fixtures/kinds.rs' = '''
@@ -19780,13 +19613,8 @@ given.files.'demo/src/fixtures/reading.rs' = '''
 //! Reading a source with the language's own parse, for the tests of the items of a relation: the rows the language writes of the
 //! item's relation, each in full, and the causes for which it says the relation is read only in part.
 
-use ryo_language::FillItem;
-
-use crate::fixtures::contract::Reading;
-
-
-/// The path every source is read as, which a file cell of a row shows.
-pub(crate) const SHOWN: &str = "item.demo";
+use crate::domain::syntax::types::RelationFile;
+use crate::fixtures::contract::{QuietKit, Reading};
 
 
 /// What the item writes for `source`, read with the language's own parse.
@@ -19794,8 +19622,11 @@ pub(crate) const SHOWN: &str = "item.demo";
 /// # Panics
 ///
 /// When the source cannot be read.
-#[must_use]
-pub(crate) fn reading(item: &mut impl FillItem, source: &'static str) -> Reading {
+pub(crate) fn reading<T>(item: &mut T, source: &'static str) -> Reading
+where
+    for<'a> T: ryo_language::FillItem<Instruments = QuietKit, File<'a> = RelationFile<'a, QuietKit>>,
+    ryo_language::CatalogMembership: From<[T::Relation; 0]>,
+{
     crate::fixtures::contract::reading(
         item,
         &crate::fixtures::contracts::linked().expect("the provider links"),

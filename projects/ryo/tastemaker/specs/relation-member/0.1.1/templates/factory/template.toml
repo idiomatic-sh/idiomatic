@@ -7,7 +7,11 @@ content = '''
 pub(crate) fn new<I: ryo_language::Instruments>(
     instruments: I,
     dependencies: compile_error!("TM: specify the direct dependencies of {{ member }} or omit this argument"),
-) -> impl ryo_language::FillItem {
+) -> impl for<'a> ryo_language::FillItem<
+    Instruments = I,
+    Relation = super::item::CatalogRelation,
+    File<'a> = crate::domain::syntax::types::RelationFile<'a, I>,
+> {
     super::item::{{ member | pascal }}Item::new(instruments, dependencies)
 }
 {% endif -%}

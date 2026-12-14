@@ -4,7 +4,10 @@ content = '''
 {% if scaffold | default(false) -%}
 //! Read {{ member }} from the open file.
 
-use ryo_language::{FillError, FillItem, Instruments, PointName};
+use crate::domain::syntax::types::RelationFile;
+use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+
+pub(super) type CatalogRelation = compile_error!("TM: bind {{ member }} to the catalog relation");
 
 pub(super) struct {{ member | pascal }}Item<I, D> {
     instruments: I,
@@ -18,16 +21,19 @@ impl<I, D> {{ member | pascal }}Item<I, D> {
 }
 
 impl<I: Instruments, D> FillItem for {{ member | pascal }}Item<I, D> {
-    type Relation = compile_error!("TM: bind {{ member }} to the catalog relation");
-    type File<'a> = compile_error!("TM: bind the borrowed provider file view for {{ member }}");
-    type Rows = Vec<compile_error!("TM: select the typed {{ member }} row")>;
+    type Instruments = I;
+    type Relation = CatalogRelation;
+    type File<'a> = RelationFile<'a, I>;
 
-    fn fill(&mut self, file: &mut Self::File<'_>) -> Result<Self::Rows, FillError> {
-        let Self { instruments, dependencies } = self;
-        let point = PointName::from(concat!(module_path!(), "::{{ member | pascal }}Item.fill"));
-        instruments.measure(point, || {
-            compile_error!("TM: return {{ member }} rows from file using the injected dependencies")
-        })
+    ryo_language::fills! {
+        method {{ member | pascal }}Item, self, kit = &self.instruments;
+        fn fill(
+            file: &mut Self::File<'_>,
+            words: &mut Dictionary<I>,
+            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
+        ) {
+            compile_error!("TM: stream {{ member }} rows from file through rows using words and self.dependencies")
+        }
     }
 }
 {% endif -%}

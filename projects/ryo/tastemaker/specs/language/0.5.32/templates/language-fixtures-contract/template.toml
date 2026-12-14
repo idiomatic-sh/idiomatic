@@ -66,8 +66,15 @@ pub(crate) struct Fixtures {
     pub(crate) unfilled: compile_error!("TM: define the justified gaps in fixture coverage"),
 }
 
-pub(crate) fn check_item(item: &mut impl ryo_language::FillItem) {
-    let relation: &'static str = compile_error!("TM: obtain the item's relation name from the catalog");
+#[cfg(test)]
+pub(crate) fn check_item<T>(item: &mut T)
+where
+    for<'a> T: ryo_language::FillItem<Instruments = QuietKit, File<'a> = crate::domain::syntax::types::RelationFile<'a, QuietKit>>,
+    ryo_language::CatalogMembership: From<[T::Relation; 0]>,
+{
+    use ryo_language::{Catalog as _, CatalogService, RelationsItem as _};
+
+    let relation = <&str>::from(CatalogService.name(T::Relation::relation()));
     let mut checked = 0;
     for expected in super::expected().relations {
         if expected.relation == relation {
