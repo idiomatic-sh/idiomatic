@@ -27,6 +27,11 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Shared checker formatting · 2026-12-14
+
+A newline before a checker’s first parameter caused a false finding. The rule now identifies that parameter by its order among parameters. All 23 scenarios passed, including the negative control with the expected port in second position. Opus reviewed the rule. Hosted TM validated 385 definitions. Asymptote repository checks passed. The workspace finding set was identical to [#849](https://github.com/idiomatic-sh/idiomatic/pull/849), with 14,953 findings and 52 suppressions. Remote checks on #847–849 were still in progress at 02:59 UTC.
+
+
 ### Provider generation · 2026-12-14
 
 | Evidence | Result |
