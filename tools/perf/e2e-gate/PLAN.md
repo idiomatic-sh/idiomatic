@@ -27,6 +27,17 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Scoped engine dispatch and evaluation · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [217187c34](https://github.com/idiomatic-sh/idiomatic/commit/217187c34) on [#930](https://github.com/idiomatic-sh/idiomatic/pull/930). Each active rule binds file access, location lookup, worker state and outputs through the dispatch factory. File lending and evaluation receive a statically selected node factory from scan construction. The scoped execution borrows buffers only while resolving its node. |
+| Review | Opus found that dispatch chose the concrete evaluator. Moved the choice to scan construction and exercised an alternate factory through the dispatch loop. The public scan contract still selects the runner and operator catalog. The node factory swap is internal to the engine. Exposing a swap to the edge will require a public contract protecting private frames. |
+| Regression | Checked exact counts and frontier effects for skipped, certified, refused, absent and active cut paths with a production and substitute factory. Exercised a late antijoin restriction when a claimed provider is absent, verified no output rows, and checked memo invalidation and restoration. |
+| Local | Strict Clippy and 271 engine tests passed. The engine selector exercised 45 components. All 180 captured answers and changed-answer controls passed. |
+| Workspace | TM found 9,705 violations (30 net cleared since #930, 5,546 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 63 findings and added 33. Suppressions moved from 40 to 40. Removed 50 dependency-in-data findings and five operation dependency findings. New obligations include constructor ownership, instrument binding and three contract proofs. The language rule also mistook a lowercase English verb in a buffer lifetime comment for the name of a language. Fix the workspace matching rule with positive and negative scenarios. |
+| Remote | [#930](https://github.com/idiomatic-sh/idiomatic/actions/runs/49352233027) started CI. Verify this head separately. |
+
 ### Query pack byte ownership · 2026-12-14
 
 | Evidence | Result |
