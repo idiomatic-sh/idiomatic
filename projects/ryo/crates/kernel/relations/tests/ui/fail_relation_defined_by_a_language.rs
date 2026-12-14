@@ -13,6 +13,7 @@ impl RelationsItem for Local {
 
     const CLASS: Class = SyntaxChild::CLASS;
     const FORM: FactForm = FactForm::NodeTable(ryo_relations::NodeExtent::Own);
+    const COLUMNS: &'static [Column] = SyntaxChild::COLUMNS;
     const KEYS: &'static [Column] = SyntaxChild::KEYS;
     const NODE_COLUMNS: &'static [TreeColumn<SyntaxChildColumn>] = SyntaxChild::NODE_COLUMNS;
     const NOTES: RelationNotes = SyntaxChild::NOTES;
