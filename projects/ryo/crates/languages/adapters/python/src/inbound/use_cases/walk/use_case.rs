@@ -1061,30 +1061,8 @@ impl<I: Instruments, R: FillsServicePort<I>> PythonWalk<I, R> {
         self
     }
 }
-impl<
-    S,
-    N,
-    I: Instruments,
-    B,
-    F,
-    L,
-    A,
-    E,
-    H: StringAnnotationsServicePort + Send + Sync + 'static,
-    R: FillsServicePort<I>,
-    D: FormatSyntaxServicePort<Nodes = <PythonSemantics as SemanticProvider<I>>::Nodes>
-        + Send
-        + Sync
-        + 'static,
-    P: RawFormatServicePort<Nodes = <PythonSemantics as SemanticProvider<I>>::Nodes>
-        + Send
-        + Sync
-        + 'static,
-    T: LiteralExpressionParsingServicePort<Nodes = <PythonSemantics as SemanticProvider<I>>::Nodes>
-        + Send
-        + Sync
-        + 'static,
-> WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T>>
+impl<S, N, I: Instruments, B, F, L, A, E, H, R, D, P, T>
+    WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T>>
 {
     /// Readers shared by lazy and direct views.
     const fn direct(&self) -> &PythonWalk<I, R> {
