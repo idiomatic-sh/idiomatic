@@ -1,6 +1,6 @@
 //! Unit tests for `NumberedWalk` validation and walk error mapping.
 
-use super::types::NumberedWalk;
+use super::schema::NumberedWalk;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{ByteSlice, FixedNames, FixedWord, SourcePath};

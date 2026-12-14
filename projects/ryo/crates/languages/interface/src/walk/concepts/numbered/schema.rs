@@ -1,6 +1,5 @@
 //! Admit one worker factory and its frozen vocabulary to registration.
 
-use super::types::NumberedWalk;
 use crate::author::concepts::symbol_table::interface::SymbolTable;
 use crate::author::errors::FixedNamesError;
 use crate::author::service::FixedVocabulary;
@@ -11,6 +10,37 @@ use crate::connection::interface::Fillers as _;
 use crate::walk::interface::{WalkFactoryServicePort, WalkProviderServicePort};
 use instrumentation::{Instruments, PointName};
 use ryo_symbols::{Dictionaries, FrozenDictionary};
+
+/// Wraps a worker factory and its checked vocabulary as a walk engine.
+///
+/// Conversion keeps the registration worker and freezes its fixed names before
+/// calling the supplied function once to select the symbol table.
+///
+/// # Errors
+///
+/// [`NumberedWalk::try_from`] returns [`FixedNamesError::Empty`] with the position
+/// of an empty name or [`FixedNamesError::Twice`] with the first and repeated
+/// positions of a duplicate name.
+pub struct NumberedWalk<W, I, D, S>
+where
+    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
+    I: Instruments,
+{
+    /// Factory selected by the provider for every reader.
+    pub(super) workers: W,
+    /// Registration instance used exclusively for metadata.
+    pub(super) walk: W::Worker,
+    /// Shared spelling policy supplied at registration.
+    pub(super) table: S,
+    /// Factory for per-worker dictionaries.
+    pub(super) dictionaries: D,
+    /// Grammar and fixed names validated once before the language was published.
+    pub(super) vocabulary: WalkVocabulary,
+    /// Frozen base dictionary containing `""` at slot 0 followed by checked fixed names.
+    pub(super) base: FrozenDictionary,
+    /// Measuring adapter injected at link time.
+    pub(super) instruments: I,
+}
 
 /// Grammar and dictionary frozen together before binding the symbol policy.
 pub(super) struct CheckedVocabulary {
