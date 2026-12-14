@@ -27,7 +27,15 @@ use ryo_ryoql::{
 use ryo_table::Count;
 
 /// Environment wiring real domain services with [`EventLog`] for contract verification.
-pub(crate) struct PlanEnv<M, N> {
+pub(crate) struct PlanEnv<S>(S);
+
+/// Selected by the external caller for this fixture's graph.
+pub(crate) trait MergeSessions: Send + Sync {
+    fn session(&self) -> impl ryo_plan::lower::interface::MergeServicePort;
+}
+
+/// Use the planner's standard services with caller-selected recorders.
+pub(crate) struct StandardMerge<M, N> {
     /// Source of relation descriptions.
     catalog: CatalogService,
     /// Operators available for logical merging.
@@ -38,7 +46,7 @@ pub(crate) struct PlanEnv<M, N> {
     normalization: N,
 }
 
-impl<M: Instruments, N: Instruments> LowerEnv for PlanEnv<M, N> {
+impl<S: MergeSessions> LowerEnv for PlanEnv<S> {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
     type Expand = FixtureExpansion<EventLog>;
@@ -54,6 +62,12 @@ impl<M: Instruments, N: Instruments> LowerEnv for PlanEnv<M, N> {
     type Instruments = EventLog;
 
     fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
+        self.0.session()
+    }
+}
+
+impl<M: Instruments, N: Instruments> MergeSessions for StandardMerge<M, N> {
+    fn session(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.normalization).canonical();
         ryo_plan::factory::new((
             &self.catalog,
@@ -98,23 +112,27 @@ impl CheckEnv for RyoqlCheckEnv {
         ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
 }
 
-/// Construct a recording [`LowerService`] wired with real lower-layer collaborators.
-pub(crate) fn plan_service<M, N>(
-    log: EventLog,
-    merge: M,
-    normalization: N,
-) -> LowerService<PlanEnv<M, N>>
+/// Bind the built-in graph to separate merge and normalization recorders.
+pub(crate) fn standard_merge<M, N>(merge: M, normalization: N) -> StandardMerge<M, N>
 where
     M: Instruments,
     N: Instruments,
 {
+    StandardMerge {
+        catalog: CatalogService,
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        instruments: merge,
+        normalization,
+    }
+}
+
+/// Construct a recording [`LowerService`] with the selected merge provider.
+pub(crate) fn plan_service<S>(log: EventLog, sessions: S) -> LowerService<PlanEnv<S>>
+where
+    S: MergeSessions,
+{
     ryo_plan::factory::new(LowerParts {
-        sessions: PlanEnv {
-            catalog: CatalogService,
-            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-            instruments: merge,
-            normalization,
-        },
+        sessions: PlanEnv(sessions),
         expand: expansion(
             CatalogService,
             OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),

@@ -1,7 +1,8 @@
 //! Contract tests verifying every measuring point and outcome of `ryo_plan`.
 
 use crate::fixtures::{
-    alpha_kinds, check_query, first_binding_and_step, first_worker_rule, mixed_pack, plan_service,
+    MergeSessions, alpha_kinds, check_query, first_binding_and_step, first_worker_rule, mixed_pack,
+    plan_service, standard_merge,
 };
 use crate::recorder::{Event, EventLog, IsolatedRecorder};
 use ryo_plan::{lower::interface::Lower as _, lower::types::LowerRequest};
@@ -16,7 +17,7 @@ const NORMALIZE: &str = "ryo_plan::lower::concepts::canonical::service::normaliz
 #[test]
 fn plan_enters_every_point() {
     let log = EventLog::default();
-    let service = plan_service(log.clone(), log.clone(), log.clone());
+    let service = plan_service(log.clone(), standard_merge(log.clone(), log.clone()));
     let kinds = alpha_kinds();
 
     let valid_rule = "import keep from \"shared/filter\";\nlet data = rows(from=[[\"first\",\"second\"]], columns=[\"one\",\"two\"]);\nlet hits = keep(nodes=\"syntax-tree\", wanted=\"alpha_node\");\nlet bounds = span-bounds(from=hits, span=\"span\", start-output=\"lo\", end-output=\"hi\");\nlet result = project(from=bounds, columns=[\"file\", \"span\"]);\nemit result subject \"file\" key(\"span\");";
@@ -304,15 +305,21 @@ fn typing_counts_only_steps_completed_before_a_refusal() {
 }
 
 #[test]
-fn caller_selects_nested_merge_and_normalization_recorders() {
+fn caller_selects_merge_implementation_and_normalization_recorder() {
     let outer = EventLog::default();
     let merge = EventLog::default();
     let normalization = EventLog::default();
-    let standard = plan_service(outer.clone(), outer.clone(), outer.clone());
+    let standard = plan_service(outer.clone(), standard_merge(outer.clone(), outer.clone()));
+    let audit = EventLog::default();
     let alternate = plan_service(
         outer.clone(),
-        IsolatedRecorder(merge.clone()),
-        IsolatedRecorder(normalization.clone()),
+        Audited {
+            inner: standard_merge(
+                IsolatedRecorder(merge.clone()),
+                IsolatedRecorder(normalization.clone()),
+            ),
+            audit: audit.clone(),
+        },
     );
     let pack = mixed_pack(
         "let n = select id, file, span from \"syntax-tree\" where kind = \"alpha_node\";\nemit n subject file key(span);",
@@ -331,7 +338,10 @@ fn caller_selects_nested_merge_and_normalization_recorders() {
     assert!(outer_normalize > 0);
     assert_eq!(merge.events(), []);
     assert_eq!(normalization.events(), []);
+    assert_eq!(audit.events(), []);
     check_merge(&alternate, &pack);
+    assert_eq!(entered(&audit, AUDIT_PACK), 1);
+    assert_eq!(entered(&audit, AUDIT_GRAPH), 1);
     assert_eq!(entered(&outer, MERGE), outer_merge);
     assert_eq!(entered(&outer, NORMALIZE), outer_normalize);
     assert_eq!(entered(&merge, MERGE), 1);
@@ -359,4 +369,62 @@ fn check_merge(
             ryo_operators::PlanNodeId::from(0_u32)
         );
     });
+}
+
+use instrumentation::Instruments as _;
+use ryo_plan::expansion::types::Steps;
+use ryo_plan::lower::interface::MergeServicePort;
+use ryo_plan::lower::types::{
+    Plan, PreparedLogical, RuleEmit, SharedPlanData, SplitRuleSteps, WorkerRule,
+};
+use ryo_table::NameText;
+
+const AUDIT_PACK: &str = "test.audit.pack";
+const AUDIT_GRAPH: &str = "test.audit.graph";
+
+/// Observe actual calls at the selected merge boundary.
+struct Audited<S> {
+    inner: S,
+    audit: EventLog,
+}
+
+impl<S: MergeSessions> MergeSessions for Audited<S> {
+    fn session(&self) -> impl MergeServicePort {
+        Audited {
+            inner: self.inner.session(),
+            audit: self.audit.clone(),
+        }
+    }
+}
+
+impl<S: MergeServicePort> MergeServicePort for Audited<S> {
+    fn normalize_pack(
+        &self,
+        steps: &mut Steps,
+        plan: &Plan,
+        shared: &mut SharedPlanData,
+    ) -> Vec<Option<NameText<'static>>> {
+        self.audit.measure(AUDIT_PACK.into(), || {
+            self.inner.normalize_pack(steps, plan, shared)
+        })
+    }
+
+    fn normalize_rewritten_rule(
+        &self,
+        steps: &mut Steps,
+        plan: &Plan,
+        keys: &[Option<NameText<'static>>],
+        shared: &mut SharedPlanData,
+        ordinal: ryo_operators::RuleOrdinal,
+        emit: &RuleEmit,
+    ) -> SplitRuleSteps {
+        self.inner
+            .normalize_rewritten_rule(steps, plan, keys, shared, ordinal, emit)
+    }
+
+    fn build_logical_plan<'p>(&self, plan: &'p Plan, rules: &[WorkerRule]) -> PreparedLogical<'p> {
+        self.audit.measure(AUDIT_GRAPH.into(), || {
+            self.inner.build_logical_plan(plan, rules)
+        })
+    }
 }
