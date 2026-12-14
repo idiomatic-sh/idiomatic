@@ -297,6 +297,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(String::new()),
     },
     Case {
+        name: CaseName("an_explicit_capture_writes_the_optional_child_and_its_declaration"),
+        word: Word::Succeeds,
+        input: || ("lang-part", "langs/selected"),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("a_selected_child_still_obeys_its_exclusion"),
+        word: Word::Succeeds,
+        input: || ("lang-part", "langs/excluded"),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
         name: CaseName("a_required_file_whose_capture_nothing_gave_is_refused"),
         word: Word::Refuses,
         input: || ("lang-part", "langs/bare"),
@@ -545,6 +557,23 @@ fn language(at: &str) -> Result<Value, Failure> {
         entry: DefinitionName("lang-part".into()),
         at: RepoPath(at.into()),
         set: match at {
+            "langs/selected" | "langs/excluded" => BTreeMap::from([
+                (Setting("lang".into()), Setting("explicit".into())),
+                (Setting("trait".into()), Setting("outer".into())),
+                (
+                    Setting("extension".into()),
+                    Setting(
+                        if at == "langs/selected" {
+                            "widget"
+                        } else {
+                            "reserved"
+                        }
+                        .into(),
+                    ),
+                ),
+                (Setting("lib".into()), Setting("x".into())),
+                (Setting("kind".into()), Setting("core".into())),
+            ]),
             "langs/go" => BTreeMap::from([
                 (Setting("lib".into()), Setting("x".into())),
                 (Setting("kind".into()), Setting("core".into())),
@@ -566,6 +595,23 @@ fn language(at: &str) -> Result<Value, Failure> {
             .map(|found| found.0.to_string())
             .unwrap_or_default()
     };
+    if at == "langs/selected" || at == "langs/excluded" {
+        let said = format!(
+            "{} ; {}",
+            listed(&report.written).replace(at, "root"),
+            text(if at == "langs/selected" {
+                "langs/selected/extensions/widget/body.txt"
+            } else {
+                "langs/excluded/extensions/reserved/body.txt"
+            }),
+        );
+        let expected = if at == "langs/selected" {
+            "root/extensions/widget.txt,root/root.txt,root/items/x.txt,root/marker.txt,root/needs.txt,root/extensions/widget/body.txt,root/inner/body.txt ; trait=extra::widget"
+        } else {
+            "root/root.txt,root/items/x.txt,root/marker.txt,root/needs.txt,root/inner/body.txt ; "
+        };
+        return Ok(against(said, expected));
+    }
     let said = format!(
         "{} ; {} ; {} ; {}",
         listed(&report.written),
