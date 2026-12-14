@@ -1,0 +1,35 @@
+description = "Register a workflow layer's replay modules."
+why = "Only selected layers need a module in the benchmark target."
+content = '''
+{% if scaffold | default(false) and captures[role] | default([]) -%}
+//! Component replays for this layer.
+{% if role == "use-case" %}
+pub(crate) mod use_cases {
+{%- for name in captures[role] %}
+    pub(crate) mod {{ name }};
+{%- endfor %}
+}
+{% else %}
+{%- for name in captures[role] %}
+pub(crate) mod {{ name }};
+{%- endfor %}
+{% endif -%}
+{% endif -%}
+'''
+
+[params]
+role = { type = "string", description = "The source role whose selections name this layer's replay modules." }
+
+[given]
+params = { role = "application" }
+file = "benches/application.rs"
+
+[[scenarios]]
+id = "registered"
+scenario = "Multiple services can share an application module."
+given.files.'benches/application.rs' = 'pub(crate) mod sort; pub(crate) mod fold;'
+
+[[scenarios]]
+id = "missing"
+scenario = "An expected module must exist."
+then.findings = [{ rule = "replay-index#count", path = "." }]

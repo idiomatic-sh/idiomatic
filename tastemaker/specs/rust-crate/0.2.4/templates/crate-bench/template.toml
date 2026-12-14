@@ -115,6 +115,22 @@ fn generated_every_relation(bencher: divan::Bencher<'_, '_>, lines: usize) {
 
 mod suites;
 {%- endif %}
+{%- if present["inbound-replay-index"] | default(false) %}
+
+mod inbound;
+{%- endif %}
+{%- if present["application-replay-index"] | default(false) %}
+
+mod application;
+{%- endif %}
+{%- if present["domain-replay-index"] | default(false) %}
+
+mod domain;
+{%- endif %}
+{%- if present["outbound-replay-index"] | default(false) %}
+
+mod outbound;
+{%- endif %}
 {%- for workload in captures.workload | default([]) %}
 
 #[path = "performance/{{ workload }}/bench.rs"]
