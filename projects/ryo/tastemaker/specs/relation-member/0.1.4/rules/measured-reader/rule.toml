@@ -573,3 +573,16 @@ given.files.'item_test.rs' = '''
 }
 '''
 then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "bounded-factory"
+scenario = "The keyed trait may follow another bound on a nested factory."
+given.files.'names/factory.rs' = 'pub(crate) fn new() -> impl Send + KeyedFillItem { Thing }'
+given.files.'names/item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| reader.read()).expect("read");
+}
+'''
+then.findings = [{ path = "names/item_test.rs" }]
