@@ -1,5 +1,6 @@
 //! Optional lexical token metadata over the completed native tree only.
 
+use super::constants::TOKEN_LINK_INCOMPLETE;
 use crate::domain::layout_facts::interface::LayoutFacts as _;
 use crate::domain::model_names::interface::ModelNames;
 use crate::domain::model_names::types::FixedWords;
@@ -10,9 +11,6 @@ use crate::domain::token_links::interface::TokenLinks;
 use crate::domain::token_links::types::{Pairing, TokenLink};
 use crate::types::IndexedFile;
 use ryo_language::Instruments;
-
-/// The cause of an incomplete token-link reading.
-const TOKEN_LINK_INCOMPLETE: &str = "python-token-link-incomplete";
 
 /// Reads the optional lexical links between physical native tokens.
 pub(super) struct TokenLinkItem<I, G, N, L> {
@@ -62,7 +60,6 @@ impl<I: Instruments, G: NodeServicePort, N: ModelNames, L: TokenLinks> TokenLink
         &self,
         file: &mut IndexedFile<'_, I>,
         key: ryo_language::CellWord,
-        rows: &mut impl ryo_language::Rows<ryo_language::TokenLinkRow>,
     ) -> Option<ryo_language::Position> {
         if file.analysed.links == PartState::Pending {
             file.layout.link_index(
@@ -71,12 +68,6 @@ impl<I: Instruments, G: NodeServicePort, N: ModelNames, L: TokenLinks> TokenLink
                 &mut file.buffers.links,
             );
             file.analysed.links = PartState::Ready;
-        }
-        if file.buffers.links.pairing == Pairing::Lost {
-            rows.partial(
-                ryo_language::ReportText::from(TOKEN_LINK_INCOMPLETE),
-                ryo_language::Missing::Any,
-            );
         }
         self.nodes.keyed_id(file.syntax.file, key)
     }
@@ -115,14 +106,22 @@ impl<I: Instruments, G: NodeServicePort, N: ModelNames, L: TokenLinks> ryo_langu
         method TokenLinkItem, self, kit = &self.instruments;
         keys(ryo_language::TokenLink);
         key(ryo_language::Column::TokenLink(ryo_language::TokenLinkColumn::Source)) |file, words, key, rows| {
-            let Some(id) = self.indexed(file, key, rows) else {
+            let indexed = self.indexed(file, key);
+            if file.buffers.links.pairing == Pairing::Lost {
+                rows.partial(ryo_language::ReportText::from(TOKEN_LINK_INCOMPLETE), ryo_language::Missing::Any);
+            }
+            let Some(id) = indexed else {
                 return;
             };
             let (syntax, memo) = (file.syntax, &mut file.model.words.get_mut().fixed);
             file.layout.links_from(&file.buffers.links, id, &mut |link| rows.write(self.link_row(&syntax, words, memo, link)));
         }
         key(ryo_language::Column::TokenLink(ryo_language::TokenLinkColumn::Target)) |file, words, key, rows| {
-            let Some(id) = self.indexed(file, key, rows) else {
+            let indexed = self.indexed(file, key);
+            if file.buffers.links.pairing == Pairing::Lost {
+                rows.partial(ryo_language::ReportText::from(TOKEN_LINK_INCOMPLETE), ryo_language::Missing::Any);
+            }
+            let Some(id) = indexed else {
                 return;
             };
             let (syntax, memo) = (file.syntax, &mut file.model.words.get_mut().fixed);

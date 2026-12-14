@@ -14,7 +14,7 @@ sha256 = "e285a55ab7b0bf41d7f4240a343280e211d70942d5095a3b6a3ff3d87f74f23a"
 
 [components]
 "model.line_starts" = "src/domain/model/service.rs"
-"fill.source_location" = "src/inbound/use_cases/walk/readers/source_location/composition.rs"
+"fill.source_location" = "src/domain/relations/collections/relations/source_location/item.rs"
 
 [operations]
 "model.line_starts" = 1
@@ -22,7 +22,7 @@ sha256 = "e285a55ab7b0bf41d7f4240a343280e211d70942d5095a3b6a3ff3d87f74f23a"
 
 [[points]]
 operation = "fill.source_location"
-point = "ryo_rust::inbound::use_cases::walk::readers::source_location::composition::SourceLocationItem.fill"
+point = "ryo_rust::domain::relations::collections::relations::source_location::item::SourceLocationItem.fill"
 calls = 1
 counts = {}
 
