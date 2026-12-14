@@ -20,7 +20,7 @@ use crate::domain::syntax::types::{
 use crate::domain::tokens::types::Token;
 use ryo_language::{ByteSlice, Count, FileTreeWriter, NameText, Offset, TreeWrite as _};
 
-/// Reusable declaration-buffering slices borrowed from `ParseBuffers`.
+/// Reusable declaration-buffering slices borrowed from `ParserScratch`.
 pub(super) struct HeldBuffers<'a> {
     /// Buffered operations inside the currently open declaration.
     pub(super) ops: &'a mut Vec<HeldOp>,

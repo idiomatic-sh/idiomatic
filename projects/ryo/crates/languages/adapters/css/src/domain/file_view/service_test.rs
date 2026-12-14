@@ -81,7 +81,7 @@ fn check(view: &impl FileViewServicePort<QuietKit>) {
         NameText::from(" hi "),
     );
     assert_eq!(decoded, expected);
-    scratch.decodings = decoded;
+    scratch.parser.decodings = decoded;
     let request = WalkRequest {
         path: SourcePath::from("style.css"),
         fields: FieldRequest::Wanted,

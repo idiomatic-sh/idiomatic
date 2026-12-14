@@ -1,9 +1,9 @@
 //! The contracts of the language over its own ports, for this crate's unit tests.
 
-use crate::domain::file_view::types::CssScratch;
+use crate::domain::file_view::types::{CssScratch, ParserScratch};
 use crate::fixtures::contract::QuietKit;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::ProjectInputsServicePort as _;
+use ryo_language::walk::interface::SyntaxOutboundPort;
 
 /// Use the production factory with quiet instruments for policy and reader checks.
 pub(crate) fn linked()
@@ -50,7 +50,7 @@ pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkProvide
 }
 
 /// The same parser used by the production worker.
-pub(crate) fn syntax() -> impl SyntaxOutboundPort<QuietKit> {
+pub(crate) fn syntax() -> impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch> {
     let view = crate::factory::build_view(QuietKit);
     let targets = crate::factory::build_targets(QuietKit, view.clone());
     crate::factory::build_syntax(QuietKit, view, targets)

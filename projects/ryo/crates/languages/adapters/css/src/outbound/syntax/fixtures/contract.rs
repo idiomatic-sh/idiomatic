@@ -1,11 +1,10 @@
 //! What every `syntax` adapter must pass.
 
-use super::super::interface::SyntaxOutboundPort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::file_view::types::CssScratch;
+use crate::domain::file_view::types::ParserScratch;
 use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::Kind;
-use crate::outbound::syntax::types::SyntaxSource;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 use ryo_language::{Count, FileTree, Position, SourcePath, TreeRead as _, finished, writer};
 
 /// What a row of the contract is given: CSS text.
@@ -34,14 +33,15 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 /// Whether `table` is a tree: the first element is its own parent, and every other element has a parent among the elements.
 fn well_formed(table: &FileTree<crate::fixtures::contract::QuietKit>) -> bool {
     let count = u32::try_from(usize::from(table.element_count())).unwrap_or(u32::MAX);
-    (0_u32..count).map(Position::from).all(|at| {
-        let parent = table.parent_of(at);
-        if at == Position::from(0_u32) {
-            parent == at
-        } else {
-            parent != at && u32::from(parent) < count
-        }
-    })
+    count > 0
+        && (0_u32..count).map(Position::from).all(|at| {
+            let parent = table.parent_of(at);
+            if at == Position::from(0_u32) {
+                parent == at
+            } else {
+                parent != at && u32::from(parent) < count
+            }
+        })
 }
 
 /// Runs the contract's rows against one implementation: the fake, or an adapter.
@@ -49,7 +49,9 @@ fn well_formed(table: &FileTree<crate::fixtures::contract::QuietKit>) -> bool {
 /// # Panics
 ///
 /// When the implementation breaks the contract.
-pub(crate) fn check(adapter: &impl SyntaxOutboundPort<crate::fixtures::contract::QuietKit>) {
+pub(crate) fn check(
+    adapter: &impl SyntaxOutboundPort<crate::fixtures::contract::QuietKit, Scratch = ParserScratch>,
+) {
     run(CASES, Word::Succeeds, |text| {
         Ok(with_table(
             crate::fixtures::contract::QuietKit,
@@ -58,13 +60,14 @@ pub(crate) fn check(adapter: &impl SyntaxOutboundPort<crate::fixtures::contract:
             well_formed,
         ))
     });
+    check_reuse(adapter);
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }
 
 /// What `look` says of the file tree the adapter walks `text` into.
 fn with_table<T, I>(
     kit: I,
-    adapter: &impl SyntaxOutboundPort<I>,
+    adapter: &impl SyntaxOutboundPort<I, Scratch = ParserScratch>,
     text: &str,
     look: impl FnOnce(&FileTree<I>) -> T,
 ) -> T
@@ -72,13 +75,13 @@ where
     I: ryo_language::Instruments,
 {
     let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(kit));
-    let mut scratch = CssScratch::default();
+    let mut scratch = ParserScratch::default();
     let mut builder = writer(&mut table, Count::from(64_usize));
-    adapter.read(
-        SyntaxSource(text.as_bytes()),
-        SourcePath::from("a.css"),
-        &mut scratch,
+    read(
+        adapter,
         &mut builder,
+        &request(text.as_bytes(), SourcePath::from("a.css")),
+        &mut scratch,
     );
     look(finished(&mut builder))
 }
@@ -87,7 +90,7 @@ where
 #[must_use = "discarding the collected elements drops test assertions"]
 pub(crate) fn elements_of<I>(
     kit: I,
-    adapter: &impl SyntaxOutboundPort<I>,
+    adapter: &impl SyntaxOutboundPort<I, Scratch = ParserScratch>,
     source: &str,
 ) -> Vec<(Kind, String)>
 where
@@ -108,4 +111,93 @@ where
         }
         found
     })
+}
+
+/// Construct a CSS walk request for parser checks.
+pub(crate) fn request<'a>(source: &'a [u8], path: SourcePath<'a>) -> ryo_language::WalkRequest<'a> {
+    ryo_language::WalkRequest {
+        path,
+        file: ryo_language::FileId::from(0_u32),
+        source: ryo_language::ByteSlice::from(source),
+        fields: ryo_language::FieldRequest::Wanted,
+    }
+}
+
+/// Bind the writer and scratch for a single file.
+pub(crate) fn read<I, S>(
+    parser: &S,
+    builder: &mut ryo_language::FileTreeWriter<'_, I>,
+    request: &ryo_language::WalkRequest<'_>,
+    scratch: &mut ParserScratch,
+) where
+    I: ryo_language::Instruments,
+    S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
+{
+    S::Reader::from((parser, builder, scratch))
+        .read(request)
+        .expect("CSS recovers malformed input");
+}
+
+/// A malformed file clears previous comments and cannot taint the next file.
+fn check_reuse(
+    adapter: &impl SyntaxOutboundPort<crate::fixtures::contract::QuietKit, Scratch = ParserScratch>,
+) {
+    use crate::domain::extras::types::Extra;
+    use crate::domain::file_view::types::{TextIndex, TextRange};
+    use crate::domain::nodes::types::Node;
+    use crate::fixtures::contract::QuietKit;
+    use ryo_language::{SyntaxAcceptance, TreeText as _};
+    let mut scratch = ParserScratch::default();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    for (source, extra, decoded, acceptance, errors) in [
+        (
+            b"/*first*/".as_slice(),
+            Extra::Comment,
+            "first",
+            SyntaxAcceptance::Accepted,
+            0_usize,
+        ),
+        (b"\xff", Extra::Error, "", SyntaxAcceptance::Rejected, 1),
+        (
+            b"/*ok*/",
+            Extra::Comment,
+            "ok",
+            SyntaxAcceptance::Accepted,
+            0,
+        ),
+    ] {
+        let mut builder = writer(&mut tree, Count::from(64_usize));
+        read(
+            adapter,
+            &mut builder,
+            &request(source, SourcePath::from("a.css")),
+            &mut scratch,
+        );
+        let table = finished(&mut builder);
+        assert_eq!(table.acceptance_of(), acceptance);
+        assert_eq!(usize::from(table.syntax_error_count()), errors);
+        assert_eq!(usize::from(table.element_count()), 2);
+        for (index, kind) in [
+            (0_u32, Kind::Node(Node::Stylesheet)),
+            (1_u32, Kind::Extra(extra)),
+        ] {
+            let at = Position::from(index);
+            assert_eq!(kind_of(table.kind_of(at)), kind);
+            assert_eq!(table.parent_of(at), Position::from(0_u32));
+            let span = table.span_of(at);
+            assert_eq!(u32::from(span.start), 0);
+            assert_eq!(usize::try_from(u32::from(span.end)), Ok(source.len()));
+        }
+        let span = table.span_of(Position::from(1_u32));
+        let expected = (!decoded.is_empty()).then_some(TextRange {
+            start: TextIndex(0),
+            end: TextIndex(decoded.len()),
+        });
+        assert_eq!(scratch.decodings.places.get(&span).copied(), expected);
+        assert_eq!(scratch.decodings.text.0, decoded);
+        assert_eq!(
+            scratch.decodings.places.len(),
+            usize::from(!decoded.is_empty())
+        );
+    }
 }

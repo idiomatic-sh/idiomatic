@@ -105,7 +105,7 @@ impl<I: ryo_language::Instruments, C: Fn(FileId, Position) -> NodeId + Send + Sy
                 table,
                 text: request.source,
                 file: request.file,
-                decodings: &scratch.decodings,
+                decodings: &scratch.parser.decodings,
             },
             line_starts: &mut scratch.line_starts,
         }

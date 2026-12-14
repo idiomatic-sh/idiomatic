@@ -6,20 +6,17 @@ use super::walk::{HeldBuffers, Numbered};
 use super::writer::service::Writer;
 use super::writer::{Out, body_of, contents, place};
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::CssScratch;
+use crate::domain::file_view::types::ParserScratch;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::walked_targets::interface::WalkedTargetsServicePort;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use crate::outbound::syntax::types::SyntaxSource;
 use cssparser::{
     AtRuleParser, BasicParseErrorKind, CowRcStr, DeclarationParser, ParseError, Parser,
     ParserState, QualifiedRuleParser, RuleBodyItemParser,
 };
-use ryo_language::{
-    ByteSlice, FileTreeWriter, NameText, Offset, SourcePath, SyntaxAcceptance, TreeWrite as _,
-};
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
+use ryo_language::{FileTreeWriter, NameText, Offset, SyntaxAcceptance, TreeWrite as _};
 
 /// The `cssparser` syntax adapter.
 #[derive(Debug)]
@@ -156,19 +153,64 @@ impl<O: Out, W: WalkedTargetsServicePort<O::Kit>> RuleBodyItemParser<'_, (), ()>
 
 impl<
     I: ryo_language::Instruments,
-    T: ryo_language::Trees + Send + Sync,
+    T: ryo_language::Trees + Send + Sync + 'static,
     V: FileViewServicePort<I>,
     W: WalkedTargetsServicePort<I>,
 > SyntaxOutboundPort<I> for SyntaxCssparserAdapter<I, T, V, W>
 {
+    type Scratch = ParserScratch;
+    type Reader<'a, 'tree: 'a> = SyntaxCssparserReader<'a, 'tree, I, T, V, W>;
+}
+
+/// Binds the parser to the worker's buffers and this file's writer.
+pub(super) struct SyntaxCssparserReader<'a, 'tree, I, T, V, W> {
+    /// Dependencies selected for this worker.
+    parser: &'a SyntaxCssparserAdapter<I, T, V, W>,
+    /// Destination for this file's syntax.
+    builder: &'a mut FileTreeWriter<'tree, I>,
+    /// Workspace reused across reads.
+    scratch: &'a mut ParserScratch,
+}
+
+impl<'a, 'tree, I, T, V, W>
+    From<(
+        &'a SyntaxCssparserAdapter<I, T, V, W>,
+        &'a mut FileTreeWriter<'tree, I>,
+        &'a mut ParserScratch,
+    )> for SyntaxCssparserReader<'a, 'tree, I, T, V, W>
+{
+    fn from(
+        (parser, builder, scratch): (
+            &'a SyntaxCssparserAdapter<I, T, V, W>,
+            &'a mut FileTreeWriter<'tree, I>,
+            &'a mut ParserScratch,
+        ),
+    ) -> Self {
+        Self {
+            parser,
+            builder,
+            scratch,
+        }
+    }
+}
+
+impl<
+    I: ryo_language::Instruments,
+    T: ryo_language::Trees + Send + Sync,
+    V: FileViewServicePort<I>,
+    W: WalkedTargetsServicePort<I>,
+> SyntaxReadServicePort for SyntaxCssparserReader<'_, '_, I, T, V, W>
+{
     fn read(
-        &self,
-        text: SyntaxSource<'_>,
-        at: SourcePath<'_>,
-        scratch: &mut CssScratch,
-        builder: &mut FileTreeWriter<'_, I>,
-    ) {
+        &mut self,
+        request: &ryo_language::WalkRequest<'_>,
+    ) -> Result<(), ryo_language::WalkError> {
+        let scratch = &mut *self.scratch;
+        scratch.decodings.places.clear();
+        scratch.decodings.text.0.clear();
+        let builder = &mut *self.builder;
         let mark = self
+            .parser
             .instruments
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
@@ -181,40 +223,41 @@ impl<
             Offset::from(0_u32),
         );
         let held = HeldBuffers {
-            ops: &mut scratch.buffers.held_ops,
-            text: &mut scratch.buffers.held_text,
-            parts: &mut scratch.buffers.decl_parts,
-            roles: &mut scratch.buffers.decl_roles,
+            ops: &mut scratch.held_ops,
+            text: &mut scratch.held_text,
+            parts: &mut scratch.decl_parts,
+            roles: &mut scratch.decl_roles,
         };
         let writer_buffers = WriterBuffers {
-            open: &mut scratch.buffers.open,
-            error_text: &mut scratch.buffers.error_text,
+            open: &mut scratch.open,
+            error_text: &mut scratch.error_text,
             targets: TargetScratch {
-                url_text: &mut scratch.buffers.url_text,
-                resolved_text: &mut scratch.buffers.resolved_text,
-                joined_text: &mut scratch.buffers.joined_text,
-                path_parts: &mut scratch.buffers.path_parts,
+                url_text: &mut scratch.url_text,
+                resolved_text: &mut scratch.resolved_text,
+                joined_text: &mut scratch.joined_text,
+                path_parts: &mut scratch.path_parts,
             },
         };
         let sheet = SheetWriter {
-            instruments: &self.instruments,
-            trees: &self.trees,
-            targets: &self.targets,
+            instruments: &self.parser.instruments,
+            trees: &self.parser.trees,
+            targets: &self.parser.targets,
             out: Numbered::new(
                 builder,
-                ByteSlice::from(text.0),
+                request.source,
                 &mut scratch.decodings,
                 held,
-                &self.view,
+                &self.parser.view,
             ),
         };
-        let out = sheet.sheet_into(text, at, writer_buffers);
+        let out = sheet.sheet_into(request.source, request.path, writer_buffers);
         let said = usize::from(out.said);
         out.builder.set_syntax_acceptance(if said == 0 {
             SyntaxAcceptance::Accepted
         } else {
             SyntaxAcceptance::Rejected
         });
-        self.instruments.leave(mark, &[]);
+        self.parser.instruments.leave(mark, &[]);
+        Ok(())
     }
 }

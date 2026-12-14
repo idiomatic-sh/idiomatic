@@ -8,7 +8,6 @@ use crate::domain::syntax::service::{
 };
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::{selected_walk, walk};
-use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, Count, Demand, FactAnswer, FieldRequest, FileId,
@@ -127,13 +126,13 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
             let cols = Count::from(CatalogService.kinds(Relation::Comment).len());
             let by_columns = FillProbe::new(&css_walk, QuietKit).fill(
                 SourcePath::from("a.css"),
-                SyntaxSource(b"/* hi */ a { color: red; }"),
+                ByteSlice::from(b"/* hi */ a { color: red; }".as_slice()),
                 Relation::Comment,
                 all_columns(cols),
             )?;
             let by_exists = FillProbe::new(&css_walk, QuietKit).fill(
                 SourcePath::from("a.css"),
-                SyntaxSource(b"/* hi */ a { color: red; }"),
+                ByteSlice::from(b"/* hi */ a { color: red; }".as_slice()),
                 Relation::Comment,
                 Demand::Exists,
             )?;

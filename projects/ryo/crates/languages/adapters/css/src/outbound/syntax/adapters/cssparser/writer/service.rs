@@ -12,7 +12,6 @@ use crate::domain::file_view::types::{OpenClosing, OpenFrame, TextBuffer};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::walked_targets::interface::WalkedTargetsServicePort;
-use crate::outbound::syntax::types::SyntaxSource;
 use cssparser::{ParseError, Parser, RuleBodyParser, StyleSheetParser};
 use ryo_language::{ByteSlice, Trees};
 use ryo_language::{Count, NameText, Offset, ReportText, SourcePath};
@@ -313,7 +312,7 @@ impl<I: ryo_language::Instruments, T: Trees, W: WalkedTargetsServicePort<I>, O: 
     /// Reads `text` into `out`, which holds the stylesheet node open, and closes the stylesheet.
     pub(in super::super) fn sheet_into(
         self,
-        text: SyntaxSource<'_>,
+        text: ByteSlice<'_>,
         at: SourcePath<'_>,
         buffers: WriterBuffers<'_>,
     ) -> O {
@@ -324,12 +323,12 @@ impl<I: ryo_language::Instruments, T: Trees, W: WalkedTargetsServicePort<I>, O: 
                 stringify!(::),
                 stringify!(SheetWriter.sheet_into)
             )));
-        let readable: &str = self.trees.readable_text(ByteSlice::from(text.0)).0.into();
+        let readable: &str = self.trees.readable_text(text).0.into();
         let (base, sheet) = match readable.strip_prefix(BYTE_ORDER_MARK) {
             Some(rest) => (BYTE_ORDER_MARK.len_utf8(), rest),
             None => (0, readable),
         };
-        let length = Offset::from(u32::try_from(text.0.len()).unwrap_or(u32::MAX));
+        let length = Offset::from(u32::try_from(<&[u8]>::from(text).len()).unwrap_or(u32::MAX));
         buffers.open.clear();
         buffers.open.push(OpenFrame {
             node: Node::Stylesheet,

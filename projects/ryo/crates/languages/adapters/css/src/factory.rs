@@ -1,10 +1,10 @@
 //! Link or register this provider with caller-supplied dependencies.
 
-use crate::domain::file_view::types::CssScratch;
+use crate::domain::file_view::types::{CssScratch, ParserScratch};
 use crate::domain::file_view::{self, interface::FileViewServicePort};
 use crate::domain::walked_targets::{self, interface::WalkedTargetsServicePort};
 use crate::inbound::use_cases::walk::{self, readers::fills};
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
+use ryo_language::walk::interface::SyntaxOutboundPort;
 use ryo_language::{Cells as _, Instruments, Terms as _};
 
 /// Select the worker's file view.
@@ -35,7 +35,7 @@ pub(crate) fn build_syntax<I>(
     instruments: I,
     view: impl FileViewServicePort<I>,
     targets: impl WalkedTargetsServicePort<I>,
-) -> impl SyntaxOutboundPort<I>
+) -> impl SyntaxOutboundPort<I, Scratch = ParserScratch>
 where
     I: Instruments,
 {

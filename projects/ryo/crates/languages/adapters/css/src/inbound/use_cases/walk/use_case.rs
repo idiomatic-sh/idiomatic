@@ -4,17 +4,16 @@
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::{CssFile, CssScratch};
+use crate::domain::file_view::types::{CssFile, CssScratch, ParserScratch};
 use crate::domain::language::constants::{SKIPS, UNKNOWN_REASONS};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::syntax::service::{field_name, fields, kind_names, kind_of};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use crate::outbound::syntax::types::SyntaxSource;
 use crate::types::CssPoint;
 use ryo_language::walk::interface::LanguageServicePort;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkScratch, WalkUseCase};
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, FieldNames, FileCompleteness, Fill,
@@ -88,22 +87,26 @@ fn clear_and_shrink_vec<T>(vec: &mut Vec<T>, cap: Count) {
 
 impl WalkScratch for CssScratch {
     fn reset_after_file(&mut self) {
-        self.decodings.places.clear();
-        if self.decodings.places.capacity() > SOFT_CAP_DECODINGS {
-            self.decodings.places.shrink_to(SOFT_CAP_DECODINGS);
+        self.parser.decodings.places.clear();
+        if self.parser.decodings.places.capacity() > SOFT_CAP_DECODINGS {
+            self.parser.decodings.places.shrink_to(SOFT_CAP_DECODINGS);
         }
-        self.decodings.text.0.clear();
-        if self.decodings.text.0.capacity() > SOFT_CAP_DECODED_BYTES {
-            self.decodings.text.0.shrink_to(SOFT_CAP_DECODED_BYTES);
+        self.parser.decodings.text.0.clear();
+        if self.parser.decodings.text.0.capacity() > SOFT_CAP_DECODED_BYTES {
+            self.parser
+                .decodings
+                .text
+                .0
+                .shrink_to(SOFT_CAP_DECODED_BYTES);
         }
         clear_and_shrink_vec(&mut self.line_starts, Count::from(SOFT_CAP_LINE_STARTS));
-        clear_and_shrink_vec(&mut self.buffers.open, Count::from(SOFT_CAP_PARSE_ITEMS));
+        clear_and_shrink_vec(&mut self.parser.open, Count::from(SOFT_CAP_PARSE_ITEMS));
         for buf in [
-            &mut self.buffers.error_text.0,
-            &mut self.buffers.url_text.0,
-            &mut self.buffers.resolved_text.0,
-            &mut self.buffers.joined_text.0,
-            &mut self.buffers.held_text.0,
+            &mut self.parser.error_text.0,
+            &mut self.parser.url_text.0,
+            &mut self.parser.resolved_text.0,
+            &mut self.parser.joined_text.0,
+            &mut self.parser.held_text.0,
         ] {
             buf.clear();
             if buf.capacity() > SOFT_CAP_PARSE_TEXT_BYTES {
@@ -111,19 +114,16 @@ impl WalkScratch for CssScratch {
             }
         }
         clear_and_shrink_vec(
-            &mut self.buffers.path_parts,
+            &mut self.parser.path_parts,
+            Count::from(SOFT_CAP_PARSE_ITEMS),
+        );
+        clear_and_shrink_vec(&mut self.parser.held_ops, Count::from(SOFT_CAP_PARSE_ITEMS));
+        clear_and_shrink_vec(
+            &mut self.parser.decl_parts,
             Count::from(SOFT_CAP_PARSE_ITEMS),
         );
         clear_and_shrink_vec(
-            &mut self.buffers.held_ops,
-            Count::from(SOFT_CAP_PARSE_ITEMS),
-        );
-        clear_and_shrink_vec(
-            &mut self.buffers.decl_parts,
-            Count::from(SOFT_CAP_PARSE_ITEMS),
-        );
-        clear_and_shrink_vec(
-            &mut self.buffers.decl_roles,
+            &mut self.parser.decl_roles,
             Count::from(SOFT_CAP_PARSE_ITEMS),
         );
     }
@@ -134,7 +134,7 @@ where
     R: FillsServicePort<I>,
     F: FileViewServicePort<I>,
     L: LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
     I: Instruments,
 {
     type Scratch = CssScratch;
@@ -307,7 +307,7 @@ where
     R: FillsServicePort<I>,
     F: FileViewServicePort<I>,
     L: LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
     I: Instruments,
     V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, R, F>>>,
 {
@@ -315,19 +315,15 @@ where
         let provider = self.provider;
         let tree = &mut *self.tree;
         let scratch = &mut *self.scratch;
-        let bytes: &[u8] = request.source.into();
-        scratch.decodings.places.clear();
-        scratch.decodings.text.0.clear();
         {
             let start = provider
                 .ports
                 .instruments
                 .enter(PointName::from(CssPoint::WalkSyntax));
-            provider
-                .ports
-                .syntax
-                .read(SyntaxSource(bytes), request.path, scratch, tree);
+            let result = S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.parser))
+                .read(&request);
             provider.ports.instruments.leave(start, &[]);
+            result?;
         }
         let mut file = {
             let _finish = provider
@@ -386,7 +382,7 @@ macro_rules! absent {
 impl<S, I, L, R, F> Fillers for WalkProviderService<WalkPorts<S, I, L, R, F>>
 where
     I: Instruments,
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
     L: LanguageServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
     F: FileViewServicePort<I>,

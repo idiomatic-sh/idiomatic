@@ -2,10 +2,9 @@
 
 use super::interface::WalkedTargetsServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::file_view::types::{CssScratch, Syntax, TextBuffer};
+use crate::domain::file_view::types::{ParserScratch, Syntax, TextBuffer};
 use crate::fixtures::contract::QuietKit;
-use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
-use crate::outbound::syntax::types::SyntaxSource;
+use crate::outbound::syntax::fixtures::contract::{read, request};
 use ryo_language::{
     ByteSlice, Count, FileId, Flag, Lookup as _, Missing, NameText, ReportText, Rows, SourcePath,
     TargetReach, TextId, WrittenTarget, finished, writer,
@@ -157,15 +156,15 @@ fn check(service: &impl WalkedTargetsServicePort<Probe>, probe: &Probe) {
     let adapter = crate::factory::build_syntax(storage.clone(), view, targets);
     let mut tree =
         ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(storage.clone()));
-    let mut scratch = CssScratch::default();
+    let mut scratch = ParserScratch::default();
     let source = br#"@import "a.css"; @namespace url(http://example.com);
         a { background: url(bg.png), url("overlay.png"); }"#;
     let mut sink = writer(&mut tree, Count::from(64_usize));
-    adapter.read(
-        SyntaxSource(source),
-        SourcePath::from("site.css"),
-        &mut scratch,
+    read(
+        &adapter,
         &mut sink,
+        &request(source, SourcePath::from("site.css")),
+        &mut scratch,
     );
     assert_eq!(parser_probe.classifications(), 4);
     let syntax = Syntax {

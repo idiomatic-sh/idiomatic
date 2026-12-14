@@ -1,14 +1,13 @@
 //! Test support split from `adapter_test`: Shape, shape, Line and more.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::CssScratch;
+use crate::domain::file_view::types::ParserScratch;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{kind_name, kind_of};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::service::mirror;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
-use crate::outbound::syntax::types::SyntaxSource;
+use crate::outbound::syntax::fixtures::contract::{read, request};
 use ryo_language::{Count, FileTree, Position, SourcePath, TreeRead as _, finished, writer};
 
 /// A node or a token of a tree, by its kind's name, with what it holds under it.
@@ -266,13 +265,13 @@ pub(in super::super) fn projected(text: &str) -> Option<Shape> {
     let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
         crate::fixtures::contract::QuietKit,
     ));
-    let mut scratch = CssScratch::default();
+    let mut scratch = ParserScratch::default();
     let mut builder = writer(&mut table, Count::from(64_usize));
-    crate::fixtures::contracts::syntax().read(
-        SyntaxSource(text.as_bytes()),
-        SourcePath::from("a.css"),
-        &mut scratch,
+    read(
+        &crate::fixtures::contracts::syntax(),
         &mut builder,
+        &request(text.as_bytes(), SourcePath::from("a.css")),
+        &mut scratch,
     );
     let mut out = Vec::new();
     project(

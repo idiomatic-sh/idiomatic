@@ -1,7 +1,6 @@
 //! Unit test helpers for the `walk` use case.
 
 use crate::fixtures::contract::ColumnSink;
-use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
     ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FactSource as _, FieldRequest,
@@ -93,7 +92,7 @@ impl<'a, W: WalkProviderServicePort<Instruments = I>, I: ryo_language::Instrumen
     pub(crate) fn fill(
         self,
         path: SourcePath<'_>,
-        source: SyntaxSource<'_>,
+        source: ByteSlice<'_>,
         relation: Relation,
         demand: Demand,
     ) -> Result<FillSummary, WalkError> {
@@ -114,7 +113,7 @@ impl<'a, W: WalkProviderServicePort<Instruments = I>, I: ryo_language::Instrumen
             WalkRequest {
                 path,
                 file: FileId::from(0_u32),
-                source: ByteSlice::from(source.0),
+                source,
                 fields: FieldRequest::Wanted,
             },
         )?;

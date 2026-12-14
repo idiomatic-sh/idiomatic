@@ -110,7 +110,9 @@ pub(crate) struct DeclPart {
 
 /// Reusable scratch buffers kept on the worker across CSS file walks to avoid per-file allocations.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ParseBuffers {
+pub(crate) struct ParserScratch {
+    /// What the library decoded of the tokens of the file in hand.
+    pub(crate) decodings: Decodings,
     /// Stack of open CSS nodes during a walk.
     pub(crate) open: Vec<OpenFrame>,
     /// Reusable diagnostic error message buffer.
@@ -136,10 +138,8 @@ pub(crate) struct ParseBuffers {
 /// The buffers a worker keeps from file to file: refilled for each file without reallocating.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct CssScratch {
-    /// What the library decoded of the tokens of the file in hand.
-    pub(crate) decodings: Decodings,
     /// Line-start offsets reused across `source_location` fills.
     pub(crate) line_starts: Vec<Offset>,
     /// Parser traversal and declaration-buffering scratch reused across walks.
-    pub(crate) buffers: ParseBuffers,
+    pub(crate) parser: ParserScratch,
 }
