@@ -418,15 +418,15 @@ impl SymbolTable for ObservedTable<'_> {
 
 #[test]
 fn ordered_words_keep_empty_slots_and_reuse_existing_symbols_and_storage() {
-    check_table(SymbolTableService);
+    check_table(&SymbolTableService);
     let seen = RefCell::default();
-    check_table(ObservedTable(&seen));
+    check_table(&ObservedTable(&seen));
     assert_eq!(seen.into_inner(), ["second", "first", "second"]);
 }
 
-fn check_table(table: impl SymbolTable) {
+fn check_table(table: &impl SymbolTable) {
     check(&super::factory::new::<_, _, TokenWordsService<'_, _, _>>(
-        &table,
+        table,
         &instrumentation::Off,
     ));
 }
