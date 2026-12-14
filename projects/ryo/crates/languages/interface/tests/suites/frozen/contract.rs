@@ -144,9 +144,9 @@ where
     T: Tables,
 {
     type Instruments = PointLog;
-    fn consume<F>(&mut self, file: NumberedFile<'_, PointLog, F>, _symbols: &mut Symbols)
+    fn consume<'file, F>(&mut self, file: NumberedFile<'file, PointLog, F>, _symbols: &mut Symbols)
     where
-        F: FactSource<Instruments = PointLog> + ?Sized,
+        F: FactSource<Instruments = PointLog> + ?Sized + 'file,
     {
         let mut writer = self.store.write_filled(self.shape);
         let req = NamedRequest {

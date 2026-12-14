@@ -64,9 +64,9 @@ where
     X: CrossFileSink<S, I>,
 {
     type Instruments = I;
-    fn consume<F>(&mut self, file: NumberedFile<'_, I, F>, symbols: &mut Symbols)
+    fn consume<'file, F>(&mut self, file: NumberedFile<'file, I, F>, symbols: &mut Symbols)
     where
-        F: FactSource<Instruments = I> + ?Sized,
+        F: FactSource<Instruments = I> + ?Sized + 'file,
     {
         self.delivered = Count::from(usize::from(self.delivered).saturating_add(1_usize));
         if usize::from(self.delivered) == 1_usize {

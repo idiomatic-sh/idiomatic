@@ -489,9 +489,9 @@ struct ForwardedVisits(usize);
 impl NumberedConsumer for ForwardedVisits {
     type Instruments = Recorder;
 
-    fn consume<F>(&mut self, file: NumberedFile<'_, Recorder, F>, _: &mut Symbols)
+    fn consume<'file, F>(&mut self, file: NumberedFile<'file, Recorder, F>, _: &mut Symbols)
     where
-        F: FactSource<Instruments = Recorder> + ?Sized,
+        F: FactSource<Instruments = Recorder> + ?Sized + 'file,
     {
         assert_eq!(file.facts.completeness(), file.completeness);
         self.0 += 1;

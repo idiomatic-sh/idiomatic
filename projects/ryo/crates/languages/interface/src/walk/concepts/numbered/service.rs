@@ -10,7 +10,6 @@ use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::errors::FixedNamesError;
 use crate::author::service::FixedVocabulary;
 use crate::author::types::{Bytes, CheckedNames, SourcePath};
-use crate::connection::concepts::file_visit::interface::FileDeliveryServicePort;
 use crate::connection::concepts::file_visit::types::NumberedVisitState;
 use crate::connection::concepts::language_connection::interface::{NumberedReader, WalkEngine};
 use crate::connection::concepts::language_connection::service::ConnectionBuilder;
@@ -288,24 +287,6 @@ where
         symbols: &mut Symbols,
         consume: &mut impl NumberedConsumer<Instruments = I>,
     ) -> Result<(), WalkError> {
-        self.visit_file(visit, tree, symbols, consume)
-    }
-}
-
-impl<W, I, D, S: SymbolTable + Send + Sync + 'static> TypedWalkReader<'_, W, I, D, S>
-where
-    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-    D: ryo_symbols::Dictionaries<Instruments = I>,
-    I: Instruments,
-{
-    /// Run the same walk and publish a borrowed model on both delivery paths.
-    fn visit_file(
-        &mut self,
-        visit: VisitRequest<'_>,
-        tree: &mut FileTree<I>,
-        symbols: &mut Symbols,
-        consume: &mut impl FileDeliveryServicePort<I>,
-    ) -> Result<(), WalkError> {
         let VisitRequest {
             request,
             naming,
@@ -407,26 +388,16 @@ where
     }
 }
 
-impl<I: Instruments, C: FnMut(NumberedFile<'_, I>, &mut Symbols) + ?Sized>
-    FileDeliveryServicePort<I> for ClosureConsumer<'_, C>
+impl<I: Instruments, C: FnMut(NumberedFile<'_, I>, &mut Symbols) + ?Sized> NumberedConsumer
+    for ClosureConsumer<'_, I, C>
 {
-    fn deliver<F>(&mut self, file: NumberedFile<'_, I, F>, symbols: &mut Symbols)
+    type Instruments = I;
+    fn consume<'file, F>(&mut self, file: NumberedFile<'file, I, F>, symbols: &mut Symbols)
     where
-        F: FactSource<Instruments = I>,
+        F: FactSource<Instruments = I> + ?Sized,
+        NumberedFile<'file, I, F>: Into<NumberedFile<'file, I>>,
     {
-        (self.0)(
-            NumberedFile {
-                tree: file.tree,
-                words: file.words,
-                fact_words: file.fact_words,
-                named_words: file.named_words,
-                fields: file.fields,
-                completeness: file.completeness,
-                notes: file.notes,
-                facts: file.facts,
-            },
-            symbols,
-        );
+        (self.0)(file.into(), symbols);
     }
 }
 
@@ -445,8 +416,8 @@ where
         symbols: &mut Symbols,
         consume: &mut dyn FnMut(NumberedFile<'_, I>, &mut Symbols),
     ) -> Result<(), WalkError> {
-        let mut adapter = ClosureConsumer(consume);
-        self.visit_file(visit, tree, symbols, &mut adapter)
+        let mut adapter = ClosureConsumer(consume, core::marker::PhantomData);
+        TypedReader::visit(self, visit, tree, symbols, &mut adapter)
     }
 }
 

@@ -1,9 +1,10 @@
 //! Bind one provider's vocabulary and recorder to the reader's buffers and consumer.
 
-use super::interface::{FileDeliveryServicePort, ParsedVisitServicePort};
+use super::interface::ParsedVisitServicePort;
 use super::service::NumberedVisitService;
 use super::types::NumberedVisitState;
 use crate::author::concepts::symbol_table::interface::TokenWordsServicePort;
+use crate::connection::concepts::typed_reader::interface::NumberedConsumer;
 use crate::connection::concepts::vocabulary::types::FieldNames;
 use crate::connection::interface::Fillers;
 use instrumentation::Instruments;
@@ -20,7 +21,7 @@ pub(crate) fn new<'a, 'buffers, W, I, C>(
 where
     'buffers: 'a,
     W: Fillers<Instruments = I>,
-    C: FileDeliveryServicePort<I>,
+    C: NumberedConsumer<Instruments = I>,
     I: Instruments,
 {
     NumberedVisitService::new(provider, fields, state, consume, tokens, instruments)

@@ -44,3 +44,24 @@ where
             .finish_non_exhaustive()
     }
 }
+
+/// Lend a concrete source to a registry callback without changing the file's
+/// lifetime or rebuilding any buffers. Already registered files use identity.
+impl<'file, I, F> From<NumberedFile<'file, I, F>> for NumberedFile<'file, I>
+where
+    I: instrumentation::Instruments,
+    F: FactSource<Instruments = I>,
+{
+    fn from(file: NumberedFile<'file, I, F>) -> Self {
+        Self {
+            tree: file.tree,
+            words: file.words,
+            fact_words: file.fact_words,
+            named_words: file.named_words,
+            fields: file.fields,
+            completeness: file.completeness,
+            notes: file.notes,
+            facts: file.facts,
+        }
+    }
+}

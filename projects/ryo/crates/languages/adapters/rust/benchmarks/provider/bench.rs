@@ -105,9 +105,9 @@ struct BenchVisit {
 impl NumberedConsumer for BenchVisit {
     type Instruments = QuietKit;
 
-    fn consume<F>(&mut self, file: NumberedFile<'_, QuietKit, F>, _symbols: &mut Symbols)
+    fn consume<'file, F>(&mut self, file: NumberedFile<'file, QuietKit, F>, _symbols: &mut Symbols)
     where
-        F: FactSource<Instruments = QuietKit> + ?Sized,
+        F: FactSource<Instruments = QuietKit> + ?Sized + 'file,
     {
         let mut rows_total = 0_usize;
         for (relation, demand) in &self.demands {

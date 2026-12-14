@@ -238,9 +238,12 @@ where
     T: Tables,
 {
     type Instruments = PointLog;
-    fn consume<F>(&mut self, mut file: NumberedFile<'_, PointLog, F>, _symbols: &mut Symbols)
-    where
-        F: FactSource<Instruments = PointLog> + ?Sized,
+    fn consume<'file, F>(
+        &mut self,
+        mut file: NumberedFile<'file, PointLog, F>,
+        _symbols: &mut Symbols,
+    ) where
+        F: FactSource<Instruments = PointLog> + ?Sized + 'file,
     {
         assert_eq!(
             file.facts.fills_are_complete(),
@@ -263,9 +266,9 @@ where
 struct NeverConsume;
 impl NumberedConsumer for NeverConsume {
     type Instruments = PointLog;
-    fn consume<F>(&mut self, _: NumberedFile<'_, PointLog, F>, _: &mut Symbols)
+    fn consume<'file, F>(&mut self, _: NumberedFile<'file, PointLog, F>, _: &mut Symbols)
     where
-        F: FactSource<Instruments = PointLog> + ?Sized,
+        F: FactSource<Instruments = PointLog> + ?Sized + 'file,
     {
         panic!("refused walk must not invoke consumer");
     }
@@ -289,9 +292,12 @@ where
     T: Tables,
 {
     type Instruments = PointLog;
-    fn consume<F>(&mut self, mut file: NumberedFile<'_, PointLog, F>, _symbols: &mut Symbols)
-    where
-        F: FactSource<Instruments = PointLog> + ?Sized,
+    fn consume<'file, F>(
+        &mut self,
+        mut file: NumberedFile<'file, PointLog, F>,
+        _symbols: &mut Symbols,
+    ) where
+        F: FactSource<Instruments = PointLog> + ?Sized + 'file,
     {
         let complete = file.facts.fills_are_complete();
         assert_eq!(complete, FillCompleteness::Incomplete, "marks incomplete");
@@ -447,9 +453,9 @@ struct TokenBatch(Vec<Symbol>);
 impl NumberedConsumer for TokenBatch {
     type Instruments = PointLog;
 
-    fn consume<F>(&mut self, file: NumberedFile<'_, PointLog, F>, _: &mut Symbols)
+    fn consume<'file, F>(&mut self, file: NumberedFile<'file, PointLog, F>, _: &mut Symbols)
     where
-        F: FactSource<Instruments = PointLog> + ?Sized,
+        F: FactSource<Instruments = PointLog> + ?Sized + 'file,
     {
         self.0.extend_from_slice(file.words);
     }

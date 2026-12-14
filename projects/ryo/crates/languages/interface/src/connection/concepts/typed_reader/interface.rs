@@ -12,9 +12,13 @@ pub trait NumberedConsumer {
     /// Instruments selected for the worker’s tree and dictionary layers.
     type Instruments: instrumentation::Instruments;
     /// Consumes one walked file and its fact source without wrapping the borrowed source.
-    fn consume<F>(&mut self, file: NumberedFile<'_, Self::Instruments, F>, symbols: &mut Symbols)
-    where
-        F: FactSource<Instruments = Self::Instruments> + ?Sized;
+    fn consume<'file, F>(
+        &mut self,
+        file: NumberedFile<'file, Self::Instruments, F>,
+        symbols: &mut Symbols,
+    ) where
+        F: FactSource<Instruments = Self::Instruments> + ?Sized,
+        NumberedFile<'file, Self::Instruments, F>: Into<NumberedFile<'file, Self::Instruments>>;
 }
 
 /// Un-erased worker reader opened from `NumberedWalk::open_typed`.

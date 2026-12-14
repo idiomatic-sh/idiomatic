@@ -22,9 +22,9 @@ struct Sink<'a>(&'a Cell<usize>, &'a [Option<&'a str>]);
 impl NumberedConsumer for Sink<'_> {
     type Instruments = Off;
 
-    fn consume<F>(&mut self, file: NumberedFile<'_, Off, F>, symbols: &mut Symbols)
+    fn consume<'file, F>(&mut self, file: NumberedFile<'file, Off, F>, symbols: &mut Symbols)
     where
-        F: FactSource<Instruments = Off> + ?Sized,
+        F: FactSource<Instruments = Off> + ?Sized + 'file,
     {
         assert_eq!(file.words.len(), self.1.len());
         let source = ByteSlice::from(&b"one"[..]);

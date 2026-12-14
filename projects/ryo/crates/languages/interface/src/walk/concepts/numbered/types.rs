@@ -87,4 +87,7 @@ where
 }
 
 /// Callback supplied by the registry for one numbered visit.
-pub(super) struct ClosureConsumer<'c, C: ?Sized>(pub &'c mut C);
+pub(super) struct ClosureConsumer<'c, I, C: ?Sized>(
+    pub &'c mut C,
+    pub core::marker::PhantomData<fn() -> I>,
+);

@@ -67,9 +67,9 @@ struct StoreWalkConsumer<'s, I> {
 
 impl<I: Instruments> NumberedConsumer for StoreWalkConsumer<'_, I> {
     type Instruments = I;
-    fn consume<F>(&mut self, file: NumberedFile<'_, I, F>, _symbols: &mut Symbols)
+    fn consume<'file, F>(&mut self, file: NumberedFile<'file, I, F>, _symbols: &mut Symbols)
     where
-        F: FactSource<Instruments = I> + ?Sized,
+        F: FactSource<Instruments = I> + ?Sized + 'file,
     {
         self.observed.files = self.observed.files.saturating_add(1_u64);
         let elems = u64::try_from(usize::from(file.tree.element_count())).unwrap_or(u64::MAX);
@@ -405,9 +405,12 @@ struct NumberedObservation {
 
 impl NumberedConsumer for NumberedObservation {
     type Instruments = ComponentKit;
-    fn consume<F>(&mut self, file: NumberedFile<'_, ComponentKit, F>, _symbols: &mut Symbols)
-    where
-        F: FactSource<Instruments = ComponentKit> + ?Sized,
+    fn consume<'file, F>(
+        &mut self,
+        file: NumberedFile<'file, ComponentKit, F>,
+        _symbols: &mut Symbols,
+    ) where
+        F: FactSource<Instruments = ComponentKit> + ?Sized + 'file,
     {
         self.words.extend_from_slice(file.words);
         self.notes

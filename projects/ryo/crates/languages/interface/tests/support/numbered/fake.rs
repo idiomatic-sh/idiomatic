@@ -287,12 +287,12 @@ fn ordinary_slots(words: &Dictionary<ryo_replay::ComponentKit>) -> Option<Vec<Ve
 
 impl ryo_language::NumberedConsumer for LayerObservation {
     type Instruments = ryo_replay::ComponentKit;
-    fn consume<F>(
+    fn consume<'file, F>(
         &mut self,
-        file: ryo_language::NumberedFile<'_, ryo_replay::ComponentKit, F>,
+        file: ryo_language::NumberedFile<'file, ryo_replay::ComponentKit, F>,
         _symbols: &mut ryo_language::Symbols,
     ) where
-        F: ryo_language::FactSource<Instruments = ryo_replay::ComponentKit> + ?Sized,
+        F: ryo_language::FactSource<Instruments = ryo_replay::ComponentKit> + ?Sized + 'file,
     {
         use ryo_symbols::{Intern as _, Lookup as _, TextBytes, TextLookup};
         self.fact = ordinary_slots(file.fact_words);

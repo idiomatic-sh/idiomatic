@@ -327,9 +327,9 @@ struct FixedCheck {
 
 impl NumberedConsumer for FixedCheck {
     type Instruments = PointLog;
-    fn consume<F>(&mut self, file: NumberedFile<'_, PointLog, F>, _symbols: &mut Symbols)
+    fn consume<'file, F>(&mut self, file: NumberedFile<'file, PointLog, F>, _symbols: &mut Symbols)
     where
-        F: FactSource<Instruments = PointLog> + ?Sized,
+        F: FactSource<Instruments = PointLog> + ?Sized + 'file,
     {
         let got_pub = file.fact_words.intern(TextBytes::from(&b"pub"[..]));
         let got_other = file.fact_words.intern(TextBytes::from(self.other_text));
