@@ -91,7 +91,7 @@ pub(crate) struct FormatSwitch;
 pub mod dry_run;
 mod pager;
 pub mod progress;
-{%- if scaffold | default(false) and present.schemas | default(false) %}
+{%- if present.schemas | default(false) %}
 pub(crate) mod schemas;
 {%- endif %}
 
