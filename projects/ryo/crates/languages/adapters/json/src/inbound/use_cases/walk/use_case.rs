@@ -6,8 +6,7 @@ use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::OpenFile as _;
 use crate::domain::file_view::types::{FileViews, JsonFile, JsonScratch};
 use crate::domain::language::constants::SKIPS;
-use crate::domain::model::interface::Model as _;
-use crate::domain::model::service::ModelService;
+use crate::domain::model::interface::Model;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::syntax::service::{field_name, fields, kind_names, kind_of};
@@ -34,14 +33,14 @@ use strum::EnumCount as _;
 
 /// Collaborators injected into the JSON walk use case.
 #[derive(Debug)]
-pub(super) struct WalkPorts<S, I, L, R>
+pub(super) struct WalkPorts<S, I, L, M, R>
 where
     I: Instruments,
 {
     /// Native file recognition, bound at provider construction.
     pub(super) language: L,
     /// Per-file model reset.
-    pub(super) model: ModelService<I>,
+    pub(super) model: M,
     /// Syntax parser adapter.
     pub(super) syntax: S,
     /// Measuring kit injected at link time.
@@ -107,10 +106,11 @@ impl WalkScratch for JsonScratch {
     }
 }
 
-impl<S, I, L, R> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, R>>
+impl<S, I, L, M, R> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, M, R>>
 where
     R: FillsServicePort<I>,
     L: LanguageServicePort + Send + Sync + 'static,
+    M: Model + Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,
     I: Instruments,
 {
@@ -279,14 +279,15 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, I, L, R, V> WalkUseCase
-    for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, I, L, R>>, V>
+impl<S, I, L, M, R, V> WalkUseCase
+    for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, I, L, M, R>>, V>
 where
     R: FillsServicePort<I>,
     L: LanguageServicePort + Send + Sync + 'static,
+    M: Model + Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,
     I: Instruments,
-    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, R>>>,
+    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, M, R>>>,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;
@@ -359,11 +360,12 @@ macro_rules! absent {
     };
 }
 
-impl<S, I, L, R> Fillers for WalkProviderService<WalkPorts<S, I, L, R>>
+impl<S, I, L, M, R> Fillers for WalkProviderService<WalkPorts<S, I, L, M, R>>
 where
     I: Instruments,
     S: SyntaxOutboundPort<I> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
+    M: Model + Send + Sync + 'static,
     R: FillsServicePort<I>,
 {
     type Instruments = I;
