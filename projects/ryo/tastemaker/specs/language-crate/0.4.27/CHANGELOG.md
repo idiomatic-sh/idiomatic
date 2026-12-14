@@ -1,3 +1,7 @@
+## 0.4.27
+
+Require language 0.5.41 and its typed benchmark registration.
+
 ## 0.4.26
 
 Bind worker-owned typed readers and keep catalog item dispatch on the existing shared language interface.
