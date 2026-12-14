@@ -27,6 +27,16 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Bind the six vocabulary projections to the selected reader · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [c69b3311b](https://github.com/idiomatic-sh/idiomatic/commit/c69b3311b) on [#936](https://github.com/idiomatic-sh/idiomatic/pull/936). Private item factories borrow the projection service. Each member selects its own measurement point. No callback or heap allocation is needed for dispatch. The crate factory exposes an opaque Terms implementation. |
+| Local | Opus reviewed the measurement identity again after the correction. Strict Clippy, 154 unit tests, seven integration tests and 30 doctests passed. The point checks exercise each member and verify where the measurement originated. |
+| Workspace | TM found 9,583 violations (27 net cleared since #936, 5,668 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 34 findings and added 7. Suppressions moved from 40 to 40. The seven added diagnostics cover five collection placement findings in terms/types.rs and two trait role names in the collection interface. |
+| Remaining | The public VocabularyReader constructor still serves consumers that name its associated type. Migrate those consumers with the reader. The crate factory still maps the six types to their modules. The 82 schema declarations remain unchanged. [Tastemaker feedback](TASTEMAKER.md) records why adding a dummy constructor would obscure a separate privacy problem. |
+| Remote | [#936](https://github.com/idiomatic-sh/idiomatic/actions/runs/49360367438) passed the root check and started the Ryo job. Check this head separately. |
+
 ### Return the validation use case through one factory · 2026-12-14
 
 | Evidence | Result |
