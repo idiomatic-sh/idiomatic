@@ -126,6 +126,12 @@ const ASSEMBLED: &str = "ryo_typescript::domain::packages::service::PackageAssem
 /// Project decision about decoding and linking source notes.
 const DEMAND: &str = "ryo_typescript::domain::manifests::service::ManifestsService.links_demand";
 
+/// Decoding a single file's stored source notes.
+const NOTE: &str =
+    "ryo_typescript::outbound::notes::adapters::postcard::adapter::NotesPostcardAdapter.note_in";
+/// Linking all decoded imports in the project.
+const LINK: &str = "ryo_typescript::domain::links::service::LinkResolver.linked";
+
 /// Track assembly and every source-link phase on the project recorder.
 #[derive(Clone, Default)]
 struct AssemblyTrace(std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>);
@@ -139,13 +145,7 @@ impl ryo_language::Instruments for AssemblyTrace {
 
     fn leave(&self, start: Self::Start, _: &[ryo_language::MeasurementCount]) {
         let point = <&str>::from(start);
-        if matches!(
-            point,
-            ASSEMBLED
-                | DEMAND
-                | "ryo_typescript::domain::links::service::LinkResolver.linked"
-                | "ryo_typescript::outbound::notes::adapters::postcard::adapter::NotesPostcardAdapter.note_in"
-        ) {
+        if matches!(point, ASSEMBLED | DEMAND | NOTE | LINK) {
             self.0.lock().expect("assembly trace").push(point);
         }
     }
@@ -188,6 +188,28 @@ fn workspace_members(
         [ASSEMBLED, DEMAND]
     );
     assert_eq!(resolved.refused, []);
+
+    // Exercise both skipped phases on the same project and recorder.
+    let sources = crate::fixtures::projects::request(
+        &[
+            ("app.ts", "import './lib';"),
+            ("lib.ts", "export const value = 1;"),
+        ],
+        vec![ryo_language::Relation::SourceDependency],
+    );
+    let linked = sources
+        .with_request(|req| project.resolve(req))
+        .expect("linked sources");
+    assert_eq!(
+        *trace.0.lock().expect("assembly trace"),
+        [ASSEMBLED, DEMAND, ASSEMBLED, DEMAND, NOTE, NOTE, LINK]
+    );
+    let [import] = linked.derived.dependencies.as_slice() else {
+        panic!("expected a single import from app.ts to lib.ts");
+    };
+    assert_eq!(import.source, FileId::from(0_u32));
+    assert_eq!(import.target, FileId::from(1_u32));
+
     resolved
         .derived
         .packages
