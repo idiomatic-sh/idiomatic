@@ -369,7 +369,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::syntax::types::RelationFile;
-use ryo_language::walk::interface::SyntaxOutboundPort;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{FileTreeWriter, Fillers, ParsedFile, ParsedVisitServicePort};
@@ -472,7 +472,7 @@ where
 
 impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
     V: FillsServicePort<I>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -560,7 +560,7 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
 
 impl<S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, I, L, V>>, C>
 where
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
     C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,
@@ -570,10 +570,13 @@ where
         let provider = self.provider;
         let tree = &mut *self.tree;
         let scratch = &mut *self.scratch;
-        let (finished_tree, mut model) = provider.ports.instruments.measure(
+        provider.ports.instruments.measure(
             ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
-            || provider.ports.syntax.read(request, tree, scratch),
+            || S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.parser))
+                .read(&request),
         )?;
+        let finished_tree = ryo_language::finished(tree);
+        let mut model = RelationFile::from((finished_tree, &request, scratch));
         self.visit.visit(ParsedFile {
             tree: finished_tree,
             request,
@@ -695,7 +698,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::syntax::types::RelationFile;
-use ryo_language::walk::interface::SyntaxOutboundPort;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{FileTreeWriter, Fillers, ParsedFile, ParsedVisitServicePort};
@@ -798,7 +801,7 @@ where
 
 impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
     V: FillsServicePort<I>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -886,7 +889,7 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
 
 impl<S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, I, L, V>>, C>
 where
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
     C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,
@@ -896,10 +899,13 @@ where
         let provider = self.provider;
         let tree = &mut *self.tree;
         let scratch = &mut *self.scratch;
-        let (finished_tree, mut model) = provider.ports.instruments.measure(
+        provider.ports.instruments.measure(
             ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
-            || provider.ports.syntax.read(request, tree, scratch),
+            || S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.parser))
+                .read(&request),
         )?;
+        let finished_tree = ryo_language::finished(tree);
+        let mut model = RelationFile::from((finished_tree, &request, scratch));
         self.visit.visit(ParsedFile {
             tree: finished_tree,
             request,
@@ -1024,7 +1030,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::syntax::types::RelationFile;
-use ryo_language::walk::interface::SyntaxOutboundPort;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{FileTreeWriter, Fillers, ParsedFile, ParsedVisitServicePort};
@@ -1127,7 +1133,7 @@ where
 
 impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
     V: FillsServicePort<I>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -1215,7 +1221,7 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
 
 impl<S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, I, L, V>>, C>
 where
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
     C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,
@@ -1225,10 +1231,13 @@ where
         let provider = self.provider;
         let tree = &mut *self.tree;
         let scratch = &mut *self.scratch;
-        let (finished_tree, mut model) = provider.ports.instruments.measure(
+        provider.ports.instruments.measure(
             ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
-            || provider.ports.syntax.read(request, tree, scratch),
+            || S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.parser))
+                .read(&request),
         )?;
+        let finished_tree = ryo_language::finished(tree);
+        let mut model = RelationFile::from((finished_tree, &request, scratch));
         self.visit.visit(ParsedFile {
             tree: finished_tree,
             request,
@@ -1338,7 +1347,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::syntax::types::RelationFile;
-use ryo_language::walk::interface::SyntaxOutboundPort;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{FileTreeWriter, Fillers, ParsedFile, ParsedVisitServicePort};
@@ -1441,7 +1450,7 @@ where
 
 impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
     V: FillsServicePort<I>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -1529,7 +1538,7 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
 
 impl<S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, I, L, V>>, C>
 where
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
     C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,
@@ -1539,10 +1548,13 @@ where
         let provider = self.provider;
         let tree = &mut *self.tree;
         let scratch = &mut *self.scratch;
-        let (finished_tree, mut model) = provider.ports.instruments.measure(
+        provider.ports.instruments.measure(
             ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
-            || provider.ports.syntax.read(request, tree, scratch),
+            || S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.parser))
+                .read(&request),
         )?;
+        let finished_tree = ryo_language::finished(tree);
+        let mut model = RelationFile::from((finished_tree, &request, scratch));
         self.visit.visit(ParsedFile {
             tree: finished_tree,
             request,
@@ -1803,7 +1815,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::syntax::types::RelationFile;
-use ryo_language::walk::interface::SyntaxOutboundPort;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{FileTreeWriter, Fillers, ParsedFile, ParsedVisitServicePort};
@@ -1906,7 +1918,7 @@ where
 
 impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
     V: FillsServicePort<I>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -1994,7 +2006,7 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
 
 impl<S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, I, L, V>>, C>
 where
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
     C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,
@@ -2004,10 +2016,13 @@ where
         let provider = self.provider;
         let tree = &mut *self.tree;
         let scratch = &mut *self.scratch;
-        let (finished_tree, mut model) = provider.ports.instruments.measure(
+        provider.ports.instruments.measure(
             ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
-            || provider.ports.syntax.read(request, tree, scratch),
+            || S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.parser))
+                .read(&request),
         )?;
+        let finished_tree = ryo_language::finished(tree);
+        let mut model = RelationFile::from((finished_tree, &request, scratch));
         self.visit.visit(ParsedFile {
             tree: finished_tree,
             request,
@@ -2123,7 +2138,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::syntax::types::RelationFile;
-use ryo_language::walk::interface::SyntaxOutboundPort;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{FileTreeWriter, Fillers, ParsedFile, ParsedVisitServicePort};
@@ -2226,7 +2241,7 @@ where
 
 impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
     V: FillsServicePort<I>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -2314,7 +2329,7 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
 
 impl<S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, I, L, V>>, C>
 where
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
     C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,
@@ -2324,10 +2339,13 @@ where
         let provider = self.provider;
         let tree = &mut *self.tree;
         let scratch = &mut *self.scratch;
-        let (finished_tree, mut model) = provider.ports.instruments.measure(
+        provider.ports.instruments.measure(
             ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
-            || provider.ports.syntax.read(request, tree, scratch),
+            || S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.parser))
+                .read(&request),
         )?;
+        let finished_tree = ryo_language::finished(tree);
+        let mut model = RelationFile::from((finished_tree, &request, scratch));
         self.visit.visit(ParsedFile {
             tree: finished_tree,
             request,

@@ -1,3 +1,7 @@
+## 0.4.39
+
+Scaffold the walk through the shared per-file syntax reader.
+
 ## 0.4.38
 
 Follow an immutable local from a component factory to its borrowed service checker.

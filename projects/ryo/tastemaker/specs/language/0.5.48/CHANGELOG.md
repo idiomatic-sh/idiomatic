@@ -1,3 +1,7 @@
+## 0.5.48
+
+Use the contract that binds syntax readers before a walk.
+
 ## 0.5.47
 
 Use the walk syntax contract for the registered vocabulary and syntax reads over borrowed file trees. Bind each parser reader to a writer and reusable scratch before it receives the file request. Require schema checks on the bound reader.
