@@ -18,3 +18,6 @@ pub(crate) trait Manifests {
     /// Answers whether `wanted` requires decoding and linking per-file import notes.
     fn links_demand(&self, wanted: &[Relation]) -> LinksDemand;
 }
+
+/// Static routing plan for manifest readers over Go's linked project model.
+pub(crate) struct GoManifests;

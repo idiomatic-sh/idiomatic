@@ -11,7 +11,7 @@ use crate::domain::manifests::collections::manifests::manifest_diagnostic::item:
 use crate::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem;
 use crate::domain::manifests::collections::manifests::source_dependency::item::SourceDependencyItem;
 use crate::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem;
-use crate::domain::manifests::interface::{LinksDemand, Manifests as _};
+use crate::domain::manifests::interface::{GoManifests, LinksDemand, Manifests as _};
 use crate::domain::manifests::service::ManifestsService;
 use crate::domain::modules::interface::{AssembleModules as _, Modules as _};
 use crate::domain::modules::service::ModulesService;
@@ -31,22 +31,9 @@ use ryo_language::{
     WorkspaceMember, absent, reads_manifests,
 };
 
-/// Environment trait bundling Go's outbound ports for `ProjectContract`.
-pub(crate) trait ProjectPorts: Send + Sync {
-    /// Manifest reading adapter (`gomod`).
-    type Manifest: ManifestReadingPort;
-    /// Per-file note codec (`postcard`).
-    type Notes: NotesPort;
-
-    /// Borrows the manifest reader.
-    fn manifest(&self) -> &Self::Manifest;
-    /// Borrows the note codec.
-    fn notes(&self) -> &Self::Notes;
-}
-
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
 #[derive(Debug)]
-pub(crate) struct ProjectContract<P, I, F> {
+pub(super) struct ProjectUseCaseImpl<M, N, I, F> {
     /// Source link demand and declared project basenames.
     manifests: ManifestsService<I>,
     /// Project link resolution over decoded notes.
@@ -55,33 +42,38 @@ pub(crate) struct ProjectContract<P, I, F> {
     assembler: ModuleAssembler<I>,
     /// The instrument kit supplied by the language composition root.
     instruments: I,
-    /// Injected collaborators for manifest reading and per-file notes decoding.
-    ports: P,
+    /// Parser for Go manifests.
+    manifest: M,
+    /// Codec for per-file notes.
+    notes: N,
     /// Worker-bound manifest classifier.
     files: F,
 }
 
-impl<P, I: ryo_language::Instruments, F> ProjectContract<P, I, F>
+impl<M, N, I: ryo_language::Instruments, F> ProjectUseCaseImpl<M, N, I, F>
 where
-    P: ProjectPorts,
+    M: ManifestReadingPort,
+    N: NotesPort,
     F: ryo_language::Files + Send + Sync,
 {
-    /// Builds `ProjectContract` over the injected `ports`.
-    #[must_use = "returns the constructed Go ProjectContract"]
-    pub(crate) const fn new(
+    /// Builds `ProjectUseCaseImpl` over the injected ports.
+    #[must_use = "returns the constructed Go ProjectUseCaseImpl"]
+    pub(super) const fn new(
         instruments: I,
         files: F,
         manifests: ManifestsService<I>,
         links: LinkResolver<I>,
         assembler: ModuleAssembler<I>,
-        ports: P,
+        manifest: M,
+        notes: N,
     ) -> Self {
         Self {
             manifests,
             links,
             assembler,
             instruments,
-            ports,
+            manifest,
+            notes,
             files,
         }
     }
@@ -96,7 +88,7 @@ where
                 notes.push(None);
                 continue;
             }
-            match self.ports.notes().note_in(bytes) {
+            match self.notes.note_in(bytes) {
                 Ok(note) => notes.push(Some(note)),
                 Err(NotesError::NotANote) => notes.push(None),
             }
@@ -114,7 +106,7 @@ where
                 continue;
             }
             let manifest_path: Box<str> = manifest.path.as_ref().into();
-            match self.ports.manifest().declared(kind, &manifest.text) {
+            match self.manifest.declared(kind, &manifest.text) {
                 Ok(declared) => found.push(Manifest {
                     manifest: ManifestPath(manifest_path),
                     declared,
@@ -129,9 +121,10 @@ where
     }
 }
 
-impl<P, I: ryo_language::Instruments, F> ProjectUseCase for ProjectContract<P, I, F>
+impl<M, N, I: ryo_language::Instruments, F> ProjectUseCase for ProjectUseCaseImpl<M, N, I, F>
 where
-    P: ProjectPorts,
+    M: ManifestReadingPort,
+    N: NotesPort,
     F: ryo_language::Files + Send + Sync,
 {
     type Derived = Linked;
@@ -150,6 +143,7 @@ where
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
+                // Preserve the published clock ID across implementation renames.
                 stringify!(ProjectContract.primary_role)
             )),
             || {
@@ -255,15 +249,7 @@ where
     }
 }
 
-/// Compile each manifest dispatch against the Go project model.
-pub(crate) struct GoManifests;
-
-impl<P, I, F> ryo_language::ManifestPlan<ProjectContract<P, I, F>> for GoManifests
-where
-    P: ProjectPorts,
-    F: ryo_language::Files + Send + Sync,
-    I: ryo_language::Instruments,
-{
+impl<P: ProjectUseCase<Derived = Linked>> ryo_language::ManifestPlan<P> for GoManifests {
     type AnalyzedSource = AnalyzedSourceItem;
     type FilePackage = FilePackageItem;
     type ManifestDiagnostic = ManifestDiagnosticItem;

@@ -1,6 +1,8 @@
 //! Link or register this provider with caller-supplied dependencies.
 
+use crate::domain::links::types::Linked;
 use crate::domain::pieces::interface::Pieces as _;
+use ryo_language::project::interface::ProjectUseCase;
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
@@ -8,7 +10,6 @@ use crate::domain::go_names::interface::StringTokenServicePort;
 use crate::domain::links::{interface::Links as _, service::LinksService};
 use crate::domain::modules::{interface::Modules as _, service::ModulesService};
 use crate::domain::roles::{interface::Roles as _, service::RolesService};
-use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
 use crate::inbound::use_cases::walk;
 use crate::inbound::use_cases::walk::readers::fills::{
     self,
@@ -17,36 +18,8 @@ use crate::inbound::use_cases::walk::readers::fills::{
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::manifest_reading::factory::gomod;
-use crate::outbound::manifest_reading::interface::ManifestReadingPort;
 use crate::outbound::notes::factory::postcard;
-use crate::outbound::notes::interface::NotesPort;
 use ryo_language::Instruments;
-
-/// Production project environment wiring Go's manifest reader and notes codec.
-#[derive(Debug)]
-struct GoProjectPorts<M, N> {
-    /// Go manifest parser (`go.mod` / `go.work`).
-    manifest: M,
-    /// Per-file note codec (`postcard`).
-    notes: N,
-}
-
-impl<M, N> ProjectPorts for GoProjectPorts<M, N>
-where
-    M: ManifestReadingPort,
-    N: NotesPort,
-{
-    type Manifest = M;
-    type Notes = N;
-
-    fn manifest(&self) -> &Self::Manifest {
-        &self.manifest
-    }
-
-    fn notes(&self) -> &Self::Notes {
-        &self.notes
-    }
-}
 
 /// Bind the parser and the string token reader for each worker.
 pub(crate) fn build_walk<I, L, N, G>(
@@ -178,20 +151,18 @@ where
 pub(crate) fn build_project<I>(
     instruments: I,
     files: impl ryo_language::Files + Send + Sync + 'static,
-) -> ProjectContract<impl ProjectPorts, I, impl ryo_language::Files + Send + Sync>
+) -> impl ProjectUseCase<Derived = Linked>
 where
     I: Instruments,
 {
-    ProjectContract::new(
+    crate::inbound::use_cases::project::factory::new(
         instruments.clone(),
         files,
         crate::domain::manifests::service::ManifestsService::new(instruments.clone()),
         LinksService.resolver(instruments.clone()),
         ModulesService.assembler(instruments.clone()),
-        GoProjectPorts {
-            manifest: gomod(instruments.clone()),
-            notes: postcard(instruments),
-        },
+        gomod(instruments.clone()),
+        postcard(instruments),
     )
 }
 
@@ -222,7 +193,7 @@ where
         crate::domain::language::constants::NAME,
         walk: walk,
         project: project,
-        manifests: crate::inbound::use_cases::project::use_case::GoManifests,
+        manifests: crate::domain::manifests::interface::GoManifests,
         dictionaries: dictionaries,
         instruments: instruments,
         register: registrar,

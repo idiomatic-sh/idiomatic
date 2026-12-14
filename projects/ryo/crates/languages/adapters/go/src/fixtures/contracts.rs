@@ -1,9 +1,10 @@
 //! The contracts of the language over its own ports, for this crate's unit tests.
 
 use crate::domain::go_names::service::GoNamesService;
+use crate::domain::links::types::Linked;
 use crate::fixtures::contract::QuietKit;
-use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
 use ryo_language::WalkFactoryServicePort as _;
+use ryo_language::project::interface::ProjectUseCase;
 
 /// Use the production factory with quiet instruments for policy and reader checks.
 pub(crate) fn linked()
@@ -44,8 +45,7 @@ where
 
 /// The `project` use case over the language's real outbound adapters.
 #[must_use = "builds the concrete Go project reader for crate unit tests"]
-pub(crate) fn project()
--> ProjectContract<impl ProjectPorts, QuietKit, impl ryo_language::Files + Send + Sync> {
+pub(crate) fn project() -> impl ProjectUseCase<Derived = Linked> {
     crate::factory::build_project(
         QuietKit,
         ryo_language::author::concepts::files::factory::new(QuietKit),
