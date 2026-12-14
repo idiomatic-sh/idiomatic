@@ -10,7 +10,7 @@ use ryo_language::{ByteSlice, Intern as _, Lookup as _, NameText, Symbol, TextBy
 
 /// A name prefix or a special input to the word buffer.
 #[derive(Clone, Copy, Debug)]
-enum Input {
+enum Scenario {
     /// Assemble a name from all three kinds of fragments.
     Joined(&'static str),
     /// Combine a literal prefix with a source fragment.
@@ -20,6 +20,8 @@ enum Input {
     /// Invalid UTF-8 is not appended.
     InvalidName,
 }
+
+type Input = Scenario;
 type Value = u32;
 type Failure = ();
 
@@ -27,31 +29,31 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("joined_name_matches_interned_text"),
         word: Word::Succeeds,
-        input: || Input::Joined("n="),
+        input: || Scenario::Joined("n="),
         expect: Expect::Value(1),
     },
     Case {
         name: CaseName("different_prefix_creates_a_distinct_name"),
         word: Word::Succeeds,
-        input: || Input::Joined("x="),
+        input: || Scenario::Joined("x="),
         expect: Expect::Value(2),
     },
     Case {
         name: CaseName("composite_name_assembles_and_truncates_buffer"),
         word: Word::Succeeds,
-        input: || Input::CompositeName,
+        input: || Scenario::CompositeName,
         expect: Expect::Value(0),
     },
     Case {
         name: CaseName("reuses_a_dotted_target_without_consuming_an_id"),
         word: Word::Succeeds,
-        input: || Input::ExistingSelection,
+        input: || Scenario::ExistingSelection,
         expect: Expect::Value(2),
     },
     Case {
         name: CaseName("invalid_utf8_does_not_replace_the_prefix"),
         word: Word::Succeeds,
-        input: || Input::InvalidName,
+        input: || Scenario::InvalidName,
         expect: Expect::Value(1),
     },
 ];
@@ -75,8 +77,8 @@ fn succeeds() {
 /// Intern a composite name against a dictionary with a known complete entry.
 fn subject(service: &impl WordAssemblyServicePort, input: Input) -> Value {
     let prefix = match input {
-        Input::Joined(prefix) => prefix,
-        Input::CompositeName => {
+        Scenario::Joined(prefix) => prefix,
+        Scenario::CompositeName => {
             let mut words = crate::fixtures::contracts::dictionary(QuietKit, &[]);
             let mut buf = WordBuffer::default();
             let mut sink = crate::fixtures::contracts::sink(&mut words, &mut buf);
@@ -98,7 +100,7 @@ fn subject(service: &impl WordAssemblyServicePort, input: Input) -> Value {
             assert!(sink.built.0.is_empty(), "end_name must truncate buffer");
             return u32::from(symbol);
         }
-        Input::ExistingSelection => {
+        Scenario::ExistingSelection => {
             let mut words =
                 crate::fixtures::contracts::dictionary(QuietKit, &["a", "b", "a.b", "other"]);
             let mut buffer = WordBuffer(String::from("keep:"));
@@ -109,7 +111,7 @@ fn subject(service: &impl WordAssemblyServicePort, input: Input) -> Value {
             assert_eq!(u32::from(next), 4);
             return u32::from(selected);
         }
-        Input::InvalidName => {
+        Scenario::InvalidName => {
             let mut words = crate::fixtures::contracts::dictionary(QuietKit, &[]);
             let bad = Symbol::from(u32::from(
                 words.intern(TextBytes::from(b"part\xff".as_slice())),

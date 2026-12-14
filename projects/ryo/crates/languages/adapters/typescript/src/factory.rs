@@ -9,64 +9,18 @@ use crate::domain::language::constants::NAME;
 use crate::domain::links::{interface::Links, service::LinksService, types::LinkResolver};
 use crate::domain::packages::types::PackageAssembler;
 use crate::domain::packages::{interface::Packages, service::PackagesService};
-use crate::domain::syntax::types::Stretch;
 use crate::inbound::use_cases::project;
 use crate::inbound::use_cases::walk::readers::fills;
 use crate::inbound::use_cases::walk::readers::fills::interface::{
     Readers, RelationReadersServicePort,
 };
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
-use crate::inbound::use_cases::walk::use_case::{
-    EmbeddedReadersServicePort, WalkPorts, blocks_to_stretches, markup_of,
-};
+use crate::inbound::use_cases::walk::use_case::{EmbeddedReadersServicePort, WalkPorts};
 use crate::outbound::embedded::adapters::{svelte, vue};
-use crate::outbound::embedded::interface::EmbeddedOutboundPort;
 use crate::outbound::manifest_reading::adapters::{bun, npm, pnpm, tsconfig};
-use crate::outbound::notes::adapters::postcard;
+use crate::outbound::notes::adapters::postcard as notes_codec;
 use crate::types::ProjectPorts;
-use ryo_language::{ByteSlice, Instruments, Recognition, SourcePath};
-
-/// Static composition of TypeScript's Vue and Svelte embedded-script host adapters.
-pub(crate) struct TypeScriptEmbeddedReaders<V, S> {
-    /// Script reader for Vue components.
-    pub(crate) vue: V,
-    /// Script reader for Svelte components.
-    pub(crate) svelte: S,
-}
-
-impl<V: EmbeddedOutboundPort + 'static, S: EmbeddedOutboundPort + 'static>
-    EmbeddedReadersServicePort for TypeScriptEmbeddedReaders<V, S>
-{
-    fn claims(&self, path: SourcePath<'_>) -> Recognition {
-        if self.vue.claims(path) == Recognition::Reads
-            || self.svelte.claims(path) == Recognition::Reads
-        {
-            Recognition::Reads
-        } else {
-            Recognition::Declines
-        }
-    }
-
-    fn stretches<'a>(
-        &self,
-        path: SourcePath<'_>,
-        source: ByteSlice<'a>,
-    ) -> Option<Vec<Stretch<'a>>> {
-        if self.vue.claims(path) == Recognition::Reads {
-            return Some(match markup_of(source) {
-                Ok(markup) => blocks_to_stretches(&self.vue.blocks(markup)),
-                Err(_invalid_utf8) => Vec::new(),
-            });
-        }
-        if self.svelte.claims(path) == Recognition::Reads {
-            return Some(match markup_of(source) {
-                Ok(markup) => blocks_to_stretches(&self.svelte.blocks(markup)),
-                Err(_invalid_utf8) => Vec::new(),
-            });
-        }
-        None
-    }
-}
+use ryo_language::Instruments;
 
 /// Bind the selected inputs once and construct a walk for each reader.
 pub(crate) fn build_walk<I, L, S, V>(
@@ -202,7 +156,7 @@ where
 }
 
 /// Builds the concrete TypeScript walk wired with Oxc, embedded adapters, notes codec, and kit.
-fn build_worker<I>(
+pub(crate) fn build_worker<I>(
     instruments: I,
     language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     (views, syntax_reader): (
@@ -210,6 +164,7 @@ fn build_worker<I>(
         impl crate::domain::syntax_reading::interface::SyntaxReadingServicePort<Instruments = I>,
     ),
 ) -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>
++ EmbeddedReadersServicePort
 where
     I: Instruments,
 {
@@ -236,13 +191,11 @@ where
             // Flow reparses the same input without counting it as a new source read.
             ryo_language::TreesService,
         ),
-        embedded: TypeScriptEmbeddedReaders {
-            vue: vue::factory::new(instruments.clone()),
-            svelte: svelte::factory::new(instruments.clone()),
-        },
+        vue: vue::factory::new(instruments.clone()),
+        svelte: svelte::factory::new(instruments.clone()),
         notes: WalkNotes {
             facts: crate::domain::fact_notes::factory::new(syntax_reader, instruments.clone()),
-            codec: postcard::factory::new(instruments.clone()),
+            codec: notes_codec::factory::new(instruments.clone()),
         },
         instruments,
     })
@@ -298,7 +251,7 @@ where
             pnpm: pnpm::factory::new(instruments.clone(), PackagesService, CatalogsService),
             bun: bun::factory::new(instruments.clone(), CatalogsService),
             tsconfig: tsconfig::factory::new(instruments.clone(), PackagesService),
-            notes: postcard::factory::new(instruments),
+            notes: notes_codec::factory::new(instruments),
         },
     )
 }

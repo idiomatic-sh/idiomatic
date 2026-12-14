@@ -1,14 +1,15 @@
 //! Unit tests for the `walk` use case over fake ports and lazy-pass isolation over a counting spy.
 
 use super::fixtures::fake_walk;
-use super::use_case::{EmbeddedReadersServicePort, WalkPorts};
+use super::use_case::WalkPorts;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::{FlowFacts, PatternFacts, SemanticFacts, TokenSpellings};
 use crate::domain::model::interface::ModelServicePort;
 use crate::domain::model::types::{ReadIndexes, ShapeTable};
-use crate::domain::syntax::types::{Dialect, Stretch};
+use crate::domain::syntax::types::Dialect;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
+use crate::outbound::embedded::fixtures::fake::EmbeddedFake;
 use crate::outbound::notes::fixtures::fake::NotesFake;
 use crate::outbound::syntax::adapters::oxc_parser;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
@@ -131,6 +132,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("javascript_extension_is_recognized"),
         word: Word::Succeeds,
         input: || Given::Recognizes("src/legacy.js"),
+        expect: Expect::Value(Outcome::Recognized(Recognition::Reads)),
+    },
+    Case {
+        name: CaseName("the_injected_embedded_reader_claims_its_host"),
+        word: Word::Succeeds,
+        input: || Given::Recognizes("src/App.component"),
         expect: Expect::Value(Outcome::Recognized(Recognition::Reads)),
     },
     Case {
@@ -448,23 +455,6 @@ fn subject(given: Input) -> Result<Value, Failure> {
     }
 }
 
-/// Empty embedded-script reader used with `CountingSyntax`.
-struct NoEmbedded;
-
-impl EmbeddedReadersServicePort for NoEmbedded {
-    fn claims(&self, _path: SourcePath<'_>) -> Recognition {
-        Recognition::Declines
-    }
-
-    fn stretches<'a>(
-        &self,
-        _path: SourcePath<'_>,
-        _source: ByteSlice<'a>,
-    ) -> Option<Vec<Stretch<'a>>> {
-        None
-    }
-}
-
 /// Counting spy wrapping `SyntaxOxcParserAdapter` to assert exact lazy invocation counts.
 #[derive(Default)]
 struct CountingSyntax<S> {
@@ -678,7 +668,8 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
         views: crate::domain::file_view::factory::new(QuietKit),
         language: crate::domain::language::factory::new(QuietKit),
         syntax,
-        embedded: NoEmbedded,
+        vue: EmbeddedFake,
+        svelte: EmbeddedFake,
         notes: WalkNotes {
             facts: crate::domain::fact_notes::factory::new(
                 crate::factory::tree_readers(QuietKit).1,

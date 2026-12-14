@@ -15,6 +15,7 @@ use crate::domain::syntax::service::{kind_names, kind_of};
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax::types::{PatternNode, ScriptSource, Scripting, Stretch, Written};
 use crate::domain::tokens::types::Token;
+use crate::outbound::embedded::interface::EmbeddedOutboundPort;
 use crate::outbound::embedded::types::{BlockLanguage, Markup};
 use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
@@ -48,7 +49,7 @@ pub(crate) trait EmbeddedReadersServicePort: Send + Sync + 'static {
 }
 
 /// Converts embedded adapter blocks into domain `Stretch` values.
-pub(crate) fn blocks_to_stretches<'a>(
+fn blocks_to_stretches<'a>(
     blocks: &crate::outbound::embedded::types::Blocks<'a>,
 ) -> Vec<Stretch<'a>> {
     blocks
@@ -67,7 +68,7 @@ pub(crate) fn blocks_to_stretches<'a>(
 }
 
 /// Accept only complete UTF-8 hosts so extracted spans always refer to the original bytes.
-pub(crate) fn markup_of(source: ByteSlice<'_>) -> Result<Markup<'_>, std::str::Utf8Error> {
+fn markup_of(source: ByteSlice<'_>) -> Result<Markup<'_>, std::str::Utf8Error> {
     std::str::from_utf8(<&[u8]>::from(source)).map(Markup)
 }
 
@@ -82,7 +83,7 @@ pub(crate) struct WalkNotes<N, F> {
 
 /// Collaborators injected into the TypeScript walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, E, N, I, L, F, R, K, T, M>
+pub(crate) struct WalkPorts<S, E, H, N, I, L, F, R, K, T, M>
 where
     I: Instruments,
 {
@@ -98,8 +99,10 @@ where
     pub(crate) views: T,
     /// The parser that reads TypeScript text into the tree.
     pub(crate) syntax: S,
-    /// The adapters that find TypeScript blocks in files of other formats, such as `.vue` and `.svelte`.
-    pub(crate) embedded: E,
+    /// Reads embedded scripts from Vue components.
+    pub(crate) vue: E,
+    /// Reads embedded scripts from Svelte components.
+    pub(crate) svelte: H,
     /// The per-file note collaborators, composed once at link time.
     pub(crate) notes: WalkNotes<N, F>,
     /// Measuring kit injected at link time.
@@ -197,13 +200,61 @@ impl<P> WalkProviderService<P> {
     }
 }
 
-/// Walk provider for TypeScript.
-impl<S, E, N, I, L, F, R, K, T, M> WalkProviderServicePort
-    for WalkProviderService<WalkPorts<S, E, N, I, L, F, R, K, T, M>>
+/// Keep host dispatch on the worker that owns both format adapters.
+impl<S, E, H, N, I, L, F, R, K, T, M> EmbeddedReadersServicePort
+    for WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M>>
 where
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,
-    E: EmbeddedReadersServicePort,
+    E: EmbeddedOutboundPort + 'static,
+    H: EmbeddedOutboundPort + 'static,
+    R: FillsServicePort<I>,
+    T: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
+    M: ModelServicePort<Instruments = I>,
+    K: FieldsServicePort + Send + Sync + 'static,
+    N: NotesOutboundPort + 'static,
+    F: crate::domain::fact_notes::interface::FactNotesServicePort,
+    I: Instruments,
+{
+    fn claims(&self, path: SourcePath<'_>) -> Recognition {
+        if self.ports.vue.claims(path) == Recognition::Reads
+            || self.ports.svelte.claims(path) == Recognition::Reads
+        {
+            Recognition::Reads
+        } else {
+            Recognition::Declines
+        }
+    }
+
+    fn stretches<'a>(
+        &self,
+        path: SourcePath<'_>,
+        source: ByteSlice<'a>,
+    ) -> Option<Vec<Stretch<'a>>> {
+        if self.ports.vue.claims(path) == Recognition::Reads {
+            return Some(match markup_of(source) {
+                Ok(markup) => blocks_to_stretches(&self.ports.vue.blocks(markup)),
+                Err(_invalid_utf8) => Vec::new(),
+            });
+        }
+        if self.ports.svelte.claims(path) == Recognition::Reads {
+            return Some(match markup_of(source) {
+                Ok(markup) => blocks_to_stretches(&self.ports.svelte.blocks(markup)),
+                Err(_invalid_utf8) => Vec::new(),
+            });
+        }
+        None
+    }
+}
+
+/// Walk provider for TypeScript.
+impl<S, E, H, N, I, L, F, R, K, T, M> WalkProviderServicePort
+    for WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M>>
+where
+    L: LanguageServicePort + Send + Sync + 'static,
+    S: SyntaxOutboundPort<I> + 'static,
+    E: EmbeddedOutboundPort + 'static,
+    H: EmbeddedOutboundPort + 'static,
     R: FillsServicePort<I>,
     T: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
     M: ModelServicePort<Instruments = I>,
@@ -222,7 +273,7 @@ where
 
     fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
         if self.ports.language.recognizes(path) == Recognition::Reads
-            || self.ports.embedded.claims(path) == Recognition::Reads
+            || self.claims(path) == Recognition::Reads
         {
             Recognition::Reads
         } else {
@@ -383,12 +434,13 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, E, N, I, L, F, R, K, T, M, V> WalkUseCase
-    for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, E, N, I, L, F, R, K, T, M>>, V>
+impl<S, E, H, N, I, L, F, R, K, T, M, V> WalkUseCase
+    for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M>>, V>
 where
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,
-    E: EmbeddedReadersServicePort,
+    E: EmbeddedOutboundPort + 'static,
+    H: EmbeddedOutboundPort + 'static,
     R: FillsServicePort<I>,
     T: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
     M: ModelServicePort<Instruments = I>,
@@ -396,7 +448,7 @@ where
     N: NotesOutboundPort + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
-    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, E, N, I, L, F, R, K, T, M>>>,
+    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M>>>,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;
@@ -407,10 +459,7 @@ where
                 .ports
                 .instruments
                 .enter(PointName::from(TypescriptPoint::Recognize));
-            let found = provider
-                .ports
-                .embedded
-                .stretches(request.path, request.source);
+            let found = provider.stretches(request.path, request.source);
             provider.ports.instruments.leave(mark, &[]);
             found
         };
@@ -642,12 +691,13 @@ fn vocabulary_of(kinds: ryo_language::WalkKinds, fields: FieldNames) -> WalkVoca
     }
 }
 
-impl<S, E, N, I, L, F, R, K, T, M> Fillers
-    for WalkProviderService<WalkPorts<S, E, N, I, L, F, R, K, T, M>>
+impl<S, E, H, N, I, L, F, R, K, T, M> Fillers
+    for WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M>>
 where
     L: Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,
-    E: EmbeddedReadersServicePort,
+    E: EmbeddedOutboundPort + 'static,
+    H: EmbeddedOutboundPort + 'static,
     R: FillsServicePort<I>,
     T: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
     M: ModelServicePort<Instruments = I>,

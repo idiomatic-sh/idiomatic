@@ -19,12 +19,14 @@ use ryo_language::{FileTrees as _, NodeId};
 use strum::EnumCount as _;
 
 /// A two-argument call and the end of its callee.
-struct Input {
+struct Call {
     /// Source used for matching the callee as spelled.
     source: &'static [u8],
     /// Byte offset of the opening parenthesis.
     end_of_name: u32,
 }
+
+type Input = Call;
 type Value = Flag;
 type Failure = ();
 
@@ -32,7 +34,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("require_reads_the_first_argument_as_a_module_specifier"),
         word: Word::Succeeds,
-        input: || Input {
+        input: || Call {
             source: b"require('dep','other')",
             end_of_name: 7,
         },
@@ -41,7 +43,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("resolve_does_not_mark_module_specifiers"),
         word: Word::Succeeds,
-        input: || Input {
+        input: || Call {
             source: b"resolve('dep','other')",
             end_of_name: 7,
         },
@@ -50,7 +52,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("escaped_callee_is_not_spelled_require"),
         word: Word::Succeeds,
-        input: || Input {
+        input: || Call {
             source: br"\u0072equire('dep','other')",
             end_of_name: 12,
         },
