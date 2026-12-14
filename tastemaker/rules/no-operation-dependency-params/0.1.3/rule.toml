@@ -1192,6 +1192,6 @@ trait Owner {
 }
 """
 then.findings = [
-  {path = "src/reader.rs", line = 5},
-  {path = "src/reader.rs", line = 12},
+  { path = "src/reader.rs", line = 5 },
+  { path = "src/reader.rs", line = 12 },
 ]
