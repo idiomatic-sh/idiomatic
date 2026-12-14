@@ -1,5 +1,7 @@
 ## 0.1.5
 
+Require each collection module to have a matching directory. A Rust helper and a text file are both unplaced.
+
 Generate and check component wiring for each discovered instance.
 
 ## 0.1.4

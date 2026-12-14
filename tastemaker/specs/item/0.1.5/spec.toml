@@ -6,12 +6,13 @@ specs = [
 ]
 templates = [
   { template = "idiomatic.arch/collections@0.1.0", file = "collections.rs", count = { min = 0 }, params = { item-trait = { param = "item-trait" } }, description = "The list of the item's own collections, one module each, when it holds any." },
-  { alias = "collection-module", template = "idiomatic.arch/collection@0.1.1", file = "collections/{collection}.rs", count = { min = 0 }, params = { item-trait = { param = "item-trait" } }, description = "One collection of the item: its interface and its items in order." },
+  { alias = "collection-module", template = "idiomatic.arch/collection@0.1.1", file = "collections/{collection:dir}.rs", count = { min = 0 }, params = { item-trait = { param = "item-trait" } }, description = "One collection of the item: its interface and its items in order." },
   { template = "idiomatic.arch/constants@0.1.0", file = "constants.rs", count = { min = 0 }, description = "The constants the part's code uses, when it has any: no literal sits in code." },
   { template = "item", file = "item.rs", params = { item-trait = { param = "item-trait" } }, description = "The private implementation of the collection’s local or imported item contract." },
   { template = "idiomatic.arch/unit-test@0.1.0", file = "item_test.rs", params = { kind = "item" }, description = "The proof of the item: its own cases, and the collection's shared cases when it has any." },
 ]
 rules = [
+  { alias = "collection-namespace", rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "collections" }, { placed-by = "collection-module" }], params = { case-table = "refused" }, description = "A collection registry declares its modules. Operations belong to the implementation." },
   { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["item.rs"], description = "Bind the operations and associated data required by the collection." },
   { rule = "item-implements-trait", include = ["item.rs"], description = "The item implements a trait: an `impl <Trait> for` its struct, or a `reads!` call that names its struct." },
   { rule = "idiomatic.arch/hollow-artifacts@0.1.0", include = ["*.rs"], description = "No file of a part is only comments and imports, and no type in it is an empty placeholder." },
@@ -858,3 +859,14 @@ scenario = "Even a member returning an opaque item contract must accept caller i
 given.files.'src/collections/shapes/circle/factory.rs' = 'pub(crate) fn new() -> impl ShapesItem { super::item::CircleItem::default() }'
 then.only = ["idiomatic.arch/component-factory-shape"]
 then.findings = [{ rule = "idiomatic.arch/component-factory-shape", path = "src/collections/shapes/circle/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "unregistered-nested-collection"
+scenario = "Only the registered module and role files belong in src/collections/shapes/circle/collections."
+given.files.'src/collections/shapes/circle/collections/outside.rs' = 'pub fn area(radius: u32) -> u32 { radius * radius }'
+given.files.'src/collections/shapes/circle/collections/notes.txt' = 'derive the area'
+then.only = ["idiomatic.arch/item#closed"]
+then.findings = [
+  { rule = "idiomatic.arch/item#closed", path = "src/collections/shapes/circle/collections/outside.rs" },
+  { rule = "idiomatic.arch/item#closed", path = "src/collections/shapes/circle/collections/notes.txt" },
+]

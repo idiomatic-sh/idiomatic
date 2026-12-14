@@ -10,31 +10,30 @@ templates = [
   { alias = "concept-interface", template = "idiomatic.arch/service-interface@0.1.1", file = "interface.rs", count = { when = { condition = "implements-foreign" }, then = 0, else = 1 }, description = "The concept's interface: one trait named for its directory, and the handles it names; a concept that implements another crate's interface has none." },
   { alias = "service", template = "idiomatic.arch/service@0.1.2", file = "service.rs", count = { when = { condition = "is-contract" }, then = 0, else = 1 }, description = "The implementation of the interface, for the concept's `<Concept>Service` or a value of it; a contract concept has none." },
   { alias = "unit-test", template = "idiomatic.arch/service-test@0.1.2", file = "service_test.rs", params = { kind = "concept" }, count = { when = { condition = "has-service" }, then = 1, else = 0 }, description = "The proof of the concept's service, on values alone." },
-  { alias = "flat-group-test", template = "idiomatic.arch/unit-test@0.1.0", file = "service_test/{group}_test.rs", count = { min = 0 }, params = { kind = "concept" }, description = "A declared behavioral group of the service's cases, with its own case rows and runners." },
-  { alias = "group-module", template = "idiomatic.arch/test-group-module@0.2.0", file = "service_test/{group:dir}.rs", exclude = ["service_test/*_test.rs"], count = { min = 0 }, description = "The module file of one group of the service's cases." },
+  { alias = "group-module", template = "idiomatic.arch/test-group-module@0.2.0", file = "service_test/{group:dir}.rs", count = { min = 0 }, description = "The module file of one group of the service's cases." },
   { alias = "nested-group-module", template = "idiomatic.arch/test-group-module@0.2.0", file = "service_test/{*outer}/{group:dir}.rs", count = { min = 0 }, description = "The module file of one group of the service's cases, at any depth below the first." },
   { alias = "group-test", template = "idiomatic.arch/unit-test@0.1.0", file = "service_test/{*group}/test.rs", count = { min = 0 }, params = { kind = "concept" }, description = "One group of the service's cases, with its own case rows and runners." },
   { alias = "group-fixtures", template = "concept-fixtures", file = "service_test/{*group}/fixtures.rs", count = { min = 0 }, description = "The test support of one group of the service's cases." },
   { template = "concept-fixtures", file = "fixtures.rs", count = { min = 0 }, description = "The concept's test support (a fixture implementing its interface; for a contract, the module of its cases), declared by the module file under `#[cfg(test)]`." },
   { alias = "contract-cases", template = "concept-fixtures", file = "fixtures/contract.rs", count = { when = { condition = "is-contract" }, then = 1, else = 0 }, description = "Private cases for the defining crate." },
-  { alias = "fixture-files", template = "concept-fixtures", file = "fixtures/{*fixture}", exclude = ["fixtures/contract.rs"], count = { min = 0 }, description = "A file of the concept's test support beneath `fixtures/`." },
   { template = "idiomatic.arch/types@0.1.0", file = "types.rs", count = { min = 0 }, params = { kind = "concept" }, description = "The concept's plain data." },
   { template = "idiomatic.arch/errors@0.1.0", file = "errors.rs", count = { min = 0 }, params = { kind = "concept" }, description = "The concept's failure, one enum." },
   { template = "idiomatic.arch/constants@0.1.0", file = "constants.rs", count = { min = 0 }, description = "The constants the concept's code uses: no literal sits in code." },
   { template = "idiomatic.arch/collections@0.1.0", file = "collections.rs", count = { min = 0 }, params = { item-trait = { param = "item-trait" } }, description = "The list of the concept's collections, one module each." },
-  { alias = "collection-module", template = "idiomatic.arch/collection@0.1.1", file = "collections/{collection}.rs", count = { min = 0 }, params = { item-trait = { param = "item-trait" } }, description = "One collection of the concept: its interface and its items in order." },
+  { alias = "collection-module", template = "idiomatic.arch/collection@0.1.1", file = "collections/{collection:dir}.rs", count = { min = 0 }, params = { item-trait = { param = "item-trait" } }, description = "One collection of the concept: its interface and its items in order." },
   { alias = "value-module", template = "idiomatic.arch/value-module@0.2.0", file = "{value:dir}.rs", exclude = ["collections.rs", "service_test.rs", "fixtures.rs"], count = { min = 0 }, description = "A value's module file, beside its directory: its `value` and its `value_test`." },
   { alias = "value", template = "idiomatic.arch/value@0.1.0", file = "{value}/value.rs", count = { min = 0 }, description = "A value owns private representation and pure behaviour, including checked construction." },
   { alias = "value-test", template = "idiomatic.arch/value-test@0.1.0", file = "{value}/value_test.rs", count = { min = 0 }, description = "Every behaviour-owning value has its independent adjacent proof." },
   { alias = "value-errors", template = "idiomatic.arch/errors@0.1.0", file = "{value}/errors.rs", count = { min = 0 }, params = { kind = "concept" }, description = "A value's failure at its checked construction, one enum." },
 ]
 rules = [
+  { alias = "collection-namespace", rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "collections" }, { placed-by = "collection-module" }], params = { case-table = "refused" }, description = "A collection registry declares its modules. Operations belong to the implementation." },
   { rule = "idiomatic.arch/component-factory-shape@0.1.1", include = ["factory.rs"], params = { contracts = ["*ServicePort"] }, description = "Return the service interface from factory::new." },
   { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["interface.rs", "service.rs", "service_test.rs", "factory.rs"], description = "Fill each required Rust slot in this role." },
   { rule = "idiomatic.arch/no-vacuous-tests@0.1.0", include = [{ placed-by = "group-test" }], description = "Proofs execute a real subject over nonempty cases." },
-  { rule = "idiomatic.arch/test-shape@0.1.0", include = [{ placed-by = "flat-group-test" }, { placed-by = "group-test" }], description = "Every test of the concept is a runner named for a case word over a `CASES` table." },
-  { rule = "idiomatic.arch/test-runners-match-rows@0.1.0", include = [{ placed-by = "flat-group-test" }, { placed-by = "group-test" }], description = "A test file has a runner for each case word its `CASES` table has rows of." },
-  { rule = "idiomatic.arch/case-expectation@0.1.0", include = [{ placed-by = "flat-group-test" }, { placed-by = "group-test" }], description = "A row expects a value or an error variant, never any success." },
+  { rule = "idiomatic.arch/test-shape@0.1.0", include = [{ placed-by = "group-test" }], description = "Every test of the concept is a runner named for a case word over a `CASES` table." },
+  { rule = "idiomatic.arch/test-runners-match-rows@0.1.0", include = [{ placed-by = "group-test" }], description = "A test file has a runner for each case word its `CASES` table has rows of." },
+  { rule = "idiomatic.arch/case-expectation@0.1.0", include = [{ placed-by = "group-test" }], description = "A row expects a value or an error variant, never any success." },
   { alias = "group-namespace", rule = "idiomatic.arch/test-group-namespace@0.1.0", params = { case-table = "refused" }, include = [{ placed-by = "group-module" }, { placed-by = "nested-group-module" }], description = "A group's module file declares the group's modules only." },
   { alias = "value-namespace", rule = "idiomatic.arch/test-group-namespace@0.1.0", params = { case-table = "refused" }, include = [{ placed-by = "value-module" }], description = "A value's module file declares its `value` and `value_test` only." },
 ]
@@ -842,3 +841,18 @@ given.files.'src/domain/polite/factory.rs' = 'pub(crate) fn new(kit: impl Instru
 given.files.'src/domain/polite/service.rs' = 'compile_error!("TM: supply the implementation");'
 then.only = ["idiomatic.arch/unfilled-scaffold"]
 then.findings = [{ rule = "idiomatic.arch/unfilled-scaffold", path = "src/domain/polite/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "unregistered-roles"
+scenario = "Only the registered module and role files belong in src/domain/polite."
+given.files.'src/domain/polite/collections/extra.rs' = 'pub(crate) fn inserted() -> bool { true }'
+given.files.'src/domain/polite/fixtures/tools.rs' = 'pub fn phrase() -> String { String::from("hello") }'
+given.files.'src/domain/polite/fixtures/greetings.txt' = 'good morning'
+given.files.'src/domain/polite/service_test/accepts_test.rs' = '#[test] fn accepts() { assert!(super::is_polite("good day")); }'
+then.only = ["idiomatic.arch/concept#closed"]
+then.findings = [
+  { rule = "idiomatic.arch/concept#closed", path = "src/domain/polite/collections/extra.rs" },
+  { rule = "idiomatic.arch/concept#closed", path = "src/domain/polite/fixtures/tools.rs" },
+  { rule = "idiomatic.arch/concept#closed", path = "src/domain/polite/fixtures/greetings.txt" },
+  { rule = "idiomatic.arch/concept#closed", path = "src/domain/polite/service_test/accepts_test.rs" },
+]

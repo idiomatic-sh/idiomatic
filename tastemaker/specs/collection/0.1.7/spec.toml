@@ -9,9 +9,10 @@ templates = [
   { template = "collection-contract", file = "fixtures/contract.rs", count = { min = 0 }, params = { item-trait = { param = "item-trait" } }, description = "The cases every item of the collection shares, when it has any: each item runs them (`item-contract`)." },
   { template = "collection-types", file = "types.rs", count = { min = 0 }, imports = { default = "deny", allow = ["collection-errors", "*::inbound::use_cases::*::types", "*::inbound::use_cases::*::errors", "*::domain::*::types", "*::domain::*::errors", "*::outbound::*::types", "*::outbound::*::errors", "std::*", "core::*", "alloc::*", "serde::*"] }, description = "The plain types the items of the collection share, when they share any." },
   { template = "collection-errors", file = "errors.rs", count = { min = 0 }, description = "The error the items of the collection produce, named `<Collection>Error`, when they have one." },
-  { template = "item-module", file = "{item}.rs", description = "Expose only the factory and compile the item’s private proof in tests." },
+  { template = "item-module", file = "{item:dir}.rs", exclude = ["fixtures.rs"], description = "Expose only the factory and compile the item’s private proof in tests." },
 ]
 rules = [
+  { alias = "collection-namespace", rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "item-module" }, { placed-by = "collection-fixtures" }], params = { case-table = "refused" }, description = "A collection registry declares its modules. Operations belong to the implementation." },
   { rule = "idiomatic.arch/component-module@0.1.0", include = [{ placed-by = "item-module" }], params = { implementation = "item" }, description = "Keep each implementation private behind its crate-visible factory." },
   { rule = "idiomatic.arch/orphan-rust-files@0.1.0", include = ["**"], exclude = ["**/tests/fixtures/**", "**/tests/ui/**"], description = "Every Rust file of the collection is a module the crate reaches: a file its module files do not declare is never compiled." },
   { rule = "idiomatic.arch/kind-suffix@0.2.1", include = ["interface.rs"], params = { kind = "collection", exposed = [] }, description = "The collection contract is named <Collection>Item." },
@@ -693,3 +694,21 @@ fn succeeds() {
 then.findings = [
   { rule = 'idiomatic.arch/component-module', path = 'src/domain/polite/collections/shapes/circle.rs', line = 4 },
 ]
+
+[[scenarios]]
+id = "extra-files-among-members"
+scenario = "Only the registered module and role files belong in src/domain/polite/collections/shapes."
+given.files.'src/domain/polite/collections/shapes/outside.rs' = 'pub(crate) fn perimeter(side: u32) -> u32 { side * 4 }'
+given.files.'src/domain/polite/collections/shapes/notes.txt' = 'one entry per shape'
+then.only = ["idiomatic.arch/collection#closed"]
+then.findings = [
+  { rule = "idiomatic.arch/collection#closed", path = "src/domain/polite/collections/shapes/outside.rs" },
+  { rule = "idiomatic.arch/collection#closed", path = "src/domain/polite/collections/shapes/notes.txt" },
+]
+
+[[scenarios]]
+id = "item-registration-hides-code"
+scenario = "A registered item module may not hide a function alongside its declarations."
+given.files.'src/domain/polite/collections/shapes/circle.rs' = 'pub(crate) mod factory; mod item; #[cfg(test)] mod item_test; fn radius() -> u32 { 42 }'
+then.only = ["idiomatic.arch/test-group-namespace"]
+then.findings = [{ rule = "idiomatic.arch/test-group-namespace", path = "src/domain/polite/collections/shapes/circle.rs", line = 1 }]

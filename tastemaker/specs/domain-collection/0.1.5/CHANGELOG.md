@@ -1,5 +1,7 @@
 ## 0.1.5
 
+Restrict grouped proofs to directory modules with test.rs and optional fixtures.rs. Require each module to contain declarations only.
+
 Generate and check component wiring for each discovered instance.
 
 ## 0.1.4

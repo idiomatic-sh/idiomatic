@@ -1,5 +1,7 @@
 ## 0.1.5
 
+Restrict grouped proofs to directory modules with test.rs and optional fixtures.rs. Require each module to contain declarations only.
+
 Generate nested role modules and require a contract and local factory for every service.
 
 ## 0.1.4

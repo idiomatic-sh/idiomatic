@@ -1,5 +1,7 @@
 ## 0.1.7
 
+Place an item module only beside its implementation directory. Keep the shared fixtures module separate.
+
 Generate and check component wiring for each discovered instance.
 
 ## 0.1.6

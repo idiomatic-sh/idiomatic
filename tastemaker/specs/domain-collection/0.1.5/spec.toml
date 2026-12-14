@@ -11,10 +11,14 @@ templates = [
   { alias = "item-constants", template = "role", file = "{entry}/constants.rs", count = { min = 0 }, params = { purpose = "Named constants owned by a collection entry." }, description = "Constants local to a single entry." },
   { alias = "item-types", template = "role", file = "{entry}/types.rs", count = { min = 0 }, params = { purpose = "Plain data types owned by one collection entry." }, description = "Plain data types owned by one collection entry." },
   { template = "item-test", file = "{entry}/item_test.rs", count = { min = 0 }, description = "Proof of one collection entry." },
-  { alias = "item-test-group", template = "idiomatic.arch/local-test-support@0.1.0", file = "{entry}/item_test/{*group}", count = { min = 0 }, description = "Grouped unit test modules under a collection entry's item_test/." },
+  { alias = "item-group-module", template = "idiomatic.arch/test-group-module@0.2.0", file = "{entry}/item_test/{group:dir}.rs", count = { min = 0 }, description = "A focused proof can stay in item_test.rs. Larger proofs use a module beside each group directory." },
+  { alias = "item-nested-group-module", template = "idiomatic.arch/test-group-module@0.2.0", file = "{entry}/item_test/{*outer}/{group:dir}.rs", count = { min = 0 }, description = "A group may declare subgroups when it covers several behaviors." },
+  { alias = "item-group-test", template = "idiomatic.arch/local-test-support@0.1.0", file = "{entry}/item_test/{*group}/test.rs", count = { min = 0 }, description = "A leaf group holds executable cases. A namespace may only contain subgroups." },
+  { alias = "item-fixtures", template = "idiomatic.arch/local-test-support@0.1.0", file = "{entry}/item_test/{*group}/fixtures.rs", count = { min = 0 }, description = "Only groups that share test inputs need fixture support." },
 ]
 
 rules = [
+  { alias = "proof-modules", rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "item-group-module" }, { placed-by = "item-nested-group-module" }], params = { case-table = "refused" }, description = "Each proof group module declares its roles and subgroups only." },
   { rule = "factory-contract", include = ["interface.rs", "*/factory.rs"], description = "Return the declared collection trait with its request and output types." },
   { rule = "member-construction", include = ["*.rs", "*/item.rs", "*/factory.rs"], description = "Require a private implementation and a local factory for each executable member." },
   { rule = "idiomatic.arch/component-factory-shape@0.1.1", include = ["*/factory.rs"], params = { contracts = ["*Item"] }, description = "Expose a single crate-visible constructor returning the collection contract." },
@@ -28,14 +32,15 @@ rules = [
 
 [[scenarios]]
 id = "entry-with-types-and-grouped-tests"
-scenario = "A domain collection accepts entries with item.rs, types.rs, item_test.rs, and grouped item_test/ helpers."
+scenario = "A domain collection accepts entries with item.rs, types.rs, item_test.rs, and grouped proofs."
 given.files.'interface.rs' = 'pub trait OpItem { fn active(&self) -> bool; }'
 given.files.'select.rs' = 'pub(crate) mod factory; mod item; pub mod types; #[cfg(test)] mod item_test;'
 given.files.'select/factory.rs' = 'pub(crate) fn new(config: super::types::SelectConfig) -> impl super::super::interface::OpItem { super::item::SelectItem(config) }'
 given.files.'select/item.rs' = 'pub(super) struct SelectItem(pub(super) super::types::SelectConfig); impl super::super::interface::OpItem for SelectItem { fn active(&self) -> bool { self.0.active } }'
 given.files.'select/types.rs' = 'pub struct SelectConfig { pub active: bool }'
 given.files.'select/item_test.rs' = 'mod native;'
-given.files.'select/item_test/native.rs' = '#[test] fn checks() { use super::super::super::interface::OpItem; assert!(super::super::factory::new(super::super::types::SelectConfig { active: true }).active()); }'
+given.files.'select/item_test/native.rs' = 'mod test;'
+given.files.'select/item_test/native/test.rs' = '#[test] fn checks() { use super::super::super::super::interface::OpItem; assert!(super::super::super::factory::new(super::super::super::types::SelectConfig { active: true }).active()); }'
 
 [[scenarios]]
 id = "rejects-unplanned-entry-file"
@@ -128,3 +133,24 @@ then.findings = [
   { rule = "idiomatic.arch/component-factory-shape", path = "flat/factory.rs", line = 1 },
   { rule = "idiomatic.arch/component-factory-shape", path = "tiered/factory.rs", line = 1 },
 ]
+
+[[scenarios]]
+id = "unexpected-proof-support"
+scenario = "Only the registered module and role files belong in select/item_test."
+given.files.'select/item_test/helper.rs' = 'pub fn accepted(value: u32) -> bool { value > 0 }'
+given.files.'select/item_test/edges/extra.rs' = 'pub fn boundary() -> u32 { u32::MAX }'
+given.files.'select/item_test/edges/notes.txt' = 'edge cases'
+then.only = ["idiomatic.arch/domain-collection#closed"]
+then.findings = [
+  { rule = "idiomatic.arch/domain-collection#closed", path = "select/item_test/helper.rs" },
+  { rule = "idiomatic.arch/domain-collection#closed", path = "select/item_test/edges/extra.rs" },
+  { rule = "idiomatic.arch/domain-collection#closed", path = "select/item_test/edges/notes.txt" },
+]
+
+[[scenarios]]
+id = "executable-group-module"
+scenario = "Even beside a directory, a group module cannot conceal executable helpers."
+given.files.'select/item_test/edges.rs' = 'mod test; pub fn boundary() -> u32 { u32::MAX }'
+given.files.'select/item_test/edges/test.rs' = '#[test] fn limit() { assert_eq!(super::boundary(), u32::MAX); }'
+then.only = ["idiomatic.arch/test-group-namespace"]
+then.findings = [{ rule = "idiomatic.arch/test-group-namespace", path = "select/item_test/edges.rs", line = 1 }]

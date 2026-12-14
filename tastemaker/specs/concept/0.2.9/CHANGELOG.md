@@ -1,5 +1,7 @@
 ## 0.2.9
 
+Keep service cases inside test groups with directory-backed modules. Keep shared concept test support in fixtures.rs and the contract in fixtures/contract.rs. Require a directory for each collection module.
+
 Generate nested role modules and require a contract and local factory for every service.
 
 ## 0.2.8
