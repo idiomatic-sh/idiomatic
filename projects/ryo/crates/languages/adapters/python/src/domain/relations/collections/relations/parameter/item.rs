@@ -6,7 +6,7 @@ use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::model_view::types::PythonWalk;
 use crate::domain::name_facts::interface::NameFacts as _;
 use crate::domain::name_facts::service::NameFactsService;
-use crate::domain::node::interface::Node as _;
+use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
 
 use crate::domain::node::types::Numbered;

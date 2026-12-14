@@ -16,7 +16,7 @@ pub(super) struct SyntaxRuffPythonParserAdapter<I, N, G> {
 impl<
     I: ryo_language::Instruments,
     N: crate::domain::node_fields::interface::NodeFields + Send + Sync,
-    G: crate::domain::node::interface::Node + Send + Sync,
+    G: crate::domain::node::interface::NodeServicePort + Send + Sync,
 > SyntaxRuffPythonParserAdapter<I, N, G>
 {
     /// Binds the native passes to the provider's settings and measuring kit.
@@ -35,7 +35,7 @@ impl<
 impl<
     I: ryo_language::Instruments,
     N: crate::domain::node_fields::interface::NodeFields + Send + Sync,
-    G: crate::domain::node::interface::Node + Send + Sync,
+    G: crate::domain::node::interface::NodeServicePort + Send + Sync,
 > SyntaxOutboundPort<I> for SyntaxRuffPythonParserAdapter<I, N, G>
 {
     fn read(

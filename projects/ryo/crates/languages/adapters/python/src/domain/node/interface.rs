@@ -26,7 +26,7 @@ pub(crate) trait NodeIndexServicePort {
 }
 
 /// Read a walked syntax tree and its typed nodes.
-pub(crate) trait Node: NodeIndexServicePort {
+pub(crate) trait NodeServicePort: NodeIndexServicePort {
     /// A lazy reader of expression children bound to the requesting worker.
     type Children<'i, I: ryo_language::Instruments + 'i>: ExpressionChildren;
 

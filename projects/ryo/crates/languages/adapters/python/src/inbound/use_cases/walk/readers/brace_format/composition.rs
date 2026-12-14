@@ -10,7 +10,7 @@ use crate::domain::literal_facts::interface::LiteralFacts as _;
 use crate::domain::literal_facts::service::LiteralFactsService;
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
-use crate::domain::node::interface::Node as _;
+use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
 
 use crate::domain::raw_format::constants::BRACE_INCOMPLETE as INCOMPLETE;
@@ -198,7 +198,7 @@ where
             '_,
             impl ryo_language::Instruments,
             impl crate::domain::model_view::interface::BuildModel,
-            impl crate::domain::node::interface::Node,
+            impl crate::domain::node::interface::NodeServicePort,
         >,
         words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::BraceFormatParseRow>,
@@ -245,7 +245,7 @@ where
             '_,
             impl ryo_language::Instruments,
             impl crate::domain::model_view::interface::BuildModel,
-            impl crate::domain::node::interface::Node,
+            impl crate::domain::node::interface::NodeServicePort,
         >,
         words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::BraceFormatFieldRow>,

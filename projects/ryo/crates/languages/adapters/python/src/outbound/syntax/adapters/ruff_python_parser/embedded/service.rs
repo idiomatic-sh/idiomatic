@@ -7,7 +7,7 @@ use super::super::types::{
     ByteIndex, Depth, EmbeddedDone, FutureAnnotations, ParsedString, TextAround, TokenIndex, Walker,
 };
 use crate::domain::model_lexical::types::EmbeddedSite;
-use crate::domain::node::interface::Node as NodeAccess;
+use crate::domain::node::interface::NodeServicePort;
 
 use crate::domain::node::types::{WalkBuffers, WalkedTree};
 use ruff_python_ast::visitor::source_order::SourceOrderVisitor as _;
@@ -65,7 +65,7 @@ fn text_around<'p>(
     }
 }
 
-impl<I, N, G: NodeAccess> super::super::types::RuffPasses<I, N, G> {
+impl<I, N, G: NodeServicePort> super::super::types::RuffPasses<I, N, G> {
     /// Parses the string at `host` as a type expression, the way the language reads a string annotation: in place when the string
     /// is written plainly, from its decoded value when it has escapes or is written in parts. None when it is no expression.
     fn parsed_string<'p>(
@@ -200,7 +200,7 @@ pub(in super::super) trait EmbeddedWriter<I: ryo_language::Instruments> {
 impl<
     I: ryo_language::Instruments,
     N: crate::domain::node_fields::interface::NodeFields,
-    G: NodeAccess,
+    G: NodeServicePort,
 > EmbeddedWriter<I> for super::super::types::RuffPasses<I, N, G>
 {
     fn write_segment<'p>(

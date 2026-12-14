@@ -17,7 +17,7 @@ use super::super::types::{
 };
 use super::super::writer::service::ModuleWriter as _;
 use crate::domain::model::types::BindingAnnotationTiming;
-use crate::domain::node::interface::Node as NodeAccess;
+use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::{
     StringSite, WalkBuffers, Walked, WalkedAst, WalkedTree, Wholeness,
 };
@@ -163,7 +163,7 @@ struct StringBuffers<'p> {
 impl<
     I: ryo_language::Instruments,
     N: crate::domain::node_fields::interface::NodeFields,
-    G: NodeAccess,
+    G: NodeServicePort,
 > super::super::types::RuffPasses<I, N, G>
 {
     /// Builds a `Walker` for the top-level module of `parsed`, reusing the capacities in `buffers`.

@@ -1,6 +1,6 @@
 //! Emit parser-normalized spelling without changing lossless source tokens.
 use crate::domain::model_view::types::PythonWalk;
-use crate::domain::node::interface::{Node as _, WriteNode as _};
+use crate::domain::node::interface::{NodeServicePort as _, WriteNode as _};
 use crate::domain::node::service::NodeService;
 
 /// Python lexical identifier occurrences.

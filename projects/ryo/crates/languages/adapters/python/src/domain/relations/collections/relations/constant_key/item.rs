@@ -5,8 +5,8 @@ use crate::domain::key_facts::interface::KeyFacts as _;
 use crate::domain::model::types::KeyClass;
 use crate::domain::model::types::KeyTableState;
 use crate::domain::model_view::types::PythonWalk;
-use crate::domain::node::interface::Node as _;
 use crate::domain::node::interface::NodeIndexServicePort as _;
+use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::relations::types::PythonFile;
 
@@ -25,7 +25,7 @@ fn told_incomplete(
         '_,
         impl ryo_language::Instruments,
         impl crate::domain::model_view::interface::BuildModel,
-        impl crate::domain::node::interface::Node,
+        impl crate::domain::node::interface::NodeServicePort,
     >,
     rows: &mut impl ryo_language::Rows<ryo_language::ConstantKeyRow>,
 ) {
@@ -62,7 +62,7 @@ pub(crate) fn keyed_constants(
         '_,
         impl ryo_language::Instruments,
         impl crate::domain::model_view::interface::BuildModel,
-        impl crate::domain::node::interface::Node,
+        impl crate::domain::node::interface::NodeServicePort,
     >,
     words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
 ) {

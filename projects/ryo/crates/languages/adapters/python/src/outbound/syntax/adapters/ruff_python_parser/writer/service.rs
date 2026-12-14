@@ -7,7 +7,7 @@ use super::super::schemas::{concrete_node_kind, token_kind};
 use super::super::types::{FieldSlotIndex, OpenWalked, ParserRefusal, Said, Strings, Walker};
 use crate::domain::extras::types::Extra;
 use crate::domain::labels::types::Field;
-use crate::domain::node::interface::Node as NodeAccess;
+use crate::domain::node::interface::NodeServicePort;
 
 use crate::domain::node::types::{AnnotationSeed, Placed, StringSite};
 
@@ -36,7 +36,7 @@ fn placed(origin: Offset, at: TextSize) -> Offset {
 impl<
     I: ryo_language::Instruments,
     N: crate::domain::node_fields::interface::NodeFields,
-    G: NodeAccess,
+    G: NodeServicePort,
 > Walker<'_, '_, '_, I, N, G>
 {
     /// Where the next token not written starts; the end of the text when every token is written.
@@ -115,7 +115,7 @@ impl<
     't,
     I: ryo_language::Instruments,
     N: crate::domain::node_fields::interface::NodeFields,
-    G: NodeAccess,
+    G: NodeServicePort,
 > Walker<'_, '_, 't, I, N, G>
 {
     /// The field `node` fills under the innermost open node, as that node's typed fields say it; none under no node. Children open
@@ -169,7 +169,7 @@ impl<
     't,
     I: ryo_language::Instruments,
     N: crate::domain::node_fields::interface::NodeFields,
-    G: NodeAccess,
+    G: NodeServicePort,
 > SourceOrderVisitor<'t> for Walker<'_, '_, 't, I, N, G>
 {
     fn visit_interpolated_string_element(
@@ -323,7 +323,7 @@ pub(in super::super) trait ModuleWriter<I, N, G> {
 impl<
     I: ryo_language::Instruments,
     N: crate::domain::node_fields::interface::NodeFields,
-    G: NodeAccess,
+    G: NodeServicePort,
 > ModuleWriter<I, N, G> for super::super::types::RuffPasses<I, N, G>
 {
     fn write_module<'t>(

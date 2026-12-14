@@ -5,7 +5,7 @@ use crate::domain::indent_region::constants::INCOMPLETE;
 use crate::domain::layout_facts::interface::LayoutFacts as _;
 use crate::domain::layout_facts::service::LayoutFactsService;
 use crate::domain::layout_facts::types::IndentationRegion;
-use crate::domain::node::interface::Node as NodeAccess;
+use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::SyntaxFile;
 
 use ryo_language::{
@@ -24,7 +24,7 @@ pub(crate) struct IndentRegionService<I, G> {
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments, G: NodeAccess> IndentRegionService<I, G> {
+impl<I: ryo_language::Instruments, G: NodeServicePort> IndentRegionService<I, G> {
     /// Binds the measuring kit once at link time.
     #[must_use = "returns the named relation reader"]
     pub(crate) const fn new(nodes: G, layout: LayoutFactsService<I, G>, instruments: I) -> Self {
@@ -88,7 +88,7 @@ impl<I: ryo_language::Instruments, G: NodeAccess> IndentRegionService<I, G> {
     }
 }
 
-impl<I: ryo_language::Instruments, G: NodeAccess> IndentRegion for IndentRegionService<I, G> {
+impl<I: ryo_language::Instruments, G: NodeServicePort> IndentRegion for IndentRegionService<I, G> {
     fn fill(
         &self,
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,

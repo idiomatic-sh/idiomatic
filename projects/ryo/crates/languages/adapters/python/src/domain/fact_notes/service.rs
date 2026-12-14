@@ -2,7 +2,7 @@
 
 use super::interface::FactNotesServicePort;
 use super::types::{DottedPath, ImportForm, ImportNote, ImportSpelling, Level, Note};
-use crate::domain::node::interface::Node as NodeAccess;
+use crate::domain::node::interface::NodeServicePort;
 
 use crate::domain::node::types::{Numbered, SyntaxFile};
 use crate::domain::nodes::types::Node;
@@ -42,14 +42,14 @@ pub(super) struct FactNotesService<I, G> {
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments, G: NodeAccess> FactNotesService<I, G> {
+impl<I: ryo_language::Instruments, G: NodeServicePort> FactNotesService<I, G> {
     /// Bind extraction to the provider's instruments.
     pub(super) const fn new(nodes: G, instruments: I) -> Self {
         Self { nodes, instruments }
     }
 }
 
-impl<I: ryo_language::Instruments, G: NodeAccess + Send + Sync + 'static> FactNotesServicePort
+impl<I: ryo_language::Instruments, G: NodeServicePort + Send + Sync + 'static> FactNotesServicePort
     for FactNotesService<I, G>
 {
     fn noted_walk(

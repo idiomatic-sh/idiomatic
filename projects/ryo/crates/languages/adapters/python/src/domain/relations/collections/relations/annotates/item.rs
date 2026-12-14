@@ -1,7 +1,7 @@
 //! The `annotates` relation of the language: the type of each annotated parameter, the result of each annotated function and the
 //! type of each annotated assignment target, as written; a quoted annotation is its text with the quotes.
 
-use crate::domain::node::interface::{ExpressionChildren as _, Node as _};
+use crate::domain::node::interface::{ExpressionChildren as _, NodeServicePort as _};
 use crate::domain::node::service::NodeService;
 use crate::domain::nodes::types::Node;
 

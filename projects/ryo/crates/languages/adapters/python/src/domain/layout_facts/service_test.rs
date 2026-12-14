@@ -4,7 +4,7 @@ use super::interface::LayoutFacts as _;
 use super::service::LayoutFactsService;
 use super::types::FileLines;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::node::interface::Node as _;
+use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::token_links::interface::TokenLinks as _;
 use crate::domain::token_links::service::TokenLinksService;

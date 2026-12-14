@@ -5,7 +5,7 @@ use super::service::LiteralFactsService;
 use super::types::StringValue;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::TextBuffer;
-use crate::domain::node::interface::Node as _;
+use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::numeric_literals::interface::{NumericLiterals as _, WriteNumericLiterals as _};
 use crate::domain::numeric_literals::service::NumericLiteralsService;

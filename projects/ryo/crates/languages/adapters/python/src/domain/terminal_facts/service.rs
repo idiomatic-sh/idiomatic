@@ -6,7 +6,7 @@ use super::interface::{StatementFlow, TerminalFacts};
 use super::types::{AlternativeCoverage, Ending};
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
-use crate::domain::node::interface::Node as NodeAccess;
+use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::Numbered;
 use crate::domain::terminal_flow::constants::{
     CONDITIONAL_RETURN, IMPLICIT, RAISE, RETURN_OR_RAISE,
@@ -53,7 +53,7 @@ pub(crate) struct TerminalFactsService<I, G> {
     /// Kit selected by the provider.
     instruments: I,
 }
-impl<I: ryo_language::Instruments, G: NodeAccess> TerminalFactsService<I, G> {
+impl<I: ryo_language::Instruments, G: NodeServicePort> TerminalFactsService<I, G> {
     /// Bind one writer to the linked provider.
     #[must_use = "returns the bound writer"]
     pub(crate) const fn new(nodes: G, instruments: I) -> Self {
@@ -61,7 +61,9 @@ impl<I: ryo_language::Instruments, G: NodeAccess> TerminalFactsService<I, G> {
     }
 }
 
-impl<I: ryo_language::Instruments, G: NodeAccess> TerminalFacts for TerminalFactsService<I, G> {
+impl<I: ryo_language::Instruments, G: NodeServicePort> TerminalFacts
+    for TerminalFactsService<I, G>
+{
     type Flow<'i>
         = TerminalFlowService<'i, I>
     where

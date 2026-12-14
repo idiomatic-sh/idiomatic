@@ -5,7 +5,7 @@ use super::service::ShapeFactsService;
 use super::types::ShapeBuild;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::TextBuffer;
-use crate::domain::node::interface::Node as _;
+use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
 
 use crate::fixtures::syntax_files::with_file;

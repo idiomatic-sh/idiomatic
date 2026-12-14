@@ -10,7 +10,7 @@ use crate::domain::constant_numbers::service::ConstantNumbersService;
 use crate::domain::model::interface::{Model as _, PrepareKeyTable as _};
 use crate::domain::model::service::ModelService;
 use crate::domain::model::types::{KeyClass, KeyWord, LiteralKind};
-use crate::domain::node::interface::Node as NodeAccess;
+use crate::domain::node::interface::NodeServicePort;
 
 use crate::domain::constant_numbers::types::{
     Binary64, ExactInteger, NumberKey, NumericState, RealKey,
@@ -61,7 +61,7 @@ pub(crate) struct KeyFactsService<I, G> {
     /// Kit selected by the provider.
     instruments: I,
 }
-impl<I: ryo_language::Instruments, G: NodeAccess> KeyFactsService<I, G> {
+impl<I: ryo_language::Instruments, G: NodeServicePort> KeyFactsService<I, G> {
     /// Bind one file pass at provider construction.
     #[must_use = "returns the bound expression pass"]
     pub(crate) const fn new(nodes: G, instruments: I) -> Self {
@@ -101,7 +101,7 @@ impl<I: ryo_language::Instruments, G: NodeAccess> KeyFactsService<I, G> {
     }
 }
 
-impl<I: ryo_language::Instruments, G: NodeAccess> KeyFacts for KeyFactsService<I, G> {
+impl<I: ryo_language::Instruments, G: NodeServicePort> KeyFacts for KeyFactsService<I, G> {
     fn keyed(
         &self,
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,

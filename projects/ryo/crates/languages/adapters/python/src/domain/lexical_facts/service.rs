@@ -17,7 +17,7 @@ use crate::domain::model_resolution::interface::ModelResolution as _;
 use crate::domain::model_resolution::service::ModelResolutionService;
 use crate::domain::model_view::types::QualifiedPath;
 use crate::domain::name_facts::constants as refinements;
-use crate::domain::node::interface::Node as _;
+use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::qualification::interface::{Qualification as _, WriteQualification as _};
 use crate::domain::qualification::service::QualificationService;

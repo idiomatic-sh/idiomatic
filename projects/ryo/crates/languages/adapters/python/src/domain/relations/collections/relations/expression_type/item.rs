@@ -2,8 +2,8 @@
 use crate::domain::expression_types::interface::{ExpressionTypes as _, WriteExpressionTypes as _};
 use crate::domain::expression_types::service::ExpressionTypesService;
 use crate::domain::model_view::types::PythonWalk;
-use crate::domain::node::interface::Node as _;
 use crate::domain::node::interface::NodeIndexServicePort as _;
+use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::relations::types::PythonFile;
 use crate::domain::type_facts::interface::TypeFacts as _;
@@ -21,7 +21,7 @@ fn told_incomplete(
         '_,
         impl ryo_language::Instruments,
         impl crate::domain::model_view::interface::BuildModel,
-        impl crate::domain::node::interface::Node,
+        impl crate::domain::node::interface::NodeServicePort,
     >,
     rows: &mut impl ryo_language::Rows<ryo_language::ExpressionTypeRow>,
 ) {
@@ -40,7 +40,7 @@ fn typed(
         '_,
         impl ryo_language::Instruments,
         impl crate::domain::model_view::interface::BuildModel,
-        impl crate::domain::node::interface::Node,
+        impl crate::domain::node::interface::NodeServicePort,
     >,
 ) {
     if file.analysed.types == PartState::Pending {

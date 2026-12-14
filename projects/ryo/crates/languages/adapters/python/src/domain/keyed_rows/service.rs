@@ -15,7 +15,7 @@ use crate::domain::model_names::interface::FindName as _;
 use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::model_resolution::interface::ResolveName as _;
 use crate::domain::model_resolution::service::ModelResolutionService;
-use crate::domain::node::interface::Node as NodeAccess;
+use crate::domain::node::interface::NodeServicePort;
 
 use crate::domain::model_view::types::QualifiedPath;
 
@@ -54,7 +54,7 @@ pub(crate) struct KeyedRowsService<I, G> {
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments, G: NodeAccess> KeyedRowsService<I, G> {
+impl<I: ryo_language::Instruments, G: NodeServicePort> KeyedRowsService<I, G> {
     /// Bind all keyed operations once at composition.
     pub(crate) const fn new(nodes: G, instruments: I) -> Self {
         Self { nodes, instruments }
@@ -73,7 +73,7 @@ impl<I: ryo_language::Instruments, G: NodeAccess> KeyedRowsService<I, G> {
     }
 }
 
-impl<I: ryo_language::Instruments, G: NodeAccess> KeyedRows for KeyedRowsService<I, G> {
+impl<I: ryo_language::Instruments, G: NodeServicePort> KeyedRows for KeyedRowsService<I, G> {
     fn scope_rows_of<V>(&self, file: &mut V, key: CellWord, rows: &mut impl Rows<ScopeRow>)
     where
         V: SemanticsAccess,

@@ -39,7 +39,7 @@ impl From<PythonPoint> for PointName {
 /// Static type selection for the linked provider's borrowed semantic stages.
 pub(crate) trait SemanticProvider<I: ryo_language::Instruments> {
     /// Node access shared by the linked file readers.
-    type Nodes: crate::domain::node::interface::Node + Send + Sync + 'static;
+    type Nodes: crate::domain::node::interface::NodeServicePort + Send + Sync + 'static;
     /// Builder stored on the walk and lent to file views.
     type Builder: crate::domain::model_view::interface::BuildModel<Instruments = I>;
 }

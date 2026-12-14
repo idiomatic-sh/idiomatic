@@ -3,7 +3,7 @@
 use super::interface::LayoutFacts;
 use super::types::{FileLines, IndentationRegion, LinePlace, LinkIndex};
 use crate::domain::model_lexical::constants::NO_NODE;
-use crate::domain::node::interface::Node as NodeAccess;
+use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::Kind;
@@ -22,7 +22,7 @@ pub(crate) struct LayoutFactsService<I, G> {
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments, G: NodeAccess> LayoutFactsService<I, G> {
+impl<I: ryo_language::Instruments, G: NodeServicePort> LayoutFactsService<I, G> {
     /// Binds the measuring kit at link time.
     #[must_use = "returns an indentation scanner"]
     pub(crate) const fn new(nodes: G, instruments: I) -> Self {
@@ -105,7 +105,7 @@ impl<I: ryo_language::Instruments, G: NodeAccess> LayoutFactsService<I, G> {
     }
 }
 
-impl<I: ryo_language::Instruments, G: NodeAccess> LayoutFacts for LayoutFactsService<I, G> {
+impl<I: ryo_language::Instruments, G: NodeServicePort> LayoutFacts for LayoutFactsService<I, G> {
     fn tokens<'f, K>(
         &self,
         file: &SyntaxFile<'f, K>,

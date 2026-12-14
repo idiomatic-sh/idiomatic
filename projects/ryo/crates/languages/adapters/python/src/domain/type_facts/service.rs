@@ -9,7 +9,7 @@ use crate::domain::expression_types::interface::ExpressionTypes as _;
 use crate::domain::expression_types::service::ExpressionTypesService;
 use crate::domain::literal_facts::interface::LiteralFacts as _;
 use crate::domain::literal_facts::service::LiteralFactsService;
-use crate::domain::node::interface::Node as NodeAccess;
+use crate::domain::node::interface::NodeServicePort;
 
 use crate::domain::expression_types::types::{BasicType, Resolution};
 
@@ -68,7 +68,7 @@ pub(crate) struct TypeFactsService<I, G> {
     /// Kit selected by the provider.
     instruments: I,
 }
-impl<I: ryo_language::Instruments, G: NodeAccess> TypeFactsService<I, G> {
+impl<I: ryo_language::Instruments, G: NodeServicePort> TypeFactsService<I, G> {
     /// Bind one file pass at provider construction.
     #[must_use = "returns the bound expression pass"]
     pub(crate) const fn new(nodes: G, instruments: I) -> Self {
@@ -76,7 +76,7 @@ impl<I: ryo_language::Instruments, G: NodeAccess> TypeFactsService<I, G> {
     }
 }
 
-impl<I: ryo_language::Instruments, G: NodeAccess> TypeFacts for TypeFactsService<I, G> {
+impl<I: ryo_language::Instruments, G: NodeServicePort> TypeFacts for TypeFactsService<I, G> {
     fn resolution(&self, node: AnyNodeRef<'_>, known: &[Resolution]) -> Resolution {
         let of = |operand: &Expr| {
             self.nodes

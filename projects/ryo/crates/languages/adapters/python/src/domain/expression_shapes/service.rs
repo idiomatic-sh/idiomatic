@@ -1,6 +1,6 @@
 //! Lazily intern bottom-up parsed expression keys; source formatting and runtime value equality are separate.
 use super::interface::ExpressionShapes;
-use crate::domain::node::interface::Node as _;
+use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::nodes::types::Category;

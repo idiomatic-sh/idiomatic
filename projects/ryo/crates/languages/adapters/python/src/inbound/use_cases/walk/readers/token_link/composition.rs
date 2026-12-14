@@ -4,7 +4,7 @@ use crate::domain::layout_facts::interface::LayoutFacts as _;
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::model_view::types::PythonWalk;
-use crate::domain::node::interface::Node as _;
+use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::relations::types::PythonFile;
 
@@ -47,7 +47,7 @@ fn indexed(
         '_,
         impl ryo_language::Instruments,
         impl crate::domain::model_view::interface::BuildModel,
-        impl crate::domain::node::interface::Node,
+        impl crate::domain::node::interface::NodeServicePort,
     >,
     key: ryo_language::CellWord,
     rows: &mut impl ryo_language::Rows<ryo_language::TokenLinkRow>,

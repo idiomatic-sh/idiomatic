@@ -3,7 +3,7 @@
 
 use crate::domain::layout_facts::interface::LayoutFacts as _;
 use crate::domain::model_view::types::PythonWalk;
-use crate::domain::node::interface::Node as _;
+use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
 
 use crate::domain::token_links::types::TokenAt;

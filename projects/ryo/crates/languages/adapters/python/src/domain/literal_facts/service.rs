@@ -18,8 +18,8 @@ use crate::domain::fact_notes::constants::LOADERS;
 use crate::domain::literal_facts::constants::{NULL, STRING};
 use crate::domain::literal_facts::types::Properties;
 use crate::domain::model::types::TextBuffer;
-use crate::domain::node::interface::Node as _;
 use crate::domain::node::interface::NodeIndexServicePort as _;
+use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
 use ryo_language::TreeRead as _;
 

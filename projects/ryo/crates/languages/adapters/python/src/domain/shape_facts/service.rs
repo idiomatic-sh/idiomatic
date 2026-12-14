@@ -11,7 +11,7 @@ use crate::domain::expression_shapes::service::ExpressionShapesService;
 use crate::domain::model::interface::{Model as _, PrepareKeyTable as _};
 use crate::domain::model::service::ModelService;
 use crate::domain::model::types::KeyTableState;
-use crate::domain::node::interface::Node as NodeAccess;
+use crate::domain::node::interface::NodeServicePort;
 
 use crate::domain::extras::types::Extra;
 
@@ -42,7 +42,7 @@ pub(crate) struct ShapeFactsService<I, G> {
     /// Kit selected by the provider.
     instruments: I,
 }
-impl<I: ryo_language::Instruments, G: NodeAccess> ShapeFactsService<I, G> {
+impl<I: ryo_language::Instruments, G: NodeServicePort> ShapeFactsService<I, G> {
     /// Bind one file pass at provider construction.
     #[must_use = "returns the bound expression pass"]
     pub(crate) const fn new(nodes: G, instruments: I) -> Self {
@@ -358,7 +358,7 @@ impl<I: ryo_language::Instruments, G: NodeAccess> ShapeFactsService<I, G> {
     }
 }
 
-impl<I: ryo_language::Instruments, G: NodeAccess> ShapeFacts for ShapeFactsService<I, G> {
+impl<I: ryo_language::Instruments, G: NodeServicePort> ShapeFacts for ShapeFactsService<I, G> {
     fn shapes(
         &self,
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,

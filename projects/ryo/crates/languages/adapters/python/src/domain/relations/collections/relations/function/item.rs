@@ -1,7 +1,7 @@
 //! The `function` relation of the language: every `def`, async or not, at any depth, methods included; a lambda is no function.
 
 use crate::domain::model_view::types::PythonWalk;
-use crate::domain::node::interface::Node as _;
+use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
 
 use crate::domain::node::types::{Numbered, SyntaxFile};

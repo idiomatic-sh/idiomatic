@@ -1,6 +1,6 @@
 //! The `node` service's cases: the field a token fills under the node that holds it, and what a walked file answers for an id.
 
-use super::interface::Node as _;
+use super::interface::NodeServicePort as _;
 use super::service::NodeService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::node::types::Numbered;

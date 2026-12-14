@@ -1,6 +1,6 @@
-//! The `node` service: implementation of `Node` over a walked file.
+//! The `node` service: implementation of `NodeServicePort` over a walked file.
 
-use super::interface::{Node, NodeIndexServicePort};
+use super::interface::{NodeIndexServicePort, NodeServicePort};
 use super::types::{NodeCollector, Numbered, SyntaxFile, TypedIndex, WalkedAst};
 use crate::domain::extras::types::Extra as TypedExtra;
 use crate::domain::labels::interface::Labels as _;
@@ -62,7 +62,7 @@ impl NodeIndexServicePort for NodeService {
     }
 }
 
-impl Node for NodeService {
+impl NodeServicePort for NodeService {
     type Children<'i, I: ryo_language::Instruments + 'i> = NodeCategoriesService<'i, I>;
     fn children<'i, I>(&self, instruments: &'i I) -> Self::Children<'i, I>
     where
@@ -419,7 +419,7 @@ where
     visitor.leave_node(node);
 }
 
-impl<I: ryo_language::Instruments, N: Node> super::interface::WriteNode
+impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::WriteNode
     for super::types::IdentifierWriter<'_, I, N>
 {
     fn identifier_rows(

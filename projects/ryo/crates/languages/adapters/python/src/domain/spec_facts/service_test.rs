@@ -4,7 +4,7 @@
 use super::interface::SpecFacts as _;
 use super::service::SpecFactsService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::node::interface::Node as _;
+use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
 
 use crate::fixtures::syntax_files::with_file;
