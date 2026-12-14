@@ -45,7 +45,10 @@ pub(crate) fn project() -> impl ryo_language::project::interface::ProjectUseCase
 
 /// Real JSON parser with the fixture kit bound to its source reader.
 pub(crate) fn syntax() -> impl SyntaxOutboundPort<QuietKit> {
-    crate::factory::build_syntax(QuietKit)
+    crate::factory::build_syntax(
+        QuietKit,
+        crate::domain::file_view::factory::new(QuietKit, ryo_language::CellsService),
+    )
 }
 
 /// A caller that selects a single file outside the native extension set.

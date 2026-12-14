@@ -1,7 +1,7 @@
 //! The `syntax_error` relation of the language: every diagnostic of the parser, kept beside the
 //! recovered tree.
 
-use crate::domain::file_view::types::{FileViews, JsonFile};
+use crate::domain::file_view::types::JsonFile;
 use ryo_language::{DiagnosticRows as _, DiagnosticRowsService, SyntaxError};
 use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
@@ -24,7 +24,7 @@ where
 {
     type Instruments = I;
     type Relation = SyntaxError;
-    type File<'a> = JsonFile<'a, FileViews<I>, I>;
+    type File<'a> = JsonFile<'a, I>;
 
     ryo_language::fills! {
         method SyntaxErrorItem, self, kit = &self.instruments;

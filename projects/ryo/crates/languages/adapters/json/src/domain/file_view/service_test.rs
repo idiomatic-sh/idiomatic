@@ -1,37 +1,75 @@
 //! Cases for `FileViewService`: decoded token recording/lookup and source span slicing.
 
-use super::interface::FileView as _;
-use super::service::FileViewService;
-use super::types::{DecodedString, Decodings, JsonSyntax};
+use super::interface::FileViewServicePort;
+use super::types::{
+    ByteBounds, DecodedString, DecodedStringArena, Decodings, ElementText, JsonFile, JsonScratch,
+    JsonSyntax, Modelled, TextSliceBounds,
+};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{
-    ByteSlice, Count, FieldCode, FileId, Offset, Position, TreeWrite as _, finished, writer,
-};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::{ByteSlice, Count, FieldCode, FileId, Offset, Position, TreeWrite as _, writer};
 
-/// Input token source and decoded text pair.
-type Input = (&'static str, &'static str);
+/// Source spelling of a JSON value.
+type Input = &'static str;
 /// Decoded text retrieved back from `FileViewService`.
-type Value = &'static str;
+type Value = Option<std::borrow::Cow<'static, str>>;
 /// File view lookups never fail.
 type Failure = ();
 
 /// Test cases for `FileViewService`.
-const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("records_and_reads_back_decoded_string_token"),
-    word: Word::Succeeds,
-    input: || ("\"a\\nb\"", "a\nb"),
-    expect: Expect::Value("a\nb"),
-}];
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("records_and_reads_back_decoded_string_token"),
+        word: Word::Succeeds,
+        input: || r#""a\nb""#,
+        expect: Expect::Value(Some(std::borrow::Cow::Borrowed("a\nb"))),
+    },
+    Case {
+        name: CaseName("a_number_has_no_decoded_string"),
+        word: Word::Succeeds,
+        input: || "42",
+        expect: Expect::Value(None),
+    },
+];
 
-/// Writes a single string token into a `FileTree`, records its decoded text, and reads it back.
-fn subject((raw, decoded_text): Input) -> Value {
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-        crate::fixtures::contract::QuietKit,
-    ));
+impl PartialEq for Decodings {
+    fn eq(&self, other: &Self) -> bool {
+        self.text.0 == other.text.0 && self.places == other.places
+    }
+}
+
+/// Expected file data immediately after committing a single token.
+#[derive(Debug)]
+struct Opened<'a> {
+    source: &'a [u8],
+    file: FileId,
+}
+
+impl<I: ryo_language::Instruments> PartialEq<Opened<'_>> for JsonFile<'_, I> {
+    fn eq(&self, other: &Opened<'_>) -> bool {
+        use ryo_language::TreeRead as _;
+        self.syntax.file == other.file
+            && <&[u8]>::from(self.syntax.text) == other.source
+            && usize::from(self.syntax.table.element_count()) == 2
+            && self.modelled == Modelled::Waiting
+            && self.model.places.is_empty()
+            && self.syntax.decodings.text.0 == "a\nb"
+    }
+}
+
+/// Check the open view, decoded text and relation cells with independent source bytes.
+fn check<I>(service: &impl FileViewServicePort<I>, storage: I)
+where
+    I: ryo_language::Instruments + std::fmt::Debug,
+{
+    let raw = r#""a\nb""#;
+    let decoded_text = "a\nb";
+    let mut tree =
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(storage.clone()));
     let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
     let mut sink = writer(&mut tree, Count::from(19_usize));
     sink.enter_node(
@@ -46,30 +84,122 @@ fn subject((raw, decoded_text): Input) -> Value {
         end,
     );
     sink.leave_node(end);
-    let built = finished(&mut sink);
-
-    let mut decodings = Decodings::default();
-    FileViewService.record(
-        &mut decodings,
-        Offset::from(0_u32),
-        end,
-        DecodedString(decoded_text),
-    );
-    let syntax = JsonSyntax {
-        table: built,
-        text: ByteSlice::from(raw.as_bytes()),
-        file: FileId::from(0_u32),
-        decodings: &decodings,
+    let mut scratch = JsonScratch::default();
+    let start = Offset::from(0_u32);
+    let bounds = ByteBounds { start, end };
+    let range = TextSliceBounds {
+        from: Count::from(0_usize),
+        to: Count::from(3_usize),
     };
-    let got = FileViewService.decoded(&syntax, Position::from(1_u32));
-    if got == Some(DecodedString(decoded_text)) {
-        decoded_text
-    } else {
-        "mismatch"
-    }
+    let expected = Decodings {
+        text: DecodedStringArena("a\nb".to_owned()),
+        places: std::collections::HashMap::from([(bounds, range)]),
+    };
+    let mut state = Decodings::default();
+    assert_ne!(state, expected);
+    service.record(&mut state, start, end, DecodedString(decoded_text));
+    assert_eq!(state, expected);
+    assert_eq!(state.places.get(&bounds), Some(&range));
+    scratch.decodings = state;
+    let request = ryo_language::WalkRequest {
+        source: ByteSlice::from(raw.as_bytes()),
+        file: FileId::from(2_u32),
+        path: ryo_language::SourcePath::from("a.json"),
+        fields: ryo_language::FieldRequest::Wanted,
+    };
+    assert_eq!(
+        service.open(&mut sink, &request, &mut scratch),
+        Opened {
+            source: raw.as_bytes(),
+            file: FileId::from(2_u32)
+        }
+    );
+    let syntax = &JsonSyntax {
+        table: &tree,
+        text: request.source,
+        file: request.file,
+        decodings: &scratch.decodings,
+    };
+    let root = Position::from(0_u32);
+    let token = Position::from(1_u32);
+    assert_eq!(service.kind(syntax, token), Kind::Token(Token::String));
+    assert_eq!(service.children(syntax, root), &[token]);
+    assert_eq!(service.parent(syntax, token), root);
+    assert_eq!(service.written(syntax, token), ElementText(raw));
+    assert_eq!(service.between(syntax, end, start), ElementText(""));
+    assert_eq!(
+        service.span_at(syntax, token),
+        ryo_language::ByteSpan { start, end }
+    );
+    assert_eq!(
+        service.node_cell(syntax, token),
+        ryo_language::NodeId::from(0x2_0000_0001_u64)
+    );
+    assert_eq!(service.decoded(syntax, token), Some(DecodedString("a\nb")));
+    let mut words = ryo_language::Dictionaries::layer(
+        &ryo_language::DictionaryFactory::new(storage),
+        &ryo_language::FrozenDictionary::default(),
+    );
+    assert_eq!(
+        service.word(&mut words, ElementText(decoded_text)),
+        ryo_language::Symbol::from(0_u32)
+    );
+    let lookup = ryo_language::share(&words);
+    assert_eq!(
+        <&[u8]>::from(ryo_language::Lookup::text(
+            &lookup,
+            ryo_language::TextId::from(0_u32)
+        )),
+        b"a\nb"
+    );
+}
+
+/// Exercise the same decoding path on each spelling.
+fn subject(raw: Input) -> Value {
+    let service = super::factory::new(QuietKit, ryo_language::CellsService);
+    let mut scratch = JsonScratch::default();
+    let source = raw.as_bytes();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut sink = writer(&mut tree, Count::from(19_usize));
+    crate::outbound::syntax::interface::SyntaxOutboundPort::read(
+        &crate::factory::build_syntax(QuietKit, service.clone()),
+        crate::outbound::syntax::types::SyntaxSource(source),
+        crate::domain::syntax::types::Dialect::Strict,
+        &mut scratch.decodings,
+        &mut scratch.open,
+        &mut sink,
+    );
+    let request = ryo_language::WalkRequest {
+        source: ByteSlice::from(source),
+        file: FileId::from(0_u32),
+        path: ryo_language::SourcePath::from("a.json"),
+        fields: ryo_language::FieldRequest::Wanted,
+    };
+    let file = service.open(&mut sink, &request, &mut scratch);
+    service
+        .decoded(&file.syntax, Position::from(1_u32))
+        .map(|text| std::borrow::Cow::Owned(text.0.to_owned()))
 }
 
 #[test]
 fn succeeds() {
+    measured_open();
+    check(
+        &super::factory::new(QuietKit, ryo_language::CellsService),
+        QuietKit,
+    );
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// Check completion is measured exactly once by the selected view.
+fn measured_open() {
+    let point = ryo_replay::PointProbe::new("json.walk.finished");
+    point
+        .verify_once(|| {
+            check(
+                &super::factory::new(point.worker(), ryo_language::CellsService),
+                point.storage(),
+            );
+        })
+        .expect("the selected view completes one file");
 }

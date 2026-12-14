@@ -1,14 +1,16 @@
 //! Cases for `WalkedValuesService`: float formatting, integer/radix classification, and comment stripping.
 
-use super::interface::WalkedValues as _;
-use super::service::WalkedValuesService;
+use super::interface::WalkedValuesServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
+use crate::domain::file_view::interface::FileViewServicePort as _;
 use crate::domain::file_view::types::{Decodings, JsonSyntax};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
+use crate::fixtures::contract::QuietKit;
+use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
 use ryo_language::{
     ByteSlice, Count, FieldCode, FileId, FrozenDictionary, Lookup as _, Offset, Position, TextId,
     TreeWrite as _, finished, share, writer,
@@ -70,9 +72,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Builds a single-token tree, extracts its float or comment text, and compares it against expected text.
 fn subject((token_kind, raw): Input) -> Value {
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-        crate::fixtures::contract::QuietKit,
-    ));
+    let service = super::factory::new(
+        QuietKit,
+        crate::domain::file_view::factory::new(QuietKit, ryo_language::CellsService),
+        ryo_language::DecodedService,
+    );
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
     let mut sink = writer(&mut tree, Count::from(19_usize));
     sink.enter_node(
@@ -97,17 +102,17 @@ fn subject((token_kind, raw): Input) -> Value {
         decodings: &decodings,
     };
     let mut words = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+        &ryo_language::DictionaryFactory::new(QuietKit),
         &FrozenDictionary::default(),
     );
     let pos = Position::from(1_u32);
-    if WalkedValuesService.value_kind(&syntax, pos) == Some(ryo_language::ValueKind::Integer) {
-        return Cow::Owned(i64::from(WalkedValuesService.integer(&syntax, pos)).to_string());
+    if service.value_kind(&syntax, pos) == Some(ryo_language::ValueKind::Integer) {
+        return Cow::Owned(i64::from(service.integer(&syntax, pos)).to_string());
     }
     let sym = match token_kind {
-        Kind::Token(Token::Number) => WalkedValuesService.float(&syntax, &mut words, pos),
+        Kind::Token(Token::Number) => service.float(&syntax, &mut words, pos),
         Kind::Extra(Extra::LineComment | Extra::BlockComment) => {
-            WalkedValuesService.comment_text(&syntax, &mut words, pos)
+            service.comment_text(&syntax, &mut words, pos)
         }
         Kind::Node(_) | Kind::Token(_) | Kind::Extra(Extra::Error) => {
             return Cow::Borrowed("unexpected");
@@ -119,7 +124,169 @@ fn subject((token_kind, raw): Input) -> Value {
     Cow::Owned(text.to_owned())
 }
 
+/// Ordinal checks for an object and a number inside the same array.
+#[derive(Debug)]
+struct Ordinals {
+    object: Position,
+    number: Position,
+}
+impl PartialEq<Ordinals> for crate::domain::file_view::types::ModelledFile<'_, QuietKit> {
+    fn eq(&self, other: &Ordinals) -> bool {
+        let place = |at: Position| {
+            self.model
+                .places
+                .get(usize::try_from(u32::from(at)).expect("small fixture"))
+        };
+        place(other.object) == Some(&ryo_language::Integer::from(1_i64))
+            && place(other.number) == Some(&ryo_language::Integer::from(4_i64))
+    }
+}
+
+/// Verify the parser's nested container and scalar columns.
+fn check(service: &impl WalkedValuesServicePort<QuietKit>) {
+    use crate::domain::file_view::types::{JsonScratch, Modelled};
+    use crate::domain::syntax::types::{Dialect, Keyness};
+    use crate::outbound::syntax::types::SyntaxSource;
+    use ryo_language::{Flag, Integer, MappingKind, TreeRead as _, ValueKind};
+
+    let source = br#"{"a":[7,{},true,"x",1e3/*ok*/]}"#;
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut sink = writer(&mut tree, Count::from(19_usize));
+    let mut scratch = JsonScratch::default();
+    let view = crate::domain::file_view::factory::new(QuietKit, ryo_language::CellsService);
+    let parser = crate::factory::build_syntax(QuietKit, view.clone());
+    parser.read(
+        SyntaxSource(source),
+        Dialect::Jsonc,
+        &mut scratch.decodings,
+        &mut scratch.open,
+        &mut sink,
+    );
+    let request = ryo_language::WalkRequest {
+        source: ByteSlice::from(source.as_slice()),
+        file: FileId::from(2_u32),
+        path: ryo_language::SourcePath::from("a.jsonc"),
+        fields: ryo_language::FieldRequest::Wanted,
+    };
+    let mut file = view.open(&mut sink, &request, &mut scratch);
+    let syntax = &file.syntax;
+    let ids = |kind| syntax.table.ids_of_kind(kind_bits(kind));
+    let [root] = <[_; 1]>::try_from(ids(Kind::Node(Node::JsonText))).expect("one document");
+    let [object, nested] = <[_; 2]>::try_from(ids(Kind::Node(Node::Object))).expect("two objects");
+    let [member] = <[_; 1]>::try_from(ids(Kind::Node(Node::Member))).expect("one member");
+    let [key, text] = <[_; 2]>::try_from(ids(Kind::Token(Token::String))).expect("key and value");
+    let [array] = <[_; 1]>::try_from(ids(Kind::Node(Node::Array))).expect("one array");
+    let [integer, float] =
+        <[_; 2]>::try_from(ids(Kind::Token(Token::Number))).expect("two numbers");
+    let [boolean] = <[_; 1]>::try_from(ids(Kind::Token(Token::True))).expect("one boolean");
+    let [comment] = <[_; 1]>::try_from(ids(Kind::Extra(Extra::BlockComment))).expect("one comment");
+    assert_eq!(service.keyness(syntax, key), Keyness::Key);
+    assert_eq!(service.value_of(syntax, member), Some(array));
+    assert_eq!(service.holder(syntax, array), key);
+    assert_eq!(service.mapping_id(syntax, object), root);
+    assert_eq!(
+        service.mapping_kind(syntax, nested),
+        MappingKind::SequenceMember
+    );
+    assert_eq!(
+        service.value_kind(syntax, integer),
+        Some(ValueKind::Integer)
+    );
+    assert_eq!(service.integer(syntax, integer), Integer::from(7_i64));
+    assert_eq!(service.radix(syntax, integer), Integer::from(10_i64));
+    assert_eq!(service.boolean(syntax, boolean), Flag::Raised);
+    let mut words = ryo_language::Dictionaries::layer(
+        &ryo_language::DictionaryFactory::new(QuietKit),
+        &FrozenDictionary::default(),
+    );
+    assert_eq!(
+        service.said(syntax, &mut words, boolean),
+        ryo_language::NO_SYMBOL
+    );
+    let expected = |spelling: &str| {
+        ryo_language::Symbol::from(u32::from(ryo_language::Intern::intern(
+            &mut words,
+            ryo_language::TextBytes::from(spelling.as_bytes()),
+        )))
+    };
+    let [raw, decoded, name, decimal, inside] = [r#""x""#, "x", "a", "1000.0", "ok"].map(expected);
+    assert_eq!(service.spanned(syntax, &mut words, text), raw);
+    assert_eq!(service.said(syntax, &mut words, text), decoded);
+    assert_eq!(service.decoded_name(syntax, &mut words, key), name);
+    assert_eq!(service.float(syntax, &mut words, float), decimal);
+    assert_eq!(service.comment_text(syntax, &mut words, comment), inside);
+    assert_eq!(file.modelled, Modelled::Waiting);
+    assert_eq!(
+        service.modelled(&mut file),
+        Ordinals {
+            object: nested,
+            number: float
+        }
+    );
+    let result = service.modelled(&mut file);
+    assert_eq!(
+        service.mapping_ordinal(&result.syntax, result.model, nested),
+        Integer::from(1_i64)
+    );
+    assert_eq!(service.place(result.model, float), Integer::from(4_i64));
+    assert_eq!(file.modelled, Modelled::Done);
+}
+
 #[test]
 fn succeeds() {
+    uses_the_selected_decoder();
+    check(&super::factory::new(
+        QuietKit,
+        crate::domain::file_view::factory::new(QuietKit, ryo_language::CellsService),
+        ryo_language::DecodedService,
+    ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// A second decoder records each request for a canonical floating-point spelling.
+#[derive(Clone, Default)]
+struct ObservedDecoder(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl ryo_language::Decoded for ObservedDecoder {
+    fn binary64_text<'b>(
+        &self,
+        bits: ryo_language::FloatBits,
+        buffer: &'b mut ryo_language::FloatBuffer,
+    ) -> ryo_language::NameText<'b> {
+        let _prior = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        ryo_language::DecodedService.binary64_text(bits, buffer)
+    }
+    fn decoded_at<'e>(
+        &self,
+        elements: &'e ryo_language::Elements,
+        at: Position,
+    ) -> ryo_language::DecodedText<'e> {
+        ryo_language::DecodedService.decoded_at(elements, at)
+    }
+    fn exact_digits(
+        &self,
+        written: ryo_language::NameText<'_>,
+        bits: ryo_language::FloatBits,
+    ) -> ryo_language::Flag {
+        ryo_language::DecodedService.exact_digits(written, bits)
+    }
+    fn property_at<'e>(
+        &self,
+        elements: &'e ryo_language::Elements,
+        at: Position,
+        property: ryo_language::PropertyId,
+    ) -> ryo_language::DecodedText<'e> {
+        ryo_language::DecodedService.property_at(elements, at, property)
+    }
+}
+
+/// Run the same checker through an observed decoder.
+fn uses_the_selected_decoder() {
+    let decoder = ObservedDecoder::default();
+    check(&super::factory::new(
+        QuietKit,
+        crate::domain::file_view::factory::new(QuietKit, ryo_language::CellsService),
+        decoder.clone(),
+    ));
+    assert_eq!(decoder.0.load(std::sync::atomic::Ordering::Relaxed), 1);
 }

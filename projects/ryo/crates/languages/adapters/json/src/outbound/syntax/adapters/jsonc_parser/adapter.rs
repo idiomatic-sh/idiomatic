@@ -36,18 +36,21 @@ use ryo_language::{
 
 /// The `jsonc_parser` syntax adapter.
 #[derive(Debug)]
-pub(super) struct SyntaxJsoncParserAdapter<I, T> {
+pub(super) struct SyntaxJsoncParserAdapter<I, T, V> {
     /// Reads the valid UTF-8 prefix of the source.
     source: T,
+    /// Records decoded token spellings.
+    view: V,
     /// The instrument kit supplied by the language composition root.
     instruments: I,
 }
 
-impl<I, T> SyntaxJsoncParserAdapter<I, T> {
+impl<I, T, V> SyntaxJsoncParserAdapter<I, T, V> {
     /// Bind the parser inputs selected by the provider.
-    pub(super) const fn new(instruments: I, source: T) -> Self {
+    pub(super) const fn new(instruments: I, source: T, view: V) -> Self {
         Self {
             source,
+            view,
             instruments,
         }
     }
@@ -249,8 +252,11 @@ fn refusal(error: &ParseError, builder: &mut impl Sink) {
     );
 }
 
-impl<I: ryo_language::Instruments, T: Trees + Send + Sync> SyntaxOutboundPort<I>
-    for SyntaxJsoncParserAdapter<I, T>
+impl<
+    I: ryo_language::Instruments,
+    T: Trees + Send + Sync,
+    V: crate::domain::file_view::interface::FileViewServicePort<I>,
+> SyntaxOutboundPort<I> for SyntaxJsoncParserAdapter<I, T, V>
 {
     fn read(
         &self,
@@ -275,7 +281,14 @@ impl<I: ryo_language::Instruments, T: Trees + Send + Sync> SyntaxOutboundPort<I>
             Offset::from(0_u32),
         );
         let outcome = parsed(content);
-        let mut writer = Numbered::new(builder, decodings, open, content, reporting_of(&outcome));
+        let mut writer = Numbered::new(
+            &self.view,
+            builder,
+            decodings,
+            open,
+            content,
+            reporting_of(&outcome),
+        );
         write(
             &mut writer,
             &outcome,

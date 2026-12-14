@@ -1,21 +1,18 @@
 //! Construct the worker's `source_location` reader.
 
-/// Bind the worker's instruments to the reader.
+/// Bind the worker's collaborators to the reader.
 pub(crate) fn new<I>(
     instruments: I,
+    view: impl crate::domain::file_view::interface::FileViewServicePort<I>,
 ) -> impl for<'f> ryo_language::FillItem<
     Instruments = I,
     Relation = ryo_language::SourceLocation,
-    File<'f> = crate::domain::file_view::types::JsonFile<
-        'f,
-        crate::domain::file_view::types::FileViews<I>,
-        I,
-    >,
+    File<'f> = crate::domain::file_view::types::JsonFile<'f, I>,
 > + Send
 + Sync
 + 'static
 where
     I: ryo_language::Instruments,
 {
-    super::item::SourceLocationItem::new(instruments)
+    super::item::SourceLocationItem::new(instruments, view)
 }

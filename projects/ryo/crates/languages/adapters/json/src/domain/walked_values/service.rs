@@ -1,12 +1,9 @@
-//! Stateless service implementing `WalkedValues` over a walked JSON syntax tree.
+//! Worker service implementing `WalkedValuesServicePort` over a walked JSON syntax tree.
 
-use super::interface::{BuildPlaces, WalkedValues};
+use super::interface::WalkedValuesServicePort;
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{
-    ElementText, FileViews, JsonFile, JsonSyntax, Modelled, ModelledFile,
-};
+use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::types::{ElementText, JsonFile, JsonSyntax, Modelled, ModelledFile};
 use crate::domain::model::types::{Counted, JsonModel};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{
@@ -16,36 +13,42 @@ use crate::domain::syntax::service::is_value;
 use crate::domain::syntax::types::{Keyness, Kind, Valueness};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
-    Decoded as _, DecodedService, Dictionary, Flag, FloatBits, FloatBuffer, Integer, MappingKind,
-    NO_SYMBOL, Position, Symbol, TreeRead as _, ValueKind,
+    Dictionary, Flag, FloatBits, FloatBuffer, Integer, MappingKind, NO_SYMBOL, Position, Symbol,
+    TreeRead as _, ValueKind,
 };
 
-/// Stateless service computing JSON relation cell values and container ordinals.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct WalkedValuesService;
-
-/// The first child of `at` of `wanted` kind.
-fn child_of_kind(
-    syntax: &JsonSyntax<'_, impl ryo_language::Instruments>,
-    at: Position,
-    wanted: Kind,
-) -> Option<Position> {
-    FileViewService
-        .children(syntax, at)
-        .iter()
-        .copied()
-        .find(|child| FileViewService.kind(syntax, *child) == wanted)
+/// Interprets JSON values and builds container ordinals on demand.
+#[derive(Clone, Debug)]
+pub(super) struct WalkedValuesService<I, V, D> {
+    /// Measurements for the worker.
+    instruments: I,
+    /// Syntax lookups and interning.
+    view: V,
+    /// Canonical binary64 spelling.
+    decoded: D,
 }
 
-impl WalkedValues for WalkedValuesService {
-    fn modelled<'a, V, K>(&self, file: &'a mut JsonFile<'_, V, K>) -> ModelledFile<'a, K>
-    where
-        K: ryo_language::Instruments,
-        V: BuildPlaces,
-    {
+impl<I: ryo_language::Instruments, V, D> WalkedValuesService<I, V, D> {
+    /// Bind the collaborators selected by the provider.
+    pub(super) const fn new(instruments: I, view: V, decoded: D) -> Self {
+        Self {
+            instruments,
+            view,
+            decoded,
+        }
+    }
+}
+
+impl<I, V, D> WalkedValuesServicePort<I> for WalkedValuesService<I, V, D>
+where
+    I: ryo_language::Instruments,
+    V: FileViewServicePort<I>,
+    D: ryo_language::Decoded + Clone + Send + Sync + 'static,
+{
+    fn modelled<'a>(&self, file: &'a mut JsonFile<'_, I>) -> ModelledFile<'a, I> {
         let syntax = file.syntax;
         if file.modelled == Modelled::Waiting {
-            file.views.places(&syntax, file.model);
+            self.places(&syntax, file.model);
             file.modelled = Modelled::Done;
         }
         ModelledFile {
@@ -54,19 +57,11 @@ impl WalkedValues for WalkedValuesService {
         }
     }
 
-    fn value_kind(
-        &self,
-        syntax: &JsonSyntax<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Option<ValueKind> {
-        match FileViewService.kind(syntax, at) {
+    fn value_kind(&self, syntax: &JsonSyntax<'_, I>, at: Position) -> Option<ValueKind> {
+        match self.view.kind(syntax, at) {
             Kind::Token(Token::String) => Some(ValueKind::String),
             Kind::Token(Token::Number) => Some(
-                if FileViewService
-                    .written(syntax, at)
-                    .0
-                    .contains(['.', 'e', 'E'])
-                {
+                if self.view.written(syntax, at).0.contains(['.', 'e', 'E']) {
                     ValueKind::Float
                 } else {
                     ValueKind::Integer
@@ -90,14 +85,10 @@ impl WalkedValues for WalkedValuesService {
         }
     }
 
-    fn keyness(
-        &self,
-        syntax: &JsonSyntax<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Keyness {
-        let member = FileViewService.parent(syntax, at);
-        if FileViewService.kind(syntax, member) == Kind::Node(Node::Member)
-            && child_of_kind(syntax, member, Kind::Token(Token::String)) == Some(at)
+    fn keyness(&self, syntax: &JsonSyntax<'_, I>, at: Position) -> Keyness {
+        let member = self.view.parent(syntax, at);
+        if self.view.kind(syntax, member) == Kind::Node(Node::Member)
+            && self.child_of_kind(syntax, member, Kind::Token(Token::String)) == Some(at)
         {
             Keyness::Key
         } else {
@@ -105,52 +96,36 @@ impl WalkedValues for WalkedValuesService {
         }
     }
 
-    fn value_of(
-        &self,
-        syntax: &JsonSyntax<'_, impl ryo_language::Instruments>,
-        member: Position,
-    ) -> Option<Position> {
-        FileViewService
+    fn value_of(&self, syntax: &JsonSyntax<'_, I>, member: Position) -> Option<Position> {
+        self.view
             .children(syntax, member)
             .iter()
             .copied()
-            .rfind(|child| is_value(FileViewService.kind(syntax, *child)) == Valueness::Value)
+            .rfind(|child| is_value(self.view.kind(syntax, *child)) == Valueness::Value)
     }
 
-    fn holder(
-        &self,
-        syntax: &JsonSyntax<'_, impl ryo_language::Instruments>,
-        container: Position,
-    ) -> Position {
-        let above = FileViewService.parent(syntax, container);
-        match FileViewService.kind(syntax, above) {
+    fn holder(&self, syntax: &JsonSyntax<'_, I>, container: Position) -> Position {
+        let above = self.view.parent(syntax, container);
+        match self.view.kind(syntax, above) {
             Kind::Node(Node::JsonText) => above,
-            Kind::Node(Node::Member) => {
-                child_of_kind(syntax, above, Kind::Token(Token::String)).unwrap_or(container)
-            }
+            Kind::Node(Node::Member) => self
+                .child_of_kind(syntax, above, Kind::Token(Token::String))
+                .unwrap_or(container),
             Kind::Node(Node::Object | Node::Array) | Kind::Token(_) | Kind::Extra(_) => container,
         }
     }
 
-    fn mapping_id(
-        &self,
-        syntax: &JsonSyntax<'_, impl ryo_language::Instruments>,
-        object: Position,
-    ) -> Position {
-        let above = FileViewService.parent(syntax, object);
-        if FileViewService.kind(syntax, above) == Kind::Node(Node::JsonText) {
+    fn mapping_id(&self, syntax: &JsonSyntax<'_, I>, object: Position) -> Position {
+        let above = self.view.parent(syntax, object);
+        if self.view.kind(syntax, above) == Kind::Node(Node::JsonText) {
             above
         } else {
             object
         }
     }
 
-    fn mapping_kind(
-        &self,
-        syntax: &JsonSyntax<'_, impl ryo_language::Instruments>,
-        object: Position,
-    ) -> MappingKind {
-        match FileViewService.kind(syntax, FileViewService.parent(syntax, object)) {
+    fn mapping_kind(&self, syntax: &JsonSyntax<'_, I>, object: Position) -> MappingKind {
+        match self.view.kind(syntax, self.view.parent(syntax, object)) {
             Kind::Node(Node::JsonText) => MappingKind::Standard,
             Kind::Node(Node::Array) => MappingKind::SequenceMember,
             Kind::Node(Node::Object | Node::Member) | Kind::Token(_) | Kind::Extra(_) => {
@@ -161,92 +136,68 @@ impl WalkedValues for WalkedValuesService {
 
     fn spanned(
         &self,
-        syntax: &JsonSyntax<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        syntax: &JsonSyntax<'_, I>,
+        words: &mut Dictionary<I>,
         at: Position,
     ) -> Symbol {
-        FileViewService.word(words, FileViewService.written(syntax, at))
+        self.view.word(words, self.view.written(syntax, at))
     }
 
     fn decoded_name(
         &self,
-        syntax: &JsonSyntax<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        syntax: &JsonSyntax<'_, I>,
+        words: &mut Dictionary<I>,
         at: Position,
     ) -> Symbol {
-        match FileViewService.decoded(syntax, at) {
-            Some(text) => FileViewService.word(words, ElementText(text.0)),
+        match self.view.decoded(syntax, at) {
+            Some(text) => self.view.word(words, ElementText(text.0)),
             None => self.spanned(syntax, words, at),
         }
     }
 
-    fn said(
-        &self,
-        syntax: &JsonSyntax<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Symbol {
-        if FileViewService.kind(syntax, at) == Kind::Token(Token::String) {
-            FileViewService
+    fn said(&self, syntax: &JsonSyntax<'_, I>, words: &mut Dictionary<I>, at: Position) -> Symbol {
+        if self.view.kind(syntax, at) == Kind::Token(Token::String) {
+            self.view
                 .decoded(syntax, at)
-                .map_or(NO_SYMBOL, |text| {
-                    FileViewService.word(words, ElementText(text.0))
-                })
+                .map_or(NO_SYMBOL, |text| self.view.word(words, ElementText(text.0)))
         } else {
             NO_SYMBOL
         }
     }
 
-    fn boolean(
-        &self,
-        syntax: &JsonSyntax<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Flag {
-        if FileViewService.kind(syntax, at) == Kind::Token(Token::True) {
+    fn boolean(&self, syntax: &JsonSyntax<'_, I>, at: Position) -> Flag {
+        if self.view.kind(syntax, at) == Kind::Token(Token::True) {
             Flag::Raised
         } else {
             Flag::Lowered
         }
     }
 
-    fn integer(
-        &self,
-        syntax: &JsonSyntax<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Integer {
+    fn integer(&self, syntax: &JsonSyntax<'_, I>, at: Position) -> Integer {
         // The integer column is zero for non-integers and for magnitudes
         // outside the column's signed range. The raw number remains available.
         if self.value_kind(syntax, at) == Some(ValueKind::Integer)
-            && let Ok(value) = FileViewService.written(syntax, at).0.parse::<i64>()
+            && let Ok(value) = self.view.written(syntax, at).0.parse::<i64>()
         {
             return Integer::from(value);
         }
         Integer::from(0_i64)
     }
 
-    fn float(
-        &self,
-        syntax: &JsonSyntax<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Symbol {
+    fn float(&self, syntax: &JsonSyntax<'_, I>, words: &mut Dictionary<I>, at: Position) -> Symbol {
         if self.value_kind(syntax, at) != Some(ValueKind::Float) {
             return NO_SYMBOL;
         }
-        let Ok(number) = FileViewService.written(syntax, at).0.parse::<f64>() else {
+        let Ok(number) = self.view.written(syntax, at).0.parse::<f64>() else {
             return NO_SYMBOL;
         };
         let bits = FloatBits::from_le_bytes(number.to_bits().to_le_bytes());
         let mut buffer = FloatBuffer::default();
-        let shown = DecodedService.binary64_text(bits, &mut buffer);
-        FileViewService.word(words, ElementText(<&str>::from(shown)))
+        let shown = self.decoded.binary64_text(bits, &mut buffer);
+        self.view.word(words, ElementText(<&str>::from(shown)))
     }
 
-    fn radix(
-        &self,
-        syntax: &JsonSyntax<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Integer {
+    fn radix(&self, syntax: &JsonSyntax<'_, I>, at: Position) -> Integer {
         Integer::from(if self.value_kind(syntax, at) == Some(ValueKind::Integer) {
             DECIMAL
         } else {
@@ -256,19 +207,20 @@ impl WalkedValues for WalkedValuesService {
 
     fn comment_text(
         &self,
-        syntax: &JsonSyntax<'_, impl ryo_language::Instruments>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        syntax: &JsonSyntax<'_, I>,
+        words: &mut Dictionary<I>,
         at: Position,
     ) -> Symbol {
-        let text = FileViewService.written(syntax, at).0;
-        let inside = match FileViewService.kind(syntax, at) {
+        let text = self.view.written(syntax, at).0;
+        let inside = match self.view.kind(syntax, at) {
             Kind::Extra(Extra::BlockComment) => text
                 .strip_prefix(BLOCK_COMMENT_OPEN)
                 .map(|rest| rest.strip_suffix(BLOCK_COMMENT_CLOSE).unwrap_or(rest)),
             Kind::Extra(Extra::LineComment) => text.strip_prefix(LINE_COMMENT_OPEN),
             Kind::Node(_) | Kind::Token(_) | Kind::Extra(Extra::Error) => None,
         };
-        FileViewService.word(words, inside.map_or_else(ElementText::default, ElementText))
+        self.view
+            .word(words, inside.map_or_else(ElementText::default, ElementText))
     }
 
     fn place(&self, model: &JsonModel, at: Position) -> Integer {
@@ -281,13 +233,11 @@ impl WalkedValues for WalkedValuesService {
 
     fn mapping_ordinal(
         &self,
-        syntax: &JsonSyntax<'_, impl ryo_language::Instruments>,
+        syntax: &JsonSyntax<'_, I>,
         model: &JsonModel,
         object: Position,
     ) -> Integer {
-        if FileViewService.kind(syntax, FileViewService.parent(syntax, object))
-            == Kind::Node(Node::Array)
-        {
+        if self.view.kind(syntax, self.view.parent(syntax, object)) == Kind::Node(Node::Array) {
             self.place(model, object)
         } else {
             Integer::from(0_i64)
@@ -295,12 +245,27 @@ impl WalkedValues for WalkedValuesService {
     }
 }
 
-impl<I: ryo_language::Instruments> BuildPlaces for FileViews<I> {
-    fn places(
+impl<I, V, D> WalkedValuesService<I, V, D>
+where
+    I: ryo_language::Instruments,
+    V: FileViewServicePort<I>,
+{
+    /// The first child of `at` of `wanted` kind.
+    fn child_of_kind(
         &self,
-        syntax: &JsonSyntax<'_, impl ryo_language::Instruments>,
-        model: &mut JsonModel,
-    ) {
+        syntax: &JsonSyntax<'_, I>,
+        at: Position,
+        wanted: Kind,
+    ) -> Option<Position> {
+        self.view
+            .children(syntax, at)
+            .iter()
+            .copied()
+            .find(|child| self.view.kind(syntax, *child) == wanted)
+    }
+
+    /// Populate container ordinals on first demand.
+    fn places(&self, syntax: &JsonSyntax<'_, I>, model: &mut JsonModel) {
         let mark = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -313,7 +278,7 @@ impl<I: ryo_language::Instruments> BuildPlaces for FileViews<I> {
         model.places.resize(count, Integer::from(0_i64));
         for id in 0..u32::try_from(count).unwrap_or(u32::MAX) {
             let container = Position::from(id);
-            let counting = match FileViewService.kind(syntax, container) {
+            let counting = match self.view.kind(syntax, container) {
                 Kind::Node(Node::Object) => Counted::Members,
                 Kind::Node(Node::Array) => Counted::Values,
                 Kind::Node(Node::JsonText | Node::Member) | Kind::Token(_) | Kind::Extra(_) => {
@@ -321,14 +286,10 @@ impl<I: ryo_language::Instruments> BuildPlaces for FileViews<I> {
                 }
             };
             let mut next = 0_i64;
-            for &child in FileViewService.children(syntax, container) {
+            for &child in self.view.children(syntax, container) {
                 let counts = match counting {
-                    Counted::Members => {
-                        FileViewService.kind(syntax, child) == Kind::Node(Node::Member)
-                    }
-                    Counted::Values => {
-                        is_value(FileViewService.kind(syntax, child)) == Valueness::Value
-                    }
+                    Counted::Members => self.view.kind(syntax, child) == Kind::Node(Node::Member),
+                    Counted::Values => is_value(self.view.kind(syntax, child)) == Valueness::Value,
                 };
                 if counts
                     && let Some(slot) = model

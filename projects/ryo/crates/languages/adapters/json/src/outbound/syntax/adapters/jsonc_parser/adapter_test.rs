@@ -349,12 +349,14 @@ fn check_source_reader() {
     let parser = PrefixLog::default();
     let reader = PrefixLog::default();
     let source = r#"{"café":[true,1]}"#;
-    let plain = super::factory::new(parser.clone(), ryo_language::TreesService);
+    let view = crate::domain::file_view::factory::new(parser.clone(), ryo_language::CellsService);
+    let plain = super::factory::new(parser.clone(), view.clone(), ryo_language::TreesService);
     let expected = elements_of(parser.clone(), &plain, source, Dialect::Strict);
     assert_eq!(parser.0.load(Ordering::Relaxed), 0);
 
     let measured = super::factory::new(
         parser.clone(),
+        view,
         ryo_language::SourceTextService::owned(reader.clone()),
     );
     let actual = elements_of(parser.clone(), &measured, source, Dialect::Strict);

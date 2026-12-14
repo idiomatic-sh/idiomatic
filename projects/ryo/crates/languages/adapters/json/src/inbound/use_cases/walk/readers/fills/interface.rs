@@ -1,6 +1,6 @@
 //! Typed relation operations and the readers selected by the composition root.
 
-use crate::domain::file_view::types::{FileViews, JsonFile};
+use crate::domain::file_view::types::JsonFile;
 use ryo_language::{
     Coverage, Demand, Dictionary, Fill, FillItem, Instruments, Relation, RelationsItem, Rows,
 };
@@ -28,7 +28,7 @@ macro_rules! declare_reader {
             type $relation: for<'f> FillItem<
                 Instruments = I,
                 Relation = ryo_language::$relation,
-                File<'f> = JsonFile<'f, FileViews<I>, I>,
+                File<'f> = JsonFile<'f, I>,
             > + Send + Sync + 'static;
             /// Borrow the reader bound to this worker.
             fn $method(&self) -> &Self::$relation;
@@ -62,7 +62,7 @@ macro_rules! bundle {
                 $relation: for<'f> FillItem<
                     Instruments = I,
                     Relation = ryo_language::$relation,
-                    File<'f> = JsonFile<'f, FileViews<I>, I>,
+                    File<'f> = JsonFile<'f, I>,
                 > + Send + Sync + 'static,
             )*
         {
@@ -85,7 +85,7 @@ macro_rules! declare_fill {
             /// Fill the requested rows for one open file.
             fn $method(
                 &self,
-                file: &mut JsonFile<'_, FileViews<I>, I>,
+                file: &mut JsonFile<'_, I>,
                 words: &mut Dictionary<I>,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,

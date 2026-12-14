@@ -1,7 +1,7 @@
 //! Dispatch each demand through the typed reader selected for this worker.
 
 use super::interface::{FillsServicePort, RelationReadersServicePort};
-use crate::domain::file_view::types::{FileViews, JsonFile};
+use crate::domain::file_view::types::JsonFile;
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, Fill, FillDispatch as _, Instruments, PointName,
     Relation, RelationsItem, Rows,
@@ -34,7 +34,7 @@ macro_rules! dispatch {
         $(
             fn $method(
                 &self,
-                file: &mut JsonFile<'_, FileViews<I>, I>,
+                file: &mut JsonFile<'_, I>,
                 words: &mut Dictionary<I>,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
