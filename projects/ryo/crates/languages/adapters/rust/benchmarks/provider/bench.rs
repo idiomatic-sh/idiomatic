@@ -315,7 +315,13 @@ where
     fn register(self) -> Self::Registered {
         let Self(pending, walk) = self;
         let inputs = pending?;
-        let [mention] = walk.named_declarations() else {
+        let declarations = walk.named_declarations();
+        assert_eq!(
+            declarations.len(),
+            1,
+            "Rust must expose exactly one named relation for the mention workload"
+        );
+        let [mention] = declarations else {
             return None;
         };
         assert_eq!(
