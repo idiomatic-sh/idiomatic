@@ -328,10 +328,11 @@ macro_rules! link {
         {
             let dictionaries = $dictionaries;
             let instruments = $instruments;
-            $crate::NumberedWalk::new($walk, dictionaries, ::core::clone::Clone::clone(&instruments)).map(
+            let registrar = &mut *$registrar;
+            $crate::NumberedWalk::new($walk, dictionaries, registrar, ::core::clone::Clone::clone(&instruments)).map(
                 |walk| {
                     $crate::RegistrationServicePort::register($crate::factory::new(
-                        $registrar,
+                        registrar,
                         $crate::LanguageName::from(::std::string::ToString::to_string(&$name)),
                         $crate::LanguageBuild::from(::std::string::ToString::to_string(
                             $crate::language_crate_version!(),
@@ -340,19 +341,6 @@ macro_rules! link {
                         $crate::link!(@project $project, instruments $(, $plan)?),
                     ))
                 },
-            )
-        }
-    };
-    ($name:expr, walk: $walk:expr, project: $project:expr, $(manifests: $plan:ty,)? dictionaries: $dictionaries:expr, instruments: $instruments:expr $(,)?) => {
-        {
-            $crate::link!(
-                $name,
-                walk: $walk,
-                project: $project,
-                $(manifests: $plan,)?
-                dictionaries: $dictionaries,
-                instruments: $instruments,
-                register: &mut $crate::OrdinaryRegistration,
             )
         }
     };

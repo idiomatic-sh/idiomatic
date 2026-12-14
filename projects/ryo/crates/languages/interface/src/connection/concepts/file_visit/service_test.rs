@@ -96,7 +96,7 @@ impl<T: TokenWordsServicePort> TokenWordsServicePort for Observe<'_, T> {
 
 fn collector() -> impl TokenWordsServicePort {
     crate::author::concepts::symbol_table::factory::new::<_, _, TokenWordsService<'_, _, _>>(
-        SymbolTableService,
+        &SymbolTableService,
         &Off,
     )
     .open()

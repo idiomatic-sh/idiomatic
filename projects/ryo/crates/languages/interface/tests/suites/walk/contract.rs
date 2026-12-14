@@ -12,9 +12,16 @@ use crate::subject::{
 };
 use crate::walk_fixture::{FixtureWalk, fixture_tag, named_shape};
 use instrumentation::{Off, outcome_literal, point_literal};
-use ryo_language::DictionaryFactory;
+use ryo_language::{DictionaryFactory, PlaceLookup, SymbolTable, SymbolTableService, SymbolText};
 use ryo_language::{FileTreeFactory, FileTrees as _};
+use ryo_relations::{NO_SYMBOL, Name, NamePlace, Symbol};
+use ryo_table::NameText;
 use ryo_table::{RowCount, StoredRead as _, TableColumns as _, Tables};
+use ryo_tree::KindBits;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 /// Encodes `(file, pos)` as a table `CellWord`.
 fn node_word(file: FileId, pos: u32) -> CellWord {
@@ -323,6 +330,7 @@ fn numbered_adapter_matches_local_expected_rows() {
     let numbered = NumberedWalk::new(
         FixtureWalk::factory(kit.clone()),
         DictionaryFactory::new(kit.clone()),
+        &ryo_language::OrdinaryRegistration(SymbolTableService),
         kit.clone(),
     )
     .expect("fixture");
@@ -358,6 +366,7 @@ fn walk_refusals_and_partial_fills() {
         let walk = NumberedWalk::new(
             FixtureWalk::refusing(error, kit.clone()),
             DictionaryFactory::new(kit.clone()),
+            &ryo_language::OrdinaryRegistration(SymbolTableService),
             kit.clone(),
         )
         .expect("refusing walk links");
@@ -372,6 +381,7 @@ fn walk_refusals_and_partial_fills() {
     let partial = NumberedWalk::new(
         FixtureWalk::factory(kit.clone()),
         DictionaryFactory::new(kit.clone()),
+        &ryo_language::OrdinaryRegistration(SymbolTableService),
         kit.clone(),
     )
     .expect("partial");
@@ -387,4 +397,108 @@ fn walk_refusals_and_partial_fills() {
     };
     visit_walk(&kit, &mut reader, req, &mut check).expect("partial ok");
     assert!(check.saw_partial, "partial consumer executed");
+}
+
+/// Observe the actual interning path selected by an external registrar.
+#[derive(Clone)]
+struct RecordingTable(Arc<AtomicUsize>);
+
+impl SymbolTable for RecordingTable {
+    fn clear_symbols(&self, symbols: &mut Symbols) {
+        SymbolTableService.clear_symbols(symbols);
+    }
+
+    fn intern_derived(
+        &self,
+        symbols: &mut Symbols,
+        source: ByteSlice<'_>,
+        text: NameText<'_>,
+    ) -> Symbol {
+        let _previous = self.0.fetch_add(1, Ordering::SeqCst);
+        SymbolTableService.intern_derived(symbols, source, text)
+    }
+
+    fn place_of(&self, name: Name, places: &[NamePlace], across: &Symbols) -> PlaceLookup {
+        SymbolTableService.place_of(name, places, across)
+    }
+
+    fn text_of<'a>(
+        &self,
+        symbols: &'a Symbols,
+        source: ByteSlice<'a>,
+        symbol: Symbol,
+    ) -> SymbolText<'a> {
+        SymbolTableService.text_of(symbols, source, symbol)
+    }
+
+    fn vocabulary_symbol(
+        &self,
+        symbols: &mut Symbols,
+        source: ByteSlice<'_>,
+        number: KindBits,
+        text: NameText<'_>,
+    ) -> Symbol {
+        SymbolTableService.vocabulary_symbol(symbols, source, number, text)
+    }
+}
+
+struct TokenBatch(Vec<Symbol>);
+
+impl NumberedConsumer for TokenBatch {
+    type Instruments = PointLog;
+
+    fn consume<F>(&mut self, file: NumberedFile<'_, PointLog, F>, _: &mut Symbols)
+    where
+        F: FactSource<Instruments = PointLog>,
+    {
+        self.0.extend_from_slice(file.words);
+    }
+}
+
+fn check_registered_table(table: impl SymbolTable + Clone + Send + Sync + 'static) {
+    let kit = PointLog::default();
+    let registrar = ryo_language::OrdinaryRegistration(table);
+    let numbered = NumberedWalk::new(
+        FixtureWalk::factory(kit.clone()),
+        DictionaryFactory::new(kit.clone()),
+        &registrar,
+        kit.clone(),
+    )
+    .expect("fixture");
+    let mut reader = numbered.open_typed();
+    let mut tree = FileTreeFactory::new(kit).empty();
+    for ordinal in [1_u32, 2] {
+        let mut batch = TokenBatch(Vec::new());
+        reader
+            .visit(
+                VisitRequest {
+                    request: simple_request("words.fx", ordinal, b"one two one"),
+                    naming: LanguageNaming::Detected,
+                    notes: NoteRequest::Unwanted,
+                    words: WordRequest::Wanted,
+                },
+                &mut tree,
+                &mut Symbols::default(),
+                &mut batch,
+            )
+            .expect("typed visit");
+        assert_eq!(
+            batch.0,
+            [
+                NO_SYMBOL,
+                Symbol::from(0_u32),
+                Symbol::from(1_u32),
+                Symbol::from(0_u32)
+            ]
+        );
+    }
+}
+
+#[test]
+fn typed_reader_uses_the_registered_symbol_table_across_files() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    check_registered_table(SymbolTableService);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    check_registered_table(RecordingTable(Arc::clone(&calls)));
+    assert_eq!(calls.load(Ordering::SeqCst), 6);
 }

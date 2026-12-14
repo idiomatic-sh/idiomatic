@@ -19,6 +19,12 @@ pub trait RegistrationServicePort {
 
 /// Selects how to register each checked walk and its paired project engine.
 pub trait LanguageRegistration<I: Instruments>: Sized {
+    /// Policy shared by the registered walk and its readers.
+    type Table: crate::SymbolTable + Send + Sync + 'static;
+
+    /// Select the symbol table for the next language.
+    fn symbol_table(&self) -> Self::Table;
+
     /// Result of registering one language.
     type Registered;
 
@@ -27,7 +33,7 @@ pub trait LanguageRegistration<I: Instruments>: Sized {
             &'a mut Self,
             LanguageName,
             LanguageBuild,
-            NumberedWalk<W, I, D>,
+            NumberedWalk<W, I, D, Self::Table>,
             P,
         )> + RegistrationServicePort<Registered = Self::Registered>
     where

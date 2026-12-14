@@ -965,6 +965,7 @@ fn check_headings_spec_parity() -> RunVerdict {
         NumberedWalk::new(
             || NamedWalkA,
             ryo_language::DictionaryFactory::new(InstrumentsOff),
+            &ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
             InstrumentsOff,
         )
         .expect("walk a"),
@@ -976,6 +977,7 @@ fn check_headings_spec_parity() -> RunVerdict {
         NumberedWalk::new(
             || NamedWalkB,
             ryo_language::DictionaryFactory::new(InstrumentsOff),
+            &ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
             InstrumentsOff,
         )
         .expect("walk b"),
@@ -1475,6 +1477,7 @@ where
                     move || MiniWalk(selected.clone())
                 },
                 dictionaries,
+                &ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
                 worker,
             )?;
             Ok(ryo_language::RegistrationServicePort::register(

@@ -413,6 +413,7 @@ where
         project: ConnProject,
         dictionaries: DictionaryFactory::new(kit.clone()),
         instruments: kit.clone(),
+        register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
     ) else {
         return (0_u64, false);
     };
@@ -768,7 +769,7 @@ impl ReplayCase<RecordingKit> for RegistrationReplay {
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let (name, build, walk, project) = state.take()?;
-        let mut registrar = ryo_language::OrdinaryRegistration;
+        let mut registrar = ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService);
         let pending = ryo_language::factory::new(&mut registrar, name, build, walk, project);
         Some(ryo_language::RegistrationServicePort::register(pending))
     }

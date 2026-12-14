@@ -648,7 +648,7 @@ where
         kit,
         files,
         dictionaries,
-        &mut ryo_language::OrdinaryRegistration,
+        &mut ryo_language::OrdinaryRegistration(SymbolTableService),
     )
 }
 

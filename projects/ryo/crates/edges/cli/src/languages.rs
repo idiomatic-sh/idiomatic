@@ -60,7 +60,7 @@ where
     /// Returns [`FixedNamesError`] if any linked language declares invalid fixed vocabulary names.
     pub(crate) fn connect(self) -> Result<Registered<I>, FixedNamesError> {
         let dictionaries = ryo_language::DictionaryFactory::new(self.kit.clone());
-        let mut registrar = OrdinaryRegistration;
+        let mut registrar = OrdinaryRegistration(ryo_language::SymbolTableService);
         let connections = Vec::from([
             ryo_css::factory::new(
                 self.kit.clone(),
@@ -141,56 +141,56 @@ where
                 self.kit.clone(),
                 (self.files)(self.kit.clone()),
                 ryo_language::DictionaryFactory::new(self.kit.clone()),
-                &mut OrdinaryRegistration,
+                &mut OrdinaryRegistration(ryo_language::SymbolTableService),
             )?,
             ryo_go::factory::new(
                 self.kit.clone(),
                 (self.files)(self.kit.clone()),
                 ryo_language::DictionaryFactory::new(self.kit.clone()),
-                &mut OrdinaryRegistration,
+                &mut OrdinaryRegistration(ryo_language::SymbolTableService),
             )?,
             ryo_html::factory::new(
                 self.kit.clone(),
                 (self.files)(self.kit.clone()),
                 ryo_language::DictionaryFactory::new(self.kit.clone()),
-                &mut OrdinaryRegistration,
+                &mut OrdinaryRegistration(ryo_language::SymbolTableService),
             )?,
             ryo_json::factory::new(
                 self.kit.clone(),
                 (self.files)(self.kit.clone()),
                 ryo_language::DictionaryFactory::new(self.kit.clone()),
-                &mut OrdinaryRegistration,
+                &mut OrdinaryRegistration(ryo_language::SymbolTableService),
             )?,
             ryo_markdown::factory::new(
                 self.kit.clone(),
                 (self.files)(self.kit.clone()),
                 ryo_language::DictionaryFactory::new(self.kit.clone()),
-                &mut OrdinaryRegistration,
+                &mut OrdinaryRegistration(ryo_language::SymbolTableService),
             )?,
             ryo_python::factory::new(
                 self.kit.clone(),
                 (self.files)(self.kit.clone()),
                 ryo_language::DictionaryFactory::new(self.kit.clone()),
-                &mut OrdinaryRegistration,
+                &mut OrdinaryRegistration(ryo_language::SymbolTableService),
                 ryo_python::settings::Settings::default(),
             )?,
             ryo_rust::factory::new(
                 self.kit.clone(),
                 (self.files)(self.kit.clone()),
                 ryo_language::DictionaryFactory::new(self.kit.clone()),
-                &mut OrdinaryRegistration,
+                &mut OrdinaryRegistration(ryo_language::SymbolTableService),
             )?,
             ryo_toml::factory::new(
                 self.kit.clone(),
                 (self.files)(self.kit.clone()),
                 ryo_language::DictionaryFactory::new(self.kit.clone()),
-                &mut OrdinaryRegistration,
+                &mut OrdinaryRegistration(ryo_language::SymbolTableService),
             )?,
             ryo_typescript::factory::new(
                 self.kit.clone(),
                 (self.files)(self.kit.clone()),
                 ryo_language::DictionaryFactory::new(self.kit.clone()),
-                &mut OrdinaryRegistration,
+                &mut OrdinaryRegistration(ryo_language::SymbolTableService),
             )?,
         ])
     }

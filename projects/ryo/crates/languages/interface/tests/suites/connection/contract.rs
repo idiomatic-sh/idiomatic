@@ -217,6 +217,7 @@ fn language_enters_every_point() {
         project: FixtureProject::primary(ProjectMode::Normal),
         dictionaries: DictionaryFactory::new(kit.clone()),
         instruments: kit.clone(),
+        register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
     )
     .expect("fixture language links");
 
@@ -254,6 +255,7 @@ fn multi_language_linking_and_shared_skips() {
         project: FixtureProject::primary(ProjectMode::Normal),
         dictionaries: DictionaryFactory::new(kit.clone()),
         instruments: kit.clone(),
+        register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
     )
     .expect("alpha links");
     let second = ryo_language::link!(
@@ -262,6 +264,7 @@ fn multi_language_linking_and_shared_skips() {
         project: FixtureProject::secondary(ProjectMode::Normal),
         dictionaries: DictionaryFactory::new(kit.clone()),
         instruments: kit.clone(),
+        register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
     )
     .expect("beta links");
 
@@ -370,10 +373,20 @@ fn fixed_words_remain_stable_across_files_and_languages() {
     let provider_b = SecondWalk::factory(kit.clone());
     let vocab_a = crate::subject::Fillers::vocabulary(&provider_a());
     let vocab_b = crate::subject::Fillers::vocabulary(&provider_b());
-    let first = NumberedWalk::new(provider_a, DictionaryFactory::new(kit.clone()), kit.clone())
-        .expect("first");
-    let second = NumberedWalk::new(provider_b, DictionaryFactory::new(kit.clone()), kit.clone())
-        .expect("second");
+    let first = NumberedWalk::new(
+        provider_a,
+        DictionaryFactory::new(kit.clone()),
+        &ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
+        kit.clone(),
+    )
+    .expect("first");
+    let second = NumberedWalk::new(
+        provider_b,
+        DictionaryFactory::new(kit.clone()),
+        &ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
+        kit.clone(),
+    )
+    .expect("second");
 
     let pub_a = ConnectionService.fixed(&vocab_a.fixed, FixedWord::from(0_u32));
     let fn_a = ConnectionService.fixed(&vocab_a.fixed, FixedWord::from(1_u32));

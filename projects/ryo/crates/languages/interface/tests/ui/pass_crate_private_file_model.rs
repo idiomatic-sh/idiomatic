@@ -188,6 +188,7 @@ mod private_language {
             project: HiddenProject,
             dictionaries: ryo_language::DictionaryFactory::new(Off),
             instruments: Off,
+            register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
         )
         .expect("private model links")
     }

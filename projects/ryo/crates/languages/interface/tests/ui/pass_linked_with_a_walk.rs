@@ -177,6 +177,7 @@ fn main() {
         project: WordsProject,
         dictionaries: ryo_language::DictionaryFactory::new(Off),
         instruments: Off,
+        register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
     )
     .expect("words links");
     assert_eq!(linked.name().as_ref(), "words");

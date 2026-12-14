@@ -340,13 +340,13 @@ fn derive(engine: &mut SymbolsEngine, source: ByteSlice<'_>, text: NameText<'_>)
 /// Interns one ordered spelling batch using the worker's instrument selection.
 pub(crate) struct TokenWordsService<'i, S, I> {
     /// Resolves spellings in this file's arena.
-    table: S,
+    table: &'i S,
     /// Borrowed walk worker kit, shared by this file's batch.
     instruments: &'i I,
 }
 
-impl<'i, S, I: Instruments> From<(S, &'i I)> for TokenWordsService<'i, S, I> {
-    fn from((table, instruments): (S, &'i I)) -> Self {
+impl<'i, S, I: Instruments> From<(&'i S, &'i I)> for TokenWordsService<'i, S, I> {
+    fn from((table, instruments): (&'i S, &'i I)) -> Self {
         Self { table, instruments }
     }
 }

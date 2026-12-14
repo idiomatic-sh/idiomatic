@@ -63,7 +63,7 @@ where
         instruments,
         dependencies,
         dictionaries,
-        &mut ryo_language::OrdinaryRegistration,
+        &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
         settings,
     )
     .map_err(|error| format!("failed to link configured Python target: {error}"))?;

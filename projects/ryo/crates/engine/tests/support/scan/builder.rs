@@ -85,7 +85,9 @@ impl<K: Instruments> ProjectTables<K> for DemoProjectTables {
 
 /// Open the demo walk once for each scan worker.
 pub(crate) struct DemoOpeners<I: Instruments> {
-    walk: Arc<NumberedWalk<DemoWalkFactory<I>, I, ryo_symbols::DictionaryFactory<I>>>,
+    walk: Arc<
+        NumberedWalk<DemoWalkFactory<I>, I, ryo_symbols::DictionaryFactory<I>, SymbolTableService>,
+    >,
 }
 
 impl<I: Instruments> DemoOpeners<I> {
@@ -96,6 +98,7 @@ impl<I: Instruments> DemoOpeners<I> {
                 NumberedWalk::new(
                     DemoWalkFactory(kit.clone()),
                     ryo_symbols::DictionaryFactory::new(kit.clone()),
+                    &ryo_language::OrdinaryRegistration(SymbolTableService),
                     kit,
                 )
                 .expect("demo walk links"),
@@ -107,8 +110,13 @@ impl<I: Instruments> DemoOpeners<I> {
 impl<I: Instruments> WholeFileOpeners for DemoOpeners<I> {
     type Instruments = I;
     type Reader<'s>
-        =
-        ryo_language::TypedWalkReader<'s, DemoWalkFactory<I>, I, ryo_symbols::DictionaryFactory<I>>
+        = ryo_language::TypedWalkReader<
+        's,
+        DemoWalkFactory<I>,
+        I,
+        ryo_symbols::DictionaryFactory<I>,
+        SymbolTableService,
+    >
     where
         Self: 's;
 

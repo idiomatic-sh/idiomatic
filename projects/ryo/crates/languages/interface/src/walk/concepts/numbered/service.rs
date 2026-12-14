@@ -60,7 +60,7 @@ where
 
 /// One checked walk and its matching project, waiting to be linked.
 #[derive(Debug)]
-pub struct RegistrationService<W, I, D, P>
+pub struct RegistrationService<W, I, D, P, S>
 where
     I: Instruments,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
@@ -70,15 +70,24 @@ where
     /// Version of the provider that built the walk.
     build: LanguageBuild,
     /// Validated vocabulary and worker dependencies.
-    walk: NumberedWalk<W, I, D>,
+    walk: NumberedWalk<W, I, D, S>,
     /// Project engine from the same provider.
     project: P,
 }
 
-impl<I: Instruments> LanguageRegistration<I> for OrdinaryRegistration {
+impl<I: Instruments, S> LanguageRegistration<I> for OrdinaryRegistration<S>
+where
+    S: crate::SymbolTable + Clone + Send + Sync + 'static,
+{
+    type Table = S;
+
+    fn symbol_table(&self) -> S {
+        self.0.clone()
+    }
+
     type Registered = LanguageConnection<I>;
     type Pending<'a, W, P, D>
-        = RegistrationService<W, I, D, P>
+        = RegistrationService<W, I, D, P, S>
     where
         Self: 'a,
         W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
@@ -86,24 +95,24 @@ impl<I: Instruments> LanguageRegistration<I> for OrdinaryRegistration {
         P: ProjectEngine + 'static;
 }
 
-impl<W, I, D, P>
+impl<W, I, D, P, S>
     From<(
-        &mut OrdinaryRegistration,
+        &mut OrdinaryRegistration<S>,
         LanguageName,
         LanguageBuild,
-        NumberedWalk<W, I, D>,
+        NumberedWalk<W, I, D, S>,
         P,
-    )> for RegistrationService<W, I, D, P>
+    )> for RegistrationService<W, I, D, P, S>
 where
     I: Instruments,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
 {
     fn from(
         (_, name, build, walk, project): (
-            &mut OrdinaryRegistration,
+            &mut OrdinaryRegistration<S>,
             LanguageName,
             LanguageBuild,
-            NumberedWalk<W, I, D>,
+            NumberedWalk<W, I, D, S>,
             P,
         ),
     ) -> Self {
@@ -116,7 +125,8 @@ where
     }
 }
 
-impl<W, I, D, P> RegistrationServicePort for RegistrationService<W, I, D, P>
+impl<W, I, D, P, S: crate::SymbolTable + Send + Sync + 'static> RegistrationServicePort
+    for RegistrationService<W, I, D, P, S>
 where
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     I: Instruments,
@@ -135,7 +145,7 @@ where
     }
 }
 
-impl<W, I, D> NumberedWalk<W, I, D>
+impl<W, I, D, S: crate::SymbolTable + Send + Sync + 'static> NumberedWalk<W, I, D, S>
 where
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: ryo_symbols::Dictionaries<Instruments = I>,
@@ -143,6 +153,7 @@ where
 {
     /// Wraps a language's `WalkProviderServicePort` and measuring kit, validating and freezing its fixed names.
     ///
+    /// The registrar selects the symbol table shared by this walk's readers.
     /// The root supplies the same recorder to the walk, dictionary factory and this wrapper.
     /// The wrapper measures the vocabulary request and the walk measures its nested work.
     ///
@@ -151,7 +162,12 @@ where
     /// Returns `FixedNamesError::Empty` if any fixed name is empty, or `FixedNamesError::Twice`
     /// if a fixed name appears more than once in the fixed vocabulary.
     // ignore: idiomatic.arch/validation-at-edges - canonical public kernel checked-value constructor invoked by ryo_language::link!
-    pub fn new(workers: W, dictionaries: D, instruments: I) -> Result<Self, FixedNamesError> {
+    pub fn new(
+        workers: W,
+        dictionaries: D,
+        registrar: &impl LanguageRegistration<I, Table = S>,
+        instruments: I,
+    ) -> Result<Self, FixedNamesError> {
         let vocab_start = instruments.enter(PointName::from(LanguagePoint::Vocabulary));
         let walk = workers.worker();
         let vocabulary = walk.vocabulary();
@@ -163,6 +179,7 @@ where
 
         Ok(Self {
             workers,
+            table: registrar.symbol_table(),
             walk,
             dictionaries,
             vocabulary,
@@ -189,7 +206,7 @@ where
 
     /// Opens one per-worker typed reader retaining the concrete `Fillers::File` consumer path.
     #[must_use = "discarding the typed reader drops the opened worker state"]
-    pub fn open_typed(&self) -> TypedWalkReader<'_, W, I, D> {
+    pub fn open_typed(&self) -> TypedWalkReader<'_, W, I, D, S> {
         let instruments = &self.instruments;
         let open_start = instruments.enter(PointName::from(LanguagePoint::Open));
         let layer_start = instruments.enter(PointName::from(LanguagePoint::OpenLayer));
@@ -211,7 +228,7 @@ where
     }
 }
 
-impl<W, I, D> WalkEngine for NumberedWalk<W, I, D>
+impl<W, I, D, S: crate::SymbolTable + Send + Sync + 'static> WalkEngine for NumberedWalk<W, I, D, S>
 where
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: ryo_symbols::Dictionaries<Instruments = I>,
@@ -284,7 +301,8 @@ where
     }
 }
 
-impl<W, I, D> TypedReader for TypedWalkReader<'_, W, I, D>
+impl<W, I, D, S: crate::SymbolTable + Send + Sync + 'static> TypedReader
+    for TypedWalkReader<'_, W, I, D, S>
 where
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: ryo_symbols::Dictionaries<Instruments = I>,
@@ -421,7 +439,8 @@ impl<I: Instruments> NumberedConsumer for ClosureConsumer<'_, I> {
     }
 }
 
-impl<W, I, D> NumberedReader for TypedWalkReader<'_, W, I, D>
+impl<W, I, D, S: crate::SymbolTable + Send + Sync + 'static> NumberedReader
+    for TypedWalkReader<'_, W, I, D, S>
 where
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: ryo_symbols::Dictionaries<Instruments = I>,

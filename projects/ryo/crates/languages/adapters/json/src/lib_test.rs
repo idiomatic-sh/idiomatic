@@ -35,9 +35,13 @@ impl<'a, W, P> From<RegistrationInputs<'a, W, P>> for PendingRegistration<'a, W,
 }
 
 impl<I: Instruments> LanguageRegistration<I> for CaptureRegistrar {
+    type Table = ryo_language::SymbolTableService;
+    fn symbol_table(&self) -> Self::Table {
+        ryo_language::SymbolTableService
+    }
     type Registered = LanguageName;
     type Pending<'a, F, P, D>
-        = PendingRegistration<'a, NumberedWalk<F, I, D>, P>
+        = PendingRegistration<'a, NumberedWalk<F, I, D, ryo_language::SymbolTableService>, P>
     where
         Self: 'a,
         F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
@@ -46,7 +50,7 @@ impl<I: Instruments> LanguageRegistration<I> for CaptureRegistrar {
 }
 
 impl<I: Instruments, F, P, D> ryo_language::RegistrationServicePort
-    for PendingRegistration<'_, NumberedWalk<F, I, D>, P>
+    for PendingRegistration<'_, NumberedWalk<F, I, D, ryo_language::SymbolTableService>, P>
 where
     F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: ryo_language::Dictionaries<Instruments = I>,

@@ -240,6 +240,7 @@ pub(crate) struct HostOpeners {
             crate::walk_fixture::DemoWalkFactory<instrumentation::Off>,
             instrumentation::Off,
             ryo_symbols::DictionaryFactory<instrumentation::Off>,
+            ryo_language::SymbolTableService,
         >,
     >,
 }
@@ -251,6 +252,7 @@ impl crate::subject::WholeFileOpeners for HostOpeners {
         crate::walk_fixture::DemoWalkFactory<instrumentation::Off>,
         instrumentation::Off,
         ryo_symbols::DictionaryFactory<instrumentation::Off>,
+        ryo_language::SymbolTableService,
     >;
 
     fn open(&self, _: LanguageNumber) -> Self::Reader<'_> {
@@ -348,6 +350,7 @@ pub(crate) fn build_host_scan_service() -> ScanService<HostScanEnv> {
                 NumberedWalk::new(
                     DemoWalkFactory(Off),
                     ryo_symbols::DictionaryFactory::new(Off),
+                    &ryo_language::OrdinaryRegistration(SymbolTableService),
                     Off,
                 )
                 .expect("demo walk links"),

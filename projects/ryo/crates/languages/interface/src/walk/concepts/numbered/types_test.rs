@@ -125,6 +125,7 @@ impl<V: ParsedVisitServicePort<StubWalk>> WalkUseCase
 fn numbered_walk_accessors_and_debug() {
     let numbered = NumberedWalk {
         workers: || StubWalk,
+        table: crate::SymbolTableService,
         walk: StubWalk,
         dictionaries: crate::DictionaryFactory::new(Off),
         vocabulary: WalkVocabulary::default(),

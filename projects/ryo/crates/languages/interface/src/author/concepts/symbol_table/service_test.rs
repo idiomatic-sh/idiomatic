@@ -427,7 +427,7 @@ fn ordered_words_keep_empty_slots_and_reuse_existing_symbols_and_storage() {
 
 fn check_table(table: impl SymbolTable) {
     check(
-        &super::factory::new::<_, _, TokenWordsService<'_, _, _>>(table, &instrumentation::Off)
+        &super::factory::new::<_, _, TokenWordsService<'_, _, _>>(&table, &instrumentation::Off)
             .open(),
     );
 }

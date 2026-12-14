@@ -114,6 +114,7 @@ fn project_refused_and_readable_manifests_across_languages() {
         project: proj_one,
         dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
         instruments: kit.clone(),
+        register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
     )
     .expect("primary links");
     let second = ryo_language::link!(
@@ -122,6 +123,7 @@ fn project_refused_and_readable_manifests_across_languages() {
         project: proj_two,
         dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
         instruments: kit.clone(),
+        register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
     )
     .expect("secondary links");
 
@@ -197,6 +199,7 @@ fn project_rejects_conflicting_unlisted_receipts_and_errors() {
         project: FixtureProject::primary(ProjectMode::Unlisted(FilePath::from("a.toml".to_owned()))),
         dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
         instruments: kit.clone(),
+        register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
     )
     .expect("a links");
     let lang_b = ryo_language::link!(
@@ -205,6 +208,7 @@ fn project_rejects_conflicting_unlisted_receipts_and_errors() {
         project: FixtureProject::secondary(ProjectMode::Unlisted(FilePath::from("b.toml".to_owned()))),
         dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
         instruments: kit.clone(),
+        register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
     )
     .expect("b links");
     let conflict_port = LanguagePortService::new(Languages(vec![lang_a, lang_b]), kit.clone());
@@ -224,6 +228,7 @@ fn project_rejects_conflicting_unlisted_receipts_and_errors() {
         project: FixtureProject::primary(ProjectMode::MutateReceipt),
         dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
         instruments: kit.clone(),
+        register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
     )
     .expect("tamper links");
     let receipt_port = LanguagePortService::new(Languages(vec![receipt_lang]), kit.clone());
@@ -243,6 +248,7 @@ fn project_rejects_conflicting_unlisted_receipts_and_errors() {
         project: FixtureProject::primary(ProjectMode::FailManifest),
         dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
         instruments: kit.clone(),
+        register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
     )
     .expect("failing links");
     let err_port = LanguagePortService::new(Languages(vec![err_lang]), kit);

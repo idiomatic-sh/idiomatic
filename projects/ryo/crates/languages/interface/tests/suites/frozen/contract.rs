@@ -186,6 +186,7 @@ fn render_named_corpus(samples: &[(&str, &[u8])]) -> String {
     let walk = NumberedWalk::new(
         FixtureWalk::factory(kit.clone()),
         DictionaryFactory::new(kit.clone()),
+        &ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
         kit.clone(),
     )
     .expect("links");

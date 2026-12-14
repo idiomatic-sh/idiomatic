@@ -116,7 +116,7 @@ where
     I: Instruments,
 {
     /// Constructed `NumberedWalk` bound to the replay's measuring kit.
-    walk: NumberedWalk<BatchWalkFactory<I>, I, DictionaryFactory<I>>,
+    walk: NumberedWalk<BatchWalkFactory<I>, I, DictionaryFactory<I>, SymbolTableService>,
     /// Worker factory for each replay tree.
     trees: FileTreeFactory<I>,
     /// Multi-file batch descriptors (`path`, `source`).
@@ -161,6 +161,7 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
         let walk = NumberedWalk::new(
             BatchWalkFactory::new(kit.clone(), files_map),
             DictionaryFactory::new(kit.clone()),
+            &ryo_language::OrdinaryRegistration(SymbolTableService),
             kit.clone(),
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;
@@ -310,6 +311,7 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
     let Ok(walk) = NumberedWalk::new(
         BatchWalkFactory::new(Off, files_map),
         DictionaryFactory::new(Off),
+        &ryo_language::OrdinaryRegistration(SymbolTableService),
         Off,
     ) else {
         return;
@@ -417,8 +419,12 @@ impl NumberedConsumer for NumberedObservation {
 /// Own the source and the reader's output so all spelling lookups happen after timing.
 pub(crate) struct SingleVisit {
     /// Worker-bound numbered walker.
-    walk:
-        NumberedWalk<BatchWalkFactory<ComponentKit>, ComponentKit, DictionaryFactory<ComponentKit>>,
+    walk: NumberedWalk<
+        BatchWalkFactory<ComponentKit>,
+        ComponentKit,
+        DictionaryFactory<ComponentKit>,
+        SymbolTableService,
+    >,
     /// Path supplied to the walk.
     path: String,
     /// File bytes that token extents address.
@@ -557,6 +563,7 @@ impl SingleVisit {
         let walk = NumberedWalk::new(
             BatchWalkFactory::new(kit.clone(), HashMap::from([(0_u32, record)])),
             DictionaryFactory::new(kit.clone()),
+            &ryo_language::OrdinaryRegistration(SymbolTableService),
             kit.clone(),
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;
@@ -666,6 +673,7 @@ impl ReplayCase<RecordingKit> for VocabularyReplay {
         let walk = NumberedWalk::new(
             factory.clone(),
             DictionaryFactory::new(kit.clone()),
+            &ryo_language::OrdinaryRegistration(SymbolTableService),
             kit.clone(),
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;

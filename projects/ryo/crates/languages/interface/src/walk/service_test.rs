@@ -260,6 +260,10 @@ struct RecordingRegistrar;
 struct RecordedLanguage(LanguageName, LanguageBuild);
 
 impl<I: Instruments> LanguageRegistration<I> for RecordingRegistrar {
+    type Table = SymbolTableService;
+    fn symbol_table(&self) -> Self::Table {
+        SymbolTableService
+    }
     type Registered = (LanguageName, LanguageBuild);
     type Pending<'a, W, P, D>
         = RecordedLanguage
@@ -275,7 +279,7 @@ impl<I, W, P, D>
         &mut RecordingRegistrar,
         LanguageName,
         LanguageBuild,
-        NumberedWalk<W, I, D>,
+        NumberedWalk<W, I, D, SymbolTableService>,
         P,
     )> for RecordedLanguage
 where
@@ -287,7 +291,7 @@ where
             &mut RecordingRegistrar,
             LanguageName,
             LanguageBuild,
-            NumberedWalk<W, I, D>,
+            NumberedWalk<W, I, D, SymbolTableService>,
             P,
         ),
     ) -> Self {
@@ -336,6 +340,7 @@ fn visit_parses_once_per_file() {
             recorder: chosen.clone(),
         },
         DictionaryFactory::new(storage.clone()),
+        &crate::OrdinaryRegistration(SymbolTableService),
         registered.clone(),
     );
     let Ok(walk) = walk else {
@@ -459,8 +464,13 @@ fn detected_visits_use_the_same_recognition_policy_as_registration() {
         parses: Arc::default(),
         recorder: Off,
     };
-    let walk =
-        NumberedWalk::new(factory, DictionaryFactory::new(Off), Off).expect("checked provider");
+    let walk = NumberedWalk::new(
+        factory,
+        DictionaryFactory::new(Off),
+        &crate::OrdinaryRegistration(SymbolTableService),
+        Off,
+    )
+    .expect("checked provider");
     let mut reader = walk.open();
     let mut tree = FileTreeFactory::new(Off).empty();
     let mut symbols = Symbols::default();
@@ -507,6 +517,7 @@ fn word_request_controls_token_word_population() {
             recorder: chosen.clone(),
         },
         DictionaryFactory::new(storage.clone()),
+        &crate::OrdinaryRegistration(SymbolTableService),
         kit.clone(),
     ) else {
         panic!("CountingWalk constructs NumberedWalk");
@@ -608,6 +619,7 @@ fn link_macro_and_unavailable_capability_constant() {
         project: StubProjectUseCase,
         dictionaries: DictionaryFactory::new(Off),
         instruments: Off,
+        register: &mut crate::OrdinaryRegistration(SymbolTableService),
     )
     .expect("link! builds ordinary LanguageConnection<Off>");
     assert_eq!(ordinary.name().as_ref(), "sample");
@@ -778,6 +790,7 @@ impl crate::Dictionaries for RegistrationDictionaries {
 fn binding_a_language_does_not_publish_it_before_registration() {
     let kit = RegistrationProbe::default();
     let chosen = kit.clone();
+    let mut registrar = crate::OrdinaryRegistration(SymbolTableService);
     let walk = NumberedWalk::new(
         move || CountingWalk {
             language: NativeExtension(".src"),
@@ -785,10 +798,10 @@ fn binding_a_language_does_not_publish_it_before_registration() {
             recorder: chosen.clone(),
         },
         DictionaryFactory::new(kit.clone()),
+        &registrar,
         kit.clone(),
     )
     .expect("checked walk");
-    let mut registrar = crate::OrdinaryRegistration;
     let pending = crate::factory::new(
         &mut registrar,
         LanguageName::from(String::from("registered")),
@@ -816,6 +829,7 @@ fn ordinary_registration_uses_the_numbered_walk_kit_once_and_preserves_the_engin
             layers: Arc::clone(&layers),
         },
         instruments:kit.clone(),
+        register: &mut crate::OrdinaryRegistration(SymbolTableService),
     )
     .expect("valid registration");
     let linked = original.clone();

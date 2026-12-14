@@ -15,7 +15,7 @@ pub(crate) fn linked()
         kit,
         dependencies,
         dictionaries,
-        &mut ryo_language::OrdinaryRegistration,
+        &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
     )
 }
 

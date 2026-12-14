@@ -50,9 +50,13 @@ impl<'a, W, P> From<RegistrationInputs<'a, W, P>> for PendingRegistration<'a, W,
 }
 
 impl<I: Instruments> LanguageRegistration<I> for RootCapturingRegistrar {
+    type Table = ryo_language::SymbolTableService;
+    fn symbol_table(&self) -> Self::Table {
+        ryo_language::SymbolTableService
+    }
     type Registered = LanguageName;
     type Pending<'a, F, P, D>
-        = PendingRegistration<'a, NumberedWalk<F, I, D>, P>
+        = PendingRegistration<'a, NumberedWalk<F, I, D, ryo_language::SymbolTableService>, P>
     where
         Self: 'a,
         F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
@@ -61,7 +65,7 @@ impl<I: Instruments> LanguageRegistration<I> for RootCapturingRegistrar {
 }
 
 impl<I: Instruments, F, P, D> ryo_language::RegistrationServicePort
-    for PendingRegistration<'_, NumberedWalk<F, I, D>, P>
+    for PendingRegistration<'_, NumberedWalk<F, I, D, ryo_language::SymbolTableService>, P>
 where
     F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: ryo_language::Dictionaries<Instruments = I>,
@@ -122,7 +126,7 @@ fn both_registrars_record_field_names_inside_the_walk_vocabulary_span() {
         trace.clone(),
         ryo_language::author::concepts::files::factory::new(trace.clone()),
         ryo_language::DictionaryFactory::new(trace.clone()),
-        &mut ryo_language::OrdinaryRegistration,
+        &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
     )
     .expect("link TypeScript");
     trace.assert_complete();
@@ -142,7 +146,7 @@ fn linked_succeeds() {
         RootQuietInstruments,
         ryo_language::author::concepts::files::factory::new(RootQuietInstruments),
         ryo_language::DictionaryFactory::new(RootQuietInstruments),
-        &mut ryo_language::OrdinaryRegistration,
+        &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
     )
     .expect("factory::new must succeed");
     assert_eq!(connection.name().as_ref(), "typescript");

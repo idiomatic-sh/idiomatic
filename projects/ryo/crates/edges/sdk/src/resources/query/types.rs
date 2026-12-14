@@ -85,13 +85,13 @@ impl<K: Instruments> LanguageRegistrations<K> {
         F: FnOnce(
             K,
             ryo_language::DictionaryFactory<K>,
-            &mut ProviderRegistrar,
+            &mut ProviderRegistrar<ryo_language::SymbolTableService>,
         ) -> Result<LanguageConnection<K>, ryo_language::FixedNamesError>,
     {
         let connection = provider(
             self.kit.clone(),
             self.workers.dictionaries.clone(),
-            &mut ProviderRegistrar,
+            &mut ProviderRegistrar(ryo_language::SymbolTableService),
         )?;
         self.push_connection(connection)
     }
@@ -116,10 +116,14 @@ impl<K: Instruments> LanguageRegistrations<K> {
         P: ProjectEngine + 'static,
     {
         let workers = make_factory(self.kit.clone());
-        let numbered =
-            NumberedWalk::new(workers, self.workers.dictionaries.clone(), self.kit.clone())?;
+        let mut registrar = ProviderRegistrar(ryo_language::SymbolTableService);
+        let numbered = NumberedWalk::new(
+            workers,
+            self.workers.dictionaries.clone(),
+            &registrar,
+            self.kit.clone(),
+        )?;
         let project = make_project(self.kit.clone());
-        let mut registrar = ProviderRegistrar;
         let pending = ryo_language::factory::new(&mut registrar, name, build, numbered, project);
         self.push_connection(ryo_language::RegistrationServicePort::register(pending))
     }

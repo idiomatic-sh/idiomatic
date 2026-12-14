@@ -46,7 +46,7 @@ fn provider() -> Result<LanguageConnection<QuietKit>, ryo_language::FixedNamesEr
         QuietKit,
         files,
         dictionaries,
-        &mut ryo_language::OrdinaryRegistration,
+        &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
     )
 }
 

@@ -549,6 +549,7 @@ impl ExtLanguagePort {
         let walk = NumberedWalk::new(
             ExtWalkFactory,
             ryo_symbols::DictionaryFactory::new(Off),
+            &ryo_language::OrdinaryRegistration(SymbolTableService),
             Off,
         )
         .expect("ext walk links");
@@ -766,7 +767,9 @@ type FullProjectPopulation = ProjectPopulation<
 type FullRun = RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off>;
 
 pub(crate) struct FullOpeners {
-    walk: Arc<NumberedWalk<ExtWalkFactory, Off, ryo_symbols::DictionaryFactory<Off>>>,
+    walk: Arc<
+        NumberedWalk<ExtWalkFactory, Off, ryo_symbols::DictionaryFactory<Off>, SymbolTableService>,
+    >,
 }
 
 impl FullOpeners {
@@ -776,6 +779,7 @@ impl FullOpeners {
                 NumberedWalk::new(
                     ExtWalkFactory,
                     ryo_symbols::DictionaryFactory::new(Off),
+                    &ryo_language::OrdinaryRegistration(SymbolTableService),
                     Off,
                 )
                 .expect("ext walk links"),
@@ -786,8 +790,13 @@ impl FullOpeners {
 
 impl WholeFileOpeners for FullOpeners {
     type Instruments = Off;
-    type Reader<'s> =
-        ryo_language::TypedWalkReader<'s, ExtWalkFactory, Off, ryo_symbols::DictionaryFactory<Off>>;
+    type Reader<'s> = ryo_language::TypedWalkReader<
+        's,
+        ExtWalkFactory,
+        Off,
+        ryo_symbols::DictionaryFactory<Off>,
+        SymbolTableService,
+    >;
 
     fn open(&self, _: LanguageNumber) -> Self::Reader<'_> {
         self.walk.open_typed()

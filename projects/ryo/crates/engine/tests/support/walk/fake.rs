@@ -366,13 +366,14 @@ pub(crate) fn demo_connection<I>(name: &str, kit: I) -> LanguageConnection<I>
 where
     I: Instruments,
 {
+    let mut registrar = ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService);
     let walk = NumberedWalk::new(
         DemoWalkFactory(kit.clone()),
         ryo_symbols::DictionaryFactory::new(kit.clone()),
+        &registrar,
         kit,
     )
     .expect("demo walk links");
-    let mut registrar = ryo_language::OrdinaryRegistration;
     let pending = ryo_language::factory::new(
         &mut registrar,
         LanguageName::from(name.to_owned()),

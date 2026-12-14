@@ -58,7 +58,7 @@ impl<I: Instruments> ryo_language::WalkFactoryServicePort for ScanWalkFactory<I>
 
 /// The replay fixtures include the cost of opening a fresh typed walk per captured file.
 struct FreshReaderPerFile<'s, I: Instruments>(
-    &'s NumberedWalk<ScanWalkFactory<I>, I, ryo_symbols::DictionaryFactory<I>>,
+    &'s NumberedWalk<ScanWalkFactory<I>, I, ryo_symbols::DictionaryFactory<I>, SymbolTableService>,
 );
 impl<I: Instruments> ryo_language::TypedReader for FreshReaderPerFile<'_, I> {
     type Instruments = I;
@@ -74,7 +74,7 @@ impl<I: Instruments> ryo_language::TypedReader for FreshReaderPerFile<'_, I> {
 }
 /// Opener creating a [`FreshReaderPerFile`] backed by [`NumberedWalk`].
 struct ScanOpeners<I: Instruments>(
-    Arc<NumberedWalk<ScanWalkFactory<I>, I, ryo_symbols::DictionaryFactory<I>>>,
+    Arc<NumberedWalk<ScanWalkFactory<I>, I, ryo_symbols::DictionaryFactory<I>, SymbolTableService>>,
 );
 impl<I: Instruments> WholeFileOpeners for ScanOpeners<I> {
     type Instruments = I;
@@ -208,6 +208,7 @@ where
         NumberedWalk::new(
             ScanWalkFactory(Arc::clone(&shared_map), kit.clone()),
             ryo_symbols::DictionaryFactory::new(kit.clone()),
+            &ryo_language::OrdinaryRegistration(SymbolTableService),
             kit.clone(),
         )
         .map_err(|err| ReplayError::new(err.to_string()))?,
@@ -215,6 +216,7 @@ where
     let conn_walk = NumberedWalk::new(
         ScanWalkFactory(shared_map, kit.clone()),
         ryo_symbols::DictionaryFactory::new(kit.clone()),
+        &ryo_language::OrdinaryRegistration(SymbolTableService),
         kit.clone(),
     )
     .map_err(|err| ReplayError::new(err.to_string()))?;

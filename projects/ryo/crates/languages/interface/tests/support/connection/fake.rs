@@ -565,6 +565,7 @@ pub(crate) fn linked_grammars<const SINGLE: bool>(
         project: ConnProject,
         dictionaries: DictionaryFactory::new(kit.clone()),
         instruments: kit.clone(),
+        register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
     )
     .map_err(|error| ReplayError::new(error.to_string()))?;
     let mut languages = vec![numbered];
@@ -575,6 +576,7 @@ pub(crate) fn linked_grammars<const SINGLE: bool>(
             project: ConnProject,
             dictionaries: DictionaryFactory::new(kit.clone()),
             instruments: kit.clone(),
+            register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;
         languages.push(connection);
@@ -611,7 +613,12 @@ pub(crate) fn grammar_lines(actual: ryo_relations::KindVocabularies) -> Vec<Stri
 pub(crate) type Registration = (
     LanguageName,
     LanguageBuild,
-    NumberedWalk<ConnFactory<ComponentKit>, ComponentKit, DictionaryFactory<ComponentKit>>,
+    NumberedWalk<
+        ConnFactory<ComponentKit>,
+        ComponentKit,
+        DictionaryFactory<ComponentKit>,
+        ryo_language::SymbolTableService,
+    >,
     LinkedProject<ConnProject, ComponentKit>,
 );
 
@@ -627,8 +634,13 @@ pub(crate) fn registration(
         return Err(ReplayError::new("expected registration name and build"));
     };
     let factory = ConnFactory(kit.clone());
-    let walk = NumberedWalk::new(factory, DictionaryFactory::new(kit.clone()), kit.clone())
-        .map_err(|error| ReplayError::new(error.to_string()))?;
+    let walk = NumberedWalk::new(
+        factory,
+        DictionaryFactory::new(kit.clone()),
+        &ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
+        kit.clone(),
+    )
+    .map_err(|error| ReplayError::new(error.to_string()))?;
     let project = LinkedProject::new(ConnProject, kit);
     let expected = str::from_utf8(capture.file("connection.txt")?)
         .map_err(|error| ReplayError::new(error.to_string()))?

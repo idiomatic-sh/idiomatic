@@ -396,8 +396,13 @@ fn a_second_files_fill_allocates_no_column() {
     }
     let _profiler = dhat::Profiler::builder().testing().build();
 
-    let numbered = NumberedWalk::new(|| PooledFillWalk, DictionaryFactory::new(Off), Off)
-        .expect("pooled fill walk links");
+    let numbered = NumberedWalk::new(
+        || PooledFillWalk,
+        DictionaryFactory::new(Off),
+        &ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
+        Off,
+    )
+    .expect("pooled fill walk links");
     let (mut reader, mut store) = (numbered.open_typed(), open_worker(Off));
     let fn_shape = store.prepare(&catalog_shape(Relation::Function));
     let link_shape = store.prepare(&catalog_shape(Relation::TokenLink));

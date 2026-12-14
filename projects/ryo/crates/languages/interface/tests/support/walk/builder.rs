@@ -190,6 +190,7 @@ impl ReplayCase<RecordingKit> for ParseMemoryReplay {
             project: ConnProject,
             dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
             instruments: kit.clone(),
+            register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
         )
         .map_err(|err| ReplayError::new(err.to_string()))?;
         let expected = std::str::from_utf8(capture.file("report.txt.capture")?)
@@ -285,6 +286,7 @@ impl ReplayCase<RecordingKit> for ScratchReplay {
             project: ConnProject,
             dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
             instruments: kit.clone(),
+            register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
         )
         .map_err(|err| ReplayError::new(err.to_string()))?;
         let expected = std::str::from_utf8(capture.file("report.txt.capture")?)

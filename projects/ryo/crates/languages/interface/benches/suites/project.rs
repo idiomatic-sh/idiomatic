@@ -515,6 +515,7 @@ impl EntryInput {
             project:BenchProject{manifests:fixture.manifests},
             dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
             instruments:kit.clone(),
+            register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;
         let port = LanguagePortService::new(Languages(vec![connection]), kit);
@@ -568,6 +569,7 @@ impl ReplayCase<RecordingKit> for DeliveryReplay {
             project:crate::connection_fake::ConnProject,
             dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
             instruments:kit.clone(),
+            register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;
         let port = LanguagePortService::new(Languages(vec![connection]), kit);

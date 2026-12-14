@@ -14,10 +14,13 @@ use ryo_symbols::{Dictionary, FrozenDictionary};
 
 /// Request a connection that can be placed in the ordinary language registry.
 #[derive(Clone, Copy, Debug)]
-pub struct OrdinaryRegistration;
+pub struct OrdinaryRegistration<S>(
+    /// Symbol policy selected by the caller for each registered language.
+    pub S,
+);
 
 /// Wraps a `WalkProviderServicePort` and measuring kit as the `WalkEngine` the engine drives.
-pub struct NumberedWalk<W, I, D>
+pub struct NumberedWalk<W, I, D, S>
 where
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     I: Instruments,
@@ -26,6 +29,8 @@ where
     pub(super) workers: W,
     /// Registration instance used exclusively for metadata.
     pub(super) walk: W::Worker,
+    /// Shared spelling policy supplied at registration.
+    pub(super) table: S,
     /// Factory for per-worker dictionaries.
     pub(super) dictionaries: D,
     /// Grammar and fixed names validated once before the language was published.
@@ -36,7 +41,7 @@ where
     pub(super) instruments: I,
 }
 
-impl<W, I, D> fmt::Debug for NumberedWalk<W, I, D>
+impl<W, I, D, S> fmt::Debug for NumberedWalk<W, I, D, S>
 where
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     I: Instruments,
@@ -48,19 +53,19 @@ where
 }
 
 /// Per-worker reader opened from `NumberedWalk`, reusing scratch and per-file dictionaries.
-pub struct TypedWalkReader<'a, W, I, D>
+pub struct TypedWalkReader<'a, W, I, D, S: crate::SymbolTable>
 where
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     I: Instruments,
 {
     /// Owning numbered walk sharing vocabulary, frozen base, and instruments.
-    pub(super) walk: &'a NumberedWalk<W, I, D>,
+    pub(super) walk: &'a NumberedWalk<W, I, D, S>,
     /// Per-reader parser or the reason this factory produced an incompatible worker.
     pub(super) worker: Result<W::Worker, WalkError>,
     /// Reusable language scratch allocated once per worker.
     pub(super) scratch: <W::Worker as WalkProviderServicePort>::Scratch,
     /// Spelling policy and recorder retained across all files on this worker.
-    pub(super) tokens: <NumberedWalk<W, I, D> as TokenWordWorkers>::Collector<'a>,
+    pub(super) tokens: <NumberedWalk<W, I, D, S> as TokenWordWorkers>::Collector<'a>,
     /// Reusable token-word buffer populated when `WordRequest::Wanted` is requested.
     pub(super) words: Vec<Symbol>,
     /// Per-file dictionary layer for catalog fills and concrete renders.
@@ -71,7 +76,7 @@ where
     pub(super) notes: Bytes,
 }
 
-impl<W, I, D> fmt::Debug for TypedWalkReader<'_, W, I, D>
+impl<W, I, D, S: crate::SymbolTable> fmt::Debug for TypedWalkReader<'_, W, I, D, S>
 where
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     I: Instruments,

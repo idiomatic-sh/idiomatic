@@ -278,6 +278,7 @@ where
         project: NoProject,
         dictionaries: crate::DictionaryFactory::new(instruments.clone()),
         instruments: instruments,
+        register: &mut crate::OrdinaryRegistration(crate::SymbolTableService),
     )
     .expect("fake walk must link cleanly")
 }
