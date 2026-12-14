@@ -7,8 +7,7 @@ use crate::domain::extras::types::Extra;
 use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::file_view::types::{PassState, TypeScriptFile, TypeScriptWalkFile};
 use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS, UNKNOWN_REASONS};
-use crate::domain::model::interface::Model as _;
-use crate::domain::model::service::ModelService;
+use crate::domain::model::interface::ModelServicePort;
 use crate::domain::model::types::ReadIndexes;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
@@ -83,12 +82,14 @@ pub(crate) struct WalkNotes<N, F> {
 
 /// Collaborators injected into the TypeScript walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, E, N, I, L, F, R, K, T>
+pub(crate) struct WalkPorts<S, E, N, I, L, F, R, K, T, M>
 where
     I: Instruments,
 {
     /// Names in the selected syntax adapter's field-code order, including slot zero.
     pub(crate) fields: K,
+    /// Manages the indexes for this worker.
+    pub(crate) indexes: M,
     /// Relation readers bound when the worker opens.
     pub(crate) fills: R,
     /// Native file recognition, bound at provider construction.
@@ -164,8 +165,11 @@ pub(crate) fn clear_and_shrink_walk_buffers(buffers: &mut WalkBuffers) {
 }
 
 /// Reusable per-worker scratch kept across files so repeated walks do not reallocate buffers.
-#[derive(Debug, Default)]
-pub(crate) struct TypeScriptScratch<P = ()> {
+#[derive(Debug)]
+pub(crate) struct TypeScriptScratch<P, M> {
+    /// The engine creates scratch through `Default`. Keep the active worker's
+    /// reset handle until the engine calls `reset_after_file`.
+    reset: Option<M>,
     /// Per-file lazy indexes (bindings, expression shapes, line starts, word assembly buffer).
     pub(crate) model: ReadIndexes,
     /// Per-file syntax-adapter buffers (lazy semantics/flow/patterns, decoded tokens, sibling stacks).
@@ -174,9 +178,22 @@ pub(crate) struct TypeScriptScratch<P = ()> {
     pub(crate) syntax: P,
 }
 
-impl<P: WalkScratch> WalkScratch for TypeScriptScratch<P> {
+impl<P: Default, M> Default for TypeScriptScratch<P, M> {
+    fn default() -> Self {
+        Self {
+            reset: None,
+            model: ReadIndexes::default(),
+            walk: WalkBuffers::default(),
+            syntax: P::default(),
+        }
+    }
+}
+
+impl<P: WalkScratch, M: ModelServicePort> WalkScratch for TypeScriptScratch<P, M> {
     fn reset_after_file(&mut self) {
-        ModelService.clear(&mut self.model);
+        if let Some(indexes) = self.reset.take() {
+            indexes.clear(&mut self.model);
+        }
         clear_and_shrink_walk_buffers(&mut self.walk);
         self.syntax.reset_after_file();
     }
@@ -197,20 +214,21 @@ impl<P> WalkProviderService<P> {
 }
 
 /// Walk provider for TypeScript.
-impl<S, E, N, I, L, F, R, K, T> WalkProviderServicePort
-    for WalkProviderService<WalkPorts<S, E, N, I, L, F, R, K, T>>
+impl<S, E, N, I, L, F, R, K, T, M> WalkProviderServicePort
+    for WalkProviderService<WalkPorts<S, E, N, I, L, F, R, K, T, M>>
 where
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,
     E: EmbeddedReaders,
     R: FillsServicePort<I>,
     T: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
+    M: ModelServicePort<Instruments = I>,
     K: FieldsServicePort + Send + Sync + 'static,
     N: NotesPort + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
 {
-    type Scratch = TypeScriptScratch<S::Scratch>;
+    type Scratch = TypeScriptScratch<S::Scratch, M>;
     type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<'a, 'tree, Self, V>;
 
@@ -381,19 +399,20 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, E, N, I, L, F, R, K, T, V> WalkUseCase
-    for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, E, N, I, L, F, R, K, T>>, V>
+impl<S, E, N, I, L, F, R, K, T, M, V> WalkUseCase
+    for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, E, N, I, L, F, R, K, T, M>>, V>
 where
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,
     E: EmbeddedReaders,
     R: FillsServicePort<I>,
     T: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
+    M: ModelServicePort<Instruments = I>,
     K: FieldsServicePort + Send + Sync + 'static,
     N: NotesPort + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
-    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, E, N, I, L, F, R, K, T>>>,
+    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, E, N, I, L, F, R, K, T, M>>>,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;
@@ -461,7 +480,8 @@ where
                 value: elements.into(),
             }],
         );
-        ModelService.clear(&mut scratch.model);
+        provider.ports.indexes.clear(&mut scratch.model);
+        scratch.reset = Some(provider.ports.indexes.clone());
         {
             let mut file = TypeScriptWalkFile {
                 table,
@@ -636,14 +656,15 @@ fn vocabulary_of(kinds: ryo_language::WalkKinds, fields: FieldNames) -> WalkVoca
     }
 }
 
-impl<S, E, N, I, L, F, R, K, T> Fillers
-    for WalkProviderService<WalkPorts<S, E, N, I, L, F, R, K, T>>
+impl<S, E, N, I, L, F, R, K, T, M> Fillers
+    for WalkProviderService<WalkPorts<S, E, N, I, L, F, R, K, T, M>>
 where
     L: Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,
     E: EmbeddedReaders,
     R: FillsServicePort<I>,
     T: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
+    M: ModelServicePort<Instruments = I>,
     K: FieldsServicePort + Send + Sync + 'static,
     N: NotesPort + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,

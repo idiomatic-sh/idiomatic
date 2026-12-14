@@ -636,9 +636,14 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
     };
     let walk = super::factory::new(WalkPorts {
         fields: crate::domain::fields::factory::new(QuietKit),
+        indexes: crate::domain::model::factory::new(QuietKit, ryo_language::KeysService),
         fills: super::readers::fills::factory::new(
             QuietKit,
-            crate::factory::relation_readers(&QuietKit, crate::factory::tree_readers(QuietKit)),
+            crate::factory::relation_readers(
+                &QuietKit,
+                crate::factory::tree_readers(QuietKit),
+                crate::domain::model::factory::new(QuietKit, ryo_language::KeysService),
+            ),
         ),
         views: crate::domain::file_view::factory::new(QuietKit),
         language: crate::domain::language::factory::new(QuietKit),

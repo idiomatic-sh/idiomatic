@@ -79,8 +79,17 @@ fn succeeds() {
         views.clone(),
         syntax.clone(),
         names.clone(),
+        crate::domain::model::factory::new(QuietKit, ryo_language::KeysService),
+        ryo_language::KeysService,
     ));
-    let service = super::factory::new(QuietKit, views, syntax, names);
+    let service = super::factory::new(
+        QuietKit,
+        views,
+        syntax,
+        names,
+        crate::domain::model::factory::new(QuietKit, ryo_language::KeysService),
+        ryo_language::KeysService,
+    );
     run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }
 

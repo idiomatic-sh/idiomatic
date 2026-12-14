@@ -4,6 +4,7 @@
 pub(crate) fn new<I>(
     instruments: I,
     views: impl crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
+    model: impl crate::domain::model::interface::ModelServicePort<Instruments = I>,
 ) -> impl for<'f> ryo_language::FillItem<
     Instruments = I,
     Relation = ryo_language::SourceLocation,
@@ -14,5 +15,5 @@ pub(crate) fn new<I>(
 where
     I: ryo_language::Instruments,
 {
-    super::item::SourceLocationItem::new(instruments, views)
+    super::item::SourceLocationItem::new(instruments, views, model)
 }

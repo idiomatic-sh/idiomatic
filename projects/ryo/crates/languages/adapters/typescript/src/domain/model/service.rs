@@ -1,8 +1,8 @@
-//! Implementation of `Model`: clears reusable per-file indexes while shrinking oversized buffers.
+//! Implementation of `ModelServicePort`: clears reusable per-file indexes while shrinking oversized buffers.
 
-use super::interface::Model;
+use super::interface::ModelServicePort;
 use super::types::{IndexState, ReadIndexes, ShapeTable};
-use ryo_language::{Keys as _, KeysService, Offset, RetainedKeyIndex};
+use ryo_language::{Keys, Offset, RetainedKeyIndex};
 
 /// Soft capacity retained in `BindingIndex::names` and `ReadIndexes::lines` between files.
 const SOFT_CAP_NAMES_AND_LINES: usize = 4_096;
@@ -13,19 +13,31 @@ const SOFT_CAP_SHAPE_CLASSES: usize = 16_384;
 /// Soft byte capacity retained in `ReadIndexes::word_buf` between files (`4 KiB`).
 const SOFT_CAP_WORD_BUF_BYTES: usize = 4_096;
 
-/// Stateless service implementing `Model`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ModelService;
+/// Maintains reusable file indexes for one worker.
+#[derive(Clone, Debug)]
+pub(super) struct ModelService<I, K> {
+    /// Recorder supplied by the worker.
+    instruments: I,
+    /// Structural key operations.
+    keys: K,
+}
 
-impl Model for ModelService {
-    type Lines<'i, I: ryo_language::Instruments + 'i> = super::types::LineIndexer<'i, I>;
-    fn line_index<'i, I>(&self, instruments: &'i I) -> Self::Lines<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::LineIndexer { instruments }
+impl<I, K> ModelService<I, K>
+where
+    I: ryo_language::Instruments,
+{
+    /// Bind the worker dependencies.
+    pub(super) const fn new(instruments: I, keys: K) -> Self {
+        Self { instruments, keys }
     }
+}
 
+impl<I, K> ModelServicePort for ModelService<I, K>
+where
+    I: ryo_language::Instruments,
+    K: Keys + Clone + Send + Sync + 'static,
+{
+    type Instruments = I;
     fn clear(&self, indexes: &mut ReadIndexes) {
         let bindings = indexes.bindings.get_mut();
         bindings.names.clear();
@@ -49,7 +61,7 @@ impl Model for ModelService {
             shapes.classes.shrink_to(SOFT_CAP_SHAPE_CLASSES);
             shapes.index = RetainedKeyIndex::default();
         } else {
-            KeysService.clear_keys(&mut shapes.index);
+            self.keys.clear_keys(&mut shapes.index);
         }
     }
 
@@ -59,11 +71,6 @@ impl Model for ModelService {
             lines.shrink_to(SOFT_CAP_NAMES_AND_LINES);
         }
     }
-}
-
-impl<I: ryo_language::Instruments> super::interface::IndexLines
-    for super::types::LineIndexer<'_, I>
-{
     fn line_starts(&self, source: ryo_language::ByteSlice<'_>, starts: &mut Vec<Offset>) {
         let mark = self
             .instruments

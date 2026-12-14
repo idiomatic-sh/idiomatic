@@ -2,25 +2,30 @@
 
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
-use crate::domain::model::interface::{IndexLines as _, Model as _};
-use crate::domain::model::service::ModelService;
+use crate::domain::model::interface::ModelServicePort;
 use ryo_language::{
     Dictionary, FillItem, Instruments, Integer, Offset, Position, RelationsItem, Rows,
     TreeRead as _,
 };
 
 /// Fills the `source-location` rows of one TypeScript file from its file tree.
-pub(super) struct SourceLocationItem<I, V> {
+pub(super) struct SourceLocationItem<I, V, M> {
     /// Recorder selected by the worker.
     instruments: I,
     /// Worker-bound file view operations.
     views: V,
+    /// Worker-owned index manager.
+    model: M,
 }
 
-impl<I, V> SourceLocationItem<I, V> {
+impl<I, V, M> SourceLocationItem<I, V, M> {
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I, views: V) -> Self {
-        Self { instruments, views }
+    pub(super) const fn new(instruments: I, views: V, model: M) -> Self {
+        Self {
+            instruments,
+            views,
+            model,
+        }
     }
 }
 
@@ -46,9 +51,10 @@ fn place(starts: &[Offset], offset: Offset) -> LineColumn {
     }
 }
 
-impl<I, V> FillItem for SourceLocationItem<I, V>
+impl<I, V, M> FillItem for SourceLocationItem<I, V, M>
 where
     I: Instruments,
+    M: ModelServicePort<Instruments = I>,
     V: FileViewServicePort<Instruments = I>,
 {
     type Instruments = I;
@@ -66,7 +72,7 @@ where
             type Row = <ryo_language::SourceLocation as RelationsItem>::Row;
             let bytes = <&[u8]>::from(file.source);
             let mut starts = file.model.lines.borrow_mut();
-            ModelService.line_index(kit).line_starts(file.source, &mut starts);
+            self.model.line_starts(file.source, &mut starts);
             let count = u32::try_from(usize::from(file.table.element_count())).unwrap_or(u32::MAX);
             for id in (0..count).map(Position::from) {
                 let span = self.views.span_at(file, id);
@@ -114,7 +120,7 @@ where
                     });
                 }
             }
-            ModelService.release_lines(&mut starts);
+            self.model.release_lines(&mut starts);
         }
     }
 }

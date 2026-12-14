@@ -107,12 +107,14 @@ where
 }
 
 /// Bind the readers shared by every file visited on this worker.
-pub(crate) fn relation_readers<I, V, S>(
+pub(crate) fn relation_readers<I, V, S, M>(
     instruments: &I,
     (views, syntax): (V, S),
-) -> impl RelationReadersServicePort<I> + use<I, V, S>
+    model: M,
+) -> impl RelationReadersServicePort<I> + use<I, V, S, M>
 where
     I: Instruments,
+    M: crate::domain::model::interface::ModelServicePort<Instruments = I>,
     V: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
     S: crate::domain::syntax_reading::interface::SyntaxReadingServicePort<Instruments = I>,
 {
@@ -128,7 +130,14 @@ where
     let arguments = domain::call_argument_reader::factory::new(kit(), view(), tree(), facts());
     let imports = domain::imports::factory::new(kit(), view(), tree(), facts(), scopes.clone());
     let prologues = domain::prologues::factory::new(kit(), view(), tree(), facts());
-    let shapes = domain::expression_shapes::factory::new(kit(), view(), tree(), facts());
+    let shapes = domain::expression_shapes::factory::new(
+        kit(),
+        view(),
+        tree(),
+        facts(),
+        model.clone(),
+        ryo_language::KeysService,
+    );
     let decorations = domain::decorations::factory::new(kit(), view(), tree(), facts());
     let visibilities = domain::visibilities::factory::new(kit(), view(), tree(), facts());
     let resolutions =
@@ -184,7 +193,7 @@ where
         pattern_syntax: rows::pattern_syntax::factory::new(kit(), patterns.clone()),
         pattern_child: rows::pattern_child::factory::new(kit(), patterns.clone()),
         pattern_parse: rows::pattern_parse::factory::new(kit(), patterns),
-        source_location: rows::source_location::factory::new(kit(), views),
+        source_location: rows::source_location::factory::new(kit(), views, model),
     }
 }
 
@@ -200,11 +209,18 @@ fn build_worker<I>(
 where
     I: Instruments,
 {
+    let indexes =
+        crate::domain::model::factory::new(instruments.clone(), ryo_language::KeysService);
     crate::inbound::use_cases::walk::factory::new(WalkPorts {
         fields: crate::domain::fields::factory::new(instruments.clone()),
+        indexes: indexes.clone(),
         fills: fills::factory::new(
             instruments.clone(),
-            relation_readers(&instruments, (views.clone(), syntax_reader.clone())),
+            relation_readers(
+                &instruments,
+                (views.clone(), syntax_reader.clone()),
+                indexes,
+            ),
         ),
         language,
         views,

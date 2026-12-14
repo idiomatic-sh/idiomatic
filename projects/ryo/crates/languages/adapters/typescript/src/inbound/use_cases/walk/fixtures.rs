@@ -57,11 +57,16 @@ pub(crate) fn fake_walk()
 -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = WalkQuietInstruments> {
     super::factory::new(WalkPorts {
         fields: SelectedFields,
+        indexes: crate::domain::model::factory::new(
+            WalkQuietInstruments,
+            ryo_language::KeysService,
+        ),
         fills: super::readers::fills::factory::new(
             WalkQuietInstruments,
             crate::factory::relation_readers(
                 &WalkQuietInstruments,
                 crate::factory::tree_readers(WalkQuietInstruments),
+                crate::domain::model::factory::new(WalkQuietInstruments, ryo_language::KeysService),
             ),
         ),
         language: crate::domain::language::factory::new(WalkQuietInstruments),

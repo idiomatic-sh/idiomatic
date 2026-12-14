@@ -5,8 +5,7 @@ use super::types::{KeyCompleteness, ShapeKeyBuffer};
 use crate::domain::fields::constants::PARENTHESES;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
-use crate::domain::model::interface::Model as _;
-use crate::domain::model::service::ModelService;
+use crate::domain::model::interface::ModelServicePort;
 use crate::domain::name_facts::interface::NameFactsServicePort;
 use crate::domain::syntax::constants::SHAPES_INCOMPLETE;
 use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_VALUE};
@@ -18,11 +17,11 @@ use ryo_language::{
     Count, KeyBatch, KeyBatchService, KeyBatches as _, KeyStep, Missing, ReportText, TreeRead as _,
     TreeText as _,
 };
-use ryo_language::{KeyWordPush, Keys as _, KeysService, NO_FIELD, NameText, Position, ShapeWord};
+use ryo_language::{KeyWordPush, Keys, NO_FIELD, NameText, Position, ShapeWord};
 
 /// Reads expression shapes with the dependencies selected for this worker.
 #[derive(Clone, Debug)]
-pub(super) struct ExpressionShapesService<I, V, S, N> {
+pub(super) struct ExpressionShapesService<I, V, S, N, M, K> {
     /// Recorder selected when constructing the worker.
     instruments: I,
     /// Worker-bound file view operations.
@@ -31,27 +30,33 @@ pub(super) struct ExpressionShapesService<I, V, S, N> {
     syntax: S,
     /// Worker-bound name facts operations.
     names: N,
+    /// Worker-owned index manager.
+    model: M,
+    /// Selected structural key writer.
+    keys: K,
 }
 
-impl<I, V, S, N> ExpressionShapesService<I, V, S, N>
+impl<I, V, S, N, M, K> ExpressionShapesService<I, V, S, N, M, K>
 where
     I: ryo_language::Instruments,
 {
     /// Bind the worker's inputs without touching file storage.
-    pub(super) const fn new(instruments: I, views: V, syntax: S, names: N) -> Self {
+    pub(super) const fn new(
+        instruments: I,
+        views: V,
+        syntax: S,
+        names: N,
+        model: M,
+        keys: K,
+    ) -> Self {
         Self {
             instruments,
             views,
             syntax,
             names,
+            model,
+            keys,
         }
-    }
-}
-
-/// Appends one shape word into `key`, marking partial completeness if index capacity is reached.
-fn push_word(key: &mut ShapeKeyBuffer<'_>, word: ShapeWord) {
-    if KeysService.push_key_word(key.index, word) == KeyWordPush::IndexPartial {
-        key.completeness = KeyCompleteness::Partial;
     }
 }
 
@@ -66,13 +71,22 @@ fn class_of(key: &ShapeKeyBuffer<'_>, child: Position) -> Option<Position> {
     }
 }
 
-impl<I, V, S, N> ExpressionShapesService<I, V, S, N>
+impl<I, V, S, N, M, K> ExpressionShapesService<I, V, S, N, M, K>
 where
     I: ryo_language::Instruments,
+    K: Keys + Clone + Send + Sync + 'static,
+    M: ModelServicePort<Instruments = I>,
     V: FileViewServicePort<Instruments = I>,
     S: SyntaxReadingServicePort<Instruments = I>,
     N: NameFactsServicePort<Instruments = I>,
 {
+    /// Appends one shape word into `key`, marking partial completeness if index capacity is reached.
+    fn push_word(&self, key: &mut ShapeKeyBuffer<'_>, word: ShapeWord) {
+        if self.keys.push_key_word(key.index, word) == KeyWordPush::IndexPartial {
+            key.completeness = KeyCompleteness::Partial;
+        }
+    }
+
     /// Shape word contributed by a token, or `None` for comments, gaps, parentheses, or redundant numeric digits.
     fn token_word(
         &self,
@@ -104,9 +118,11 @@ where
         }
     }
 }
-impl<I, V, S, N> ExpressionShapesServicePort for ExpressionShapesService<I, V, S, N>
+impl<I, V, S, N, M, K> ExpressionShapesServicePort for ExpressionShapesService<I, V, S, N, M, K>
 where
     I: ryo_language::Instruments,
+    K: Keys + Clone + Send + Sync + 'static,
+    M: ModelServicePort<Instruments = I>,
     V: FileViewServicePort<Instruments = I>,
     S: SyntaxReadingServicePort<Instruments = I>,
     N: NameFactsServicePort<Instruments = I>,
@@ -170,7 +186,7 @@ where
                 },
             );
             if result == KeyBatch::Partial {
-                ModelService.release_shapes(shapes);
+                self.model.release_shapes(shapes);
                 rows.partial(ReportText::from(SHAPES_INCOMPLETE), Missing::Any);
                 break 'projection;
             }
@@ -192,7 +208,7 @@ where
                     span: self.views.span_at(file, expression),
                 });
             }
-            ModelService.release_shapes(shapes);
+            self.model.release_shapes(shapes);
         }
         self.instruments.leave(start, &[]);
     }
@@ -204,12 +220,12 @@ where
         symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
         key: &mut ShapeKeyBuffer<'_>,
     ) -> Option<()> {
-        push_word(key, ShapeWord::Kind(self.syntax.kind_bits(tree, at)));
+        self.push_word(key, ShapeWord::Kind(self.syntax.kind_bits(tree, at)));
         let numeric = self.syntax.property_of(tree, at, NUMERIC_VALUE);
         for property in [NUMERIC_KIND, NUMERIC_VALUE] {
             if let Some(raw) = self.syntax.property_of(tree, at, property) {
                 let text = self.syntax.derived(symbols, raw);
-                push_word(key, ShapeWord::Property { property, text });
+                self.push_word(key, ShapeWord::Property { property, text });
             }
         }
         for child in self.syntax.children(tree, at) {
@@ -223,7 +239,7 @@ where
                     None => continue,
                 },
             };
-            push_word(key, word);
+            self.push_word(key, word);
         }
         Some(())
     }

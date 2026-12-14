@@ -1,9 +1,9 @@
 //! Unit cases for `ModelService`.
 
-use super::interface::Model as _;
-use super::service::ModelService;
-use super::types::{IndexState, ReadIndexes};
+use super::interface::ModelServicePort;
+use super::types::{IndexState, ReadIndexes, ShapeTable};
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::QuietKit;
 use ryo_language::Offset;
 
 /// Scenarios for clearing per-file read indexes.
@@ -42,25 +42,23 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-fn subject(scenario: Scenario) -> bool {
+fn subject(service: &impl ModelServicePort, scenario: Scenario) -> bool {
     match scenario {
         Scenario::IndexLines => {
-            use super::interface::IndexLines as _;
-            let index = ModelService.line_index(&crate::fixtures::contract::QuietKit);
             let mut starts = vec![Offset::from(42_u32)];
-            index.line_starts(
+            service.line_starts(
                 ryo_language::ByteSlice::from("é\r\na\rb\n".as_bytes()),
                 &mut starts,
             );
             let correct = starts == [0_u32, 4, 6, 8].map(Offset::from);
-            index.line_starts(ryo_language::ByteSlice::from(&[][..]), &mut starts);
+            service.line_starts(ryo_language::ByteSlice::from(&[][..]), &mut starts);
             correct && starts == [Offset::from(0_u32)]
         }
         Scenario::ClearRetainsCapacity => {
             let mut indexes = ReadIndexes::default();
             indexes.bindings.get_mut().state = IndexState::Indexed;
             indexes.lines.get_mut().push(Offset::from(42_u32));
-            ModelService.clear(&mut indexes);
+            service.clear(&mut indexes);
             indexes.bindings.get_mut().state == IndexState::Pending
                 && indexes.lines.get_mut().is_empty()
                 && indexes.lines.get_mut().capacity() >= 1
@@ -81,7 +79,7 @@ fn subject(scenario: Scenario) -> bool {
                 .get_mut()
                 .0
                 .push_str(&"x".repeat(32_768_usize));
-            ModelService.clear(&mut indexes);
+            service.clear(&mut indexes);
             let shrunk = indexes.lines.get_mut().capacity() <= 4_096_usize
                 && indexes.shapes.get_mut().classes.capacity() <= 16_384_usize
                 && indexes.word_buf.get_mut().0.capacity() <= 4_096_usize;
@@ -93,5 +91,87 @@ fn subject(scenario: Scenario) -> bool {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    check(&super::factory::new(QuietKit, ryo_language::KeysService));
+    let service = super::factory::new(QuietKit, ryo_language::KeysService);
+    run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
+}
+
+/// Observable postcondition of returning scratch storage to the pool.
+#[derive(Debug)]
+struct Empty;
+
+impl PartialEq<Empty> for ShapeTable {
+    fn eq(&self, _: &Empty) -> bool {
+        self.classes.is_empty() && self.classes.capacity() <= 16_384
+    }
+}
+
+impl PartialEq<Empty> for ReadIndexes {
+    fn eq(&self, _: &Empty) -> bool {
+        let bindings = self.bindings.borrow();
+        let lines = self.lines.borrow();
+        let word = self.word_buf.borrow();
+        bindings.state == IndexState::Pending
+            && bindings.names.is_empty()
+            && *self.shapes.borrow() == Empty
+            && lines.is_empty()
+            && lines.capacity() <= 4096
+            && word.0.is_empty()
+            && word.0.capacity() <= 4096
+    }
+}
+
+/// Check each mutation against independent values after first seeding old state.
+fn check(service: &impl ModelServicePort) {
+    use ryo_language::{InternedKey, Keys as _, KeysService, Position};
+    let mut lines = vec![Offset::from(99_u32)];
+    let offsets = [0_u32, 3, 5].map(Offset::from);
+    assert_ne!(lines, offsets);
+    service.line_starts(
+        ryo_language::ByteSlice::from("a\r\nb\n".as_bytes()),
+        &mut lines,
+    );
+    assert_eq!(lines, offsets);
+
+    let empty = Vec::<Offset>::new();
+    assert_ne!(lines, empty);
+    service.release_lines(&mut lines);
+    assert_eq!(lines, empty);
+
+    let mut shapes = ShapeTable::default();
+    shapes
+        .classes
+        .push(ryo_language::StructuralKeySlot::Skipped);
+    // Intern the same empty key across two files. Each file must get
+    // its own representative, even when its allocation is retained.
+    let old = Position::from(11_u32);
+    let current = Position::from(2_u32);
+    assert_eq!(
+        KeysService.intern_key(&mut shapes.index, old),
+        InternedKey::Representative(old)
+    );
+    assert_eq!(
+        KeysService.intern_key(&mut shapes.index, current),
+        InternedKey::Representative(old)
+    );
+    assert_ne!(shapes, Empty);
+    service.release_shapes(&mut shapes);
+    assert_eq!(shapes, Empty);
+    assert_eq!(
+        KeysService.intern_key(&mut shapes.index, current),
+        InternedKey::Representative(current)
+    );
+
+    let mut indexes = ReadIndexes::default();
+    indexes.bindings.get_mut().state = IndexState::Indexed;
+    indexes.lines.get_mut().push(Offset::from(5_u32));
+    indexes.word_buf.get_mut().0.push('a');
+    indexes
+        .shapes
+        .get_mut()
+        .classes
+        .push(ryo_language::StructuralKeySlot::Skipped);
+    assert_ne!(indexes, Empty);
+    service.clear(&mut indexes);
+    assert_eq!(indexes, Empty);
 }
