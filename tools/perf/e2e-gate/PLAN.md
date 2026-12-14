@@ -27,6 +27,17 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Discover a constructor for each outbound provider adapter · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [d5e98254e](https://github.com/idiomatic-sh/idiomatic/commit/d5e98254e) on [#922](https://github.com/idiomatic-sh/idiomatic/pull/922). Provider-port 0.1.1 owns the shared module and registry. Provider-implementation 0.1.1 owns ordinary constructors, implementations, tests and local data. Language 0.5.45 places the manifest and embedded templates beside their port contracts. Language-crate 0.4.35 checks the whole layout. |
+| Defect | Seven valid TypeScript constructors in the pending migration produced 14 findings. A first fix put a spec for just the factory at the implementation directory. That hid six registry and four schema findings without changing source. Discarded that approach. The new scenario requires both diagnostics to survive when a valid factory is present. A sibling constructor cannot stand in for a missing one. |
+| Review | Opus identified stale placement counts and questioned sibling scopes. The shared port and its specialized sibling contribute different files. Opus reviewed the revised module ownership. The inventory now covers 57 resolved specs. |
+| Local | TM 0.1.7 validated 393 assets. The repository root passed. All six scratch scaffolds preserved 280 files on repeat, including edits to 20 factories. Rendered ordinary, manifest and embedded adapters and rejected a misplaced factory, an unknown file, a wrong registry and a missing schema test in each shape. |
+| Workspace | TM found 10,441 violations (9 net added since #922, 4,810 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 75 findings and added 84. Suppressions moved from 49 to 49. The 75 removals were unplaced-file errors. The new checks found 35 missing manifest declarations, 25 module errors, 13 missing constructors, eight embedded declarations and three registry errors. No registry or schema finding disappeared. |
+| Remote | [#921](https://github.com/idiomatic-sh/idiomatic/actions/runs/49337215545) and [#922](https://github.com/idiomatic-sh/idiomatic/actions/runs/49337431218) started CI. Verify this head separately. |
+
 ### Cargo dependency table depth · 2026-12-14
 
 | Evidence | Result |
