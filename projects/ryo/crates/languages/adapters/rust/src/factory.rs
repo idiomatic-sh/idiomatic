@@ -16,6 +16,7 @@ use crate::domain::references;
 use crate::domain::relations::collections::relations;
 use crate::domain::rust_targets::interface::DiscoverTargets as _;
 use crate::domain::syntax::constants::OPAQUE_MACROS;
+use crate::domain::syntax::types::{OpaqueMacros, ParserScratch};
 use crate::domain::{attribute_paths, imports, resolutions, string_literals, visibilities};
 use crate::domain::{
     bindings::service::BindingWriter, declarations::service::DeclarationWriter,
@@ -35,9 +36,8 @@ use crate::outbound::manifest::factory::toml;
 use crate::outbound::notes::factory::postcard;
 use crate::outbound::pattern_matching::factory::globset;
 use crate::outbound::repository::factory::native;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use crate::outbound::syntax::types::OpaqueMacros;
 use crate::types::RustProjectInputs;
+use ryo_language::walk::interface::SyntaxOutboundPort;
 use ryo_language::{Instruments, RootPath};
 
 /// Structural shape readers for one worker.
@@ -372,7 +372,10 @@ pub(crate) fn worker_with_syntax<I>(
     elements: impl ryo_language::ElementReads + Copy + Send + Sync + 'static,
     cells: impl ryo_language::Cells + Copy + Send + Sync + 'static,
     scopes: impl crate::domain::scopes::interface::Scopes + Copy + Send + Sync + 'static,
-    syntax: impl SyntaxOutboundPort + 'static,
+    (syntax, source_words): (
+        impl SyntaxOutboundPort<I, Scratch = ParserScratch>,
+        ryo_language::SourceWords,
+    ),
 ) -> impl ryo_language::walk::interface::WalkProviderServicePort<
     Instruments = I,
     Scratch = walk::use_case::RustScratch,
@@ -406,6 +409,7 @@ where
         fills: fills::factory::new(instruments.clone(), readers),
         language,
         syntax,
+        source_words,
         notes: WalkNotes {
             facts: note_extractor(instruments.clone()),
             codec: postcard(instruments.clone()),

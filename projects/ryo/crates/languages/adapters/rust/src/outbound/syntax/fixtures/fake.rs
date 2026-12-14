@@ -1,27 +1,61 @@
-//! The fake of the `syntax` port: replays trees written by hand (`script.rs`) into any `Output`.
+//! The fake of the `syntax` port: replays trees written by hand (`script.rs`) into the bound file tree.
 
 use super::script::{Piece, replay_output, text_of};
-use crate::outbound::syntax::interface::Output;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use crate::outbound::syntax::types::SyntaxSource;
-use ryo_language::{SourceWords, WalkError};
+use crate::domain::syntax::types::ParserScratch;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
+use ryo_language::{FileTreeWriter, Instruments, WalkError, WalkRequest};
 
 /// Fake syntax adapter that replays the scripted tree spelling the input.
 #[derive(Clone, Debug)]
 pub(crate) struct SyntaxFake(pub(crate) Vec<Piece>);
 
-impl SyntaxOutboundPort for SyntaxFake {
-    fn source_words(&self) -> SourceWords {
-        SourceWords::Undeclared
-    }
+impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake {
+    type Scratch = ParserScratch;
+    type Reader<'a, 'tree: 'a> = SyntaxFakeReader<'a, 'tree, I>;
+}
 
-    fn read(&self, text: SyntaxSource<'_>, out: &mut impl Output) -> Result<(), WalkError> {
+/// Script and destination for one file.
+pub(crate) struct SyntaxFakeReader<'a, 'tree, I> {
+    /// Available scripted inputs.
+    worker: &'a SyntaxFake,
+    /// Target supplied by the engine.
+    writer: &'a mut FileTreeWriter<'tree, I>,
+    /// Token positions for subsequent field classification.
+    scratch: &'a mut ParserScratch,
+}
+
+impl<'a, 'tree, I>
+    From<(
+        &'a SyntaxFake,
+        &'a mut FileTreeWriter<'tree, I>,
+        &'a mut ParserScratch,
+    )> for SyntaxFakeReader<'a, 'tree, I>
+{
+    fn from(
+        (worker, writer, scratch): (
+            &'a SyntaxFake,
+            &'a mut FileTreeWriter<'tree, I>,
+            &'a mut ParserScratch,
+        ),
+    ) -> Self {
+        Self {
+            worker,
+            writer,
+            scratch,
+        }
+    }
+}
+
+impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
+    fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
+        let text: &[u8] = request.source.into();
         let tree = self
+            .worker
             .0
             .iter()
-            .find(|piece| text_of(piece).as_bytes() == text.0)
+            .find(|piece| text_of(piece).as_bytes() == text)
             .expect("syntax fake needs a script spelling the requested source");
-        replay_output(tree, out);
+        replay_output(tree, self.writer, self.scratch);
         Ok(())
     }
 }

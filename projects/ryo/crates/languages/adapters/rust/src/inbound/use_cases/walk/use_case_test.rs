@@ -13,7 +13,6 @@ use crate::domain::syntax::service::{kind_bits, kinds};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contracts::{walk, walk_with};
-use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
     AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldRequest, FileId,
@@ -277,7 +276,7 @@ fn probe_error_closes_span() -> &'static str {
     let bad = failing_walk_with(kit.clone());
     let result = FillProbe::new(&bad, kit.clone()).fill(
         SourcePath::from("sample.rs"),
-        SyntaxSource(b"fn f() {}"),
+        ByteSlice::from(b"fn f() {}".as_slice()),
         Relation::Function,
         all_columns(Count::from(4_usize)),
     );
@@ -306,7 +305,7 @@ fn probe_demand_columns() -> Result<&'static str, WalkError> {
         };
         let summary = FillProbe::new(&walk_with(kit.clone()), kit.clone()).fill(
             SourcePath::from("sample.rs"),
-            SyntaxSource(b"fn alpha() {}"),
+            ByteSlice::from(b"fn alpha() {}".as_slice()),
             Relation::Function,
             all_columns(Count::from(4_usize)),
         )?;
@@ -330,9 +329,10 @@ fn probe_shape_demand() -> Result<&'static str, WalkError> {
         };
         let summary = FillProbe::new(&walk_with(kit.clone()), kit.clone()).fill(
             SourcePath::from("sample.rs"),
-            SyntaxSource(include_bytes!(
-                "../../../../tests/fixtures/relations/syntax_error/input.rs"
-            )),
+            ByteSlice::from(
+                include_bytes!("../../../../tests/fixtures/relations/syntax_error/input.rs")
+                    .as_slice(),
+            ),
             Relation::ExpressionShape,
             all_columns(Count::from(4_usize)),
         )?;
@@ -355,9 +355,10 @@ fn probe_shape_demand() -> Result<&'static str, WalkError> {
     ] {
         let answer = FillProbe::new(&instance_with_probe, kit.clone()).fill(
             SourcePath::from("sample.rs"),
-            SyntaxSource(include_bytes!(
-                "../../../../tests/fixtures/relations/expression_shape/input.rs"
-            )),
+            ByteSlice::from(
+                include_bytes!("../../../../tests/fixtures/relations/expression_shape/input.rs")
+                    .as_slice(),
+            ),
             relation,
             all_columns(Count::from(4_usize)),
         )?;
@@ -525,7 +526,7 @@ fn probe_selected_view() -> Result<&'static str, WalkError> {
         ),
     ] {
         let path = SourcePath::from("sample.rs");
-        let source = SyntaxSource(b"// heading\nfn sample() { let n = 123; }");
+        let source = ByteSlice::from(b"// heading\nfn sample() { let n = 123; }".as_slice());
         let expected = FillProbe::new(&ordinary, QuietKit).fill(
             path,
             source,
@@ -559,7 +560,7 @@ fn probe_selected_view() -> Result<&'static str, WalkError> {
     assert_eq!(selected.own.load(Ordering::Relaxed), 1);
     assert_eq!(selected.cells.load(Ordering::Relaxed), 12);
     assert_eq!(selected.derived.load(Ordering::Relaxed), 12);
-    let source = SyntaxSource(b"fn sample() {}");
+    let source = ByteSlice::from(b"fn sample() {}".as_slice());
     let columns = Count::from(ryo_language::Scope::columns().len());
     let expected = FillProbe::new(&ordinary, QuietKit).fill(
         path,
@@ -635,7 +636,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         Given::DemandExists => {
             let summary = FillProbe::new(&instance, crate::fixtures::contract::QuietKit).fill(
                 SourcePath::from("sample.rs"),
-                SyntaxSource(b"fn alpha() {}"),
+                ByteSlice::from(b"fn alpha() {}".as_slice()),
                 Relation::Function,
                 Demand::Exists,
             )?;
@@ -661,7 +662,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             drop(
                 FillProbe::new(&bad, crate::fixtures::contract::QuietKit).fill(
                     SourcePath::from("sample.rs"),
-                    SyntaxSource(b"fn f() {}"),
+                    ByteSlice::from(b"fn f() {}".as_slice()),
                     Relation::Function,
                     all_columns(Count::from(4_usize)),
                 )?,

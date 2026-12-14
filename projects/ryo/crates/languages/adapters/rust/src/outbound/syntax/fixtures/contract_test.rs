@@ -1,20 +1,38 @@
 //! The `syntax` port's contract holds an adapter to account: one that makes no elements fails it.
 
 use super::check;
-use crate::outbound::syntax::interface::Output;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use crate::outbound::syntax::types::SyntaxSource;
-use ryo_language::{SourceWords, WalkError};
+use crate::domain::syntax::types::ParserScratch;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
+use ryo_language::{Instruments, WalkError, WalkRequest};
 
 /// An adapter that makes nothing of any source.
 struct Nothing;
 
-impl SyntaxOutboundPort for Nothing {
-    fn source_words(&self) -> SourceWords {
-        SourceWords::Undeclared
-    }
+impl<I: Instruments> SyntaxOutboundPort<I> for Nothing {
+    type Scratch = ParserScratch;
+    type Reader<'a, 'tree: 'a> = Nothing;
+}
 
-    fn read(&self, _text: SyntaxSource<'_>, _out: &mut impl Output) -> Result<(), WalkError> {
+impl<I>
+    From<(
+        &Nothing,
+        &mut ryo_language::FileTreeWriter<'_, I>,
+        &mut ParserScratch,
+    )> for Nothing
+{
+    fn from(
+        _: (
+            &Nothing,
+            &mut ryo_language::FileTreeWriter<'_, I>,
+            &mut ParserScratch,
+        ),
+    ) -> Self {
+        Self
+    }
+}
+
+impl SyntaxReadServicePort for Nothing {
+    fn read(&mut self, _request: &WalkRequest<'_>) -> Result<(), WalkError> {
         Ok(())
     }
 }

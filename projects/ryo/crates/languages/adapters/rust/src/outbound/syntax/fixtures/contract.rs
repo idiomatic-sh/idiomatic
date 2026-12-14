@@ -1,96 +1,46 @@
 //! What every `syntax` adapter must pass: the elements it makes of a source, compared in full with elements written by hand.
 
-use super::super::interface::SyntaxOutboundPort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::OPAQUE_MACROS;
-use crate::domain::syntax::service::kind_of;
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::service::{kind_of, kinds};
+use crate::domain::syntax::types::{Kind, OpaqueMacros, ParserScratch};
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::interface::Output;
-use crate::outbound::syntax::types::{OpaqueMacros, SyntaxSource};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 use ryo_language::{
-    Builders as _, BuildersService, ByteSlice, Decoded as _, DecodedService, DecodedText,
-    ElementReads as _, ElementReadsService, Elements, ExpansionMarks as _, ExpansionMarksService,
-    KindBits, NameText, Offset, Position, PropertyId, ReportText, Symbols, TableBuilder,
+    ByteSlice, Count, FileTree, Instruments, Position, PropertyId, PropertyText, TreeRead as _,
+    TreeText as _, WalkRequest,
 };
-use std::collections::BTreeMap;
 
-/// Minimal `Output` adapter feeding directly into a `TableBuilder` for port contract tests.
-struct TableOutput<'a, 'b> {
-    /// Element table builder under test.
-    elements: &'a mut TableBuilder<'b>,
-    /// Active adopted macro host while replaying expansion arguments.
-    host: Option<Position>,
-    /// Next preorder element position to be written.
-    next: Position,
-    /// Recorded macro expansion call sites by element position.
-    origins: BTreeMap<Position, Position>,
+/// Bind the same writer and parser storage as a worker visit.
+pub(crate) fn parsed<I, S>(adapter: &S, kit: I, source: &[u8]) -> (FileTree<I>, ParserScratch)
+where
+    I: Instruments,
+    S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
+{
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(kit));
+    let mut scratch = ParserScratch::default();
+    {
+        let mut writer = ryo_language::writer(&mut tree, Count::from(kinds().count()));
+        let request = WalkRequest {
+            path: ryo_language::SourcePath::from("sample.rs"),
+            file: ryo_language::FileId::from(0_u32),
+            source: ByteSlice::from(source),
+            fields: ryo_language::FieldRequest::Wanted,
+        };
+        let result = S::Reader::from((adapter, &mut writer, &mut scratch)).read(&request);
+        assert_eq!(result, Ok(()));
+        let built = ryo_language::finished(&mut writer);
+        assert_eq!(built.element_count(), scratch.written);
+    }
+    (tree, scratch)
 }
 
-impl TableOutput<'_, '_> {
-    /// Records expansion origin for the next element and advances `self.next`.
-    fn advance(&mut self) {
-        if let Some(host) = self.host {
-            let _prev: Option<Position> = self.origins.insert(self.next, host);
-        }
-        self.next = Position::from(u32::from(self.next).saturating_add(1_u32));
-    }
-}
-
-impl Output for TableOutput<'_, '_> {
-    fn enter(&mut self, kind: KindBits, start: Offset) {
-        self.advance();
-        BuildersService.enter_node(self.elements, kind, start);
-    }
-
-    fn leave(&mut self, end: Offset) {
-        BuildersService.leave_node(self.elements, end);
-    }
-
-    fn token(&mut self, kind: KindBits, start: Offset, end: Offset, decoded: Option<NameText<'_>>) {
-        self.advance();
-        match decoded {
-            Some(value) => BuildersService.decoded_token(self.elements, kind, start, end, value),
-            None => BuildersService.token(self.elements, kind, start, end),
-        }
-    }
-
-    fn token_decoded_with(
-        &mut self,
-        kind: KindBits,
-        start: Offset,
-        end: Offset,
-        write: impl FnOnce(&mut crate::outbound::syntax::types::TapeTexts) -> ryo_language::Flag,
-    ) {
-        let mut scratch = crate::outbound::syntax::types::TapeTexts::default();
-        let ok = write(&mut scratch);
-        let decoded =
-            (ok == ryo_language::Flag::Raised).then_some(NameText::from(scratch.0.as_str()));
-        self.token(kind, start, end, decoded);
-    }
-
-    fn property(&mut self, key: PropertyId, value: NameText<'_>) {
-        BuildersService.node_property(self.elements, key, value);
-    }
-
-    fn formatted(&mut self, key: PropertyId, value: std::fmt::Arguments<'_>) -> std::fmt::Result {
-        BuildersService.node_property_fmt(self.elements, key, value)
-    }
-
-    fn diagnostic(&mut self, message: ReportText<'_>, start: Offset, end: Offset) {
-        BuildersService.diagnose(self.elements, message, start, end);
-    }
-
-    fn adopt(&mut self, host: Position) {
-        self.host = Some(host);
-        ExpansionMarksService.adopt(self.elements, host);
-    }
-
-    fn release(&mut self) {
-        self.host = None;
-        ExpansionMarksService.release(self.elements);
-    }
+/// Visit all elements in storage order including expansion segments.
+pub(crate) fn positions(tree: &FileTree<impl Instruments>) -> impl Iterator<Item = Position> {
+    (0..u32::try_from(usize::from(tree.element_count())).expect("small fixture"))
+        .map(Position::from)
 }
 
 /// An element of the table: its kind, and the text it spans.
@@ -245,46 +195,40 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Every element `adapter` writes for `source`, in order, with its origin and decoded value.
 #[must_use = "collects every element produced by a syntax adapter for test comparison"]
-pub(crate) fn made_by(adapter: &impl SyntaxOutboundPort, source: &str) -> Vec<Made> {
-    let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
-    let bytes = ByteSlice::from(source.as_bytes());
-    let origins = {
-        let mut builder = BuildersService.table_builder(&mut elements, &mut symbols, bytes);
-        let mut out = TableOutput {
-            elements: &mut builder,
-            host: None,
-            next: Position::from(0_u32),
-            origins: BTreeMap::new(),
-        };
-        let result = adapter.read(SyntaxSource(source.as_bytes()), &mut out);
-        assert_eq!(result, Ok(()));
-        out.origins
-    };
-    let end = u32::from(ElementReadsService.end_of(&elements));
-    (0_u32..end)
-        .map(|raw| {
-            let at = Position::from(raw);
-            let start = usize::try_from(u32::from(ElementReadsService.start_at(&elements, at)))
-                .unwrap_or(source.len());
-            let finish = usize::try_from(u32::from(ElementReadsService.end_at(&elements, at)))
-                .unwrap_or(source.len());
-            let slice = source.get(start..finish).unwrap_or_default();
-            let origin = match origins.get(&at).copied() {
-                Some(host) => {
-                    ElementSource::Expansion(kind_of(ElementReadsService.kind_at(&elements, host)))
-                }
-                None => ElementSource::File,
-            };
-            let value = match DecodedService.decoded_at(&elements, at) {
-                DecodedText::Text(decoded) => {
+pub(crate) fn made_by(
+    adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
+    source: &str,
+) -> Vec<Made> {
+    let (tree, scratch) = parsed(adapter, QuietKit, source.as_bytes());
+    positions(&tree)
+        .map(|at| {
+            let span = tree.span_of(at);
+            let start = usize::try_from(u32::from(span.start)).expect("small sample");
+            let finish = usize::try_from(u32::from(span.end)).expect("small sample");
+            let slice = source.get(start..finish).expect("valid sample span");
+            let origin = tree
+                .embedded_segments()
+                .find(|seg| (seg.root..seg.end).contains(&at))
+                .map_or(ElementSource::File, |seg| {
+                    ElementSource::Expansion(kind_of(tree.kind_of(seg.host)))
+                });
+            let kind = kind_of(tree.kind_of(at));
+            let index = usize::try_from(u32::from(at)).expect("small sample");
+            let mask = scratch.token_bits.get(index / 64).expect("token bitset").0;
+            assert_eq!(
+                mask & (1_u64 << (index % 64)) != 0,
+                matches!(kind, Kind::Token(_))
+            );
+            let value = match tree.property_of(at, PropertyId::from(0_u16)) {
+                PropertyText::Recorded(decoded) => {
                     Decoding::Decoded(Box::leak(<&str>::from(decoded).to_owned().into_boxed_str()))
                 }
-                DecodedText::Unrecorded | DecodedText::NotUtf8 => Decoding::Plain,
+                PropertyText::Unrecorded => Decoding::Plain,
             };
             Made {
                 origin,
                 element: Want {
-                    kind: kind_of(ElementReadsService.kind_at(&elements, at)),
+                    kind,
                     text: Box::leak(slice.to_owned().into_boxed_str()),
                 },
                 value,
@@ -296,7 +240,7 @@ pub(crate) fn made_by(adapter: &impl SyntaxOutboundPort, source: &str) -> Vec<Ma
 /// Runs the syntax port contract against an adapter constructed by `make`.
 pub(crate) fn check<A>(make: impl Fn(OpaqueMacros<'static>) -> A)
 where
-    A: SyntaxOutboundPort,
+    A: SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
 {
     run(CASES, Word::Succeeds, |(source, told)| {
         let opaque = match told {
@@ -306,7 +250,6 @@ where
         let adapter = make(opaque);
         ryo_replay::report::contract_subject(module_path!(), &adapter);
         let built = made_by(&adapter, source);
-        let _words: ryo_language::SourceWords = adapter.source_words();
         Ok(&*Box::leak(built.into_boxed_slice()))
     });
 }

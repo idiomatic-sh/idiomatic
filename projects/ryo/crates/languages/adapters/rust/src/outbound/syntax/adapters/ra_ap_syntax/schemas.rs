@@ -7,7 +7,6 @@ use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::types::SyntaxSource;
 use ra_ap_parser::StrStep;
 use ra_ap_syntax::SyntaxKind;
 use ryo_language::{Count, Offset};
@@ -387,12 +386,13 @@ syntax_kind_map! {
 }
 
 /// The text of `source`, replacing invalid UTF-8 bytes with `UNREADABLE` so byte offsets are preserved.
-pub(super) fn repaired(source: SyntaxSource<'_>) -> Repaired<'_> {
-    if let Ok(text) = std::str::from_utf8(source.0) {
+pub(super) fn repaired(bytes: ryo_language::ByteSlice<'_>) -> Repaired<'_> {
+    let source: &[u8] = bytes.into();
+    if let Ok(text) = std::str::from_utf8(source) {
         return Repaired(Cow::Borrowed(text));
     }
-    let mut text = String::with_capacity(source.0.len());
-    for chunk in source.0.utf8_chunks() {
+    let mut text = String::with_capacity(source.len());
+    for chunk in source.utf8_chunks() {
         text.push_str(chunk.valid());
         text.extend(chunk.invalid().iter().map(|_| UNREADABLE));
     }

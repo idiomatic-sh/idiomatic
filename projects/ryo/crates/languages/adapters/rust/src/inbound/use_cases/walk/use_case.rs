@@ -15,7 +15,7 @@ use ryo_language::{
 
 use crate::domain::fields::types::TokenBitWord;
 use crate::domain::file_view::types::RustFile;
-use crate::domain::language::constants::{COUNT_ELEMENTS, EMPTY_TEXT, SKIPS};
+use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS};
 
 use crate::domain::mention::constants::MENTION;
 use crate::domain::model::interface::Model as _;
@@ -25,26 +25,22 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_SUFFIX, NUMERIC_VALUE};
 use crate::domain::syntax::service::kind_of;
-use crate::domain::syntax::types::{Kind, Leaf};
+use crate::domain::syntax::types::{Kind, Leaf, ParserScratch};
 use crate::domain::tokens::types::Token;
 use crate::outbound::notes::interface::NotesPort;
-use crate::outbound::syntax::interface::Output;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use crate::outbound::syntax::types::{SyntaxSource, TapeTexts};
 use crate::types::RustPoint;
 use ryo_language::author::concepts::builders::service::TableBuilderService;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkScratch, WalkUseCase};
 use ryo_language::{
-    Builders as _, BuildersService, Count, CountName, Elements, EmbeddedMapping, EmbeddedText,
-    ExpansionId, ExpansionMarks as _, Expansions, FieldRequest, FileRelation, FileTree,
-    FileTreeWriter, Flag, Instruments, KindBits, MeasurementCount, NO_FIELD, NameText, Offset,
-    OptionalCapability, ParseConfigurationIdentity, ParsedFile, ParsedVisitServicePort, PointName,
-    Position, ProjectUse, PropertyId, PropertyText, Recognition, Relation, ReportText,
-    SkippedDirectory, SourcePath, SourceWords, SymbolTable as _, SymbolTableService, Symbols,
-    TableBuilder, TreeRead as _, TreeText as _, TreeWrite as _, UnknownName, WalkError,
-    WalkRequest,
+    Builders as _, BuildersService, Count, CountName, Elements, ExpansionId, ExpansionMarks as _,
+    Expansions, FieldRequest, FileRelation, FileTree, FileTreeWriter, Flag, Instruments, KindBits,
+    MeasurementCount, NameText, Offset, OptionalCapability, ParseConfigurationIdentity, ParsedFile,
+    ParsedVisitServicePort, PointName, Position, ProjectUse, PropertyId, PropertyText, Recognition,
+    Relation, ReportText, SkippedDirectory, SourcePath, SourceWords, SymbolTable as _,
+    SymbolTableService, Symbols, TableBuilder, TreeRead as _, TreeText as _, UnknownName,
+    WalkError, WalkRequest,
 };
-use std::fmt::Write as _;
 use strum::EnumCount as _;
 
 /// Worker that retains the caller's ports across files.
@@ -88,10 +84,8 @@ pub(crate) struct RustScratch {
     pub(crate) symbols: Symbols,
     /// What the fillers work out of the file.
     pub(crate) model: ReadIndexes,
-    /// Reusable scratch buffer for decoded string literals and formatted node properties.
-    pub(crate) scratch_text: TapeTexts,
-    /// One bit per written tree element: raised when the element was emitted as a token leaf.
-    pub(crate) token_bits: Vec<TokenBitWord>,
+    /// Parser-owned buffers and token positions for this file.
+    pub(crate) parser: ParserScratch,
     /// Reusable open-node stack used while lazily hydrating `elements` from `FileTree`.
     pub(crate) hydrate_open: Vec<OpenHydrateFrame>,
 }
@@ -116,13 +110,17 @@ impl WalkScratch for RustScratch {
         if self.model.line_starts.capacity() > SOFT_CAP_LINE_STARTS {
             self.model.line_starts.shrink_to(SOFT_CAP_LINE_STARTS);
         }
-        self.scratch_text.0.clear();
-        if self.scratch_text.0.capacity() > SOFT_CAP_SCRATCH_TEXT_BYTES {
-            self.scratch_text.0.shrink_to(SOFT_CAP_SCRATCH_TEXT_BYTES);
+        self.parser.scratch_text.0.clear();
+        if self.parser.scratch_text.0.capacity() > SOFT_CAP_SCRATCH_TEXT_BYTES {
+            self.parser
+                .scratch_text
+                .0
+                .shrink_to(SOFT_CAP_SCRATCH_TEXT_BYTES);
         }
-        self.token_bits.clear();
-        if self.token_bits.capacity() > SOFT_CAP_TOKEN_BITS {
-            self.token_bits.shrink_to(SOFT_CAP_TOKEN_BITS);
+        self.parser.written = Count::default();
+        self.parser.token_bits.clear();
+        if self.parser.token_bits.capacity() > SOFT_CAP_TOKEN_BITS {
+            self.parser.token_bits.shrink_to(SOFT_CAP_TOKEN_BITS);
         }
         self.hydrate_open.clear();
         if self.hydrate_open.capacity() > SOFT_CAP_HYDRATE_OPEN {
@@ -147,118 +145,6 @@ pub(crate) struct WalkFile<'f, P, I> {
     pub(crate) elements_ready: Flag,
     /// Domain view over the walked file's elements, symbols, and reusable indexes.
     pub(crate) view: RustFile<'f>,
-}
-
-/// Writes parser steps directly into `FileTreeWriter`, recording a 1-bit token mask per element
-/// without building an intermediate syntax tape or eager `Elements` table.
-struct DirectSink<'a, 'b, I> {
-    /// Target file tree writer.
-    writer: &'a mut FileTreeWriter<'b, I>,
-    /// Reusable scratch buffer for decoded strings and formatted numeric values.
-    scratch_text: &'a mut TapeTexts,
-    /// Bitset marking token elements by preorder index.
-    token_bits: &'a mut Vec<TokenBitWord>,
-    /// Current adopted macro-call host when writing an expansion, or `None` for the file's tree.
-    host: Option<Position>,
-    /// Current nesting depth inside the active tree or macro argument.
-    depth: Count,
-    /// Next preorder element position to be written.
-    place: Position,
-}
-
-impl<I: Instruments> DirectSink<'_, '_, I> {
-    /// Opens an element in `FileTreeWriter`, embedding under `self.host` when at top level of an
-    /// expansion, and records its token/node bit.
-    fn open(&mut self, kind: KindBits, start: Offset, leaf: Leaf) {
-        if usize::from(self.depth) == 0_usize
-            && let Some(host_pos) = self.host
-        {
-            let _embedded = self.writer.embed(
-                host_pos,
-                EmbeddedText {
-                    text: NameText::from(EMPTY_TEXT),
-                    mapping: EmbeddedMapping::Exact(Offset::from(0_u32)),
-                },
-            );
-        }
-        self.writer.enter_node(kind, NO_FIELD, start);
-        let idx = usize::try_from(u32::from(self.place)).unwrap_or(usize::MAX);
-        let word = idx / 64_usize;
-        if word >= self.token_bits.len() {
-            self.token_bits
-                .resize(word.saturating_add(1_usize), TokenBitWord(0_u64));
-        }
-        if leaf == Leaf::Token
-            && let Some(slot) = self.token_bits.get_mut(word)
-        {
-            slot.0 |= 1_u64 << (idx % 64_usize);
-        }
-        self.place = Position::from(u32::from(self.place).saturating_add(1_u32));
-    }
-}
-
-impl<I: Instruments> Output for DirectSink<'_, '_, I> {
-    fn enter(&mut self, kind: KindBits, start: Offset) {
-        self.open(kind, start, Leaf::Node);
-        self.depth = Count::from(usize::from(self.depth).saturating_add(1_usize));
-    }
-
-    fn leave(&mut self, end: Offset) {
-        self.depth = Count::from(usize::from(self.depth).saturating_sub(1_usize));
-        self.writer.leave_node(end);
-    }
-
-    fn token(&mut self, kind: KindBits, start: Offset, end: Offset, decoded: Option<NameText<'_>>) {
-        self.open(kind, start, Leaf::Token);
-        if let Some(value) = decoded {
-            self.writer.node_property(PropertyId::from(0_u16), value);
-        }
-        self.writer.leave_node(end);
-    }
-
-    fn token_decoded_with(
-        &mut self,
-        kind: KindBits,
-        start: Offset,
-        end: Offset,
-        write: impl FnOnce(&mut TapeTexts) -> Flag,
-    ) {
-        self.scratch_text.0.clear();
-        let ok = write(self.scratch_text);
-        self.open(kind, start, Leaf::Token);
-        if ok == Flag::Raised {
-            self.writer.node_property(
-                PropertyId::from(0_u16),
-                NameText::from(self.scratch_text.0.as_str()),
-            );
-        }
-        self.writer.leave_node(end);
-    }
-
-    fn property(&mut self, key: PropertyId, value: NameText<'_>) {
-        self.writer.node_property(key, value);
-    }
-
-    fn formatted(&mut self, key: PropertyId, value: std::fmt::Arguments<'_>) -> std::fmt::Result {
-        self.scratch_text.0.clear();
-        self.scratch_text.0.write_fmt(value)?;
-        self.writer
-            .node_property(key, NameText::from(self.scratch_text.0.as_str()));
-        Ok(())
-    }
-
-    fn diagnostic(&mut self, message: ReportText<'_>, start: Offset, end: Offset) {
-        self.writer
-            .diagnose(start, end, NameText::from(<&str>::from(message)));
-    }
-
-    fn adopt(&mut self, host: Position) {
-        self.host = Some(host);
-    }
-
-    fn release(&mut self) {
-        self.host = None;
-    }
 }
 
 impl<S, N, I, F, H, M, B, X, V, D, L, A> WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A>
@@ -437,6 +323,8 @@ where
     pub(crate) language: L,
     /// Syntax parser adapter.
     pub(crate) syntax: S,
+    /// Source screening metadata supplied by this parser.
+    pub(crate) source_words: SourceWords,
     /// Per-file project note collaborators, composed once at link time.
     pub(crate) notes: WalkNotes<N, F>,
     /// Measuring kit injected at link time.
@@ -455,7 +343,7 @@ where
     F: crate::domain::fact_extraction::interface::FactExtraction + Send + Sync + 'static,
     H: FillsServicePort<I>,
     M: crate::domain::mention::interface::MentionServicePort + Send + Sync + 'static,
-    S: SyntaxOutboundPort + 'static,
+    S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
     N: NotesPort + 'static,
     I: Instruments,
 {
@@ -576,7 +464,7 @@ where
     }
 
     fn source_words(&self) -> SourceWords {
-        self.ports.syntax.source_words()
+        self.ports.source_words
     }
 
     fn unknown_reasons(&self) -> &'static [UnknownName] {
@@ -642,7 +530,7 @@ where
     F: crate::domain::fact_extraction::interface::FactExtraction + Send + Sync + 'static,
     H: FillsServicePort<I>,
     M: crate::domain::mention::interface::MentionServicePort + Send + Sync + 'static,
-    S: SyntaxOutboundPort + 'static,
+    S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
     N: NotesPort + 'static,
     I: Instruments,
     V: ParsedVisitServicePort<
@@ -653,27 +541,13 @@ where
         let provider = self.provider;
         let tree = &mut *self.tree;
         let scratch = &mut *self.scratch;
-        let bytes: &[u8] = request.source.into();
-        scratch.token_bits.clear();
-        let written_elements: Position;
         {
             let start = provider
                 .ports
                 .instruments
                 .enter(PointName::from(RustPoint::WalkSyntax));
-            let mut direct_sink = DirectSink {
-                writer: tree,
-                scratch_text: &mut scratch.scratch_text,
-                token_bits: &mut scratch.token_bits,
-                host: None,
-                depth: Count::from(0_usize),
-                place: Position::from(0_u32),
-            };
-            let syntax_result = provider
-                .ports
-                .syntax
-                .read(SyntaxSource(bytes), &mut direct_sink);
-            written_elements = direct_sink.place;
+            let syntax_result =
+                S::Reader::from((&provider.ports.syntax, tree, &mut scratch.parser)).read(&request);
             provider.ports.instruments.leave(start, &[]);
             syntax_result?;
         }
@@ -685,14 +559,16 @@ where
             if request.fields == FieldRequest::Wanted {
                 ryo_language::classify_written_fields(
                     tree,
-                    provider.ports.fields.classify(&scratch.token_bits),
+                    provider.ports.fields.classify(&scratch.parser.token_bits),
                 );
             }
             provider.ports.instruments.leave(
                 start,
                 &[MeasurementCount {
                     name: CountName::from(COUNT_ELEMENTS),
-                    value: u64::from(u32::from(written_elements)).into(),
+                    value: u64::try_from(usize::from(scratch.parser.written))
+                        .unwrap_or(u64::MAX)
+                        .into(),
                 }],
             );
         }
@@ -709,7 +585,7 @@ where
         let mut file = WalkFile {
             ports: &provider.ports,
             tree: finished_tree,
-            token_bits: &scratch.token_bits,
+            token_bits: &scratch.parser.token_bits,
             hydrate_open: &mut scratch.hydrate_open,
             elements_ready: Flag::Lowered,
 

@@ -15,14 +15,14 @@ use crate::domain::numeric_literals::types::NumberValue;
 use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_SUFFIX, NUMERIC_VALUE};
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::LexemeText;
-use crate::outbound::syntax::interface::Output;
-use crate::outbound::syntax::types::TapeTexts;
+
+use crate::domain::syntax::types::TapeTexts;
 use ra_ap_parser::{LexedStr, TopEntryPoint};
 use ra_ap_syntax::{Edition, SyntaxKind};
 use rustc_literal_escaper::unescape_str;
 use ryo_language::{
     Count, Decoded as _, DecodedService, Flag, FloatBuffer, KindBits, NameText, Offset, Position,
-    ReportText,
+    PropertyId, ReportText,
 };
 
 /// Emits a string literal token, borrowing directly when no escape or CRLF normalization is
@@ -328,4 +328,45 @@ impl<I: ryo_language::Instruments> SourceStream for RustPasses<I> {
 
         self.instruments.leave(mark, &[]);
     }
+}
+
+/// Sink receiving preorder syntax events from a parser walk.
+pub(in super::super) trait Output {
+    /// Opens a syntax node of `kind` at `start`.
+    fn enter(&mut self, kind: KindBits, start: Offset);
+
+    /// Closes the open syntax node at `end`.
+    fn leave(&mut self, end: Offset);
+
+    /// Emits a token of `kind` over `start..end`, optionally with a parser-decoded value.
+    fn token(&mut self, kind: KindBits, start: Offset, end: Offset, decoded: Option<NameText<'_>>);
+
+    /// Emits a token of `kind` over `start..end`, decoding into a reusable scratch buffer when
+    /// `write` returns `Flag::Raised` and omitting the decoded value when `Flag::Lowered`.
+    fn token_decoded_with(
+        &mut self,
+        kind: KindBits,
+        start: Offset,
+        end: Offset,
+        write: impl FnOnce(&mut TapeTexts) -> Flag,
+    );
+
+    /// Records a scalar string property on the open node.
+    fn property(&mut self, key: PropertyId, value: NameText<'_>);
+
+    /// Formats a scalar property directly onto the open node.
+    ///
+    /// # Errors
+    ///
+    /// Returns any formatting error raised by `value`.
+    fn formatted(&mut self, key: PropertyId, value: std::fmt::Arguments<'_>) -> std::fmt::Result;
+
+    /// Records a parser diagnostic over `start..end`.
+    fn diagnostic(&mut self, message: ReportText<'_>, start: Offset, end: Offset);
+
+    /// Reopens `host` for appended macro expansion trees.
+    fn adopt(&mut self, host: Position);
+
+    /// Closes the current macro adoption block.
+    fn release(&mut self);
 }

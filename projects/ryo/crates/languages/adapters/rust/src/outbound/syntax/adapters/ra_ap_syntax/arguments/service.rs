@@ -7,8 +7,8 @@ use super::super::types::{
     ArgumentGrammar, ArgumentList, Cursor, HeldMacro, MacroArgument, MacroName, NodeChildren,
     RustPasses, RustText, Step, Walker,
 };
-use crate::outbound::syntax::interface::Output;
-use crate::outbound::syntax::types::OpaqueMacros;
+use super::super::writer::service::Output;
+use crate::domain::syntax::types::OpaqueMacros;
 use ra_ap_parser::{LexedStr, PrefixEntryPoint, TopEntryPoint};
 use ra_ap_syntax::{Edition, SyntaxKind};
 use ryo_language::{Count, Flag, Offset};

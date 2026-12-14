@@ -2,7 +2,6 @@
 
 use super::decode::Cell;
 use crate::inbound::use_cases::walk::fixtures::{FillProbe, FillSummary, all_columns};
-use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{CatalogMembership, Count, RelationsItem, SourcePath};
 
@@ -22,7 +21,7 @@ impl<W: WalkProviderServicePort<Instruments = I>, I: ryo_language::Instruments>
         let result = self
             .fill(
                 SourcePath::from(shown),
-                SyntaxSource(source.as_bytes()),
+                ryo_language::ByteSlice::from(source.as_bytes()),
                 Item::relation(),
                 all_columns(count),
             )

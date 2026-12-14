@@ -3,12 +3,13 @@
 
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::ParserScratch;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::interface::Output;
 use ryo_language::{
     Builders as _, BuildersService, ByteSlice, Elements, NameText, Offset, ReportText, Symbols,
     TableBuilder,
 };
+use ryo_language::{Count, FileTreeWriter, Instruments, NO_FIELD, PropertyId, TreeWrite as _};
 
 /// A piece of a tree written by hand.
 #[derive(Clone, Debug)]
@@ -77,31 +78,58 @@ fn decoded_string(
     })
 }
 
-/// Writes the whole tree `piece` into an `Output`, from the start of the file.
-pub(super) fn replay_output(piece: &Piece, out: &mut impl Output) {
-    replayed_output(piece, &mut Offset::from(0_u32), out);
+/// Write the script and record token positions independently of the native parser.
+pub(super) fn replay_output(
+    piece: &Piece,
+    out: &mut FileTreeWriter<'_, impl Instruments>,
+    scratch: &mut ParserScratch,
+) {
+    scratch.token_bits.clear();
+    scratch.written = Count::default();
+    replayed_output(piece, &mut Offset::from(0_u32), out, scratch);
 }
 
 /// Writes `piece` into `out` from byte `at`, advancing `at`.
-fn replayed_output(piece: &Piece, at: &mut Offset, out: &mut impl Output) {
+fn replayed_output(
+    piece: &Piece,
+    at: &mut Offset,
+    out: &mut FileTreeWriter<'_, impl Instruments>,
+    scratch: &mut ParserScratch,
+) {
+    if !matches!(piece, Piece::Error(_)) {
+        let index = usize::from(scratch.written);
+        if index.is_multiple_of(64) {
+            scratch
+                .token_bits
+                .push(crate::domain::fields::types::TokenBitWord::default());
+        }
+        if matches!(piece, Piece::Token(..)) {
+            scratch.token_bits.last_mut().expect("token word").0 |= 1_u64 << (index % 64);
+        }
+        scratch.written = Count::from(index + 1);
+    }
     match piece {
         Piece::Node(kind, children) => {
-            out.enter(kind_bits(*kind), *at);
+            out.enter_node(kind_bits(*kind), NO_FIELD, *at);
             for child in children {
-                replayed_output(child, at, out);
+                replayed_output(child, at, out, scratch);
             }
-            out.leave(*at);
+            out.leave_node(*at);
         }
         Piece::Token(kind, text, value) => {
             let start = *at;
             let end =
                 Offset::from(u32::from(start) + u32::try_from(text.len()).unwrap_or(u32::MAX));
             let decoded = decoded_string(*kind, text, *value).map(NameText::from);
-            out.token(kind_bits(*kind), start, end, decoded);
+            out.enter_node(kind_bits(*kind), NO_FIELD, start);
+            if let Some(unescaped) = decoded {
+                out.node_property(PropertyId::from(0_u16), unescaped);
+            }
+            out.leave_node(end);
             *at = end;
         }
         Piece::Error(message) => {
-            out.diagnostic(ReportText::from(*message), *at, *at);
+            out.diagnose(*at, *at, NameText::from(*message));
         }
     }
 }

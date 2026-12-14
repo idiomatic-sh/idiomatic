@@ -4,74 +4,15 @@
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::constants::OPAQUE_MACROS;
 use crate::domain::syntax::service::{kind_name, kind_of};
-use crate::outbound::syntax::fixtures::contract::check;
-use crate::outbound::syntax::interface::Output;
-use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
-use crate::outbound::syntax::types::{OpaqueMacros, SyntaxSource};
+use crate::domain::syntax::types::{OpaqueMacros, ParserScratch};
+use crate::fixtures::contract::QuietKit;
+use crate::outbound::syntax::fixtures::contract::{check, parsed, positions};
 use ryo_language::{
-    Builders as _, BuildersService, ByteSlice, ElementReads as _, ElementReadsService, Elements,
-    ExpansionMarks as _, ExpansionMarksService, Instruments, KindBits, MeasurementCount, NameText,
-    Offset, OutcomeName, PointName, Position, PropertyId, ReportText, Symbols, TOKEN, TableBuilder,
+    FileTree, Instruments, MeasurementCount, OutcomeName, PointName, Position, TreeRead as _,
+    TreeText as _,
 };
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-
-/// Minimal `Output` adapter feeding directly into a `TableBuilder` for adapter tests.
-struct TableOutput<'a, 'b> {
-    /// Element table builder under test.
-    elements: &'a mut TableBuilder<'b>,
-}
-
-impl Output for TableOutput<'_, '_> {
-    fn enter(&mut self, kind: KindBits, start: Offset) {
-        BuildersService.enter_node(self.elements, kind, start);
-    }
-
-    fn leave(&mut self, end: Offset) {
-        BuildersService.leave_node(self.elements, end);
-    }
-
-    fn token(&mut self, kind: KindBits, start: Offset, end: Offset, decoded: Option<NameText<'_>>) {
-        match decoded {
-            Some(value) => BuildersService.decoded_token(self.elements, kind, start, end, value),
-            None => BuildersService.token(self.elements, kind, start, end),
-        }
-    }
-
-    fn token_decoded_with(
-        &mut self,
-        kind: KindBits,
-        start: Offset,
-        end: Offset,
-        write: impl FnOnce(&mut crate::outbound::syntax::types::TapeTexts) -> ryo_language::Flag,
-    ) {
-        let mut scratch = crate::outbound::syntax::types::TapeTexts::default();
-        let ok = write(&mut scratch);
-        let decoded =
-            (ok == ryo_language::Flag::Raised).then_some(NameText::from(scratch.0.as_str()));
-        self.token(kind, start, end, decoded);
-    }
-
-    fn property(&mut self, key: PropertyId, value: NameText<'_>) {
-        BuildersService.node_property(self.elements, key, value);
-    }
-
-    fn formatted(&mut self, key: PropertyId, value: std::fmt::Arguments<'_>) -> std::fmt::Result {
-        BuildersService.node_property_fmt(self.elements, key, value)
-    }
-
-    fn diagnostic(&mut self, message: ReportText<'_>, start: Offset, end: Offset) {
-        BuildersService.diagnose(self.elements, message, start, end);
-    }
-
-    fn adopt(&mut self, host: Position) {
-        ExpansionMarksService.adopt(self.elements, host);
-    }
-
-    fn release(&mut self) {
-        ExpansionMarksService.release(self.elements);
-    }
-}
 
 /// Completed production passes, in completion order.
 #[derive(Clone, Debug, Default)]
@@ -145,37 +86,28 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-/// Walks `source` with `SyntaxRaApSyntaxAdapter` into `Elements`.
-fn own_tree(source: &str) -> Elements {
-    recorded_tree(source, crate::fixtures::contract::QuietKit)
-}
-
 /// Feed the real streamed adapter with the kit selected by the test.
-fn recorded_tree(source: &str, kit: impl Instruments) -> Elements {
-    let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
-    let adapter = super::factory::new(OpaqueMacros(&OPAQUE_MACROS), kit);
-    {
-        let mut builder = BuildersService.table_builder(
-            &mut elements,
-            &mut symbols,
-            ByteSlice::from(source.as_bytes()),
-        );
-        let mut out = TableOutput {
-            elements: &mut builder,
-        };
-        let result = adapter.read(SyntaxSource(source.as_bytes()), &mut out);
-        assert_eq!(result, Ok(()));
-    }
-    elements
+fn recorded_tree<I>(source: &str, kit: I) -> (FileTree<I>, ParserScratch)
+where
+    I: Instruments + Default,
+{
+    let (adapter, _) = super::factory::new(OpaqueMacros(&OPAQUE_MACROS), kit);
+    // Record tree publication separately from parser passes.
+    parsed(&adapter, I::default(), source.as_bytes())
 }
 
 /// Formats `source`'s tree in rust-analyzer's `.rast` dump format.
 fn printed(source: &str) -> String {
-    let elements = own_tree(source);
+    let (elements, scratch) = recorded_tree(source, QuietKit);
     let mut levels: Vec<usize> = Vec::new();
     let mut out = String::new();
-    for at in ElementReadsService.positions(&elements) {
-        let parent = ElementReadsService.parent_at(&elements, at);
+    // A .rast dump describes the source before the separate macro argument pass.
+    let first_expansion = elements
+        .embedded_segments()
+        .next()
+        .map(|segment| segment.root);
+    for at in positions(&elements).take_while(|&at| Some(at) != first_expansion) {
+        let parent = elements.parent_of(at);
         let level = if parent == at {
             0
         } else {
@@ -185,17 +117,17 @@ fn printed(source: &str) -> String {
                 .map_or(0, |above| above + 1)
         };
         levels.push(level);
-        let kind = kind_of(ElementReadsService.kind_at(&elements, at));
+        let kind = kind_of(elements.kind_of(at));
         let name = <&str>::from(kind_name(kind))
             .to_uppercase()
             .replace('-', "_");
         out.push_str(&"  ".repeat(level));
         out.push_str(&name);
-        if u16::from(ElementReadsService.flags_at(&elements, at)) & u16::from(TOKEN) != 0 {
-            let from = usize::try_from(u32::from(ElementReadsService.start_at(&elements, at)))
-                .unwrap_or(0);
-            let to =
-                usize::try_from(u32::from(ElementReadsService.end_at(&elements, at))).unwrap_or(0);
+        let index = usize::try_from(u32::from(at)).expect("small sample");
+        if scratch.token_bits.get(index / 64).expect("token word").0 & (1_u64 << (index % 64)) != 0
+        {
+            let from = usize::try_from(u32::from(elements.span_of(at).start)).unwrap_or(0);
+            let to = usize::try_from(u32::from(elements.span_of(at).end)).unwrap_or(0);
             let slice = source.get(from..to).unwrap_or_default();
             let _written = std::fmt::Write::write_fmt(&mut out, format_args!(" {slice:?}"));
         }
@@ -314,16 +246,12 @@ fn subject(scenario: Scenario) -> &'static str {
                 let _tree = recorded_tree(source, log.clone());
                 assert_eq!(log.completed(), [stream, read]);
             }
-            let tree = recorded_tree("m!(inner!(a)); n!(b);", log.clone());
+            let (tree, _) = recorded_tree("m!(inner!(a)); n!(b);", log.clone());
             // Source hosts m and n precede generated nodes. FIFO expansion writes the nested
             // host inner, then b from the second source host, and only then inner's argument a.
-            let references: Vec<_> = (0..u32::from(ElementReadsService.end_of(&tree)))
-                .map(Position::from)
-                .filter(|&at| {
-                    <&str>::from(kind_name(kind_of(ElementReadsService.kind_at(&tree, at))))
-                        == "name-ref"
-                })
-                .map(|at| u32::from(ElementReadsService.start_at(&tree, at)))
+            let references: Vec<_> = positions(&tree)
+                .filter(|&at| <&str>::from(kind_name(kind_of(tree.kind_of(at)))) == "name-ref")
+                .map(|at| u32::from(tree.span_of(at).start))
                 .collect();
             assert_eq!(references, [0, 15, 3, 18, 10]);
             assert_eq!(log.completed(), [stream, expand, read]);
@@ -342,20 +270,15 @@ fn subject(scenario: Scenario) -> &'static str {
         }
         Scenario::Utf8BomClean => {
             let source = "\u{feff}fn main() {}";
-            let elements = own_tree(source);
-            let diags = usize::from(ElementReadsService.diagnostic_count(&elements));
+            let (elements, _) = recorded_tree(source, QuietKit);
+            let diags = usize::from(elements.syntax_error_count());
             let first_token = Position::from(1_u32);
-            let fn_start = ElementReadsService
-                .positions(&elements)
-                .find(|&pos| {
-                    <&str>::from(kind_name(kind_of(
-                        ElementReadsService.kind_at(&elements, pos),
-                    ))) == "fn-kw"
-                })
-                .map(|pos| u32::from(ElementReadsService.start_at(&elements, pos)));
+            let fn_start = positions(&elements)
+                .find(|&pos| <&str>::from(kind_name(kind_of(elements.kind_of(pos)))) == "fn-kw")
+                .map(|pos| u32::from(elements.span_of(pos).start));
             let bom_span = (
-                u32::from(ElementReadsService.start_at(&elements, first_token)),
-                u32::from(ElementReadsService.end_at(&elements, first_token)),
+                u32::from(elements.span_of(first_token).start),
+                u32::from(elements.span_of(first_token).end),
             );
             if diags == 0 && bom_span == (0, 3) && fn_start == Some(3) {
                 "clean_bom"
@@ -368,6 +291,6 @@ fn subject(scenario: Scenario) -> &'static str {
 
 #[test]
 fn succeeds() {
-    check(|opaque| super::factory::new(opaque, crate::fixtures::contract::QuietKit));
+    check(|opaque| super::factory::new(opaque, QuietKit).0);
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

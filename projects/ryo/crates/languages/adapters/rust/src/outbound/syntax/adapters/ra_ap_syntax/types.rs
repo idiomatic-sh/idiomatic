@@ -1,6 +1,6 @@
 //! The types of the `ra_ap_syntax` adapter: plain data, public fields and derives, with no constructor and no inherent impl.
 
-use crate::outbound::syntax::types::OpaqueMacros;
+use crate::domain::syntax::types::OpaqueMacros;
 use ra_ap_syntax::SyntaxKind;
 use ryo_language::{Count, Flag, Offset, Position};
 
