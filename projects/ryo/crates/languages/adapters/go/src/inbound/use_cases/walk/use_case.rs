@@ -8,7 +8,6 @@ use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{GoFillScratch, GoWalk, GoWalkFile};
 use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS, UNKNOWN_REASONS};
 use crate::domain::language::types::GoFileKind;
-use crate::domain::language::{interface::Language as _, service::LanguageService};
 use crate::domain::modfile::interface::Modfile as _;
 use crate::domain::modfile::service::ModfileService;
 use crate::domain::modfile::types::GoTreeWriter;
@@ -20,7 +19,7 @@ use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use crate::types::GoPoint;
-use ryo_language::walk::interface::{WalkScratch, WalkUseCase};
+use ryo_language::walk::interface::{LanguageServicePort, WalkScratch, WalkUseCase};
 use ryo_language::{
     Connection as _, ConnectionService, Count, CountName, Expansions, FieldRequest, FileFacts,
     FileRelation, FileTreeWriter, FileVisit, Instruments, MeasurementCount, OptionalCapability,
@@ -40,14 +39,14 @@ pub(crate) struct WalkNotes<N, I> {
 
 /// Collaborators injected into the Go walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, N, I>
+pub(crate) struct WalkPorts<S, N, I, L>
 where
     I: Instruments,
 {
     /// Assigns grammar roles once the complete tree is available.
     pub(crate) fields: RoleClassifier<I>,
     /// Native file recognition, bound at provider construction.
-    pub(crate) language: LanguageService<I>,
+    pub(crate) language: L,
     /// Parser for module manifests.
     pub(crate) modfile: ModfileService<I>,
     /// Finish the tree and borrow the per-file buffers.
@@ -96,8 +95,9 @@ impl<S: WalkScratch> WalkScratch for GoScratch<S> {
     }
 }
 
-impl<S, N, I> WalkUseCase for GoWalk<WalkPorts<S, N, I>>
+impl<S, N, I, L> WalkUseCase for GoWalk<WalkPorts<S, N, I, L>>
 where
+    L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxPort + 'static,
     N: NotesPort + 'static,
     I: Instruments,
@@ -155,7 +155,7 @@ where
         scratch: &mut Self::Scratch,
         visit: &mut impl FileVisit<Instruments = I>,
     ) -> Result<(), WalkError> {
-        let file_kind = self.ports.language.file_of(request.path);
+        let file_kind = GoFileKind::from(request.path);
         {
             let start = self
                 .ports

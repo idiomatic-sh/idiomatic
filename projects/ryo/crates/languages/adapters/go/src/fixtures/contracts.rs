@@ -9,7 +9,14 @@ use crate::outbound::syntax::interface::SyntaxPort;
 
 /// The `walk` use case over the language's real syntax and notes adapters.
 #[must_use = "builds the concrete Go walk for crate unit tests"]
-pub(crate) fn walk() -> GoWalk<WalkPorts<impl SyntaxPort, impl NotesPort, QuietKit>> {
+pub(crate) fn walk() -> GoWalk<
+    WalkPorts<
+        impl SyntaxPort,
+        impl NotesPort,
+        QuietKit,
+        impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+    >,
+> {
     crate::build_walk(QuietKit)
 }
 
@@ -18,4 +25,33 @@ pub(crate) fn walk() -> GoWalk<WalkPorts<impl SyntaxPort, impl NotesPort, QuietK
 pub(crate) fn project()
 -> ProjectContract<impl ProjectPorts, QuietKit, impl ryo_language::Files + Send + Sync> {
     crate::build_project(QuietKit)
+}
+
+/// A caller that selects a single file outside the native extension set.
+struct SelectedFile;
+
+impl ryo_language::walk::interface::LanguageServicePort for SelectedFile {
+    fn recognizes(&self, path: ryo_language::SourcePath<'_>) -> ryo_language::Recognition {
+        if path.as_ref() == "selected.probe" {
+            ryo_language::Recognition::Reads
+        } else {
+            ryo_language::Recognition::Declines
+        }
+    }
+}
+
+/// Keep the production walk's parser, file views and instruments while replacing recognition.
+pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkUseCase {
+    let selected = crate::build_walk(QuietKit);
+    GoWalk {
+        ports: WalkPorts {
+            language: SelectedFile,
+            fields: selected.ports.fields,
+            modfile: selected.ports.modfile,
+            views: selected.ports.views,
+            syntax: selected.ports.syntax,
+            notes: selected.ports.notes,
+            instruments: selected.ports.instruments,
+        },
+    }
 }

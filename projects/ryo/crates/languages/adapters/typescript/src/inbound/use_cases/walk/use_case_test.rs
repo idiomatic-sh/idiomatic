@@ -30,6 +30,8 @@ use strum::EnumCount as _;
 /// Case inputs exercised against the `walk` use case.
 #[derive(Clone, Copy, Debug)]
 enum Given {
+    /// The caller can select a file that the native language would skip.
+    SelectedRecognition,
     /// Checks `recognizes` on `path`.
     Recognizes(&'static str),
     /// Checks `uses_project` returns `ProjectUse::Ignores`.
@@ -45,6 +47,8 @@ enum Given {
 /// Case outcome on success.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Outcome {
+    /// Native verdict followed by the verdict with a replacement recognition port.
+    Selected(Recognition, Recognition),
     /// Recognition verdict returned by `recognizes` / `uses_project`.
     Recognized(Recognition),
     /// Invocation counts `(reads, semantics, flow_graphs, flow_nodes, patterns)` and whether all filled relations were non-empty.
@@ -83,6 +87,12 @@ type Value = Outcome;
 type Failure = WalkError;
 
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("the_walk_uses_the_injected_recognition_policy"),
+        word: Word::Succeeds,
+        input: || Given::SelectedRecognition,
+        expect: Expect::Value(Outcome::Selected(Recognition::Declines, Recognition::Reads)),
+    },
     Case {
         name: CaseName("typescript_extension_is_recognized"),
         word: Word::Succeeds,
@@ -336,6 +346,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(given: Input) -> Result<Value, Failure> {
     let walk = fake_walk();
     match given {
+        Given::SelectedRecognition => {
+            let path = SourcePath::from("selected.probe");
+            Ok(Outcome::Selected(
+                crate::fixtures::contracts::walk().recognizes(path),
+                crate::fixtures::contracts::selected_walk().recognizes(path),
+            ))
+        }
         Given::Recognizes(path) => Ok(Outcome::Recognized(walk.recognizes(SourcePath::from(path)))),
         Given::UsesProject => {
             assert_eq!(walk.uses_project(), ProjectUse::Ignores);
@@ -535,7 +552,7 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
     let walk = TypeScriptWalk {
         ports: WalkPorts {
             views: FileViewService.opener(QuietKit),
-            language: crate::domain::language::service::LanguageService::new(QuietKit),
+            language: crate::domain::language::factory::new(QuietKit),
             syntax,
             embedded: NoEmbedded,
             notes: WalkNotes {

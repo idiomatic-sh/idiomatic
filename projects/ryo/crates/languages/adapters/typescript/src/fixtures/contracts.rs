@@ -16,6 +16,7 @@ pub(crate) fn walk() -> TypeScriptWalk<
         impl crate::inbound::use_cases::walk::use_case::EmbeddedReaders,
         impl NotesPort,
         QuietKit,
+        impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     >,
 > {
     crate::build_walk(QuietKit)
@@ -25,4 +26,32 @@ pub(crate) fn walk() -> TypeScriptWalk<
 #[must_use = "caller resolves TypeScript project manifests through this use case"]
 pub(crate) fn project() -> impl ProjectUseCase<Derived = Linked> {
     crate::build_project(QuietKit)
+}
+
+/// A caller that selects a single file outside the native extension set.
+struct SelectedFile;
+
+impl ryo_language::walk::interface::LanguageServicePort for SelectedFile {
+    fn recognizes(&self, path: ryo_language::SourcePath<'_>) -> ryo_language::Recognition {
+        if path.as_ref() == "selected.probe" {
+            ryo_language::Recognition::Reads
+        } else {
+            ryo_language::Recognition::Declines
+        }
+    }
+}
+
+/// Keep the production walk's parser, file views and instruments while replacing recognition.
+pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkUseCase {
+    let selected = crate::build_walk(QuietKit);
+    TypeScriptWalk {
+        ports: WalkPorts {
+            language: SelectedFile,
+            views: selected.ports.views,
+            syntax: selected.ports.syntax,
+            embedded: selected.ports.embedded,
+            notes: selected.ports.notes,
+            instruments: selected.ports.instruments,
+        },
+    }
 }

@@ -8,20 +8,19 @@ use crate::domain::file_view::interface::{FileView, OpenFile as _};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{PassState, TypeScriptWalk, TypeScriptWalkFile};
 use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS, UNKNOWN_REASONS};
-use crate::domain::language::{interface::Language as _, service::LanguageService};
 use crate::domain::model::interface::Model as _;
 use crate::domain::model::service::ModelService;
 use crate::domain::model::types::ReadIndexes;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
-use crate::domain::syntax::types::{PatternNode, Scripting, Stretch, Written};
+use crate::domain::syntax::types::{PatternNode, ScriptSource, Scripting, Stretch, Written};
 use crate::domain::tokens::types::Token;
 use crate::outbound::embedded::types::{BlockLanguage, Markup};
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::{SyntaxSource, WalkBuffers};
 use crate::types::TypescriptPoint;
-use ryo_language::walk::interface::{WalkScratch, WalkUseCase};
+use ryo_language::walk::interface::{LanguageServicePort, WalkScratch, WalkUseCase};
 use ryo_language::{
     ByteSlice, Connection as _, ConnectionService, Count, CountName, Expansions, FileFacts,
     FileRelation, FileTreeWriter, FileVisit, Instruments, MeasurementCount, OptionalCapability,
@@ -81,12 +80,12 @@ where
 
 /// Collaborators injected into the TypeScript walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, E, N, I>
+pub(crate) struct WalkPorts<S, E, N, I, L>
 where
     I: Instruments,
 {
     /// Native file recognition, bound at provider construction.
-    pub(crate) language: LanguageService<I>,
+    pub(crate) language: L,
     /// Opens the shared tree for all lazy relation views.
     pub(crate) views: <FileViewService as FileView>::Opener<I>,
     /// The parser that reads TypeScript text into the tree.
@@ -177,8 +176,9 @@ impl<P: WalkScratch> WalkScratch for TypeScriptScratch<P> {
 }
 
 /// Walk use case implementation for TypeScript.
-impl<S, E, N, I> WalkUseCase for TypeScriptWalk<WalkPorts<S, E, N, I>>
+impl<S, E, N, I, L> WalkUseCase for TypeScriptWalk<WalkPorts<S, E, N, I, L>>
 where
+    L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxPort<I> + 'static,
     E: EmbeddedReaders,
     N: NotesPort + 'static,
@@ -331,15 +331,16 @@ where
             self.ports.instruments.leave(mark, &[]);
             found
         };
-        if let Some(blocks) = stretches.as_deref()
-            && self.ports.language.recognized(request.path, Some(blocks)) != Recognition::Reads
+        let script_source = ScriptSource {
+            path: request.path,
+            bytes: request.source,
+            blocks: stretches.as_deref(),
+        };
+        if script_source.blocks.is_some() && Recognition::from(script_source) != Recognition::Reads
         {
             return Err(WalkError::Unsupported);
         }
-        let scripting =
-            self.ports
-                .language
-                .reading_of(request.path, request.source, stretches.as_deref());
+        let scripting = Scripting::from(script_source);
         let (script_bytes, dialect) = match &scripting {
             Scripting::Own(dialect) => (request.source, *dialect),
             Scripting::Script(owned, dialect) => (owned.as_slice(), *dialect),

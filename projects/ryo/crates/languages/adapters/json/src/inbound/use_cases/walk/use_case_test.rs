@@ -12,7 +12,7 @@ use crate::domain::syntax::service::{
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::contracts::walk;
+use crate::fixtures::contracts::{selected_walk, walk};
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
@@ -24,6 +24,8 @@ use ryo_language::{
 /// Scenarios exercised against JSON's `WalkUseCase` and `Fillers`.
 #[derive(Clone, Copy)]
 enum Given {
+    /// The caller can select a file that the native language would skip.
+    SelectedRecognition,
     /// Model passes needed for multiple fills in one visit.
     LazyPlaces,
     /// Verifies `KIND_COUNT` equals JSON's 19 grammar kinds (4 nodes + 12 tokens + 3 extras).
@@ -57,6 +59,12 @@ type Failure = WalkError;
 
 /// Behavioral test table for JSON `walk`.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("the_walk_uses_the_injected_recognition_policy"),
+        word: Word::Succeeds,
+        input: || Given::SelectedRecognition,
+        expect: Expect::Value("declines,reads"),
+    },
     Case {
         name: CaseName("ordinal_models_are_lazy_and_reused_only_within_one_file"),
         word: Word::Succeeds,
@@ -205,6 +213,13 @@ where
     W: WalkUseCase<Instruments = QuietKit> + Fillers,
 {
     match given {
+        Given::SelectedRecognition => {
+            let path = SourcePath::from("selected.probe");
+            match (instance.recognizes(path), selected_walk().recognizes(path)) {
+                (Recognition::Declines, Recognition::Reads) => "declines,reads",
+                _ => "unexpected recognition",
+            }
+        }
         Given::KindCount => {
             if kind_count_of(instance) == 19 && kinds().count() == 19 {
                 "19"
@@ -286,6 +301,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         Given::KindCount
         | Given::Vocabulary
         | Given::Spells
+        | Given::SelectedRecognition
         | Given::Recognition
         | Given::CoverageAbsent => Ok(check_metadata(&instance, given)),
         Given::LazyPlaces => lazy_places(),

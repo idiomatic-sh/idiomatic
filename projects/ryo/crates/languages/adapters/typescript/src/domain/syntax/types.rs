@@ -2,9 +2,16 @@
 //! and no inherent impl. A kind of node or token is a node, a token or an extra, named in kebab case; the element table holds its number.
 
 use crate::domain::extras::types::Extra;
+use crate::domain::language::constants::{
+    COMMONJS_EXTENSION, DECLARATIONS_END, DECLARATIONS_MARK, EXTENSION, JSX_EXTENSION,
+    MODULE_EXTENSION, SCRIPT_COMMONJS_EXTENSION, SCRIPT_EXTENSION, SCRIPT_JSX_EXTENSION,
+    SCRIPT_MODULE_EXTENSION,
+};
+use crate::domain::language::types::NativePath;
 use crate::domain::nodes::types::Node;
+use crate::domain::packages::constants::SEPARATOR;
 use crate::domain::tokens::types::Token;
-use ryo_language::{ByteSlice, Bytes, Count};
+use ryo_language::{ByteSlice, Bytes, Count, Recognition, SourcePath};
 
 /// What a node or a token of a typescript syntax tree is: a node or a token of the standard, an extra the standard lacks, or an element
 /// of a regular-expression pattern the file carries. The element table holds its number: the nodes first, then the tokens, then the
@@ -80,6 +87,27 @@ pub(crate) struct Stretch<'a> {
     pub written: Written,
 }
 
+/// The original bytes and any embedded script spans found in them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ScriptSource<'a> {
+    /// The original source path.
+    pub path: SourcePath<'a>,
+    /// The complete file before extracting script blocks.
+    pub bytes: ByteSlice<'a>,
+    /// Script blocks discovered by a reader for the file's format.
+    pub blocks: Option<&'a [Stretch<'a>]>,
+}
+
+impl From<ScriptSource<'_>> for Recognition {
+    fn from(source: ScriptSource<'_>) -> Self {
+        if source.blocks.is_some_and(|blocks| !blocks.is_empty()) {
+            Self::Reads
+        } else {
+            Self::from(NativePath(source.path))
+        }
+    }
+}
+
 /// What the text of a file is read as.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Scripting {
@@ -87,6 +115,95 @@ pub(crate) enum Scripting {
     Own(Dialect),
     /// The script the blocks of the file make, in the dialect the blocks together call for.
     Script(Bytes, Dialect),
+}
+
+impl From<SourcePath<'_>> for Dialect {
+    fn from(path: SourcePath<'_>) -> Self {
+        let raw = <&str>::from(path);
+        let name = raw.rsplit(SEPARATOR).next().unwrap_or(raw);
+        if name.ends_with(SCRIPT_MODULE_EXTENSION) {
+            return Dialect::JavaScriptModule;
+        }
+        if name.ends_with(SCRIPT_COMMONJS_EXTENSION) {
+            return Dialect::JavaScriptCommonJs;
+        }
+        if name.ends_with(SCRIPT_JSX_EXTENSION) {
+            return Dialect::Jsx;
+        }
+        if name.ends_with(SCRIPT_EXTENSION) {
+            return Dialect::JavaScript;
+        }
+        if name.ends_with(JSX_EXTENSION) {
+            return Dialect::Tsx;
+        }
+        let marked_before = |extension| {
+            name.strip_suffix(extension).is_some_and(|base| {
+                base.len() > DECLARATIONS_END.len() && base.ends_with(DECLARATIONS_END)
+            })
+        };
+        if name.ends_with(MODULE_EXTENSION) {
+            return if marked_before(MODULE_EXTENSION) {
+                Dialect::ModuleDeclarations
+            } else {
+                Dialect::Module
+            };
+        }
+        if name.ends_with(COMMONJS_EXTENSION) {
+            return if marked_before(COMMONJS_EXTENSION) {
+                Dialect::CommonJsDeclarations
+            } else {
+                Dialect::CommonJs
+            };
+        }
+        if name.ends_with(EXTENSION) && name.rfind(DECLARATIONS_MARK).is_some_and(|at| at != 0) {
+            Dialect::Declarations
+        } else {
+            Dialect::TypeScript
+        }
+    }
+}
+
+impl From<ScriptSource<'_>> for Scripting {
+    fn from(source: ScriptSource<'_>) -> Self {
+        let ScriptSource {
+            path,
+            bytes,
+            blocks,
+        } = source;
+        let Some(blocks) =
+            blocks.filter(|_| Recognition::from(NativePath(path)) == Recognition::Declines)
+        else {
+            return Scripting::Own(Dialect::from(path));
+        };
+        let mut script: Vec<u8> = <&[u8]>::from(bytes)
+            .iter()
+            .map(|byte| {
+                if matches!(byte, b'\n' | b'\r') {
+                    *byte
+                } else {
+                    b' '
+                }
+            })
+            .collect();
+        for block in blocks {
+            let start = usize::from(block.start);
+            let slice = <&[u8]>::from(block.text);
+            if let Some(place) = script.get_mut(start..start + slice.len()) {
+                place.copy_from_slice(slice);
+            }
+        }
+        let read_as = if blocks.iter().any(|block| block.written == Written::Tsx) {
+            Dialect::Tsx
+        } else if blocks
+            .iter()
+            .any(|block| block.written == Written::TypeScript)
+        {
+            Dialect::TypeScript
+        } else {
+            Dialect::JavaScript
+        };
+        Scripting::Script(Bytes::from(script), read_as)
+    }
 }
 
 /// What an element of a parsed regular-expression pattern is, named as the regular-expression grammar of the language's library names

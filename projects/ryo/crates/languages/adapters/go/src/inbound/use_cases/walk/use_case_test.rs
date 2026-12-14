@@ -8,7 +8,7 @@ use crate::domain::roles::{interface::Roles as _, types::AstField};
 use crate::domain::syntax::service::{kind_bits, kinds};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use crate::fixtures::contracts::walk;
+use crate::fixtures::contracts::{selected_walk, walk};
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::TreeRead as _;
 use ryo_language::walk::interface::WalkUseCase;
@@ -21,6 +21,8 @@ use ryo_language::{
 /// Scenarios exercised against `WalkUseCase` and `Fillers`.
 #[derive(Clone, Copy)]
 enum Given {
+    /// The caller can select a file that the native language would skip.
+    SelectedRecognition,
     /// Verifies `KIND_COUNT` equals the exact count of Go grammar kinds.
     KindCount,
     /// Verifies `Ident` carries text while `Node::File` omits it.
@@ -52,6 +54,12 @@ type Failure = WalkError;
 
 /// Table of `walk` behavioral cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("the_walk_uses_the_injected_recognition_policy"),
+        word: Word::Succeeds,
+        input: || Given::SelectedRecognition,
+        expect: Expect::Value("declines,reads"),
+    },
     Case {
         name: CaseName("the_kind_count_is_the_count_of_the_language_s_kinds"),
         word: Word::Succeeds,
@@ -245,6 +253,15 @@ fn probe_linked_naming(
 fn subject(given: Given) -> Result<&'static str, WalkError> {
     let instance = walk();
     match given {
+        Given::SelectedRecognition => {
+            let path = SourcePath::from("selected.probe");
+            Ok(
+                match (instance.recognizes(path), selected_walk().recognizes(path)) {
+                    (Recognition::Declines, Recognition::Reads) => "declines,reads",
+                    _ => "unexpected recognition",
+                },
+            )
+        }
         Given::KindCount => {
             if kind_count_of(&instance) == kinds().count() && kinds().count() > 0 {
                 Ok("matches")

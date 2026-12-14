@@ -19,14 +19,23 @@ use crate::outbound::syntax::interface::SyntaxPort;
 use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageRegistration};
 
 /// Builds the concrete JSON walk wired with its parser and measuring kit.
-fn build_walk<I>(instruments: I) -> JsonWalk<WalkPorts<impl SyntaxPort<I>, I>, I>
+fn build_walk<I>(
+    instruments: I,
+) -> JsonWalk<
+    WalkPorts<
+        impl SyntaxPort<I>,
+        I,
+        impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+    >,
+    I,
+>
 where
     I: Instruments,
 {
     JsonWalk {
         views: FileViewService.opener(instruments.clone()),
         ports: WalkPorts {
-            language: domain::language::service::LanguageService::new(instruments.clone()),
+            language: domain::language::factory::new(instruments.clone()),
             model: domain::model::service::ModelService::new(instruments.clone()),
             syntax: jsonc_parser(
                 instruments.clone(),

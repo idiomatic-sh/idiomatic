@@ -3,7 +3,7 @@
 /// The endings a specifier without one is tried with, in the order TypeScript tries them: its own, then the declarations, then
 /// JavaScript's.
 pub(crate) const EXTENSIONS: [&str; 5] = [
-    crate::domain::language::constants::PLAIN_EXTENSION,
+    crate::domain::language::constants::EXTENSION,
     crate::domain::language::constants::JSX_EXTENSION,
     ".d.ts",
     crate::domain::language::constants::SCRIPT_EXTENSION,

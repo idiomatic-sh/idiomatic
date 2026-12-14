@@ -55,14 +55,23 @@ where
 }
 
 /// Builds the concrete Go walk wired with its parser, notes codec, and measuring kit.
-fn build_walk<I>(instruments: I) -> GoWalk<WalkPorts<impl SyntaxPort, impl NotesPort, I>>
+fn build_walk<I>(
+    instruments: I,
+) -> GoWalk<
+    WalkPorts<
+        impl SyntaxPort,
+        impl NotesPort,
+        I,
+        impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+    >,
+>
 where
     I: Instruments,
 {
     GoWalk {
         ports: WalkPorts {
             fields: RolesService.classifier(instruments.clone()),
-            language: domain::language::service::LanguageService::new(instruments.clone()),
+            language: domain::language::factory::new(instruments.clone()),
             modfile: domain::modfile::service::ModfileService::new(instruments.clone()),
             views: FileViewService.opener(instruments.clone()),
             syntax: tree_sitter_go(

@@ -353,8 +353,9 @@ impl<I: ryo_language::Instruments> Fillers for GoWalk<I> {
     }
 }
 
-impl<S, N, I> Fillers for GoWalk<WalkPorts<S, N, I>>
+impl<S, N, I, L> Fillers for GoWalk<WalkPorts<S, N, I, L>>
 where
+    L: Send + Sync + 'static,
     S: Send + Sync + 'static,
     N: NotesPort + 'static,
     I: ryo_language::Instruments,

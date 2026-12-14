@@ -697,8 +697,9 @@ impl<I: Instruments> Fillers for TypeScriptWalk<I> {
     }
 }
 
-impl<S, E, N, I> Fillers for TypeScriptWalk<WalkPorts<S, E, N, I>>
+impl<S, E, N, I, L> Fillers for TypeScriptWalk<WalkPorts<S, E, N, I, L>>
 where
+    L: Send + Sync + 'static,
     S: SyntaxPort<I> + 'static,
     E: EmbeddedReaders,
     N: NotesPort + 'static,

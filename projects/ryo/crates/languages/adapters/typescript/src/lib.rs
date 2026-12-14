@@ -193,6 +193,7 @@ fn build_walk<I>(
         impl EmbeddedReaders,
         impl outbound::notes::interface::NotesPort,
         I,
+        impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     >,
 >
 where
@@ -200,7 +201,7 @@ where
 {
     TypeScriptWalk {
         ports: WalkPorts {
-            language: domain::language::service::LanguageService::new(instruments.clone()),
+            language: domain::language::factory::new(instruments.clone()),
             views: FileViewService.opener(instruments.clone()),
             syntax: oxc_parser(
                 instruments.clone(),

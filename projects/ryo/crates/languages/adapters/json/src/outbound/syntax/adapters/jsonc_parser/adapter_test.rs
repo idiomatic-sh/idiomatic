@@ -6,7 +6,6 @@ use super::fixtures::projection::{bare, differences, dumped, onto, ours};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{Decodings, OpenConstruct};
-use crate::domain::language::{interface::Language as _, service::LanguageService};
 use crate::domain::syntax::service::{kind_name, kind_of};
 use crate::domain::syntax::types::{Dialect, Kind};
 use crate::fixtures::contracts::syntax;
@@ -299,8 +298,7 @@ fn evaluate(given: Input) -> Result<String, Failure> {
                     .join("/");
                 if let Some(found) = against(
                     &bytes,
-                    LanguageService::new(crate::fixtures::contract::QuietKit)
-                        .dialect(SourcePath::from(shown.as_str())),
+                    Dialect::from(SourcePath::from(shown.as_str())),
                     &printed,
                 ) {
                     differing.push(format!("{shown}: {found}"));

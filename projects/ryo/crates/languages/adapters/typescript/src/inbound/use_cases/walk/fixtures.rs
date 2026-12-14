@@ -48,11 +48,18 @@ impl EmbeddedReaders for EmptyEmbeddedReaders {
 
 /// Builds a `TypeScriptWalk` wired with `SyntaxFake`, `EmptyEmbeddedReaders`, and `NotesFake`.
 #[must_use = "constructs a fake-backed walk use case for unit tests"]
-pub(crate) fn fake_walk()
--> TypeScriptWalk<WalkPorts<SyntaxFake, EmptyEmbeddedReaders, NotesFake, WalkQuietInstruments>> {
+pub(crate) fn fake_walk() -> TypeScriptWalk<
+    WalkPorts<
+        SyntaxFake,
+        EmptyEmbeddedReaders,
+        NotesFake,
+        WalkQuietInstruments,
+        impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+    >,
+> {
     TypeScriptWalk {
         ports: WalkPorts {
-            language: crate::domain::language::service::LanguageService::new(WalkQuietInstruments),
+            language: crate::domain::language::factory::new(WalkQuietInstruments),
             views: FileViewService.opener(WalkQuietInstruments),
             syntax: SyntaxFake,
             embedded: EmptyEmbeddedReaders,

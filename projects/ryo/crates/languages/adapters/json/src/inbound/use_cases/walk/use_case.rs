@@ -6,7 +6,6 @@ use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::OpenFile as _;
 use crate::domain::file_view::types::{JsonScratch, JsonWalk};
 use crate::domain::language::constants::SKIPS;
-use crate::domain::language::{interface::Language as _, service::LanguageService};
 use crate::domain::model::interface::Model as _;
 use crate::domain::model::service::ModelService;
 use crate::domain::nodes::types::Node;
@@ -15,7 +14,7 @@ use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use crate::types::JsonPoint;
-use ryo_language::walk::interface::{WalkScratch, WalkUseCase};
+use ryo_language::walk::interface::{LanguageServicePort, WalkScratch, WalkUseCase};
 use ryo_language::{
     Connection as _, ConnectionService, Count, Expansions, FileFacts, FileRelation, FileTreeWriter,
     FileVisit, Instruments, OptionalCapability, ParseConfigurationIdentity, PointName, ProjectUse,
@@ -26,12 +25,12 @@ use strum::EnumCount as _;
 
 /// Collaborators injected into the JSON walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, I>
+pub(crate) struct WalkPorts<S, I, L>
 where
     I: Instruments,
 {
     /// Native file recognition, bound at provider construction.
-    pub(crate) language: LanguageService<I>,
+    pub(crate) language: L,
     /// Per-file model reset.
     pub(crate) model: ModelService<I>,
     /// Syntax parser adapter.
@@ -81,8 +80,9 @@ impl WalkScratch for JsonScratch {
     }
 }
 
-impl<S, I> WalkUseCase for JsonWalk<WalkPorts<S, I>, I>
+impl<S, I, L> WalkUseCase for JsonWalk<WalkPorts<S, I, L>, I>
 where
+    L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxPort<I> + 'static,
     I: Instruments,
 {
@@ -228,7 +228,7 @@ where
                 .enter(PointName::from(JsonPoint::WalkSyntax));
             self.ports.syntax.read(
                 SyntaxSource(bytes),
-                self.ports.language.dialect(request.path),
+                crate::domain::syntax::types::Dialect::from(request.path),
                 &mut scratch.decodings,
                 &mut scratch.open,
                 tree,
