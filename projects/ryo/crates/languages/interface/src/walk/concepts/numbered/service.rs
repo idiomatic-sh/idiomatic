@@ -4,7 +4,7 @@ use super::constants::{
     PROJECTIONS, RETAIN_NOTES_BYTES, RETAIN_WORDS, TRIGGER_NOTES_BYTES, TRIGGER_WORDS,
 };
 use super::interface::{LanguageRegistration, RegistrationServicePort};
-use super::types::{ClosureConsumer, Lend, NumberedWalk, OrdinaryRegistration, TypedWalkReader};
+use super::types::{ClosureConsumer, NumberedWalk, OrdinaryRegistration, TypedWalkReader};
 use crate::author::concepts::symbol_table::service::TokenWordsService;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::errors::FixedNamesError;
@@ -25,7 +25,7 @@ use crate::connection::concepts::vocabulary::types::{
 };
 use crate::connection::errors::WalkError;
 use crate::connection::interface::{FactSource, Fillers, SyntaxRenderer as _};
-use crate::connection::service::FileSource;
+use crate::connection::service::ProviderFactSource;
 use crate::connection::types::{
     Coverage, FileRelation, LanguageNaming, NoteRequest, ProjectUse, Recognition, RenderSupport,
     VisitRequest, WordRequest,
@@ -287,7 +287,37 @@ where
     }
 }
 
-impl<W, I, D, C> ParsedVisitServicePort<W::Worker> for Lend<'_, W, I, D, C>
+/// Bridges `ParsedVisitServicePort::visit` from `WalkUseCase::walk` to `NumberedConsumer::consume`.
+struct NumberedVisitService<'a, W, I, D, C>
+where
+    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
+    I: Instruments,
+{
+    /// Owning numbered walk carrying field names and instruments.
+    walk: &'a NumberedWalk<W, I, D>,
+    /// Whether per-file project notes are requested for this visit.
+    notes_request: NoteRequest,
+    /// Whether per-element token words are requested for this visit.
+    words_request: WordRequest,
+    /// Reusable token-word slice populated when `WordRequest::Wanted` is requested.
+    words: &'a mut Vec<Symbol>,
+    /// Per-file dictionary for catalog fills and renders.
+    fact_words: &'a mut Dictionary<I>,
+    /// Independent per-file dictionary for named relations.
+    named_words: &'a mut Dictionary<I>,
+    /// Reusable per-file notes buffer.
+    notes: &'a mut Bytes,
+    /// Per-file symbol arena lent by the caller.
+    symbols: &'a mut Symbols,
+    /// Downstream typed consumer receiving the numbered file.
+    consume: &'a mut C,
+    /// Element count recorded for `language.walk` measurement.
+    elements: CountAmount,
+    /// Number of times `ParsedVisitServicePort::visit` was invoked during this walk.
+    visits: Count,
+}
+
+impl<W, I, D, C> ParsedVisitServicePort<W::Worker> for NumberedVisitService<'_, W, I, D, C>
 where
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: ryo_symbols::Dictionaries<Instruments = I>,
@@ -311,7 +341,7 @@ where
         } = file;
         let source = request.source;
         let instruments = &self.walk.instruments;
-        let mut facts = FileSource::<W::Worker, I>::new(model, instruments);
+        let mut facts = ProviderFactSource::<W::Worker, I>::new(model, instruments);
         let completeness = facts.completeness();
         let count = usize::from(tree.element_count());
         self.elements = CountAmount::from(u64::try_from(count).unwrap_or(u64::MAX));
@@ -413,7 +443,7 @@ where
         instruments.leave(writer_start, &[]);
 
         let (outcome, elements, visits) = {
-            let mut lend = Lend {
+            let mut lend = NumberedVisitService {
                 walk: self.walk,
                 notes_request: notes,
                 words_request: words,

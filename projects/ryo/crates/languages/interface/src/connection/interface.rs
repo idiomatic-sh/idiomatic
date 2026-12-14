@@ -76,7 +76,7 @@ macro_rules! filler_methods {
 /// Static syntax renderer implemented only by languages that support `render-syntax`.
 ///
 /// Non-rendering languages set `type Renderer = NoSyntaxRenderer` on [`Fillers`], so the
-/// `FileSource` wrapper enforces a single uniform `RenderOutcome::Unsupported` response without
+/// `ProviderFactSource` wrapper enforces a single uniform `RenderOutcome::Unsupported` response without
 /// per-adapter boilerplate or `NotApplicable`/`Unsupported` drift.
 pub trait SyntaxRenderer<W: Fillers + ?Sized>: Send + Sync {
     /// Static rendering support declared by this renderer.
@@ -96,7 +96,7 @@ pub trait SyntaxRenderer<W: Fillers + ?Sized>: Send + Sync {
 
 /// Marker [`SyntaxRenderer`] for languages that do not implement syntax rendering.
 ///
-/// When a [`Fillers`] implementation sets `type Renderer = NoSyntaxRenderer`, the `FileSource`
+/// When a [`Fillers`] implementation sets `type Renderer = NoSyntaxRenderer`, the `ProviderFactSource`
 /// wrapper answers every render request uniformly with
 /// `Ok(RenderOutcome::Unsupported(RenderReason::from(UNRENDERED_LANGUAGE_REASON)))`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

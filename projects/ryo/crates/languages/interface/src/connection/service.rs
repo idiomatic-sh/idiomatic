@@ -1,4 +1,4 @@
-//! `ConnectionService`, `FileSource`, and `link!`.
+//! `ConnectionService`, `ProviderFactSource`, and `link!`.
 
 use super::concepts::filler_writer::types::FillResult;
 use super::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoint};
@@ -55,7 +55,7 @@ impl Connection for ConnectionService {
         I: Instruments,
         'f: 'a,
     {
-        FileSource::<W, I>::new(file, instruments)
+        ProviderFactSource::<W, I>::new(file, instruments)
     }
 
     fn fixed(&self, names: &FixedNames, word: FixedWord) -> TextId {
@@ -136,7 +136,7 @@ impl Connection for ConnectionService {
 }
 
 /// Concrete `FactSource` lent by `Connection::file_source`.
-pub(crate) struct FileSource<'a, 'f, W, I>
+pub(crate) struct ProviderFactSource<'a, 'f, W, I>
 where
     W: Fillers<Instruments = I>,
     'f: 'a,
@@ -147,7 +147,7 @@ where
     instruments: &'a I,
 }
 
-impl<'a, 'f: 'a, W, I> FileSource<'a, 'f, W, I>
+impl<'a, 'f: 'a, W, I> ProviderFactSource<'a, 'f, W, I>
 where
     W: Fillers<Instruments = I>,
     I: Instruments,
@@ -207,7 +207,7 @@ macro_rules! fill_arm {
 /// Generates `FactSource` dispatch for every `Filled` catalog relation.
 macro_rules! file_source_answers {
     ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
-        impl<W, I> FileSource<'_, '_, W, I>
+        impl<W, I> ProviderFactSource<'_, '_, W, I>
         where
             W: Fillers<Instruments=I>,
             I: Instruments,
@@ -230,7 +230,7 @@ macro_rules! file_source_answers {
             }
         }
 
-        impl<W, I> FactSource for FileSource<'_, '_, W, I>
+        impl<W, I> FactSource for ProviderFactSource<'_, '_, W, I>
         where
             W: Fillers<Instruments=I>,
             I: Instruments,
