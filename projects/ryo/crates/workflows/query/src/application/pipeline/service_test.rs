@@ -278,7 +278,14 @@ impl WorkerState for MatrixScratch {
 #[derive(Clone, Debug)]
 struct MatrixScan {
     scans: Arc<AtomicUsize>,
-    observe_path: Option<String>,
+    action: MatrixScanAction,
+}
+
+#[derive(Clone, Debug)]
+enum MatrixScanAction {
+    Deliver,
+    Observe(String),
+    FailAfterRows(BTreeMap<String, ryo_engine::ScanError>),
 }
 
 impl ScanWorkers for MatrixScan {
@@ -331,7 +338,7 @@ impl Scan for MatrixScan {
         O: FileProject,
     {
         let _prev = self.scans.fetch_add(1_usize, Ordering::SeqCst);
-        if let Some(extra) = &self.observe_path {
+        if let MatrixScanAction::Observe(extra) = &self.action {
             let _obs = file.observe.entry(Path::new(extra));
         }
         let len = match file.read {
@@ -353,9 +360,23 @@ impl Scan for MatrixScan {
                 },
             });
         }
+        let status = if let MatrixScanAction::FailAfterRows(failures) = &self.action
+            && let Some(error) = failures.get(<&str>::from(file.path))
+        {
+            assert!(
+                findings
+                    .rules
+                    .iter()
+                    .any(|outcome| matches!(&outcome.answer, RuleAnswer::Rows { .. })),
+                "the injected scan failure must follow a row answer"
+            );
+            Err(error.clone())
+        } else {
+            Ok(())
+        };
         ScanResult {
             counters: ScanCounters::default(),
-            status: Ok(()),
+            status,
         }
     }
 }
@@ -881,7 +902,7 @@ fn run_invalidation_pair(first: CorpusQueryRequest, second: CorpusQueryRequest) 
         let svc = PipelineService::<MatrixEnv<CorpusFake, _, SchedulerFake>>::new(PipelineParts {
             scan: MatrixScan {
                 scans: Arc::clone(&scans),
-                observe_path: None,
+                action: MatrixScanAction::Deliver,
             },
             cross_file: MatrixCrossFile(rec.clone()),
             language: MatrixLanguage,
@@ -1038,7 +1059,7 @@ fn cache_invalidation_matrix_covers_b4_and_b5() {
     let svc = PipelineService::<MatrixEnv<CorpusFake, _, SchedulerFake>>::new(PipelineParts {
         scan: MatrixScan {
             scans: Arc::new(AtomicUsize::new(0_usize)),
-            observe_path: None,
+            action: MatrixScanAction::Deliver,
         },
         cross_file: MatrixCrossFile(rec.clone()),
         language: MatrixLanguage,
@@ -1082,7 +1103,7 @@ fn soundness_matrix_covers_m1_and_m3() {
             PipelineService::<MatrixEnv<ScriptedCorpus, _, SchedulerFake>>::new(PipelineParts {
                 scan: MatrixScan {
                     scans: Arc::clone(&scans),
-                    observe_path: None,
+                    action: MatrixScanAction::Deliver,
                 },
                 cross_file: MatrixCrossFile(rec.clone()),
                 language: MatrixLanguage,
@@ -1140,7 +1161,7 @@ fn soundness_matrix_covers_m2_and_m4() {
         let svc = PipelineService::<MatrixEnv<_, _, SchedulerFake>>::new(PipelineParts {
             scan: MatrixScan {
                 scans: Arc::clone(&scans),
-                observe_path: Some("outside.txt".to_owned()),
+                action: MatrixScanAction::Observe("outside.txt".to_owned()),
             },
             cross_file: MatrixCrossFile(rec.clone()),
             language: MatrixLanguage,
@@ -1177,7 +1198,7 @@ fn soundness_matrix_covers_m2_and_m4() {
         PipelineParts {
             scan: MatrixScan {
                 scans: Arc::new(AtomicUsize::new(0_usize)),
-                observe_path: None,
+                action: MatrixScanAction::Deliver,
             },
             cross_file: MatrixCrossFile(rec.clone()),
             language: MatrixLanguage,
@@ -1970,7 +1991,7 @@ fn on_disk_worker_unstable_read_surfaces_unread_and_skips_cache_publish() {
     >::new(PipelineParts {
         scan: MatrixScan {
             scans: Arc::new(AtomicUsize::new(0_usize)),
-            observe_path: None,
+            action: MatrixScanAction::Deliver,
         },
         cross_file: MatrixCrossFile(discard_rec.clone()),
         language: MatrixLanguage,
@@ -2002,7 +2023,7 @@ fn on_disk_worker_unstable_read_surfaces_unread_and_skips_cache_publish() {
         PipelineParts {
             scan: MatrixScan {
                 scans: Arc::new(AtomicUsize::new(0_usize)),
-                observe_path: None,
+                action: MatrixScanAction::Deliver,
             },
             cross_file: MatrixCrossFile(active_rec.clone()),
             language: MatrixLanguage,
@@ -2152,7 +2173,7 @@ fn on_disk_deleted_or_mutated_between_admission_and_scan_skips_cache_publish() {
             PipelineParts {
                 scan: MatrixScan {
                     scans: Arc::new(AtomicUsize::new(0_usize)),
-                    observe_path: None,
+                    action: MatrixScanAction::Deliver,
                 },
                 cross_file: MatrixCrossFile(rec.clone()),
                 language: MatrixLanguage,
@@ -2196,7 +2217,7 @@ fn unified_stat_admission_reads_once_on_cold_miss_and_zero_times_on_warm_hit() {
         let svc = PipelineService::<MatrixEnv<_, _, SchedulerFake>>::new(PipelineParts {
             scan: MatrixScan {
                 scans: Arc::clone(&scans),
-                observe_path: None,
+                action: MatrixScanAction::Deliver,
             },
             cross_file: MatrixCrossFile(rec.clone()),
             language: MatrixLanguage,
@@ -2257,7 +2278,7 @@ fn unified_stat_admission_reads_once_on_cold_miss_and_zero_times_on_warm_hit() {
         let svc = PipelineService::<MatrixEnv<CorpusFake, _, SchedulerFake>>::new(PipelineParts {
             scan: MatrixScan {
                 scans: Arc::clone(&scans),
-                observe_path: None,
+                action: MatrixScanAction::Deliver,
             },
             cross_file: MatrixCrossFile(rec.clone()),
             language: MatrixLanguage,
@@ -2500,6 +2521,69 @@ impl Scan for OverBudgetScan {
             status: Ok(()),
         }
     }
+}
+
+#[test]
+fn scan_failure_after_rows_rejects_request_without_cache_publish() {
+    let rec = Recorder::default();
+    let cache = CacheFake::new();
+    let scans = Arc::new(AtomicUsize::new(0_usize));
+    let failure = ryo_engine::ScanError::Walk(ryo_language::WalkError::Library);
+    let svc = PipelineService::<MatrixEnv<CorpusFake, _, SchedulerFake>>::new(PipelineParts {
+        scan: MatrixScan {
+            scans: Arc::clone(&scans),
+            action: MatrixScanAction::FailAfterRows(BTreeMap::from([
+                ("a.txt".to_owned(), failure.clone()),
+                ("z.txt".to_owned(), ryo_engine::ScanError::NotDelivered),
+            ])),
+        },
+        cross_file: MatrixCrossFile(rec.clone()),
+        language: MatrixLanguage,
+        load: MatrixLoad::default(),
+        corpus: CorpusFake::from_files(Vec::new()),
+        path_globs: globset_globs(rec.clone()),
+        cache: cache.clone(),
+        session_report: SessionReportFake::default(),
+        refusal: RefusalFake::unspanned(),
+        scheduler: SchedulerFake::with_workers(WorkerCount::from(2_u32)),
+        instruments: rec.clone(),
+    });
+    let err = svc
+        .execute(vec![matrix_request(vec![
+            ("z.txt", "later"),
+            ("a.txt", "first"),
+        ])])
+        .remove(0_usize)
+        .expect_err("a failed scan must invalidate rows already emitted");
+    assert_eq!(scans.load(Ordering::SeqCst), 2_usize);
+    assert!(
+        matches!(&err, PipelineError::Execution { reason } if reason.as_ref().contains("a.txt") && reason.as_ref().contains(&failure.to_string())),
+        "expected the scan failure in the execution diagnostic, got {err:?}"
+    );
+    assert!(
+        cache.read().expect("cache read").scopes.is_empty(),
+        "rows from a failed scan must never reach the cache"
+    );
+
+    let counted: u64 = rec
+        .snapshot()
+        .expect("failed job measurements closed")
+        .threads
+        .values()
+        .filter_map(|thread| thread.points.get("query.query.job"))
+        .filter_map(|point| point.counts.get("rows_in"))
+        .sum();
+    assert_eq!(counted, 2, "count both files even when their scans fail");
+
+    let batch = svc.execute(vec![
+        matrix_request(vec![("z.txt", "retry")]),
+        matrix_request(vec![("ok.txt", "independent")]),
+    ]);
+    assert!(
+        matches!(batch.as_slice(), [Err(PipelineError::Execution { .. }), Ok(report)] if report.rows.len() == 1),
+        "a failed request cannot suppress a successful sibling"
+    );
+    assert_eq!(scans.load(Ordering::SeqCst), 4, "retry ran a fresh scan");
 }
 
 #[test]

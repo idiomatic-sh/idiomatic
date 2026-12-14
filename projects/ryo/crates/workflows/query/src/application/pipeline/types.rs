@@ -23,6 +23,7 @@ use crate::outbound::corpus::types::{
     CorpusListing, FileExecutable, OwnedCorpusEntry, ProjectAuthorityInputs, ReadFailure,
 };
 use crate::outbound::path_globs::types::{Glob, SortedPaths};
+use crate::outbound::query_headings::types::Message;
 use crate::outbound::session_report::types::SessionFailureReason;
 use core::fmt;
 use instrumentation::{
@@ -624,8 +625,18 @@ pub(super) struct ExecutedSlotOutputs<'a, S: ryo_table::Tables> {
     pub(super) worker_failures: &'a BTreeMap<FileIndex, HeldReadFailure>,
 }
 
+/// The earliest failed scan in canonical file order, independent of worker scheduling.
+pub(super) struct WorkerScanFailure {
+    /// Position in the slot's sorted file list.
+    pub(super) file_index: FileIndex,
+    /// The failing path and the engine's file-level diagnostic.
+    pub(super) reason: Message,
+}
+
 /// Output of one worker batch: file outcomes, sealed handover, scan counters, and open counters.
 pub(super) struct ShardWorkerResult<S: ryo_table::Tables, I> {
+    /// Earliest failed scan in this worker batch. A failure invalidates the slot.
+    pub(super) scan_failure: Option<WorkerScanFailure>,
     /// Per-file outcomes collected by this worker.
     pub(super) file_outcomes: Vec<FileOutcomes<S>>,
     /// Sealed worker handover.

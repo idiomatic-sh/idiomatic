@@ -19,7 +19,7 @@ use super::types::{
     HeldReadFailure, HeldSource, ListedSlot, LoadedGroupState, ObservationCompleteness,
     PendingAdmission, Port, PublishEligibility, QueryCount, QueryOutcome, QueryPoint, QueryReport,
     ReadFailureKind, RuleGlobs, ScanShardOutputs, SessionCache, ShardWorkerResult, StampMatch,
-    UnclaimedPolicy, Unread, WorkerFileDigest, WorkerReadFailure,
+    UnclaimedPolicy, Unread, WorkerFileDigest, WorkerReadFailure, WorkerScanFailure,
 };
 use crate::domain::admit::errors::AdmitError;
 use crate::domain::admit::service::{
@@ -639,6 +639,8 @@ struct CrossFileContext<'a, E: PipelineEnv> {
 
 /// Mutable per-worker accumulator threaded across files scanned in one worker batch.
 struct WorkerBatchState<S: ryo_table::Tables, I> {
+    /// Earliest failure seen by this worker in canonical file order.
+    scan_failure: Option<WorkerScanFailure>,
     /// Reusable per-file answers scratch buffer.
     file_answers: FileAnswers<S>,
     /// Worker-local handover sealed at batch end.
@@ -651,6 +653,46 @@ struct WorkerBatchState<S: ryo_table::Tables, I> {
     read_failures: Vec<WorkerReadFailure>,
     /// Per-file content digests computed in parallel by this worker when cross-file rules exist.
     file_digests: Vec<WorkerFileDigest>,
+}
+
+impl<S: ryo_table::Tables, I> WorkerBatchState<S, I> {
+    /// Count all work, but retain answers only for files whose scans completed.
+    fn finish_scan(
+        &mut self,
+        file_index: FileIndex,
+        path: &FilePath,
+        scan_res: ryo_engine::ScanResult,
+    ) -> FileOutcomes<S> {
+        accumulate_scan_counters(&mut self.counters, scan_res.counters);
+        if let Err(error) = scan_res.status {
+            if self
+                .scan_failure
+                .as_ref()
+                .is_none_or(|previous| file_index < previous.file_index)
+            {
+                self.scan_failure = Some(WorkerScanFailure {
+                    file_index,
+                    reason: Message::from(format!("scan failed for `{}`: {error}", path.as_ref())),
+                });
+            }
+            // Count the file as work performed even though its rows are discarded.
+            self.file_answers.clear();
+        }
+        let mut sparse = Vec::new();
+        for outcome in self.file_answers.rules.drain(..) {
+            if matches!(
+                &outcome.answer,
+                RuleAnswer::Empty { partial } if partial.is_empty()
+            ) {
+                continue;
+            }
+            sparse.push(outcome);
+        }
+        FileOutcomes {
+            file_index: Count::from(usize::from(file_index)),
+            outcomes: sparse,
+        }
+    }
 }
 
 /// Looks up a cached [`CachedProgramGroup`] entry in [`SessionCache`], promoting hits to MRU.
@@ -2804,7 +2846,7 @@ impl<E: PipelineEnv> PipelineService<E> {
             .map_err(|err| PipelineError::Execution {
                 reason: Message::from(err.to_string()),
             })?;
-        Ok(merge_worker_batch_outputs(spread_result.values, counters))
+        merge_worker_batch_outputs(spread_result.values, counters)
     }
 
     /// Executes one worker's stolen shard sequence reusing a single `ScanScratch` and `Handover`,
@@ -2825,6 +2867,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         );
         let open_counters = scratch.open_counters();
         let mut state = WorkerBatchState {
+            scan_failure: None,
             file_answers: FileAnswers::default(),
             handover: self.parts.cross_file.handover(
                 program_symbols(&ctx.loaded.programs),
@@ -2878,6 +2921,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         scratch.close();
         self.parts.cross_file.receive(&mut state.handover);
         ShardWorkerResult {
+            scan_failure: state.scan_failure,
             file_outcomes: per_file_outcomes,
             handover: state.handover,
             counters: state.counters,
@@ -3070,21 +3114,7 @@ impl<E: PipelineEnv> PipelineService<E> {
                 failure,
             });
         }
-        accumulate_scan_counters(&mut state.counters, scan_res.counters);
-        let mut sparse = Vec::new();
-        for outcome in state.file_answers.rules.drain(..) {
-            if matches!(
-                &outcome.answer,
-                RuleAnswer::Empty { partial } if partial.is_empty()
-            ) {
-                continue;
-            }
-            sparse.push(outcome);
-        }
-        Some(FileOutcomes {
-            file_index: Count::from(file_idx),
-            outcomes: sparse,
-        })
+        Some(state.finish_scan(file_index, &held.path, scan_res))
     }
 
     /// Reads one deferred on-disk file when a worker visits it, counting and timing the read,
@@ -3213,9 +3243,9 @@ enum OnDiskReadOutcome {
 
 /// Merges per-worker scan batch results into sorted file outcomes, handovers, and batch counters.
 fn merge_worker_batch_outputs<S, I>(
-    worker_results: Vec<ShardWorkerResult<S, I>>,
+    mut worker_results: Vec<ShardWorkerResult<S, I>>,
     counters: &mut BatchCounters,
-) -> ScanShardOutputs<S, I>
+) -> Result<ScanShardOutputs<S, I>, PipelineError>
 where
     S: ryo_table::Tables,
 {
@@ -3233,6 +3263,10 @@ where
                 .saturating_add(usize::from(first.open_counters.bound_proofs)),
         );
     }
+    let failure = worker_results
+        .iter_mut()
+        .filter_map(|worker| worker.scan_failure.take())
+        .min_by_key(|failure| failure.file_index);
     let mut all_file_outcomes = Vec::new();
     let mut handovers = Vec::with_capacity(worker_results.len());
     let mut read_failures = BTreeMap::new();
@@ -3241,6 +3275,10 @@ where
         merge_scan_counters(counters, worker_res.counters);
         counters.reads =
             Count::from(usize::from(counters.reads).saturating_add(usize::from(worker_res.reads)));
+        if failure.is_some() {
+            // Account for every worker, but never publish a failed slot's partial answers.
+            continue;
+        }
         for item in worker_res.read_failures {
             let _prev = read_failures.insert(item.file_index, item.failure);
         }
@@ -3250,13 +3288,18 @@ where
         all_file_outcomes.extend(worker_res.file_outcomes);
         handovers.push(worker_res.handover);
     }
+    if let Some(failure) = failure {
+        return Err(PipelineError::Execution {
+            reason: failure.reason,
+        });
+    }
     all_file_outcomes.sort_by_key(|entry| entry.file_index);
-    ScanShardOutputs {
+    Ok(ScanShardOutputs {
         file_outcomes: all_file_outcomes,
         handovers,
         read_failures,
         file_digests,
-    }
+    })
 }
 
 /// Groups cross-file `closed_rules` by their sorted selected file-index set, assigning each
