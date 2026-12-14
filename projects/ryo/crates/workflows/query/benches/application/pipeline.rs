@@ -13,14 +13,18 @@ use ryo_engine::{
     ProjectPopulation, RuleAnswer, RuleOutcome, Scan, ScanCounters, ScanFile, ScanInputs,
     ScanResult, ScanWorkers, SerialSpread, UnboundedBudget, WorkerState,
 };
-use ryo_language::{FilePath, FileProject, RootPath, SymbolTableService, ToolMessage};
+use ryo_language::{
+    FilePath, FileProject, LanguagePortService, Languages, RootPath, SymbolTableService,
+    ToolMessage,
+};
 use ryo_operators::{
     CompareService, KernelsService, OperatorCall, OperatorCatalogService, Prepare as _,
     PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
 };
 use ryo_plan::{
-    ArgumentsService, LowerEnv, LowerParts, LowerService, OperatorsService, ParsersService,
-    PartitionService, PassesService, TextOpsService, TypingService,
+    ArgumentsService, ExpansionService, KindCheckService, LowerEnv, LowerParts, LowerService,
+    OperatorsService, ParsersService, PartitionService, PassesService, TextOpsService,
+    TypingService,
     factory::QuerySessions,
     lower::interface::Lower as _,
     lower::types::{
@@ -40,8 +44,7 @@ use ryo_query::outbound::cache::errors::CacheError;
 use ryo_query::outbound::cache::factory::memory as memory_cache;
 use ryo_query::outbound::cache::interface::CachePort;
 use ryo_query::outbound::cache::types::{CachePersistence, Kept};
-use ryo_query::outbound::corpus::factory::ignore as ignore_corpus;
-use ryo_query::outbound::corpus::factory::memory as memory_corpus;
+use ryo_query::outbound::corpus::factory::{ignore as ignore_corpus, memory as memory_corpus};
 use ryo_query::outbound::corpus::interface::CorpusPort;
 use ryo_query::outbound::corpus::types::SkippedDirectories;
 use ryo_query::outbound::load::factory::programs as programs_load;
@@ -64,7 +67,9 @@ use ryo_replay::{
     ReplayError,
 };
 use ryo_ryoql::RuleText;
-use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes, TextId};
+use ryo_symbols::{
+    Dictionaries, DictionaryFactory, FrozenDictionary, Intern as _, TextBytes, TextId,
+};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, Shape, ShapeColumn, WorkerShare,
 };
@@ -96,7 +101,7 @@ where
 {
     type Scan = ReplayScan<I>;
     type CrossFile = ReplayCrossFile<I>;
-    type Language = ryo_language::LanguagePortService<I>;
+    type Language = LanguagePortService<I>;
     type Load = L;
     type Corpus = C;
     type PathGlobs = G;
@@ -155,10 +160,7 @@ where
             PipelineService::<ReplayPipelineEnv<_, _, _, _, _, _, _, _>>::new(PipelineParts {
                 scan: ReplayScan::default(),
                 cross_file: ReplayCrossFile(state.kit.clone()),
-                language: ryo_language::LanguagePortService::new(
-                    ryo_language::Languages::default(),
-                    state.kit.clone(),
-                ),
+                language: LanguagePortService::new(Languages::default(), state.kit.clone()),
                 load: programs_load(ReplayProgramsLoad, state.kit.clone()),
                 corpus: ignore_corpus(
                     RootPath::from(root_str),
@@ -313,8 +315,8 @@ type ReplayProjector<I> = FormService<RowEncoder<I>, RowWriterService<I>, I>;
 
 impl<I: Instruments> CrossFileEnv for CfEnv<I> {
     type Trees = ryo_tree::FileTreeFactory<I>;
-    type Dictionaries = ryo_symbols::DictionaryFactory<I>;
-    type Language = ryo_language::LanguagePortService<I>;
+    type Dictionaries = DictionaryFactory<I>;
+    type Language = LanguagePortService<I>;
     type Stores = ReplayStore;
     type Host = RequestHosts;
     type Catalog = CatalogService;
@@ -357,10 +359,7 @@ impl<I: Instruments> ReplayCrossFile<I> {
         let kernels = KernelsService::new(&operators, compare, kit.clone());
         let stops = StopsService::new(functions, kit.clone());
         CrossFileService::new(CrossFileParts::<CfEnv<I>> {
-            language: ryo_language::LanguagePortService::new(
-                ryo_language::Languages::default(),
-                self.0.clone(),
-            ),
+            language: LanguagePortService::new(Languages::default(), self.0.clone()),
             stores: ReplayStore,
             catalog: CatalogService,
             description: DescriptionService,
@@ -378,7 +377,7 @@ impl<I: Instruments> ReplayCrossFile<I> {
                 self.0.clone(),
             ),
             trees: ryo_tree::FileTreeFactory::new(self.0.clone()),
-            dictionaries: ryo_symbols::DictionaryFactory::new(self.0.clone()),
+            dictionaries: DictionaryFactory::new(self.0.clone()),
             instruments: self.0.clone(),
         })
     }
@@ -472,9 +471,8 @@ type Calls =
 impl LowerEnv for ReplayLowerEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<InnerOff>;
-    type Expand =
-        ryo_plan::ExpansionService<Self::Catalog, Self::Operators, Arguments, Calls, InnerOff>;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<InnerOff>, InnerOff>;
+    type Expand = ExpansionService<Self::Catalog, Self::Operators, Arguments, Calls, InnerOff>;
+    type KindCheck = KindCheckService<CatalogService, CompareService<InnerOff>, InnerOff>;
     type Typing =
         TypingService<Self::Catalog, DescriptionService, TermsService, QuerySessions<InnerOff>>;
     type Passes = PassesService<InnerOff>;
@@ -527,9 +525,9 @@ fn admit_replay_rules(
             let parsers = ParsersService::new(arguments.clone(), InnerOff);
             let text = TextOpsService::new(arguments.clone(), parsers.clone(), InnerOff);
             let calls = OperatorsService::new(arguments.clone(), parsers, text, InnerOff);
-            ryo_plan::ExpansionService::new(CatalogService, operators, arguments, calls, InnerOff)
+            ExpansionService::new(CatalogService, operators, arguments, calls, InnerOff)
         },
-        kind_check: ryo_plan::KindCheckService::new(CatalogService, compare, InnerOff),
+        kind_check: KindCheckService::new(CatalogService, compare, InnerOff),
         typing: ryo_plan::factory::new(
             CatalogService,
             DescriptionService,
@@ -592,8 +590,8 @@ fn admit_replay_rules(
 
 impl Load for ReplayProgramsLoad {
     fn load(&self, request: LoadRequest<'_>) -> LoadedRules {
-        let mut dictionary = ryo_symbols::Dictionaries::layer(
-            &ryo_symbols::DictionaryFactory::new(InnerOff),
+        let mut dictionary = Dictionaries::layer(
+            &DictionaryFactory::new(InnerOff),
             &FrozenDictionary::default(),
         );
         let _empty = dictionary.intern(TextBytes::from(&[][..]));
@@ -708,10 +706,7 @@ where
         PipelineService::<ReplayPipelineEnv<_, _, _, _, _, _, _, _>>::new(PipelineParts {
             scan: ReplayScan::default(),
             cross_file: ReplayCrossFile(kit.clone()),
-            language: ryo_language::LanguagePortService::new(
-                ryo_language::Languages::default(),
-                kit.clone(),
-            ),
+            language: LanguagePortService::new(Languages::default(), kit.clone()),
             load: programs_load(ReplayProgramsLoad, kit.clone()),
             corpus: memory_corpus(
                 memory_corpus_files(fixture),
