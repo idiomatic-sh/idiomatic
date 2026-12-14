@@ -1,0 +1,63 @@
+description = "The first line of the language README names the Cargo package."
+why = "A provider’s package and its library have different names. Readers need the package name to declare a dependency."
+
+query = '''
+let files = project(from="filesystem.file", columns=["path"]);
+let manifests = select path as file from files where glob_any(path, "{Cargo.toml,**/Cargo.toml}");
+let docs = select id, file from "syntax-tree" where kind = "toml" and text = "";
+let entries = project(from="entry", columns=["file", "owner", "occurrence", "key", "decoded", "text"]);
+let pkg-keys = select l.file as file, l.occurrence as occurrence from entries as l join docs as r on l.owner = r.id where l.key = "package";
+let pkg-tables = select l.file as file, r.id as table from pkg-keys as l join "mapping" as r on l.occurrence = r.owner;
+let pkg-names = select l.file as file, r.decoded as name from pkg-tables as l join entries as r on l.table = r.owner where r.key = "name" and r.decoded != "";
+let manifest-nested = capture(from=manifests, path="file", pattern="{*dir}/Cargo.toml", captures=["dir"]);
+let manifest-root-raw = select file from manifests where file = "Cargo.toml";
+let manifest-root = extend(from=manifest-root-raw, values={"dir": "."});
+let manifest-dirs = union(left=manifest-nested, right=manifest-root);
+let readme-files = select path as file from files where glob_any(path, "{README.md,**/README.md}");
+let readme-nested = capture(from=readme-files, path="file", pattern="{*dir}/README.md", captures=["dir"]);
+let readme-root-raw = select file from readme-files where file = "README.md";
+let readme-root = extend(from=readme-root-raw, values={"dir": "."});
+let readme-dirs = union(left=readme-nested, right=readme-root);
+let pkg-named-dirs = select l.dir as dir, r.name as name from manifest-dirs as l join pkg-names as r on l.file = r.file;
+let readme-expected = select l.file as file, r.name as heading from readme-dirs as l join pkg-named-dirs as r on l.dir = r.dir;
+let md-headings = select file, name, span from "defines" where glob_any(file, "{README.md,**/README.md}") and kind = "section" and refinement = "heading";
+let md-heading-bounds = span-bounds(from=md-headings, span="span", start-output="start", end-output="end");
+let first-line-headings = select file, name, span from md-heading-bounds where start = 0;
+let h1-headings = source-matches(from=first-line-headings, span="span", pattern="\A#\s+[^#]", output="matched");
+let readme-ok = select l.file as file from readme-expected as l join h1-headings as r on l.file = r.file and l.heading = r.name;
+let readme-bad = antijoin(left=readme-expected, right=readme-ok, left-on=["file"], right-on=["file"]);
+let readme-bad-rows = project(from=readme-bad, columns=["file"]);
+emit readme-bad-rows subject "file" key("file");
+'''
+
+[diagnostic]
+primary = "file"
+message = "The README title must match the Cargo package name."
+help = "Start README.md with `# <name>` using the name from [package] in Cargo.toml."
+
+[given]
+include = ['Cargo.toml', 'README.md']
+files.'Cargo.toml' = '''
+[package]
+name = "idiomatic-sh-ryo-quartz"
+
+[lib]
+name = "ryo_quartz"
+'''
+
+[[scenarios]]
+id = 'package-name'
+scenario = 'The package name is the first heading.'
+given.files.'README.md' = "# idiomatic-sh-ryo-quartz\n"
+
+[[scenarios]]
+id = 'library-name'
+scenario = 'The library name differs from the package name.'
+given.files.'README.md' = "# ryo_quartz\n"
+then.findings = [{ path = "README.md" }]
+
+[[scenarios]]
+id = 'buried'
+scenario = 'A matching heading below the first line is rejected.'
+given.files.'README.md' = "Intro\n\n# idiomatic-sh-ryo-quartz\n"
+then.findings = [{ path = "README.md" }]

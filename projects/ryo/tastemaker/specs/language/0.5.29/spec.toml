@@ -39,7 +39,8 @@ templates = [
   { template = "language-source-allowances", file = "src/tastemaker.toml", description = "The source scope's import allowance: the library of each syntax adapter, and with them exactly the crates the language's own placement declares (`source-import-allowlist`). Placed here, so a scaffold writes it with the rest of the language." },
   { template = "language-conformance-test", file = "tests/conformance.rs", params = { lang = { param = "lang" } }, description = "The conformance row of the language contract: each answer the language gives for the catalog is held to its fixtures." },
   { template = "language-cargo", file = "Cargo.toml", params = { lang = { param = "lang" } }, description = "The crate's manifest: the SDK and the derives it uses, the closed test targets, the bench and its local tests." },
-  { template = "language-readme", file = "README.md", params = { lang = { param = "lang" } }, description = "The crate's README: its name, what it is for, how a program links it, one runnable example and a line for each of its domains." },
+  { template = "language-readme", file = "README.md", params = { lang = { param = "lang" } }, description = "The package name, its purpose and one runnable example of its public API." },
+  { template = "language-differences", file = "tests/standard.md", params = { lang = { param = "lang" } }, description = "The provider’s differences from the pinned standard." },
   { template = "language-cases", file = "src/cases.rs", description = "The test support of the crate: the `Case` rows, the four case words, the expectation and the `run` every unit test calls." },
   { template = "language-domain", file = "src/domain.rs", params = { lang = { param = "lang" } }, description = "The list of the domain's concepts, one module each." },
   { template = "language-domain-extras", file = "src/domain/extras.rs", params = { lang = { param = "lang" } }, description = "The module file of the `extras` concept: the kinds of the language's trees that its standard has no name for: it declares the files beside it." },
@@ -174,7 +175,9 @@ rules = [
   { rule = "settings-name", include = ["src/outbound/*/adapters/*/settings.rs"], description = "An adapter's settings are one struct named <Port><Dir>Settings. (Held over the language's adapter parts.)" },
   { rule = "library-walk-is-its-own", include = ["src/outbound/syntax/adapters/*/fixtures/walk.rs", "src/outbound/syntax/adapters/*/fixtures/oracle.rs"], description = "A syntax adapter's walk and oracle name nothing of the adapter, its schemas or the element table: they are the library's own tree and reading, which the conformance holds ours to." },
   { rule = "adapter-test-holds-the-standard", include = ["src/outbound/syntax/adapters/*/adapter_test.rs"], description = "A syntax adapter's test compares the whole tree of every file pinned in `tests/fixtures/standard/` with the standard's dump, and has a negative control: a tree that is not the standard's is reported as a difference." },
-  { rule = "readme-states-its-differences", include = ["README.md"], description = "A language's README has the section `## Differences from the standard`: where its trees and answers differ from the standard that defines it, and why, or that there is none." },
+  { rule = "idiomatic.arch/crate-readme@0.1.0", include = ["README.md"], description = "Explain the provider’s purpose and show one runnable example." },
+  { rule = "readme-package-name", include = ["Cargo.toml", "README.md"], description = "Name the package in the README title." },
+  { rule = "readme-states-its-differences", include = ["tests/standard.md"], description = "Record the differences from the standard or state that there are none." },
   { rule = "adapter-contract", include = ["src/outbound/*/adapters/*/adapter_test.rs"], description = "An adapter's test runs the contract rows the crate keeps for its port, or calls the exported check. (Held over the language's adapter parts.)" },
   { rule = "adapter-scope", include = ["src/outbound/*/adapters/*/*.rs"], description = "An adapter reaches only its own port: no other hex's adapters or domain concepts, no use case or domain concept of the core, no second port. (Held over the language's adapter parts.)" },
   { rule = "adapter-owns-no-adapter", include = ["src/outbound/*/adapters/*/*.rs"], exclude = ["src/outbound/*/adapters/*/*_test.rs", "src/outbound/*/adapters/*/fixtures.rs"], description = "An adapter never reaches another adapter: no path into another adapter directory, no other adapter type, no port trait but the one it implements, no factory. (Held over the language's adapter parts.)" },
@@ -240,6 +243,13 @@ rules = [
 lang = { type = "identifier", from = "directory-name", description = "The language, its directory's name under `languages/`: its crate is `ryo_<lang>`." }
 
 [given]
+files.'demo/tests/standard.md' = '''
+# demo conformance
+
+## Differences from the standard
+
+There are none. The provider’s tree matches the pinned grammar.
+'''
 files.'demo/src/domain/language/factory.rs' = '''
 pub(crate) fn new<I: ryo_language::Instruments>(instruments: I) -> impl ryo_language::walk::interface::LanguageServicePort {
     super::service::LanguageService::new(instruments)
@@ -345,11 +355,9 @@ name = "conformance"
 files.'demo/README.md' = '''
 # idiomatic-sh-ryo-demo
 
-The demo language of ryo: it reads `.demo` files into syntax trees and the relations of ryo's catalog.
+Ryo reads demo files so queries can inspect their syntax trees and the relationships between source elements.
 
-## Usage
-
-Link the language with `ryo_demo::factory::new(instruments, dependencies, dictionaries, registrar)?` and hand the result to the SDK's calls.
+## Public API
 
 ```rust
 use ryo_language::Connected as _;
@@ -364,36 +372,6 @@ fn check<I: ryo_language::Instruments>(
     Ok(())
 }
 ```
-
-## Domains
-
-### extras
-
-The demo domain's `extras` concept: the kinds of its trees that its standard has no name for.
-
-### language
-
-The demo domain's `language` concept.
-
-### nodes
-
-The demo domain's `nodes` concept: the nodes of its trees, named as its standard names them.
-
-### relations
-
-The demo domain's `relations` concept: one reader for each relation the language reads.
-
-### syntax
-
-The demo domain's `syntax` concept.
-
-### tokens
-
-The demo domain's `tokens` concept: the tokens of its trees, named as its standard names them.
-
-## Differences from the standard
-
-There are none: the tree is the standard's, node for node.
 '''
 files.'demo/src/cases.rs' = '''
 //! The crate's test support: the rows every `*_test.rs` states its cases in, and the one `run` that checks them.
@@ -9147,25 +9125,6 @@ metrics = ["median-ns"]
 [package.metadata.ryo.performance.component-replay]
 kind = "test"
 name = "conformance"
-'''
-given.files.'demo/README.md' = '''
-# idiomatic-sh-ryo-demo
-
-What idiomatic-sh-ryo-demo is for, in one line.
-
-## Usage
-
-How a program uses idiomatic-sh-ryo-demo, in one line.
-
-```rust
-use ryo_demo as _;
-```
-
-## Domains
-
-### syntax
-
-What syntax does, in one line.
 '''
 given.files.'demo/src/domain.rs' = '''
 //! The demo domain's rules, one module per concept.
@@ -20454,3 +20413,31 @@ fn main() {
 '''
 then.only = ["idiomatic.ryo/language/replay-route"]
 then.findings = [{ rule = "idiomatic.ryo/language/replay-route", path = "demo/tests/conformance.rs" }]
+
+[[scenarios]]
+id = 'provider-documentation'
+scenario = 'The package title and runnable example belong in the README. The conformance notes must explain differences from the standard.'
+given.files.'demo/README.md' = '''
+# ryo_demo
+
+Ryo reads demo files so queries can inspect their syntax trees and the relationships between source elements.
+
+## Public API
+
+```rust
+compile_error!("TM: show how a caller uses this provider");
+```
+
+## Differences from the standard
+
+There are none.
+'''
+given.files.'demo/tests/standard.md' = '''
+# demo conformance
+'''
+then.only = ['idiomatic.arch/crate-readme', 'idiomatic.ryo/language/readme-package-name', 'idiomatic.ryo/language/readme-states-its-differences']
+then.findings = [
+  { rule = 'idiomatic.arch/crate-readme', path = 'demo/README.md' },
+  { rule = 'idiomatic.ryo/language/readme-package-name', path = 'demo/README.md' },
+  { rule = 'idiomatic.ryo/language/readme-states-its-differences', path = 'demo/tests/standard.md', line = 1 },
+]

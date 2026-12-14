@@ -1,5 +1,5 @@
-description = "A language's README has the section `## Differences from the standard`: where its trees and answers differ from the standard that defines the language, and why."
-why = "A language fulfils ryo's catalog over a parser library, and a parser library is never exactly the standard: it keeps a node the standard folds, refuses what the standard accepts, or names a part the standard has no name for. The README is where a user and a reviewer look first, and a difference that is written nowhere is found as a bug. So the README has a section of this exact heading, and a language that has no difference says so in it. The evidence is a level-2 heading whose text is `Differences from the standard`. Not seen: the section's text, which the review reads against the pinned standard and the comparison of the adapter's test."
+description = "Require a Differences from the standard section in the language’s conformance notes."
+why = "Each provider documents the differences beside the tests that compare it with the pinned standard. The rule checks the heading. Reviewers compare the explanation with the adapter test."
 
 query = '''
 let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
@@ -19,40 +19,36 @@ emit silent subject "file" key("file");
 
 [diagnostic]
 primary = "span"
-message = "this README has no section `## Differences from the standard`"
+message = "this conformance document has no section `## Differences from the standard`"
 help = "Add the section `## Differences from the standard`: each place where the language's trees or answers differ from the standard that defines it (a node the parser keeps and the standard folds, a file it accepts and the standard refuses) and why, or that there is none. An ignore is never the fix."
 
 [given]
-include = ['README.md']
+include = ['tests/standard.md']
 
 [[scenarios]]
 id = 'section-differences'
 scenario = 'The section with its differences.'
-given.files.'README.md' = '''
-# idiomatic-sh-ryo-demo
+given.files.'tests/standard.md' = '''
+# demo conformance
 
-The demo language of ryo.
+## Reference
 
-## Usage
-
-Link it.
+The pinned grammar defines the tree.
 
 ## Differences from the standard
 
 The parser keeps the unary plus of a key where the standard folds it into a constant.
 
-## Domains
+## Reference
 
-### nodes
-
-The nodes.
+The pinned grammar defines the tree.
 '''
 
 [[scenarios]]
 id = 'none-to-state'
 scenario = 'The section saying there is none.'
-given.files.'README.md' = '''
-# idiomatic-sh-ryo-demo
+given.files.'tests/standard.md' = '''
+# demo conformance
 
 ## Differences from the standard
 
@@ -62,43 +58,41 @@ There are none: the tree is the standard's, node for node.
 [[scenarios]]
 id = 'no-such-section'
 scenario = 'No such section: it is reported.'
-given.files.'README.md' = '''
-# idiomatic-sh-ryo-demo
+given.files.'tests/standard.md' = '''
+# demo conformance
 
-The demo language of ryo.
+## Reference
 
-## Usage
-
-Link it.
+The pinned grammar defines the tree.
 '''
 then.findings = [
-  { path = 'README.md', line = 1 },
+  { path = 'tests/standard.md', line = 1 },
 ]
 
 [[scenarios]]
 id = 'wrong-level'
 scenario = 'The heading is not of the second level.'
-given.files.'README.md' = '''
-# idiomatic-sh-ryo-demo
+given.files.'tests/standard.md' = '''
+# demo conformance
 
 ### Differences from the standard
 
 Under another heading.
 '''
 then.findings = [
-  { path = 'README.md', line = 1 },
+  { path = 'tests/standard.md', line = 1 },
 ]
 
 [[scenarios]]
 id = 'another-title'
 scenario = 'Another title: it is reported.'
-given.files.'README.md' = '''
-# idiomatic-sh-ryo-demo
+given.files.'tests/standard.md' = '''
+# demo conformance
 
 ## Differences
 
 Not this section.
 '''
 then.findings = [
-  { path = 'README.md', line = 1 },
+  { path = 'tests/standard.md', line = 1 },
 ]
