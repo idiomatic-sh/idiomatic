@@ -64,14 +64,16 @@ impl SyntaxPort for FailingSyntax {
 
 /// Builds a walk wired with `FailingSyntax` and a caller-provided `Instruments` spy.
 #[must_use = "returns a walk wired with FailingSyntax and the given spy kit"]
-pub(crate) fn failing_walk_with<I>(instruments: I) -> HtmlWalk<WalkPorts<FailingSyntax, I>, I>
+pub(crate) fn failing_walk_with<I>(
+    instruments: I,
+) -> HtmlWalk<WalkPorts<FailingSyntax, I, impl ryo_language::walk::interface::LanguageServicePort>, I>
 where
     I: Instruments,
 {
     HtmlWalk {
         views: FileViewService.opener(instruments.clone()),
         ports: WalkPorts {
-            language: crate::domain::language::service::LanguageService::new(instruments.clone()),
+            language: crate::domain::language::factory::new(instruments.clone()),
             syntax: FailingSyntax,
             instruments,
         },
@@ -80,7 +82,10 @@ where
 
 /// Builds a walk wired with `FailingSyntax` to test `WalkError::Library` propagation.
 #[must_use = "returns a walk wired with FailingSyntax"]
-pub(crate) fn failing_walk() -> HtmlWalk<WalkPorts<FailingSyntax, QuietKit>, QuietKit> {
+pub(crate) fn failing_walk() -> HtmlWalk<
+    WalkPorts<FailingSyntax, QuietKit, impl ryo_language::walk::interface::LanguageServicePort>,
+    QuietKit,
+> {
     failing_walk_with(QuietKit)
 }
 

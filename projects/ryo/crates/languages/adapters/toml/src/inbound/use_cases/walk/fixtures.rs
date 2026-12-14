@@ -58,14 +58,16 @@ impl<I: Instruments> SyntaxPort<I> for FailingSyntax {
 
 /// Builds a walk wired with `FailingSyntax` and a caller-provided `Instruments` spy.
 #[must_use = "constructs a walk wired with a failing syntax double and measuring kit"]
-pub(crate) fn failing_walk_with<I>(instruments: I) -> TomlWalk<WalkPorts<FailingSyntax, I>, I>
+pub(crate) fn failing_walk_with<I>(
+    instruments: I,
+) -> TomlWalk<WalkPorts<FailingSyntax, I, impl ryo_language::walk::interface::LanguageServicePort>, I>
 where
     I: Instruments,
 {
     TomlWalk {
         views: FileViewService.opener(instruments.clone()),
         ports: WalkPorts {
-            language: crate::domain::language::service::LanguageService::new(instruments.clone()),
+            language: crate::domain::language::factory::new(instruments.clone()),
             syntax: FailingSyntax,
             instruments,
         },
@@ -74,11 +76,14 @@ where
 
 /// Builds a walk wired with `FailingSyntax` to test `WalkError::Library` propagation.
 #[must_use = "constructs a walk wired with a failing syntax double for unit tests"]
-pub(crate) fn failing_walk() -> TomlWalk<WalkPorts<FailingSyntax, QuietKit>, QuietKit> {
+pub(crate) fn failing_walk() -> TomlWalk<
+    WalkPorts<FailingSyntax, QuietKit, impl ryo_language::walk::interface::LanguageServicePort>,
+    QuietKit,
+> {
     TomlWalk {
         views: FileViewService.opener(QuietKit),
         ports: WalkPorts {
-            language: crate::domain::language::service::LanguageService::new(QuietKit),
+            language: crate::domain::language::factory::new(QuietKit),
             syntax: FailingSyntax,
             instruments: QuietKit,
         },

@@ -46,7 +46,7 @@ use ryo_language::{
 };
 
 /// Walk collaborators selected by the Rust provider.
-type RustWalkPorts<S, N, I> = WalkPorts<
+type RustWalkPorts<S, N, I, L> = WalkPorts<
     S,
     N,
     I,
@@ -59,7 +59,7 @@ type RustWalkPorts<S, N, I> = WalkPorts<
     domain::file_view::service::FileViewService,
     ryo_language::ConnectionService,
     domain::model::service::ModelService,
-    domain::language::service::LanguageService<I>,
+    L,
     domain::fields::types::FieldClassifier<I>,
 >;
 /// Macro mention readers for one worker.
@@ -361,7 +361,16 @@ where
 }
 
 /// Builds the concrete Rust walk wired with its parser, notes codec, and measuring kit.
-fn build_walk<I>(instruments: I) -> RustWalk<RustWalkPorts<impl SyntaxPort, impl NotesPort, I>>
+fn build_walk<I>(
+    instruments: I,
+) -> RustWalk<
+    RustWalkPorts<
+        impl SyntaxPort,
+        impl NotesPort,
+        I,
+        impl ryo_language::walk::interface::LanguageServicePort,
+    >,
+>
 where
     I: Instruments,
 {
@@ -376,7 +385,7 @@ where
             fields: FieldsService.classifier(instruments.clone()),
             mentions: mentions(instruments.clone()),
             shapes: rust_shapes(instruments.clone()),
-            language: domain::language::service::LanguageService::new(instruments.clone()),
+            language: domain::language::factory::new(instruments.clone()),
             syntax: ra_ap_syntax(OpaqueMacros(&OPAQUE_MACROS), instruments.clone()),
             notes: WalkNotes {
                 facts: note_extractor(instruments.clone()),

@@ -6,13 +6,13 @@ use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::OpenFile as _;
 use crate::domain::file_view::types::{MarkdownScratch, MarkdownWalk, PendingCarry};
 use crate::domain::language::constants::SKIPS;
-use crate::domain::language::{interface::Language as _, service::LanguageService};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use crate::types::MarkdownPoint;
+use ryo_language::walk::interface::LanguageServicePort;
 use ryo_language::walk::interface::{WalkScratch, WalkUseCase};
 use ryo_language::{
     Connection as _, ConnectionService, Count, Expansions, FileFacts, FileRelation, FileTreeWriter,
@@ -24,12 +24,12 @@ use strum::EnumCount as _;
 
 /// Collaborators injected into the Markdown walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, I>
+pub(crate) struct WalkPorts<S, I, L>
 where
     I: Instruments,
 {
     /// Native file recognition, bound at provider construction.
-    pub(crate) language: LanguageService<I>,
+    pub(crate) language: L,
     /// Syntax parser adapter.
     pub(crate) syntax: S,
     /// Measuring kit injected at link time.
@@ -94,8 +94,9 @@ impl WalkScratch for MarkdownScratch {
     }
 }
 
-impl<S, I> WalkUseCase for MarkdownWalk<WalkPorts<S, I>, I>
+impl<S, I, L> WalkUseCase for MarkdownWalk<WalkPorts<S, I, L>, I>
 where
+    L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxPort<I> + 'static,
     I: Instruments,
 {

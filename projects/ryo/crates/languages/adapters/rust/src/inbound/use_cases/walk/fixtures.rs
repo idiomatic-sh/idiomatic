@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// An application that excludes every source from native processing.
 struct DeclineFiles;
 
-impl crate::domain::language::interface::Language for DeclineFiles {
+impl ryo_language::walk::interface::LanguageServicePort for DeclineFiles {
     fn recognizes(&self, _path: SourcePath<'_>) -> ryo_language::Recognition {
         ryo_language::Recognition::Declines
     }
@@ -83,7 +83,14 @@ impl Instruments for CountingKit {
 #[must_use = "constructs a walk wired with a failing syntax double and measuring kit"]
 pub(crate) fn failing_walk_with<I>(
     instruments: I,
-) -> RustWalk<crate::RustWalkPorts<FailingSyntax, impl NotesPort, I>>
+) -> RustWalk<
+    crate::RustWalkPorts<
+        FailingSyntax,
+        impl NotesPort,
+        I,
+        impl ryo_language::walk::interface::LanguageServicePort,
+    >,
+>
 where
     I: Instruments,
 {
@@ -122,8 +129,14 @@ impl SyntaxPort for FailingSyntax {
 
 /// Builds a walk wired with `FailingSyntax` to test `WalkError::Library` propagation.
 #[must_use = "constructs a walk wired with a failing syntax double for unit tests"]
-pub(crate) fn failing_walk()
--> RustWalk<crate::RustWalkPorts<FailingSyntax, impl NotesPort, QuietKit>> {
+pub(crate) fn failing_walk() -> RustWalk<
+    crate::RustWalkPorts<
+        FailingSyntax,
+        impl NotesPort,
+        QuietKit,
+        impl ryo_language::walk::interface::LanguageServicePort,
+    >,
+> {
     failing_walk_with(QuietKit)
 }
 

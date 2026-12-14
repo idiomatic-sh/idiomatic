@@ -28,14 +28,19 @@ where
 }
 
 /// Builds the concrete Markdown walk wired with its parser and measuring kit.
-fn build_walk<I>(instruments: I) -> MarkdownWalk<WalkPorts<impl SyntaxPort<I>, I>, I>
+fn build_walk<I>(
+    instruments: I,
+) -> MarkdownWalk<
+    WalkPorts<impl SyntaxPort<I>, I, impl ryo_language::walk::interface::LanguageServicePort>,
+    I,
+>
 where
     I: Instruments,
 {
     MarkdownWalk {
         views: FileViewService.opener(instruments.clone()),
         ports: WalkPorts {
-            language: domain::language::service::LanguageService::new(instruments.clone()),
+            language: domain::language::factory::new(instruments.clone()),
             syntax: build_syntax(instruments.clone()),
             instruments,
         },

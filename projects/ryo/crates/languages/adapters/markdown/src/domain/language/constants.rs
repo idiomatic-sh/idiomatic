@@ -1,7 +1,10 @@
 //! The names of the `language` concept: the file names the language reads, text that came from disk.
 
+/// The short extension of a Markdown document.
+pub(crate) const EXTENSION: &str = ".md";
+
 /// The endings of the paths of Markdown files.
-pub(crate) const EXTENSIONS: [&str; 2] = [".md", ".markdown"];
+pub(crate) const EXTENSIONS: [&str; 2] = [EXTENSION, ".markdown"];
 
 /// The manifest files Markdown recognizes: none, since Markdown is a document format.
 pub(crate) const MANIFESTS: &[ryo_language::ManifestName] = &[];

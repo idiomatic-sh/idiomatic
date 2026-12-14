@@ -18,14 +18,19 @@ use crate::outbound::syntax::interface::SyntaxPort;
 use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageRegistration};
 
 /// Builds the concrete HTML walk wired with its parser and measuring kit.
-fn build_walk<I>(instruments: I) -> HtmlWalk<WalkPorts<impl SyntaxPort, I>, I>
+fn build_walk<I>(
+    instruments: I,
+) -> HtmlWalk<
+    WalkPorts<impl SyntaxPort, I, impl ryo_language::walk::interface::LanguageServicePort>,
+    I,
+>
 where
     I: Instruments,
 {
     HtmlWalk {
         views: FileViewService.opener(instruments.clone()),
         ports: WalkPorts {
-            language: domain::language::service::LanguageService::new(instruments.clone()),
+            language: domain::language::factory::new(instruments.clone()),
             syntax: swc_html_parser(
                 instruments.clone(),
                 BasesService.reader(instruments.clone()),

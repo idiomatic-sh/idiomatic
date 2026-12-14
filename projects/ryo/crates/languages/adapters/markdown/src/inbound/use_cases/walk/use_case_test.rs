@@ -11,7 +11,7 @@ use crate::domain::syntax::service::{
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::contracts::walk;
+use crate::fixtures::contracts::{selected_walk, walk};
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
@@ -23,6 +23,8 @@ use ryo_language::{
 /// Scenarios exercised against `WalkUseCase` and `Fillers`.
 #[derive(Clone, Copy)]
 enum Given {
+    /// The caller can select a file that the native language would skip.
+    SelectedRecognition,
     /// Verifies `KIND_COUNT` equals Markdown's fixed 43 grammar kinds (25 nodes + 4 tokens + 14 extras).
     KindCount,
     /// Verifies every kind and field code round-trips through `vocabulary()`.
@@ -54,6 +56,12 @@ type Failure = WalkError;
 
 /// Table of `walk` behavioral cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("the_walk_uses_the_injected_recognition_policy"),
+        word: Word::Succeeds,
+        input: || Given::SelectedRecognition,
+        expect: Expect::Value("declines,reads"),
+    },
     Case {
         name: CaseName("the_kind_count_is_the_count_of_the_languages_kinds"),
         word: Word::Succeeds,
@@ -214,10 +222,20 @@ where
     }
 }
 
+/// Compare native selection and the injected policy on the same path.
+fn probe_selected(instance: &impl WalkUseCase) -> &'static str {
+    let path = SourcePath::from("selected.probe");
+    match (instance.recognizes(path), selected_walk().recognizes(path)) {
+        (Recognition::Declines, Recognition::Reads) => "declines,reads",
+        _ => "unexpected recognition",
+    }
+}
+
 /// Executes one `walk` behavioral scenario.
 fn subject(given: Given) -> Result<&'static str, WalkError> {
     let instance = walk();
     match given {
+        Given::SelectedRecognition => Ok(probe_selected(&instance)),
         Given::KindCount => {
             if kind_count_of(&instance) == 43 && kinds().count() == 43 {
                 Ok("43")

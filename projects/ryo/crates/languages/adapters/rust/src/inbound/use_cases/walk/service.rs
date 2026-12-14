@@ -83,7 +83,7 @@ where
     V: crate::domain::file_view::interface::FileView + Send + Sync + 'static,
     C: ryo_language::Connection + Send + Sync + 'static,
     D: crate::domain::model::interface::Model + Send + Sync + 'static,
-    L: crate::domain::language::interface::Language + Send + Sync + 'static,
+    L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     A: crate::domain::fields::interface::ClassifyFields + Send + Sync + 'static,
     F: crate::domain::fact_extraction::interface::FactExtraction + Send + Sync + 'static,
     H: crate::domain::rust_shapes::interface::RustShapes + Send + Sync + 'static,

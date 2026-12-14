@@ -1,7 +1,8 @@
 //! The `language` service's cases.
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::language::{interface::Language as _, service::LanguageService};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::walk::interface::LanguageServicePort;
 use ryo_language::{Recognition, SourcePath};
 
 /// A path.
@@ -35,11 +36,23 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Evaluates whether `path` is recognized as HTML.
 fn subject(path: Input) -> Value {
-    LanguageService::new(crate::fixtures::contract::QuietKit).recognizes(SourcePath::from(path))
-        == Recognition::Reads
+    super::factory::new(QuietKit).recognizes(SourcePath::from(path)) == Recognition::Reads
+}
+
+/// A native suffix followed by another extension no longer matches.
+fn check(service: &impl LanguageServicePort) {
+    assert_eq!(
+        service.recognizes(SourcePath::from("page.html")),
+        Recognition::Reads
+    );
+    assert_eq!(
+        service.recognizes(SourcePath::from("page.html.txt")),
+        Recognition::Declines
+    );
 }
 
 #[test]
 fn succeeds() {
+    check(&super::factory::new(QuietKit));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

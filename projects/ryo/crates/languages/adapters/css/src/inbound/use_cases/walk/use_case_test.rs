@@ -2,15 +2,12 @@
 //! path recognition, refusal of non-CSS files, and whole-relation fills under `Demand`.
 
 use super::fixtures::{all_columns, fill_with};
-use super::use_case::WalkPorts;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::file_view::types::CssWalk;
 use crate::domain::syntax::service::{
     field_bits, field_name, fields, kind_bits, kind_name, kind_of, kinds,
 };
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::contracts::walk;
-use crate::outbound::syntax::fixtures::fake::SyntaxFake;
+use crate::fixtures::contracts::{selected_walk, walk};
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
@@ -22,6 +19,8 @@ use ryo_language::{
 /// Scenarios exercising the CSS `WalkUseCase` and `Fillers`.
 #[derive(Clone, Copy)]
 enum Given {
+    /// The caller can select a file that the native language would skip.
+    SelectedRecognition,
     /// `KIND_COUNT` equals the number of CSS grammar kinds.
     KindCount,
     /// `vocabulary()` names every CSS kind and field at its exact code.
@@ -43,6 +42,12 @@ type Failure = WalkError;
 
 /// Unit test table for the CSS `walk` use case.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("the_walk_uses_the_injected_recognition_policy"),
+        word: Word::Succeeds,
+        input: || Given::SelectedRecognition,
+        expect: Expect::Value(true),
+    },
     Case {
         name: CaseName("the_kind_count_is_the_count_of_the_languages_kinds"),
         word: Word::Succeeds,
@@ -75,15 +80,23 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
+/// Read the declared count from the provider selected by the test fixture.
+fn kind_count<W>(_: &W) -> usize
+where
+    W: WalkUseCase,
+{
+    usize::from(W::KIND_COUNT)
+}
+
 /// Runs one `walk` use-case scenario.
 fn subject(scenario: Input) -> Result<Value, Failure> {
     match scenario {
-        Given::KindCount => {
-            let count = usize::from(
-                <CssWalk<WalkPorts<SyntaxFake, QuietKit>, QuietKit> as WalkUseCase>::KIND_COUNT,
-            );
-            Ok(count == kinds().count())
+        Given::SelectedRecognition => {
+            let path = SourcePath::from("selected.probe");
+            Ok(walk().recognizes(path) == Recognition::Declines
+                && selected_walk().recognizes(path) == Recognition::Reads)
         }
+        Given::KindCount => Ok(kind_count(&walk()) == kinds().count()),
         Given::Vocabulary => {
             let names = walk().vocabulary();
             let kinds_ok = kinds().all(|kind| {

@@ -28,14 +28,19 @@ where
 }
 
 /// Builds the concrete TOML walk wired with its `toml_parser` syntax adapter and measuring kit.
-fn build_walk<I>(instruments: I) -> TomlWalk<WalkPorts<impl SyntaxPort<I>, I>, I>
+fn build_walk<I>(
+    instruments: I,
+) -> TomlWalk<
+    WalkPorts<impl SyntaxPort<I>, I, impl ryo_language::walk::interface::LanguageServicePort>,
+    I,
+>
 where
     I: Instruments,
 {
     TomlWalk {
         views: FileViewService.opener(instruments.clone()),
         ports: WalkPorts {
-            language: domain::language::service::LanguageService::new(instruments.clone()),
+            language: domain::language::factory::new(instruments.clone()),
             syntax: build_syntax(instruments.clone()),
             instruments,
         },

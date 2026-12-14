@@ -9,7 +9,14 @@ use ryo_language::Instruments;
 
 /// The `walk` use case over the language's real syntax and notes adapters.
 #[must_use = "builds the concrete Rust walk for crate unit tests"]
-pub(crate) fn walk() -> RustWalk<crate::RustWalkPorts<impl SyntaxPort, impl NotesPort, QuietKit>> {
+pub(crate) fn walk() -> RustWalk<
+    crate::RustWalkPorts<
+        impl SyntaxPort,
+        impl NotesPort,
+        QuietKit,
+        impl ryo_language::walk::interface::LanguageServicePort,
+    >,
+> {
     walk_with(QuietKit)
 }
 
@@ -17,7 +24,14 @@ pub(crate) fn walk() -> RustWalk<crate::RustWalkPorts<impl SyntaxPort, impl Note
 #[must_use = "builds the Rust walk with the caller's instruments"]
 pub(crate) fn walk_with<I>(
     instruments: I,
-) -> RustWalk<crate::RustWalkPorts<impl SyntaxPort, impl NotesPort, I>>
+) -> RustWalk<
+    crate::RustWalkPorts<
+        impl SyntaxPort,
+        impl NotesPort,
+        I,
+        impl ryo_language::walk::interface::LanguageServicePort,
+    >,
+>
 where
     I: Instruments,
 {
