@@ -2,6 +2,8 @@
 
 use super::super::fixtures::contract::{Source, check};
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::{FunctionExpectedRow, expected_rows, file, name, node, span};
+use crate::fixtures::reading::SHOWN;
 use ryo_language::Function;
 
 type Input = Source;
@@ -23,7 +25,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_single_function_has_the_declared_name_and_span"),
         word: Word::Succeeds,
-        input: || Source::Function,
+        input: || {
+            Source::Example(
+                "fn f() {}",
+                expected_rows(&[FunctionExpectedRow {
+                    id: node(1),
+                    name: name("f"),
+                    file: file(SHOWN),
+                    span: span((1, 1), (1, 10)),
+                }])
+                .rows,
+            )
+        },
         expect: Expect::Value(1),
     },
     Case {

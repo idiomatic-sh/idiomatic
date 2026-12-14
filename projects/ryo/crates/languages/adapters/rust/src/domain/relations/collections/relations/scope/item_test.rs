@@ -2,6 +2,8 @@
 
 use super::super::fixtures::contract::{Source, check};
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::{ScopeExpectedRow, expected_rows, file, node, span};
+use crate::fixtures::reading::SHOWN;
 use ryo_language::Scope;
 
 type Input = Source;
@@ -23,7 +25,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("comment_only_file_retains_its_module_scope"),
         word: Word::Succeeds,
-        input: || Source::Module,
+        input: || {
+            Source::Example(
+                "// no declarations",
+                expected_rows(&[ScopeExpectedRow {
+                    parent: node(0),
+                    child: node(0),
+                    file: file(SHOWN),
+                    span: span((1, 1), (1, 19)),
+                }])
+                .rows,
+            )
+        },
         expect: Expect::Value(1),
     },
 ];

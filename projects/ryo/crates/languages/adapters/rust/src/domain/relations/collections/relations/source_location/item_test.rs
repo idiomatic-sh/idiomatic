@@ -2,6 +2,10 @@
 
 use super::super::fixtures::contract::{Source, check};
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::{
+    SourceLocationExpectedRow, expected_rows, file, node, number, span,
+};
+use crate::fixtures::reading::SHOWN;
 use ryo_language::SourceLocation;
 
 type Input = Source;
@@ -23,7 +27,23 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("empty_file_has_one_zero_width_location"),
         word: Word::Succeeds,
-        input: || Source::EmptyFile,
+        input: || {
+            Source::Example(
+                "",
+                expected_rows(&[SourceLocationExpectedRow {
+                    id: node(0),
+                    file: file(SHOWN),
+                    span: span((1, 1), (1, 1)),
+                    start_line: number(1),
+                    end_line: number(1),
+                    start_byte: number(0),
+                    end_byte: number(0),
+                    start_column: number(0),
+                    end_column: number(0),
+                }])
+                .rows,
+            )
+        },
         expect: Expect::Value(1),
     },
 ];

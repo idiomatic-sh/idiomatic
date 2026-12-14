@@ -42,7 +42,17 @@ let imported-macros = select m.file as file, i.target as target from macro-names
 let macro-targets = union(left=macro-names, right=imported-macros);
 let macro-fills = select file from macro-targets where glob_any(target, "{fills,*::fills}");
 let fill-files = union(left=direct-fills, right=macro-fills);
-let displaced = select * from fill-files where not glob_any(file, "**/src/domain/relations/collections/relations/*/item.rs");
+let generators = select id, file from tree where kind = "macro-rules" or kind = "macro-def";
+let generator-names = select id from tree where kind = "ident" and text = "fills";
+let inner-fills = axis(from=generators, relation="syntax-child", direction=descendant, domain=generator-names);
+let macro-words = select f.id as id, c.parent as owner, c.ordinal as pos from inner-fills as f join children as c on f.related = c.child;
+let marks = select c.parent as owner, c.ordinal as pos from children as c join tree as t on c.child = t.id where t.text = "!";
+let pairs = select w.id as id, w.owner as owner, w.pos as word, m.pos as bang from macro-words as w join marks as m on w.owner = m.owner where m.pos > w.pos;
+let distant = select p.owner as owner, p.word as word, p.bang as bang from pairs as p join children as c on p.owner = c.parent where c.ordinal > p.word and c.ordinal < p.bang;
+let wrappers = antijoin(left=pairs, right=distant, left-on=["owner","word","bang"], right-on=["owner","word","bang"]);
+let wrapped = select g.file as file from generators as g join wrappers as w on g.id = w.id;
+let all-fills = union(left=fill-files, right=wrapped);
+let displaced = select * from all-fills where not glob_any(file, "**/src/domain/relations/collections/relations/*/item.rs");
 let right-readers = select * from readers where glob_any(file, "**/src/domain/{relations,manifests,links}/collections/*/*/item.rs");
 let right-paths = project(from=right-readers, columns=["file"]);
 let right-calls = select * from reads-calls where glob_any(file, "**/src/domain/{relations,manifests,links}/collections/*/*/item.rs");
@@ -59,7 +69,7 @@ emit outside subject "file" key("file");
 
 [diagnostic]
 primary = "file"
-message = "a reader is outside an item folder, or a `declared` marker is written by hand"
+message = "a fill is outside the relation collection, a reader is misplaced or a marker is written by hand"
 help = "Scaffold the relation member under src/domain/relations/collections/relations/{relation} and bind its factory in the worker. Keep legacy collection readers in their owning item and use the declared trait."
 
 [given]
@@ -247,3 +257,25 @@ id = 'unqualified'
 scenario = 'Unqualified fills are implementations too.'
 given.files.'demo/src/inbound/use_cases/walk/service.rs' = 'fills! { SampleItem => Relation }'
 then.findings = [{ path = 'demo/src/inbound/use_cases/walk/service.rs' }]
+
+[[scenarios]]
+id = 'wrapper'
+scenario = 'A wrapper around fills cannot bypass item ownership.'
+given.files.'demo/src/inbound/use_cases/walk/service.rs' = 'macro_rules! emit { () => { ryo_language::fills! { Sample => Relation } } }'
+then.findings = [{ path = 'demo/src/inbound/use_cases/walk/service.rs' }]
+
+[[scenarios]]
+id = 'bound'
+scenario = 'A trait parameter does not implement a reader.'
+given.files.'demo/src/inbound/use_cases/walk/service.rs' = 'impl<T: FillItem> Other for Reader<T> {}'
+
+[[scenarios]]
+id = 'wrong-role'
+scenario = 'A sibling is not the relation implementation.'
+given.files.'demo/src/domain/relations/collections/relations/example/service.rs' = 'impl FillItem for Example {}'
+then.findings = [{ path = 'demo/src/domain/relations/collections/relations/example/service.rs' }]
+
+[[scenarios]]
+id = 'identifier'
+scenario = 'A normal call in a macro is not a fill declaration.'
+given.files.'demo/src/inbound/use_cases/walk/service.rs' = 'macro_rules! read { () => { fills() } }'
