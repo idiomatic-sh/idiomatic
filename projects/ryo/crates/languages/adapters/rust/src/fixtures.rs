@@ -15,8 +15,7 @@ mod patched;
 pub(crate) mod project;
 #[cfg(test)]
 pub(crate) mod reading;
-#[cfg(not(bless))]
-mod relations;
+pub(crate) mod relations;
 
 use self::contract::{Expected, Fixtures, Shape, Unfilled};
 use crate::outbound::syntax::fixtures::library;
@@ -40,14 +39,13 @@ pub(crate) fn expected() -> Fixtures {
 
 /// Select by fixture folder since more than one input can exercise a catalog relation.
 pub(crate) fn relation_fixture(folder: &str) -> Expected {
-    #[cfg(not(bless))]
     if let Some(reference) = relations::additional(folder) {
         return reference;
     }
-    stated_relations()
+    relations::expected()
         .into_iter()
         .find(|reference| reference.relation == folder)
-        .expect("typed reference rows for each relation")
+        .unwrap_or_else(|| panic!("missing typed fixture for {folder}"))
 }
 
 /// The rows each relation read from trees is held to.

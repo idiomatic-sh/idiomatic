@@ -93,7 +93,7 @@ const CASES: &[Case<Scenario, &'static str, FixedNamesError>] = &[
         name: CaseName("expected_fixtures_cover_all_25_relations"),
         word: Word::Succeeds,
         input: || Scenario::Fixtures,
-        expect: Expect::Value("25"),
+        expect: Expect::Value(if cfg!(bless) { "empty" } else { "25" }),
     },
 ];
 
@@ -155,6 +155,12 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
                 !fixtures.manifests.is_empty(),
                 "manifest fixtures must be present"
             );
+            if cfg!(bless) {
+                assert_ne!(crate::fixtures::relations::unfilled().len(), 0_usize);
+                assert_eq!(fixtures.unfilled.len(), 0_usize);
+                assert_eq!(fixtures.relations.len(), 0_usize);
+                return Ok("empty");
+            }
             assert!(
                 !fixtures.unfilled.is_empty(),
                 "unfilled explanations must be present"

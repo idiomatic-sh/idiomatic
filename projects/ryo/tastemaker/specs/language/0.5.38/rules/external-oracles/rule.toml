@@ -4,7 +4,7 @@ query = '''
 let modules = select id, file, span from "syntax-tree" where kind = "module";
 let bodies = select id from "syntax-tree" where kind = "item-list";
 let inline = select e.parent as id from "syntax-child" as e join bodies as b on e.child = b.id;
-let redirected = select declaration as id from "decorates" where target = "path" or (target = "cfg_attr" and matches(arguments, "\bpath\s*="));
+let redirected = select declaration as id from "decorates" where target = "path" or (target = "cfg_attr" and matches(arguments, ",\s*path\s*="));
 let bypassed = union(left=inline, right=redirected);
 let failures = select m.file as file, m.span as span from modules as m join bypassed as i on m.id = i.id;
 emit failures subject "file" key("span");
@@ -53,3 +53,11 @@ given.files.'src/fixtures/relations.rs' = '''
 mod comment;
 '''
 then.findings = [{ path = "src/fixtures/relations.rs", line = 1 }]
+
+[[scenarios]]
+id = "documented"
+scenario = "A documentation string is not a path redirection."
+given.files.'src/fixtures/relations.rs' = '''
+#[cfg_attr(doc, doc = "path = source file")]
+mod comment;
+'''

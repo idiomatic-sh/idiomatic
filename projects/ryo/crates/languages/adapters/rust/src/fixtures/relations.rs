@@ -71,7 +71,7 @@ pub(super) fn expected() -> Vec<Expected> {
 }
 
 /// The columns of the relations the language reads that its fixtures cannot show filled, each with why it never applies.
-pub(super) fn unfilled() -> Vec<Unfilled> {
+pub(crate) fn unfilled() -> Vec<Unfilled> {
     let mut found = vec![
         Unfilled {
             relation: "defines",

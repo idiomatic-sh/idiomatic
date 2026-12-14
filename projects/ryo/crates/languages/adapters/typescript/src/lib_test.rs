@@ -219,6 +219,20 @@ fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() {
             bundle.relations.len(),
             "unique fixture folders"
         );
+        let root =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/relations");
+        let pinned: std::collections::BTreeSet<_> = std::fs::read_dir(root)
+            .expect("fixture directory")
+            .map(|entry| entry.expect("fixture entry"))
+            .filter(|entry| entry.path().join("expected.rs").is_file())
+            .map(|entry| {
+                entry
+                    .file_name()
+                    .into_string()
+                    .expect("fixture folder name")
+            })
+            .collect();
+        assert_eq!(folders, pinned.iter().map(String::as_str).collect());
         for folder in ["syntax_tree", "embedded", "invocation"] {
             assert!(folders.contains(folder));
             let fixture = crate::fixtures::relations::named(folder);
