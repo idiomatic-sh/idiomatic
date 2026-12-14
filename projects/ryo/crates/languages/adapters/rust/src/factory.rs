@@ -500,13 +500,11 @@ where
 {
     let readers = relation_readers(instruments.clone(), view.clone(), elements, cells, scopes);
     walk::factory::new(WalkPorts {
-        labels: LabelsService,
         builders: ryo_language::BuildersService,
         expansion_marks: ryo_language::ExpansionMarksService,
-        roles: FieldsService,
         files: view.clone(),
         model: crate::domain::model::service::ModelService,
-        fields: FieldsService.classifier(instruments.clone()),
+        fields: FieldsService::new(LabelsService).classifier(instruments.clone()),
         mentions: crate::domain::mention::factory::new(
             instruments.clone(),
             view,

@@ -13,8 +13,7 @@ use crate::domain::modfile::interface::Modfile as _;
 use crate::domain::modfile::service::ModfileService;
 use crate::domain::modfile::types::GoTreeWriter;
 use crate::domain::nodes::types::Node;
-use crate::domain::roles::interface::Roles;
-use crate::domain::roles::{interface::ClassifyRoles as _, types::RoleClassifier};
+use crate::domain::roles::interface::ClassifyRoles;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::syntax::service::{kind_names, kind_of};
 use crate::domain::syntax::types::Kind;
@@ -27,9 +26,9 @@ use ryo_language::walk::interface::{
     LanguageServicePort, WalkProviderServicePort, WalkScratch, WalkUseCase,
 };
 use ryo_language::{
-    AbsenceCause, Coverage, Demand, Dictionary, FieldNames, FileCompleteness, Fill,
-    FillCompleteness, Fillers, FixedNames, KindBits, NameText, NoSyntaxRenderer, RelationsItem,
-    Rows, SyntaxCompleteness, TextCarriage, TreeText as _, WalkVocabulary,
+    AbsenceCause, Coverage, Demand, Dictionary, FileCompleteness, Fill, FillCompleteness, Fillers,
+    FixedNames, KindBits, NameText, NoSyntaxRenderer, RelationsItem, Rows, SyntaxCompleteness,
+    TextCarriage, TreeText as _, WalkVocabulary,
 };
 use ryo_language::{
     Count, CountName, Expansions, FieldRequest, FileRelation, FileTreeWriter, Instruments,
@@ -69,9 +68,7 @@ where
     I: Instruments,
 {
     /// Assigns grammar roles once the complete tree is available.
-    pub(crate) fields: RoleClassifier<I>,
-    /// Publish the grammar field names in code order.
-    pub(crate) roles: K,
+    pub(crate) fields: K,
     /// Native file recognition, bound at provider construction.
     pub(crate) language: L,
     /// Parser for module manifests.
@@ -131,7 +128,7 @@ where
     S: SyntaxOutboundPort + 'static,
     N: NotesPort + 'static,
     R: FillsServicePort<I>,
-    K: Roles + Send + Sync + 'static,
+    K: ClassifyRoles + Send + Sync + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
 {
@@ -228,7 +225,7 @@ where
     S: SyntaxOutboundPort + 'static,
     N: NotesPort + 'static,
     R: FillsServicePort<I>,
-    K: Roles + Send + Sync + 'static,
+    K: ClassifyRoles + Send + Sync + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
     V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, N, I, L, F, R, K>>>,
@@ -442,27 +439,13 @@ fn go_spells(kind: KindBits) -> TextCarriage {
     }
 }
 
-/// Returns Go's static vocabulary: kinds, fields, and empty fixed names.
-fn go_vocabulary(kinds: ryo_language::WalkKinds, roles: &impl Roles) -> WalkVocabulary {
-    WalkVocabulary {
-        kinds,
-        fields: FieldNames(
-            roles
-                .fields()
-                .map(|field| roles.field_name(field))
-                .collect(),
-        ),
-        fixed: FixedNames(Vec::<NameText<'static>>::new()),
-    }
-}
-
 impl<S, N, I, L, F, R, K> Fillers for WalkProviderService<WalkPorts<S, N, I, L, F, R, K>>
 where
     L: Send + Sync + 'static,
     S: Send + Sync + 'static,
     N: NotesPort + 'static,
     R: FillsServicePort<I>,
-    K: Roles + Send + Sync + 'static,
+    K: ClassifyRoles + Send + Sync + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
 {
@@ -517,6 +500,10 @@ where
 
     /// Go's names for the run: every kind at its code and every field at its code, as the walk writes them into the tree.
     fn vocabulary(&self) -> WalkVocabulary {
-        go_vocabulary(kind_names(&self.ports.instruments), &self.ports.roles)
+        WalkVocabulary {
+            kinds: kind_names(&self.ports.instruments),
+            fields: self.ports.fields.vocabulary(),
+            fixed: FixedNames(Vec::<NameText<'static>>::new()),
+        }
     }
 }

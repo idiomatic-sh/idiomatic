@@ -290,13 +290,16 @@ fn type_spec_role(tree: &WalkedTree<'_, impl ryo_language::Instruments>, at: Pos
 }
 
 impl Roles for RolesService {
-    type Classifier<I: ryo_language::Instruments> = RoleClassifier<I>;
+    type Classifier<I: ryo_language::Instruments> = RoleClassifier<I, Self>;
 
     fn classifier<I>(&self, instruments: I) -> Self::Classifier<I>
     where
         I: ryo_language::Instruments,
     {
-        RoleClassifier { instruments }
+        RoleClassifier {
+            roles: *self,
+            instruments,
+        }
     }
 
     fn field_bits(&self, field: AstField) -> FieldCode {
@@ -418,7 +421,20 @@ impl Roles for RolesService {
     }
 }
 
-impl<I: ryo_language::Instruments> ClassifyRoles for RoleClassifier<I> {
+impl<I, R> ClassifyRoles for RoleClassifier<I, R>
+where
+    I: ryo_language::Instruments,
+    R: Roles,
+{
+    fn vocabulary(&self) -> ryo_language::FieldNames {
+        ryo_language::FieldNames(
+            self.roles
+                .fields()
+                .map(|field| self.roles.field_name(field))
+                .collect(),
+        )
+    }
+
     fn node_role(
         &self,
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
@@ -549,7 +565,7 @@ impl<I: ryo_language::Instruments> ClassifyRoles for RoleClassifier<I> {
     {
         move |table, at| {
             classified.set(Count::from(usize::from(classified.get()).saturating_add(1)));
-            RolesService.field_bits(self.field_of(
+            self.roles.field_bits(self.field_of(
                 &WalkedTree {
                     table,
                     source,

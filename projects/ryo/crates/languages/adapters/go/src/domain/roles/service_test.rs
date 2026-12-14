@@ -1,6 +1,6 @@
 //! Tests for `RolesService`.
 
-use super::interface::Roles as _;
+use super::interface::{ClassifyRoles as _, Roles as _};
 use super::service::RolesService;
 use super::types::AstField;
 use crate::cases::{Case, CaseName, Expect, Word, run};
@@ -38,5 +38,16 @@ fn subject(field: Input) -> Value {
 
 #[test]
 fn succeeds() {
+    let names = RolesService
+        .classifier(crate::fixtures::contract::QuietKit)
+        .vocabulary();
+    assert_eq!(names.0.len(), RolesService.fields().count());
+    for field in RolesService.fields() {
+        let code = usize::from(u16::from(RolesService.field_bits(field)));
+        assert_eq!(
+            names.0.get(code).copied(),
+            Some(RolesService.field_name(field))
+        );
+    }
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

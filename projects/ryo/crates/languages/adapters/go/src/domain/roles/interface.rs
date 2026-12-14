@@ -36,6 +36,9 @@ pub(crate) trait Roles {
 
 /// Whole-file classification after the syntax writer finishes all siblings.
 pub(crate) trait ClassifyRoles {
+    /// The names indexed by the same field codes this classifier writes.
+    fn vocabulary(&self) -> ryo_language::FieldNames;
+
     /// The grammar field for an element in this file.
     fn field_of(
         &self,

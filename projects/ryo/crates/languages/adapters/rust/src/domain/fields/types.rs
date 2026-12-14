@@ -17,7 +17,9 @@ pub(crate) struct WrittenFieldTree<'a, I> {
 
 /// Assigns grammar roles across a single written file.
 #[derive(Debug)]
-pub(crate) struct FieldClassifier<I> {
+pub(crate) struct FieldClassifier<I, F> {
+    /// The field service that binds grammar roles to labels.
+    pub(super) fields: F,
     /// Instruments bound at provider construction.
     pub(crate) instruments: I,
 }

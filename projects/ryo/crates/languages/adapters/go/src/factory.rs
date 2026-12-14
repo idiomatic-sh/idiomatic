@@ -86,10 +86,8 @@ where
     N: crate::domain::go_names::interface::GoNames + Send + Sync + 'static,
 {
     let readers = relation_readers(&instruments, &tokens, names);
-    let roles = RolesService;
     walk::factory::new(WalkPorts {
-        fields: roles.classifier(instruments.clone()),
-        roles,
+        fields: RolesService.classifier(instruments.clone()),
         language,
         modfile: crate::domain::modfile::service::ModfileService::new(instruments.clone()),
         views: FileViewService.opener(instruments.clone()),

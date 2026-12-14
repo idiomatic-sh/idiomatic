@@ -2,7 +2,7 @@
 
 use super::readers::fills::interface::FillsServicePort;
 use super::use_case::{GoScratch, WalkPorts, WalkProviderService};
-use crate::domain::roles::interface::Roles;
+use crate::domain::roles::interface::ClassifyRoles;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::Instruments;
@@ -17,7 +17,7 @@ where
     S: SyntaxOutboundPort + 'static,
     N: NotesPort + 'static,
     R: FillsServicePort<I>,
-    K: Roles + Send + Sync + 'static,
+    K: ClassifyRoles + Send + Sync + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
 {

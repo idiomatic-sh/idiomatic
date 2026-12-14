@@ -1,14 +1,14 @@
 //! Unit tests for the `fields` domain service.
 
-use super::interface::Fields as _;
+use super::interface::{ClassifyFields as _, Fields as _};
 use super::service::FieldsService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::labels::interface::Labels as _;
 use crate::domain::labels::service::LabelsService;
 use crate::domain::labels::types::Field;
 use crate::outbound::syntax::fixtures::script::table_of;
 use crate::outbound::syntax::fixtures::trees::tree_of;
 use ryo_language::{ByteSlice, ElementReads as _, ElementReadsService, FileId, Tree};
+use strum::IntoEnumIterator as _;
 
 /// Scenarios exercising `FieldsService`.
 #[derive(Clone, Copy)]
@@ -44,10 +44,35 @@ fn subject(scenario: Scenario) -> &'static str {
                 source: ByteSlice::from(text.as_bytes()),
                 file: FileId::from(0_u32),
             };
+            let fields = FieldsService::new(LabelsService);
             let has_name = ElementReadsService
                 .positions(&elements)
-                .any(|pos| FieldsService.field_of(&tree, pos) == Field::Name);
-            let label = <&str>::from(LabelsService.field_name(Field::Name));
+                .any(|pos| fields.field_of(&tree, pos) == Field::Name);
+            let code = usize::from(u16::from(fields.field_bits(Field::Name)));
+            let expected: Vec<_> = Field::iter()
+                .map(|field| {
+                    (
+                        usize::from(u16::from(fields.field_bits(field))),
+                        <&str>::from(field),
+                    )
+                })
+                .collect();
+            let names = fields
+                .classifier(crate::fixtures::contract::QuietKit)
+                .vocabulary();
+            assert_eq!(names.0.len(), expected.len());
+            for (index, spelling) in expected {
+                assert_eq!(
+                    names.0.get(index).copied().map(<&str>::from),
+                    Some(spelling)
+                );
+            }
+            let label = <&str>::from(
+                *names
+                    .0
+                    .get(code)
+                    .expect("name code must be in the vocabulary"),
+            );
             let status = if has_name { "found" } else { "missing" };
             Box::leak(format!("{label},{status}").into_boxed_str())
         }

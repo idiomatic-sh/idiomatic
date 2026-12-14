@@ -2,8 +2,7 @@
 
 use super::interface::{ClassifyFields, FieldTree, Fields};
 use super::types::{FieldClassifier, TokenBitWord, WrittenFieldTree};
-use crate::domain::labels::interface::Labels as _;
-use crate::domain::labels::service::LabelsService;
+use crate::domain::labels::interface::{Labels, Vocabulary as _};
 use crate::domain::labels::types::{Category, Closing, Field, Following, Precedence};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{is_token, kind, kind_of, parent};
@@ -14,9 +13,18 @@ use ryo_language::{
     TreeRead as _, field_code_from_le_bytes,
 };
 
-/// Stateless service implementing `Fields`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct FieldsService;
+/// Assign field roles using the same grammar that names their codes.
+pub(crate) struct FieldsService<L> {
+    /// Kind, token and vocabulary decisions made by the selected grammar.
+    labels: L,
+}
+
+impl<L> FieldsService<L> {
+    /// Select one grammar for the worker's field pass.
+    pub(crate) const fn new(labels: L) -> Self {
+        Self { labels }
+    }
+}
 
 impl FieldTree for Tree<'_> {
     fn parent(&self, at: Position) -> Position {
@@ -115,18 +123,20 @@ field_codes! {
     Keyword = 64_u16,
 }
 
-impl Fields for FieldsService {
-    type Classifier<I: ryo_language::Instruments> = FieldClassifier<I>;
+impl<L> Fields for FieldsService<L>
+where
+    L: Labels,
+{
+    type Classifier<I: ryo_language::Instruments> = FieldClassifier<I, Self>;
 
-    fn classifier<I>(&self, instruments: I) -> Self::Classifier<I>
+    fn classifier<I>(self, instruments: I) -> Self::Classifier<I>
     where
         I: ryo_language::Instruments,
     {
-        FieldClassifier { instruments }
-    }
-
-    fn leaf_at(&self, token_bits: &[TokenBitWord], at: Position) -> Leaf {
-        is_token_bit(token_bits, at)
+        FieldClassifier {
+            fields: self,
+            instruments,
+        }
     }
 
     fn field_bits(&self, field: Field) -> FieldCode {
@@ -139,11 +149,17 @@ impl Fields for FieldsService {
         }
         let (parent_kind, element) = (tree.kind(tree.parent(at)), tree.kind(at));
         if tree.leaf(at) == Leaf::Token {
-            return LabelsService.token_role(parent_kind, element);
+            return self.labels.token_role(parent_kind, element);
         }
-        let role = positional_role(tree, at, parent_kind, element);
+        let role = positional_role(
+            tree,
+            at,
+            parent_kind,
+            element,
+            self.labels.category(element),
+        );
         if matches!(role, Field::None) {
-            LabelsService.kind_role(element)
+            self.labels.kind_role(element)
         } else {
             role
         }
@@ -206,8 +222,13 @@ fn nodes_before_of_kind(tree: &impl FieldTree, at: Position, wanted: Kind) -> Pr
 }
 
 /// The role of a node distinguished by position or category under its parent.
-fn positional_role(tree: &impl FieldTree, at: Position, parent_kind: Kind, element: Kind) -> Field {
-    let what = LabelsService.category(element);
+fn positional_role(
+    tree: &impl FieldTree,
+    at: Position,
+    parent_kind: Kind,
+    element: Kind,
+    what: Category,
+) -> Field {
     let Kind::Node(parent_node) = parent_kind else {
         return Field::None;
     };
@@ -561,7 +582,19 @@ impl<I: ryo_language::Instruments> FieldTree for WrittenFieldTree<'_, I> {
     }
 }
 
-impl<I: ryo_language::Instruments> ClassifyFields for FieldClassifier<I> {
+impl<I, L> ClassifyFields for FieldClassifier<I, FieldsService<L>>
+where
+    I: ryo_language::Instruments,
+    L: Labels,
+{
+    fn leaf_at(&self, token_bits: &[TokenBitWord], at: Position) -> Leaf {
+        is_token_bit(token_bits, at)
+    }
+
+    fn vocabulary(&self) -> ryo_language::FieldNames {
+        self.fields.labels.vocabulary(&self.instruments).names()
+    }
+
     fn classify(
         &self,
         tree: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
@@ -575,7 +608,7 @@ impl<I: ryo_language::Instruments> ClassifyFields for FieldClassifier<I> {
                 stringify!(FieldClassifier.classify)
             )));
         ryo_language::classify_written_fields(tree, |table, at| {
-            FieldsService.field_bits(FieldsService.field_of(
+            self.fields.field_bits(self.fields.field_of(
                 &WrittenFieldTree {
                     tree: table,
                     token_bits,
