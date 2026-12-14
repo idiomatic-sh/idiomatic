@@ -8,20 +8,30 @@ use super::constants::MANIFESTS;
 use crate::domain::packages::types::ManifestPath;
 use crate::domain::packages::types::MetadataDemand;
 use crate::domain::patterns::constants::SEPARATOR;
-use crate::outbound::manifest_reading::interface::ManifestReadingPort;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
 use crate::outbound::manifest_reading::types::Claim;
 use crate::outbound::manifest_reading::types::ManifestRead;
 
 /// The `uv` manifest reading adapter.
 #[derive(Debug)]
-pub(crate) struct ManifestReadingUvAdapter<I, P> {
-    /// Resolve package names and local references.
-    pub(crate) packages: P,
-    /// Kit chosen by the provider composition root.
-    pub(crate) instruments: I,
+pub(super) struct ManifestReadingUvAdapter<I, P> {
+    /// Resolve workspace-relative references.
+    pub(super) packages: P,
+    /// Kit selected by the project root.
+    instruments: I,
 }
 
-impl<I: ryo_language::Instruments, P: PackagesServicePort + Send + Sync> ManifestReadingPort
+impl<I, P> ManifestReadingUvAdapter<I, P> {
+    /// Bind this reader once for the project.
+    pub(super) const fn new(packages: P, instruments: I) -> Self {
+        Self {
+            packages,
+            instruments,
+        }
+    }
+}
+
+impl<I: ryo_language::Instruments, P: PackagesServicePort + Send + Sync> ManifestReadingOutboundPort
     for ManifestReadingUvAdapter<I, P>
 {
     fn manifests(&self) -> &'static [ManifestName] {

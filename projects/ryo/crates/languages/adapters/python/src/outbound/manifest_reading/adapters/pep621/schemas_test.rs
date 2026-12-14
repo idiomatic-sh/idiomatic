@@ -1,9 +1,9 @@
 //! The PEP tables' cases: each table of requirements gives its kind, and a table of another package manager gives nothing.
 
+use super::super::factory;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract;
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
-use crate::outbound::manifest_reading::factory;
 use crate::outbound::manifest_reading::fixtures::shown::{Files, declared_by};
 
 /// The manifests of a case: the first is read.
@@ -81,13 +81,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject(files: Input) -> Result<Value, Failure> {
     declared_by(
-        |_| {
-            factory::pep621(
-                contract::packages(),
-                contract::dependencies(),
-                contract::QuietKit,
-            )
-        },
+        |_| factory::new(contract::requirement_ports(), contract::QuietKit),
         files,
     )
     .map(|line| &*Box::leak(line.into_boxed_str()))
@@ -176,13 +170,8 @@ fn read(
     text: ryo_language::NameText<'_>,
     demand: crate::domain::packages::types::MetadataDemand,
 ) -> crate::outbound::manifest_reading::types::ManifestRead {
-    use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
-    factory::pep621(
-        contract::packages(),
-        contract::dependencies(),
-        contract::QuietKit,
-    )
-    .read(
+    use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
+    factory::new(contract::requirement_ports(), contract::QuietKit).read(
         &ryo_language::ManifestFile {
             path: ryo_language::FilePath::from("pyproject.toml".to_owned()),
             text: ryo_language::ManifestText::from(<&str>::from(text).to_owned()),

@@ -240,6 +240,8 @@ pub(crate) struct PackageTarget<'a> {
 /// A requirement between two manifests the run lists, as the relation `package_dependency` writes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Wiring {
+    /// Vocabulary term for absent names on direct paths and URLs.
+    pub unnamed: ryo_language::Symbol,
     /// The file of the manifest of the package that needs.
     pub source: ryo_language::FileId,
     /// The file of the manifest of the package needed.

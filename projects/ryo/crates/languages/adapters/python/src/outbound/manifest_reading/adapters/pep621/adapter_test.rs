@@ -1,11 +1,11 @@
 //! The `pep621` adapter of the manifest reading port: the port's contract rows run through it, and the paths it claims.
 
+use super::factory;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract;
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
-use crate::outbound::manifest_reading::factory;
 use crate::outbound::manifest_reading::fixtures::contract::{Sample, check};
-use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
 use crate::outbound::manifest_reading::types::Claim;
 use ryo_language::FilePath;
 
@@ -32,24 +32,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(path: Input) -> Value {
-    factory::pep621(
-        contract::packages(),
-        contract::dependencies(),
-        contract::QuietKit,
-    )
-    .claims(&FilePath::from(String::from(path)))
+    factory::new(contract::requirement_ports(), contract::QuietKit)
+        .claims(&FilePath::from(String::from(path)))
 }
 
 #[test]
 fn succeeds() {
     check(
-        |_| {
-            factory::pep621(
-                contract::packages(),
-                contract::dependencies(),
-                contract::QuietKit,
-            )
-        },
+        |_| factory::new(contract::requirement_ports(), contract::QuietKit),
         Sample {
             path: "pyproject.toml",
             readable: "[project]\nname = \"demo\"\n",

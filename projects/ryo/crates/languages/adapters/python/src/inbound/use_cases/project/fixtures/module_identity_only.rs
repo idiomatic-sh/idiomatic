@@ -7,7 +7,7 @@ use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::project::factory as project_factory;
 use crate::inbound::use_cases::project::service::{ProjectPorts, ReaderFactory};
 use crate::outbound::manifest_reading::fixtures::fake::ManifestReadingFake;
-use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
 use crate::outbound::manifest_reading::types::{Claim, ManifestRead};
 use crate::outbound::module_context::interface::ModuleContextPort;
 use crate::outbound::notes::factory::postcard;

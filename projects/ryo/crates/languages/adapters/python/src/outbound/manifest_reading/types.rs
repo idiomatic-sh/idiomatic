@@ -1,5 +1,14 @@
 //! The types of the `manifest_reading` port.
 
+/// Requirement readers must use the same package and dependency policies as project resolution.
+#[derive(Clone, Debug)]
+pub(crate) struct RequirementPorts<P, D> {
+    /// Interpret project-relative locations and package names.
+    pub(crate) packages: P,
+    /// Classify pins and checkout references.
+    pub(crate) dependencies: D,
+}
+
 /// Every manifest of a run's repository: what the files a requirements file includes are read from.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct AvailableManifests(pub Vec<ryo_language::ManifestFile>);

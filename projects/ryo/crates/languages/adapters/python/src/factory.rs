@@ -27,6 +27,9 @@ use crate::domain::numeric_literals::service::NumericLiteralWriter;
 use crate::domain::raw_format::interface::RawFormatServicePort;
 use crate::domain::relations::collections::relations;
 use crate::domain::standard_library::service::StandardImportWriter;
+use crate::domain::unresolved_names::interface::UnresolvedNames as _;
+use crate::domain::unresolved_names::service::UnresolvedNamesService;
+use crate::domain::unresolved_names::types::Unresolved;
 
 use std::sync::Arc;
 
@@ -41,9 +44,11 @@ use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::brace_format::factory::ruff_literal_braceformat;
 use crate::outbound::format_syntax::factory::ruff_literal_cformat;
 use crate::outbound::literal_expression::factory::ruff_string_annotation;
-use crate::outbound::manifest_reading::factory::{pep621, pip, pipenv, poetry, uv};
-use crate::outbound::manifest_reading::interface::ManifestReadingPort;
-use crate::outbound::manifest_reading::types::{AvailableManifests, Claim, ManifestRead};
+use crate::outbound::manifest_reading::adapters::{pep621, pip, pipenv, poetry, uv};
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
+use crate::outbound::manifest_reading::types::{
+    AvailableManifests, Claim, ManifestRead, RequirementPorts,
+};
 use crate::outbound::module_context::factory::filesystem;
 use crate::outbound::notes::factory::postcard;
 use fills::interface::{FillsServicePort, Readers, RelationReadersServicePort};
@@ -69,12 +74,12 @@ struct PythonReaderFactory<E, U, T, F, V> {
 
 impl<E, U, T, F, R, V> ReaderFactory for PythonReaderFactory<E, U, T, F, V>
 where
-    E: ManifestReadingPort,
-    U: ManifestReadingPort,
-    T: ManifestReadingPort,
+    E: ManifestReadingOutboundPort,
+    U: ManifestReadingOutboundPort,
+    T: ManifestReadingOutboundPort,
     F: Fn(AvailableManifests) -> R + Send + Sync,
-    R: ManifestReadingPort,
-    V: ManifestReadingPort,
+    R: ManifestReadingOutboundPort,
+    V: ManifestReadingOutboundPort,
 {
     fn manifests(&self) -> &'static [ManifestName] {
         PYTHON_MANIFESTS
@@ -211,7 +216,7 @@ where
         crate::domain::lexical_facts::interface::LexicalVocabulary {
             batch: crate::domain::model_names::factory::new(model.names, instruments.clone()),
             origins: crate::domain::unresolved_names::factory::new(
-                crate::domain::unresolved_names::service::UnresolvedNamesService,
+                UnresolvedNamesService,
                 instruments.clone(),
             ),
             builtins: crate::domain::qualification::factory::new(
@@ -504,12 +509,19 @@ where
 {
     let patterns = crate::domain::patterns::factory::new(instruments.clone());
     let packages = crate::domain::packages::factory::new(patterns, instruments.clone());
-    let requirements =
-        crate::domain::dependencies::factory::new(packages.clone(), instruments.clone());
+    let requirements = crate::domain::dependencies::factory::new(
+        packages.clone(),
+        UnresolvedNamesService.unknown(Unresolved::UnnamedRequirement),
+        instruments.clone(),
+    );
+    let reader_ports = RequirementPorts {
+        packages: packages.clone(),
+        dependencies: requirements.clone(),
+    };
     let pip_instruments = instruments.clone();
     project_factory::new(ProjectPorts {
         packages: packages.clone(),
-        dependencies: requirements.clone(),
+        dependencies: requirements,
         manifests: crate::domain::manifests::factory::new(instruments.clone()),
         links: crate::domain::links::factory::new(instruments.clone()),
         namespace: crate::domain::project_namespace::factory::new(instruments.clone()),
@@ -517,17 +529,12 @@ where
         files: dependencies.files,
         project_context: dependencies.context,
         readers: PythonReaderFactory {
-            pep621: pep621(packages.clone(), requirements.clone(), instruments.clone()),
-            uv: uv(packages.clone(), instruments.clone()),
-            poetry: poetry(packages.clone(), requirements.clone(), instruments.clone()),
-            pipenv: pipenv(packages.clone(), requirements.clone(), instruments.clone()),
+            pep621: pep621::factory::new(reader_ports.clone(), instruments.clone()),
+            uv: uv::factory::new(packages, instruments.clone()),
+            poetry: poetry::factory::new(reader_ports.clone(), instruments.clone()),
+            pipenv: pipenv::factory::new(reader_ports.clone(), instruments.clone()),
             pip: move |available| {
-                pip(
-                    packages.clone(),
-                    requirements.clone(),
-                    pip_instruments.clone(),
-                    available,
-                )
+                pip::factory::new(reader_ports.clone(), pip_instruments.clone(), available)
             },
         },
         module_context: filesystem(instruments.clone()),

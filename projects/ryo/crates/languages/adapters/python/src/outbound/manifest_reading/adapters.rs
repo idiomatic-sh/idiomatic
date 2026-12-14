@@ -1,7 +1,7 @@
 //! The manifest reading port's implementations, one module each: one package manager's manifests.
 
-pub(super) mod pep621;
-pub(super) mod pip;
-pub(super) mod pipenv;
-pub(super) mod poetry;
-pub(super) mod uv;
+pub(crate) mod pep621;
+pub(crate) mod pip;
+pub(crate) mod pipenv;
+pub(crate) mod poetry;
+pub(crate) mod uv;

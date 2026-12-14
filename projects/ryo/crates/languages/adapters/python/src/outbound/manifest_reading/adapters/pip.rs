@@ -1,8 +1,9 @@
 //! The manifest reading port, implemented for the requirements files pip reads.
 
-pub(crate) mod adapter;
-pub(crate) mod constants;
-pub(crate) mod schemas;
+mod adapter;
+mod constants;
+pub(crate) mod factory;
+mod schemas;
 
 #[cfg(test)]
 mod adapter_test;

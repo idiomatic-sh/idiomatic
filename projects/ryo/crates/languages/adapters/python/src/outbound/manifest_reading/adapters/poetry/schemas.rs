@@ -193,14 +193,15 @@ impl<I, P: PackagesServicePort, D: DependenciesServicePort> ManifestReadingPoetr
                     interpreter: Interpreter(
                         table.python.map_or_else(String::new, |py| py.0).into(),
                     ),
-                    exact: self.dependencies.poetry_exactness(&specifier),
+                    exact: self.requirements.dependencies.poetry_exactness(&specifier),
                     specifier,
                     written: Written(written.into()),
                     kind,
                     optional,
                     origin,
                     reference: table.path.map_or(Reference::Named, |path| {
-                        self.packages
+                        self.requirements
+                            .packages
                             .locating(directory, PatternPart(path.0.as_str()))
                     }),
                 }

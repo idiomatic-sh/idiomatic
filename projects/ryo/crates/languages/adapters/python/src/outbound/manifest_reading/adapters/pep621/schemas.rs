@@ -87,12 +87,12 @@ impl<I, P: PackagesServicePort, D: DependenciesServicePort> ManifestReadingPep62
     ) -> impl Iterator<Item = Requirement> {
         texts.into_iter().map(move |text| {
             let written = Written::from(text);
-            let specifier = self.packages.specifier_of(&written);
+            let specifier = self.requirements.packages.specifier_of(&written);
             Requirement {
-                exact: self.dependencies.pep440_exactness(&specifier),
+                exact: self.requirements.dependencies.pep440_exactness(&specifier),
                 specifier,
-                origin: self.packages.origin_of(&written),
-                checkout: self.dependencies.checkout_of(&written),
+                origin: self.requirements.packages.origin_of(&written),
+                checkout: self.requirements.dependencies.checkout_of(&written),
                 interpreter: Interpreter::default(),
                 written,
                 kind,

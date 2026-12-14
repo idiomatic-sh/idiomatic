@@ -4,43 +4,39 @@
 
 use crate::domain::dependencies::interface::DependenciesServicePort;
 use crate::domain::packages::interface::PackagesServicePort;
+use crate::outbound::manifest_reading::types::RequirementPorts;
 use ryo_language::{FilePath, ManifestFile, ManifestName};
 
 use super::constants::{DIRECTORY, NAMES, PREFIX, SUFFIX};
 use crate::domain::packages::types::ManifestPath;
 use crate::domain::packages::types::MetadataDemand;
 use crate::domain::patterns::constants::SEPARATOR;
-use crate::outbound::manifest_reading::interface::ManifestReadingPort;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
 use crate::outbound::manifest_reading::types::Claim;
 use crate::outbound::manifest_reading::types::ManifestRead;
 
 /// The `pip` manifest reading adapter, over every manifest of the run's repository: the files a requirements file includes are read from them.
 #[derive(Debug)]
-pub(crate) struct ManifestReadingPipAdapter<I, P, D> {
-    /// Resolve package names and local references.
-    pub(crate) packages: P,
-    /// Interpret version constraints and checkout references.
-    pub(crate) dependencies: D,
-    /// Kit chosen by the provider composition root.
-    pub(crate) instruments: I,
-    /// Every manifest of the repository.
+pub(super) struct ManifestReadingPipAdapter<I, P, D> {
+    /// Policies shared with project resolution.
+    pub(super) requirements: RequirementPorts<P, D>,
+    /// Kit selected by the project root.
+    instruments: I,
+    /// Manifests available for included requirements.
     pub(super) available: Vec<ManifestFile>,
 }
 
 impl<I, P, D> ManifestReadingPipAdapter<I, P, D> {
-    /// The adapter over every manifest of the run's repository.
-    #[must_use = "returns a value that should be used by the caller"]
-    pub(crate) fn new(
-        packages: P,
-        dependencies: D,
+    /// Bind this reader once for the project.
+    pub(super) fn new(
+        requirements: RequirementPorts<P, D>,
         instruments: I,
-        available: Vec<ManifestFile>,
+        available: crate::outbound::manifest_reading::types::AvailableManifests,
     ) -> Self {
         Self {
-            packages,
-            dependencies,
+            requirements,
             instruments,
-            available,
+            available: available.0,
         }
     }
 }
@@ -49,7 +45,7 @@ impl<
     I: ryo_language::Instruments,
     P: PackagesServicePort + Send + Sync,
     D: DependenciesServicePort + Send + Sync,
-> ManifestReadingPort for ManifestReadingPipAdapter<I, P, D>
+> ManifestReadingOutboundPort for ManifestReadingPipAdapter<I, P, D>
 {
     fn manifests(&self) -> &'static [ManifestName] {
         NAMES

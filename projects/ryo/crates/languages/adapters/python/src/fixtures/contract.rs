@@ -1,6 +1,9 @@
 //! Local test-support contract types owned by the Python language provider.
 
 use super::reading::{Cell, Expected, dfs_order_map, reading, remap_nodes};
+use crate::domain::unresolved_names::interface::UnresolvedNames as _;
+use crate::domain::unresolved_names::service::UnresolvedNamesService;
+use crate::domain::unresolved_names::types::Unresolved;
 use ryo_language::{
     ByteSlice, CatalogMembership, CellWord, Cells, Demand, FactAnswer, FileId, Instruments,
     Intern as _, KindBits, LanguageConnection, MeasurementCount, OutcomeName, PointName, Position,
@@ -30,7 +33,23 @@ pub(crate) fn packages()
 /// Assemble the production dependency policy for provider tests.
 pub(crate) fn dependencies()
 -> impl crate::domain::dependencies::interface::DependenciesServicePort + Clone + Send + Sync {
-    crate::domain::dependencies::factory::new(packages(), QuietKit)
+    requirement_ports().dependencies
+}
+
+/// Use one package policy for requirement decoding and dependency resolution.
+pub(crate) fn requirement_ports() -> crate::outbound::manifest_reading::types::RequirementPorts<
+    impl crate::domain::packages::interface::PackagesServicePort + Clone + Send + Sync,
+    impl crate::domain::dependencies::interface::DependenciesServicePort + Clone + Send + Sync,
+> {
+    let packages = packages();
+    crate::outbound::manifest_reading::types::RequirementPorts {
+        dependencies: crate::domain::dependencies::factory::new(
+            packages.clone(),
+            UnresolvedNamesService.unknown(Unresolved::UnnamedRequirement),
+            QuietKit,
+        ),
+        packages,
+    }
 }
 
 /// Text showing a single syntax kind in fixture verification.

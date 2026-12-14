@@ -24,6 +24,28 @@ use std::cell::RefCell;
 const SOURCE_BYTES: &[u8] = b"mainmain";
 
 #[test]
+fn manifest_names_share_the_project_pool_and_never_reuse_another_projects_indices() {
+    let spelling = NameText::from("local-package");
+    let mut first = Symbols::default();
+    let mut second = Symbols::default();
+    let empty = ByteSlice::from(&[][..]);
+    let existing = SymbolTableService.intern_derived(&mut first, empty, spelling);
+    assert_eq!(first.intern_manifest(spelling), existing);
+    let other = second.intern_manifest(NameText::from("another"));
+    let added = second.intern_manifest(spelling);
+    assert_ne!(added, other);
+    assert_eq!(second.intern_manifest(spelling), added);
+    assert_eq!(
+        <&[u8]>::from(NamesService.derived_of(&first).as_slice()),
+        b"local-package"
+    );
+    assert_eq!(
+        <&[u8]>::from(NamesService.derived_of(&second).as_slice()),
+        b"anotherlocal-package"
+    );
+}
+
+#[test]
 fn a_name_made_after_the_files_were_read_keeps_its_text_where_it_was_made() {
     let mut symbols = Symbols::default();
     let empty = ByteSlice::from(&[][..]);

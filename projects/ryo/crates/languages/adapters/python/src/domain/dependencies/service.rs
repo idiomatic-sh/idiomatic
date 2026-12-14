@@ -41,15 +41,18 @@ fn checkout_with(requirement: &Checkout, source: Option<&Checkout>) -> Checkout 
 pub(super) struct DependenciesService<P, I> {
     /// Selected packages implementation.
     packages: P,
+    /// Unknown term selected for requirements with no distribution name.
+    unnamed: ryo_language::Symbol,
     /// Kit selected by the provider.
     instruments: I,
 }
 
 impl<P: PackagesServicePort, I: ryo_language::Instruments> DependenciesService<P, I> {
     /// Bind the inputs selected at project construction.
-    pub(super) const fn new(packages: P, instruments: I) -> Self {
+    pub(super) const fn new(packages: P, unnamed: ryo_language::Symbol, instruments: I) -> Self {
         Self {
             packages,
+            unnamed,
             instruments,
         }
     }
@@ -278,6 +281,7 @@ impl<P: PackagesServicePort, I: ryo_language::Instruments> DependenciesServicePo
             .into_iter()
             .filter_map(|dependency| {
                 Some(Wiring {
+                    unnamed: self.unnamed,
                     source: self.packages.file_of(files, &dependency.source)?,
                     target: match &dependency.target {
                         Some(target) => self.packages.file_of(files, target)?,

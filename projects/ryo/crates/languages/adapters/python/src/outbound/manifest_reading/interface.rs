@@ -7,7 +7,7 @@ use super::types::ManifestRead;
 use ryo_language::{FilePath, ManifestFile, ManifestName};
 
 /// What every `project` adapter implements: one package manager's manifests.
-pub(crate) trait ManifestReadingPort: Send + Sync {
+pub(crate) trait ManifestReadingOutboundPort: Send + Sync {
     /// The names of the files the adapter reads as manifests, which the language asks the repository for.
     fn manifests(&self) -> &'static [ManifestName];
 

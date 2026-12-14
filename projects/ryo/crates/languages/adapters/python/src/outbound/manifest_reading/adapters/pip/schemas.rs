@@ -224,16 +224,19 @@ impl<I, P: PackagesServicePort, D: DependenciesServicePort> ManifestReadingPipAd
                 (
                     Written(name.into()),
                     Reference::Named,
-                    self.packages.url_origin(PatternPart(url)),
+                    self.requirements.packages.url_origin(PatternPart(url)),
                     Checkout {
-                        revision: self.dependencies.url_revision(PatternPart(url)),
+                        revision: self
+                            .requirements
+                            .dependencies
+                            .url_revision(PatternPart(url)),
                         ..Checkout::default()
                     },
                 )
             } else if trimmed.contains('@') && names_a_distribution(trimmed_text).is_some() {
                 let written = Written(trimmed.into());
-                let origin = self.packages.origin_of(&written);
-                let checkout = self.dependencies.checkout_of(&written);
+                let origin = self.requirements.packages.origin_of(&written);
+                let checkout = self.requirements.dependencies.checkout_of(&written);
                 (written, Reference::Named, origin, checkout)
             } else if trimmed.contains(SCHEME)
                 || SCHEMES.iter().any(|scheme| trimmed.starts_with(scheme))
@@ -241,9 +244,12 @@ impl<I, P: PackagesServicePort, D: DependenciesServicePort> ManifestReadingPipAd
                 (
                     unnamed(trimmed_text),
                     Reference::Unresolvable,
-                    self.packages.url_origin(PatternPart(trimmed)),
+                    self.requirements.packages.url_origin(PatternPart(trimmed)),
                     Checkout {
-                        revision: self.dependencies.url_revision(PatternPart(trimmed)),
+                        revision: self
+                            .requirements
+                            .dependencies
+                            .url_revision(PatternPart(trimmed)),
                         ..Checkout::default()
                     },
                 )
@@ -259,7 +265,9 @@ impl<I, P: PackagesServicePort, D: DependenciesServicePort> ManifestReadingPipAd
                 {
                     Reference::Unresolvable
                 } else {
-                    self.packages.locating(directory, PatternPart(path))
+                    self.requirements
+                        .packages
+                        .locating(directory, PatternPart(path))
                 };
                 (
                     unnamed(trimmed_text),
@@ -282,9 +290,9 @@ impl<I, P: PackagesServicePort, D: DependenciesServicePort> ManifestReadingPipAd
                     Checkout::default(),
                 )
             };
-        let specifier = self.packages.specifier_of(&written);
+        let specifier = self.requirements.packages.specifier_of(&written);
         Requirement {
-            exact: self.dependencies.pep440_exactness(&specifier),
+            exact: self.requirements.dependencies.pep440_exactness(&specifier),
             specifier,
             written,
             kind,
@@ -321,7 +329,11 @@ impl<I, P: PackagesServicePort, D: DependenciesServicePort> ManifestReadingPipAd
                 let (located_path, found) = if external {
                     (None, None)
                 } else {
-                    match self.packages.locating(directory, PatternPart(included_str)) {
+                    match self
+                        .requirements
+                        .packages
+                        .locating(directory, PatternPart(included_str))
+                    {
                         Reference::Located(location) => {
                             let found = self
                                 .available
