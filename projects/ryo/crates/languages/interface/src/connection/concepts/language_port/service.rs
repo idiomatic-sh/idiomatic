@@ -56,8 +56,8 @@ where
         }
     }
 
-    /// Sorts requested paths in place and removes repeats, keeping observation receipts untouched.
-    pub(super) fn normalize_candidates(&self, entries: &mut ProjectEntries) {
+    /// Measure normalization only when multiple candidates require sorting.
+    fn normalize_candidates(&self, entries: &mut ProjectEntries) {
         if entries.0.len() < 2 {
             return;
         }
@@ -65,8 +65,7 @@ where
         let start = self
             .instruments
             .enter(PointName::from(LanguagePoint::ProjectCandidates));
-        entries.0.sort();
-        entries.0.dedup();
+        sort_distinct_paths(entries);
         self.instruments.leave(
             start,
             &[MeasurementCount {
@@ -75,6 +74,12 @@ where
             }],
         );
     }
+}
+
+/// Preserve the candidate allocation while sorting and removing duplicates.
+pub(super) fn sort_distinct_paths(entries: &mut ProjectEntries) {
+    entries.0.sort();
+    entries.0.dedup();
 }
 
 /// Populates `out` with borrowed per-file note slices authored by `number`, borrowing `&[]` for others.

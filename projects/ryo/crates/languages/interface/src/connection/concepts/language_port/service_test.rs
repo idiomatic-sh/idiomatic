@@ -317,7 +317,6 @@ compact_methods! {
 
 #[test]
 fn candidate_inventory_removes_nonadjacent_repeats_without_collapsing_distinct_paths() {
-    let port = LanguagePortService::new(Languages(Vec::new()), instrumentation::Off);
     let mut candidates = ProjectEntries(vec![
         file_path("b/x"),
         file_path("a/x"),
@@ -325,7 +324,7 @@ fn candidate_inventory_removes_nonadjacent_repeats_without_collapsing_distinct_p
         file_path("a/X"),
     ]);
     let before = candidates.0.as_ptr();
-    port.normalize_candidates(&mut candidates);
+    super::service::sort_distinct_paths(&mut candidates);
     assert_eq!(
         candidates.0,
         [file_path("a/X"), file_path("a/x"), file_path("b/x")]

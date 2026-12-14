@@ -1,33 +1,28 @@
 //! Replay and synthetic growth workloads for `connection`.
 
+use crate::connection_fake::{
+    ConnFileState, ConnProject, ConnTokenLinkFill, ConnWalk, MANIFEST_NAMES, NAMED_SCHEMA,
+    STATIC_FIXED_NAMES,
+};
 use crate::language_capture::{LanguageFixture, check_operation_count, decode_capture};
 use crate::store_table::open_worker;
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_language::{
-    Bytes, CellKind, CellWord, Cells as _, CellsService, ColumnNumber, ColumnSet, Connection as _,
-    ConnectionService, Demand, FactAnswer, FactSource as _, FileId, FileNote, FilePath, FileRows,
-    FixedNames, FixedWord, GivenProjectInventory, KindBits, LanguageNumber, LanguagePort as _,
-    LanguagePortService, Languages, ManifestFile, ManifestReading, ManifestText, NameText,
-    NamedRequest, ObservedEntries, Position, ProjectFileRows, ProjectSearchScope, ProjectToRead,
-    Relation, RenderContext, RenderOutcome, RenderRequest, Repository, RootPath, Rows, Symbols,
-    link,
+    AbsenceCause, Bytes, CellKind, CellWord, Cells as _, CellsService, ColumnNumber, ColumnSet,
+    Connection as _, ConnectionService, Coverage, Demand, Dictionaries as _, DictionaryFactory,
+    FactAnswer, FactSource as _, FileCompleteness, FileId, FileNote, FilePath, FileRows, Fill,
+    FillCompleteness, Fillers, FixedNames, FixedWord, GivenProjectInventory, KindBits,
+    LanguageNumber, LanguagePort as _, LanguagePortService, LanguageRegistration, Languages,
+    ManifestFile, ManifestReading, ManifestText, NameText, NamedRequest, ObservedEntries,
+    OrdinaryRegistration, Position, ProjectFileRows, ProjectSearchScope, ProjectToRead, Relation,
+    RenderContext, RenderOutcome, RenderRequest, Repository, RootPath, Rows, Symbols,
+    SyntaxCompleteness, TextCarriage, TokenLinkRow, WalkVocabulary, link,
 };
-use ryo_language::{Dictionaries as _, DictionaryFactory};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_symbols::{Dictionary, FrozenDictionary};
+use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, TextBytes};
 use ryo_table::{StoredRead as _, Tables as _};
-
 use std::hint::black_box;
-
-use crate::connection_fake::{ConnFileState, ConnProject, ConnWalk, MANIFEST_NAMES, NAMED_SCHEMA};
-
-use crate::connection_fake::{ConnTokenLinkFill, STATIC_FIXED_NAMES};
-use ryo_language::{
-    AbsenceCause, Coverage, FileCompleteness, Fill, FillCompleteness, Fillers, SyntaxCompleteness,
-    TextCarriage, TokenLinkRow, WalkVocabulary,
-};
-use ryo_symbols::{Intern as _, TextBytes};
 /// Generates absent filler bodies for every relation except `token_link`.
 macro_rules! conn_no_filler_unless_token_link {
     (token_link $($rest:tt)*) => {};
@@ -421,7 +416,7 @@ where
         project: ConnProject,
         dictionaries: DictionaryFactory::new(kit.clone()),
         instruments: kit.clone(),
-        register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
+        register: &mut OrdinaryRegistration(ryo_language::SymbolTableService),
     ) else {
         return (0_u64, false);
     };
@@ -777,11 +772,10 @@ impl ReplayCase<RecordingKit> for RegistrationReplay {
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let (name, build, walk, project) = state.take()?;
-        let mut registrar = ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService);
+        let mut registrar = OrdinaryRegistration(ryo_language::SymbolTableService);
+        let inputs = (&mut registrar, name, build, walk, project);
         let pending =
-            <ryo_language::OrdinaryRegistration<_> as ryo_language::LanguageRegistration<
-                ComponentKit,
-            >>::Pending::from((&mut registrar, name, build, walk, project));
+            <OrdinaryRegistration<_> as LanguageRegistration<ComponentKit>>::Pending::from(inputs);
         Some(ryo_language::RegistrationServicePort::register(pending))
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
