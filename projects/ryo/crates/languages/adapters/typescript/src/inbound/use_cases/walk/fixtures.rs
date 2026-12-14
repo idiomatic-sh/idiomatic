@@ -55,18 +55,18 @@ impl crate::domain::fields::interface::FieldsServicePort for SelectedFields {
 #[must_use = "constructs a fake-backed walk use case for unit tests"]
 pub(crate) fn fake_walk()
 -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = WalkQuietInstruments> {
+    let keys = ryo_language::KeysService;
+    let indexes = crate::domain::model::factory::new(WalkQuietInstruments, keys);
     super::factory::new(WalkPorts {
         fields: SelectedFields,
-        indexes: crate::domain::model::factory::new(
-            WalkQuietInstruments,
-            ryo_language::KeysService,
-        ),
+        indexes: indexes.clone(),
         fills: super::readers::fills::factory::new(
             WalkQuietInstruments,
             crate::factory::relation_readers(
                 &WalkQuietInstruments,
                 crate::factory::tree_readers(WalkQuietInstruments),
-                crate::domain::model::factory::new(WalkQuietInstruments, ryo_language::KeysService),
+                indexes,
+                keys,
             ),
         ),
         language: crate::domain::language::factory::new(WalkQuietInstruments),

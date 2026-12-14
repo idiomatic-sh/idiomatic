@@ -4,6 +4,8 @@ use super::fixtures::fake_walk;
 use super::use_case::{EmbeddedReaders, WalkPorts};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::{FlowFacts, PatternFacts, SemanticFacts, TokenSpellings};
+use crate::domain::model::interface::ModelServicePort;
+use crate::domain::model::types::{ReadIndexes, ShapeTable};
 use crate::domain::syntax::types::{Dialect, Stretch};
 use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
@@ -11,7 +13,9 @@ use crate::outbound::notes::fixtures::fake::NotesFake;
 use crate::outbound::syntax::adapters::oxc_parser;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::{FlowInput, FlowScope, SyntaxSource, WalkBuffers};
-use ryo_language::walk::interface::{WalkProviderServicePort as _, WalkUseCase as _};
+use ryo_language::walk::interface::{
+    WalkProviderServicePort as _, WalkScratch as _, WalkUseCase as _,
+};
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, ColumnNumber, ColumnSet, Demand, FactAnswer,
     FactSource as _, FieldRequest, FileId, FileTree, FileTreeWriter, FrozenDictionary,
@@ -151,6 +155,19 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             flow_graphs: 0,
             flow_nodes: 0,
             patterns: 0,
+            all_non_empty: true,
+        }),
+    },
+    Case {
+        name: CaseName("source_locations_index_syntax_and_patterns_through_the_walk_model"),
+        word: Word::Succeeds,
+        input: || Given::LazyProbe(LAZY_SAMPLE, &[Relation::SourceLocation]),
+        expect: Expect::Value(Outcome::LazyCounts {
+            reads: 1,
+            semantics: 0,
+            flow_graphs: 0,
+            flow_nodes: 0,
+            patterns: 1,
             all_non_empty: true,
         }),
     },
@@ -457,9 +474,13 @@ struct CountingSyntax<S> {
     counts: Arc<PassCounts>,
 }
 
-/// Lazy pass invocations observed through the syntax port.
+/// Model and lazy pass invocations observed through the worker ports.
 #[derive(Default)]
 struct PassCounts {
+    /// Per-file index resets by the selected model.
+    clears: AtomicUsize,
+    /// Line indexes produced through the same model as the resets.
+    lines: AtomicUsize,
     /// Count of syntax-only `read()` calls.
     reads: AtomicUsize,
     /// Count of lazy `read_semantics()` calls.
@@ -601,6 +622,8 @@ fn visit_counts<W>(
 where
     W: ryo_language::walk::interface::WalkProviderServicePort<Instruments = QuietKit>,
 {
+    let mut scratch = W::Scratch::default();
+    scratch.reset_after_file();
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut visitor = FillListVisit {
         worker: walk,
@@ -610,7 +633,7 @@ where
     ryo_language::walk::factory::new(
         walk,
         &mut writer(&mut tree, W::KIND_COUNT),
-        &mut W::Scratch::default(),
+        &mut scratch,
         &mut visitor,
     )
     .walk(WalkRequest {
@@ -619,6 +642,7 @@ where
         source: ByteSlice::from(source.as_bytes()),
         fields: FieldRequest::Wanted,
     })?;
+    scratch.reset_after_file();
     Ok(visitor.counts)
 }
 
@@ -634,15 +658,21 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
         ),
         counts: Arc::clone(&counts),
     };
+    let keys = ryo_language::KeysService;
+    let indexes = CountingModel {
+        inner: crate::domain::model::factory::new(QuietKit, keys),
+        counts: Arc::clone(&counts),
+    };
     let walk = super::factory::new(WalkPorts {
         fields: crate::domain::fields::factory::new(QuietKit),
-        indexes: crate::domain::model::factory::new(QuietKit, ryo_language::KeysService),
+        indexes: indexes.clone(),
         fills: super::readers::fills::factory::new(
             QuietKit,
             crate::factory::relation_readers(
                 &QuietKit,
                 crate::factory::tree_readers(QuietKit),
-                crate::domain::model::factory::new(QuietKit, ryo_language::KeysService),
+                indexes,
+                keys,
             ),
         ),
         views: crate::domain::file_view::factory::new(QuietKit),
@@ -659,6 +689,15 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
         instruments: QuietKit,
     });
     let row_counts = visit_counts(&walk, SourcePath::from("lazy.ts"), source, relations)?;
+    assert_eq!(
+        counts.clears.load(Ordering::Relaxed),
+        2,
+        "the worker clears indexes before and after the visit"
+    );
+    assert_eq!(
+        counts.lines.load(Ordering::Relaxed),
+        usize::from(relations.contains(&Relation::SourceLocation))
+    );
     Ok(Outcome::LazyCounts {
         reads: counts.reads.load(Ordering::Relaxed),
         semantics: counts.semantics.load(Ordering::Relaxed),
@@ -817,4 +856,34 @@ fn check_source_words_declared_columns() {
         checked_rows > 0_usize,
         "contract test must verify emitted identifier rows"
     );
+}
+
+/// Observe the worker's model resets without changing what it stores.
+#[derive(Clone)]
+struct CountingModel<M> {
+    /// Real model bound at worker construction.
+    inner: M,
+    /// Counters shared with the parser spy.
+    counts: Arc<PassCounts>,
+}
+
+impl<M> ModelServicePort for CountingModel<M>
+where
+    M: ModelServicePort,
+{
+    type Instruments = M::Instruments;
+    fn clear(&self, indexes: &mut ReadIndexes) {
+        let _previous = self.counts.clears.fetch_add(1, Ordering::Relaxed);
+        self.inner.clear(indexes);
+    }
+    fn release_shapes(&self, shapes: &mut ShapeTable) {
+        self.inner.release_shapes(shapes);
+    }
+    fn release_lines(&self, lines: &mut Vec<ryo_language::Offset>) {
+        self.inner.release_lines(lines);
+    }
+    fn line_starts(&self, source: ByteSlice<'_>, starts: &mut Vec<ryo_language::Offset>) {
+        let _previous = self.counts.lines.fetch_add(1, Ordering::Relaxed);
+        self.inner.line_starts(source, starts);
+    }
 }

@@ -74,22 +74,17 @@ fn subject(service: &impl ExpressionShapesServicePort, (): ()) -> bool {
 #[test]
 fn succeeds() {
     let (views, syntax, names) = fixture::names();
+    let keys = ryo_language::KeysService;
+    let indexes = crate::domain::model::factory::new(QuietKit, keys);
     check(&super::factory::new(
         QuietKit,
         views.clone(),
         syntax.clone(),
         names.clone(),
-        crate::domain::model::factory::new(QuietKit, ryo_language::KeysService),
-        ryo_language::KeysService,
+        indexes.clone(),
+        keys,
     ));
-    let service = super::factory::new(
-        QuietKit,
-        views,
-        syntax,
-        names,
-        crate::domain::model::factory::new(QuietKit, ryo_language::KeysService),
-        ryo_language::KeysService,
-    );
+    let service = super::factory::new(QuietKit, views, syntax, names, indexes, keys);
     run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }
 

@@ -165,11 +165,8 @@ pub(crate) fn clear_and_shrink_walk_buffers(buffers: &mut WalkBuffers) {
 }
 
 /// Reusable per-worker scratch kept across files so repeated walks do not reallocate buffers.
-#[derive(Debug)]
-pub(crate) struct TypeScriptScratch<P, M> {
-    /// The engine creates scratch through `Default`. Keep the active worker's
-    /// reset handle until the engine calls `reset_after_file`.
-    reset: Option<M>,
+#[derive(Debug, Default)]
+pub(crate) struct TypeScriptScratch<P> {
     /// Per-file lazy indexes (bindings, expression shapes, line starts, word assembly buffer).
     pub(crate) model: ReadIndexes,
     /// Per-file syntax-adapter buffers (lazy semantics/flow/patterns, decoded tokens, sibling stacks).
@@ -178,22 +175,9 @@ pub(crate) struct TypeScriptScratch<P, M> {
     pub(crate) syntax: P,
 }
 
-impl<P: Default, M> Default for TypeScriptScratch<P, M> {
-    fn default() -> Self {
-        Self {
-            reset: None,
-            model: ReadIndexes::default(),
-            walk: WalkBuffers::default(),
-            syntax: P::default(),
-        }
-    }
-}
-
-impl<P: WalkScratch, M: ModelServicePort> WalkScratch for TypeScriptScratch<P, M> {
+impl<P: WalkScratch> WalkScratch for TypeScriptScratch<P> {
     fn reset_after_file(&mut self) {
-        if let Some(indexes) = self.reset.take() {
-            indexes.clear(&mut self.model);
-        }
+        // The walk releases model indexes while it still has the active worker.
         clear_and_shrink_walk_buffers(&mut self.walk);
         self.syntax.reset_after_file();
     }
@@ -228,7 +212,7 @@ where
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
 {
-    type Scratch = TypeScriptScratch<S::Scratch, M>;
+    type Scratch = TypeScriptScratch<S::Scratch>;
     type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<'a, 'tree, Self, V>;
 
@@ -481,7 +465,6 @@ where
             }],
         );
         provider.ports.indexes.clear(&mut scratch.model);
-        scratch.reset = Some(provider.ports.indexes.clone());
         {
             let mut file = TypeScriptWalkFile {
                 table,
@@ -508,6 +491,9 @@ where
                 model: &mut file,
             });
         }
+        // Only the infallible visitor can populate indexes. Release them here
+        // so scratch never retains a recorder or a previous worker's ports.
+        provider.ports.indexes.clear(&mut scratch.model);
         Ok(())
     }
 }

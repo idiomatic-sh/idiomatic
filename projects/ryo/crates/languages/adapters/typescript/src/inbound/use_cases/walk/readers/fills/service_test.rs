@@ -57,10 +57,12 @@ fn subject(input: Input) -> Value {
 
 #[test]
 fn succeeds() {
+    let keys = ryo_language::KeysService;
     let readers = crate::factory::relation_readers(
         &QuietKit,
         crate::factory::tree_readers(QuietKit),
-        crate::domain::model::factory::new(QuietKit, ryo_language::KeysService),
+        crate::domain::model::factory::new(QuietKit, keys),
+        keys,
     );
     check(&super::factory::new(QuietKit, readers));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));

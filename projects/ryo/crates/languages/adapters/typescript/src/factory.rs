@@ -107,13 +107,15 @@ where
 }
 
 /// Bind the readers shared by every file visited on this worker.
-pub(crate) fn relation_readers<I, V, S, M>(
+pub(crate) fn relation_readers<I, V, S, M, K>(
     instruments: &I,
     (views, syntax): (V, S),
     model: M,
-) -> impl RelationReadersServicePort<I> + use<I, V, S, M>
+    keys: K,
+) -> impl RelationReadersServicePort<I> + use<I, V, S, M, K>
 where
     I: Instruments,
+    K: ryo_language::Keys + Clone + Send + Sync + 'static,
     M: crate::domain::model::interface::ModelServicePort<Instruments = I>,
     V: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
     S: crate::domain::syntax_reading::interface::SyntaxReadingServicePort<Instruments = I>,
@@ -136,7 +138,7 @@ where
         tree(),
         facts(),
         model.clone(),
-        ryo_language::KeysService,
+        keys,
     );
     let decorations = domain::decorations::factory::new(kit(), view(), tree(), facts());
     let visibilities = domain::visibilities::factory::new(kit(), view(), tree(), facts());
@@ -209,8 +211,8 @@ fn build_worker<I>(
 where
     I: Instruments,
 {
-    let indexes =
-        crate::domain::model::factory::new(instruments.clone(), ryo_language::KeysService);
+    let keys = ryo_language::KeysService;
+    let indexes = crate::domain::model::factory::new(instruments.clone(), keys);
     crate::inbound::use_cases::walk::factory::new(WalkPorts {
         fields: crate::domain::fields::factory::new(instruments.clone()),
         indexes: indexes.clone(),
@@ -220,6 +222,7 @@ where
                 &instruments,
                 (views.clone(), syntax_reader.clone()),
                 indexes,
+                keys,
             ),
         ),
         language,

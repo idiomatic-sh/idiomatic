@@ -93,7 +93,11 @@ impl WorkerTrace {
     fn record(&self, point: &'static str, entering: bool) {
         if matches!(
             point,
-            "language.vocabulary" | "OrderedFields.names" | "FunctionItem.fill"
+            "language.vocabulary"
+                | "OrderedFields.names"
+                | "FunctionItem.fill"
+                | "LineIndexer.line_starts"
+                | "SourceLocationItem.fill"
         ) {
             self.0.lock().expect("trace lock").push((point, entering));
         }
@@ -342,4 +346,38 @@ fn function_reader_uses_the_workers_recorder() {
         calls,
         [("FunctionItem.fill", true), ("FunctionItem.fill", false)]
     );
+}
+
+#[test]
+fn line_index_uses_the_workers_recorder_inside_the_location_fill() {
+    use crate::fixtures::contract::SampleText;
+    let worker = WorkerTrace::default();
+    let storage = WorkerTrace::default();
+    let reader = crate::fixtures::contracts::probe(worker.clone(), storage.clone());
+    let path = ryo_language::SourcePath::from("lines.ts");
+    let sample = "let x = 1;\r\nx++;";
+    let recorded = reader
+        .reading::<ryo_language::SourceLocation>(path, SampleText(sample))
+        .expect("read source locations");
+    let quiet = crate::fixtures::contracts::probe(QuietKit, QuietKit)
+        .reading::<ryo_language::SourceLocation>(path, SampleText(sample))
+        .expect("read quiet locations");
+    assert_eq!(recorded, quiet);
+    let fill = "SourceLocationItem.fill";
+    let lines = "LineIndexer.line_starts";
+    let selected = |trace: &WorkerTrace| {
+        trace
+            .0
+            .lock()
+            .expect("trace lock")
+            .iter()
+            .copied()
+            .filter(|(name, _)| *name == fill || *name == lines)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        selected(&worker),
+        [(fill, true), (lines, true), (lines, false), (fill, false)]
+    );
+    assert_eq!(selected(&storage), Vec::<(&str, bool)>::new());
 }
