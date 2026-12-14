@@ -5,7 +5,7 @@ use super::super::types::LanguageRegistrations;
 use super::composition::{build_operator_word, build_silent_validator, build_validator};
 use super::interface::ValidateEntryServicePort;
 use super::schemas::read as read_validate_request;
-use super::types::{ValidateEntryService, ValidationPoint, Validator};
+use super::types::{ValidationPoint, Validator};
 use instrumentation::Instruments;
 use ryo_operators::operator_catalog::types::{OperatorName, OperatorWord};
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
@@ -57,11 +57,29 @@ pub fn operator_word(name: OperatorName) -> OperatorWord<'static> {
     build_operator_word(name)
 }
 
+/// Bind one workflow to the SDK recorder for every dispatch.
+pub(super) struct ValidateEntryService<V, I> {
+    /// Composed validator selected by the caller.
+    workflow: V,
+    /// Measurement kit supplied at construction.
+    instruments: I,
+}
+
+impl<V: ValidateUseCase, I: Instruments> ValidateEntryService<V, I> {
+    /// Keep both collaborators for the lifetime of this entry.
+    pub(super) const fn new(workflow: V, instruments: I) -> Self {
+        Self {
+            workflow,
+            instruments,
+        }
+    }
+}
+
 impl<V: ValidateUseCase, I: Instruments> ValidateEntryServicePort for ValidateEntryService<V, I> {
     fn validate(&self, request: ValidateRequest) -> Result<ValidateReport, ValidateError> {
         self.instruments
             .measure(ValidationPoint::Dispatch.into(), || {
-                self.inner.validate(request)
+                self.workflow.validate(request)
             })
     }
 }

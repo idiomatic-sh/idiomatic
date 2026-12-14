@@ -34,14 +34,6 @@ impl<U> fmt::Debug for Validator<U> {
     }
 }
 
-/// Attach SDK timing to the composed validation pipeline.
-pub(super) struct ValidateEntryService<V, I> {
-    /// Composed validation pipeline.
-    pub(super) inner: V,
-    /// Instrumentation selected by the SDK caller.
-    pub(super) instruments: I,
-}
-
 /// Measurement vocabulary for the SDK validator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ValidationPoint {

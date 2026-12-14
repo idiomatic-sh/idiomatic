@@ -14,9 +14,9 @@ pub use run::types::{Linter, Runner, WorkerPool};
 pub use types::{
     LanguageRegistrations, query_module_catalog_try_new, query_module_source_try_new, with_modules,
 };
-pub use validate::entry::operator_word;
+pub use validate::Validator;
 pub use validate::interface::ValidateEntryServicePort;
-pub use validate::types::Validator;
+pub use validate::operator_word;
 
 pub use ryo_engine::ProviderFault;
 pub use ryo_language::EntryObservation;

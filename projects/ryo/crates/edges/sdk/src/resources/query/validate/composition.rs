@@ -3,7 +3,7 @@
 
 use super::super::types::LanguageRegistrations;
 use super::interface::ValidateEntryServicePort;
-use super::types::{ValidateEntryService, Validator};
+use super::types::Validator;
 use crate::domain::wiring::types::SharedSyntax;
 use core::marker::PhantomData;
 use instrumentation::{Instruments, Off as InstrumentsOff};
@@ -20,6 +20,7 @@ use ryo_relations::description::service::DescriptionReader;
 use ryo_relations::terms::service::VocabularyReader;
 use ryo_relations::{CatalogService, DescriptionService};
 use ryo_ryoql::{CheckEnv, CheckService, SyntaxEnv, SyntaxService};
+use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use ryo_validate::inbound::use_cases::validate::service::ValidationLanguagesService;
 use std::sync::Arc;
 
@@ -78,6 +79,24 @@ where
         ),
         kit,
     )
+}
+
+/// Collaborators selected before the SDK entry is built.
+pub(crate) struct QueryValidateParts<V, I> {
+    /// The selected validation workflow.
+    pub(crate) workflow: V,
+    /// SDK measurements for each request.
+    pub(crate) instruments: I,
+}
+
+/// Bind an already composed workflow to the SDK entry.
+pub(crate) fn compose<V, I, T>(parts: QueryValidateParts<V, I>, bind: impl FnOnce(V, I) -> T) -> T
+where
+    V: ValidateUseCase,
+    I: Instruments,
+    T: ValidateEntryServicePort,
+{
+    bind(parts.workflow, parts.instruments)
 }
 
 /// Builds a [`Validator`] wired once with silent instrumentation (`InstrumentsOff`).
@@ -141,7 +160,7 @@ where
         partition: PartitionService::new(kit.clone()),
         instruments: kit.clone(),
     });
-    let inner = ryo_validate::factory::new(
+    let workflow = ryo_validate::factory::new(
         ryo_validate::outbound::check::factory::ryoql(check, kit.clone()),
         ryo_validate::outbound::judge::factory::plan(lower, kit.clone()),
         ValidationLanguagesService::new(
@@ -151,10 +170,13 @@ where
         kit.clone(),
     );
     Validator {
-        inner: ValidateEntryService {
-            inner,
-            instruments: kit,
-        },
+        inner: compose(
+            QueryValidateParts {
+                workflow,
+                instruments: kit,
+            },
+            super::factory::new,
+        ),
     }
 }
 

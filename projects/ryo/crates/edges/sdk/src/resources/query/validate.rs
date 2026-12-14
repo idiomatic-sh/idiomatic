@@ -2,10 +2,17 @@
 
 pub(crate) mod composition;
 pub(crate) mod constants;
-pub(crate) mod entry;
+mod entry;
+pub(crate) mod factory;
 pub(crate) mod interface;
 pub(crate) mod schemas;
-pub(crate) mod types;
+mod types;
+
+pub use entry::operator_word;
+pub use types::Validator;
+
+#[cfg(test)]
+mod composition_test;
 
 #[cfg(test)]
 mod entry_test;
