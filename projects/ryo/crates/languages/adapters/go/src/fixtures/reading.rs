@@ -4,13 +4,12 @@ use crate::fixtures::contracts::walk_with;
 use crate::inbound::use_cases::walk::fixtures::{FillSummary, Reader};
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{CatalogMembership, RelationsItem};
-use ryo_replay::RecordingKit;
 
 /// Build the production reader with separately measured worker and storage.
-pub(crate) fn new(
-    worker: RecordingKit,
-    storage: RecordingKit,
-) -> Reader<impl WalkProviderServicePort<Instruments = RecordingKit>> {
+pub(crate) fn new<I: ryo_language::Instruments>(
+    worker: I,
+    storage: I,
+) -> Reader<impl WalkProviderServicePort<Instruments = I>> {
     Reader::new(walk_with(worker), storage)
 }
 
