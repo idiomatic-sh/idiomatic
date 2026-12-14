@@ -32,7 +32,6 @@ macro_rules! each_reader {
         }
     };
 }
-pub(crate) use each_reader;
 
 /// Declare the associated reader type and accessor for each relation.
 macro_rules! declare_reader {

@@ -1,6 +1,6 @@
 //! Dispatch each demand through the typed reader selected for this worker.
 
-use super::interface::{FillsServicePort, RelationReadersServicePort, each_reader};
+use super::interface::{FillsServicePort, RelationReadersServicePort};
 use crate::domain::file_view::types::{PassState, TokenOrdinal, TokenSpellings};
 use crate::domain::file_view::types::{TypeScriptFile, TypeScriptWalkFile};
 use crate::domain::nodes::types::Node;
@@ -24,7 +24,10 @@ pub(super) struct FillsService<I, R> {
     readers: R,
 }
 
-impl<I, R> FillsService<I, R> {
+impl<I, R> FillsService<I, R>
+where
+    I: Instruments,
+{
     /// Bind the selected dependencies for all files on the worker.
     pub(super) const fn new(instruments: I, readers: R) -> Self {
         Self {

@@ -1,3 +1,7 @@
+## 0.3.16
+
+Recognize the required typed reader factory through its placement in the walk contract.
+
 ## 0.3.15
 
 Check both direct and generated implementations of the provider relation contract against the owning directory.

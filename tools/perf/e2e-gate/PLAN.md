@@ -37,7 +37,7 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 | Proof | Hosted TM validated 391 versions. Removing a walk factory and its entire reader tree from the generated provider produced all six reader count failures. Removing the walk produced the parent contract failure. Regeneration restored the missing reader tree. The six unfinished scaffolds still had 997 findings. Generated files alone do not establish behavior or measured coverage. |
 | Review | Claude Opus reviewed the rule and scenarios. The revised checks cover partial scopes, sibling and nested readers, non-Rust project files and the missing walk. |
 | Checks | The final local scan agreed at 13,277. That is 1,974 fewer open diagnostics than the [15,251 pre-migration baseline](specs/inventory.md), including rule corrections. The Asymptote run of formatting, gate checks and TM remained red on TM. [#897 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49266734175) was still running. This branch needs its own verdict. |
-| Next | Align the [walk reader template](specs/language.md#target-dispatch-contract) with the worker's existing typed relation methods before migrating providers. Retain engine control of lazy reads and independent fixture checks. |
+| Next | Align the [walk reader template](specs/language.md#worker-dispatch-contract) with the worker's existing typed relation methods before migrating providers. Retain engine control of lazy reads and independent fixture checks. |
 
 ### Shared provider fixture expectations · 2026-12-14
 

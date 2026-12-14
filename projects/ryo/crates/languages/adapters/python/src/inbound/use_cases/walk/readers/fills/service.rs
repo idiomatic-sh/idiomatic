@@ -1,6 +1,6 @@
 //! Dispatch each demand through the typed reader selected for this worker.
 
-use super::interface::{FillsServicePort, IndexedView, RelationReadersServicePort, each_reader};
+use super::interface::{FillsServicePort, IndexedView, RelationReadersServicePort};
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, Fill, FillDispatch as _, Instruments,
     KeyedFillDispatch as _, PointName, Relation, RelationsItem, Rows,
@@ -14,7 +14,10 @@ pub(super) struct FillsService<I, R> {
     readers: R,
 }
 
-impl<I, R> FillsService<I, R> {
+impl<I, R> FillsService<I, R>
+where
+    I: Instruments,
+{
     /// Bind the selected dependencies for all files on the worker.
     pub(super) const fn new(instruments: I, readers: R) -> Self {
         Self {

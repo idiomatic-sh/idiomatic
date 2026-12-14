@@ -1,7 +1,7 @@
 //! The provider recognizes TOML files. The walk use case builds the syntax tree
 //! and lends the parsed file to `ParsedVisitServicePort`.
 
-use super::readers::fills::interface::{FillsServicePort, each_reader};
+use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::OpenFile as _;
 use crate::domain::file_view::types::{FileViews, TomlFile, TomlScratch};

@@ -3,11 +3,12 @@ why = "Declares one contract's body and its test, so every contract of every lan
 content = '''
 //! The {{ lang }} language's `{{ contract }}` contract.
 
-mod use_case;
 pub(crate) mod factory;
 {% if contract == "walk" -%}
+#[macro_use]
 pub(crate) mod readers;
 {% endif -%}
+mod use_case;
 
 #[cfg(test)]
 mod use_case_test;
@@ -25,9 +26,10 @@ given.params = { lang = 'demo', contract = 'walk' }
 given.files.'src/inbound/use_cases/walk.rs' = '''
 //! The demo language's `walk` contract.
 
-mod use_case;
 pub(crate) mod factory;
+#[macro_use]
 pub(crate) mod readers;
+mod use_case;
 
 #[cfg(test)]
 mod use_case_test;
@@ -41,9 +43,10 @@ given.params = { lang = 'demo', contract = 'walk' }
 given.files.'src/inbound/use_cases/walk.rs' = '''
 //! The demo language's `walk` contract.
 
-mod use_case;
 pub(crate) mod factory;
+#[macro_use]
 pub(crate) mod readers;
+mod use_case;
 
 #[cfg(test)]
 mod use_case_test;

@@ -20,7 +20,6 @@ macro_rules! each_reader {
         }
     };
 }
-pub(crate) use each_reader;
 
 /// Bind one typed accessor for each reader selected by the provider.
 macro_rules! declare_reader {

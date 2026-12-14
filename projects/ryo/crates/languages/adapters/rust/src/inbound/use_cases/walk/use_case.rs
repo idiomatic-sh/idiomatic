@@ -2,7 +2,7 @@
 //! and lends the parsed file to `ParsedVisitServicePort`.
 //! The walk classifies requested fields and hydrates elements on the first semantic fill.
 
-use super::readers::fills::interface::{FillsServicePort, each_reader};
+use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::FileParts;
 use crate::domain::labels::interface::{Labels as _, Vocabulary as _};

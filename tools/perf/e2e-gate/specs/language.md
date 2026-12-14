@@ -588,7 +588,7 @@ The shared crate provides [`WalkFactoryServicePort`](../../../../projects/ryo/cr
 | Shared language interface | Define the request, borrowed file view, result, completeness and failure contracts. |
 | Language provider | Parse its format, recognize its constructs and implement its fact readers. Keep parser and semantic state private. Build a language-specific index only when a requested fact needs it. |
 
-For a syntax-only query the engine never asks for bindings. For a binding query the engine asks for the surviving relation and columns. Python can then build its [typed index](../../../../projects/ryo/crates/languages/adapters/python/src/inbound/use_cases/walk/service.rs) once for the file. Rust can defer [element hydration](../../../../projects/ryo/crates/languages/adapters/rust/src/inbound/use_cases/walk/use_case.rs). Neither provider decides which rules survive. The current [screening pass](../../../../projects/ryo/crates/engine/src/scan/concepts/screening_pass/service.rs) and [fact access](../../../../projects/ryo/crates/engine/src/scan/concepts/fact_access/service.rs) show where those engine responsibilities live.
+For a syntax-only query the engine never asks for bindings. For a binding query the engine asks for the surviving relation and columns. Python can then build its [typed index](../../../../projects/ryo/crates/languages/adapters/python/src/inbound/use_cases/walk/use_case.rs) once for the file. Rust can defer [element hydration](../../../../projects/ryo/crates/languages/adapters/rust/src/inbound/use_cases/walk/use_case.rs). Neither provider decides which rules survive. The current [screening pass](../../../../projects/ryo/crates/engine/src/scan/concepts/screening_pass/service.rs) and [fact access](../../../../projects/ryo/crates/engine/src/scan/concepts/fact_access/service.rs) show where those engine responsibilities live.
 
 ### Migration from static relation calls
 
@@ -600,10 +600,10 @@ let mut facts = crate::connection::factory::new(self.provider, model);
 let answer = facts.fill(relation, demand, words, out);
 
 // Inside the worker's catalog method, a reader retained at construction streams rows.
-self.ports.readers.assigns().filled(&mut file.file, words, demand, rows);
+self.ports.fills.assigns(&mut file.file, words, demand, rows);
 ```
 
-The [Go worker](../../../../projects/ryo/crates/languages/adapters/go/src/inbound/use_cases/walk/service.rs) uses this path for all 19 relations. The [Python worker](../../../../projects/ryo/crates/languages/adapters/python/src/inbound/use_cases/walk/service.rs) selects 15 projections and five grammar readers. The [Rust worker](../../../../projects/ryo/crates/languages/adapters/rust/src/inbound/use_cases/walk/service.rs) holds 21 relation readers. All nine providers now use the same instance contract. The reader owns its collaborators. The shared dispatch returns `Asked` for a whole request or a matched key and `Whole` when it must scan the relation for an unsupported key. All 147 relation collection members have a factory and a private implementation. The [member proofs](https://github.com/idiomatic-sh/idiomatic/tree/9b860d73e/projects/ryo/crates/languages/adapters) exercise all 147 through the worker. The tests compare decoded rows, preserving duplicates under the conformance suite’s normalization. They do not establish row emission order. Changing one expected file cell per reader caused all 147 tests to fail at the row comparison.
+The [Go worker](../../../../projects/ryo/crates/languages/adapters/go/src/inbound/use_cases/walk/use_case.rs) uses this path for all 19 relations. The [Python worker](../../../../projects/ryo/crates/languages/adapters/python/src/inbound/use_cases/walk/use_case.rs) binds 40 typed readers. Direct and provider walks share them. The direct walk reports the eight port-backed relations as absent. The [Rust worker](../../../../projects/ryo/crates/languages/adapters/rust/src/inbound/use_cases/walk/use_case.rs) holds 21 relation readers. All nine providers now use the same instance contract. The reader owns its collaborators. The shared dispatch returns `Asked` for a whole request or a matched key and `Whole` when it must scan the relation for an unsupported key. All 147 relation collection members have a factory and a private implementation. The [member proofs](https://github.com/idiomatic-sh/idiomatic/tree/9b860d73e/projects/ryo/crates/languages/adapters) exercise all 147 through the worker. The tests compare decoded rows, preserving duplicates under the conformance suite’s normalization. They do not establish row emission order. Changing one expected file cell per reader caused all 147 tests to fail at the row comparison.
 
 The [member rule](../../../../projects/ryo/tastemaker/specs/relation-member/0.1.4/rules/measured-reader/rule.toml) checks that each local test takes both recorders from one probe and checks the result of a measured call. Every provider runs `verify_once` in its compiled tests. For each input, the probe requires one complete span for the named whole fill on the worker and zero spans for that name on storage. Other storage operations may run. Separating the recorders catches incorrect wiring even if the rows are right.
 
@@ -635,7 +635,7 @@ The probe rejects a whole fill during a keyed call, a keyed span on storage, and
 
 The walk requires `readers.rs`, `readers/fills.rs` and four files under `readers/fills/` named `factory.rs`, `interface.rs`, `service.rs` and `service_test.rs`. TM uses the assigned walk contract even when its factory is missing. Removing the factory and all six reader files from a fresh scaffold produced all six reader count failures. Removing the entire walk triggered the parent language spec. The project use case does not acquire a fills service.
 
-### Target dispatch contract
+### Worker dispatch contract
 
 The walk implements [`Fillers`](../../../../projects/ryo/crates/languages/interface/src/connection/interface.rs). Its reader service stores the kit and the set of typed readers selected at construction. `FillDispatch` and `KeyedFillDispatch` are the existing operations on individual reader items. The worker prepares a view only when the engine requests it.
 
@@ -674,6 +674,8 @@ fn comment(
 ```
 
 A keyed reader uses `filled_keyed` to preserve indexed lookup and fallback. Return the reader's evidence unchanged. Stream rows directly to the existing sink. Keep needed scratch and temporary file views inside the visit. Avoid building a second parser, a second reader graph or an intermediate table.
+
+Across the nine providers, the service tests expand each worker’s own reader list and require every registered relation to report `Coverage::Answers`. This checks all 147 typed readers. It does not cover additional relations supplied by the engine or by separate port-backed operations. The linked tests distinguish those cases separately.
 
 The [service test](../../../../projects/ryo/tastemaker/specs/contract/0.8.17/templates/fills-test/template.toml) checks the same coverage table against the service and the linked worker. The cases distinguish a supported relation, one delegated to another subsystem and an absent relation with an exact cause. A measured comment read checks every pinned row and requires a single dispatch on the worker's recorder and none on storage. The replay must attribute the measured call to the source that implements it.
 

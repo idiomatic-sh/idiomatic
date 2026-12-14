@@ -2,6 +2,7 @@
 
 mod constants;
 pub(crate) mod factory;
+#[macro_use]
 pub(crate) mod readers;
 pub(crate) mod use_case;
 

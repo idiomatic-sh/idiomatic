@@ -63,10 +63,12 @@ trait = { type = "string", description = "The language spec supplies the full pa
 
 [given]
 files.'src/inbound/use_cases/walk/readers.rs' = '''
+#[macro_use]
 pub(crate) mod fills;
 '''
 files.'src/inbound/use_cases/walk/readers/fills.rs' = '''
 pub(crate) mod factory;
+#[macro_use]
 pub(crate) mod interface;
 mod service;
 
@@ -90,7 +92,6 @@ macro_rules! each_reader {
         }
     };
 }
-pub(crate) use each_reader;
 
 macro_rules! declare_reader {
     ($( $method:ident: $relation:ident; )*) => {
@@ -191,7 +192,7 @@ where
 files.'src/inbound/use_cases/walk/readers/fills/service.rs' = '''
 //! Dispatch each demand through the typed reader selected for this worker.
 
-use super::interface::{FillsServicePort, RelationReadersServicePort, each_reader};
+use super::interface::{FillsServicePort, RelationReadersServicePort};
 use crate::domain::syntax::types::RelationFile;
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, Fill, FillDispatch as _, Instruments, PointName,
@@ -206,7 +207,10 @@ pub(super) struct FillsService<I, R> {
     readers: R,
 }
 
-impl<I, R> FillsService<I, R> {
+impl<I, R> FillsService<I, R>
+where
+    I: Instruments,
+{
     /// Bind the selected dependencies for all files on the worker.
     pub(super) const fn new(instruments: I, readers: R) -> Self {
         Self {
@@ -363,7 +367,7 @@ use crate::domain::extras::types::Extra;
 use ryo_language::walk::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-use super::readers::fills::interface::{FillsServicePort, each_reader};
+use super::readers::fills::interface::FillsServicePort;
 use crate::domain::syntax::types::RelationFile;
 use ryo_language::walk::interface::SyntaxOutboundPort;
 use ryo_language::walk::interface::WalkProviderServicePort;
@@ -670,6 +674,7 @@ scenario = 'A contract part with a reader concept: its list, its module file and
 given.files.'src/inbound/use_cases/walk/readers.rs' = '''
 //! The readers of the contract, one concept each.
 
+#[macro_use]
 pub(crate) mod fills;
 pub(crate) mod format;
 '''
@@ -688,7 +693,7 @@ use crate::domain::extras::types::Extra;
 use ryo_language::walk::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-use super::readers::fills::interface::{FillsServicePort, each_reader};
+use super::readers::fills::interface::FillsServicePort;
 use crate::domain::syntax::types::RelationFile;
 use ryo_language::walk::interface::SyntaxOutboundPort;
 use ryo_language::walk::interface::WalkProviderServicePort;
@@ -995,6 +1000,7 @@ scenario = 'A reader concept with a file no template places.'
 given.files.'src/inbound/use_cases/walk/readers.rs' = '''
 //! The readers of the contract, one concept each.
 
+#[macro_use]
 pub(crate) mod fills;
 pub(crate) mod format;
 '''
@@ -1016,7 +1022,7 @@ use crate::domain::extras::types::Extra;
 use ryo_language::walk::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-use super::readers::fills::interface::{FillsServicePort, each_reader};
+use super::readers::fills::interface::FillsServicePort;
 use crate::domain::syntax::types::RelationFile;
 use ryo_language::walk::interface::SyntaxOutboundPort;
 use ryo_language::walk::interface::WalkProviderServicePort;
@@ -1330,7 +1336,7 @@ use crate::domain::extras::types::Extra;
 use ryo_language::walk::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-use super::readers::fills::interface::{FillsServicePort, each_reader};
+use super::readers::fills::interface::FillsServicePort;
 use crate::domain::syntax::types::RelationFile;
 use ryo_language::walk::interface::SyntaxOutboundPort;
 use ryo_language::walk::interface::WalkProviderServicePort;
@@ -1795,7 +1801,7 @@ use crate::domain::extras::types::Extra;
 use ryo_language::walk::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-use super::readers::fills::interface::{FillsServicePort, each_reader};
+use super::readers::fills::interface::FillsServicePort;
 use crate::domain::syntax::types::RelationFile;
 use ryo_language::walk::interface::SyntaxOutboundPort;
 use ryo_language::walk::interface::WalkProviderServicePort;
@@ -2115,7 +2121,7 @@ use crate::domain::extras::types::Extra;
 use ryo_language::walk::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-use super::readers::fills::interface::{FillsServicePort, each_reader};
+use super::readers::fills::interface::FillsServicePort;
 use crate::domain::syntax::types::RelationFile;
 use ryo_language::walk::interface::SyntaxOutboundPort;
 use ryo_language::walk::interface::WalkProviderServicePort;

@@ -3,6 +3,7 @@
 pub(crate) mod factory;
 #[cfg(test)]
 pub(crate) mod fixtures;
+#[macro_use]
 pub(crate) mod readers;
 pub(crate) mod use_case;
 #[cfg(test)]

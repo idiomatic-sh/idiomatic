@@ -1,5 +1,6 @@
 //! The `walk` use case: one-pass file parsing, tree writing, and per-relation filling.
 
+#[macro_use]
 pub(crate) mod readers;
 mod use_case;
 

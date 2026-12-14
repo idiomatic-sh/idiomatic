@@ -43,7 +43,7 @@ where
             }
         };
     }
-    super::interface::each_reader!(supported);
+    each_reader!(supported);
     run(CASES, Word::Succeeds, |input| Ok(service.coverage(input)));
     assert_eq!(service.coverage(Relation::FilePackage), Coverage::Elsewhere);
 }

@@ -3,6 +3,7 @@ why = "A contract's relations are read by readers grouped by the idea they read 
 content = '''
 //! The readers of the contract, one concept each.
 {% if trait == "ryo_language::walk::interface::WalkUseCase" %}
+#[macro_use]
 pub(crate) mod fills;
 {% endif %}
 '''
@@ -20,6 +21,7 @@ scenario = 'The rendered template passes.'
 given.files.'readers.rs' = '''
 //! The readers of the contract, one concept each.
 
+#[macro_use]
 pub(crate) mod fills;
 pub(crate) mod format;
 '''

@@ -2,7 +2,7 @@
 //! and lends the parsed file to `ParsedVisitServicePort`.
 //! Embedded readers locate TypeScript regions before parsing.
 
-use super::readers::fills::interface::{FillsServicePort, each_reader};
+use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;
 use crate::domain::fields::interface::{Fields as _, OrderedFieldNames as _};
 use crate::domain::fields::service::FieldsService;

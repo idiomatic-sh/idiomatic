@@ -44,7 +44,6 @@ macro_rules! each_reader {
         }
     };
 }
-pub(crate) use each_reader;
 
 /// Expose each typed reader on the selected bundle.
 macro_rules! declare_reader {

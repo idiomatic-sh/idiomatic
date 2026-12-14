@@ -2,7 +2,7 @@
 //! and lends the parsed file to `ParsedVisitServicePort`.
 
 use super::constants::PYTHON_SOURCE_WORD_COLUMNS;
-use super::readers::fills::interface::{FillsServicePort, IndexedView, each_reader};
+use super::readers::fills::interface::{FillsServicePort, IndexedView};
 use crate::domain::extras::types::Extra;
 use crate::domain::indent_region::constants::INDENT_REGION;
 use crate::domain::indent_region::interface::IndentRegion as _;

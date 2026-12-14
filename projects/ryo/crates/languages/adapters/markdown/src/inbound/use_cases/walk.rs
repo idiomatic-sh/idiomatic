@@ -1,5 +1,6 @@
 //! The `walk` use case: per-file Markdown tree building and catalog relation fillers.
 
+#[macro_use]
 pub(crate) mod readers;
 mod use_case;
 

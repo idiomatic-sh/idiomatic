@@ -1,5 +1,6 @@
 //! The per-file walk use case: JSON/JSONC syntax parsing, relation fillers, and tests.
 
+#[macro_use]
 pub(crate) mod readers;
 mod use_case;
 

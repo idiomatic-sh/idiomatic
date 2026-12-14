@@ -52,7 +52,6 @@ macro_rules! each_reader {
         }
     };
 }
-pub(crate) use each_reader;
 
 /// Declare typed access to each bound reader.
 macro_rules! declare_reader {

@@ -3,7 +3,7 @@ why = "The worker owns its recorder and reader bundle across visits. Typed dispa
 content = '''
 //! Dispatch each demand through the typed reader selected for this worker.
 
-use super::interface::{FillsServicePort, RelationReadersServicePort, each_reader};
+use super::interface::{FillsServicePort, RelationReadersServicePort};
 use crate::domain::syntax::types::RelationFile;
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, Fill, FillDispatch as _, Instruments, PointName,
@@ -18,7 +18,10 @@ pub(super) struct FillsService<I, R> {
     readers: R,
 }
 
-impl<I, R> FillsService<I, R> {
+impl<I, R> FillsService<I, R>
+where
+    I: Instruments,
+{
     /// Bind the selected dependencies for all files on the worker.
     pub(super) const fn new(instruments: I, readers: R) -> Self {
         Self {
@@ -72,7 +75,7 @@ scenario = "Dispatch demands through the selected readers and report provider co
 given.files.'readers/fills/service.rs' = '''
 //! Dispatch each demand through the typed reader selected for this worker.
 
-use super::interface::{FillsServicePort, RelationReadersServicePort, each_reader};
+use super::interface::{FillsServicePort, RelationReadersServicePort};
 use crate::domain::syntax::types::RelationFile;
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, Fill, FillDispatch as _, Instruments, PointName,
@@ -87,7 +90,10 @@ pub(super) struct FillsService<I, R> {
     readers: R,
 }
 
-impl<I, R> FillsService<I, R> {
+impl<I, R> FillsService<I, R>
+where
+    I: Instruments,
+{
     /// Bind the selected dependencies for all files on the worker.
     pub(super) const fn new(instruments: I, readers: R) -> Self {
         Self {
@@ -148,7 +154,7 @@ scenario = "Implementing the per-item dispatch trait cannot supply the worker se
 given.files.'readers/fills/service.rs' = '''
 //! Dispatch each demand through the typed reader selected for this worker.
 
-use super::interface::{FillsServicePort, RelationReadersServicePort, each_reader};
+use super::interface::{FillsServicePort, RelationReadersServicePort};
 use crate::domain::syntax::types::RelationFile;
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, Fill, FillDispatch as _, Instruments, PointName,
@@ -163,7 +169,10 @@ pub(super) struct FillsService<I, R> {
     readers: R,
 }
 
-impl<I, R> FillsService<I, R> {
+impl<I, R> FillsService<I, R>
+where
+    I: Instruments,
+{
     /// Bind the selected dependencies for all files on the worker.
     pub(super) const fn new(instruments: I, readers: R) -> Self {
         Self {
