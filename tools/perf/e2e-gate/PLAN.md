@@ -27,6 +27,16 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Bind Rust relation readers at worker construction · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Published | [Worker binding](https://github.com/idiomatic-sh/idiomatic/commit/4d02f92dd) and [scope lifetimes](https://github.com/idiomatic-sh/idiomatic/commit/d2ee99e06) above [#884](https://github.com/idiomatic-sh/idiomatic/pull/884). The worker retains readers for 21 relations across ten writer families. RustFile no longer carries the shape reader. |
+| Local | Default and all-feature tests passed, including 102 units, allocations, point checks and docs. Strict Clippy and formatting passed. The final replay audit checked **83 saved entries** with zero errors. Bypassing the selected reader failed the substitution proof. The point checks cover nesting for all 21 relations. Four direct readers have decoded fixture assertions. |
+| Review | Two Opus reviews led to borrow-scoped measurement, shared syntax readers and a malformed-shape case. Remaining work includes the shared static fill bridge, which still lends ports through WalkFile, and individual writer ownership proofs. |
+| Follow-up | [Python's contract name](https://github.com/idiomatic-sh/idiomatic/commit/e20751490) distinguishes its reader from unrelated Node values. The combined scan measures cross-crate role matches separately. The experimental spelling reader stays off the stack. Hiding its collector removed a module cycle but broke three users of the named reader. Change the engine opener and worker scratch contracts together. |
+| Remote | [#878 Ryo CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49224878173/job/151434909640) reported 3,435 public contract findings, 14 factory findings, 4,523 signature references outside contracts and four timing flags. These local provider tests do not establish workspace or workload parity. |
+
 ### Bind Python node access to the parser and walk services · 2026-12-14
 
 | Evidence | Result |
