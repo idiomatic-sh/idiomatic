@@ -229,8 +229,6 @@ struct SdkLowerEnv<K> {
 }
 
 impl<K: Instruments> LowerEnv for SdkLowerEnv<K> {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<K>;
     type Expand = ryo_plan::ExpansionService<
         CatalogService,
         OperatorCatalogService<K>,
@@ -257,7 +255,9 @@ impl<K: Instruments> LowerEnv for SdkLowerEnv<K> {
     type Passes = PassesService<K>;
     type Partition = PartitionService<K>;
     type Instruments = K;
+}
 
+impl<K: Instruments> ryo_plan::lower::interface::MergeSessionsServicePort for SdkLowerEnv<K> {
     fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
         ryo_plan::factory::new((

@@ -1,7 +1,6 @@
 //! Cross-rule multi-query CSE: projection-widening scan sharing.
 
 use crate::lower::concepts::bases::types::{OwnedInput, ResolvedWorkerBase};
-use crate::lower::concepts::canonical::interface::ScanConditionServicePort;
 use crate::lower::concepts::cse::types::{
     CostBucket, ExtractedProjection, GroupBucket, ProjectedPair, ProjectionSignature,
     ResolvedCandidate, RuleIndex, RuleStepKey, TreeColumnInfo, WidenCandidate, WidenGroupIndex,
@@ -11,6 +10,7 @@ use crate::lower::constants::{
     TREE_EDGES_CHILD_KEY_ORDINAL, TREE_ELEMENTS_TEXT_ORDINAL, TREE_ID_KEY_ORDINAL,
     TREE_PLACES_LINE_COL_ORDINALS,
 };
+use crate::lower::interface::ScanConditionServicePort;
 use crate::lower::types::{Plan, PlannedRule, RuleEmit, WorkerRule};
 use crate::partition::types::RuleCut;
 use instrumentation::Instruments;

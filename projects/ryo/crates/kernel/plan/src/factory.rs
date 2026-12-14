@@ -1,8 +1,8 @@
 //! Compose typing and lowering sessions borrowing the caller's recorder.
 
-use crate::lower::concepts::canonical::interface::CanonicalServicePort;
-use crate::lower::concepts::merge::interface::MergeServicePort;
 use crate::lower::concepts::{canonical, merge};
+use crate::lower::interface::CanonicalServicePort;
+use crate::lower::interface::MergeServicePort;
 use crate::lower::service::{LowerEnv, LowerParts};
 use crate::typing;
 use crate::typing::concepts::calls::interface::CallsServicePort;
@@ -27,7 +27,7 @@ pub const fn new<T>(inputs: T) -> Planner<T> {
 #[derive(Debug)]
 pub struct Planner<T> {
     /// The dependencies supplied at construction.
-    pub(crate) inputs: T,
+    inputs: T,
 }
 
 impl<C, D, T, S> Planner<(C, D, T, S)>
@@ -39,8 +39,9 @@ where
 {
     /// Bind catalog lookup, vocabulary checks and statement sessions.
     #[must_use = "The typing service must be used to validate a query."]
-    pub const fn typing(self) -> TypingService<C, D, T, S> {
-        TypingService::new(self)
+    pub fn typing(self) -> TypingService<C, D, T, S> {
+        let (catalog, description, terms, sessions) = self.inputs;
+        TypingService::new(catalog, description, terms, sessions)
     }
 }
 
@@ -68,6 +69,7 @@ where
     N: CanonicalServicePort + Clone,
 {
     /// Merge logical programs with the selected normalization service.
+    #[must_use = "Use this service to normalize or merge the selected rules."]
     pub fn merge(self) -> impl MergeServicePort {
         let (catalog, operators, instruments, normalization) = self.inputs;
         merge::factory::new(catalog, operators, instruments, normalization)

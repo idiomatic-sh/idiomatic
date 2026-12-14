@@ -1,7 +1,7 @@
 //! Construct a merge service borrowing a planner's catalog, operators and recorder.
 
-use super::interface::MergeServicePort;
-use crate::lower::concepts::canonical::interface::CanonicalServicePort;
+use crate::lower::interface::CanonicalServicePort;
+use crate::lower::interface::MergeServicePort;
 use instrumentation::Instruments;
 use ryo_operators::OperatorCatalog;
 use ryo_relations::catalog::interface::Catalog;

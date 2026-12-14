@@ -369,11 +369,9 @@ struct AllocLowerEnv {
 }
 
 impl LowerEnv for AllocLowerEnv {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<AllocOff>;
     type Expand = ryo_plan::ExpansionService<
-        Self::Catalog,
-        Self::Operators,
+        CatalogService,
+        OperatorCatalogService<AllocOff>,
         ArgumentsService<AllocOff>,
         OperatorsService<
             ArgumentsService<AllocOff>,
@@ -397,7 +395,9 @@ impl LowerEnv for AllocLowerEnv {
     type Passes = PassesService<AllocOff>;
     type Partition = PartitionService<AllocOff>;
     type Instruments = AllocOff;
+}
 
+impl ryo_plan::lower::interface::MergeSessionsServicePort for AllocLowerEnv {
     fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
         ryo_plan::factory::new((

@@ -374,10 +374,10 @@ fn check_merge(
 use instrumentation::Instruments as _;
 use ryo_plan::expansion::types::Steps;
 use ryo_plan::lower::interface::MergeServicePort;
+use ryo_plan::lower::types::MergeKeys;
 use ryo_plan::lower::types::{
     Plan, PreparedLogical, RuleEmit, SharedPlanData, SplitRuleSteps, WorkerRule,
 };
-use ryo_table::NameText;
 
 const AUDIT_PACK: &str = "test.audit.pack";
 const AUDIT_GRAPH: &str = "test.audit.graph";
@@ -403,7 +403,7 @@ impl<S: MergeServicePort> MergeServicePort for Audited<S> {
         steps: &mut Steps,
         plan: &Plan,
         shared: &mut SharedPlanData,
-    ) -> Vec<Option<NameText<'static>>> {
+    ) -> MergeKeys {
         self.audit.measure(AUDIT_PACK.into(), || {
             self.inner.normalize_pack(steps, plan, shared)
         })
@@ -413,7 +413,7 @@ impl<S: MergeServicePort> MergeServicePort for Audited<S> {
         &self,
         steps: &mut Steps,
         plan: &Plan,
-        keys: &[Option<NameText<'static>>],
+        keys: &MergeKeys,
         shared: &mut SharedPlanData,
         ordinal: ryo_operators::RuleOrdinal,
         emit: &RuleEmit,

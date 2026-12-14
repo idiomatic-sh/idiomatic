@@ -17,6 +17,13 @@ use ryo_ryoql::{ObservationName, ParsedModules, QuerySourceId, RuleProgram};
 use ryo_table::{ColumnName, ColumnNumber, Count, Shape};
 use std::collections::{BTreeMap, HashMap};
 
+use crate::expansion::types::Steps;
+use crate::lower::concepts::bases::types::{
+    LogicalEmitRecord, LogicalSubjectRecord, MergedNode, OwnedDeclaration,
+};
+use rustc_hash::FxHashSet;
+use ryo_operators::{SharedExpression, SharedItems, SharedRows};
+
 /// What one load hands to [`crate::lower::interface::Lower::lower`].
 #[derive(Clone, Copy, Debug)]
 pub struct LowerRequest<'a> {
@@ -349,9 +356,52 @@ impl AsRef<StepNodesData> for StepNodes {
     }
 }
 
-pub use crate::lower::concepts::bases::types::{
-    LogicalEmitRecord, LogicalSubjectRecord, MergedNode, NodeCall, OwnedDeclaration, OwnedInput,
-};
-pub use crate::lower::concepts::intern::types::SharedPlanData;
-pub use crate::lower::concepts::merge::types::PreparedLogical;
-pub use crate::lower::concepts::split::types::SplitRuleSteps;
+/// Native keys retained between normalization passes for one pack.
+#[derive(Debug, PartialEq, Eq)]
+pub struct MergeKeys(pub(crate) Vec<Option<ryo_table::NameText<'static>>>);
+
+/// Intermediate owned logical graph built inside [`crate::lower::interface::Lower::logical`]'s frame.
+#[derive(Debug)]
+pub struct PreparedLogical<'p> {
+    /// Declared external inputs in first-seen order.
+    pub(crate) declarations: Vec<OwnedDeclaration>,
+    /// Merged logical nodes in dense order.
+    pub(crate) nodes: Vec<MergedNode<'p>>,
+    /// Per-binding local-step to merged-node mappings.
+    pub(crate) bindings: BTreeMap<BindingNumber, Vec<PlanNodeId>>,
+    /// Emitted outputs.
+    pub(crate) emits: Vec<LogicalEmitRecord>,
+    /// Subject restrictions for crossings.
+    pub(crate) subjects: Vec<LogicalSubjectRecord>,
+}
+
+/// Load-wide interning pools for shared literal rows, expressions, and select items.
+#[derive(Default, Debug)]
+pub struct SharedPlanData {
+    /// Interned constant row tables.
+    pub(crate) rows: FxHashSet<SharedRows>,
+    /// Interned select predicates.
+    pub(crate) conditions: FxHashSet<SharedExpression>,
+    /// Interned select projection lists.
+    pub(crate) projections: FxHashSet<SharedItems>,
+}
+
+/// Per-rule extracted [`Steps`] paired with its remapped [`RuleEmit`].
+#[derive(Debug)]
+pub struct SplitRuleSteps {
+    /// Steps reachable from the rule's emit, densely renumbered from 0.
+    pub steps: Steps,
+    /// Emit pointing at the renumbered step.
+    pub emit: RuleEmit,
+}
+
+/// Projected output names paired with the base columns they represent.
+#[derive(Debug)]
+pub struct ProjectedColumns(pub(crate) rustc_hash::FxHashMap<ColumnName, ColumnName>);
+
+impl ProjectedColumns {
+    /// Iterate over output names and their corresponding base columns.
+    pub fn iter(&self) -> impl Iterator<Item = (&ColumnName, &ColumnName)> {
+        self.0.iter()
+    }
+}

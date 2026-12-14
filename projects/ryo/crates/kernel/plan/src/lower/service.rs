@@ -9,18 +9,19 @@ use crate::lower::concepts::bases::service::{assemble_logical_program, borrow_in
 use crate::lower::concepts::intern::service::{
     failure_to_plan_error, record_observing_pack_refusal, remap_pack_relations,
 };
-use crate::lower::concepts::intern::types::{RelationKey, SharedPlanData};
+use crate::lower::concepts::intern::types::RelationKey;
 use crate::lower::concepts::judge::service::QueryPacks;
 use crate::lower::concepts::judge::types::JudgePack;
-use crate::lower::concepts::merge::interface::MergeServicePort;
-use crate::lower::concepts::merge::types::PreparedLogical;
 use crate::lower::concepts::split::service::{
     StepReachability, compact_disconnected, split_rule_steps,
 };
-use crate::lower::concepts::split::types::SplitRuleSteps;
 use crate::lower::constants::{PlanCount, PlanOutcome, PlanPoint};
 use crate::lower::errors::PlanError;
 use crate::lower::interface::Lower;
+use crate::lower::interface::MergeServicePort as _;
+use crate::lower::types::PreparedLogical;
+use crate::lower::types::SharedPlanData;
+use crate::lower::types::SplitRuleSteps;
 use crate::lower::types::{
     BindingNumber, JudgedQuery, LowerRequest, PackPrograms, Plan, PlannedRule, RuleEmit, RuleRole,
     StepNodes, StepNodesData, UnplannedRule, WorkerRule,
@@ -32,22 +33,14 @@ use crate::passes::interface::Passes;
 use crate::typing::interface::Typing;
 use instrumentation::{Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
-use ryo_operators::{
-    LogicalProgram, OperatorCatalog, PlanInput, PlanNodeId, RelationInput, StepNumber,
-};
-use ryo_relations::{catalog::interface::Catalog, description::types::KindVocabularies};
+use ryo_operators::{LogicalProgram, PlanInput, PlanNodeId, RelationInput, StepNumber};
+use ryo_relations::description::types::KindVocabularies;
 use ryo_ryoql::{CheckError, CheckedQuery};
-use ryo_table::{Count, NameText};
+use ryo_table::Count;
 use std::collections::{BTreeMap, HashMap};
 
 /// Collaborator environment required to construct [`LowerService`].
-pub trait LowerEnv: Send + Sync {
-    /// Bind a merge session to the selected catalog and normalization policy.
-    fn merge(&self) -> impl MergeServicePort;
-    /// Relations' catalog used by lowering and logical merging.
-    type Catalog: Catalog + Send + Sync;
-    /// Operators' catalog used to compute step inputs and output shapes.
-    type Operators: OperatorCatalog + Send + Sync;
+pub trait LowerEnv: crate::lower::interface::MergeSessionsServicePort {
     /// Pack expansion seam.
     type Expand: Expand;
     /// Syntax kind check seam.
@@ -93,7 +86,7 @@ struct PackFinishInput<'a> {
     /// Syntax kind vocabularies for kind checking.
     kinds: &'a KindVocabularies,
     /// Optional native unique-key column name per admitted plan relation.
-    unique_keys: &'a [Option<NameText<'static>>],
+    unique_keys: &'a crate::lower::types::MergeKeys,
     /// Whether rules that declare observations should be skipped after a pack-level refusal.
     skip_observing: ryo_tree::Presence,
 }

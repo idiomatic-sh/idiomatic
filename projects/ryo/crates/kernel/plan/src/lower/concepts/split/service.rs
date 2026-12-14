@@ -3,7 +3,8 @@
 use crate::expansion::concepts::state::service::append_shared;
 use crate::expansion::service::{bases, calls, shape};
 use crate::expansion::types::{SharedSteps, Steps, StepsInner};
-use crate::lower::concepts::split::types::{SplitRuleSteps, VisitState};
+use crate::lower::concepts::split::types::VisitState;
+use crate::lower::types::SplitRuleSteps;
 use crate::lower::types::{PlanEmit, RuleEmit};
 use instrumentation::Instruments;
 use ryo_operators::{RuleOrdinal, StepCount, StepNumber};

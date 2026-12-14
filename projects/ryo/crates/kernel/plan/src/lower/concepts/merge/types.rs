@@ -17,21 +17,6 @@ pub(crate) struct MergedNodeKey {
     pub inputs: Vec<OwnedInput>,
 }
 
-/// Intermediate owned logical graph built inside [`crate::lower::interface::Lower::logical`]'s frame.
-#[derive(Debug)]
-pub struct PreparedLogical<'p> {
-    /// Declared external inputs in first-seen order.
-    pub declarations: Vec<OwnedDeclaration>,
-    /// Merged logical nodes in dense order.
-    pub nodes: Vec<MergedNode<'p>>,
-    /// Per-binding local-step to merged-node mappings.
-    pub bindings: BTreeMap<BindingNumber, Vec<PlanNodeId>>,
-    /// Emitted outputs.
-    pub emits: Vec<LogicalEmitRecord>,
-    /// Subject restrictions for crossings.
-    pub subjects: Vec<LogicalSubjectRecord>,
-}
-
 /// Mutable accumulator used while merging worker rules into a logical graph.
 pub(crate) struct LogicalBuilder<'p> {
     /// Declared external inputs in first-seen order.

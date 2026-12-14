@@ -19,7 +19,7 @@ pub(crate) struct CatalogBaseInfo {
 
 /// Owned representation of a [`ryo_operators::PlanInput`] stored before constructing borrowed [`ryo_operators::LogicalProgram`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum OwnedInput {
+pub(crate) enum OwnedInput {
     /// Per-file frontier crossing input.
     Frontier {
         /// Owning rule ordinal.
@@ -68,7 +68,7 @@ pub enum OwnedInput {
 
 /// Owned declaration of one external input and its schema.
 #[derive(Debug)]
-pub struct OwnedDeclaration {
+pub(crate) struct OwnedDeclaration {
     /// Input key.
     pub input: OwnedInput,
     /// Schema for that input.
@@ -77,7 +77,7 @@ pub struct OwnedDeclaration {
 
 /// Borrowed rule step call or synthesized canonical/widened call owned inside `PreparedLogical`.
 #[derive(Debug)]
-pub enum NodeCall<'p> {
+pub(crate) enum NodeCall<'p> {
     /// Borrowed directly from one of the selected rules.
     Borrowed(&'p OperatorCall),
     /// Synthesized canonical or widened call owned by `PreparedLogical` (boxed so `MergedNode` stays compact).
@@ -86,7 +86,7 @@ pub enum NodeCall<'p> {
 
 /// One merged logical node before assembling [`ryo_operators::LogicalProgram`].
 #[derive(Debug)]
-pub struct MergedNode<'p> {
+pub(crate) struct MergedNode<'p> {
     /// Operator call from one of the selected rules or synthesized by cross-rule CSE.
     pub call: NodeCall<'p>,
     /// Resolved input list.
@@ -97,7 +97,7 @@ pub struct MergedNode<'p> {
 
 /// Emit record for the assembled logical program.
 #[derive(Clone, Copy, Debug)]
-pub struct LogicalEmitRecord {
+pub(crate) struct LogicalEmitRecord {
     /// Dense rule ordinal.
     pub rule: RuleOrdinal,
     /// Merged emit node.
@@ -108,7 +108,7 @@ pub struct LogicalEmitRecord {
 
 /// Subject restriction record for one frontier crossing node.
 #[derive(Clone, Copy, Debug)]
-pub struct LogicalSubjectRecord {
+pub(crate) struct LogicalSubjectRecord {
     /// Merged crossing node.
     pub node: PlanNodeId,
     /// Subject scope.

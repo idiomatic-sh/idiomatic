@@ -44,11 +44,9 @@ pub(crate) struct ContractLowerEnv {
 }
 
 impl LowerEnv for ContractLowerEnv {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<NoopInstruments>;
     type Expand = ryo_plan::ExpansionService<
-        Self::Catalog,
-        Self::Operators,
+        CatalogService,
+        OperatorCatalogService<NoopInstruments>,
         ArgumentsService<NoopInstruments>,
         OperatorsService<
             ArgumentsService<NoopInstruments>,
@@ -76,7 +74,9 @@ impl LowerEnv for ContractLowerEnv {
     type Passes = PassesService<NoopInstruments>;
     type Partition = PartitionService<NoopInstruments>;
     type Instruments = NoopInstruments;
+}
 
+impl ryo_plan::lower::interface::MergeSessionsServicePort for ContractLowerEnv {
     fn merge(&self) -> impl ryo_plan::lower::interface::MergeServicePort {
         let normalization = ryo_plan::factory::new(&self.instruments).canonical();
         ryo_plan::factory::new((
