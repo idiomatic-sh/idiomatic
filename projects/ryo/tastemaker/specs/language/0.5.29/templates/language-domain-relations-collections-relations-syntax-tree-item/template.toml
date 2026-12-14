@@ -28,7 +28,7 @@ impl<I: Instruments, S: SyntaxServicePort, W: Intern> FillItem for SyntaxTreeIte
 
     fn fill(&mut self, file: &mut Self::File<'_>) -> Result<Self::Rows, FillError> {
         let Self { instruments, syntax, words, pending } = self;
-        instruments.measure(PointName::from(module_path!()), || {
+        instruments.measure(PointName::from(concat!(module_path!(), "::SyntaxTreeItem.fill")), || {
             pending.clear();
             pending.push(Position::from(0_u32));
             let mut rows = Vec::new();
@@ -87,7 +87,7 @@ impl<I: Instruments, S: SyntaxServicePort, W: Intern> FillItem for SyntaxTreeIte
 
     fn fill(&mut self, file: &mut Self::File<'_>) -> Result<Self::Rows, FillError> {
         let Self { instruments, syntax, words, pending } = self;
-        instruments.measure(PointName::from(module_path!()), || {
+        instruments.measure(PointName::from(concat!(module_path!(), "::SyntaxTreeItem.fill")), || {
             pending.clear();
             pending.push(Position::from(0_u32));
             let mut rows = Vec::new();
@@ -139,7 +139,7 @@ impl<I: Instruments, S: SyntaxServicePort, W: Intern> FillItem for SyntaxTreeIte
 
     fn fill(&mut self, file: &mut Self::File<'_>) -> Result<Self::Rows, FillError> {
         let Self { instruments, syntax, words, pending } = self;
-        instruments.measure(PointName::from(module_path!()), || {
+        instruments.measure(PointName::from(concat!(module_path!(), "::SyntaxTreeItem.fill")), || {
             pending.clear();
             pending.push(Position::from(0_u32));
             let mut rows = Vec::new();

@@ -1,5 +1,5 @@
 description = "Every provider fill requires its own captured replay, including a second operation for a specialized keyed entry point."
-why = "One source can implement both ordinary and keyed dispatch. A replay of either path only exercises that entry point."
+why = "A fills! invocation or direct trait implementation can provide ordinary and keyed dispatch. A replay of either path only exercises that entry point."
 
 query = '''
 let tree = project(from="syntax-tree", columns=["id","file","kind","text"]);
@@ -18,13 +18,34 @@ let direct = select d.call as call, d.file as file, d.node as node, d.pos as pos
 let words = select call, file, pos, text as item from direct where kind = "ident" and text != "method";
 let later = select a.call as call, a.pos as pos from words as a join words as b on a.call = b.call where a.pos > b.pos;
 let heads = antijoin(left=words, right=later, left-on=["call","pos"], right-on=["call","pos"]);
-let required = select file, item from heads;
+let macro-items = select file, item from heads;
 let groups = select call, node, pos from direct where kind = "token-tree";
 let delimiters = select g.call as call, g.pos as pos, e.child as node from groups as g join children as e on g.node = e.parent where e.ordinal = 0;
 let bodies = select d.call as call, d.pos as pos from delimiters as d join tree as t on d.node = t.id where t.text = "{";
 let key-words = select call, pos from direct where text = "key";
 let keyed-calls = select k.call as call from key-words as k join bodies as b on k.call = b.call where k.pos > b.pos;
-let specialized = select h.file as file, h.item as item from heads as h join keyed-calls as k on h.call = k.call;
+let macro-keyed = select h.file as file, h.item as item from heads as h join keyed-calls as k on h.call = k.call;
+let implementations = select id, file from tree where kind = "impl";
+let unit-only = select declaration as id from "decorates" where target = "cfg" and matches(arguments, "\A\s*test\s*\z");
+let under-test = axis(from=unit-only, relation="syntax-child", direction=descendant, domain=implementations);
+let outside-test = antijoin(left=implementations, right=unit-only, left-on=["id"], right-on=["id"]);
+let production = antijoin(left=outside-test, right=under-test, left-on=["id"], right-on=["related"]);
+let header = select i.id as id, i.file as file, c.child as node, c.ordinal as pos from production as i join children as c on i.id = c.parent;
+let separators = select h.id as id, h.pos as pos from header as h join tree as t on h.node = t.id where t.kind = "for-kw";
+let types = select h.id as id, h.file as file, h.node as node, h.pos as pos from header as h join tree as t on h.node = t.id where t.kind = "path-type";
+let paths-in-types = select t.id as id, t.file as file, t.pos as pos, c.child as node from types as t join children as c on t.node = c.parent;
+let written = select p.id as id, p.file as file, p.pos as pos, r.target as target from paths-in-types as p join "reference" as r on p.node = r.occurrence;
+let imported = select w.id as id, w.file as file, w.pos as pos, i.target as target from written as w join "static-import" as i on w.file = i.file where w.target = i.binding;
+let unbound = antijoin(left=written, right=imported, left-on=["id","pos"], right-on=["id","pos"]);
+let resolved = union(left=unbound, right=imported);
+let trait-names = select r.id as id, r.target as trait from resolved as r join separators as s on r.id = s.id where r.pos < s.pos;
+let subjects = select r.id as id, r.file as file, r.target as target from resolved as r join separators as s on r.id = s.id where r.pos > s.pos;
+let self-types = replace(from=subjects, text="target", pattern="^.*::", replacement="", output="item");
+let ordinary-impls = select s.file as file, s.item as item from self-types as s join trait-names as t on s.id = t.id where glob_any(t.trait, "{FillItem,*::FillItem}");
+let keyed-impls = select s.file as file, s.item as item from self-types as s join trait-names as t on s.id = t.id where glob_any(t.trait, "{KeyedFillItem,*::KeyedFillItem}");
+let required = union(left=macro-items, right=ordinary-impls);
+let specialized = union(left=macro-keyed, right=keyed-impls);
+let all-items = union(left=required, right=specialized);
 let files = project(from="filesystem.file", columns=["path"]);
 let cases = capture(from=files, path="path", pattern="{*crate}/tests/fixtures/{*case}/case.toml", captures=["crate","case"]);
 let local = capture(from=files, path="path", pattern="tests/fixtures/{*case}/case.toml", captures=["case"]);
@@ -36,8 +57,8 @@ let sources = select o.file as manifest, e.key as op, e.decoded as source from o
 let ops-tables = select m.id as id from sections as s join "mapping" as m on s.entry = m.owner where s.section = "operations";
 let declared = select e.file as manifest, e.key as op from entries as e join ops-tables as t on e.owner = t.id where e.kind = "integer" and e.text = "1";
 let claims = select c.manifest as manifest, c.op as op, c.source as source from sources as c join declared as d on c.manifest = d.manifest where c.op = d.op;
-let item-paths = capture(from=required, path="file", pattern="{*crate}/src/{*role}", captures=["crate","role"]);
-let local-items = capture(from=required, path="file", pattern="src/{*role}", captures=["role"]);
+let item-paths = capture(from=all-items, path="file", pattern="{*crate}/src/{*role}", captures=["crate","role"]);
+let local-items = capture(from=all-items, path="file", pattern="src/{*role}", captures=["role"]);
 let top-items = extend(from=local-items, values={"crate":"/"});
 let items = union(left=item-paths, right=top-items);
 let member-claims = select c.manifest as manifest, c.op as op, c.source as source, p.crate as crate from claims as c join cases as p on c.manifest = p.path;
@@ -295,3 +316,121 @@ calls = 1
 """
 
 given.files.'demo/src/thing/item.rs' = 'fills! { method Thing; fn fill(file: File) {} }'
+
+
+[[scenarios]]
+id = "direct-generic"
+scenario = "A constructor-bound reader needs an ordinary selector even without the macro."
+given.files.'demo/src/thing/item.rs' = '''
+use ryo_language::{FillItem, Instruments};
+impl<I: Instruments, D> FillItem for Thing<I, D> { fn fill(&mut self) {} }
+'''
+then.findings = [{ path = "demo/src/thing/item.rs" }]
+
+[[scenarios]]
+id = "direct-alias"
+scenario = "Renaming the imported trait cannot remove the replay obligation."
+given.files.'demo/src/thing/item.rs' = '''
+use ryo_language::FillItem as Reader;
+impl Reader for self::Thing { fn fill(&mut self) {} }
+'''
+then.findings = [{ path = "demo/src/thing/item.rs" }]
+
+[[scenarios]]
+id = "unrelated-reader"
+scenario = "Test fixtures and unrelated traits with a fill method create no selector."
+given.files.'demo/src/thing/item.rs' = '''
+impl OtherTrait for Thing { fn fill(&self) {} }
+#[cfg(test)]
+impl ryo_language::FillItem for Fake { fn fill(&mut self) {} }
+#[cfg(test)]
+mod examples { impl KeyedFillItem for Other { fn fill_key(&mut self) {} } }
+'''
+
+[[scenarios]]
+id = "direct-ordinary-only"
+scenario = "A direct ordinary implementation accepts a single matching selector."
+given.files.'demo/src/thing/item.rs' = '''
+use ryo_language::{FillItem, Instruments};
+impl<I: Instruments, D> FillItem for Thing<I, D> { fn fill(&mut self) {} }
+'''
+given.files.'demo/tests/fixtures/thing/case.toml' = """
+[components]
+all = "src/thing/item.rs"
+[operations]
+all = 1
+[[points]]
+operation = "all"
+point = "provider::Thing.fill"
+calls = 1
+"""
+
+[[scenarios]]
+id = "direct-keyed-missing"
+scenario = "An ordinary selector cannot stand in for the specialized direct implementation."
+given.files.'demo/src/thing/item.rs' = '''
+impl<I> ryo_language::FillItem for Thing<I> { fn fill(&mut self) {} }
+impl<I> ryo_language::KeyedFillItem for Thing<I> { fn fill_key(&mut self) {} }
+'''
+given.files.'demo/tests/fixtures/thing/case.toml' = """
+[components]
+all = "src/thing/item.rs"
+[operations]
+all = 1
+[[points]]
+operation = "all"
+point = "provider::Thing.fill"
+calls = 1
+"""
+then.findings = [{ path = "demo/src/thing/item.rs" }]
+
+[[scenarios]]
+id = "direct-wrong-selector"
+scenario = "A keyed point recorded under an undeclared selector cannot discharge the keyed obligation."
+given.files.'demo/src/thing/item.rs' = '''
+use ryo_language::{FillItem, KeyedFillItem as Indexed};
+impl<I> FillItem for Thing<I> { fn fill(&mut self) {} }
+impl<I> Indexed for Thing<I> { fn fill_key(&mut self) {} }
+'''
+given.files.'demo/tests/fixtures/thing/case.toml' = """
+[components]
+all = "src/thing/item.rs"
+keyed = "src/thing/item.rs"
+[operations]
+all = 1
+keyed = 1
+[[points]]
+operation = "all"
+point = "provider::Thing.fill"
+calls = 1
+[[points]]
+operation = "other"
+point = "provider::Thing.fill_key"
+calls = 1
+"""
+then.findings = [{ path = "demo/src/thing/item.rs" }]
+
+[[scenarios]]
+id = "direct-distinct-selectors"
+scenario = "Both direct implementations have independent, correctly attributed captures."
+given.files.'demo/src/thing/item.rs' = '''
+use ryo_language::{FillItem, KeyedFillItem as Indexed};
+impl<I> FillItem for self::Thing<I> { fn fill(&mut self) {} }
+impl<I> Indexed for self::Thing<I> { fn fill_key(&mut self) {} }
+'''
+given.files.'demo/tests/fixtures/thing/case.toml' = """
+[components]
+all = "src/thing/item.rs"
+keyed = "src/thing/item.rs"
+[operations]
+all = 1
+keyed = 1
+[[points]]
+operation = "all"
+point = "provider::Thing.fill"
+calls = 1
+[[points]]
+operation = "keyed"
+point = "provider::Thing.fill_key"
+calls = 1
+"""

@@ -524,3 +524,25 @@ fn succeeds() {
 '''
 then.only = ["idiomatic.arch/service-contract-test", "idiomatic.arch/component-unit"]
 then.findings = [{ rule = "idiomatic.arch/service-contract-test", path = "adapters/demo/src/domain/nodes/service.rs" }]
+
+[[scenarios]]
+id = "direct-relation-needs-keyed-replay"
+scenario = "A captured ordinary fill covers the component file, but its keyed implementation still needs a separate selector."
+given.files.'adapters/demo/src/domain/relations/collections/relations/paths/item.rs' = '''
+use ryo_language::{FillItem, KeyedFillItem};
+pub(super) struct PathsItem<I, D> { instruments: I, dependencies: D }
+impl<I: Instruments, D> FillItem for PathsItem<I, D> { fn fill(&mut self) {} }
+impl<I: Instruments, D> KeyedFillItem for PathsItem<I, D> { fn fill_key(&mut self) {} }
+'''
+given.files.'adapters/demo/tests/fixtures/paths/case.toml' = '''
+[components]
+all = "src/domain/relations/collections/relations/paths/item.rs"
+[operations]
+all = 1
+[[points]]
+operation = "all"
+point = "demo::PathsItem.fill"
+calls = 1
+'''
+then.only = ["idiomatic.arch/component-replay", "idiomatic.ryo/provider-fill-replays"]
+then.findings = [{ rule = "idiomatic.ryo/provider-fill-replays", path = "adapters/demo/src/domain/relations/collections/relations/paths/item.rs" }]

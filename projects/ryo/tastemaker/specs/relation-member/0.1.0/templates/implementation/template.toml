@@ -4,7 +4,7 @@ content = '''
 {% if scaffold | default(false) -%}
 //! Read {{ member }} from the open file.
 
-use ryo_language::{FillError, FillItem, Instruments};
+use ryo_language::{FillError, FillItem, Instruments, PointName};
 
 pub(super) struct {{ member | pascal }}Item<I, D> {
     instruments: I,
@@ -23,7 +23,11 @@ impl<I: Instruments, D> FillItem for {{ member | pascal }}Item<I, D> {
     type Rows = Vec<compile_error!("TM: select the typed {{ member }} row")>;
 
     fn fill(&mut self, file: &mut Self::File<'_>) -> Result<Self::Rows, FillError> {
-        compile_error!("TM: measure {{ member }} through self.instruments and return rows from file using the injected dependencies")
+        let Self { instruments, dependencies } = self;
+        let point = PointName::from(concat!(module_path!(), "::{{ member | pascal }}Item.fill"));
+        instruments.measure(point, || {
+            compile_error!("TM: return {{ member }} rows from file using the injected dependencies")
+        })
     }
 }
 {% endif -%}
