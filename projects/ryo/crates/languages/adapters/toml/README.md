@@ -27,7 +27,7 @@ fn main() -> Result<(), FixedNamesError> {
         kit,
         files,
         dictionaries,
-        &mut ryo_language::OrdinaryRegistration,
+        &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
     )?;
     let path = "Cargo.toml".into();
     assert_eq!(provider.walk().recognizes(path), Recognition::Reads);

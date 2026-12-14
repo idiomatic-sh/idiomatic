@@ -1477,7 +1477,7 @@ where
                     move || MiniWalk(selected.clone())
                 },
                 dictionaries,
-                &ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
+                registrar,
                 worker,
             )?;
             Ok(ryo_language::RegistrationServicePort::register(

@@ -267,6 +267,8 @@ A fixed grammar needs no settings file. When a provider has a real configuration
 
 The caller chooses the symbol table through the registrar. A custom `LanguageRegistration` supplies its `Table` through `symbol_table(&self)`. The same provider factory accepts either registrar. The worker uses the selected table when the query requests token spellings.
 
+Every call to `link!` now supplies `register: registrar`. The previous form without a registrar no longer compiles. When constructing a numbered walk directly, pass the same registrar to `NumberedWalk::new` and `ryo_language::factory::new`. The walk keeps the table selected at construction.
+
 The [link macro](../../../../projects/ryo/crates/languages/interface/src/connection/service.rs) checks the fixed vocabulary first. A failure returns before the registrar can publish anything. On success it passes the checked walk and linked project to the [shared factory](../../../../projects/ryo/crates/languages/interface/src/factory.rs). The [registration contract](../../../../projects/ryo/crates/languages/interface/src/walk/concepts/numbered/interface.rs) lets the caller choose the result. Registration consumes the bound inputs once.
 
 ```rust

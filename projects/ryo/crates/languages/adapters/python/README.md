@@ -28,7 +28,7 @@ fn main() -> Result<(), FixedNamesError> {
         kit,
         files,
         dictionaries,
-        &mut ryo_language::OrdinaryRegistration,
+        &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
         settings,
     )?;
     let path = "api/client.pyi".into();

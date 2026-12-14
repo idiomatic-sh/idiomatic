@@ -496,9 +496,8 @@ fn check_registered_table(table: impl SymbolTable + Clone + Send + Sync + 'stati
 
 #[test]
 fn typed_reader_uses_the_registered_symbol_table_across_files() {
-    let calls = Arc::new(AtomicUsize::new(0));
     check_registered_table(SymbolTableService);
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    let calls = Arc::new(AtomicUsize::new(0));
     check_registered_table(RecordingTable(Arc::clone(&calls)));
     assert_eq!(calls.load(Ordering::SeqCst), 6);
 }

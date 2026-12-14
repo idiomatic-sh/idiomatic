@@ -15,16 +15,19 @@ use ryo_language::{Recognition, SourcePath};
 fn connect<I, W, D>(
     name: LanguageName,
     build: LanguageBuild,
-    walk: NumberedWalk<W, I, D>,
+    workers: W,
+    dictionaries: D,
+    kit: I,
     project: impl ProjectEngine + 'static,
-) -> LanguageConnection<I>
+) -> Result<LanguageConnection<I>, ryo_language::FixedNamesError>
 where
     I: Instruments,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: Dictionaries<Instruments = I>,
 {
-    let mut registrar = OrdinaryRegistration;
-    ryo_language::factory::new(&mut registrar, name, build, walk, project).register()
+    let mut registrar = OrdinaryRegistration(ryo_language::SymbolTableService);
+    let walk = NumberedWalk::new(workers, dictionaries, &registrar, kit)?;
+    Ok(ryo_language::factory::new(&mut registrar, name, build, walk, project).register())
 }
 
 struct SourceFiles;
