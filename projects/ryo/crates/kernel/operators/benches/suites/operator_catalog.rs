@@ -9,7 +9,7 @@ use ryo_tree::{FileTreeFactory, FileTrees as _};
 /// Construct the operation catalog.
 pub(crate) fn catalog_new(bencher: divan::Bencher<'_, '_>, size: u32) {
     bencher.bench_local(|| {
-        crate::suites::repeat(size, || {
+        crate::replay_inputs::repeat(size, || {
             ops::OperatorCatalogService::new(
                 ryo_operators::OperatorItems::all(),
                 std::hint::black_box(Off),
@@ -20,7 +20,7 @@ pub(crate) fn catalog_new(bencher: divan::Bencher<'_, '_>, size: u32) {
 /// Read the catalog’s operator roster.
 pub(crate) fn catalog_operators(bencher: divan::Bencher<'_, '_>, size: u32) {
     let catalog = ops::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    bencher.bench_local(|| crate::suites::repeat(size, || catalog.operators()));
+    bencher.bench_local(|| crate::replay_inputs::repeat(size, || catalog.operators()));
 }
 /// Read the authored spelling of each operator.
 pub(crate) fn catalog_word(bencher: divan::Bencher<'_, '_>, size: u32) {
@@ -91,14 +91,14 @@ pub(crate) fn catalog_shape(bencher: divan::Bencher<'_, '_>, size: u32) {
         })
         .collect::<Vec<_>>();
     for (call, shapes) in &joined {
-        drop(crate::suites::checked(
+        drop(crate::replay_inputs::checked(
             catalog.shape(call, shapes),
             "registered catalog shape",
         ));
     }
     bencher.bench_local(|| {
         for ((call, shapes), _) in joined.iter().cycle().zip(0..size) {
-            drop(std::hint::black_box(crate::suites::checked(
+            drop(std::hint::black_box(crate::replay_inputs::checked(
                 catalog.shape(std::hint::black_box(call), shapes),
                 "validated catalog shape",
             )));
@@ -118,7 +118,7 @@ impl<I: Instruments> ReplayCase<I> for CatalogReplay {
         ops::OperatorCall,
         Vec<ryo_table::Shape>,
     );
-    type Expected = crate::suites::Oracle;
+    type Expected = crate::replay_inputs::Oracle;
     type Output<'a>
         = Result<ryo_table::Shape, ops::OperatorFault>
     where
@@ -127,7 +127,8 @@ impl<I: Instruments> ReplayCase<I> for CatalogReplay {
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let data = crate::suites::invocation(capture, true, <Self as ReplayCase<I>>::OPERATION)?;
+        let data =
+            crate::replay_inputs::invocation(capture, true, <Self as ReplayCase<I>>::OPERATION)?;
         Ok(Preparation {
             prepared: (
                 ops::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), kit),
@@ -144,7 +145,7 @@ impl<I: Instruments> ReplayCase<I> for CatalogReplay {
     where
         Self::Prepared: 'a,
     {
-        crate::suites::verify_shape(expected, actual, checks);
+        crate::replay_inputs::verify_shape(expected, actual, checks);
     }
 }
 
@@ -200,7 +201,7 @@ pub(crate) enum SyntaxQuery {
 
 /// Rebuild the captured syntax query using the original source and output columns.
 fn prefix_call(kind: &str, text: Option<&str>) -> ops::OperatorCall {
-    use crate::suites::{and_expr, cmp_expr, col_expr, select_item};
+    use crate::replay_inputs::{and_expr, cmp_expr, col_expr, select_item};
     let equal = |column: &str, value: &str| {
         cmp_expr(
             ops::Comparator::Equal,
@@ -233,7 +234,7 @@ fn prefix_call(kind: &str, text: Option<&str>) -> ops::OperatorCall {
 
 /// Select identifiers on edges that do not carry the excluded field.
 fn edge_call(exclude: &str) -> ops::OperatorCall {
-    use crate::suites::{and_expr, cmp_expr, col_expr, select_item};
+    use crate::replay_inputs::{and_expr, cmp_expr, col_expr, select_item};
     let edge = ops::SourceAlias::Written("e".to_owned().into());
     let item = ops::SourceAlias::Written("i".to_owned().into());
     let condition = and_expr(
@@ -274,7 +275,7 @@ fn edge_call(exclude: &str) -> ops::OperatorCall {
 
 /// The first probe keeps matching edges. The second requires a later sibling.
 fn sibling_calls(probe: &[String; 2]) -> [ops::OperatorCall; 2] {
-    use crate::suites::{and_expr, cmp_expr, col_expr, select_item};
+    use crate::replay_inputs::{and_expr, cmp_expr, col_expr, select_item};
     use ops::Comparator::{Equal, Greater};
     let left = ops::SourceAlias::Written("l".to_owned().into());
     let right = ops::SourceAlias::Written("r".to_owned().into());

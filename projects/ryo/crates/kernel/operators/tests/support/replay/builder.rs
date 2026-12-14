@@ -1,0 +1,676 @@
+//! Restore original ordered cells and execute the actual public evaluation services.
+use crate::{builder, tables::TestTable};
+use instrumentation::Instruments;
+use ryo_operators::{self as op, NodeTable, ScalarBindings as _};
+use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayError};
+use ryo_symbols::{Dictionaries as _, DictionaryFactory};
+use ryo_table::{CellKind, Shape, ShapeColumn, StoredRead as _};
+use ryo_tree::{FileTreeFactory, FileTrees as _};
+/// Inputs recorded at the original projection callback.
+#[derive(serde::Deserialize)]
+struct ProjectSource {
+    /// Words from each source column in row order.
+    input_columns: Vec<Vec<u64>>,
+    /// Names of the original projection operands.
+    input_names: Vec<String>,
+    /// Optional explicit cell kinds when the captured input includes non-node columns.
+    #[serde(default)]
+    input_kinds: Vec<String>,
+    /// Logical rows before projection.
+    input_rows: usize,
+    /// Ordinals mapping the input to the output schema.
+    selection: Vec<usize>,
+}
+/// One table recorded at the original union callback.
+#[derive(serde::Deserialize)]
+struct UnionSource {
+    /// One sequence of original words per column.
+    columns: Vec<Vec<u64>>,
+    /// Column names in physical order.
+    names: Vec<String>,
+    /// Optional explicit cell kinds when the captured input includes non-node columns.
+    #[serde(default)]
+    kinds: Vec<String>,
+    /// Logical row count, also meaningful for a zero-width table.
+    rows: usize,
+    /// Ordinals mapping the input to the output schema.
+    selection: Vec<usize>,
+}
+/// The tables passed to union in argument order.
+#[derive(serde::Deserialize)]
+struct UnionSources {
+    /// Original union operands in their encounter order.
+    inputs: Vec<UnionSource>,
+}
+/// Both invocations preserved by the observer.
+#[derive(serde::Deserialize)]
+struct Input {
+    /// The captured projection.
+    project: ProjectSource,
+    /// The captured union.
+    union: UnionSources,
+}
+/// Independent outputs captured after the original calls returned.
+#[derive(serde::Deserialize)]
+struct Expected {
+    /// The captured projection.
+    project: Oracle,
+    /// The captured union.
+    union: Oracle,
+}
+/// A captured rectangular table with explicit column names, cell kinds, and word columns.
+#[derive(serde::Deserialize)]
+pub(crate) struct CapturedTable {
+    /// Column names in physical order.
+    pub names: Vec<String>,
+    /// Explicit cell kinds in column order.
+    #[serde(default)]
+    pub kinds: Vec<String>,
+    /// Logical row count.
+    pub rows: usize,
+    /// Column-major raw cell words.
+    pub columns: Vec<Vec<u64>>,
+}
+
+impl CapturedTable {
+    /// Restore this captured table into a typed `Shape` and `TestTable`.
+    pub(crate) fn to_table(&self) -> Result<(Shape, TestTable), ReplayError> {
+        source(&self.columns, &self.names, &self.kinds, self.rows)
+    }
+}
+
+/// Validate a captured `Oracle` shape before using it for replay verification.
+pub(crate) fn validate_oracle(oracle: Oracle) -> Result<Oracle, ReplayError> {
+    if oracle.columns.len() != oracle.names.len()
+        || oracle.columns.iter().any(|col| col.len() != oracle.rows)
+    {
+        return Err(err("invalid independent reference answer"));
+    }
+    Ok(oracle)
+}
+
+/// Physical answer from the original executor.
+#[derive(serde::Deserialize, Eq, PartialEq)]
+pub(crate) struct Oracle {
+    /// Column names in physical order.
+    pub names: Vec<String>,
+    /// Logical row count, also meaningful for a zero-width table.
+    pub rows: usize,
+    /// One sequence of original words per column.
+    pub columns: Vec<Vec<u64>>,
+}
+/// Retain a diagnostic from fixture restoration or execution.
+pub(crate) fn err(message: impl std::fmt::Display) -> ReplayError {
+    ReplayError::new(message.to_string())
+}
+/// Decode one captured cell kind spelling.
+fn cell_kind(kind: &str) -> Result<CellKind, ReplayError> {
+    match kind {
+        "Node" => Ok(CellKind::Node),
+        "File" => Ok(CellKind::File),
+        "Symbol" => Ok(CellKind::Symbol),
+        "Number" => Ok(CellKind::Number),
+        "Span" => Ok(CellKind::Span),
+        "Flag" => Ok(CellKind::Flag),
+        other => Err(err(format!("unexpected captured cell kind {other}"))),
+    }
+}
+/// Rebuild one rectangular input with the recorded column and row order.
+pub(crate) fn source(
+    columns: &[Vec<u64>],
+    names: &[String],
+    kinds: &[String],
+    rows: usize,
+) -> Result<(Shape, TestTable), ReplayError> {
+    if columns.len() != names.len()
+        || (!kinds.is_empty() && kinds.len() != names.len())
+        || columns.iter().any(|column| column.len() != rows)
+    {
+        return Err(err("invalid captured column dimensions"));
+    }
+    let shape = Shape::from(
+        names
+            .iter()
+            .enumerate()
+            .map(|(index, name)| {
+                let kind = match kinds.get(index) {
+                    Some(explicit) => cell_kind(explicit)?,
+                    None if name == "file" => CellKind::File,
+                    None => CellKind::Node,
+                };
+                Ok(ShapeColumn {
+                    name: name.clone().into(),
+                    kind,
+                })
+            })
+            .collect::<Result<Vec<_>, ReplayError>>()?,
+    );
+    let data = (0..rows)
+        .map(|row| {
+            columns
+                .iter()
+                .map(|column| {
+                    column
+                        .get(row)
+                        .copied()
+                        .ok_or_else(|| err("missing captured word"))
+                })
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let table = TestTable::from_rows(&shape, &data.iter().map(Vec::as_slice).collect::<Vec<_>>());
+    Ok((shape, table))
+}
+/// The physical inputs and one independent original answer for a captured invocation.
+pub(crate) struct Invocation {
+    /// Operator arguments reconstructed from the original invocation.
+    pub call: op::OperatorCall,
+    /// Original input layouts.
+    pub shapes: Vec<Shape>,
+    /// Physical inputs in argument order.
+    pub tables: Vec<TestTable>,
+    /// Independently recorded output.
+    pub oracle: Oracle,
+}
+/// Restore the authenticated row-kernel capture without running a service.
+pub(crate) fn invocation(
+    cap: &Capture,
+    project: bool,
+    op: OperationId,
+) -> Result<Invocation, ReplayError> {
+    if cap.operation_count(op)? != 1 {
+        return Err(err("expected one original invocation"));
+    }
+    let input: Input = serde_json::from_slice(cap.file("input.capture")?).map_err(err)?;
+    let expected: Expected = serde_json::from_slice(cap.file("expected.capture")?).map_err(err)?;
+    let (operation, shapes, tables, oracle) = if project {
+        let dataset = input.project;
+        let (shape, table) = source(
+            &dataset.input_columns,
+            &dataset.input_names,
+            &dataset.input_kinds,
+            dataset.input_rows,
+        )?;
+        let columns = dataset
+            .selection
+            .iter()
+            .map(|ordinal| {
+                dataset
+                    .input_names
+                    .get(*ordinal)
+                    .cloned()
+                    .map(Into::into)
+                    .ok_or_else(|| err("bad projection ordinal"))
+            })
+            .collect::<Result<_, _>>()?;
+        (
+            op::OperatorCall::Project(op::ProjectArguments {
+                from: 0.into(),
+                columns,
+            }),
+            vec![shape],
+            vec![table],
+            expected.project,
+        )
+    } else {
+        let mut shapes = Vec::new();
+        let mut tables = Vec::new();
+        let [left, _] = input.union.inputs.as_slice() else {
+            return Err(err("union requires two original tables"));
+        };
+        let output_names = &left.names;
+        for dataset in &input.union.inputs {
+            if dataset
+                .selection
+                .iter()
+                .map(|ordinal| dataset.names.get(*ordinal))
+                .ne(output_names.iter().map(Some))
+            {
+                return Err(err("invalid union correspondence"));
+            }
+            let (shape, table) = source(
+                &dataset.columns,
+                &dataset.names,
+                &dataset.kinds,
+                dataset.rows,
+            )?;
+            shapes.push(shape);
+            tables.push(table);
+        }
+        (
+            op::OperatorCall::Union(op::UnionArguments {
+                left: 0.into(),
+                right: 1.into(),
+                extra: Vec::new(),
+            }),
+            shapes,
+            tables,
+            expected.union,
+        )
+    };
+    if oracle.columns.len() != oracle.names.len()
+        || oracle.columns.iter().any(|col| col.len() != oracle.rows)
+    {
+        return Err(err("invalid independent reference answer"));
+    }
+    if oracle.rows == 0 {
+        return Err(err(
+            "historical Project and Union captures require nonempty output",
+        ));
+    }
+    Ok(Invocation {
+        call: operation,
+        shapes,
+        tables,
+        oracle,
+    })
+}
+
+/// Build one worker over the captured source tables.
+pub(crate) fn prepare<I>(
+    cap: &Capture,
+    kit: I,
+    project: bool,
+    op: OperationId,
+) -> Result<Preparation<builder::Work<I>, Oracle>, ReplayError>
+where
+    I: Instruments,
+{
+    prepare_invocation(invocation(cap, project, op)?, kit)
+}
+
+/// Restore a decoded worker with one supplied source per captured table.
+pub(crate) fn prepare_invocation<I>(
+    data: Invocation,
+    kit: I,
+) -> Result<Preparation<builder::Work<I>, Oracle>, ReplayError>
+where
+    I: Instruments,
+{
+    let Invocation {
+        call,
+        shapes,
+        tables,
+        oracle,
+    } = data;
+    let sources = (0..shapes.len()).map(|ordinal| op::PlanInput::Supplied(ordinal.into()));
+    Ok(Preparation {
+        prepared: builder::restore(&call, sources, &shapes, tables, kit).map_err(err)?,
+        expected: oracle,
+    })
+}
+
+/// Compare the output names against the independently captured layout.
+pub(crate) fn verify_shape(
+    oracle: &Oracle,
+    result: Result<Shape, op::OperatorFault>,
+    checks: &mut OracleChecks,
+) {
+    checks.check(
+        "ordered-output-names",
+        result.map_err(err).and_then(|shape| {
+            if ryo_table::table::service::columns(&shape)
+                .iter()
+                .map(|column| column.name.as_ref())
+                .eq(oracle.names.iter().map(String::as_str))
+            {
+                Ok(())
+            } else {
+                Err(err("schema differs from the original output"))
+            }
+        }),
+    );
+}
+/// Compare row count, column names and ordered cell words independently.
+pub(crate) fn verify(
+    oracle: &Oracle,
+    actual: Result<NodeTable<TestTable>, op::OperatorFault>,
+    checks: &mut OracleChecks,
+) {
+    let Ok(NodeTable::Materialized(table)) = actual else {
+        checks.check(
+            "materialized-output",
+            Err(err(
+                "production operation did not return a materialized table",
+            )),
+        );
+        return;
+    };
+    let check = |holds: bool, label: &str| if holds { Ok(()) } else { Err(err(label)) };
+    checks.check(
+        "logical-row-count",
+        check(
+            oracle.rows == usize::from(table.rows()),
+            "row count differs",
+        ),
+    );
+    checks.check(
+        "ordered-output-names",
+        check(
+            table.names().eq(oracle.names.iter().map(String::as_str)),
+            "output schema differs",
+        ),
+    );
+    let rows = table.rows_as_words();
+    checks.check(
+        "ordered-cell-words",
+        check(
+            rows.len() == oracle.rows
+                && rows.iter().enumerate().all(|(ordinal, row)| {
+                    row.iter()
+                        .map(Some)
+                        .eq(oracle.columns.iter().map(|column| column.get(ordinal)))
+                }),
+            "ordered cells differ",
+        ),
+    );
+}
+
+/// Each iteration performs one selected public call and consumes its returned value.
+pub(crate) fn repeat<T>(count: u32, mut operation: impl FnMut() -> T) {
+    for _ in 0..count {
+        drop(std::hint::black_box(operation()));
+    }
+}
+
+/// Divan requires an infallible callback. A refused operation invalidates its measurement.
+#[track_caller]
+#[expect(
+    clippy::expect_used,
+    reason = "Divan cannot return the fixture or operation error to its caller"
+)]
+pub(crate) fn checked<T, E>(result: Result<T, E>, description: &str) -> T
+where
+    E: std::fmt::Debug,
+{
+    result.expect(description)
+}
+
+/// Build an aliased column expression for captured `Select` and `Band` plans.
+pub(crate) fn col_expr(alias: op::SourceAlias, name: &str) -> op::PlanExpression {
+    op::PlanExpression::Column(op::ExpressionColumn {
+        alias,
+        column: name.to_owned().into(),
+    })
+}
+
+/// Build an aliased `SelectItem` projecting one column under its target output name.
+pub(crate) fn select_item(alias: op::SourceAlias, column: &str, as_name: &str) -> op::SelectItem {
+    op::SelectItem {
+        value: col_expr(alias, column),
+        name: as_name.to_owned().into(),
+    }
+}
+
+/// Build a binary comparison expression.
+pub(crate) fn cmp_expr(
+    comparator: op::Comparator,
+    left: op::PlanExpression,
+    right: op::PlanExpression,
+) -> op::PlanExpression {
+    op::PlanExpression::Compare(op::RowComparison {
+        comparator,
+        left: Box::new(left),
+        right: Box::new(right),
+    })
+}
+
+/// Build a logical conjunction expression.
+pub(crate) fn and_expr(left: op::PlanExpression, right: op::PlanExpression) -> op::PlanExpression {
+    op::PlanExpression::And(op::ExpressionPair {
+        left: Box::new(left),
+        right: Box::new(right),
+    })
+}
+
+/// Build a whole-number literal expression.
+pub(crate) fn whole_expr(value: i64) -> op::PlanExpression {
+    op::PlanExpression::Number(op::PlanNumber::Whole(op::WholeNumber::from(value)))
+}
+
+/// Tables and symbol order from the seeded partition reference case.
+#[derive(serde::Deserialize)]
+pub(crate) struct PartitionInput {
+    /// Heavy side of the join.
+    data: CapturedTable,
+    /// Small set of group keys.
+    driver: CapturedTable,
+    /// Original dictionary encounter order.
+    symbols: Vec<String>,
+}
+
+/// Select all columns from one filtered input.
+fn partition_filter(column: &str, comparator: op::Comparator, value: i64) -> op::OperatorCall {
+    op::OperatorCall::Select(op::SelectArguments {
+        sources: vec![op::SelectSource {
+            step: 0.into(),
+            alias: op::SourceAlias::Unwritten,
+        }],
+        columns: op::SelectedColumns::All,
+        condition: op::RowCondition::Tested(
+            cmp_expr(
+                comparator,
+                col_expr(op::SourceAlias::Unwritten, column),
+                whole_expr(value),
+            )
+            .into(),
+        ),
+        probe: op::ProbeMark::Unmarked,
+        count: op::CountMark::Unmarked,
+    })
+}
+
+/// Project the matching group's ordered rows from the restricted side.
+fn partition_join() -> op::OperatorCall {
+    let driver = op::SourceAlias::Written("d".to_owned().into());
+    let heavy = op::SourceAlias::Written("h".to_owned().into());
+    op::OperatorCall::Select(op::SelectArguments {
+        sources: vec![
+            op::SelectSource {
+                step: 0.into(),
+                alias: driver.clone(),
+            },
+            op::SelectSource {
+                step: 1.into(),
+                alias: heavy.clone(),
+            },
+        ],
+        columns: op::SelectedColumns::Items(
+            vec![
+                select_item(driver.clone(), "grp", "grp"),
+                select_item(heavy.clone(), "val", "val"),
+                select_item(heavy.clone(), "rk", "rk"),
+                select_item(heavy.clone(), "st", "st"),
+            ]
+            .into(),
+        ),
+        condition: op::RowCondition::Tested(
+            cmp_expr(
+                op::Comparator::Equal,
+                col_expr(driver, "grp"),
+                col_expr(heavy, "grp"),
+            )
+            .into(),
+        ),
+        probe: op::ProbeMark::Unmarked,
+        count: op::CountMark::Unmarked,
+    })
+}
+
+/// Rebuild the emitted seventeen-node graph using the original catalog slots.
+fn partition_steps(
+    data: op::PlanInput<'static>,
+    driver: op::PlanInput<'static>,
+) -> Vec<(op::OperatorCall, Vec<op::PlanInput<'static>>)> {
+    use op::PlanInput::Node;
+    let mut steps = vec![
+        (
+            partition_filter("val", op::Comparator::GreaterOrEqual, 0),
+            vec![data],
+        ),
+        (
+            partition_filter("val", op::Comparator::Equal, 4),
+            vec![Node(0.into())],
+        ),
+    ];
+    for index in 2_u32..14 {
+        let previous = if index == 2 { 0 } else { index - 1 };
+        let keys = vec!["grp".to_owned().into(), "val".to_owned().into()];
+        steps.push((
+            op::OperatorCall::Antijoin(op::AntijoinArguments {
+                left: 0.into(),
+                right: 1.into(),
+                left_on: keys.clone(),
+                right_on: keys,
+            }),
+            vec![Node(previous.into()), Node(1.into())],
+        ));
+    }
+    steps.push((
+        op::OperatorCall::Order(op::OrderArguments {
+            from: 0.into(),
+            keys: vec!["grp".to_owned().into()],
+            by: vec![op::OrderComparison {
+                column: "val".to_owned().into(),
+                kind: op::OrderKind::Number,
+                direction: op::SortDirection::Ascending,
+            }],
+            position: "pos".to_owned().into(),
+            rank: "rk".to_owned().into(),
+            step: "st".to_owned().into(),
+        }),
+        vec![Node(13.into())],
+    ));
+    steps.push((
+        partition_filter("grp", op::Comparator::GreaterOrEqual, 0),
+        vec![driver],
+    ));
+    steps.push((partition_join(), vec![Node(15.into()), Node(14.into())]));
+    steps
+}
+
+/// Restore and bind all supplied relations before the measured probe.
+pub(crate) fn partition_work(
+    input: PartitionInput,
+    kit: ryo_replay::ComponentKit,
+) -> Result<builder::Work<ryo_replay::ComponentKit>, ReplayError> {
+    use op::{Prepare as _, prepare::service as plan};
+    use ryo_symbols::Intern as _;
+    let (data_shape, data) = input.data.to_table()?;
+    let (driver_shape, driver) = input.driver.to_table()?;
+    let catalog = |index: u32, slot: usize| op::PlanInput::Catalog {
+        input: index.into(),
+        relation: ryo_relations::Relation::SyntaxTree,
+        slot: slot.into(),
+    };
+    let data_input = catalog(0, 0);
+    let driver_input = catalog(2, 2);
+    let steps = partition_steps(data_input, driver_input);
+    let mut graph = plan::logical_program();
+    plan::input(&mut graph, data_input, data_shape.clone());
+    plan::input(&mut graph, driver_input, driver_shape);
+    let node = steps
+        .iter()
+        .map(|(call, inputs)| {
+            plan::node(
+                &mut graph,
+                op::LogicalNode {
+                    call,
+                    inputs: op::PlanInputList(inputs),
+                    scope: op::StepScope::PerFile,
+                },
+            )
+        })
+        .last()
+        .ok_or_else(|| err("missing partition join"))?;
+    plan::emit(&mut graph, 0.into(), node, 0.into());
+    let mut dictionary = DictionaryFactory::new(instrumentation::Off)
+        .layer(&ryo_symbols::FrozenDictionary::default());
+    for symbol in input.symbols {
+        let _word = dictionary.intern(symbol.as_bytes().into());
+    }
+    let operators = op::OperatorCatalogService::new(op::OperatorItems::all(), kit.clone());
+    let compare = op::CompareService::new(op::FunctionItems::all(), kit.clone());
+    let stop_policy = op::StopsService::new(compare.selected_functions().clone(), kit.clone());
+    let kernels = op::KernelsService::new(&operators, compare, kit.clone());
+    let plan = op::PrepareService::new(kernels.clone(), kit.clone())
+        .prepare(&graph, &[], &mut dictionary)
+        .map_err(err)?;
+    Ok(builder::Work {
+        driver: op::RunService::new(kernels, stop_policy, kit),
+        plan,
+        worker: op::run::service::open(
+            &crate::tables::Store::<false>::default(),
+            ryo_table::WorkerShare(1.into()),
+        ),
+        input: builder::Inputs {
+            tables: vec![data, TestTable::from_rows(&data_shape, &[]), driver],
+            hosted: Vec::new(),
+            closed: false,
+            file: 0.into(),
+            fail_next_fill: false,
+            tree: FileTreeFactory::new(instrumentation::Off).empty(),
+            grammar_kinds: TestTable::vocabulary([]),
+            grammar_fields: TestTable::vocabulary([]),
+            text_policy: Vec::new(),
+            extent: op::NativeExtent::Filled,
+        },
+        context: builder::Context {
+            dictionary,
+            bytes: b"fixture text".to_vec(),
+            rendered: std::collections::BTreeMap::new(),
+        },
+        node,
+    })
+}
+
+impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for Oracle {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        <Vec<String> as ryo_replay::Counterexample<Owner>>::change(&mut self.names)?;
+        Ok(())
+    }
+}
+
+/// Pass-through wrapper exercising the `Kernels::kernel` trait boundary directly in benches.
+#[derive(Clone, Debug)]
+pub(crate) struct DirectKernel<K>(pub(crate) K);
+impl<K: op::KernelPrepare> op::OperatorShape<op::OperatorCall> for DirectKernel<K> {
+    fn shape_of(
+        &self,
+        call: &op::OperatorCall,
+        inputs: &[&Shape],
+    ) -> Result<Shape, op::OperatorFault> {
+        self.0.shape_of(call, inputs)
+    }
+}
+impl<K: op::ScalarFamily> op::ScalarFamily for DirectKernel<K> {
+    type Selection = K::Selection;
+}
+impl<K: op::KernelPrepare> op::KernelPrepare for DirectKernel<K> {
+    fn prepare(
+        &self,
+        program: &op::PreparedProgram,
+        node: op::PlanNodeId,
+        inputs: &[&Shape],
+        kind_words: &[ryo_table::CellWord],
+        symbols: &mut impl ryo_symbols::Intern,
+    ) -> Result<op::kernels::types::PreparedStep, op::OperatorFault> {
+        self.0.prepare(program, node, inputs, kind_words, symbols)
+    }
+}
+impl<S: ryo_table::Tables, K: op::Kernels<S>> op::Kernels<S> for DirectKernel<K> {
+    fn kernel<N, T, M, P, R>(
+        &self,
+        step: &op::kernels::types::PreparedStep,
+        run: &mut op::kernels::types::KernelRun<'_, op::RunService<N, T, M>, S, P, R>,
+    ) -> Result<(), op::OperatorFault>
+    where
+        N: op::Kernels<S>,
+        T: op::stops::interface::Stops<S>,
+        M: Instruments,
+        P: op::PlanInputs<S>,
+        R: op::Resources<Instruments = P::Instruments>,
+    {
+        self.0.kernel(step, run)
+    }
+}

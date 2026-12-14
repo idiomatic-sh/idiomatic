@@ -2,6 +2,8 @@
 
 #[path = "../tests/support/lower/builder.rs"]
 mod builder;
+#[path = "../tests/support/replay/builder.rs"]
+mod replay_inputs;
 mod suites;
 
 use std::io::{self, Write as _};

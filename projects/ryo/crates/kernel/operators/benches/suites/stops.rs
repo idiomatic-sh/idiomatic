@@ -2,7 +2,7 @@
 /// Construct the stop service with its observer.
 pub(crate) fn stops_new(bencher: divan::Bencher<'_, '_>, size: u32) {
     bencher.bench_local(|| {
-        crate::suites::repeat(size, || {
+        crate::replay_inputs::repeat(size, || {
             ryo_operators::StopsService::new(
                 ryo_operators::FunctionItems::all(),
                 std::hint::black_box(instrumentation::Off),
@@ -24,7 +24,7 @@ pub(crate) fn stopped(bencher: divan::Bencher<'_, '_>, size: u32, empty: bool) {
     let data = crate::tables::TestTable::from_rows(&schema, if empty { &[] } else { &populated });
     let ext = [ops::PlanInput::Relation(0.into())];
     let node = [ops::PlanInput::Node(0.into())];
-    let mut work = crate::suites::checked(
+    let mut work = crate::replay_inputs::checked(
         crate::builder::restore_graph(
             &[(&call, &ext), (&call, &node)],
             &[schema],
@@ -33,7 +33,7 @@ pub(crate) fn stopped(bencher: divan::Bencher<'_, '_>, size: u32, empty: bool) {
         ),
         "two projections bind",
     );
-    drop(crate::suites::checked(
+    drop(crate::replay_inputs::checked(
         crate::builder::at(&mut work, 0.into()),
         "driver publishes producer rows",
     ));
@@ -56,7 +56,7 @@ pub(crate) fn stopped(bencher: divan::Bencher<'_, '_>, size: u32, empty: bool) {
         },
         "stop decision agrees with the producer rows"
     );
-    bencher.bench_local(|| crate::suites::repeat(size, &mut answer));
+    bencher.bench_local(|| crate::replay_inputs::repeat(size, &mut answer));
 }
 /// Read the stop decision for a known empty source.
 pub(crate) fn stops_empty(bencher: divan::Bencher<'_, '_>, size: u32) {
@@ -84,14 +84,14 @@ impl<I: Instruments> ReplayCase<I> for StopsReplay {
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let result = crate::suites::prepare(
+        let result = crate::replay_inputs::prepare(
             capture,
             kit.clone(),
             true,
             <Self as ReplayCase<I>>::OPERATION,
         )?;
         let answer = if result.expected.rows == 0 {
-            return Err(crate::suites::err(
+            return Err(crate::replay_inputs::err(
                 "the reference projection must have emitted rows",
             ));
         } else {
@@ -124,7 +124,7 @@ impl<I: Instruments> ReplayCase<I> for StopsReplay {
             if &actual == expected {
                 Ok(())
             } else {
-                Err(crate::suites::err("nonempty original was stopped"))
+                Err(crate::replay_inputs::err("nonempty original was stopped"))
             },
         );
     }

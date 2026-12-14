@@ -1,6 +1,6 @@
 //! Replay and growth benchmarks for [`ryo_programs::BindService`].
 
-use super::{
+use crate::replay_inputs::{
     BenchLowerEnv, build_loader, build_lower, expected_lines, format_cut, generate_rules,
     load_inputs, matches_rows, run_corpus_load,
 };
@@ -171,7 +171,7 @@ pub(crate) struct BindExpected {
 
 impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for BindExpected {
     fn change(&mut self) -> Result<(), ReplayError> {
-        super::change_rule_cut(&mut self.rules)
+        crate::replay_inputs::change_rule_cut(&mut self.rules)
     }
 }
 

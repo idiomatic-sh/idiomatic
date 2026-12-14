@@ -50,7 +50,7 @@ pub(crate) struct LowerExpected {
 
 impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for LowerExpected {
     fn change(&mut self) -> Result<(), ReplayError> {
-        super::change_cut(&mut self.capture)
+        crate::replay_inputs::change_cut(&mut self.capture)
     }
 }
 
@@ -149,7 +149,7 @@ pub(crate) struct LogicalExpected {
 
 impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for LogicalExpected {
     fn change(&mut self) -> Result<(), ReplayError> {
-        super::change_merged_nodes(&mut self.rows)
+        crate::replay_inputs::change_merged_nodes(&mut self.rows)
     }
 }
 
@@ -285,7 +285,7 @@ pub(crate) struct JudgeExpected {
 
 impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for JudgeExpected {
     fn change(&mut self) -> Result<(), ReplayError> {
-        super::change_heading(&mut self.rows)
+        crate::replay_inputs::change_heading(&mut self.rows)
     }
 }
 
@@ -432,7 +432,7 @@ pub(crate) struct PrimaryExpected {
 
 impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for PrimaryExpected {
     fn change(&mut self) -> Result<(), ReplayError> {
-        super::change_cut(
+        crate::replay_inputs::change_cut(
             self.rule
                 .first_mut()
                 .ok_or_else(|| ReplayError::new("no captured rule cut"))?,

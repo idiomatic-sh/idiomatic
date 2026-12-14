@@ -64,7 +64,7 @@ where
 {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
-    type Expand = crate::suites::FixtureExpansion<I>;
+    type Expand = crate::replay_inputs::FixtureExpansion<I>;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, I>;
     type Typing = ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, I>;
     type Passes = PassesService<I>;
@@ -99,7 +99,7 @@ where
     LowerService::new(LowerParts {
         catalog: CatalogService,
         operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-        expand: crate::suites::build_expansion(
+        expand: crate::replay_inputs::build_expansion(
             CatalogService,
             OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             kit.clone(),

@@ -1,6 +1,6 @@
 //! Replay and growth benchmarks for [`ryo_programs::LoadService`].
 
-use super::{
+use crate::replay_inputs::{
     BenchLoadEnv, CorpusInputs, build_loader, expected_lines, format_cut, generate_rules,
     load_inputs, matches_rows, run_corpus_load,
 };
@@ -51,7 +51,7 @@ pub(crate) struct LoadExpected {
 
 impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for LoadExpected {
     fn change(&mut self) -> Result<(), ReplayError> {
-        super::change_rule_cut(&mut self.rules)
+        crate::replay_inputs::change_rule_cut(&mut self.rules)
     }
 }
 

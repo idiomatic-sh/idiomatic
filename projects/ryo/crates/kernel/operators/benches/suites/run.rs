@@ -6,7 +6,7 @@ pub(crate) fn run_new(bencher: divan::Bencher<'_, '_>, size: u32) {
     let kernels = builder::kernels(Off);
     let stops = ryo_operators::StopsService::new(ryo_operators::FunctionItems::all(), Off);
     bencher.bench_local(|| {
-        crate::suites::repeat(size, || {
+        crate::replay_inputs::repeat(size, || {
             ryo_operators::RunService::new(
                 std::hint::black_box(kernels.clone()),
                 stops.clone(),
@@ -23,12 +23,12 @@ pub(crate) fn run_project(bencher: divan::Bencher<'_, '_>, size: u32) {
 /// Cover the excluded-file seam on two actual input partitions.
 pub(crate) fn run_as_of_excluding(bencher: divan::Bencher<'_, '_>, size: u32) {
     use ryo_operators::{self as ops, Run as _};
-    let mut work = crate::suites::checked(
+    let mut work = crate::replay_inputs::checked(
         crate::test_operations::workload(ops::OperatorName::AsOf, size, Off),
         "as-of operands bind",
     );
     bencher.bench_local(|| {
-        crate::suites::checked(
+        crate::replay_inputs::checked(
             work.driver.as_of_excluding(
                 &work.plan,
                 work.node,
@@ -57,7 +57,7 @@ pub(crate) struct UnionReplay;
 impl<I: Instruments> ReplayCase<I> for UnionReplay {
     const OPERATION: OperationId = OperationId::new("union");
     type Prepared = builder::Work<I>;
-    type Expected = crate::suites::Oracle;
+    type Expected = crate::replay_inputs::Oracle;
     type Output<'a>
         = Result<NodeTable<TestTable>, op::OperatorFault>
     where
@@ -66,7 +66,7 @@ impl<I: Instruments> ReplayCase<I> for UnionReplay {
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        crate::suites::prepare(capture, kit, false, <Self as ReplayCase<I>>::OPERATION)
+        crate::replay_inputs::prepare(capture, kit, false, <Self as ReplayCase<I>>::OPERATION)
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         builder::execute(state)
@@ -75,7 +75,7 @@ impl<I: Instruments> ReplayCase<I> for UnionReplay {
     where
         Self::Prepared: 'a,
     {
-        crate::suites::verify(expected, actual, checks);
+        crate::replay_inputs::verify(expected, actual, checks);
     }
 }
 
@@ -88,13 +88,13 @@ impl<const PROJECT: bool> ReplayCase<ryo_replay::RecordingKit> for BoundItemRepl
         "item.union"
     });
     type Prepared = builder::Work<ryo_replay::ComponentKit>;
-    type Expected = crate::suites::Oracle;
+    type Expected = crate::replay_inputs::Oracle;
     type Output<'a> = Result<NodeTable<TestTable>, op::OperatorFault>;
     fn prepare(
         capture: &Capture,
         kit: ryo_replay::RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        crate::suites::prepare(capture, kit.component(), PROJECT, Self::OPERATION)
+        crate::replay_inputs::prepare(capture, kit.component(), PROJECT, Self::OPERATION)
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         builder::execute(state)
@@ -103,7 +103,7 @@ impl<const PROJECT: bool> ReplayCase<ryo_replay::RecordingKit> for BoundItemRepl
     where
         Self::Prepared: 'a,
     {
-        crate::suites::verify(expected, actual, checks);
+        crate::replay_inputs::verify(expected, actual, checks);
     }
 }
 
@@ -229,7 +229,7 @@ struct WorkerInput {
     /// Symbol spellings in original intern order.
     symbols: Vec<String>,
     /// Original source tables in argument order.
-    tables: Vec<crate::suites::CapturedTable>,
+    tables: Vec<crate::replay_inputs::CapturedTable>,
 }
 /// Full returned relation and dictionary from the original worker.
 #[derive(serde::Deserialize, Eq, PartialEq)]
@@ -258,7 +258,7 @@ impl<T: WorkerCase> ReplayCase<ryo_replay::RecordingKit> for HistoricalWorkerRep
         capture: &Capture,
         kit: ryo_replay::RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        use crate::suites::err;
+        use crate::replay_inputs::err;
         use op::OperatorCatalog as _;
         use ryo_symbols::Intern as _;
         if capture.operation_count(T::OPERATION)? != 1 {
@@ -307,8 +307,12 @@ impl<T: WorkerCase> ReplayCase<ryo_replay::RecordingKit> for HistoricalWorkerRep
         let mut shapes = Vec::new();
         let mut tables = Vec::new();
         for table in input.tables {
-            let (shape, data) =
-                crate::suites::source(&table.columns, &table.names, &table.kinds, table.rows)?;
+            let (shape, data) = crate::replay_inputs::source(
+                &table.columns,
+                &table.names,
+                &table.kinds,
+                table.rows,
+            )?;
             shapes.push(shape);
             tables.push(data);
         }
@@ -335,7 +339,7 @@ impl<T: WorkerCase> ReplayCase<ryo_replay::RecordingKit> for HistoricalWorkerRep
     where
         Self::Prepared: 'a,
     {
-        use crate::suites::err;
+        use crate::replay_inputs::err;
         use ryo_symbols::Lookup as _;
         use ryo_table::StoredRead as _;
         checks.check(
@@ -543,7 +547,7 @@ pub(crate) struct PlacesReplay;
 impl ReplayCase<ryo_replay::RecordingKit> for PlacesReplay {
     const OPERATION: OperationId = OperationId::new("run.native-places");
     type Prepared = builder::Work<ryo_replay::ComponentKit>;
-    type Expected = crate::suites::Oracle;
+    type Expected = crate::replay_inputs::Oracle;
     type Output<'a> = Result<NodeTable<TestTable>, op::OperatorFault>;
     fn prepare(
         capture: &Capture,
@@ -552,13 +556,13 @@ impl ReplayCase<ryo_replay::RecordingKit> for PlacesReplay {
         use ryo_table::{CellKind, Shape, ShapeColumn};
         use ryo_tree::TreeWrite as _;
         if capture.operation_count(Self::OPERATION)? != 1 {
-            return Err(crate::suites::err("expected one native projection"));
+            return Err(crate::replay_inputs::err("expected one native projection"));
         }
-        let file: FileInput =
-            serde_json::from_slice(capture.file("input.capture")?).map_err(crate::suites::err)?;
-        let expected = crate::suites::validate_oracle(
+        let file: FileInput = serde_json::from_slice(capture.file("input.capture")?)
+            .map_err(crate::replay_inputs::err)?;
+        let expected = crate::replay_inputs::validate_oracle(
             serde_json::from_slice(capture.file("expected.capture")?)
-                .map_err(crate::suites::err)?,
+                .map_err(crate::replay_inputs::err)?,
         )?;
         let shape = Shape::from(
             (0..file.supplied.len())
@@ -585,7 +589,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for PlacesReplay {
             vec![fallback],
             kit.at_point("ryo_operators::run::concepts::native_tables::service::materialize"),
         )
-        .map_err(crate::suites::err)?;
+        .map_err(crate::replay_inputs::err)?;
         prepared.context.bytes = file.source.into_bytes();
         prepared.input.extent = op::NativeExtent::Whole;
         {
@@ -611,7 +615,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for PlacesReplay {
     where
         Self::Prepared: 'a,
     {
-        crate::suites::verify(expected, actual, checks);
+        crate::replay_inputs::verify(expected, actual, checks);
     }
 }
 
@@ -635,13 +639,13 @@ impl<const STOP: bool> ReplayCase<ryo_replay::RecordingKit> for KindReplay<STOP>
         "run.select-bucket"
     });
     type Prepared = builder::Work<ryo_replay::ComponentKit>;
-    type Expected = crate::suites::Oracle;
+    type Expected = crate::replay_inputs::Oracle;
     type Output<'a> = Result<NodeTable<TestTable>, op::OperatorFault>;
     fn prepare(
         capture: &Capture,
         kit: ryo_replay::RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        use crate::suites::err;
+        use crate::replay_inputs::err;
         use ryo_symbols::Intern as _;
         use ryo_table::{CellKind, Shape, ShapeColumn};
         use ryo_tree::TreeWrite as _;
@@ -650,7 +654,7 @@ impl<const STOP: bool> ReplayCase<ryo_replay::RecordingKit> for KindReplay<STOP>
         }
         let input: KindInput =
             serde_json::from_slice(capture.file("input.capture")?).map_err(err)?;
-        let expected = crate::suites::validate_oracle(
+        let expected = crate::replay_inputs::validate_oracle(
             serde_json::from_slice(capture.file("expected.capture")?).map_err(err)?,
         )?;
         let mut dictionary =
@@ -674,7 +678,10 @@ impl<const STOP: bool> ReplayCase<ryo_replay::RecordingKit> for KindReplay<STOP>
             columns: op::SelectedColumns::All,
             condition: op::RowCondition::Tested(
                 op::PlanExpression::In(op::ExpressionPair {
-                    left: Box::new(crate::suites::col_expr(op::SourceAlias::Unwritten, "kind")),
+                    left: Box::new(crate::replay_inputs::col_expr(
+                        op::SourceAlias::Unwritten,
+                        "kind",
+                    )),
                     right: Box::new(op::PlanExpression::List(
                         input
                             .selected
@@ -742,7 +749,7 @@ impl<const STOP: bool> ReplayCase<ryo_replay::RecordingKit> for KindReplay<STOP>
     where
         Self::Prepared: 'a,
     {
-        crate::suites::verify(expected, actual, checks);
+        crate::replay_inputs::verify(expected, actual, checks);
     }
 }
 
@@ -755,13 +762,13 @@ impl<const RESTRICT: bool> ReplayCase<ryo_replay::RecordingKit> for PartitionRep
         "kernel.partition-probe"
     });
     type Prepared = builder::Work<ryo_replay::ComponentKit>;
-    type Expected = crate::suites::Oracle;
+    type Expected = crate::replay_inputs::Oracle;
     type Output<'a> = Result<NodeTable<TestTable>, op::OperatorFault>;
     fn prepare(
         capture: &Capture,
         kit: ryo_replay::RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        use crate::suites::{err, partition_work, validate_oracle};
+        use crate::replay_inputs::{err, partition_work, validate_oracle};
         if capture.operation_count(Self::OPERATION)? != 1 {
             return Err(err("expected a single partition probe"));
         }
@@ -786,7 +793,7 @@ impl<const RESTRICT: bool> ReplayCase<ryo_replay::RecordingKit> for PartitionRep
     where
         Self::Prepared: 'a,
     {
-        crate::suites::verify(expected, actual, checks);
+        crate::replay_inputs::verify(expected, actual, checks);
     }
 }
 

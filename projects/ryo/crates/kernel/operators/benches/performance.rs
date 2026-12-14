@@ -1,8 +1,6 @@
 //! Run the authenticated single-file operator workloads.
 #[path = "../tests/support/run/builder.rs"]
 mod builder;
-#[path = "suites/kernels.rs"]
-mod kernels;
 #[path = "../tests/support/instruments/projection.rs"]
 mod projection;
 #[path = "../tests/support/tables/fake.rs"]
@@ -16,8 +14,11 @@ mod ordered_current;
 /// The same workload and oracle compiled into the archived and current binaries.
 #[path = "archive/sources/ordered-study.rs.in"]
 mod ordered_study;
+#[path = "../tests/support/replay/builder.rs"]
+mod replay_inputs;
 mod suites;
 use std::io;
+use suites::{compare, kernels, operator_catalog, prepare, run, stops};
 
 /// Restore and check the measured service and hot-operator boundaries.
 fn replay() -> Result<(), ReplayError> {
@@ -97,17 +98,6 @@ fn replay() -> Result<(), ReplayError> {
     suite.run::<run::IsolatedReplay<kernels::BandReplay, run::Projection>>(&band)?;
     suite.finish()
 }
-
-#[path = "suites/compare.rs"]
-mod compare;
-#[path = "suites/operator_catalog.rs"]
-mod operator_catalog;
-#[path = "suites/prepare.rs"]
-mod prepare;
-#[path = "suites/run.rs"]
-mod run;
-#[path = "suites/stops.rs"]
-mod stops;
 
 /// Rows in the first growth input; the second contains four times as many.
 const SIZE: u32 = 256;

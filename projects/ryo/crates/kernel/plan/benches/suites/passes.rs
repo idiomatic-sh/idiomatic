@@ -76,7 +76,7 @@ struct CaptureEnv;
 impl LowerEnv for CaptureEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
-    type Expand = crate::suites::FixtureExpansion<Off>;
+    type Expand = crate::replay_inputs::FixtureExpansion<Off>;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
     type Typing = ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, Off>;
     type Passes = CapturePasses;
@@ -91,7 +91,7 @@ pub(crate) fn capture_steps(inputs: &CorpusInputs) -> Result<CapturedSteps, Repl
     let runner = LowerService::<CaptureEnv>::new(LowerParts {
         catalog: CatalogService,
         operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-        expand: crate::suites::build_expansion(
+        expand: crate::replay_inputs::build_expansion(
             CatalogService,
             OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             Off,

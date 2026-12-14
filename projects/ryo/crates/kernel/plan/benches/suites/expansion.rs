@@ -85,7 +85,7 @@ pub(crate) struct ExpandPackReplay;
 /// The pack, both roots, and their linked modules are prepared before timing.
 pub(crate) struct PackInput<I> {
     /// Public expansion service with the selected recorder.
-    expander: crate::suites::FixtureExpansion<I>,
+    expander: crate::replay_inputs::FixtureExpansion<I>,
     /// Corpus declarations and compiled modules.
     inputs: CorpusInputs,
 }
@@ -105,7 +105,7 @@ pub(crate) struct PackExpected {
 
 impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for PackExpected {
     fn change(&mut self) -> Result<(), ReplayError> {
-        super::change_heading(&mut self.headings)
+        crate::replay_inputs::change_heading(&mut self.headings)
     }
 }
 
@@ -137,7 +137,7 @@ impl ReplayCase<RecordingKit> for ExpandPackReplay {
                 rule_ids: inputs.rule_ids.clone(),
             },
             prepared: PackInput {
-                expander: crate::suites::build_expansion(
+                expander: crate::replay_inputs::build_expansion(
                     CatalogService,
                     OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                     kit,
@@ -231,7 +231,7 @@ impl ReplayCase<RecordingKit> for PackOutputsReplay {
                     capture,
                     "controls/direct.ryoql",
                 )?,
-                expander: crate::suites::build_expansion(
+                expander: crate::replay_inputs::build_expansion(
                     CatalogService,
                     OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                     kit.at_point(
@@ -302,7 +302,7 @@ impl ReplayCase<RecordingKit> for RuleScopesReplay {
         Ok(Preparation {
             prepared: PackInput {
                 inputs,
-                expander: crate::suites::build_expansion(
+                expander: crate::replay_inputs::build_expansion(
                     CatalogService,
                     OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                     kit.at_point(
@@ -338,7 +338,7 @@ fn prepare_control(
     Ok(Preparation {
         prepared: PackInput {
             inputs: crate::suites::kind_check::control_inputs(capture, path)?,
-            expander: crate::suites::build_expansion(
+            expander: crate::replay_inputs::build_expansion(
                 CatalogService,
                 OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                 kit,
@@ -713,7 +713,7 @@ impl ReplayCase<RecordingKit> for FragmentScopesReplay {
         Ok(Preparation {
             prepared: PackInput {
                 inputs: crate::suites::kind_check::fragment_inputs(capture)?,
-                expander: crate::suites::build_expansion(
+                expander: crate::replay_inputs::build_expansion(
                     CatalogService,
                     OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                     kit.at_point(
@@ -744,7 +744,7 @@ pub(crate) struct DecodingReplay;
 
 impl ReplayCase<RecordingKit> for DecodingReplay {
     const OPERATION: OperationId = OperationId::new("plan.expansion.decode-arguments");
-    type Prepared = crate::suites::DecodingInput;
+    type Prepared = crate::replay_inputs::DecodingInput;
     type Expected = Vec<String>;
     type Output<'a> = Result<Vec<String>, ryo_plan::PlanLoweringError>;
 
@@ -752,7 +752,7 @@ impl ReplayCase<RecordingKit> for DecodingReplay {
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        use crate::suites::DecodingInput;
+        use crate::replay_inputs::DecodingInput;
         use crate::suites::kind_check::{control_programs, text};
         use ryo_ryoql::parse::service::program;
         use ryo_ryoql::{Expression, RuleProgram};
