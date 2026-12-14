@@ -195,22 +195,24 @@ The local proof exercises the collection contract and checks the member's expect
 
 ### Provider inventory
 
-The source snapshot at [9d9c142dc](https://github.com/idiomatic-sh/idiomatic/tree/9d9c142dc/projects/ryo/crates/languages/adapters) counts Rust files below each provider's `src/`, immediate directories below `src/domain/`, and implementations under `collections/{collection}/{member}/item.rs`. All providers have both walk and project use cases.
+The [provider inventory](https://github.com/idiomatic-sh/idiomatic/tree/9b860d73e/projects/ryo/crates/languages/adapters) counts Rust sources under `src/`, immediate directories under `src/domain/` and collection implementations at `collections/{collection}/{member}/item.rs`. The last column is the subset that implements catalog relations. Each provider has both walk and project use cases.
 
-| Provider | Source files | Concepts | Collection items |
-|---|---:|---:|---:|
-| css | 109 | 8 | 6 |
-| go | 311 | 29 | 25 |
-| html | 113 | 9 | 8 |
-| json | 110 | 9 | 7 |
-| markdown | 129 | 12 | 8 |
-| python | 655 | 61 | 46 |
-| rust | 544 | 37 | 53 |
-| toml | 129 | 12 | 7 |
-| typescript | 348 | 29 | 36 |
-| **Total** | **2,448** | **206** | **196** |
+| Provider | Source files | Concepts | Collection items | Relation readers |
+|---|---:|---:|---:|---:|
+| css | 122 | 8 | 6 | 6 |
+| go | 358 | 29 | 25 | 19 |
+| html | 130 | 9 | 8 | 8 |
+| json | 126 | 9 | 7 | 7 |
+| markdown | 146 | 12 | 8 | 8 |
+| python | 733 | 61 | 48 | 40 |
+| rust | 594 | 37 | 54 | 21 |
+| toml | 144 | 12 | 7 | 7 |
+| typescript | 411 | 29 | 37 | 31 |
+| **Total** | **2,764** | **206** | **200** | **147** |
 
-The 196 items comprise 143 relation readers, 27 refinements, 23 manifest readers and 3 links. At this snapshot all 143 relation readers lack a sibling item test. Their centralized row checks and instrumentation tests remain in place.
+The other 53 items are 27 refinements, 23 manifest readers and three links. All 147 relation members have a sibling test and a private implementation exposed through a factory. The [placement rule](../../../../projects/ryo/tastemaker/rules/readers-in-items/0.3.0/rule.toml) checks direct trait implementations and fill macros. Each belongs in the relation collection, including source locations and token links. A walk helper may support that code without defining a second fill.
+
+The integration check discovers each production item and compares its name with the fixture group in `tests/support/relations.rs`. Include its typed oracle in `item_fixtures()`. The catalog includes that group. Leaving an item only in the catalog fails both the static contract and the compiled suite.
 
 ### One layout for different languages
 
@@ -220,8 +222,8 @@ These four examples come from the nine-provider inventory above. Every provider 
 |---|---|---|---|---|
 | [JSON](../../../../projects/ryo/crates/languages/adapters/json/src) | `jsonc_parser` | Ignores | No derived project state | 7 relations |
 | [TOML](../../../../projects/ryo/crates/languages/adapters/toml/src) | `toml_parser` | Ignores | No derived project state | 7 relations |
-| [Python](../../../../projects/ryo/crates/languages/adapters/python/src) | `ruff_python_parser` | Reads | Links modules and packages, contributes namespace entries | 38 relations and 8 manifest items |
-| [Rust](../../../../projects/ryo/crates/languages/adapters/rust/src) | `ra_ap_syntax` | Ignores | Resolves Cargo workspaces, dependencies and file links separately | 20 relations, 3 manifest items, 3 links and 27 refinements |
+| [Python](../../../../projects/ryo/crates/languages/adapters/python/src) | `ruff_python_parser` | Reads | Links modules and packages, contributes namespace entries | 40 relations and 8 manifest items |
+| [Rust](../../../../projects/ryo/crates/languages/adapters/rust/src) | `ra_ap_syntax` | Ignores | Resolves Cargo workspaces, dependencies and file links separately | 21 relations, 3 manifest items, 3 links and 27 refinements |
 
 JSON and TOML both expose mappings, entries, sequence elements, comments, string literals, source locations and syntax errors. TOML has additional internal concepts for documents and key slots. Python adds binding reads and resolution. Rust refines declarations such as methods, fields and traits. Each new reader follows the same layout. For example, the target relation directories include
 
@@ -640,11 +642,11 @@ let answer = facts.fill(relation, demand, words, out);
 self.ports.readers.assigns().filled(&mut file.file, words, demand, rows);
 ```
 
-The [Go worker](../../../../projects/ryo/crates/languages/adapters/go/src/inbound/use_cases/walk/service.rs) uses this path for all 19 relations. The [Python worker](../../../../projects/ryo/crates/languages/adapters/python/src/inbound/use_cases/walk/service.rs) selects 15 projections and five grammar readers. The [Rust worker](../../../../projects/ryo/crates/languages/adapters/rust/src/inbound/use_cases/walk/service.rs) holds 21 relation readers. All nine providers now use the same instance contract. The reader owns its collaborators. The shared dispatch returns `Asked` for a whole request or a matched key and `Whole` when it must scan the relation for an unsupported key. All 143 relation collection members have a factory and a private implementation. The [member proofs](https://github.com/idiomatic-sh/idiomatic/tree/59c7d820c/projects/ryo/crates/languages/adapters) exercise all 143 through the worker. The tests compare decoded rows, preserving duplicates under the conformance suite’s normalization. They do not establish row emission order. Changing one expected file cell per reader caused all 143 tests to fail at the row comparison.
+The [Go worker](../../../../projects/ryo/crates/languages/adapters/go/src/inbound/use_cases/walk/service.rs) uses this path for all 19 relations. The [Python worker](../../../../projects/ryo/crates/languages/adapters/python/src/inbound/use_cases/walk/service.rs) selects 15 projections and five grammar readers. The [Rust worker](../../../../projects/ryo/crates/languages/adapters/rust/src/inbound/use_cases/walk/service.rs) holds 21 relation readers. All nine providers now use the same instance contract. The reader owns its collaborators. The shared dispatch returns `Asked` for a whole request or a matched key and `Whole` when it must scan the relation for an unsupported key. All 147 relation collection members have a factory and a private implementation. The [member proofs](https://github.com/idiomatic-sh/idiomatic/tree/9b860d73e/projects/ryo/crates/languages/adapters) exercise all 147 through the worker. The tests compare decoded rows, preserving duplicates under the conformance suite’s normalization. They do not establish row emission order. Changing one expected file cell per reader caused all 147 tests to fail at the row comparison.
 
 The [member rule](../../../../projects/ryo/tastemaker/specs/relation-member/0.1.3/rules/measured-reader/rule.toml) checks that each local test takes both recorders from one probe and checks the result of a measured call. Every provider runs `verify_once` in its compiled tests. For each input, the probe requires one complete span for the named whole fill on the worker and zero spans for that name on storage. Other storage operations may run. Separating the recorders catches incorrect wiring even if the rows are right.
 
-All 143 readers across nine providers passed the worker check. Swapping the recorders in a disposable checkout made all 143 fail. The [Python fixture](../../../../projects/ryo/crates/languages/adapters/python/src/fixtures/contracts.rs) uses the same provider factory for quiet and measured tests. The fixture chooses ordinary registration. Keyed fills and end-to-end heap attribution need separate evidence. Rust hydration and notes still carry collaborators in file data.
+All 147 readers across nine providers passed the worker check. Swapping the recorders in a disposable checkout made all 147 fail. The [Python fixture](../../../../projects/ryo/crates/languages/adapters/python/src/fixtures/contracts.rs) uses the same provider factory for quiet and measured tests. The fixture chooses ordinary registration. Keyed fills and end-to-end heap attribution need separate evidence. Rust hydration and notes still carry collaborators in file data.
 
 For a keyed reader, also exercise a supported key through the production constructor. Compare exact rows and require the keyed point on the worker recorder alone. The [dispatch tests](../../../../projects/ryo/crates/languages/interface/src/connection/service_test.rs) exercise a keyed read and a whole-table fallback. Those checks establish dispatch behavior. Each keyed reader still needs its own attribution check.
 
@@ -733,7 +735,7 @@ The reader’s associated syntax type must match the selected parser exactly. A 
 
 ## Additional services and readers
 
-A vocabulary with operations follows the same pattern as syntax. Plain vocabulary data remains in `types.rs`. A reader's `composition.rs` holds reader declarations. If that reader has a service, its factory sits beside the private `service.rs`. The following examples use proposed vocabulary and format contracts. Each code fragment belongs to the file named above it.
+A vocabulary with operations follows the same pattern as syntax. Plain vocabulary data remains in `types.rs`. A walk helper can own parser-specific behavior. Catalog fills always belong to their relation items. If that reader has a service, its factory sits beside the private `service.rs`. The following examples use proposed vocabulary and format contracts. Each code fragment belongs to the file named above it.
 
 ```rust
 // src/domain/nodes.rs
