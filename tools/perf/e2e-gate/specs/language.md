@@ -303,9 +303,9 @@ where
     D: WalkDependenciesServicePort<I>,
     R: LanguageRegistration<I>,
 {
-    let files = dependencies.files();
+    let project_inputs = dependencies.project();
     let walk = build_walk(instruments.clone(), dependencies);
-    let project = build_project(instruments.clone(), files);
+    let project = build_project(instruments.clone(), project_inputs);
     ryo_language::link!(
         crate::domain::language::constants::NAME,
         walk: walk,
@@ -319,7 +319,7 @@ where
 
 ### Project construction in the providers
 
-Every provider binds the classifier selected by the edge when it builds the project reader. For example, the [JSON provider](../../../../projects/ryo/crates/languages/adapters/json/src/factory.rs) supplies its instruments and classifier to the [project factory](../../../../projects/ryo/crates/languages/adapters/json/src/inbound/use_cases/project/factory.rs).
+Every provider binds the caller’s classifier and observation context when it builds the project reader. For example, the [JSON provider](../../../../projects/ryo/crates/languages/adapters/json/src/factory.rs) supplies its instruments and typed inputs to the [project factory](../../../../projects/ryo/crates/languages/adapters/json/src/inbound/use_cases/project/factory.rs).
 
 ```rust
 // src/inbound/use_cases/project.rs
@@ -332,30 +332,33 @@ mod use_case_test;
 
 ```rust
 // src/inbound/use_cases/project/factory.rs
-pub(crate) fn new<I>(
+pub(crate) fn new<I, F, C>(
     instruments: I,
-    files: impl ryo_language::Files + Send + Sync,
+    dependencies: ryo_language::ProjectDependencies<F, C>,
 ) -> impl ryo_language::project::interface::ProjectUseCase<
     Derived = (),
     PerFile = ryo_language::NoPerFileProject,
 >
 where
     I: ryo_language::Instruments,
+    F: ryo_language::Files + Send + Sync,
+    C: ryo_language::ProjectContext + Send + Sync,
 {
-    super::use_case::ProjectUseCaseImpl::new(instruments, files)
+    super::use_case::ProjectUseCaseImpl::new(instruments, dependencies.files, dependencies.context)
 }
 ```
 
 ```rust
 // src/inbound/use_cases/project/use_case.rs
-pub(super) struct ProjectUseCaseImpl<I, F> {
+pub(super) struct ProjectUseCaseImpl<I, F, C> {
     instruments: I,
     files: F,
+    context: C,
 }
 
-impl<I, F> ProjectUseCaseImpl<I, F> {
-    pub(super) const fn new(instruments: I, files: F) -> Self {
-        Self { instruments, files }
+impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
+    pub(super) const fn new(instruments: I, files: F, context: C) -> Self {
+        Self { instruments, files, context }
     }
 }
 ```
@@ -364,17 +367,31 @@ The [implementation](../../../../projects/ryo/crates/languages/adapters/json/src
 
 Providers that read manifests bind additional collaborators at the same boundary. Their factory can expose a constraint such as `impl ProjectUseCase<Derived = Linked>` so the compiler can check the selected manifest readers against the provider’s model. The concrete use case stays private. The nine existing replays retain the historical `ProjectContract.primary_role` clock name so comparisons across the rename keep the same measurement.
 
+The [project forwarding rule](../../../../projects/ryo/tastemaker/specs/language/0.5.43/rules/project-construction/rule.toml) rejects a discarded or substituted input. The Rust contract requires a borrowed receipt even when no requested relation needs resolution.
+
+```rust
+// Inside the project use case
+fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
+    self.context.receipt(observed)
+}
+```
+
+The shared dispatcher calls the same method on unmatched requests without running manifest readers. The result owns its copy of the receipt. The host checks it against the original observations before delivering buffered rows. This check remains independent of the injected context.
+
 ### What registration runs today
 
-Every provider exposes one public function, `factory::new`. Supply the instruments, project classifier, dictionary factory and registrar. A provider with caller-selectable settings takes those values last. For example, this caller selects Python 3.7 and asks for an ordinary connection.
+Every provider exposes one public function, `factory::new`. Supply the instruments, project inputs, dictionary factory and registrar. A provider with caller-selectable settings takes those values last. For example, this caller selects Python 3.7 and asks for an ordinary connection.
 
 ```rust
 use ryo_python::settings::{PythonTargetVersion, Settings};
 
-let files = ryo_language::author::concepts::files::factory::new(kit.clone());
+let dependencies = ryo_language::ProjectDependencies {
+    files: ryo_language::author::concepts::files::factory::new(kit.clone()),
+    context: ryo_language::author::concepts::project_context::factory::new(kit.clone()),
+};
 let dictionaries = ryo_language::DictionaryFactory::new(kit.clone());
 let connection = ryo_python::factory::new(
-    kit, files, dictionaries, &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
+    kit, dependencies, dictionaries, &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
     Settings::new(PythonTargetVersion::Py37),
 )?;
 ```
@@ -409,7 +426,7 @@ The [fixture rule](../../../../projects/ryo/tastemaker/specs/language/0.5.43/rul
 
 ### Checked worker construction
 
-All nine providers pass a worker factory into [registration](../../../../projects/ryo/crates/languages/interface/src/walk/concepts/numbered/service.rs). The factory captures the caller’s instruments and any parser settings. The project gets the caller’s classifier once. The following excerpt shows the current Python binding.
+All nine providers pass a worker factory into [registration](../../../../projects/ryo/crates/languages/interface/src/walk/concepts/numbered/service.rs). The factory captures the caller’s instruments and any parser settings. The project gets the caller’s classifier and context once. The following excerpt shows the current Python binding.
 
 ```rust
 let walk = build_walk(
@@ -506,7 +523,7 @@ let registered = ryo_grove::factory::new(
 
 ## Target composition of the worker
 
-The following scaffold describes the remaining constructor migration. The edge chooses the parser, recognizer, syntax service and fact reader. The provider calls `parts()` once per worker. The engine owns scheduling and selects the visitor separately. The proposed selection interfaces below still require implementation in the shared crate. In the scaffold, `WalkDependenciesServicePort::files(&self)` returns the caller’s owned classifier before the worker selector moves into `build_walk`. The current providers take that classifier directly.
+The following scaffold describes the remaining constructor migration. The edge chooses the parser, recognizer, syntax service and fact reader. The provider calls `parts()` once per worker. The engine owns scheduling and selects the visitor separately. The proposed selection interfaces below still require implementation in the shared crate. In the scaffold, `WalkDependenciesServicePort::project(&self)` returns the caller’s project dependencies before the worker selector moves into `build_walk`. The current providers take `ProjectDependencies` directly.
 
 ```rust
 // src/factory.rs
@@ -530,14 +547,16 @@ where
     move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
 }
 
-fn build_project<I>(
+fn build_project<I, F, C>(
     instruments: I,
-    files: impl ryo_language::Files + Send + Sync,
+    dependencies: ryo_language::ProjectDependencies<F, C>,
 ) -> impl ProjectUseCase
 where
     I: Instruments,
+    F: ryo_language::Files + Send + Sync,
+    C: ryo_language::ProjectContext + Send + Sync,
 {
-    crate::inbound::use_cases::project::factory::new(instruments, files)
+    crate::inbound::use_cases::project::factory::new(instruments, dependencies)
 }
 ```
 
@@ -593,11 +612,6 @@ where
 // src/domain/syntax/factory.rs
 pub(crate) fn new<I: Instruments, C: Cells>(instruments: I, cells: C) -> impl SyntaxServicePort {
     super::service::SyntaxService::new(instruments, cells)
-}
-
-// src/inbound/use_cases/project/factory.rs
-pub(crate) fn new<I: Instruments>(instruments: I) -> impl ProjectUseCase {
-    super::use_case::ProjectUseCaseImpl::new(instruments)
 }
 
 // src/inbound/use_cases/walk/factory.rs

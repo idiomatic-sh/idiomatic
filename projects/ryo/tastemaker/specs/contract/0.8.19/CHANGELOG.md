@@ -1,6 +1,6 @@
 ## 0.8.19
 
-Bind the edge-selected project context and file classifier together. Require the same receipt policy on early returns and resolved projects.
+Bind the edge-selected project context and file classifier together. Require a borrowed receipt method for the shared dispatcher and project resolution.
 
 ## 0.8.18
 
