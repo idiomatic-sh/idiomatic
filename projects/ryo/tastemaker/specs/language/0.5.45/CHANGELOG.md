@@ -1,3 +1,7 @@
+## 0.5.45
+
+Place a required constructor at each discovered implementation of an additional outbound port.
+
 ## 0.5.44
 
 Select each project input through the language crate boundary. Refer only to the classifier and context contracts.

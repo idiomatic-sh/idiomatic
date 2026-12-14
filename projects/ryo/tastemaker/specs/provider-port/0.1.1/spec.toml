@@ -1,5 +1,8 @@
 description = "An additional outbound port of a language provider."
 why = "Every port beyond the shared parser contract has its own trait, implementations and test cases. The provider composition root passes the chosen adapter to its consumer. Parser-only languages omit this role."
+specs = [
+  { spec = "idiomatic.arch/component-factory@0.1.1", include = ["adapters/{implementation}"], params = { contracts = ["*OutboundPort"] }, count = { min = 0 }, description = "Require a constructor for every implementation discovered under this port." },
+]
 templates = [
   { template = "idiomatic.arch/interface@0.1.1", file = "interface.rs", params = { kind = "port" }, description = "Name the boundary in the provider's own terms." },
   { template = "registry", file = "adapters.rs", description = "Register each independently selectable adapter." },
@@ -71,7 +74,6 @@ specs = [
 templates = [
   { template = "idiomatic.arch/part-module", file = "demo/src/outbound/{port:dir}.rs" },
   { template = "idiomatic.arch/adapter-module", file = "demo/src/outbound/{port}/adapters/{implementation:dir}.rs" },
-  { template = "idiomatic.arch/component-constructor", file = "demo/src/outbound/{port}/adapters/{implementation}/factory.rs" },
 ]
 '''
 given.files.'demo/src/outbound/cache.rs' = 'pub(crate) mod adapters; pub(crate) mod interface; #[cfg(test)] pub(crate) mod fixtures;'
@@ -91,3 +93,11 @@ id = "unfilled-expected-result"
 scenario = "A shared checker must supply independent expectations."
 given.files.'demo/src/outbound/cache/fixtures/contract.rs' = 'pub(crate) fn check(cache: &impl CacheOutboundPort) { compile_error!("TM: choose the expected answer"); }'
 then.findings = [{ rule = "idiomatic.arch/unfilled-scaffold", path = "demo/src/outbound/cache/fixtures/contract.rs", line = 1 }]
+
+[[scenarios]]
+id = "missing-adapter-constructor"
+scenario = "An implementation cannot omit its local constructor, even if another adapter has one."
+given.files.'demo/src/outbound/cache/adapters/disk/adapter.rs' = 'pub(super) struct CacheDiskAdapter;'
+given.files.'demo/src/outbound/cache/adapters/memory/factory.rs' = 'pub(crate) fn new(kit: Kit) -> impl CacheOutboundPort { super::adapter::CacheMemoryAdapter::new(kit) }'
+then.only = ["idiomatic.arch/component-constructor(component-construction)#count"]
+then.findings = [{ rule = "idiomatic.arch/component-constructor(component-construction)#count", path = "demo/src/outbound/cache/adapters/disk" }]
