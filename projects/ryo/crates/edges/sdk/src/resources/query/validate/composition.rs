@@ -99,9 +99,34 @@ where
     bind(parts.workflow, parts.instruments)
 }
 
+impl Validator<()> {
+    /// Builds and wires a validator once over `languages` with silent instrumentation.
+    ///
+    /// Functions borrowing this handle can accept `&Validator<impl ValidateEntryServicePort>`
+    /// with both names imported from `ryo::query`.
+    #[must_use = "invoke validate() on the constructed Validator"]
+    pub fn new(
+        languages: LanguageRegistrations<InstrumentsOff>,
+    ) -> Validator<impl ValidateEntryServicePort> {
+        build_silent_validator(languages)
+    }
+
+    /// Builds and wires a validator once over `languages` while recording instrumentation points
+    /// on the registration bundle's kit.
+    #[must_use = "invoke validate() on the constructed Validator"]
+    pub fn instrumented<I>(
+        languages: LanguageRegistrations<I>,
+    ) -> Validator<impl ValidateEntryServicePort>
+    where
+        I: Instruments,
+    {
+        build_validator(languages)
+    }
+}
+
 /// Builds a [`Validator`] wired once with silent instrumentation (`InstrumentsOff`).
 #[must_use = "invoke validate() on the returned Validator"]
-pub(super) fn build_silent_validator(
+fn build_silent_validator(
     languages: LanguageRegistrations<InstrumentsOff>,
 ) -> Validator<impl ValidateEntryServicePort> {
     build_validator(languages)
@@ -109,7 +134,7 @@ pub(super) fn build_silent_validator(
 
 /// Builds a [`Validator`] wired once from `languages` and its own kit.
 #[must_use = "invoke validate() on the returned Validator"]
-pub(super) fn build_validator<I>(
+fn build_validator<I>(
     languages: LanguageRegistrations<I>,
 ) -> Validator<impl ValidateEntryServicePort>
 where
@@ -182,7 +207,9 @@ where
 
 /// Returns the canonical RyoQL catalog spelling for `name`.
 #[must_use = "inspect or format the returned catalog spelling"]
-pub(super) fn build_operator_word(name: OperatorName) -> OperatorWord<'static> {
+pub(in crate::resources::query) fn build_operator_word(
+    name: OperatorName,
+) -> OperatorWord<'static> {
     OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InstrumentsOff).word(name)
 }
 

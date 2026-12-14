@@ -1,11 +1,12 @@
 //! Edge-side language registration methods attaching walk factories to
 //! [`LanguageRegistrations`].
 
-use super::{InstrumentsOff, ProviderRegistrar};
 use crate::domain::language::errors::RegistrationError;
 use crate::domain::language::types::WorkerFactories;
 use core::fmt;
 use instrumentation::Instruments;
+use instrumentation::Off as InstrumentsOff;
+use ryo_language::OrdinaryRegistration as ProviderRegistrar;
 use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
     LanguageBuild, LanguageConnection, LanguageName, LanguageNumber, NumberedWalk, ProjectEngine,

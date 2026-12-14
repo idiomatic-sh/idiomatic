@@ -8,7 +8,6 @@ pub(crate) mod interface;
 pub(crate) mod schemas;
 mod types;
 
-pub use entry::operator_word;
 pub use types::Validator;
 
 #[cfg(test)]

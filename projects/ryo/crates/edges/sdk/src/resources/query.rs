@@ -16,7 +16,6 @@ pub use types::{
 };
 pub use validate::Validator;
 pub use validate::interface::ValidateEntryServicePort;
-pub use validate::operator_word;
 
 pub use ryo_engine::ProviderFault;
 pub use ryo_language::EntryObservation;
@@ -139,3 +138,9 @@ pub use ryo_table::ShapeColumn;
 pub use ryo_validate::ValidateError;
 pub use ryo_validate::ValidateReport;
 pub use ryo_validate::ValidateRequest;
+
+/// Returns the canonical RyoQL catalog spelling for `name`.
+#[must_use = "inspect or display the returned operator spelling"]
+pub fn operator_word(name: OperatorName) -> OperatorWord<'static> {
+    validate::composition::build_operator_word(name)
+}

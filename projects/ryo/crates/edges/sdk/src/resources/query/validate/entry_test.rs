@@ -1,8 +1,8 @@
 //! Unit tests for `query::validate`, `query::validate_with`, `ValidateRequestSchema`, and
 //! `query::operator_word`.
 
+use super::super::operator_word;
 use super::super::types::LanguageRegistrations;
-use super::entry::operator_word;
 use super::types::Validator;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
