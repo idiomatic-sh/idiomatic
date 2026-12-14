@@ -377,7 +377,7 @@ fn build_lossless_scratch(
 }
 
 /// Exercises remaining `AuthorService` contracts (`Builders::node_property_fmt`, `ExpansionMarks`,
-/// `Files`, `Names::{derived_of,places_of,push_span}`, `ProjectContextServicePort::receipt`,
+/// `Files`, `Names::{derived_of,places_of,push_span}`, `ProjectContextServicePort::{receipt,state}`,
 /// `SymbolTable::{clear_symbols,place_of}`, and `Trees`) on scratch buffers without altering
 /// oracle counts.
 fn exercise_author_contract_coverage(file: &FixtureFile) {
@@ -410,10 +410,12 @@ fn exercise_author_contract_coverage(file: &FixtureFile) {
         "primary_role_from_manifests classifies manifest vs source role"
     );
     let observed_entries = ObservedEntries::default();
-    let receipt = project_ctx.receipt(&observed_entries);
-    assert!(
-        receipt.is_empty(),
-        "empty ObservedEntries yields empty receipt"
+    assert_eq!(project_ctx.receipt(&observed_entries), [], "empty receipt");
+    let unobserved = ryo_language::FilePath::default();
+    assert_eq!(
+        project_ctx.state(&observed_entries, &unobserved),
+        ryo_language::ObservedEntryState::Unknown,
+        "no observation in an empty batch"
     );
 
     let mut scratch_elements = Elements::default();
