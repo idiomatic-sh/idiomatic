@@ -99,8 +99,8 @@ fn check(service: &impl ImportsServicePort) {
     use crate::fixtures::contract::QuietKit;
     use ryo_language::{
         ByteSlice, ByteSpan, Dictionaries as _, DictionaryFactory, FileId, FrozenDictionary,
-        Intern as _, NameText, NodeId, Offset, StaticImportRow, Symbol, SymbolTable as _,
-        SymbolTableService, TextBytes,
+        Lookup as _, NameText, NodeId, Offset, StaticImportRow, Symbol, SymbolTable as _,
+        SymbolTableService, TextBytes, TextLookup,
     };
     run(CASES, Word::Succeeds, |source| subject(service, source));
     nested_imports(service);
@@ -128,28 +128,37 @@ fn check(service: &impl ImportsServicePort) {
         })
     );
     let mut words = DictionaryFactory::new(QuietKit).layer(&FrozenDictionary::default());
-    let [target, binding] = ["a::b", "b"]
-        .map(|text| Symbol::from(u32::from(words.intern(TextBytes::from(text.as_bytes())))));
-    let input = FileParts {
+    let mut input = FileParts {
         tree,
         symbols: &mut symbols,
         model: &mut ReadIndexes::default(),
     };
+    let first = service
+        .static_import_rows((&mut input).into(), &mut words)
+        .collect::<Vec<_>>();
+    let [target, binding] = ["a::b", "b"].map(|text| {
+        let TextLookup::Found(id) = words.find(TextBytes::from(text.as_bytes())) else {
+            panic!("missing import spelling {text}")
+        };
+        Symbol::from(u32::from(id))
+    });
+    let expected = [StaticImportRow {
+        occurrence: NodeId::from(4),
+        owner: NodeId::from(0),
+        binding,
+        target,
+        file,
+        span: ByteSpan {
+            start: Offset::from(4),
+            end: Offset::from(8),
+        },
+    }];
+    assert_eq!(first, expected);
     assert_eq!(
         service
             .static_import_rows(input, &mut words)
             .collect::<Vec<_>>(),
-        [StaticImportRow {
-            occurrence: NodeId::from(4),
-            owner: NodeId::from(0),
-            binding,
-            target,
-            file,
-            span: ByteSpan {
-                start: Offset::from(4),
-                end: Offset::from(8)
-            }
-        }]
+        expected
     );
 }
 
@@ -160,7 +169,7 @@ fn nested_imports(service: &impl ImportsServicePort) {
     use crate::fixtures::contract::QuietKit;
     use ryo_language::{
         ByteSlice, ByteSpan, Dictionaries as _, DictionaryFactory, FileId, FrozenDictionary,
-        Intern as _, NodeId, Offset, StaticImportRow, Symbol, TextBytes,
+        Lookup as _, NodeId, Offset, Symbol, TextId,
     };
     let (elements, mut symbols, source) = table_of(&crate::scripted_tree!(SourceFile {
         Use { UseKw("use"), Whitespace(" "), UseTree {
@@ -184,17 +193,17 @@ fn nested_imports(service: &impl ImportsServicePort) {
                     }
                 },
                 Comma(","),
-                UseTree { Path { PathSegment { NameRef { Ident("fmt") } } }, Colon2("::"), Star("*") },
+                UseTree { Path { PathSegment { NameRef { Ident("r#fmt") } } }, Colon2("::"), Star("*") },
                 RCurly("}")
             }
         }, Semicolon(";") }
     }));
     assert_eq!(
         source,
-        "use ::pkg::{io::{self,Write as Put,Read as _},fmt::*};"
+        "use ::pkg::{io::{self,Write as Put,Read as _},r#fmt::*};"
     );
     let file = FileId::from(0);
-    let input = FileParts {
+    let mut input = FileParts {
         tree: Tree {
             elements: &elements,
             source: ByteSlice::from(source.as_bytes()),
@@ -204,29 +213,39 @@ fn nested_imports(service: &impl ImportsServicePort) {
         model: &mut ReadIndexes::default(),
     };
     let mut words = DictionaryFactory::new(QuietKit).layer(&FrozenDictionary::default());
-    let mut word =
-        |text: &str| Symbol::from(u32::from(words.intern(TextBytes::from(text.as_bytes()))));
+    let before = u64::from(words.count());
+    let rows = service
+        .static_import_rows((&mut input).into(), &mut words)
+        .collect::<Vec<_>>();
     let expected = [
         (21, "io", "::pkg::io", 17, 21),
         (27, "Put", "::pkg::io::Write", 22, 34),
         (39, "_", "::pkg::io::Read", 35, 44),
-        (51, "*", "::pkg::fmt::*", 46, 52),
-    ]
-    .map(|(leaf, binding, target, start, end)| StaticImportRow {
-        occurrence: NodeId::from(leaf),
-        owner: NodeId::from(0),
-        binding: word(binding),
-        target: word(target),
-        file,
-        span: ByteSpan {
-            start: Offset::from(start),
-            end: Offset::from(end),
-        },
-    });
+        (51, "*", "::pkg::r#fmt::*", 46, 54),
+    ];
+    assert_eq!(rows.len(), expected.len());
+    // Four distinct bindings and four distinct targets must be the only new entries.
+    assert_eq!(u64::from(words.count()), before + 8);
+    let spelling = |symbol: Symbol| <&[u8]>::from(words.text(TextId::from(u32::from(symbol))));
+    for (row, (leaf, binding, target, start, end)) in rows.iter().zip(expected) {
+        assert_eq!(row.occurrence, NodeId::from(leaf));
+        assert_eq!(row.owner, NodeId::from(0));
+        assert_eq!(row.file, file);
+        assert_eq!(
+            row.span,
+            ByteSpan {
+                start: Offset::from(start),
+                end: Offset::from(end)
+            }
+        );
+        assert_eq!(spelling(row.binding), binding.as_bytes());
+        assert_eq!(spelling(row.target), target.as_bytes());
+    }
     assert_eq!(
         service
             .static_import_rows(input, &mut words)
             .collect::<Vec<_>>(),
-        expected
+        rows
     );
+    assert_eq!(u64::from(words.count()), before + 8);
 }

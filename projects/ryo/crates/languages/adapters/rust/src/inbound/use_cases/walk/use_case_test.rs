@@ -873,7 +873,8 @@ fn check_path_readers() {
         bounds
     );
     assert_eq!(selected.cells.swap(0, Ordering::Relaxed), bounds.len());
-    assert_eq!(selected.own.load(Ordering::Relaxed), 1);
+    assert_eq!(selected.own.swap(0, Ordering::Relaxed), 1);
+    assert_eq!(selected.derived.load(Ordering::Relaxed), 0);
 
     let imports = include_str!("../../../../tests/fixtures/relations/static_import/input.rs");
     let bindings = crate::fixtures::relation_fixture("static_import").rows;
@@ -883,8 +884,10 @@ fn check_path_readers() {
             .read::<ryo_language::StaticImport>("static_import/input.rs", imports),
         bindings
     );
+    // One group member spells self and one glob needs a derived star.
     assert_eq!(selected.self_reads.load(Ordering::Relaxed), 1);
     assert_eq!(selected.derived.load(Ordering::Relaxed), 1);
+    // A single visit translates each local binding and its full target.
     assert_eq!(selected.cells.load(Ordering::Relaxed), 2 * bindings.len());
-    assert_eq!(selected.own.load(Ordering::Relaxed), 2);
+    assert_eq!(selected.own.load(Ordering::Relaxed), 1);
 }
