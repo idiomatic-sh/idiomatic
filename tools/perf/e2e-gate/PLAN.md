@@ -27,6 +27,17 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Give planner contract types one import path · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [ba6fcc351](https://github.com/idiomatic-sh/idiomatic/commit/ba6fcc351) on [#962](https://github.com/idiomatic-sh/idiomatic/pull/962). Retire 59 duplicate root paths to planner types, errors and interfaces. This breaks those imports. Use the declaring capability’s types, errors or interface module. The planner README, benches, fixtures, examples and production consumers now use those paths. The concrete service exports and private expansion concepts need separate construction changes. |
+| External callers | The default and all-feature consumer checks each went from 3,279 to 3,220 violations across 24 libraries. The complete difference in both cases is the 59 retired exports. Independent rustc queries compiled all 59 replacement imports and rejected every root alias with E0432 in both configurations. The full signature outputs matched byte for byte in both configurations. They still flag 13 factory violations and 4,238 references outside their contracts. |
+| Review | Opus flagged direct references, visibility, scaffold regeneration and release compatibility. TM 0.1.7 generated a fresh crate root without aliases. The workspace search found zero retired references in code, documentation, macros and snapshots. The PR marks the breaking import change for the workspace release process. |
+| Local | The plan, programs, engine, query and validate suites passed 666 tests including doctests. Asymptote 0.2.4 passed workspace formatting, Clippy, the pinned documentation tests and the documentation build. All eight selected integration checks passed, including component replay, wrong-answer audit and 12 allocation comparisons. Four files crossed the length guideline in the first scan. Grouping the imports removed the extra lines. Clippy identified two now-redundant nested imports. The final formatting and workspace Clippy rerun passed after removing them. |
+| Workspace | TM found 8,871 violations (11 net cleared since #962, 6,380 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 11 findings and added 0. Suppressions moved from 30 to 30. |
+| Remote | [#962 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49407077727) was in progress when this checkpoint was written. Workspace public contracts and component timings remain open. [#955](https://github.com/idiomatic-sh/idiomatic/actions/runs/49394538144/job/152027667333) failed both public consumer and signature configurations plus five timing comparisons in query scheduler spread and TypeScript primary role. [#957](https://github.com/idiomatic-sh/idiomatic/actions/runs/49397600368/job/152038567099) reported 20 timing comparisons over threshold, including query counters and Rust field classification. Its consumer and signature checks also failed. |
+
 ### Inject declaration, definition and resolution services into the Python model · 2026-12-14
 
 | Evidence | Result |
