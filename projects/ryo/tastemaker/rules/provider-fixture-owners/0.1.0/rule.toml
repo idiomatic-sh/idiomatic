@@ -1,0 +1,62 @@
+description = "Each unit fixture module represents one relation with expected rows in this provider."
+why = "A provider may include some relation oracles directly in unit tests. A module under relations must have a matching oracle in the same crate, including when another provider implements a relation with that name."
+query = '''
+let files = project(from="filesystem.file", columns=["path"]);
+let modules = capture(from=files, path="path", pattern="{*root}/src/fixtures/relations/{relation}.rs", captures=["root", "relation"]);
+let expected = capture(from=files, path="path", pattern="{*root}/tests/fixtures/relations/{relation}/expected.rs", captures=["root", "relation"]);
+let missing = antijoin(left=modules, right=expected, left-on=["root", "relation"], right-on=["root", "relation"]);
+let tree = project(from="syntax-tree", columns=["id","file","kind","text"]);
+let children = project(from="syntax-child", columns=["parent","child","ordinal"]);
+let calls = select id, file from tree where kind = "macro-call";
+let parts = select c.id as call, c.file as file, e.child as node from calls as c join children as e on c.id = e.parent;
+let paths = select p.call as call, t.id as node from parts as p join tree as t on p.node = t.id where t.kind = "path";
+let segments = select p.call as call, e.child as node from paths as p join children as e on p.node = e.parent;
+let refs = select p.call as call, e.child as node from segments as p join children as e on p.node = e.parent;
+let names = select p.call as call, e.child as node from refs as p join children as e on p.node = e.parent;
+let includes = select n.call as call from names as n join tree as t on n.node = t.id where t.text = "include";
+let args = select p.call as call, p.file as file, t.id as node from parts as p join tree as t on p.node = t.id where t.kind = "token-tree";
+let include-args = select p.call as call, p.file as file, p.node as node from args as p join includes as f on p.call = f.call;
+let tokens = select a.call as call, a.file as file, e.child as node, e.ordinal as pos from include-args as a join children as e on a.node = e.parent;
+let direct = select d.call as call, d.file as file, d.node as node, d.pos as pos, t.kind as kind, t.text as text from tokens as d join tree as t on d.node = t.id;
+let paired = select m.path as path from modules as m join direct as d on m.path = d.file where glob_any(d.text, concat("?../../../tests/fixtures/relations/", m.relation, "/expected.rs?"));
+let unpaired = antijoin(left=modules, right=paired, left-on=["path"], right-on=["path"]);
+let problems = union(left=missing, right=unpaired);
+emit problems subject "path" key("path");
+'''
+
+[diagnostic]
+primary = "path"
+message = "This relation module must include its own provider’s expected rows."
+help = "Include ../../../tests/fixtures/relations/<relation>/expected.rs with the same relation name as this module."
+
+[given]
+include = ["**/src/fixtures/relations/*.rs", "**/tests/fixtures/relations/*/expected.rs"]
+
+[[scenarios]]
+id = "local-oracle"
+scenario = "The unit registry imports one of the two integration oracles."
+given.files.'providers/a/src/fixtures/relations/comment.rs' = 'include!("../../../tests/fixtures/relations/comment/expected.rs");'
+given.files.'providers/a/tests/fixtures/relations/comment/expected.rs' = 'fn expected() {}'
+given.files.'providers/a/tests/fixtures/relations/entry/expected.rs' = 'fn expected() {}'
+
+[[scenarios]]
+id = "another-provider"
+scenario = "Another provider's rows cannot back a local fixture."
+given.files.'providers/a/src/fixtures/relations/comment.rs' = 'fn expected() {}'
+given.files.'providers/b/tests/fixtures/relations/comment/expected.rs' = 'fn expected() {}'
+then.findings = [{ path = "providers/a/src/fixtures/relations/comment.rs" }]
+
+[[scenarios]]
+id = "unrelated-helper"
+scenario = "A helper cannot borrow another relation's fixture."
+given.files.'a/src/fixtures/relations/helper.rs' = 'fn setup() {}'
+given.files.'a/tests/fixtures/relations/comment/expected.rs' = 'fn expected() {}'
+then.findings = [{ path = "a/src/fixtures/relations/helper.rs" }]
+
+[[scenarios]]
+id = "wrong-oracle"
+scenario = "A matching path is insufficient when the module imports a different relation."
+given.files.'a/src/fixtures/relations/comment.rs' = 'include!("../../../tests/fixtures/relations/entry/expected.rs");'
+given.files.'a/tests/fixtures/relations/comment/expected.rs' = 'fn expected() {}'
+given.files.'a/tests/fixtures/relations/entry/expected.rs' = 'fn expected() {}'
+then.findings = [{ path = "a/src/fixtures/relations/comment.rs" }]

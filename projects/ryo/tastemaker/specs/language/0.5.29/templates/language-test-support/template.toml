@@ -1,8 +1,18 @@
-description = "The provider's shared test runner for the three closed integration targets."
+description = "The provider's shared runner for its integration proofs."
 why = "The allocation, conformance and route targets delegate to provider-owned support. Selected components use the replay suite. Supply the measurements, fixture checks and frozen route comparison here."
 content = '''
 //! The provider's integration checks.
 
+{% if scaffold | default(false) %}
+mod allocation;
+mod conformance;
+mod contract;
+mod numbered;
+mod points;
+pub(crate) mod relations;
+mod routes;
+mod tables_fake;
+{% endif %}
 pub(crate) mod replay;
 
 pub(crate) struct ManifestDir(pub(crate) &'static str);
@@ -12,6 +22,8 @@ pub(crate) fn run(check: &str, root: ManifestDir) -> Result<(), String> {
     match check {
         "allocation" => compile_error!("TM: compare parser and provider allocation on the same pinned input"),
         "conformance" => compile_error!("TM: check vocabulary, relation and project fixtures against the provider"),
+        "numbered" => compile_error!("TM: verify the provider lends the numbered visit"),
+        "points" => compile_error!("TM: verify instrumentation point pairs and counts"),
         "replay" => replay::run(root.0).map_err(|error| error.to_string()),
         "routes" => compile_error!("TM: compare each provider route with frozen row digests"),
         _ => Err(format!("unknown provider check {check}")),

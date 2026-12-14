@@ -1,0 +1,26 @@
+description = "A provider test module for one proof or shared fixture contract."
+why = "The provider spec names each role at its exact path. The scaffold records that role and requires an implementation before the tests can compile."
+content = '''
+//! {{ purpose }}
+{% if scaffold | default(false) %}
+compile_error!("TM: {{ purpose }}");
+{% endif %}
+'''
+
+[params]
+purpose = { type = "string", description = "The test or fixture responsibility assigned by the spec." }
+
+[given]
+file = "tests/support/points.rs"
+params = { purpose = "Check the provider instrumentation points." }
+
+[[scenarios]]
+id = "proof"
+scenario = "The provider implements its own check."
+given.files.'tests/support/points.rs' = 'pub fn points() { assert_eq!(observed(), expected()); }'
+
+[[scenarios]]
+id = "missing"
+scenario = "An unrelated file cannot supply a required proof."
+given.files.'tests/support/misc.rs' = 'pub fn points() {}'
+then.findings = [{ rule = "#count", path = "tastemaker.toml" }]
