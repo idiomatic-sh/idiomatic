@@ -2,7 +2,7 @@
 //! calls and the arguments it passes; any other decorator has the unknown value of a dynamic decorator.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::model_view::types::PythonWalk;
+use crate::types::PythonWalk;
 
 use crate::domain::unresolved_names::interface::UnresolvedNames as _;
 use crate::domain::unresolved_names::service::UnresolvedNamesService;
@@ -39,11 +39,11 @@ impl<
     I: ryo_language::Instruments,
     G: crate::domain::node::interface::NodeServicePort,
     W: crate::domain::name_facts::interface::WriteNameFacts,
-> crate::domain::model_view::interface::PythonFill<I> for DecoratesItem<I, G, W>
+> crate::domain::model_view::interface::PythonFill<PythonWalk<I>> for DecoratesItem<I, G, W>
 {
     type Relation = ryo_language::Decorates;
     ryo_language::fills! {
-        bound DecoratesItem, self, kit = &self.instruments;
+        method DecoratesItem, self, kit = &self.instruments;
         fn fill(
             file: &mut <PythonWalk<I> as ryo_language::Fillers>::File<'_>,
             words: &mut ryo_language::Dictionary<I>,

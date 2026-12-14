@@ -137,18 +137,6 @@ pub trait Fillers: Send + Sync + 'static {
     /// Recorder bound to the worker that owns the relation readers.
     fn instruments(&self) -> &Self::Instruments;
 
-    /// Bind this worker's readers to the borrowed model without accepting another recorder.
-    fn file_source<'a, 'f>(
-        &'a self,
-        file: &'a mut Self::File<'f>,
-    ) -> impl FactSource<Instruments = Self::Instruments> + 'a
-    where
-        Self: Sized,
-        'f: 'a,
-    {
-        super::factory::new(self, file)
-    }
-
     /// Language's per-file state lent for the duration of a file visit.
     type File<'f>: Send
     where

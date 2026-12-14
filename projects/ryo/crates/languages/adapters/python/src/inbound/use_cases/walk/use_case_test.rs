@@ -610,7 +610,7 @@ fn check_non_eager_completeness() -> Result<Value, Failure> {
         ) where
             W: 'file,
         {
-            let facts = ryo_language::Fillers::file_source(self.1, file.model);
+            let facts = ryo_language::connection::factory::new(self.1, file.model);
             self.0 = Some(facts.fills_are_complete());
         }
     }

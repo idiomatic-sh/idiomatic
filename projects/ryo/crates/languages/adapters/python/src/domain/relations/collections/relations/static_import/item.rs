@@ -4,7 +4,7 @@
 
 use crate::domain::model_view::interface::BuildModel as _;
 
-use crate::domain::model_view::types::PythonWalk;
+use crate::types::PythonWalk;
 
 use crate::domain::unresolved_names::interface::UnresolvedNames as _;
 use crate::domain::unresolved_names::service::UnresolvedNamesService;
@@ -43,11 +43,11 @@ impl<
     I: ryo_language::Instruments,
     G: crate::domain::node::interface::NodeServicePort,
     W: crate::domain::name_facts::interface::WriteNameFacts,
-> crate::domain::model_view::interface::PythonFill<I> for StaticImportItem<I, G, W>
+> crate::domain::model_view::interface::PythonFill<PythonWalk<I>> for StaticImportItem<I, G, W>
 {
     type Relation = ryo_language::StaticImport;
     ryo_language::fills! {
-        bound StaticImportItem, self, kit = &self.instruments;
+        method StaticImportItem, self, kit = &self.instruments;
         fn fill(
             file: &mut <PythonWalk<I> as ryo_language::Fillers>::File<'_>,
             words: &mut ryo_language::Dictionary<I>,

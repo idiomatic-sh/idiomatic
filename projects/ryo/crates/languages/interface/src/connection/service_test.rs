@@ -180,7 +180,7 @@ compact_methods! {
     fn verify_render_outcomes() {
         let (mut state, mut words, context) = (MockState::new(0_u32), DictionaryFactory::new(Off).layer(&FrozenDictionary::default()), RenderContext::from("expr".to_owned()));
         let selected = MockWalk(Off);
-        let mut source = selected.file_source(&mut state);
+        let mut source = crate::connection::factory::new(&selected, &mut state);
         let mut render = |node: u32| source.render(RenderRequest { node: Position::from(node), context: &context }, &mut words);
         assert!(matches!(render(0_u32), Ok(RenderOutcome::Rendered(_))), "rendered");
         assert!(matches!(render(1_u32), Ok(RenderOutcome::NotApplicable)), "na");
@@ -195,7 +195,7 @@ compact_methods! {
         let prepared = store.prepare(&token_link_shape());
         let (mut state, mut words) = (MockState::new(7_u32), DictionaryFactory::new(Off).layer(&FrozenDictionary::default()));
         let selected = MockWalk(Off);
-        let mut source = selected.file_source(&mut state);
+        let mut source = crate::connection::factory::new(&selected, &mut state);
         for demand in demands {
             probe.reset();
             let mut sink = store.write_filled(&prepared);
@@ -220,7 +220,7 @@ compact_methods! {
         let storage = instrumentation::recording::Recorder::default();
         let (mut state, mut words) = (MockState::new(4_u32), DictionaryFactory::new(storage.clone()).layer(&FrozenDictionary::default()));
         let selected = MockWalk(kit.clone());
-        let mut source = selected.file_source(&mut state);
+        let mut source = crate::connection::factory::new(&selected, &mut state);
         let mut expect = |rel: Relation, demand: &Demand, want: (FactAnswer, usize)| {
             let mut sink = store.write_filled(&prepared);
             let answer = source.fill(rel, demand, &mut words, &mut sink);
@@ -273,7 +273,7 @@ compact_methods! {
         let mut named_words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
         let mut run_named = |mock: &mut MockState| {
             let selected = MockWalk(Off);
-            let mut source = selected.file_source(mock);
+            let mut source = crate::connection::factory::new(&selected, mock);
             let (mut sink_a, mut sink_b) = (store.write_filled(&prepared), store.write_filled(&prepared));
             let req = NamedRequest { relations: &[&SCHEMA_A, &SCHEMA_B], words: &mut named_words };
             source.named(req, &mut [&mut sink_a, &mut sink_b])
@@ -288,7 +288,7 @@ compact_methods! {
         let mut file = ();
         let mut unsupported_words=DictionaryFactory::new(kit.clone()).layer(&FrozenDictionary::default());
         let selected = UnrenderedWalk(kit.clone());
-        let mut unsupported = selected.file_source(&mut file);
+        let mut unsupported = crate::connection::factory::new(&selected, &mut file);
         let mut sink = store.write_filled(&prepared);
         let request = NamedRequest { relations: &[&SCHEMA_A, &SCHEMA_B], words: &mut unsupported_words };
         assert_eq!(unsupported.named(request, &mut [&mut sink]), vec![Err(WalkError::Unsupported), Err(WalkError::Unsupported)]);
@@ -513,7 +513,7 @@ fn unsupported_renderer_returns_canonical_unrendered_outcome() {
     let mut state = ();
     let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let selected = UnrenderedWalk(Off);
-    let mut source = selected.file_source(&mut state);
+    let mut source = crate::connection::factory::new(&selected, &mut state);
     let context = RenderContext::from("expr".to_owned());
     let outcome = source
         .render(
@@ -550,12 +550,12 @@ fn note_dispatch_preserves_an_existing_prefix_and_forwards_the_source_once() {
     let mut output = Bytes::from(b"kept:".to_vec());
     let mut empty = ();
     let unrendered = UnrenderedWalk(Off);
-    let mut absent = unrendered.file_source(&mut empty);
+    let mut absent = crate::connection::factory::new(&unrendered, &mut empty);
     absent.notes(finished, bytes, &mut output);
     assert_eq!(output, Bytes::from(b"kept:".to_vec()));
     let mut state = MockState::new(7);
     let selected = MockWalk(Off);
-    let mut source = selected.file_source(&mut state);
+    let mut source = crate::connection::factory::new(&selected, &mut state);
     source.notes(finished, bytes, &mut output);
     assert_eq!(output, Bytes::from(b"kept:hello".to_vec()));
 }

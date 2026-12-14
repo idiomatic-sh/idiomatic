@@ -579,7 +579,7 @@ The [shared catalog contract](../../../../projects/ryo/crates/languages/interfac
 
 ```rust
 // The visitor already owns a borrow of the selected worker.
-let mut facts = self.provider.file_source(model);
+let mut facts = crate::connection::factory::new(self.provider, model);
 let answer = facts.fill(relation, demand, words, out);
 
 // Inside the worker's catalog method, a reader retained at construction streams rows.

@@ -5,13 +5,13 @@
 use crate::domain::model::types::TextBuffer;
 use crate::domain::model_lexical::interface::ModelLexical as _;
 use crate::domain::model_lexical::service::ModelLexicalService;
-use crate::domain::model_view::types::PythonWalk;
 use crate::domain::name_facts::interface::NameFacts as _;
 use crate::domain::name_facts::service::NameFactsService;
 use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::unresolved_names::interface::UnresolvedNames as _;
 use crate::domain::unresolved_names::service::UnresolvedNamesService;
+use crate::types::PythonWalk;
 
 use crate::domain::node::types::{Numbered, SyntaxFile};
 

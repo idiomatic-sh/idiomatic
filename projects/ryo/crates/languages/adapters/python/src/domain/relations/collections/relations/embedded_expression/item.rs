@@ -1,7 +1,7 @@
 //! Parsed annotation expressions retain their host, context, and physical mapping.
-use crate::domain::model_view::types::PythonWalk;
 use crate::domain::semantic_syntax::interface::{SemanticSyntax as _, WriteSemanticSyntax as _};
 use crate::domain::semantic_syntax::service::SemanticSyntaxService;
+use crate::types::PythonWalk;
 
 /// Reads each enabled annotation expression once, from the native module root. It reads what completion adds, so it is
 /// `expanded`: a request that wants it has the annotations expanded. Expanded elements hold no module, so it still reads once.

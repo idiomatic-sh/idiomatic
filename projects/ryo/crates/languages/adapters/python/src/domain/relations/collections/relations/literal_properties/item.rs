@@ -1,6 +1,6 @@
 //! Emit optional primitive-literal properties from parser-owned payloads.
 
-use crate::domain::model_view::types::PythonWalk;
+use crate::types::PythonWalk;
 
 /// The optional Python primitive-literal reader.
 pub(crate) struct LiteralPropertiesItem<I, W> {
@@ -21,11 +21,12 @@ impl<I, W> LiteralPropertiesItem<I, W> {
 }
 
 impl<I: ryo_language::Instruments, W: crate::domain::literal_facts::interface::WriteLiteralFacts>
-    crate::domain::model_view::interface::PythonFill<I> for LiteralPropertiesItem<I, W>
+    crate::domain::model_view::interface::PythonFill<PythonWalk<I>>
+    for LiteralPropertiesItem<I, W>
 {
     type Relation = ryo_language::LiteralProperties;
     ryo_language::fills! {
-        bound LiteralPropertiesItem, self, kit = &self.instruments;
+        method LiteralPropertiesItem, self, kit = &self.instruments;
         fn fill(
             file: &mut <PythonWalk<I> as ryo_language::Fillers>::File<'_>,
             words: &mut ryo_language::Dictionary<I>,

@@ -1,6 +1,6 @@
 //! The `syntax_error` relation of the language: every diagnostic of the parser, kept beside the recovered tree.
 
-use crate::domain::model_view::types::PythonWalk;
+use crate::types::PythonWalk;
 use ryo_language::{DiagnosticRows as _, DiagnosticRowsService};
 
 /// Reads the `syntax-error` rows of one Python file from its syntax tree.

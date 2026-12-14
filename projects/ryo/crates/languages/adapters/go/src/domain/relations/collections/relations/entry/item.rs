@@ -39,7 +39,7 @@ impl<I: ryo_language::Instruments, R: GoNames + Send + Sync + 'static> FillItem<
 {
     type Relation = Entry;
     ryo_language::fills! {
-        bound EntryItem, self, kit = &self.instruments;
+        method EntryItem, self, kit = &self.instruments;
         fn fill(
             file: &mut crate::domain::file_view::types::GoFile<'_, I>,
             words: &mut ryo_language::Dictionary<I>,

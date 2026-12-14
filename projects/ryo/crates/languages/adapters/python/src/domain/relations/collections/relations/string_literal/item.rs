@@ -4,7 +4,7 @@
 
 use crate::domain::model_view::interface::BuildModel as _;
 use crate::domain::model_view::types::ModelPart;
-use crate::domain::model_view::types::PythonWalk;
+use crate::types::PythonWalk;
 
 /// Reads the `string-literal` rows of one Python file from its syntax tree.
 pub(crate) struct StringLiteralItem<I, W> {
@@ -25,11 +25,11 @@ impl<I, W> StringLiteralItem<I, W> {
 }
 
 impl<I: ryo_language::Instruments, W: crate::domain::literal_facts::interface::WriteLiteralFacts>
-    crate::domain::model_view::interface::PythonFill<I> for StringLiteralItem<I, W>
+    crate::domain::model_view::interface::PythonFill<PythonWalk<I>> for StringLiteralItem<I, W>
 {
     type Relation = ryo_language::StringLiteral;
     ryo_language::fills! {
-        bound StringLiteralItem, self, kit = &self.instruments;
+        method StringLiteralItem, self, kit = &self.instruments;
         fn fill(
             file: &mut <PythonWalk<I> as ryo_language::Fillers>::File<'_>,
             words: &mut ryo_language::Dictionary<I>,

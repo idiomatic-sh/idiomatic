@@ -78,7 +78,7 @@ impl<
     ) where
         W: 'file,
     {
-        let mut facts = ryo_language::Fillers::file_source(self.worker, file.model);
+        let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
         let mut words = self
             .dictionaries
             .layer(&ryo_language::FrozenDictionary::default());

@@ -168,7 +168,7 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
     ) where
         W: 'file,
     {
-        let mut facts = ryo_language::Fillers::file_source(self.1, file.model);
+        let mut facts = ryo_language::connection::factory::new(self.1, file.model);
         facts.notes(file.tree, file.request.source, self.0);
     }
 }

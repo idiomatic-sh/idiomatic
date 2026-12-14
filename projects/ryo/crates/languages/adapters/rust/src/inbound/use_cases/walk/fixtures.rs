@@ -180,7 +180,7 @@ impl<I: Instruments, W: ryo_language::Fillers<Instruments = I>>
     ) where
         W: 'file,
     {
-        let mut facts = ryo_language::Fillers::file_source(self.worker, file.model);
+        let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
         let mut sink = ColumnSink::default();
         let answer = facts.fill(self.relation, &self.demand, &mut self.words, &mut sink);
         self.answer = Some(answer);
@@ -267,7 +267,7 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
     ) where
         W: 'file,
     {
-        let mut facts = ryo_language::Fillers::file_source(self.worker, file.model);
+        let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
         let mut words = ryo_language::Dictionaries::layer(
             &ryo_language::DictionaryFactory::new(QuietKit),
             &ryo_language::FrozenDictionary::default(),

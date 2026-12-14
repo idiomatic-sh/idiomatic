@@ -2,7 +2,7 @@
 
 use crate::domain::binding_facts::interface::WriteBindingFacts as _;
 use crate::domain::keyed_rows::interface::KeyedRows as _;
-use crate::domain::model_view::types::PythonWalk;
+use crate::types::PythonWalk;
 
 /// Reads the `binding_shadow` rows of one Python file from its syntax tree.
 pub(crate) struct BindingShadowItem<I>(core::marker::PhantomData<I>);

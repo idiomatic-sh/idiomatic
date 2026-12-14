@@ -85,7 +85,7 @@ where
             model,
         } = file;
         let source = request.source;
-        let mut facts = self.provider.file_source(model);
+        let mut facts = crate::connection::factory::new(self.provider, model);
         let completeness = facts.completeness();
         let count = usize::from(tree.element_count());
         self.state.elements = CountAmount::from(u64::try_from(count).unwrap_or(u64::MAX));

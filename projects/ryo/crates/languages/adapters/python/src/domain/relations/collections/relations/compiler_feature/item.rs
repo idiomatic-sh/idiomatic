@@ -1,7 +1,7 @@
 //! Project the frontend-owned module flag; no linter visitation or source-order snapshots.
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
-use crate::domain::model_view::types::PythonWalk;
+use crate::types::PythonWalk;
 
 use crate::domain::syntax::constants::{
     MODULE_FUTURE_ANNOTATIONS, MODULE_FUTURE_ANNOTATIONS_DISABLED,

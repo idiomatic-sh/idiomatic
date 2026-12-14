@@ -3,7 +3,7 @@
 
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
-use crate::domain::model_view::types::PythonWalk;
+use crate::types::PythonWalk;
 
 use crate::domain::node::types::Numbered;
 use crate::domain::nodes::types::Node;
@@ -36,11 +36,11 @@ impl<
     I: ryo_language::Instruments,
     G: crate::domain::node::interface::NodeServicePort,
     W: crate::domain::name_facts::interface::WriteNameFacts,
-> crate::domain::model_view::interface::PythonFill<I> for ParameterItem<I, G, W>
+> crate::domain::model_view::interface::PythonFill<PythonWalk<I>> for ParameterItem<I, G, W>
 {
     type Relation = ryo_language::Parameter;
     ryo_language::fills! {
-        bound ParameterItem, self, kit = &self.instruments;
+        method ParameterItem, self, kit = &self.instruments;
         fn fill(
             file: &mut <PythonWalk<I> as ryo_language::Fillers>::File<'_>,
             words: &mut ryo_language::Dictionary<I>,

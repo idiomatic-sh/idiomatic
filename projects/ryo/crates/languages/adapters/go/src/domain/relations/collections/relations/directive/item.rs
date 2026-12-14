@@ -24,7 +24,7 @@ impl<I> DirectiveItem<I> {
 impl<I: ryo_language::Instruments> FillItem<I> for DirectiveItem<I> {
     type Relation = Directive;
     ryo_language::fills! {
-        bound DirectiveItem, self, kit = &self.instruments;
+        method DirectiveItem, self, kit = &self.instruments;
         fn fill(
             file: &mut crate::domain::file_view::types::GoFile<'_, I>,
             words: &mut ryo_language::Dictionary<I>,

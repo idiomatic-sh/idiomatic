@@ -30,7 +30,7 @@ impl<I: ryo_language::Instruments, R: Definitions + Send + Sync + 'static> FillI
 {
     type Relation = Annotates;
     ryo_language::fills! {
-        bound AnnotatesItem, self, kit = &self.instruments;
+        method AnnotatesItem, self, kit = &self.instruments;
         fn fill(
             file: &mut crate::domain::file_view::types::GoFile<'_, I>,
             words: &mut ryo_language::Dictionary<I>,

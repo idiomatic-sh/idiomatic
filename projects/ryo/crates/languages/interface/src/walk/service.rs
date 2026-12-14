@@ -60,7 +60,7 @@ impl<'i, I: instrumentation::Instruments> FillKeyService<'i, I> {
 #[macro_export]
 macro_rules! fills {
     (
-        bound $item:ident, $this:ident, $worker:ident = $selected:expr;
+        method $item:ident, $this:ident, $worker:ident = $selected:expr;
         fn $method:ident($( $arg:ident: $ty:ty ),* $(,)?) $body:block
     ) => {
         fn $method(&$this, $( $arg: $ty ),*) {

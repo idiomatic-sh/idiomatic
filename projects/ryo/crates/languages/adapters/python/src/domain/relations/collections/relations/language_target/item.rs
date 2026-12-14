@@ -1,6 +1,6 @@
 //! Write the configured Python target independently of syntax recovery.
 
-use crate::domain::model_view::types::PythonWalk;
+use crate::types::PythonWalk;
 
 /// Reads the parser target configured for the current source.
 pub(crate) struct LanguageTargetItem<I>(core::marker::PhantomData<I>);

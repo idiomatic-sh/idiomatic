@@ -1,5 +1,5 @@
 //! Positive, platform-independent standard-library membership for real imports.
-use crate::domain::model_view::types::PythonWalk;
+use crate::types::PythonWalk;
 
 /// Reads only requested import aliases; membership is attached to the current
 /// file model's configured Python target, not the process running the worker.
@@ -23,11 +23,12 @@ impl<I, W> StandardLibraryImportItem<I, W> {
 impl<
     I: ryo_language::Instruments,
     W: crate::domain::standard_library::interface::WriteStandardLibrary,
-> crate::domain::model_view::interface::PythonFill<I> for StandardLibraryImportItem<I, W>
+> crate::domain::model_view::interface::PythonFill<PythonWalk<I>>
+    for StandardLibraryImportItem<I, W>
 {
     type Relation = ryo_language::StandardLibraryImport;
     ryo_language::fills! {
-        bound StandardLibraryImportItem, self, kit = &self.instruments;
+        method StandardLibraryImportItem, self, kit = &self.instruments;
         fn fill(
             file: &mut <PythonWalk<I> as ryo_language::Fillers>::File<'_>,
             words: &mut ryo_language::Dictionary<I>,

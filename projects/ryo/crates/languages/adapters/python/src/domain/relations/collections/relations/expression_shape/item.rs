@@ -7,12 +7,12 @@ use crate::domain::expression_shapes::interface::{
     ExpressionShapes as _, WriteExpressionShapes as _,
 };
 use crate::domain::expression_shapes::service::ExpressionShapesService;
-use crate::domain::model_view::types::PythonWalk;
 use crate::domain::node::interface::NodeIndexServicePort as _;
 use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::relations::types::PythonFile;
 use crate::domain::shape_facts::interface::ShapeFacts as _;
+use crate::types::PythonWalk;
 
 use crate::domain::expression_shapes::constants::INCOMPLETE;
 use crate::domain::shape_facts::types::ShapeBuild;

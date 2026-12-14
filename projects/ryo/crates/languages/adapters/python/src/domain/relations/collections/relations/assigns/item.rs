@@ -10,8 +10,8 @@ use crate::domain::node::interface::ExpressionChildren as _;
 use crate::domain::nodes::types::Node;
 use ryo_language::TreeRead as _;
 
-use crate::domain::model_view::types::PythonWalk;
 use crate::domain::syntax::types::Kind;
+use crate::types::PythonWalk;
 
 use crate::domain::literal_facts::types::StringValue;
 
@@ -36,11 +36,11 @@ impl<I, G> AssignsItem<I, G> {
 }
 
 impl<I: ryo_language::Instruments, G: crate::domain::node::interface::NodeServicePort>
-    crate::domain::model_view::interface::PythonFill<I> for AssignsItem<I, G>
+    crate::domain::model_view::interface::PythonFill<PythonWalk<I>> for AssignsItem<I, G>
 {
     type Relation = ryo_language::Assigns;
     ryo_language::fills! {
-        bound AssignsItem, self, kit = &self.instruments;
+        method AssignsItem, self, kit = &self.instruments;
         fn fill(
             file: &mut <PythonWalk<I> as ryo_language::Fillers>::File<'_>,
             _words: &mut ryo_language::Dictionary<I>,

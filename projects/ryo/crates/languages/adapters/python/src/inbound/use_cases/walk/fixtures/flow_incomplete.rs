@@ -85,7 +85,7 @@ pub(in super::super) fn check_flow_incomplete_partial() -> String {
         );
         let reader =
             crate::factory::direct_walk(QuietKit, crate::domain::node::service::NodeService);
-        let mut fact_source = ryo_language::Fillers::file_source(&reader, &mut file);
+        let mut fact_source = ryo_language::connection::factory::new(&reader, &mut file);
         if fact_source.fills_are_complete() != FillCompleteness::Complete {
             issues.push(
                 "FactSource::fills_are_complete must ignore FlowState::Incomplete".to_owned(),

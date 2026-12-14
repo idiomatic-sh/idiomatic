@@ -49,7 +49,7 @@ impl<I: ryo_language::Instruments, R: GoNames + Send + Sync + 'static> FillItem<
 {
     type Relation = Inherits;
     ryo_language::fills! {
-        bound InheritsItem, self, kit = &self.instruments;
+        method InheritsItem, self, kit = &self.instruments;
         fn fill(
             file: &mut crate::domain::file_view::types::GoFile<'_, I>,
             words: &mut ryo_language::Dictionary<I>,

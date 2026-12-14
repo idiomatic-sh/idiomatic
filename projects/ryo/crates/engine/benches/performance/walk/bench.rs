@@ -227,7 +227,7 @@ pub(crate) fn fill_token_links(
 ) -> Result<TestTable, ReplayError> {
     let mut state = WalkFile(file, links, None, &[]);
     let selected = ScanWalk((), Off);
-    let mut source = selected.file_source(&mut state);
+    let mut source = ryo_language::connection::factory::new(&selected, &mut state);
     let demand = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0)])));
     let mut sink = store.write_filled(shape);
     let _answer = source.fill(Relation::TokenLink, &demand, dict, &mut sink);
@@ -248,7 +248,7 @@ pub(crate) fn fill_functions(
 ) -> Result<TestTable, ReplayError> {
     let mut state = WalkFile(file, &[], tree, source_bytes);
     let selected = ScanWalk((), Off);
-    let mut source = selected.file_source(&mut state);
+    let mut source = ryo_language::connection::factory::new(&selected, &mut state);
     let demand = Demand::Columns(ColumnSet(Box::new([
         ColumnNumber::from(0),
         ColumnNumber::from(1),

@@ -2,7 +2,7 @@
 
 use crate::domain::model_view::interface::BuildModel as _;
 use crate::domain::model_view::types::ModelPart;
-use crate::domain::model_view::types::PythonWalk;
+use crate::types::PythonWalk;
 
 /// Optional reader for original byte-string occurrences.
 pub(crate) struct BytesLiteralItem<I, W> {
@@ -23,11 +23,11 @@ impl<I, W> BytesLiteralItem<I, W> {
 }
 
 impl<I: ryo_language::Instruments, W: crate::domain::literal_facts::interface::WriteLiteralFacts>
-    crate::domain::model_view::interface::PythonFill<I> for BytesLiteralItem<I, W>
+    crate::domain::model_view::interface::PythonFill<PythonWalk<I>> for BytesLiteralItem<I, W>
 {
     type Relation = ryo_language::BytesLiteral;
     ryo_language::fills! {
-        bound BytesLiteralItem, self, kit = &self.instruments;
+        method BytesLiteralItem, self, kit = &self.instruments;
         fn fill(
             file: &mut <PythonWalk<I> as ryo_language::Fillers>::File<'_>,
             words: &mut ryo_language::Dictionary<I>,

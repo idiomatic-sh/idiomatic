@@ -1,7 +1,7 @@
 //! Read one terminal outcome for every visible function definition.
 use super::constants::INCOMPLETE;
-use crate::domain::model_view::types::PythonWalk;
 use crate::domain::terminal_facts::interface::TerminalFacts as _;
+use crate::types::PythonWalk;
 
 /// Reads one terminal outcome for each visible function.
 pub(crate) struct FunctionTerminalItem<I>(core::marker::PhantomData<I>);

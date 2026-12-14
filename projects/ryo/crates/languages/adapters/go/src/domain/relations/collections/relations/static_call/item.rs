@@ -30,7 +30,7 @@ impl<I: ryo_language::Instruments, R: WriteNames + Send + Sync + 'static> FillIt
 {
     type Relation = StaticCall;
     ryo_language::fills! {
-        bound StaticCallItem, self, kit = &self.instruments;
+        method StaticCallItem, self, kit = &self.instruments;
         fn fill(
             file: &mut crate::domain::file_view::types::GoFile<'_, I>,
             words: &mut ryo_language::Dictionary<I>,

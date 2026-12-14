@@ -27,7 +27,7 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
     ) where
         W: 'file,
     {
-        let mut facts = ryo_language::Fillers::file_source(self.worker, file.model);
+        let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
         let demand = whole_demand(self.relation);
         self.answer = Some(facts.fill(
             self.relation,

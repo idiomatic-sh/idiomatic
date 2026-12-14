@@ -19,7 +19,7 @@ impl<I> SyntaxErrorItem<I> {
 impl<I: ryo_language::Instruments> FillItem<I> for SyntaxErrorItem<I> {
     type Relation = SyntaxError;
     ryo_language::fills! {
-        bound SyntaxErrorItem, self, kit = &self.instruments;
+        method SyntaxErrorItem, self, kit = &self.instruments;
         fn fill(
             file: &mut crate::domain::file_view::types::GoFile<'_, I>,
             words: &mut ryo_language::Dictionary<I>,

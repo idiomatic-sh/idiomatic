@@ -3,10 +3,10 @@ use super::constants::TOKEN_LINK_INCOMPLETE;
 use crate::domain::layout_facts::interface::LayoutFacts as _;
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
-use crate::domain::model_view::types::PythonWalk;
 use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::relations::types::PythonFile;
+use crate::types::PythonWalk;
 
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::model_view::types::PartState;

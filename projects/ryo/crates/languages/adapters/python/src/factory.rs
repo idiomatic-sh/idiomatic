@@ -150,12 +150,12 @@ where
 pub(crate) fn direct_walk<I>(
     instruments: I,
     nodes: <PythonSemantics as SemanticProvider<I>>::Nodes,
-) -> crate::domain::model_view::types::PythonWalk<I>
+) -> crate::types::PythonWalk<I>
 where
     I: Instruments,
 {
     let literals = LiteralWriter::new(nodes, instruments.clone());
-    crate::domain::model_view::types::PythonWalk {
+    crate::types::PythonWalk {
         nodes,
         annotates: AnnotatesItem::new(instruments.clone(), nodes),
         assigns: AssignsItem::new(instruments.clone(), nodes),

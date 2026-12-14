@@ -31,7 +31,7 @@ impl<I: ryo_language::Instruments, R: WriteResolutions + Send + Sync + 'static> 
 {
     type Relation = Resolves;
     ryo_language::fills! {
-        bound ResolvesItem, self, kit = &self.instruments;
+        method ResolvesItem, self, kit = &self.instruments;
         fn fill(
             file: &mut crate::domain::file_view::types::GoFile<'_, I>,
             words: &mut ryo_language::Dictionary<I>,

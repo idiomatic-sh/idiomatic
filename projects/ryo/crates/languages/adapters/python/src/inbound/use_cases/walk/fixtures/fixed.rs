@@ -47,7 +47,7 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
     ) where
         W: 'file,
     {
-        let mut facts = ryo_language::Fillers::file_source(self.worker, file.model);
+        let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
         let mut sink = ColumnSink::default();
         let demand = whole_demand(Relation::TokenLink);
         let answer = facts.fill(Relation::TokenLink, &demand, self.words, &mut sink);
@@ -146,7 +146,7 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
     ) where
         W: 'file,
     {
-        let mut facts = ryo_language::Fillers::file_source(self.worker, file.model);
+        let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
         for relation in CatalogService.all() {
             let demand = whole_demand(*relation);
             let mut sink = ColumnSink::default();

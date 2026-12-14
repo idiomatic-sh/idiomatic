@@ -31,7 +31,7 @@ impl<I: ryo_language::Instruments, R: WriteSignatures + Send + Sync + 'static> F
 {
     type Relation = Parameter;
     ryo_language::fills! {
-        bound ParameterItem, self, kit = &self.instruments;
+        method ParameterItem, self, kit = &self.instruments;
         fn fill(
             file: &mut crate::domain::file_view::types::GoFile<'_, I>,
             words: &mut ryo_language::Dictionary<I>,

@@ -107,7 +107,7 @@ pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, A, E> {
     /// Interpolation rows for the standard format grammar.
     pub(crate) fstrings: <PythonSemantics as SemanticProvider<I>>::FStrings,
     /// Readers shared by direct and lazy file views.
-    pub(crate) direct: crate::domain::model_view::types::PythonWalk<I>,
+    pub(crate) direct: crate::types::PythonWalk<I>,
     /// Binding writer for unkeyed demands.
     pub(crate) bindings: crate::domain::binding_facts::types::BindingWriter<I>,
     /// Lexical writer for unkeyed demands.

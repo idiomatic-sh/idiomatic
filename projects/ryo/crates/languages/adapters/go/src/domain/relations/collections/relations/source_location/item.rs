@@ -21,7 +21,7 @@ impl<I> SourceLocationItem<I> {
 impl<I: ryo_language::Instruments> FillItem<I> for SourceLocationItem<I> {
     type Relation = SourceLocation;
     ryo_language::fills! {
-        bound SourceLocationItem, self, kit = &self.instruments;
+        method SourceLocationItem, self, kit = &self.instruments;
         fn fill(
             file: &mut crate::domain::file_view::types::GoFile<'_, I>,
             _words: &mut ryo_language::Dictionary<I>,

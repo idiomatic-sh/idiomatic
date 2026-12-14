@@ -5,8 +5,8 @@ use crate::domain::node::interface::ExpressionChildren as _;
 
 use crate::domain::nodes::types::Node;
 
-use crate::domain::model_view::types::PythonWalk;
 use crate::domain::syntax::types::Kind;
+use crate::types::PythonWalk;
 
 use crate::domain::node::types::Numbered;
 
@@ -26,11 +26,11 @@ impl<I, G> AnnotatesItem<I, G> {
 }
 
 impl<I: ryo_language::Instruments, G: crate::domain::node::interface::NodeServicePort>
-    crate::domain::model_view::interface::PythonFill<I> for AnnotatesItem<I, G>
+    crate::domain::model_view::interface::PythonFill<PythonWalk<I>> for AnnotatesItem<I, G>
 {
     type Relation = ryo_language::Annotates;
     ryo_language::fills! {
-        bound AnnotatesItem, self, kit = &self.instruments;
+        method AnnotatesItem, self, kit = &self.instruments;
         fn fill(
             file: &mut <PythonWalk<I> as ryo_language::Fillers>::File<'_>,
             words: &mut ryo_language::Dictionary<I>,

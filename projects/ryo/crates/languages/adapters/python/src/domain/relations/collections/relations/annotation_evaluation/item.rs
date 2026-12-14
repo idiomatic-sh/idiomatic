@@ -5,7 +5,7 @@ use crate::domain::annotation_evaluation::interface::AnnotationEvaluation as _;
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
 
-use crate::domain::model_view::types::PythonWalk;
+use crate::types::PythonWalk;
 
 use crate::domain::relations::collections::relations::compiler_feature::item::feature_flag;
 use crate::domain::syntax::constants::MODULE_FUTURE_ANNOTATIONS;

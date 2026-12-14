@@ -7,12 +7,13 @@ use crate::domain::labels::interface::{Labels as _, OrderedFieldNames as _};
 use crate::domain::labels::service::LabelsService;
 use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::model_view::interface::{BuildModel, PythonFill as _, SemanticsAccess};
-use crate::domain::model_view::types::{ModelPart, ModelRead, ProviderWalk, PythonWalk};
+use crate::domain::model_view::types::{ModelPart, ModelRead, ProviderWalk};
 use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::node::types::{SyntaxFile, Wholeness};
 use crate::domain::relations::types::{PythonFile, PythonWalkFile};
 use crate::domain::rendering::interface::Rendering as _;
+use crate::types::PythonWalk;
 
 use crate::domain::standard_library::interface::StandardLibrary as _;
 use crate::domain::standard_library::service::StandardLibraryService;

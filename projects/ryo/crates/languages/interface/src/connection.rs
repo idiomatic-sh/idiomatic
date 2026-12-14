@@ -3,7 +3,7 @@
 pub mod concepts;
 pub mod constants;
 pub mod errors;
-pub(crate) mod factory;
+pub mod factory;
 pub mod interface;
 pub mod service;
 #[cfg(test)]

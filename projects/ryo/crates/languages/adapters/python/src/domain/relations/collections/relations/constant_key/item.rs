@@ -4,11 +4,11 @@ use crate::domain::key_facts::constants::STORAGE_REFUSED;
 use crate::domain::key_facts::interface::KeyFacts as _;
 use crate::domain::model::types::KeyClass;
 use crate::domain::model::types::KeyTableState;
-use crate::domain::model_view::types::PythonWalk;
 use crate::domain::node::interface::NodeIndexServicePort as _;
 use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::relations::types::PythonFile;
+use crate::types::PythonWalk;
 
 use crate::domain::key_facts::types::KeyBuild;
 use crate::domain::model_view::types::PartState;

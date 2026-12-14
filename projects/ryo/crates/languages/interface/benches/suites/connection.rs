@@ -328,7 +328,7 @@ where
             named_rows: file.links.len(),
         };
         let selected = ConnWalk(kit.clone());
-        let mut source = selected.file_source(&mut state);
+        let mut source = ryo_language::connection::factory::new(&selected, &mut state);
 
         let mut sink = store.write_filled(&link_shape);
         let answer = source.fill(Relation::TokenLink, &subset, &mut words, &mut sink);
@@ -527,7 +527,7 @@ pub(crate) fn fill_and_read(bencher: Bencher<'_, '_>, count: u32) {
         ryo_symbols::intern::service::clear(&mut words);
         ryo_symbols::intern::service::clear(&mut named_words);
         let selected = ConnWalk(Off);
-        let mut source = selected.file_source(&mut state);
+        let mut source = ryo_language::connection::factory::new(&selected, &mut state);
 
         let mut sink = store.write_filled(&link_shape);
         let _ans = source.fill(Relation::TokenLink, &subset, &mut words, &mut sink);
@@ -580,7 +580,7 @@ impl ReplayCase<RecordingKit> for FillReplay {
         let FillInput(file, words, demand, kit, store, shape) = state;
         let mut sink = store.write_filled(shape);
         let selected = ConnWalk(kit.clone());
-        let mut source = selected.file_source(file);
+        let mut source = ryo_language::connection::factory::new(&selected, file);
         let answer = source.fill(Relation::TokenLink, demand, words, &mut sink);
         (answer, store.filled(sink))
     }

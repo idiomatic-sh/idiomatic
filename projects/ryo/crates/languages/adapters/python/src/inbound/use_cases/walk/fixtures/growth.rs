@@ -38,7 +38,7 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
     ) where
         W: 'file,
     {
-        let mut facts = ryo_language::Fillers::file_source(self.worker, file.model);
+        let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
         self.elements = usize::from(file.tree.element_count());
         for &relation in CatalogService.all() {
             let demand = whole_demand(relation);

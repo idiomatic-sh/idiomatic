@@ -65,7 +65,7 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
     ) where
         W: 'file,
     {
-        let mut facts = ryo_language::Fillers::file_source(self.worker, file.model);
+        let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
         match self.asked {
             KeyCheck::Relation(relation) => {
                 let mut whole = ColumnSink::default();
@@ -179,11 +179,12 @@ pub(in super::super) fn check_keys(asked: KeyCheck) -> Result<String, WalkError>
 use crate::domain::model::interface::Model as _;
 use crate::domain::model::service::ModelService;
 use crate::domain::model::types::KeyTableState;
-use crate::domain::model_view::types::{Analysed, Built, FillBuffers, PythonWalk};
+use crate::domain::model_view::types::{Analysed, Built, FillBuffers};
 use crate::domain::node::types::{SyntaxFile, Wholeness};
 use crate::domain::relations::types::PythonFile;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
+use crate::types::PythonWalk;
 use ryo_language::{FileId, FrozenDictionary, Missing, NameText, PartialRows, SyntaxCompleteness};
 
 /// Dispatch through the real worker and keep every emitted column, including partial fills.
@@ -195,8 +196,8 @@ fn class_fill(
 ) -> (FactAnswer, ColumnSink) {
     let mut sink = ColumnSink::default();
     let reader = crate::factory::direct_walk(QuietKit, crate::domain::node::service::NodeService);
-    let answer =
-        ryo_language::Fillers::file_source(&reader, file).fill(relation, demand, words, &mut sink);
+    let answer = ryo_language::connection::factory::new(&reader, file)
+        .fill(relation, demand, words, &mut sink);
     (answer, sink)
 }
 

@@ -44,7 +44,7 @@ pub(crate) trait BuildModel {
 }
 
 /// A worker-bound relation on an indexed Python file.
-pub(crate) trait PythonFill<I: ryo_language::Instruments>
+pub(crate) trait PythonFill<W: ryo_language::Fillers>
 where
     ryo_language::CatalogMembership: From<[Self::Relation; 0]>,
 {
@@ -53,8 +53,8 @@ where
     /// Write all rows in source order.
     fn fill(
         &self,
-        file: &mut <super::types::PythonWalk<I> as ryo_language::Fillers>::File<'_>,
-        words: &mut ryo_language::Dictionary<I>,
+        file: &mut W::File<'_>,
+        words: &mut ryo_language::Dictionary<W::Instruments>,
         rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
     );
 }

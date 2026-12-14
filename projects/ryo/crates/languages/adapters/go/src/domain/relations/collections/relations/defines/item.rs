@@ -32,7 +32,7 @@ impl<I: ryo_language::Instruments, R: Definitions + Send + Sync + 'static> FillI
 {
     type Relation = Defines;
     ryo_language::fills! {
-        bound DefinesItem, self, kit = &self.instruments;
+        method DefinesItem, self, kit = &self.instruments;
         fn fill(
             file: &mut crate::domain::file_view::types::GoFile<'_, I>,
             words: &mut ryo_language::Dictionary<I>,
