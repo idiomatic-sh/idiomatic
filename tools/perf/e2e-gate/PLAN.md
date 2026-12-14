@@ -27,6 +27,18 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Publish project rows after validating the observation receipt · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [c91cee5fd](https://github.com/idiomatic-sh/idiomatic/commit/c91cee5fd) on [#941](https://github.com/idiomatic-sh/idiomatic/pull/941). LanguagePort::project accepts a typed ProjectFileRows output. CLI, SDK, workers, workflow doubles and benchmarks now use the same boundary. The underlying heterogeneous ProjectEngine and file reader paths still need work. |
+| Compatibility | Custom port implementers must use the typed output. Callers that need a custom sink drain it after success. The shared output is data, while sink selection belongs to the consumer. A first delivery can transfer the existing buffer. The append path preserves earlier rows and reuses sufficient capacity. Refusal and mismatched receipts leave the caller’s prior data intact. |
+| Measurement | Opus flagged delivery attribution and metadata lifetime. Both engine paths now validate before conversion, release temporary inputs first and measure conversion under cross_file.population.collect within the existing provider span. language.project.delivery now measures publication of a validated batch. Its old duration included the drain and cannot serve as an equivalent timing baseline for that point. The project benchmark includes the drain. |
+| Local | Asymptote passed workspace formatting, all-target Clippy and allocation checks on the combined source. The shared language crate passed 249 unit tests. The integrated operator baseline, component replays, wrong-answer audit, port contracts and collection contracts passed. A final test-only change moved Rust assertions into the checker body. Rust unit tests, formatting, Clippy and both contract checks were rerun. New checks cover prior output, failed publication, compact row counts, emission order and reuse. The four engine captures require two new collection calls each. The inventory retained 938 operations and 1,592 operation and capture pairs. The positive point checks increased from 3,676 to 3,680. No prior output obligation was lost. The new point needs a timing baseline. |
+| Allocation | The first draft raised the 256-row peak from 22,450 to 40,592 bytes. Each repeated row was paying for the widest variant. Storing a repeated leading relation at its native width returned the peak to 22,450 bytes. All 12 allocation checks held with the original limits. A relation change or partial report switches to ordered individual entries. This result covers the measured workloads only. |
+| Workspace | TM found 9,308 violations (12 net cleared since #941, 5,943 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 12 findings and added 0. Suppressions moved from 40 to 35. Six operation parameter findings, five forbidden suppressions and one exposed operation cleared. The patch removes 25 uses of dyn RowWriter. |
+| Remote | [#941](https://github.com/idiomatic-sh/idiomatic/actions/runs/49369743981) started CI. Verify this head separately. |
+
 ### Exercise Rust comments and diagnostics through the syntax service · 2026-12-14
 
 | Evidence | Result |
