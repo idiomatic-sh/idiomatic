@@ -27,6 +27,18 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Project input clocks · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | Based on [#910](https://github.com/idiomatic-sh/idiomatic/pull/910). The [selector](../../../projects/ryo/crates/languages/interface/src/project/concepts/inputs/service.rs) measures only the selected constructor. One recorder clone before the clock preserves the original handle for the constructor. Each port retains its original behavior and its own replay. |
+| Evidence | Both new [captures](../../../projects/ryo/crates/languages/interface/tests/fixtures/project_inputs) first matched their independent answers and failed three recording checks each without the production clocks. With the clocks present, each selector ran exactly once and matched its own entry. The downstream behavior still runs to verify the answer. Removing an expected output or changing it must fail. |
+| Review | Opus initially questioned whether the replay bypassed selection or relabeled a downstream clock. On review of the complete run methods, named-point selection and negative logs, it confirmed that both production calls run and only the requested point supplies the timing. |
+| Local | Language verification passed 246 unit tests, contracts, compile and allocation checks, 1,426 replay checks across 40 component and four workflow operations and 104 wrong-answer controls. Both focused replays matched their named point’s wall and thread CPU times exactly. Combined integration passed 882 library tests across 12 crates, 45 provider integration targets, 22 SDK tests, nine provider capture controls, the standalone workload runner and strict Clippy. The integration run of Asymptote covered format, Clippy, replay, audit, port, collection and allocation checks. All 12 allocation comparisons held. These are correctness results. They do not establish a performance gain. |
+| Workspace | [Source at 23d5e923a](https://github.com/idiomatic-sh/idiomatic/commit/23d5e923a) ran through the full workspace check. TM found 12,309 violations, down 1 from 12,310 on #910 and 2,942 from the original 15,251. Comparing rule, path, message and multiplicity cleared 1 findings and added 0. All 50 suppressions remain. |
+| Remote | GitHub passed the root jobs on [#909](https://github.com/idiomatic-sh/idiomatic/actions/runs/49308649681) and [#910](https://github.com/idiomatic-sh/idiomatic/actions/runs/49309002294), plus the Tastemaker and Asymptote jobs on #909. Both Ryo jobs are running. This branch requires its own remote result. |
+| Next | Start with the file-view and walked-value dependencies. On #908 the two construction rules reported 283 and 281 uses of FileViewService respectively, with overlapping call sites. Seven providers need 14 file-view and walked-service factories across 59 relation items. TM dry runs resolved all 14 missing factories and preserved the existing HTML and CSS comment reader factories. The item template already takes dependencies. Preserve the dispatcher signature and the worker and storage measurement split. HTML and CSS have a direct worker-to-item path. JSON, Markdown and TOML also carry a view in file data. Preserve lazy materialization while moving that collaborator to the owning service. TypeScript and Go need both worker and relation wiring. Rust already has a file-view factory. Python has no matching service. Prove the construction pattern against the reader and collection templates before migrating any provider. |
+
 ### Project entry collector · 2026-12-14
 
 | Evidence | Result |
