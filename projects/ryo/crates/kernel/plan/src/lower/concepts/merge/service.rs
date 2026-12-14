@@ -8,10 +8,7 @@ use crate::lower::concepts::bases::types::{
     LogicalEmitRecord, LogicalSubjectRecord, MergedNode, NodeCall, OwnedDeclaration, OwnedInput,
     ResolvedWorkerBase,
 };
-use crate::lower::concepts::canonical::interface::{
-    CanonicalServicePort, MergeKeyServicePort, ProjectionColumnsServicePort,
-    ScanConditionServicePort,
-};
+use crate::lower::concepts::canonical::interface::CanonicalServicePort;
 use crate::lower::concepts::cse::service::{ScanWidening, build_wrapper_projection};
 use crate::lower::concepts::cse::types::{
     RuleIndex, RuleStepKey, WidenPlan, WidenReuse, WidenedRuleMeta,
@@ -132,10 +129,7 @@ pub(super) struct MergeService<'i, C, O, I, N> {
 
 impl<'i, C: Catalog, O: OperatorCatalog, I: Instruments, N> MergeService<'i, C, O, I, N>
 where
-    N: CanonicalServicePort
-        + MergeKeyServicePort
-        + ProjectionColumnsServicePort
-        + ScanConditionServicePort,
+    N: CanonicalServicePort,
 {
     /// Use the same normalization rules throughout a merge.
     pub(super) fn new(
@@ -433,10 +427,7 @@ where
 impl<C: Catalog, O: OperatorCatalog, I: Instruments, N> MergeServicePort
     for MergeService<'_, C, O, I, N>
 where
-    N: CanonicalServicePort
-        + MergeKeyServicePort
-        + ProjectionColumnsServicePort
-        + ScanConditionServicePort,
+    N: CanonicalServicePort,
 {
     /// Normalize the marked pack and retain its keys for any later rule rewrites.
     fn normalize_pack(

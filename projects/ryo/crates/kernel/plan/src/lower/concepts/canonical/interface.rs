@@ -6,7 +6,7 @@ use ryo_table::{ColumnName, Shape};
 use ryo_tree::Presence;
 
 /// Normalize a select for execution before interning its expressions.
-pub(crate) trait CanonicalServicePort {
+pub(crate) trait SelectNormalizationServicePort {
     /// Preserve unqualified literal fallbacks unless the input shape proves a column exists.
     fn normalize_select(&self, select: &mut SelectArguments, shapes: &[Shape]);
 }
@@ -63,4 +63,13 @@ pub(crate) trait ScanConditionServicePort {
         alias: &SourceAlias,
         canonical: &SourceAlias,
     ) -> PlanExpression;
+}
+
+/// Combine the operations required for a complete lowering session.
+pub(crate) trait CanonicalServicePort:
+    MergeKeyServicePort
+    + SelectNormalizationServicePort
+    + ScanConditionServicePort
+    + ProjectionColumnsServicePort
+{
 }

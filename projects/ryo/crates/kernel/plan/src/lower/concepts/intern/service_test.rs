@@ -53,14 +53,14 @@ fn intern_steps_fills_default_capture_separator_and_placeholders() {
 
 #[test]
 fn interning_uses_the_injected_normalizer_and_its_recorder() {
-    use crate::lower::concepts::canonical::interface::CanonicalServicePort;
+    use crate::lower::concepts::canonical::interface::SelectNormalizationServicePort;
     use ryo_operators::{
         CountMark, ProbeMark, RowCondition, SelectArguments, SelectSource, SelectedColumns,
         SourceAlias,
     };
 
     struct MarkSelect;
-    impl CanonicalServicePort for MarkSelect {
+    impl SelectNormalizationServicePort for MarkSelect {
         fn normalize_select(&self, select: &mut SelectArguments, shapes: &[ryo_table::Shape]) {
             assert_eq!(shapes, []);
             select.sources[0].alias =

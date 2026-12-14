@@ -2,16 +2,18 @@
 
 use super::interface::{
     CanonicalServicePort, MergeKeyServicePort, ProjectionColumnsServicePort,
-    ScanConditionServicePort,
+    ScanConditionServicePort, SelectNormalizationServicePort,
 };
-use super::schema::CanonicalOrder;
-use super::types::{ColTextDisjunct, ColTextGroup, ColumnRewrite, ColumnScope, UnwrittenMode};
+use super::types::{
+    ColTextDisjunct, ColTextGroup, ColumnRewrite, ColumnScope, ConstantRank, ExprRank,
+    UnwrittenMode,
+};
 use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
 use ryo_operators::compare::service::expression;
 use ryo_operators::operator_catalog::service::items as select_items;
 use ryo_operators::{
-    AliasName, Comparator, ExpressionColumn, ExpressionPair, FunctionCall, LiteralText,
+    AliasName, Comparator, ConstantEntry, ExpressionColumn, ExpressionPair, FunctionCall,
     PlanConstant, PlanExpression, PlanNumber, ProbeMark, RowComparison, RowCondition,
     SelectArguments, SelectItem, SelectedColumns, SourceAlias, StepNumber,
 };
@@ -25,25 +27,11 @@ fn canonical_alias(index: Count) -> SourceAlias {
     SourceAlias::Written(AliasName::from(format!("${raw}")))
 }
 
-/// Reports whether `alias` is already the canonical positional alias `$index`.
-fn is_canonical_alias(alias: &SourceAlias, index: Count) -> Presence {
-    if let SourceAlias::Written(name) = alias
-        && let Some(suffix) = name.as_ref().strip_prefix('$')
-        && let Ok(parsed) = suffix.parse::<usize>()
-        && parsed == usize::from(index)
-    {
-        Presence::Present
-    } else {
-        Presence::Absent
-    }
-}
-
-/// Reports whether `select` already has canonical positional `$0..$k` aliases.
+/// Check every source against its positional alias.
 fn select_has_canonical_aliases(select: &SelectArguments) -> Presence {
-    let all_canon = !select.sources.is_empty()
-        && select.sources.iter().enumerate().all(|(idx, src)| {
-            is_canonical_alias(&src.alias, Count::from(idx)) == Presence::Present
-        });
+    let all_canon = !select.sources.is_empty() && select.sources.iter().enumerate().all(|(idx,src)| {
+        matches!(&src.alias, SourceAlias::Written(name) if name.as_ref().strip_prefix('$').is_some_and(|suffix| suffix.parse::<usize>() == Ok(idx)))
+    });
     if all_canon {
         Presence::Present
     } else {
@@ -96,49 +84,112 @@ fn is_pure_expr(expr: &PlanExpression) -> Presence {
     }
 }
 
-/// Sort and deduplicate homogeneous `Text` or `Whole` literal lists inside `In` / `NotIn`.
-fn canonicalize_membership_list(items: Vec<PlanExpression>) -> Vec<PlanExpression> {
-    let all_text = items
-        .iter()
-        .all(|item| matches!(item, PlanExpression::Literal(PlanConstant::Text(_))));
-    if all_text {
-        let mut texts: Vec<LiteralText> = items
-            .into_iter()
-            .filter_map(|item| {
-                if let PlanExpression::Literal(PlanConstant::Text(text)) = item {
-                    Some(text)
-                } else {
-                    None
-                }
-            })
-            .collect();
-        texts.sort_by(|lhs, rhs| lhs.as_ref().cmp(rhs.as_ref()));
-        texts.dedup();
-        return texts
-            .into_iter()
-            .map(|text| PlanExpression::Literal(PlanConstant::Text(text)))
-            .collect();
+/// Deterministic total ordering over [`SourceAlias`].
+fn cmp_alias(left: &SourceAlias, right: &SourceAlias) -> Ordering {
+    match (left, right) {
+        (SourceAlias::Unwritten, SourceAlias::Unwritten) => Ordering::Equal,
+        (SourceAlias::Unwritten, SourceAlias::Written(_)) => Ordering::Less,
+        (SourceAlias::Written(_), SourceAlias::Unwritten) => Ordering::Greater,
+        (SourceAlias::Written(lhs), SourceAlias::Written(rhs)) => lhs.as_ref().cmp(rhs.as_ref()),
     }
-    let all_whole = items
+}
+
+/// Deterministic total ordering over [`ExpressionColumn`].
+fn cmp_col(left: &ExpressionColumn, right: &ExpressionColumn) -> Ordering {
+    cmp_alias(&left.alias, &right.alias)
+        .then_with(|| left.column.as_ref().cmp(right.column.as_ref()))
+}
+
+/// Deterministic total ordering over [`PlanNumber`].
+fn cmp_number(left: PlanNumber, right: PlanNumber) -> Ordering {
+    match (left, right) {
+        (PlanNumber::Whole(lhs), PlanNumber::Whole(rhs)) => lhs.cmp(&rhs),
+        (PlanNumber::Whole(_), PlanNumber::Fraction(_)) => Ordering::Less,
+        (PlanNumber::Fraction(_), PlanNumber::Whole(_)) => Ordering::Greater,
+        (PlanNumber::Fraction(lhs), PlanNumber::Fraction(rhs)) => lhs.cmp(&rhs),
+    }
+}
+
+/// Deterministic total ordering over [`ConstantEntry`].
+fn cmp_const_entry(left: &ConstantEntry, right: &ConstantEntry) -> Ordering {
+    left.key
+        .as_ref()
+        .cmp(right.key.as_ref())
+        .then_with(|| cmp_constant(&left.value, &right.value))
+}
+
+/// Deterministic total ordering over [`PlanConstant`].
+fn cmp_constant(left: &PlanConstant, right: &PlanConstant) -> Ordering {
+    ConstantRank::from(left)
+        .cmp(&ConstantRank::from(right))
+        .then_with(|| match (left, right) {
+            (PlanConstant::Number(lhs), PlanConstant::Number(rhs)) => cmp_number(*lhs, *rhs),
+            (PlanConstant::Text(lhs), PlanConstant::Text(rhs)) => lhs.as_ref().cmp(rhs.as_ref()),
+            (PlanConstant::List(lhs), PlanConstant::List(rhs)) => lhs
+                .iter()
+                .zip(rhs.iter())
+                .map(|(first, second)| cmp_constant(first, second))
+                .find(|ord| *ord != Ordering::Equal)
+                .unwrap_or_else(|| lhs.len().cmp(&rhs.len())),
+            (PlanConstant::Map(lhs), PlanConstant::Map(rhs)) => lhs
+                .iter()
+                .zip(rhs.iter())
+                .map(|(first, second)| cmp_const_entry(first, second))
+                .find(|ord| *ord != Ordering::Equal)
+                .unwrap_or_else(|| lhs.len().cmp(&rhs.len())),
+            _ => Ordering::Equal,
+        })
+}
+
+/// Compare expression lists by their first difference, then by length.
+fn cmp_exprs(left: &[PlanExpression], right: &[PlanExpression]) -> Ordering {
+    left.iter()
+        .zip(right)
+        .map(|(lhs, rhs)| cmp_expr(lhs, rhs))
+        .find(|ord| *ord != Ordering::Equal)
+        .unwrap_or_else(|| left.len().cmp(&right.len()))
+}
+
+/// Deterministic total ordering over [`PlanExpression`].
+fn cmp_expr(left: &PlanExpression, right: &PlanExpression) -> Ordering {
+    ExprRank::from(left)
+        .cmp(&ExprRank::from(right))
+        .then_with(|| match (left, right) {
+            (PlanExpression::Column(lhs), PlanExpression::Column(rhs)) => cmp_col(lhs, rhs),
+            (PlanExpression::Literal(lhs), PlanExpression::Literal(rhs)) => cmp_constant(lhs, rhs),
+            (PlanExpression::Number(lhs), PlanExpression::Number(rhs)) => cmp_number(*lhs, *rhs),
+            (PlanExpression::List(lhs), PlanExpression::List(rhs)) => cmp_exprs(lhs, rhs),
+            (PlanExpression::Compare(lhs), PlanExpression::Compare(rhs)) => lhs
+                .comparator
+                .cmp(&rhs.comparator)
+                .then_with(|| cmp_expr(&lhs.left, &rhs.left))
+                .then_with(|| cmp_expr(&lhs.right, &rhs.right)),
+            (PlanExpression::In(lhs), PlanExpression::In(rhs))
+            | (PlanExpression::NotIn(lhs), PlanExpression::NotIn(rhs))
+            | (PlanExpression::And(lhs), PlanExpression::And(rhs))
+            | (PlanExpression::Or(lhs), PlanExpression::Or(rhs)) => {
+                cmp_expr(&lhs.left, &rhs.left).then_with(|| cmp_expr(&lhs.right, &rhs.right))
+            }
+            (PlanExpression::Call(lhs), PlanExpression::Call(rhs)) => lhs
+                .function
+                .cmp(&rhs.function)
+                .then_with(|| cmp_exprs(&lhs.arguments, &rhs.arguments)),
+            (PlanExpression::Not(lhs), PlanExpression::Not(rhs)) => cmp_expr(lhs, rhs),
+            _ => Ordering::Equal,
+        })
+}
+
+/// Sort only homogeneous text and whole-number memberships.
+fn canonicalize_membership_list(mut items: Vec<PlanExpression>) -> Vec<PlanExpression> {
+    if items
         .iter()
-        .all(|item| matches!(item, PlanExpression::Number(PlanNumber::Whole(_))));
-    if all_whole {
-        let mut nums: Vec<ryo_operators::WholeNumber> = items
-            .into_iter()
-            .filter_map(|item| {
-                if let PlanExpression::Number(PlanNumber::Whole(num)) = item {
-                    Some(num)
-                } else {
-                    None
-                }
-            })
-            .collect();
-        nums.sort();
-        nums.dedup();
-        return nums
-            .into_iter()
-            .map(|num| PlanExpression::Number(PlanNumber::Whole(num)))
-            .collect();
+        .all(|item| matches!(item, PlanExpression::Literal(PlanConstant::Text(_))))
+        || items
+            .iter()
+            .all(|item| matches!(item, PlanExpression::Number(PlanNumber::Whole(_))))
+    {
+        items.sort_by(cmp_expr);
+        items.dedup();
     }
     items
 }
@@ -273,7 +324,7 @@ fn canonicalize_pure_or(disjuncts: Vec<PlanExpression>) -> PlanExpression {
         }
     }
 
-    rebuilt.sort_by(CanonicalOrder::compare);
+    rebuilt.sort_by(cmp_expr);
     rebuilt.dedup();
     fold_left_or(rebuilt)
 }
@@ -338,7 +389,7 @@ fn canonicalize_expr(expr: &PlanExpression) -> PlanExpression {
                     && is_constant_expr(&right) == Presence::Absent)
                     || (matches!(left, PlanExpression::Column(_))
                         && matches!(right, PlanExpression::Column(_))
-                        && left.compare(&right) == Ordering::Greater);
+                        && cmp_expr(&left, &right) == Ordering::Greater);
                 if swap {
                     std::mem::swap(&mut left, &mut right);
                 }
@@ -385,7 +436,7 @@ fn canonicalize_expr(expr: &PlanExpression) -> PlanExpression {
                     pure_run.push(item);
                 } else {
                     if !pure_run.is_empty() {
-                        pure_run.sort_by(CanonicalOrder::compare);
+                        pure_run.sort_by(cmp_expr);
                         pure_run.dedup();
                         out.append(&mut pure_run);
                     }
@@ -393,7 +444,7 @@ fn canonicalize_expr(expr: &PlanExpression) -> PlanExpression {
                 }
             }
             if !pure_run.is_empty() {
-                pure_run.sort_by(CanonicalOrder::compare);
+                pure_run.sort_by(cmp_expr);
                 pure_run.dedup();
                 out.append(&mut pure_run);
             }
@@ -501,47 +552,28 @@ fn rewrite_column(col: &ExpressionColumn, rewrite: &ColumnRewrite<'_>) -> Expres
 
 /// Apply a substitution throughout the expression.
 fn map_expr_columns(expr: &PlanExpression, rewrite: &ColumnRewrite<'_>) -> PlanExpression {
+    let map = |value: &PlanExpression| map_expr_columns(value, rewrite);
+    let pair = |items: &ExpressionPair| ExpressionPair {
+        left: Box::new(map(&items.left)),
+        right: Box::new(map(&items.right)),
+    };
     match expr {
         PlanExpression::Column(col) => PlanExpression::Column(rewrite_column(col, rewrite)),
-        PlanExpression::Literal(constant) => PlanExpression::Literal(constant.clone()),
-        PlanExpression::Number(num) => PlanExpression::Number(*num),
-        PlanExpression::Not(inner) => {
-            PlanExpression::Not(Box::new(map_expr_columns(inner, rewrite)))
-        }
-        PlanExpression::And(pair) => PlanExpression::And(ExpressionPair {
-            left: Box::new(map_expr_columns(&pair.left, rewrite)),
-            right: Box::new(map_expr_columns(&pair.right, rewrite)),
-        }),
-        PlanExpression::Or(pair) => PlanExpression::Or(ExpressionPair {
-            left: Box::new(map_expr_columns(&pair.left, rewrite)),
-            right: Box::new(map_expr_columns(&pair.right, rewrite)),
-        }),
-        PlanExpression::In(pair) => PlanExpression::In(ExpressionPair {
-            left: Box::new(map_expr_columns(&pair.left, rewrite)),
-            right: Box::new(map_expr_columns(&pair.right, rewrite)),
-        }),
-        PlanExpression::NotIn(pair) => PlanExpression::NotIn(ExpressionPair {
-            left: Box::new(map_expr_columns(&pair.left, rewrite)),
-            right: Box::new(map_expr_columns(&pair.right, rewrite)),
-        }),
+        PlanExpression::Literal(_) | PlanExpression::Number(_) => expr.clone(),
+        PlanExpression::Not(inner) => PlanExpression::Not(Box::new(map(inner))),
+        PlanExpression::And(items) => PlanExpression::And(pair(items)),
+        PlanExpression::Or(items) => PlanExpression::Or(pair(items)),
+        PlanExpression::In(items) => PlanExpression::In(pair(items)),
+        PlanExpression::NotIn(items) => PlanExpression::NotIn(pair(items)),
         PlanExpression::Compare(cmp) => PlanExpression::Compare(RowComparison {
             comparator: cmp.comparator,
-            left: Box::new(map_expr_columns(&cmp.left, rewrite)),
-            right: Box::new(map_expr_columns(&cmp.right, rewrite)),
+            left: Box::new(map(&cmp.left)),
+            right: Box::new(map(&cmp.right)),
         }),
-        PlanExpression::List(items) => PlanExpression::List(
-            items
-                .iter()
-                .map(|item| map_expr_columns(item, rewrite))
-                .collect(),
-        ),
+        PlanExpression::List(items) => PlanExpression::List(items.iter().map(map).collect()),
         PlanExpression::Call(call) => PlanExpression::Call(FunctionCall {
             function: call.function,
-            arguments: call
-                .arguments
-                .iter()
-                .map(|arg| map_expr_columns(arg, rewrite))
-                .collect(),
+            arguments: call.arguments.iter().map(map).collect(),
         }),
     }
 }
@@ -663,7 +695,7 @@ impl<'i, I: Instruments> CanonicalService<'i, I> {
     }
 }
 
-impl<I: Instruments> CanonicalServicePort for CanonicalService<'_, I> {
+impl<I: Instruments> SelectNormalizationServicePort for CanonicalService<'_, I> {
     /// Normalize each select against the shape of its sole source when available.
     fn normalize_select(&self, select: &mut SelectArguments, shapes: &[Shape]) {
         let point = concat!(module_path!(), stringify!(::normalize_select)).into();
@@ -757,3 +789,5 @@ impl<I: Instruments> ScanConditionServicePort for CanonicalService<'_, I> {
         }
     }
 }
+
+impl<I: Instruments> CanonicalServicePort for CanonicalService<'_, I> {}

@@ -1,7 +1,7 @@
 //! Load-wide literal interning, relation remapping, and refusal formatting helpers.
 
 use crate::expansion::types::{ExpandedFailure, ExpandedPack};
-use crate::lower::concepts::canonical::interface::CanonicalServicePort;
+use crate::lower::concepts::canonical::interface::SelectNormalizationServicePort;
 use crate::lower::concepts::intern::types::{RelationKey, SharedPlanData};
 use crate::lower::constants::{
     CAPTURE_SEPARATOR, PLACEHOLDER_TRUE, PRODUCER_ALIAS_PREFIX, QUERY_PACK_ALIAS,
@@ -29,7 +29,7 @@ pub(crate) struct StepInterner<'i, I, N> {
     normalization: N,
 }
 
-impl<'i, I: Instruments, N: CanonicalServicePort> StepInterner<'i, I, N> {
+impl<'i, I: Instruments, N: SelectNormalizationServicePort> StepInterner<'i, I, N> {
     /// Bind the recorder and normalization contract for this pass.
     pub(crate) const fn new(instruments: &'i I, normalization: N) -> Self {
         Self {

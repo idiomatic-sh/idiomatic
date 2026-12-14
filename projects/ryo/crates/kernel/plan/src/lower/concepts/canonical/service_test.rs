@@ -1,8 +1,8 @@
 //! Unit tests for predicate canonicalization and alpha-equivalence.
 
 use super::interface::{
-    CanonicalServicePort, MergeKeyServicePort, ProjectionColumnsServicePort,
-    ScanConditionServicePort,
+    MergeKeyServicePort, ProjectionColumnsServicePort, ScanConditionServicePort,
+    SelectNormalizationServicePort,
 };
 use crate::cases::{TestEventLog, count_enters, count_leaves};
 use ryo_operators::{
@@ -193,6 +193,7 @@ fn single_source_canonicalization_preserves_unwritten_literal_fallback() {
         "real condition columns normalize to $0"
     );
 
+    // Without a shape for step zero the service must use PreserveAll.
     owner.normalize_select(&mut preserve_copy, &[]);
     assert_eq!(count_enters(&log.events(), point), 2);
     assert_eq!(count_leaves(&log.events(), point), 2);
@@ -224,7 +225,7 @@ fn canonical_contract() {
 
 fn check(
     service: &(
-         impl CanonicalServicePort
+         impl SelectNormalizationServicePort
          + MergeKeyServicePort
          + ProjectionColumnsServicePort
          + ScanConditionServicePort
@@ -367,4 +368,26 @@ fn helper_projection_requires_one_matching_source_in_every_reference() {
         service.projected_columns(&select, &columns),
         Presence::Absent
     );
+}
+
+#[test]
+fn membership_lists_compare_by_first_difference_then_length() {
+    let service = super::factory::new(&instrumentation::Off);
+    let has = |values: &[&str]| {
+        PlanExpression::In(ExpressionPair {
+            left: Box::new(col_expr(SourceAlias::Unwritten, "kind")),
+            right: Box::new(PlanExpression::List(
+                values.iter().map(|value| text_lit(value)).collect(),
+            )),
+        })
+    };
+    let both = |left, right| {
+        PlanExpression::And(ExpressionPair {
+            left: Box::new(left),
+            right: Box::new(right),
+        })
+    };
+    let input = both(has(&["z"]), both(has(&["b", "a", "a"]), has(&["a"])));
+    let expected = both(both(has(&["a"]), has(&["a", "b"])), has(&["z"]));
+    assert_eq!(service.canonicalize_expr(&input), expected);
 }

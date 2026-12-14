@@ -1,6 +1,6 @@
 //! Internal helper types for predicate canonicalization.
 
-use ryo_operators::{ExpressionColumn, LiteralText, SourceAlias};
+use ryo_operators::{ExpressionColumn, LiteralText, PlanConstant, PlanExpression, SourceAlias};
 use ryo_table::{Count, Shape};
 
 /// Policy governing how [`ryo_operators::SourceAlias::Unwritten`] column references are handled
@@ -64,4 +64,35 @@ pub(super) enum ColumnRewrite<'a> {
     Single(&'a SourceAlias, &'a SourceAlias, UnwrittenMode<'a>),
     /// Rename distinct explicit sources in a join.
     Join(&'a rustc_hash::FxHashMap<ryo_operators::AliasName, SourceAlias>),
+}
+impl From<&PlanExpression> for ExprRank {
+    fn from(expr: &PlanExpression) -> Self {
+        ExprRank(match expr {
+            PlanExpression::Column(_) => 0_u8,
+            PlanExpression::Literal(_) => 1_u8,
+            PlanExpression::Number(_) => 2_u8,
+            PlanExpression::List(_) => 3_u8,
+            PlanExpression::Compare(_) => 4_u8,
+            PlanExpression::In(_) => 5_u8,
+            PlanExpression::NotIn(_) => 6_u8,
+            PlanExpression::Call(_) => 7_u8,
+            PlanExpression::Not(_) => 8_u8,
+            PlanExpression::And(_) => 9_u8,
+            PlanExpression::Or(_) => 10_u8,
+        })
+    }
+}
+/// Order of constant variants in canonical predicates.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct ConstantRank(u8);
+impl From<&PlanConstant> for ConstantRank {
+    fn from(constant: &PlanConstant) -> Self {
+        Self(match constant {
+            PlanConstant::Absent => 0_u8,
+            PlanConstant::Number(_) => 1_u8,
+            PlanConstant::Text(_) => 2_u8,
+            PlanConstant::List(_) => 3_u8,
+            PlanConstant::Map(_) => 4_u8,
+        })
+    }
 }

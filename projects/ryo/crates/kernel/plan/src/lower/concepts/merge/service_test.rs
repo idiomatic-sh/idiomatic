@@ -144,21 +144,66 @@ fn check(service: &impl MergeServicePort) {
     assert_eq!(prepared.nodes.len(), 1);
     assert_eq!(prepared.nodes[0].scope, StepScope::PerFile);
     plan.rules[0].steps = authored;
+    assert_stored_alias(service, &mut plan);
+}
+
+fn assert_stored_alias(service: &impl MergeServicePort, plan: &mut Plan) {
+    use crate::lower::concepts::bases::types::NodeCall;
+    use ryo_operators::{
+        AliasName, Comparator, ExpressionColumn, ExpressionPair, LiteralText, PlanConstant,
+        PlanExpression, RowComparison, RowCondition, SourceAlias,
+    };
+
     let OperatorCall::Select(original) = &plan.rules[0].steps[1] else {
         panic!("expected authored select");
     };
-    let mut renamed = original.clone();
-    for name in ["first", "second"] {
-        renamed.sources[0].alias = SourceAlias::Written(AliasName::from(name.to_owned()));
-        plan.rules[0]
-            .steps
-            .push(OperatorCall::Select(renamed.clone()));
-        plan.rules[0].scopes.push(StepScope::PerFile);
-    }
-    let merged = service.build_logical_plan(&plan, &rules);
+    let scan = |alias: SourceAlias| {
+        let mut select = original.clone();
+        select.sources[0].alias = alias.clone();
+        let predicate = PlanExpression::Compare(RowComparison {
+            comparator: Comparator::Equal,
+            left: Box::new(PlanExpression::Column(ExpressionColumn {
+                column: ryo_table::ColumnName::from("kind".to_owned()),
+                alias,
+            })),
+            right: Box::new(PlanExpression::Literal(PlanConstant::Text(
+                LiteralText::from("alpha-root".to_owned()),
+            ))),
+        });
+        select.condition = RowCondition::Tested(predicate.into());
+        select
+    };
+    let first = scan(SourceAlias::Written(AliasName::from("first".to_owned())));
+    let second = scan(SourceAlias::Written(AliasName::from("second".to_owned())));
+    let unqualified = scan(SourceAlias::Unwritten);
+    let mut redundant = first.clone();
+    let RowCondition::Tested(predicate) = &first.condition else {
+        panic!("expected predicate");
+    };
+    let term = ryo_operators::compare::service::expression(predicate);
+    redundant.condition = RowCondition::Tested(
+        PlanExpression::And(ExpressionPair {
+            left: Box::new(term.clone()),
+            right: Box::new(term.clone()),
+        })
+        .into(),
+    );
+    let rule = &mut plan.rules[0];
+    rule.steps[1] = OperatorCall::Select(redundant);
+    rule.steps.extend([
+        OperatorCall::Select(second),
+        OperatorCall::Select(unqualified),
+    ]);
+    rule.scopes.extend([StepScope::PerFile; 2]);
+    let rules = [worker_rule(0, 0, None, BindingSlice::Ordinary)];
+    let merged = service.build_logical_plan(plan, &rules);
     assert_eq!(merged.nodes.len(), 2);
     assert_eq!(
         merged.bindings[&rules[0].binding],
         [0_u32, 1, 1, 1].map(PlanNodeId::from)
     );
+    let NodeCall::Owned(stored) = &merged.nodes[1].call else {
+        panic!("the simplified predicate requires an owned select");
+    };
+    assert_eq!(stored.as_ref(), &OperatorCall::Select(first));
 }
