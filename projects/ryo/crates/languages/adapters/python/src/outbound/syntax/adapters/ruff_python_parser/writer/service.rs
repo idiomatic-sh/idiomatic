@@ -7,8 +7,7 @@ use super::super::schemas::{concrete_node_kind, token_kind};
 use super::super::types::{FieldSlotIndex, OpenWalked, ParserRefusal, Said, Strings, Walker};
 use crate::domain::extras::types::Extra;
 use crate::domain::labels::types::Field;
-use crate::domain::node::interface::Node as _;
-use crate::domain::node::service::NodeService;
+use crate::domain::node::interface::Node as NodeAccess;
 
 use crate::domain::node::types::{AnnotationSeed, Placed, StringSite};
 
@@ -34,8 +33,11 @@ fn placed(origin: Offset, at: TextSize) -> Offset {
     Offset::from(at.to_u32().saturating_sub(u32::from(origin)))
 }
 
-impl<I: ryo_language::Instruments, N: crate::domain::node_fields::interface::NodeFields>
-    Walker<'_, '_, '_, I, N>
+impl<
+    I: ryo_language::Instruments,
+    N: crate::domain::node_fields::interface::NodeFields,
+    G: NodeAccess,
+> Walker<'_, '_, '_, I, N, G>
 {
     /// Where the next token not written starts; the end of the text when every token is written.
     fn next_start(&self) -> Offset {
@@ -73,7 +75,7 @@ impl<I: ryo_language::Instruments, N: crate::domain::node_fields::interface::Nod
         let field = if self.emit_fields == FieldRequest::Wanted {
             match (self.open.last(), kind) {
                 (Some(open), Kind::Token(named)) => {
-                    NodeService.token_field(open.node, token.kind(), named)
+                    self.nodes.token_field(open.node, token.kind(), named)
                 }
                 (Some(_) | None, Kind::Node(_) | Kind::Token(_) | Kind::Extra(_)) => Field::None,
             }
@@ -81,7 +83,7 @@ impl<I: ryo_language::Instruments, N: crate::domain::node_fields::interface::Nod
             Field::None
         };
         self.builder
-            .token(kind_bits(kind), NodeService.field_code(field), start, end);
+            .token(kind_bits(kind), self.nodes.field_code(field), start, end);
         self.written = end;
     }
 
@@ -109,8 +111,12 @@ impl<I: ryo_language::Instruments, N: crate::domain::node_fields::interface::Nod
     }
 }
 
-impl<'t, I: ryo_language::Instruments, N: crate::domain::node_fields::interface::NodeFields>
-    Walker<'_, '_, 't, I, N>
+impl<
+    't,
+    I: ryo_language::Instruments,
+    N: crate::domain::node_fields::interface::NodeFields,
+    G: NodeAccess,
+> Walker<'_, '_, 't, I, N, G>
 {
     /// The field `node` fills under the innermost open node, as that node's typed fields say it; none under no node. Children open
     /// in the order their fields were read, so the next field is tried first.
@@ -159,14 +165,18 @@ impl<'t, I: ryo_language::Instruments, N: crate::domain::node_fields::interface:
     }
 }
 
-impl<'t, I: ryo_language::Instruments, N: crate::domain::node_fields::interface::NodeFields>
-    SourceOrderVisitor<'t> for Walker<'_, '_, 't, I, N>
+impl<
+    't,
+    I: ryo_language::Instruments,
+    N: crate::domain::node_fields::interface::NodeFields,
+    G: NodeAccess,
+> SourceOrderVisitor<'t> for Walker<'_, '_, 't, I, N, G>
 {
     fn visit_interpolated_string_element(
         &mut self,
         interpolated_string_element: &'t InterpolatedStringElement,
     ) {
-        NodeService.visit_element(self, interpolated_string_element);
+        self.nodes.visit_element(self, interpolated_string_element);
     }
 
     fn visit_annotation(&mut self, expr: &'t Expr) {
@@ -196,7 +206,7 @@ impl<'t, I: ryo_language::Instruments, N: crate::domain::node_fields::interface:
         node.node_index().set(NodeIndex::from(id));
         self.builder.enter_node(
             kind_bits(concrete_node_kind(node, strings)),
-            NodeService.field_code(field),
+            self.nodes.field_code(field),
             start,
         );
         if matches!(node, AnyNodeRef::ModModule(_)) {
@@ -291,7 +301,7 @@ impl<'t, I: ryo_language::Instruments, N: crate::domain::node_fields::interface:
             let after = Position::from(u32::try_from(self.parents.len()).unwrap_or(u32::MAX));
             if let Some(subtree_end) = self
                 .subtree_ends
-                .get_mut(usize::from(NodeService.index_of(open.at)))
+                .get_mut(usize::from(self.nodes.index_of(open.at)))
             {
                 *subtree_end = after;
             }
@@ -301,21 +311,24 @@ impl<'t, I: ryo_language::Instruments, N: crate::domain::node_fields::interface:
 }
 
 /// Emits a parsed module into the native file tree.
-pub(in super::super) trait ModuleWriter<I, N> {
+pub(in super::super) trait ModuleWriter<I, N, G> {
     /// Writes the module into its file tree in source order.
     fn write_module<'t>(
         &self,
-        walker: &mut Walker<'_, '_, 't, I, N>,
+        walker: &mut Walker<'_, '_, 't, I, N, G>,
         module: &'t ruff_python_ast::Mod,
     );
 }
 
-impl<I: ryo_language::Instruments, N: crate::domain::node_fields::interface::NodeFields>
-    ModuleWriter<I, N> for super::super::types::RuffPasses<I, N>
+impl<
+    I: ryo_language::Instruments,
+    N: crate::domain::node_fields::interface::NodeFields,
+    G: NodeAccess,
+> ModuleWriter<I, N, G> for super::super::types::RuffPasses<I, N, G>
 {
     fn write_module<'t>(
         &self,
-        walker: &mut Walker<'_, '_, 't, I, N>,
+        walker: &mut Walker<'_, '_, 't, I, N, G>,
         module: &'t ruff_python_ast::Mod,
     ) {
         let mark = self

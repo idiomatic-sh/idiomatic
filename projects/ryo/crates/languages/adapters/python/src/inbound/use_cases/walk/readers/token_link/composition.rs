@@ -47,6 +47,7 @@ fn indexed(
         '_,
         impl ryo_language::Instruments,
         impl crate::domain::model_view::interface::BuildModel,
+        impl crate::domain::node::interface::Node,
     >,
     key: ryo_language::CellWord,
     rows: &mut impl ryo_language::Rows<ryo_language::TokenLinkRow>,

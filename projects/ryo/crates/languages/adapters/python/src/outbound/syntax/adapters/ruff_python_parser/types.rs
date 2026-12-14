@@ -129,9 +129,11 @@ pub(super) struct OpenWalked<'t> {
 
 /// The walker of the node table: it walks the library's tree in the order of the file, writes each node with the field it fills
 /// and the tokens between the nodes, and keeps the typed node of each id.
-pub(super) struct Walker<'b, 'w, 't, I, N> {
+pub(super) struct Walker<'b, 'w, 't, I, N, G> {
     /// The same worker observes field projections in both module and embedded trees.
     pub node_fields: &'b N,
+    /// Node operations shared by module and embedded walks.
+    pub nodes: &'b G,
     /// The table's builder.
     pub builder: &'b mut ryo_language::FileTreeWriter<'w, I>,
     /// The library's tokens, in the order of the file.
@@ -235,9 +237,11 @@ pub(super) struct TextAround<'p> {
 
 /// Parser settings and instrumentation shared across all passes on a file.
 #[derive(Debug)]
-pub(super) struct RuffPasses<I, N> {
+pub(super) struct RuffPasses<I, N, G> {
     /// Field projection shared by module and embedded walkers.
     pub(super) node_fields: N,
+    /// Node operations selected at provider composition.
+    pub(super) nodes: G,
     /// The instrument kit supplied by the language composition root.
     pub(super) instruments: I,
     /// The settings the factory injects: the target version the parser reads under.

@@ -37,8 +37,8 @@ pub(crate) fn walk() -> PythonWalk<
         impl BraceFormatPort,
         impl FormatSyntaxPort,
         impl LiteralExpressionPort,
-        <crate::types::PythonSemantics as crate::types::SemanticProvider<QuietKit>>::Builder,
         impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+        impl crate::domain::fact_notes::interface::FactNotesServicePort,
     >,
 > {
     crate::factory::build_worker(

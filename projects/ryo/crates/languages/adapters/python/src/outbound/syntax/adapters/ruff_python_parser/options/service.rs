@@ -37,7 +37,9 @@ pub(in super::super) trait ModuleOptions {
     fn module_options(&self, kind: PythonSourceKind) -> ParseOptions;
 }
 
-impl<I: ryo_language::Instruments, N> ModuleOptions for super::super::types::RuffPasses<I, N> {
+impl<I: ryo_language::Instruments, N, G> ModuleOptions
+    for super::super::types::RuffPasses<I, N, G>
+{
     fn module_options(&self, kind: PythonSourceKind) -> ParseOptions {
         let mark = self
             .instruments

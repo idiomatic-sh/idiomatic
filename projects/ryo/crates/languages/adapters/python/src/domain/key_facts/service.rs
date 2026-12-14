@@ -10,8 +10,7 @@ use crate::domain::constant_numbers::service::ConstantNumbersService;
 use crate::domain::model::interface::{Model as _, PrepareKeyTable as _};
 use crate::domain::model::service::ModelService;
 use crate::domain::model::types::{KeyClass, KeyWord, LiteralKind};
-use crate::domain::node::interface::Node as _;
-use crate::domain::node::service::NodeService;
+use crate::domain::node::interface::Node as NodeAccess;
 
 use crate::domain::constant_numbers::types::{
     Binary64, ExactInteger, NumberKey, NumericState, RealKey,
@@ -22,25 +21,6 @@ use crate::domain::node::types::SyntaxFile;
 use ruff_python_ast::{AnyNodeRef, Expr, ExprBinOp, ExprUnaryOp, Number, Operator, UnaryOp};
 use ryo_language::{Count, KeyWordPush, Keys as _, KeysService, NameText, Position};
 use std::fmt::Write as _;
-
-/// The class of an operand, when it has a key.
-fn class_of(index: &KeyTable<KeyClass, KeyWord>, operand: &Expr) -> Option<KeyClass> {
-    index
-        .classes
-        .get(usize::from(
-            NodeService.index_of(NodeService.id_of(operand)?),
-        ))
-        .copied()
-        .flatten()
-}
-
-/// The number an operand stands for, when it is one of exact value.
-fn number_of(index: &KeyTable<KeyClass, KeyWord>, operand: &Expr) -> Option<NumberKey> {
-    match class_of(index, operand)?.number? {
-        NumericState::Number(number) => Some(number),
-        NumericState::StructuralInteger => None,
-    }
-}
 
 /// A real number with no imaginary part.
 const fn real(value: RealKey) -> NumberKey {
@@ -73,35 +53,55 @@ fn numbered(
     KeyOutcome::Numeric(NumericState::Number(number))
 }
 
-/// Writes the key of a literal that is equal only to itself: its category and its value as a word of the file.
-fn literal(
-    build: &mut KeyBuild<'_, impl ryo_language::Instruments>,
-    kind: LiteralKind,
-    value: Option<NameText<'_>>,
-) -> KeyOutcome {
-    let value = value.map(|text| NodeService.word(build.words, text));
-    if push_pending(build, KeyWord::Literal(kind, value)).is_none() {
-        KeyOutcome::NotConstant
-    } else {
-        KeyOutcome::Constant
-    }
-}
-
 /// The `key_facts` concept's implementation.
 #[derive(Debug)]
-pub(crate) struct KeyFactsService<I> {
+pub(crate) struct KeyFactsService<I, G> {
+    /// Syntax node access selected by the provider.
+    nodes: G,
     /// Kit selected by the provider.
     instruments: I,
 }
-impl<I> KeyFactsService<I> {
+impl<I: ryo_language::Instruments, G: NodeAccess> KeyFactsService<I, G> {
     /// Bind one file pass at provider construction.
     #[must_use = "returns the bound expression pass"]
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(crate) const fn new(nodes: G, instruments: I) -> Self {
+        Self { nodes, instruments }
+    }
+
+    /// The class of an operand, when it has a key.
+    fn class_of(&self, index: &KeyTable<KeyClass, KeyWord>, operand: &Expr) -> Option<KeyClass> {
+        index
+            .classes
+            .get(usize::from(self.nodes.index_of(self.nodes.id_of(operand)?)))
+            .copied()
+            .flatten()
+    }
+
+    /// The number an operand stands for, when it is one of exact value.
+    fn number_of(&self, index: &KeyTable<KeyClass, KeyWord>, operand: &Expr) -> Option<NumberKey> {
+        match self.class_of(index, operand)?.number? {
+            NumericState::Number(number) => Some(number),
+            NumericState::StructuralInteger => None,
+        }
+    }
+
+    /// Writes the key of a literal that is equal only to itself: its category and its value as a word of the file.
+    fn literal(
+        &self,
+        build: &mut KeyBuild<'_, impl ryo_language::Instruments>,
+        kind: LiteralKind,
+        value: Option<NameText<'_>>,
+    ) -> KeyOutcome {
+        let value = value.map(|text| self.nodes.word(build.words, text));
+        if push_pending(build, KeyWord::Literal(kind, value)).is_none() {
+            KeyOutcome::NotConstant
+        } else {
+            KeyOutcome::Constant
+        }
     }
 }
 
-impl<I: ryo_language::Instruments> KeyFacts for KeyFactsService<I> {
+impl<I: ryo_language::Instruments, G: NodeAccess> KeyFacts for KeyFactsService<I, G> {
     fn keyed(
         &self,
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,
@@ -163,7 +163,7 @@ impl<I: ryo_language::Instruments> KeyFacts for KeyFactsService<I> {
         operation: &ExprUnaryOp,
     ) -> KeyOutcome {
         let numbers = ConstantNumbersService::new(&self.instruments);
-        let Some(mut number) = number_of(build.index, &operation.operand) else {
+        let Some(mut number) = self.number_of(build.index, &operation.operand) else {
             return KeyOutcome::NotConstant;
         };
         match operation.op {
@@ -211,10 +211,10 @@ impl<I: ryo_language::Instruments> KeyFacts for KeyFactsService<I> {
             | Operator::BitAnd
             | Operator::FloorDiv => return KeyOutcome::NotConstant,
         };
-        let Some(left) = number_of(build.index, &operation.left) else {
+        let Some(left) = self.number_of(build.index, &operation.left) else {
             return KeyOutcome::NotConstant;
         };
-        let Some(right_number) = number_of(build.index, &operation.right) else {
+        let Some(right_number) = self.number_of(build.index, &operation.right) else {
             return KeyOutcome::NotConstant;
         };
         let zero = RealKey::Integer(ExactInteger(0));
@@ -250,8 +250,9 @@ impl<I: ryo_language::Instruments> KeyFacts for KeyFactsService<I> {
                     } else {
                         build.text.0.clear();
                         let _written: std::fmt::Result = write!(build.text.0, "{integer}");
-                        let value =
-                            NodeService.word(build.words, NameText::from(build.text.0.as_str()));
+                        let value = self
+                            .nodes
+                            .word(build.words, NameText::from(build.text.0.as_str()));
                         if push_pending(build, KeyWord::Literal(LiteralKind::Integer, Some(value)))
                             .is_none()
                         {
@@ -280,7 +281,9 @@ impl<I: ryo_language::Instruments> KeyFacts for KeyFactsService<I> {
             for part in &string.value {
                 build.text.0.push_str(&part.value);
             }
-            let value = NodeService.word(build.words, NameText::from(build.text.0.as_str()));
+            let value = self
+                .nodes
+                .word(build.words, NameText::from(build.text.0.as_str()));
             if push_pending(build, KeyWord::Literal(LiteralKind::String, Some(value))).is_none() {
                 KeyOutcome::NotConstant
             } else {
@@ -291,22 +294,24 @@ impl<I: ryo_language::Instruments> KeyFacts for KeyFactsService<I> {
             for byte in bytes.value.bytes() {
                 let _written: std::fmt::Result = write!(build.text.0, "{byte:02x}");
             }
-            let value = NodeService.word(build.words, NameText::from(build.text.0.as_str()));
+            let value = self
+                .nodes
+                .word(build.words, NameText::from(build.text.0.as_str()));
             if push_pending(build, KeyWord::Literal(LiteralKind::Bytes, Some(value))).is_none() {
                 KeyOutcome::NotConstant
             } else {
                 KeyOutcome::Constant
             }
         } else if matches!(node, AnyNodeRef::ExprNoneLiteral(_)) {
-            literal(build, LiteralKind::Null, None)
+            self.literal(build, LiteralKind::Null, None)
         } else if matches!(node, AnyNodeRef::ExprEllipsisLiteral(_)) {
-            literal(build, LiteralKind::Ellipsis, None)
+            self.literal(build, LiteralKind::Ellipsis, None)
         } else if let AnyNodeRef::ExprTuple(tuple) = node {
             if push_pending(build, KeyWord::Tuple).is_none() {
                 return KeyOutcome::NotConstant;
             }
             for element in &tuple.elts {
-                let Some(class) = class_of(build.index, element) else {
+                let Some(class) = self.class_of(build.index, element) else {
                     return KeyOutcome::NotConstant;
                 };
                 if push_pending(build, KeyWord::Child(class.representative)).is_none() {

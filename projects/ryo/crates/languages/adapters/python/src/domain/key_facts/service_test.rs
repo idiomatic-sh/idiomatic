@@ -75,7 +75,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
                 &ryo_language::FrozenDictionary::default(),
             );
             let mut text = TextBuffer::default();
-            KeyFactsService::new(probe.clone()).keyed(
+            KeyFactsService::new(NodeService, probe.clone()).keyed(
                 file,
                 &mut KeyBuild {
                     index: &mut index,
@@ -93,7 +93,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
                 &ryo_language::FrozenDictionary::default(),
             );
             let mut text = TextBuffer::default();
-            KeyFactsService::new(crate::fixtures::contract::QuietKit).keyed(
+            KeyFactsService::new(NodeService, crate::fixtures::contract::QuietKit).keyed(
                 file,
                 &mut KeyBuild {
                     index: &mut one,
@@ -118,7 +118,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
             &ryo_language::FrozenDictionary::default(),
         );
         let mut text = TextBuffer::default();
-        KeyFactsService::new(crate::fixtures::contract::QuietKit).keyed(
+        KeyFactsService::new(NodeService, crate::fixtures::contract::QuietKit).keyed(
             file,
             &mut KeyBuild {
                 index: &mut index,
@@ -170,7 +170,7 @@ fn preflight() -> Failure {
             &ryo_language::FrozenDictionary::default(),
         );
         let mut text = TextBuffer::default();
-        KeyFactsService::new(probe.clone()).keyed(
+        KeyFactsService::new(NodeService, probe.clone()).keyed(
             file,
             &mut KeyBuild {
                 index: &mut index,

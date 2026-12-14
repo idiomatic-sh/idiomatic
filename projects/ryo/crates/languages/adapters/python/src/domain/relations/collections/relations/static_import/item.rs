@@ -8,6 +8,7 @@ use crate::domain::model_view::types::PythonWalk;
 use crate::domain::name_facts::interface::NameFacts as _;
 use crate::domain::name_facts::service::NameFactsService;
 use crate::domain::node::interface::Node as _;
+use crate::domain::node::interface::NodeIndexServicePort as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::unresolved_names::interface::UnresolvedNames as _;
 use crate::domain::unresolved_names::service::UnresolvedNamesService;

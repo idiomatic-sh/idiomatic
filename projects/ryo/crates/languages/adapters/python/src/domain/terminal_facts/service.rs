@@ -6,8 +6,7 @@ use super::interface::{StatementFlow, TerminalFacts};
 use super::types::{AlternativeCoverage, Ending};
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
-use crate::domain::node::interface::Node as _;
-use crate::domain::node::service::NodeService;
+use crate::domain::node::interface::Node as NodeAccess;
 use crate::domain::node::types::Numbered;
 use crate::domain::terminal_flow::constants::{
     CONDITIONAL_RETURN, IMPLICIT, RAISE, RETURN_OR_RAISE,
@@ -48,19 +47,21 @@ fn always_breaks(statements: &[Stmt]) -> Breaks {
 
 /// The `terminal_facts` concept's implementation.
 #[derive(Debug)]
-pub(crate) struct TerminalFactsService<I> {
+pub(crate) struct TerminalFactsService<I, G> {
+    /// Syntax node access selected by the provider.
+    nodes: G,
     /// Kit selected by the provider.
     instruments: I,
 }
-impl<I> TerminalFactsService<I> {
+impl<I: ryo_language::Instruments, G: NodeAccess> TerminalFactsService<I, G> {
     /// Bind one writer to the linked provider.
     #[must_use = "returns the bound writer"]
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(crate) const fn new(nodes: G, instruments: I) -> Self {
+        Self { nodes, instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> TerminalFacts for TerminalFactsService<I> {
+impl<I: ryo_language::Instruments, G: NodeAccess> TerminalFacts for TerminalFactsService<I, G> {
     type Flow<'i>
         = TerminalFlowService<'i, I>
     where
@@ -94,15 +95,15 @@ impl<I: ryo_language::Instruments> TerminalFacts for TerminalFactsService<I> {
                 stringify!(TerminalFactsService.rows)
             )));
         for kind in [Node::FunctionDef, Node::AsyncFunctionDef] {
-            for Numbered { id, node } in NodeService.nodes_of_kind(file, Kind::Node(kind)) {
+            for Numbered { id, node } in self.nodes.nodes_of_kind(file, Kind::Node(kind)) {
                 let ruff_python_ast::AnyNodeRef::StmtFunctionDef(function) = node else {
                     continue;
                 };
                 rows.write(ryo_language::FunctionTerminalRow {
-                    id: NodeService.node_cell(file, id),
+                    id: self.nodes.node_cell(file, id),
                     outcome: ModelNamesService.fixed_word(words, memo, self.outcome(function)),
                     file: file.file,
-                    span: NodeService.span_at(file, id),
+                    span: self.nodes.span_at(file, id),
                 });
             }
         }

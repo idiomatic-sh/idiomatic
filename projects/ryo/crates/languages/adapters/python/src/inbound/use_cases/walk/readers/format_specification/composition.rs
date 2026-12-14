@@ -44,6 +44,7 @@ where
             '_,
             impl ryo_language::Instruments,
             impl crate::domain::model_view::interface::BuildModel,
+            impl crate::domain::node::interface::Node,
         >,
         words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::FormatSpecificationRow>,

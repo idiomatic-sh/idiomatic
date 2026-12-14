@@ -366,7 +366,9 @@ pub(in super::super) trait DeclarationCheck {
     ) -> Vec<SemanticSyntaxDiagnostic>;
 }
 
-impl<I: ryo_language::Instruments, N> DeclarationCheck for super::super::types::RuffPasses<I, N> {
+impl<I: ryo_language::Instruments, N, G> DeclarationCheck
+    for super::super::types::RuffPasses<I, N, G>
+{
     fn declarations(
         &self,
         module: &ruff_python_ast::ModModule,

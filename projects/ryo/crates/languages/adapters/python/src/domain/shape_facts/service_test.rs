@@ -68,7 +68,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
             &ryo_language::FrozenDictionary::default(),
         );
         let mut text = TextBuffer::default();
-        ShapeFactsService::new(crate::fixtures::contract::QuietKit).shapes(
+        ShapeFactsService::new(NodeService, crate::fixtures::contract::QuietKit).shapes(
             file,
             &mut ShapeBuild {
                 index: &mut index,
@@ -118,7 +118,7 @@ fn preflight() -> Failure {
             &ryo_language::FrozenDictionary::default(),
         );
         let mut text = TextBuffer::default();
-        ShapeFactsService::new(probe.clone()).shapes(
+        ShapeFactsService::new(NodeService, probe.clone()).shapes(
             file,
             &mut ShapeBuild {
                 index: &mut index,

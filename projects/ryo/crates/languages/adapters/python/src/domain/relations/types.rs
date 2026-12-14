@@ -10,33 +10,33 @@ use ryo_language::{FileId, FileTree};
 /// One walked file as the fillers read it: its syntax in place, the language version it is read under, and its semantic model,
 /// built by the first fill that needs it.
 #[derive(Debug)]
-pub(crate) struct PythonFile<'f, I, M> {
+pub(crate) struct PythonFile<'f, I, M, G> {
     /// File-wide binding rows.
     pub(crate) bindings: &'f BindingWriter<I>,
     /// File-wide lexical rows.
     pub(crate) lexical: &'f LexicalWriter<I>,
     /// Keyed semantic rows bound to the walk.
-    pub(crate) keyed: &'f crate::domain::keyed_rows::service::KeyedRowsService<I>,
+    pub(crate) keyed: &'f crate::domain::keyed_rows::service::KeyedRowsService<I, G>,
 
     /// Lazy semantic builder lent by the linked walk.
     pub(crate) builder: &'f M,
     /// Named regions lent by the linked walk.
-    pub(crate) indentation: &'f crate::domain::indent_region::service::IndentRegionService<I>,
+    pub(crate) indentation: &'f crate::domain::indent_region::service::IndentRegionService<I, G>,
     /// File-level evaluations writer.
     pub(crate) evaluations:
-        &'f crate::domain::annotation_evaluation::service::AnnotationEvaluationService<I>,
+        &'f crate::domain::annotation_evaluation::service::AnnotationEvaluationService<I, G>,
     /// File-level terminals writer.
-    pub(crate) terminals: &'f crate::domain::terminal_facts::service::TerminalFactsService<I>,
+    pub(crate) terminals: &'f crate::domain::terminal_facts::service::TerminalFactsService<I, G>,
     /// Whole-file expression shapes.
-    pub(crate) shapes: &'f crate::domain::shape_facts::service::ShapeFactsService<I>,
+    pub(crate) shapes: &'f crate::domain::shape_facts::service::ShapeFactsService<I, G>,
     /// Whole-file expression keys.
-    pub(crate) keys: &'f crate::domain::key_facts::service::KeyFactsService<I>,
+    pub(crate) keys: &'f crate::domain::key_facts::service::KeyFactsService<I, G>,
     /// Renderer for individual syntax requests.
     pub(crate) renderer: &'f crate::domain::rendering::service::RenderingService<I>,
     /// Whole-file expression types.
-    pub(crate) types: &'f crate::domain::type_facts::service::TypeFactsService<I>,
+    pub(crate) types: &'f crate::domain::type_facts::service::TypeFactsService<I, G>,
     /// Token layout lent by the linked walk.
-    pub(crate) layout: &'f crate::domain::layout_facts::service::LayoutFactsService<I>,
+    pub(crate) layout: &'f crate::domain::layout_facts::service::LayoutFactsService<I, G>,
     /// The file tree, the typed node of each syntax node and the text.
     pub(crate) syntax: SyntaxFile<'f, I>,
     /// The language version the file is read under.
@@ -53,33 +53,33 @@ pub(crate) struct PythonFile<'f, I, M> {
 
 /// One walked file paired with the walk's borrowed ports (composed once at link time).
 #[derive(Debug)]
-pub(crate) struct PythonWalkFile<'f, N, B, F, L, I, M> {
+pub(crate) struct PythonWalkFile<'f, N, B, F, L, I, M, G> {
     /// File-wide binding rows.
     pub(crate) bindings: &'f BindingWriter<I>,
     /// File-wide lexical rows.
     pub(crate) lexical: &'f LexicalWriter<I>,
     /// Keyed semantic rows bound to the walk.
-    pub(crate) keyed: &'f crate::domain::keyed_rows::service::KeyedRowsService<I>,
+    pub(crate) keyed: &'f crate::domain::keyed_rows::service::KeyedRowsService<I, G>,
 
     /// Lazy semantic builder lent by the linked walk.
     pub(crate) builder: &'f M,
     /// Named regions lent by the linked walk.
-    pub(crate) indentation: &'f crate::domain::indent_region::service::IndentRegionService<I>,
+    pub(crate) indentation: &'f crate::domain::indent_region::service::IndentRegionService<I, G>,
     /// File-level evaluations writer.
     pub(crate) evaluations:
-        &'f crate::domain::annotation_evaluation::service::AnnotationEvaluationService<I>,
+        &'f crate::domain::annotation_evaluation::service::AnnotationEvaluationService<I, G>,
     /// File-level terminals writer.
-    pub(crate) terminals: &'f crate::domain::terminal_facts::service::TerminalFactsService<I>,
+    pub(crate) terminals: &'f crate::domain::terminal_facts::service::TerminalFactsService<I, G>,
     /// Whole-file expression shapes.
-    pub(crate) shapes: &'f crate::domain::shape_facts::service::ShapeFactsService<I>,
+    pub(crate) shapes: &'f crate::domain::shape_facts::service::ShapeFactsService<I, G>,
     /// Whole-file expression keys.
-    pub(crate) keys: &'f crate::domain::key_facts::service::KeyFactsService<I>,
+    pub(crate) keys: &'f crate::domain::key_facts::service::KeyFactsService<I, G>,
     /// Renderer for individual syntax requests.
     pub(crate) renderer: &'f crate::domain::rendering::service::RenderingService<I>,
     /// Whole-file expression types.
-    pub(crate) types: &'f crate::domain::type_facts::service::TypeFactsService<I>,
+    pub(crate) types: &'f crate::domain::type_facts::service::TypeFactsService<I, G>,
     /// Token layout lent by the linked walk.
-    pub(crate) layout: &'f crate::domain::layout_facts::service::LayoutFactsService<I>,
+    pub(crate) layout: &'f crate::domain::layout_facts::service::LayoutFactsService<I, G>,
     /// Finalized engine node table.
     pub(crate) table: &'f FileTree<I>,
     /// Stripped syntax AST lent for the duration of the visit.

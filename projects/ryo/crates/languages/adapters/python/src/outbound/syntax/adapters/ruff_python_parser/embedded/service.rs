@@ -7,8 +7,7 @@ use super::super::types::{
     ByteIndex, Depth, EmbeddedDone, FutureAnnotations, ParsedString, TextAround, TokenIndex, Walker,
 };
 use crate::domain::model_lexical::types::EmbeddedSite;
-use crate::domain::node::interface::Node as _;
-use crate::domain::node::service::NodeService;
+use crate::domain::node::interface::Node as NodeAccess;
 
 use crate::domain::node::types::{WalkBuffers, WalkedTree};
 use ruff_python_ast::visitor::source_order::SourceOrderVisitor as _;
@@ -66,64 +65,68 @@ fn text_around<'p>(
     }
 }
 
-/// Parses the string at `host` as a type expression, the way the language reads a string annotation: in place when the string
-/// is written plainly, from its decoded value when it has escapes or is written in parts. None when it is no expression.
-fn parsed_string<'p>(
-    tree: &WalkedTree<'p>,
-    texts: &[NameText<'p>],
-    host: Position,
-) -> Option<ParsedString<'p>> {
-    let AnyNodeRef::ExprStringLiteral(literal) = tree
-        .nodes
-        .get(usize::from(NodeService.index_of(host)))
-        .copied()?
-    else {
-        return None;
-    };
-    let TextAround {
-        text,
-        mapping: inherited,
-    } = text_around(tree, texts, host);
-    let raw_text = <&str>::from(text);
-    // A string that is no expression is embedded as none: the language reads it as the string it is.
-    if let Some(single) = literal.as_single_part_string()
-        && let Some(content) = raw_text.get(
-            usize::from(single.content_range().start())..usize::from(single.content_range().end()),
-        )
-        && content == single.as_str()
-    {
-        let Ok(parsed) = parse_string_annotation(raw_text, single) else {
+impl<I, N, G: NodeAccess> super::super::types::RuffPasses<I, N, G> {
+    /// Parses the string at `host` as a type expression, the way the language reads a string annotation: in place when the string
+    /// is written plainly, from its decoded value when it has escapes or is written in parts. None when it is no expression.
+    fn parsed_string<'p>(
+        &self,
+        tree: &WalkedTree<'p>,
+        texts: &[NameText<'p>],
+        host: Position,
+    ) -> Option<ParsedString<'p>> {
+        let AnyNodeRef::ExprStringLiteral(literal) = tree
+            .nodes
+            .get(usize::from(self.nodes.index_of(host)))
+            .copied()?
+        else {
             return None;
         };
-        let (start, end) = (
-            Offset::from(parsed.expr().start().to_u32()),
-            Offset::from(parsed.expr().end().to_u32()),
-        );
-        let mapping = match inherited {
-            EmbeddedMapping::Exact(_) => EmbeddedMapping::Exact(start),
-            EmbeddedMapping::WholeHost => EmbeddedMapping::WholeHost,
+        let TextAround {
+            text,
+            mapping: inherited,
+        } = text_around(tree, texts, host);
+        let raw_text = <&str>::from(text);
+        // A string that is no expression is embedded as none: the language reads it as the string it is.
+        if let Some(single) = literal.as_single_part_string()
+            && let Some(content) = raw_text.get(
+                usize::from(single.content_range().start())
+                    ..usize::from(single.content_range().end()),
+            )
+            && content == single.as_str()
+        {
+            let Ok(parsed) = parse_string_annotation(raw_text, single) else {
+                return None;
+            };
+            let (start, end) = (
+                Offset::from(parsed.expr().start().to_u32()),
+                Offset::from(parsed.expr().end().to_u32()),
+            );
+            let mapping = match inherited {
+                EmbeddedMapping::Exact(_) => EmbeddedMapping::Exact(start),
+                EmbeddedMapping::WholeHost => EmbeddedMapping::WholeHost,
+            };
+            return Some(ParsedString {
+                host,
+                parsed,
+                text,
+                start,
+                end,
+                mapping,
+            });
+        }
+        let decoded = literal.value.to_str();
+        let Ok(parsed) = parse_expression(decoded) else {
+            return None;
         };
-        return Some(ParsedString {
+        Some(ParsedString {
             host,
             parsed,
-            text,
-            start,
-            end,
-            mapping,
-        });
+            text: NameText::from(decoded),
+            start: Offset::from(0),
+            end: offset(ByteIndex(decoded.len())),
+            mapping: EmbeddedMapping::WholeHost,
+        })
     }
-    let decoded = literal.value.to_str();
-    let Ok(parsed) = parse_expression(decoded) else {
-        return None;
-    };
-    Some(ParsedString {
-        host,
-        parsed,
-        text: NameText::from(decoded),
-        start: Offset::from(0),
-        end: offset(ByteIndex(decoded.len())),
-        mapping: EmbeddedMapping::WholeHost,
-    })
 }
 
 /// Finishes multi-round embedding by dropping `tree.nodes` and bounding temporary buffers so the
@@ -194,8 +197,11 @@ pub(in super::super) trait EmbeddedWriter<I: ryo_language::Instruments> {
     ) -> Vec<ModExpression>;
 }
 
-impl<I: ryo_language::Instruments, N: crate::domain::node_fields::interface::NodeFields>
-    EmbeddedWriter<I> for super::super::types::RuffPasses<I, N>
+impl<
+    I: ryo_language::Instruments,
+    N: crate::domain::node_fields::interface::NodeFields,
+    G: NodeAccess,
+> EmbeddedWriter<I> for super::super::types::RuffPasses<I, N, G>
 {
     fn write_segment<'p>(
         &self,
@@ -215,7 +221,7 @@ impl<I: ryo_language::Instruments, N: crate::domain::node_fields::interface::Nod
         );
         let written = NameText::from(<&str>::from(string.text).get(from..to).unwrap_or_default());
         let root = builder.embed(
-            NodeService.table_id(&tree.segments, string.host),
+            self.nodes.table_id(&tree.segments, string.host),
             EmbeddedText {
                 text: written,
                 mapping: string.mapping,
@@ -230,6 +236,7 @@ impl<I: ryo_language::Instruments, N: crate::domain::node_fields::interface::Nod
         open_ends.clear();
         let mut walker = Walker {
             node_fields: &self.node_fields,
+            nodes: &self.nodes,
             builder,
             tokens,
             next: TokenIndex(0),
@@ -291,7 +298,7 @@ impl<I: ryo_language::Instruments, N: crate::domain::node_fields::interface::Nod
             )));
         let mut round_exprs = Vec::with_capacity(hosts.len());
         for &host in hosts {
-            let Some(parsed) = parsed_string(tree, texts, host) else {
+            let Some(parsed) = self.parsed_string(tree, texts, host) else {
                 continue;
             };
             self.write_segment(builder, tree, open_ends, texts, &parsed, emit_fields);

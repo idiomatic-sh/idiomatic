@@ -23,7 +23,6 @@ use crate::domain::model_view::types::ModelBuilder;
 
 use crate::types::{PythonSemantics, SemanticProvider};
 
-use crate::domain::fact_notes::service::FactNotesService;
 use crate::domain::links::{interface::Links as _, service::LinksService};
 use crate::domain::model_view::types::PythonWalk;
 use crate::domain::packages::types::MetadataDemand;
@@ -133,40 +132,58 @@ pub(crate) fn build_worker<I, A>(
         impl crate::outbound::brace_format::interface::BraceFormatPort,
         impl crate::outbound::format_syntax::interface::FormatSyntaxPort,
         impl crate::outbound::literal_expression::interface::LiteralExpressionPort,
-        <PythonSemantics as SemanticProvider<I>>::Builder,
         A,
+        impl crate::domain::fact_notes::interface::FactNotesServicePort,
     >,
 >
 where
     I: Instruments,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
 {
+    let nodes = crate::domain::node::service::NodeService;
     let builder = model_builder(instruments.clone());
     PythonWalk {
         ports: WalkPorts {
             bindings: crate::domain::binding_facts::service::BindingFactsService
                 .writer(instruments.clone()),
-            keyed: crate::domain::keyed_rows::service::KeyedRowsService::new(instruments.clone()),
+            keyed: crate::domain::keyed_rows::service::KeyedRowsService::new(
+                nodes,
+                instruments.clone(),
+            ),
             lexical: crate::domain::lexical_facts::service::LexicalFactsService
                 .writer(instruments.clone()),
             evaluations:
                 crate::domain::annotation_evaluation::service::AnnotationEvaluationService::new(
+                    nodes,
                     instruments.clone(),
                 ),
             terminals: crate::domain::terminal_facts::service::TerminalFactsService::new(
+                nodes,
                 instruments.clone(),
             ),
             shapes: crate::domain::shape_facts::service::ShapeFactsService::new(
+                nodes,
                 instruments.clone(),
             ),
-            keys: crate::domain::key_facts::service::KeyFactsService::new(instruments.clone()),
+            keys: crate::domain::key_facts::service::KeyFactsService::new(
+                nodes,
+                instruments.clone(),
+            ),
             renderer: crate::domain::rendering::service::RenderingService::new(instruments.clone()),
-            types: crate::domain::type_facts::service::TypeFactsService::new(instruments.clone()),
+            types: crate::domain::type_facts::service::TypeFactsService::new(
+                nodes,
+                instruments.clone(),
+            ),
             layout: crate::domain::layout_facts::service::LayoutFactsService::new(
+                nodes,
                 instruments.clone(),
             ),
             indentation: crate::domain::indent_region::service::IndentRegionService::new(
-                crate::domain::layout_facts::service::LayoutFactsService::new(instruments.clone()),
+                nodes,
+                crate::domain::layout_facts::service::LayoutFactsService::new(
+                    nodes,
+                    instruments.clone(),
+                ),
                 instruments.clone(),
             ),
             annotations: crate::domain::string_annotations::service::StringAnnotationsService::new(
@@ -180,9 +197,10 @@ where
                 settings,
                 instruments.clone(),
                 node_fields(instruments.clone()),
+                nodes,
             ),
             notes: WalkNotes {
-                facts: FactNotesService::new(instruments.clone()),
+                facts: crate::domain::fact_notes::factory::new(nodes, instruments.clone()),
                 codec: postcard(instruments.clone()),
             },
             instruments: instruments.clone(),
@@ -225,6 +243,7 @@ where
 }
 
 impl<I: Instruments> SemanticProvider<I> for PythonSemantics {
+    type Nodes = crate::domain::node::service::NodeService;
     type Builder = ModelBuilder<
         I,
         <ModelLexicalService as ModelLexical>::Builder<I, ModelLexicalService, ModelNamesService>,

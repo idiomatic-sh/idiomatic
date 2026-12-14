@@ -17,8 +17,7 @@ use super::super::types::{
 };
 use super::super::writer::service::ModuleWriter as _;
 use crate::domain::model::types::BindingAnnotationTiming;
-use crate::domain::node::interface::Node as _;
-use crate::domain::node::service::NodeService;
+use crate::domain::node::interface::Node as NodeAccess;
 use crate::domain::node::types::{
     StringSite, WalkBuffers, Walked, WalkedAst, WalkedTree, Wholeness,
 };
@@ -142,9 +141,9 @@ fn return_bounded<T>(mut buf: Vec<T>) -> Vec<T> {
 }
 
 /// Walker and carried scratch buffers returned from `module_walker`.
-struct ModuleWalkSetup<'b, 'w, 't, I, N> {
+struct ModuleWalkSetup<'b, 'w, 't, I, N, G> {
     /// Configured AST walker for the module.
-    walker: Walker<'b, 'w, 't, I, N>,
+    walker: Walker<'b, 'w, 't, I, N, G>,
     /// Reusable embedded-site scratch buffer.
     segments: Vec<crate::domain::model_lexical::types::EmbeddedSite>,
     /// Reusable host-position scratch buffer.
@@ -161,8 +160,11 @@ struct StringBuffers<'p> {
     texts: Vec<NameText<'p>>,
 }
 
-impl<I: ryo_language::Instruments, N: crate::domain::node_fields::interface::NodeFields>
-    super::super::types::RuffPasses<I, N>
+impl<
+    I: ryo_language::Instruments,
+    N: crate::domain::node_fields::interface::NodeFields,
+    G: NodeAccess,
+> super::super::types::RuffPasses<I, N, G>
 {
     /// Builds a `Walker` for the top-level module of `parsed`, reusing the capacities in `buffers`.
     fn module_walker<'b, 'w, 't>(
@@ -172,7 +174,7 @@ impl<I: ryo_language::Instruments, N: crate::domain::node_fields::interface::Nod
         input: &WalkInput<'_>,
         future_annotations: FutureAnnotations,
         mut buffers: WalkBuffers,
-    ) -> ModuleWalkSetup<'b, 'w, 't, I, N> {
+    ) -> ModuleWalkSetup<'b, 'w, 't, I, N, G> {
         buffers.parents.clear();
         buffers.ends.clear();
         buffers.strings.clear();
@@ -187,6 +189,7 @@ impl<I: ryo_language::Instruments, N: crate::domain::node_fields::interface::Nod
         };
         let walker = Walker {
             node_fields: &self.node_fields,
+            nodes: &self.nodes,
             builder,
             tokens: parsed.tokens(),
             next: TokenIndex(0),
@@ -342,7 +345,7 @@ impl<I: ryo_language::Instruments, N: crate::domain::node_fields::interface::Nod
         let mut tree: WalkedTree<'_> = tree;
         tree.nodes
             .reserve_exact(tree.parents.len().saturating_sub(tree.nodes.len()));
-        NodeService.collect_expr_nodes(&round_exprs, &mut tree.nodes);
+        self.nodes.collect_expr_nodes(&round_exprs, &mut tree.nodes);
         let mut done = self.embedded(
             builder,
             tree,
@@ -430,7 +433,7 @@ impl<I: ryo_language::Instruments, N: crate::domain::node_fields::interface::Nod
             }
         } else {
             let mut nodes = Vec::with_capacity(module_done.parents.len());
-            NodeService.collect_mod_nodes(&module, &mut nodes);
+            self.nodes.collect_mod_nodes(&module, &mut nodes);
             let tree = WalkedTree {
                 nodes,
                 parents: module_done.parents,

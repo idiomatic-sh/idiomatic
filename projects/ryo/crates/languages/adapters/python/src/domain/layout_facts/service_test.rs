@@ -51,10 +51,8 @@ fn subject(source: Input) -> &'static str {
     let mut shown: Vec<String> = Vec::new();
     with_file(source, &mut |file| {
         let mut stack = Vec::new();
-        let pairing = LayoutFactsService::new(crate::fixtures::contract::QuietKit).token_links(
-            file,
-            &mut stack,
-            &mut |link| {
+        let pairing = LayoutFactsService::new(NodeService, crate::fixtures::contract::QuietKit)
+            .token_links(file, &mut stack, &mut |link| {
                 let (from, to) = (
                     <&str>::from(NodeService.written(file, link.source)),
                     <&str>::from(NodeService.written(file, link.target)),
@@ -63,14 +61,13 @@ fn subject(source: Input) -> &'static str {
                     "{} {from:?}>{to:?}",
                     <&str>::from(TokenLinksService.link_kind(link.kind))
                 ));
-            },
-        );
+            });
         if pairing == Pairing::Lost {
             shown.push("pairing lost".to_owned());
         }
         let mut regions = Vec::new();
         let mut open = Vec::new();
-        if LayoutFactsService::new(crate::fixtures::contract::QuietKit).indent_regions(
+        if LayoutFactsService::new(NodeService, crate::fixtures::contract::QuietKit).indent_regions(
             file,
             &mut regions,
             &mut open,
@@ -85,11 +82,13 @@ fn subject(source: Input) -> &'static str {
             }));
         }
         let mut lines = FileLines::default();
-        LayoutFactsService::new(crate::fixtures::contract::QuietKit).line_starts(file, &mut lines);
-        let last = LayoutFactsService::new(crate::fixtures::contract::QuietKit).line_place(
-            &lines,
-            Offset::from(u32::try_from(source.len()).unwrap_or(u32::MAX)),
-        );
+        LayoutFactsService::new(NodeService, crate::fixtures::contract::QuietKit)
+            .line_starts(file, &mut lines);
+        let last = LayoutFactsService::new(NodeService, crate::fixtures::contract::QuietKit)
+            .line_place(
+                &lines,
+                Offset::from(u32::try_from(source.len()).unwrap_or(u32::MAX)),
+            );
         shown.push(format!(
             "ends at {}:{}",
             i64::from(last.line),

@@ -164,7 +164,9 @@ pub(in super::super) trait AnnotationCheck {
     ) -> Vec<SemanticSyntaxDiagnostic>;
 }
 
-impl<I: ryo_language::Instruments, N> AnnotationCheck for super::super::types::RuffPasses<I, N> {
+impl<I: ryo_language::Instruments, N, G> AnnotationCheck
+    for super::super::types::RuffPasses<I, N, G>
+{
     fn annotations(
         &self,
         module: &ruff_python_ast::ModModule,

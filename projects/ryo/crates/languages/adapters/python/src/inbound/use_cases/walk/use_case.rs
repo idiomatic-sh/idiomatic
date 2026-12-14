@@ -95,50 +95,75 @@ pub(crate) fn source_kind(path: SourcePath<'_>) -> PythonSourceKind {
 
 /// Collaborators lent together when a walk is asked for project notes.
 #[derive(Debug)]
-pub(crate) struct WalkNotes<N, I> {
+pub(crate) struct WalkNotes<N, E> {
     /// Extract the imports from the file view.
-    pub(crate) facts: crate::domain::fact_notes::service::FactNotesService<I>,
+    pub(crate) facts: E,
     /// Serialize those facts into the project note.
     pub(crate) codec: N,
 }
 
 /// The ports the walk calls, which the edge injects.
-pub(crate) struct WalkPorts<S, N, I, B, F, L, M, A> {
+pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, A, E> {
     /// Binding writer for unkeyed demands.
     pub(crate) bindings: crate::domain::binding_facts::types::BindingWriter<I>,
     /// Lexical writer for unkeyed demands.
     pub(crate) lexical: crate::domain::lexical_facts::types::LexicalWriter<I>,
     /// Keyed semantic rows bound to the walk.
-    pub(crate) keyed: crate::domain::keyed_rows::service::KeyedRowsService<I>,
+    pub(crate) keyed: crate::domain::keyed_rows::service::KeyedRowsService<
+        I,
+        <PythonSemantics as SemanticProvider<I>>::Nodes,
+    >,
     /// Lazy semantic stages selected by the provider.
-    pub(crate) builder: M,
+    pub(crate) builder: <PythonSemantics as SemanticProvider<I>>::Builder,
     /// File-level evaluations writer.
     pub(crate) evaluations:
-        crate::domain::annotation_evaluation::service::AnnotationEvaluationService<I>,
+        crate::domain::annotation_evaluation::service::AnnotationEvaluationService<
+            I,
+            <PythonSemantics as SemanticProvider<I>>::Nodes,
+        >,
     /// File-level terminals writer.
-    pub(crate) terminals: crate::domain::terminal_facts::service::TerminalFactsService<I>,
+    pub(crate) terminals: crate::domain::terminal_facts::service::TerminalFactsService<
+        I,
+        <PythonSemantics as SemanticProvider<I>>::Nodes,
+    >,
     /// Whole-file expression shapes.
-    pub(crate) shapes: crate::domain::shape_facts::service::ShapeFactsService<I>,
+    pub(crate) shapes: crate::domain::shape_facts::service::ShapeFactsService<
+        I,
+        <PythonSemantics as SemanticProvider<I>>::Nodes,
+    >,
     /// Whole-file expression keys.
-    pub(crate) keys: crate::domain::key_facts::service::KeyFactsService<I>,
+    pub(crate) keys: crate::domain::key_facts::service::KeyFactsService<
+        I,
+        <PythonSemantics as SemanticProvider<I>>::Nodes,
+    >,
     /// Renderer for individual syntax requests.
     pub(crate) renderer: crate::domain::rendering::service::RenderingService<I>,
     /// Whole-file expression types.
-    pub(crate) types: crate::domain::type_facts::service::TypeFactsService<I>,
+    pub(crate) types: crate::domain::type_facts::service::TypeFactsService<
+        I,
+        <PythonSemantics as SemanticProvider<I>>::Nodes,
+    >,
     /// File-level layout analysis.
-    pub(crate) layout: crate::domain::layout_facts::service::LayoutFactsService<I>,
+    pub(crate) layout: crate::domain::layout_facts::service::LayoutFactsService<
+        I,
+        <PythonSemantics as SemanticProvider<I>>::Nodes,
+    >,
     /// The reader for the named indentation relation.
-    pub(crate) indentation: crate::domain::indent_region::service::IndentRegionService<I>,
+    pub(crate) indentation: crate::domain::indent_region::service::IndentRegionService<
+        I,
+        <PythonSemantics as SemanticProvider<I>>::Nodes,
+    >,
     /// Native file recognition, bound at provider construction.
     pub(crate) language: A,
     /// Classifies type expressions for each batch of string hosts.
-    pub(crate) annotations: StringAnnotationsService<I, M>,
+    pub(crate) annotations:
+        StringAnnotationsService<I, <PythonSemantics as SemanticProvider<I>>::Builder>,
     /// The settings the files are read under.
     pub(crate) settings: Settings,
     /// The parser adapter.
     pub(crate) syntax: S,
     /// The per-file note collaborators, composed once at link time.
-    pub(crate) notes: WalkNotes<N, I>,
+    pub(crate) notes: WalkNotes<N, E>,
     /// The measuring kit.
     pub(crate) instruments: I,
     /// The brace-format parser adapter.
@@ -265,9 +290,10 @@ impl WalkScratch for PythonWalkScratch {
     }
 }
 
-impl<S, N, I, B, F, L, M, A> WalkProviderServicePort
-    for PythonWalk<WalkPorts<S, N, I, B, F, L, M, A>>
+impl<S, N, I, B, F, L, A, E> WalkProviderServicePort
+    for PythonWalk<WalkPorts<S, N, I, B, F, L, A, E>>
 where
+    E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,
     N: NotesPort + 'static,
@@ -275,9 +301,6 @@ where
     B: BraceFormatPort,
     F: FormatSyntaxPort,
     L: LiteralExpressionPort,
-    M: crate::domain::model_view::interface::BuildModel<Instruments = I> + Send + Sync + 'static,
-    // WalkProviderServicePort extends Fillers, which selects the associated file type.
-    PythonSemantics: SemanticProvider<I, Builder = M>,
 {
     type Scratch = PythonWalkScratch;
     type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> =
@@ -446,9 +469,10 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, N, I, B, F, L, M, A, V> WalkUseCase
-    for WalkUseCaseImpl<'_, '_, PythonWalk<WalkPorts<S, N, I, B, F, L, M, A>>, V>
+impl<S, N, I, B, F, L, A, E, V> WalkUseCase
+    for WalkUseCaseImpl<'_, '_, PythonWalk<WalkPorts<S, N, I, B, F, L, A, E>>, V>
 where
+    E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,
     N: NotesPort + 'static,
@@ -456,9 +480,7 @@ where
     B: BraceFormatPort,
     F: FormatSyntaxPort,
     L: LiteralExpressionPort,
-    M: crate::domain::model_view::interface::BuildModel<Instruments = I> + Send + Sync + 'static,
-    PythonSemantics: SemanticProvider<I, Builder = M>,
-    V: ParsedVisitServicePort<PythonWalk<WalkPorts<S, N, I, B, F, L, M, A>>>,
+    V: ParsedVisitServicePort<PythonWalk<WalkPorts<S, N, I, B, F, L, A, E>>>,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;
@@ -596,8 +618,9 @@ pub(crate) fn fixed_names() -> FixedNames {
     )
 }
 
-impl<S, N, I, B, F, L, M, A> PythonWalk<WalkPorts<S, N, I, B, F, L, M, A>>
+impl<S, N, I, B, F, L, A, E> PythonWalk<WalkPorts<S, N, I, B, F, L, A, E>>
 where
+    E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I>,
     N: NotesPort,
@@ -605,7 +628,6 @@ where
     B: BraceFormatPort,
     F: FormatSyntaxPort,
     L: LiteralExpressionPort,
-    M: crate::domain::model_view::interface::BuildModel<Instruments = I> + Send + Sync + 'static,
 {
     /// The places of the strings the walk met since it last asked that the language reads as type expressions.
     fn type_hosts(

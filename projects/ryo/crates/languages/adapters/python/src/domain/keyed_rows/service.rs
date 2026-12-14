@@ -15,8 +15,7 @@ use crate::domain::model_names::interface::FindName as _;
 use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::model_resolution::interface::ResolveName as _;
 use crate::domain::model_resolution::service::ModelResolutionService;
-use crate::domain::node::interface::Node as _;
-use crate::domain::node::service::NodeService;
+use crate::domain::node::interface::Node as NodeAccess;
 
 use crate::domain::model_view::types::QualifiedPath;
 
@@ -46,32 +45,35 @@ fn key_text(
     }
 }
 
-/// The node of the file's own tree a key cell names, by its place; none for a cell that names no node of it. The relations
-/// that state the file's own names have no row on a node of an embedded expression.
-fn own_place(
-    read: ModelRead<'_, impl ryo_language::Instruments>,
-    key: CellWord,
-) -> Option<Position> {
-    NodeService
-        .keyed_place(read.file, read.tree, key)
-        .filter(|at| *at < LexicalFactsService.own_count(read))
-}
-
 /// The `keyed_rows` concept's implementation.
 #[derive(Clone, Debug)]
-pub(crate) struct KeyedRowsService<I> {
+pub(crate) struct KeyedRowsService<I, G> {
+    /// Syntax node access selected by the provider.
+    nodes: G,
     /// Worker kit selected by the provider.
     instruments: I,
 }
 
-impl<I> KeyedRowsService<I> {
+impl<I: ryo_language::Instruments, G: NodeAccess> KeyedRowsService<I, G> {
     /// Bind all keyed operations once at composition.
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(crate) const fn new(nodes: G, instruments: I) -> Self {
+        Self { nodes, instruments }
+    }
+
+    /// The node of the file's own tree a key cell names, by its place; none for a cell that names no node of it. The relations
+    /// that state the file's own names have no row on a node of an embedded expression.
+    fn own_place(
+        &self,
+        read: ModelRead<'_, impl ryo_language::Instruments>,
+        key: CellWord,
+    ) -> Option<Position> {
+        self.nodes
+            .keyed_place(read.file, read.tree, key)
+            .filter(|at| *at < LexicalFactsService.own_count(read))
     }
 }
 
-impl<I: ryo_language::Instruments> KeyedRows for KeyedRowsService<I> {
+impl<I: ryo_language::Instruments, G: NodeAccess> KeyedRows for KeyedRowsService<I, G> {
     fn scope_rows_of<V>(&self, file: &mut V, key: CellWord, rows: &mut impl Rows<ScopeRow>)
     where
         V: SemanticsAccess,
@@ -84,8 +86,9 @@ impl<I: ryo_language::Instruments> KeyedRows for KeyedRowsService<I> {
                 stringify!(KeyedRowsService.scope_rows_of)
             )));
         let read = ModelViewService.read(file, ModelPart::Lexical);
-        if let Some(row) =
-            own_place(read, key).and_then(|at| LexicalFactsService.scope_row(read, at))
+        if let Some(row) = self
+            .own_place(read, key)
+            .and_then(|at| LexicalFactsService.scope_row(read, at))
         {
             rows.write(row);
         }
@@ -109,7 +112,7 @@ impl<I: ryo_language::Instruments> KeyedRows for KeyedRowsService<I> {
                 stringify!(KeyedRowsService.reference_rows_of)
             )));
         let read = ModelViewService.read(file, ModelPart::Lexical);
-        if let Some(at) = own_place(read, key) {
+        if let Some(at) = self.own_place(read, key) {
             let mut known = read.model.words.borrow_mut();
             let mut path = QualifiedPath(std::mem::take(&mut known.path.0));
             if let Some(row) = LexicalFactsService.reference_row(read, words, &mut path, at) {
@@ -137,7 +140,7 @@ impl<I: ryo_language::Instruments> KeyedRows for KeyedRowsService<I> {
                 stringify!(KeyedRowsService.resolves_rows_of)
             )));
         let read = ModelViewService.read(file, ModelPart::Lexical);
-        if let Some(at) = own_place(read, key) {
+        if let Some(at) = self.own_place(read, key) {
             let mut known = read.model.words.borrow_mut();
             let resolved = |name| {
                 ModelResolutionService.resolve(
@@ -209,7 +212,7 @@ impl<I: ryo_language::Instruments> KeyedRows for KeyedRowsService<I> {
                 stringify!(KeyedRowsService.binding_shadow_rows_of)
             )));
         if let Some(read) = BindingFactsService.flow_read(file, ModelPart::ShadowsByBinding, rows)
-            && let Some(binding) = NodeService.keyed_place(read.file, read.tree, key)
+            && let Some(binding) = self.nodes.keyed_place(read.file, read.tree, key)
         {
             let mut known = read.model.words.borrow_mut();
             for at in read.model.flow.shadows_of(binding) {
@@ -238,7 +241,7 @@ impl<I: ryo_language::Instruments> KeyedRows for KeyedRowsService<I> {
                 stringify!(KeyedRowsService.lookup_scope_rows_of)
             )));
         if let Some(read) = BindingFactsService.flow_read(file, ModelPart::ReadsByNode, rows)
-            && let Some(reference) = NodeService.keyed_place(read.file, read.tree, key)
+            && let Some(reference) = self.nodes.keyed_place(read.file, read.tree, key)
         {
             let mut known = read.model.words.borrow_mut();
             for at in read.model.flow.references_of(reference) {

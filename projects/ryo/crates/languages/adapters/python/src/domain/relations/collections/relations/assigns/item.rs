@@ -5,6 +5,7 @@ use crate::domain::literal_facts::interface::LiteralFacts as _;
 use crate::domain::literal_facts::service::LiteralFactsService;
 use crate::domain::model_view::interface::BuildModel as _;
 
+use crate::domain::node::interface::NodeIndexServicePort as _;
 use crate::domain::node::interface::{ExpressionChildren as _, Node as _};
 use crate::domain::node::service::NodeService;
 use crate::domain::nodes::types::Node;

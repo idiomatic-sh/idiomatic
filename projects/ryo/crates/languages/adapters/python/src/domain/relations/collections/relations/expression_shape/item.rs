@@ -9,6 +9,7 @@ use crate::domain::expression_shapes::interface::{
 use crate::domain::expression_shapes::service::ExpressionShapesService;
 use crate::domain::model_view::types::PythonWalk;
 use crate::domain::node::interface::Node as _;
+use crate::domain::node::interface::NodeIndexServicePort as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::relations::types::PythonFile;
 use crate::domain::shape_facts::interface::ShapeFacts as _;
@@ -25,6 +26,7 @@ fn told_whole(
         '_,
         impl ryo_language::Instruments,
         impl crate::domain::model_view::interface::BuildModel,
+        impl crate::domain::node::interface::Node,
     >,
     rows: &mut impl ryo_language::Rows<ryo_language::ExpressionShapeRow>,
 ) -> ryo_language::SyntaxCompleteness {
@@ -45,6 +47,7 @@ fn shaped(
         '_,
         impl ryo_language::Instruments,
         impl crate::domain::model_view::interface::BuildModel,
+        impl crate::domain::node::interface::Node,
     >,
     words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
 ) {

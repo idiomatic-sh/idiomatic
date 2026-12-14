@@ -8,21 +8,23 @@ use ryo_language::{FileTreeWriter, Position};
 
 /// The `ruff_python_parser` syntax adapter.
 #[derive(Debug)]
-pub(super) struct SyntaxRuffPythonParserAdapter<I, N> {
+pub(super) struct SyntaxRuffPythonParserAdapter<I, N, G> {
     /// All native passes share one configured measuring kit.
-    passes: super::types::RuffPasses<I, N>,
+    passes: super::types::RuffPasses<I, N, G>,
 }
 
 impl<
     I: ryo_language::Instruments,
     N: crate::domain::node_fields::interface::NodeFields + Send + Sync,
-> SyntaxRuffPythonParserAdapter<I, N>
+    G: crate::domain::node::interface::Node + Send + Sync,
+> SyntaxRuffPythonParserAdapter<I, N, G>
 {
     /// Binds the native passes to the provider's settings and measuring kit.
-    pub(super) const fn new(settings: Settings, instruments: I, node_fields: N) -> Self {
+    pub(super) const fn new(settings: Settings, instruments: I, node_fields: N, nodes: G) -> Self {
         Self {
             passes: super::types::RuffPasses {
                 node_fields,
+                nodes,
                 instruments,
                 settings,
             },
@@ -33,7 +35,8 @@ impl<
 impl<
     I: ryo_language::Instruments,
     N: crate::domain::node_fields::interface::NodeFields + Send + Sync,
-> SyntaxOutboundPort<I> for SyntaxRuffPythonParserAdapter<I, N>
+    G: crate::domain::node::interface::Node + Send + Sync,
+> SyntaxOutboundPort<I> for SyntaxRuffPythonParserAdapter<I, N, G>
 {
     fn read(
         &self,

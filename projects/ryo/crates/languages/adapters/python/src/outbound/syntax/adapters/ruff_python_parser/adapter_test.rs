@@ -121,6 +121,7 @@ fn subject(ask: Input) -> Value {
         Settings::default(),
         QuietKit,
         crate::factory::node_fields(QuietKit),
+        crate::domain::node::service::NodeService,
     );
     let standard = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/standard");
     match ask {
@@ -137,6 +138,7 @@ fn subject(ask: Input) -> Value {
                     Settings::new(target),
                     QuietKit,
                     crate::factory::node_fields(QuietKit),
+                    crate::domain::node::service::NodeService,
                 );
                 for kind in [PythonSourceKind::Python, PythonSourceKind::Stub] {
                     let selected = options(kind, Settings::new(target));
@@ -158,6 +160,7 @@ fn subject(ask: Input) -> Value {
                 Settings::default(),
                 log.clone(),
                 crate::factory::node_fields(log.clone()),
+                crate::domain::node::service::NodeService,
             );
             let (parsed, _) = observations(
                 &measured,
@@ -221,6 +224,7 @@ fn succeeds() {
         Settings::default(),
         QuietKit,
         crate::factory::node_fields(QuietKit),
+        crate::domain::node::service::NodeService,
     );
     check(&adapter);
     assert_eq!(
@@ -264,7 +268,12 @@ fn check_selected_projection() -> String {
         modules: AtomicUsize::new(0),
         attributes: AtomicUsize::new(0),
     };
-    let parser = super::factory::new(Settings::default(), QuietKit, &fields);
+    let parser = super::factory::new(
+        Settings::default(),
+        QuietKit,
+        &fields,
+        crate::domain::node::service::NodeService,
+    );
     let mut tree = FileTreeFactory::new(QuietKit).empty();
     let mut builder = writer(
         &mut tree,

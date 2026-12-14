@@ -4,7 +4,7 @@
 
 use super::interface::SpecFacts;
 use crate::domain::labels::types::Field;
-use crate::domain::node::interface::Node as _;
+use crate::domain::node::interface::NodeIndexServicePort as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::spec_facts::types::{OwnedField, SpecOrdinal};
 

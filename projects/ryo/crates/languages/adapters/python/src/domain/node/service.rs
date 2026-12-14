@@ -1,6 +1,6 @@
 //! The `node` service: implementation of `Node` over a walked file.
 
-use super::interface::Node;
+use super::interface::{Node, NodeIndexServicePort};
 use super::types::{NodeCollector, Numbered, SyntaxFile, TypedIndex, WalkedAst};
 use crate::domain::extras::types::Extra as TypedExtra;
 use crate::domain::labels::interface::Labels as _;
@@ -49,8 +49,18 @@ const fn operator_field(named: Token, field: Field) -> Field {
 }
 
 /// The `node` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct NodeService;
+
+impl NodeIndexServicePort for NodeService {
+    fn index_of(&self, position: Position) -> Count {
+        Count::from(usize::try_from(u32::from(position)).unwrap_or(usize::MAX))
+    }
+
+    fn field_code(&self, field: Field) -> FieldCode {
+        FieldCode::from(u16::from(LabelsService.field_bits(field)))
+    }
+}
 
 impl Node for NodeService {
     type Children<'i, I: ryo_language::Instruments + 'i> = NodeCategoriesService<'i, I>;
@@ -61,21 +71,17 @@ impl Node for NodeService {
         NodeCategoriesService::new(instruments)
     }
 
-    type Writer<'i, I: ryo_language::Instruments + 'i> = super::types::IdentifierWriter<'i, I>;
+    type Writer<'i, I: ryo_language::Instruments + 'i> =
+        super::types::IdentifierWriter<'i, I, Self>;
 
     fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
     where
         I: ryo_language::Instruments,
     {
-        super::types::IdentifierWriter { instruments }
-    }
-
-    fn index_of(&self, position: Position) -> Count {
-        Count::from(usize::try_from(u32::from(position)).unwrap_or(usize::MAX))
-    }
-
-    fn field_code(&self, field: Field) -> FieldCode {
-        FieldCode::from(u16::from(LabelsService.field_bits(field)))
+        super::types::IdentifierWriter {
+            nodes: *self,
+            instruments,
+        }
     }
 
     fn id_of<'t>(&self, node: impl Into<AnyNodeRef<'t>>) -> Option<Position> {
@@ -177,12 +183,13 @@ impl Node for NodeService {
         K: ryo_language::Instruments,
     {
         let nodes = file.nodes;
+        let reader = *self;
         file.table
             .ids_of_kind(kind_bits(kind))
             .iter()
             .filter_map(move |id| {
                 nodes
-                    .get(usize::from(NodeService.index_of(*id)))
+                    .get(usize::from(reader.index_of(*id)))
                     .map(|node| Numbered {
                         id: *id,
                         node: *node,
@@ -211,12 +218,13 @@ impl Node for NodeService {
         K: ryo_language::Instruments,
     {
         let syntax = *file;
+        let reader = *self;
         syntax
             .table
             .ids_of_kind(kind_bits(kind))
             .iter()
             .filter_map(move |&id| {
-                NodeService
+                reader
                     .semantic_node(&syntax, id)
                     .map(|node| Numbered { id, node })
             })
@@ -411,8 +419,8 @@ where
     visitor.leave_node(node);
 }
 
-impl<I: ryo_language::Instruments> super::interface::WriteNode
-    for super::types::IdentifierWriter<'_, I>
+impl<I: ryo_language::Instruments, N: Node> super::interface::WriteNode
+    for super::types::IdentifierWriter<'_, I, N>
 {
     fn identifier_rows(
         &self,
@@ -439,7 +447,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteNode
                 Kind::Node(TypedNode::Name),
                 Kind::Extra(TypedExtra::Identifier),
             ] {
-                for Numbered { id, node } in NodeService.nodes_of_kind(syntax, kind) {
+                for Numbered { id, node } in self.nodes.nodes_of_kind(syntax, kind) {
                     // An identifier with no name is the parser's stand-in for a missing one, and `*` is no name.
                     let name = if let AnyNodeRef::ExprName(name) = node {
                         name.id.as_str()
@@ -452,10 +460,10 @@ impl<I: ryo_language::Instruments> super::interface::WriteNode
                         continue;
                     }
                     rows.write(Row {
-                        id: NodeService.node_cell(syntax, id),
-                        name: NodeService.word(words, NameText::from(name)),
+                        id: self.nodes.node_cell(syntax, id),
+                        name: self.nodes.word(words, NameText::from(name)),
                         file: syntax.file,
-                        span: NodeService.span_at(syntax, id),
+                        span: self.nodes.span_at(syntax, id),
                     });
                 }
             }
@@ -463,7 +471,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteNode
             // table's list by kind does not hold: each by its place after the file's own nodes.
             let tree = syntax.tree;
             let first = tree.segments.first().map_or(tree.nodes.len(), |segment| {
-                usize::from(NodeService.index_of(segment.first))
+                usize::from(self.nodes.index_of(segment.first))
             });
             for (place, node) in tree.nodes.iter().enumerate().skip(first) {
                 let name = if let AnyNodeRef::ExprName(name) = node {
@@ -476,15 +484,15 @@ impl<I: ryo_language::Instruments> super::interface::WriteNode
                 if name.is_empty() || name == EVERYTHING {
                     continue;
                 }
-                let id = NodeService.table_id(
+                let id = self.nodes.table_id(
                     tree.segments,
                     Position::from(u32::try_from(place).unwrap_or(u32::MAX)),
                 );
                 rows.write(Row {
-                    id: NodeService.node_cell(syntax, id),
-                    name: NodeService.word(words, NameText::from(name)),
+                    id: self.nodes.node_cell(syntax, id),
+                    name: self.nodes.word(words, NameText::from(name)),
                     file: syntax.file,
-                    span: NodeService.span_at(syntax, id),
+                    span: self.nodes.span_at(syntax, id),
                 });
             }
         }

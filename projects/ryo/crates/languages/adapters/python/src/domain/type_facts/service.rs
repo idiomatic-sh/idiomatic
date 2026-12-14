@@ -9,8 +9,7 @@ use crate::domain::expression_types::interface::ExpressionTypes as _;
 use crate::domain::expression_types::service::ExpressionTypesService;
 use crate::domain::literal_facts::interface::LiteralFacts as _;
 use crate::domain::literal_facts::service::LiteralFactsService;
-use crate::domain::node::interface::Node as _;
-use crate::domain::node::service::NodeService;
+use crate::domain::node::interface::Node as NodeAccess;
 
 use crate::domain::expression_types::types::{BasicType, Resolution};
 
@@ -63,24 +62,26 @@ fn unary(written: UnaryOp, operand: &Resolution) -> Resolution {
 
 /// The `type_facts` concept's implementation.
 #[derive(Debug)]
-pub(crate) struct TypeFactsService<I> {
+pub(crate) struct TypeFactsService<I, G> {
+    /// Syntax node access selected by the provider.
+    nodes: G,
     /// Kit selected by the provider.
     instruments: I,
 }
-impl<I> TypeFactsService<I> {
+impl<I: ryo_language::Instruments, G: NodeAccess> TypeFactsService<I, G> {
     /// Bind one file pass at provider construction.
     #[must_use = "returns the bound expression pass"]
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(crate) const fn new(nodes: G, instruments: I) -> Self {
+        Self { nodes, instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> TypeFacts for TypeFactsService<I> {
+impl<I: ryo_language::Instruments, G: NodeAccess> TypeFacts for TypeFactsService<I, G> {
     fn resolution(&self, node: AnyNodeRef<'_>, known: &[Resolution]) -> Resolution {
         let of = |operand: &Expr| {
-            NodeService
+            self.nodes
                 .id_of(operand)
-                .and_then(|id| known.get(usize::from(NodeService.index_of(id))))
+                .and_then(|id| known.get(usize::from(self.nodes.index_of(id))))
                 .cloned()
                 .unwrap_or(Resolution::Unknown)
         };

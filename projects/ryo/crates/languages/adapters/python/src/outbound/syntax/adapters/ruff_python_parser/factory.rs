@@ -8,9 +8,10 @@ pub(crate) fn new<I>(
     settings: crate::settings::Settings,
     instruments: I,
     node_fields: impl crate::domain::node_fields::interface::NodeFields + Send + Sync,
+    nodes: impl crate::domain::node::interface::Node + Send + Sync,
 ) -> impl SyntaxOutboundPort<I>
 where
     I: ryo_language::Instruments,
 {
-    super::adapter::SyntaxRuffPythonParserAdapter::new(settings, instruments, node_fields)
+    super::adapter::SyntaxRuffPythonParserAdapter::new(settings, instruments, node_fields, nodes)
 }

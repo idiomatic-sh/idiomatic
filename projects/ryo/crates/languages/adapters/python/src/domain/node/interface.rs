@@ -14,8 +14,19 @@ use ryo_language::{
     Symbol,
 };
 
-/// The `node` concept interface.
-pub(crate) trait Node {
+/// Convert syntax positions and field names to the coordinates used by the file tree.
+pub(crate) trait NodeIndexServicePort {
+    /// Converts a 32-bit element position into a slice index without narrowing or casting.
+    #[must_use = "returns a value that should be used by the caller"]
+    fn index_of(&self, position: Position) -> Count;
+
+    /// The field code the node table holds for a field: the number of the field in the language's vocabulary, zero for none.
+    #[must_use = "returns a value that should be used by the caller"]
+    fn field_code(&self, field: Field) -> FieldCode;
+}
+
+/// Read a walked syntax tree and its typed nodes.
+pub(crate) trait Node: NodeIndexServicePort {
     /// A lazy reader of expression children bound to the requesting worker.
     type Children<'i, I: ryo_language::Instruments + 'i>: ExpressionChildren;
 
@@ -31,14 +42,6 @@ pub(crate) trait Node {
     fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
     where
         I: ryo_language::Instruments;
-
-    /// Converts a 32-bit element position into a slice index without narrowing or casting.
-    #[must_use = "returns a value that should be used by the caller"]
-    fn index_of(&self, position: Position) -> Count;
-
-    /// The field code the node table holds for a field: the number of the field in the language's vocabulary, zero for none.
-    #[must_use = "returns a value that should be used by the caller"]
-    fn field_code(&self, field: Field) -> FieldCode;
 
     /// The id the walk gave a typed node; none for a node the walk did not open.
     #[must_use = "returns a value that should be used by the caller"]
