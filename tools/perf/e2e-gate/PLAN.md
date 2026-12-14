@@ -27,6 +27,17 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Verify borrowed script blocks before parsing embedded TypeScript · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [8ef06dbaf](https://github.com/idiomatic-sh/idiomatic/commit/8ef06dbaf) on [#926](https://github.com/idiomatic-sh/idiomatic/pull/926). Vue and Svelte replace the contents of the worker's range buffer. The worker reuses one masked byte buffer across visits, clears both after a failed visit and releases oversized storage on reset. No provider state travels in the ranges. |
+| Regression | Invalid ranges produced a partial visit. The new cases failed on that behavior before the fix. Inverted, overlapping and out-of-host ranges must stop the walk before the parser sees partial input. The mixed TS and TSX cases use real Vue, Svelte and Oxc adapters and compare masked bytes through non-ASCII text and CRLF boundaries. |
+| Review | Opus prompted the real host cases and the invalid offset checks. Multiple script sections still share a single parse and lexical scope as before. This work makes no claim of independent module semantics. |
+| Local | The provider suite, formatting and strict Clippy passed. All 1,590 replay pairs and 3,672 positive point observations were retained. |
+| Workspace | TM found 10,149 violations (2 net cleared since #926, 5,102 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 2 findings and added 0. Suppressions moved from 40 to 40. Both the caller-owned buffer contract and service operation findings cleared. |
+| Remote | [#926](https://github.com/idiomatic-sh/idiomatic/actions/runs/49346600083) queued CI. Verify this head separately. |
+
 ### Python grammar and projection ownership · 2026-12-14
 
 | Evidence | Result |
