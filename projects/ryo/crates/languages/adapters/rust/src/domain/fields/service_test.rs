@@ -7,6 +7,7 @@ use crate::domain::labels::service::LabelsService;
 use crate::domain::labels::types::Field;
 use crate::outbound::syntax::fixtures::script::table_of;
 use crate::outbound::syntax::fixtures::trees::tree_of;
+use ryo_language::Fillers as _;
 use ryo_language::{ByteSlice, ElementReads as _, ElementReadsService, FileId, Tree};
 use strum::IntoEnumIterator as _;
 
@@ -60,6 +61,10 @@ fn subject(scenario: Scenario) -> &'static str {
             let names = fields
                 .classifier(crate::fixtures::contract::QuietKit)
                 .vocabulary();
+            assert_eq!(
+                crate::fixtures::contracts::walk().vocabulary().fields,
+                names
+            );
             assert_eq!(names.0.len(), expected.len());
             for (index, spelling) in expected {
                 assert_eq!(

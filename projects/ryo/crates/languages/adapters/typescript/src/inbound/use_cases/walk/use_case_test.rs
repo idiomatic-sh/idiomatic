@@ -32,6 +32,8 @@ enum Given {
     Recognizes(&'static str),
     /// Checks `uses_project` returns `ProjectUse::Ignores`.
     UsesProject,
+    /// The worker publishes its injected field vocabulary and the complete kind set.
+    SelectedVocabulary,
     /// Attempts to walk an unowned path, expecting `WalkError::Unsupported`.
     WalkDeclined(&'static str),
     /// Walks TypeScript source through `CountingSyntax` and fills the given relations.
@@ -64,6 +66,8 @@ enum Outcome {
     },
     /// Every declared `SourceWords` column's emitted identifiers matched raw token words.
     SourceWordsVerified,
+    /// Both the field order and kind count match the selected grammar.
+    VocabularyVerified,
 }
 
 /// Sample source containing bindings, control flow, and a regex literal.
@@ -83,6 +87,12 @@ type Value = Outcome;
 type Failure = WalkError;
 
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("worker_publishes_the_selected_fields_and_every_kind"),
+        word: Word::Succeeds,
+        input: || Given::SelectedVocabulary,
+        expect: Expect::Value(Outcome::VocabularyVerified),
+    },
     Case {
         name: CaseName("the_walk_uses_the_injected_recognition_policy"),
         word: Word::Succeeds,
@@ -369,6 +379,23 @@ fn subject(given: Input) -> Result<Value, Failure> {
             ))
         }
         Given::Recognizes(path) => Ok(Outcome::Recognized(walk.recognizes(SourcePath::from(path)))),
+        Given::SelectedVocabulary => {
+            use ryo_language::Fillers as _;
+            use strum::EnumCount as _;
+            let vocabulary = walk.vocabulary();
+            assert_eq!(
+                vocabulary.fields.0,
+                [ryo_language::NameText::from("selected-field")]
+            );
+            assert_eq!(
+                vocabulary.kinds.0.len(),
+                crate::domain::nodes::types::Node::COUNT
+                    + crate::domain::tokens::types::Token::COUNT
+                    + crate::domain::extras::types::Extra::COUNT
+                    + crate::domain::syntax::types::PatternNode::COUNT
+            );
+            Ok(Outcome::VocabularyVerified)
+        }
         Given::UsesProject => {
             assert_eq!(walk.uses_project(), ProjectUse::Ignores);
             Ok(Outcome::Recognized(Recognition::Reads))
@@ -639,24 +666,6 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
         patterns: counts.patterns.load(Ordering::Relaxed),
         all_non_empty: row_counts.iter().all(|&rows| rows > 0_usize),
     })
-}
-
-#[test]
-fn worker_publishes_the_selected_fields_and_every_kind() {
-    use ryo_language::Fillers as _;
-    use strum::EnumCount as _;
-    let vocabulary = fake_walk().vocabulary();
-    assert_eq!(
-        vocabulary.fields.0,
-        [ryo_language::NameText::from("selected-field")]
-    );
-    assert_eq!(
-        vocabulary.kinds.0.len(),
-        crate::domain::nodes::types::Node::COUNT
-            + crate::domain::tokens::types::Token::COUNT
-            + crate::domain::extras::types::Extra::COUNT
-            + crate::domain::syntax::types::PatternNode::COUNT
-    );
 }
 
 #[test]
