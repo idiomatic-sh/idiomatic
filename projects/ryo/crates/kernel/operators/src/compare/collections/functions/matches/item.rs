@@ -19,8 +19,8 @@ use crate::operator_catalog::concepts::observation::interface::OperationInstrume
 use instrumentation::Instruments as _;
 
 /// The scalar implementation registered for this function.
-pub(super) struct MatchesItem<'a, Owner>(pub(super) &'a Owner);
-impl<Owner: OperationInstruments> FunctionsItem for MatchesItem<'_, Owner> {
+pub(super) struct MatchesItem<Owner>(pub(super) Owner);
+impl<Owner: OperationInstruments> FunctionsItem for MatchesItem<Owner> {
     fn apply(&self, input: FunctionInput<'_>) -> Result<FunctionResult, OperatorFault> {
         let FunctionInput::Bind(super::super::interface::PredicateInput::Single(right)) = input
         else {

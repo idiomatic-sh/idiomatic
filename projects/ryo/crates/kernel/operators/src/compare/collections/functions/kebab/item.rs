@@ -12,8 +12,8 @@ use crate::operator_catalog::concepts::observation::interface::OperationInstrume
 use instrumentation::Instruments as _;
 
 /// The scalar implementation registered for this function.
-pub(super) struct KebabItem<'a, Owner>(pub(super) &'a Owner);
-impl<Owner: OperationInstruments> FunctionsItem for KebabItem<'_, Owner> {
+pub(super) struct KebabItem<Owner>(pub(super) Owner);
+impl<Owner: OperationInstruments> FunctionsItem for KebabItem<Owner> {
     fn apply(
         &self,
         input: FunctionInput<'_>,

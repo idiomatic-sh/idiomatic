@@ -234,7 +234,7 @@ fn domain_comparing_collections_comparisons_glob_item_test_rows() {
 fn function_contract() {
     let kit = instrumentation::recording::Recorder::default();
     crate::cases::check_function(
-        &super::factory::new(&kit),
+        &super::factory::new(kit.clone()),
         &kit,
         crate::Function::GlobAny,
         &crate::cases::ScalarCase::Predicate {

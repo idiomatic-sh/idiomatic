@@ -15,8 +15,8 @@ use crate::operator_catalog::concepts::observation::interface::OperationInstrume
 use instrumentation::Instruments as _;
 
 /// The scalar implementation registered for this function.
-pub(super) struct ConcatItem<'a, Owner>(pub(super) &'a Owner);
-impl<Owner: OperationInstruments> FunctionsItem for ConcatItem<'_, Owner> {
+pub(super) struct ConcatItem<Owner>(pub(super) Owner);
+impl<Owner: OperationInstruments> FunctionsItem for ConcatItem<Owner> {
     fn apply(
         &self,
         input: FunctionInput<'_>,

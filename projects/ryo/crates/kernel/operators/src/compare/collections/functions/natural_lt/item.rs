@@ -58,8 +58,8 @@ use crate::operator_catalog::concepts::observation::interface::OperationInstrume
 use instrumentation::Instruments as _;
 
 /// The scalar implementation registered for this function.
-pub(super) struct NaturalLessItem<'a, Owner>(pub(super) &'a Owner);
-impl<Owner: OperationInstruments> FunctionsItem for NaturalLessItem<'_, Owner> {
+pub(super) struct NaturalLessItem<Owner>(pub(super) Owner);
+impl<Owner: OperationInstruments> FunctionsItem for NaturalLessItem<Owner> {
     fn apply(
         &self,
         input: FunctionInput<'_>,

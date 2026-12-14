@@ -12,8 +12,8 @@ use crate::operator_catalog::concepts::observation::interface::OperationInstrume
 use instrumentation::Instruments as _;
 
 /// The scalar implementation registered for this function.
-pub(super) struct SnakeItem<'a, Owner>(pub(super) &'a Owner);
-impl<Owner: OperationInstruments> FunctionsItem for SnakeItem<'_, Owner> {
+pub(super) struct SnakeItem<Owner>(pub(super) Owner);
+impl<Owner: OperationInstruments> FunctionsItem for SnakeItem<Owner> {
     fn apply(
         &self,
         input: FunctionInput<'_>,

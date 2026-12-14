@@ -173,6 +173,15 @@ impl<I: Instruments, Fns>
         &self.instruments
     }
 }
+impl<I: Instruments, Fns>
+    crate::operator_catalog::concepts::observation::interface::OperationInstruments
+    for &ScalarFunctions<I, Fns>
+{
+    type Kit = I;
+    fn operation_observer(&self) -> &I {
+        &self.instruments
+    }
+}
 impl<I: Instruments, Fns: ScalarSelectionServicePort> ScalarFunctions<I, Fns> {
     /// Install the composition root's scalar instrumentation.
     pub(crate) const fn new(items: Fns, instruments: I) -> Self {
