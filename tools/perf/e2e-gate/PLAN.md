@@ -27,6 +27,15 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Verify scheduled jobs and file walks independently · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Reproduction | On parent [#870](https://github.com/idiomatic-sh/idiomatic/pull/870), pinning the runner to one CPU reproduced a cold scan with one job and two walks. During a separate edit a job opened scratch and took no files. A worker slot can drain multiple shards or find the queue empty. |
+| Test change | Check scratch opens against jobs on each thread, shard inputs against walks, scheduled jobs against the host cap and drained files against routing. Preserve each parser, fill, cache, byte count and exact answer check. A deterministic regression exercises the two-file and zero-file workers and rejects five missing observations. |
+| Local verification | Seven runner tests passed in the initial run and five repeats each with normal affinity and one CPU. The PR's Asymptote check-e2e-gate tool reported zero new findings. Opus reviewed the change. The SDK uses the same host parallelism limit asserted by the test. |
+| Next | Verify remote CI separately. Keep migrating the language provider factories above this fix. No production timing or workload threshold changed. |
+
 ### Bind registration once · 2026-12-14
 
 | Evidence | Result |

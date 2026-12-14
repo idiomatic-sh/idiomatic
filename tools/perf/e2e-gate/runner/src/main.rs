@@ -2093,7 +2093,7 @@ mod tests {
         }
         busy.points
             .get_mut("query.query.job")
-            .unwrap()
+            .expect("two registered file shards")
             .counts
             .clear();
         assert!(syntax_worker_jobs(&busy).is_err());
