@@ -1,6 +1,6 @@
 //! Tests for `RolesService`.
 
-use super::interface::RolesServicePort;
+use super::interface::{ClassifyRoles, RolesServicePort};
 use super::types::AstField;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::{nodes::types::Node, syntax::types::Kind};
@@ -73,7 +73,7 @@ fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
-fn check(service: &impl RolesServicePort) {
+fn check(service: &(impl RolesServicePort + ClassifyRoles)) {
     use crate::domain::syntax::interface::Output as _;
     use ryo_language::{ByteSlice, Count, FieldCode, NameText, Offset, Position, TreeRead as _};
     let source = b"package p\nfunc f(a, b int) {}\n";

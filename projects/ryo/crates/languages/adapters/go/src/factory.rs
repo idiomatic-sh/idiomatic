@@ -11,7 +11,10 @@ use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::go_names::interface::StringTokenServicePort;
 use crate::domain::links::{interface::Links as _, service::LinksService};
 use crate::domain::modules::{interface::Modules as _, service::ModulesService};
-use crate::domain::roles::interface::RolesServicePort;
+use crate::domain::roles::interface::{ClassifyRoles, RolesServicePort};
+use crate::domain::scopes::interface::{ScopesServicePort, WriteScopes};
+use crate::domain::signatures::interface::{SignaturesServicePort, WriteSignatures};
+use crate::domain::specs::interface::{SpecsServicePort, WriteResolutions};
 use crate::inbound::use_cases::walk;
 use crate::inbound::use_cases::walk::readers::fills::{
     self,
@@ -39,35 +42,51 @@ where
     N: crate::domain::go_names::interface::GoNames + Clone + Send + Sync + 'static,
 {
     move || {
+        let traversal_names = names();
+        let traversal = definitions::types::DeclarationReaders {
+            roles: crate::domain::roles::factory::new(
+                instruments.clone(),
+                crate::domain::siblings::factory::new(instruments.clone()),
+            ),
+            scopes: crate::domain::scopes::factory::new(instruments.clone()),
+            signatures: crate::domain::signatures::factory::new(
+                instruments.clone(),
+                traversal_names.clone(),
+            ),
+            specs: crate::domain::specs::factory::new(instruments.clone(), traversal_names),
+        };
         build_worker(
             instruments.clone(),
             language(instruments.clone()),
             tokens.clone(),
             names.clone(),
+            traversal,
         )
     }
 }
 
 /// Builds the concrete Go walk wired with its parser, notes codec, and measuring kit.
-fn build_worker<I, G, N>(
+pub(crate) fn build_worker<I, G, N, R, C, H, P>(
     instruments: I,
     language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     tokens: impl Fn() -> G,
     names: impl Fn() -> N,
+    traversal: definitions::types::DeclarationReaders<R, C, H, P>,
 ) -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>
 where
+    C: ScopesServicePort + WriteScopes + Clone + Send + Sync + 'static,
+    H: SignaturesServicePort + WriteSignatures + Clone + Send + Sync + 'static,
+    P: SpecsServicePort + WriteResolutions + Clone + Send + Sync + 'static,
+    R: RolesServicePort + ClassifyRoles + Clone + Send + Sync + 'static,
     I: Instruments,
     G: StringTokenServicePort + Send + Sync + 'static,
-    N: crate::domain::go_names::interface::GoNames + Clone + Send + Sync + 'static,
+    N: crate::domain::go_names::interface::GoNames + Send + Sync + 'static,
 {
     let views = crate::domain::file_view::factory::new(instruments.clone(), |file, at| {
         ryo_language::CellsService.node_id(file, at)
     });
-    let fields = crate::domain::roles::factory::new(
-        instruments.clone(),
-        crate::domain::siblings::factory::new(instruments.clone()),
-    );
-    let readers = relation_readers(&instruments, &tokens, names, views.clone(), fields.clone());
+    let fields = traversal.roles.clone();
+    let readers = relation_readers(&instruments, &tokens, names, views.clone(), traversal);
     let grammar = crate::domain::grammar::factory::new(instruments.clone());
     let (shapes, order) = tree_shapes(
         instruments.clone(),
@@ -132,29 +151,26 @@ where
 }
 
 /// Select the catalog readers once for this worker.
-pub(crate) fn relation_readers<I, G, N, T, A, V, R>(
+pub(crate) fn relation_readers<I, G, N, T, A, V, R, C, H, P>(
     instruments: &I,
     tokens: &T,
     names: A,
     views: V,
-    roles: R,
-) -> impl RelationReadersServicePort<I> + use<I, G, N, T, A, V, R>
+    traversal: definitions::types::DeclarationReaders<R, C, H, P>,
+) -> impl RelationReadersServicePort<I> + use<I, G, N, T, A, V, R, C, H, P>
 where
     I: Instruments,
     T: Fn() -> G,
+    C: ScopesServicePort + WriteScopes + Clone + Send + Sync + 'static,
+    H: SignaturesServicePort + WriteSignatures + Clone + Send + Sync + 'static,
+    P: SpecsServicePort + WriteResolutions + Clone + Send + Sync + 'static,
     R: RolesServicePort + Clone + Send + Sync + 'static,
     V: FileViewServicePort<I> + Clone + Send + Sync + 'static,
     A: Fn() -> N,
     G: StringTokenServicePort + Send + Sync + 'static,
-    N: crate::domain::go_names::interface::GoNames + Clone + Send + Sync + 'static,
+    N: crate::domain::go_names::interface::GoNames + Send + Sync + 'static,
 {
     use crate::domain::relations::collections::relations::{self, annotates, defines};
-    let traversal = definitions::types::DeclarationReaders {
-        roles,
-        scopes: crate::domain::scopes::factory::new(instruments.clone()),
-        signatures: crate::domain::signatures::factory::new(instruments.clone(), names()),
-        specs: crate::domain::specs::factory::new(instruments.clone(), names()),
-    };
     let definitions = || {
         definitions::factory::new(
             instruments.clone(),
@@ -214,7 +230,7 @@ where
         resolves: relations::resolves::factory::new(
             instruments.clone(),
             views.clone(),
-            traversal.specs.clone(),
+            traversal.specs,
         ),
         scope: relations::scope::factory::new(instruments.clone(), traversal.scopes.clone()),
         source_location: relations::source_location::factory::new(

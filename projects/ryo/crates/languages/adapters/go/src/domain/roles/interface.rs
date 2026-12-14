@@ -22,6 +22,10 @@ pub(crate) trait RolesServicePort {
         tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
         field: Position,
     ) -> impl Iterator<Item = Position> + 'a;
+}
+
+/// Write the field column and publish its vocabulary.
+pub(crate) trait ClassifyRoles {
     /// The names indexed by the same field codes this classifier writes.
     fn vocabulary(&self) -> ryo_language::FieldNames;
 

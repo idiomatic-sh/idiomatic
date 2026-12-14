@@ -5,6 +5,6 @@ use super::interface::ScopesServicePort;
 /// Measure scope rows with the same worker that locates enclosing scopes.
 pub(crate) fn new(
     instruments: impl ryo_language::Instruments,
-) -> impl ScopesServicePort + Clone + Send + Sync {
+) -> impl ScopesServicePort + super::interface::WriteScopes + Clone + Send + Sync + 'static {
     super::service::ScopesService::new(instruments)
 }

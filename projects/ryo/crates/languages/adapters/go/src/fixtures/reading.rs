@@ -1,8 +1,17 @@
 //! Exercise the production walk and catalog dispatch for a Go relation.
 
+use crate::domain::file_view::types::WalkedTree;
+use crate::domain::syntax::service::{kind_bits, kinds as syntax_kinds};
+use crate::domain::syntax::types::Kind;
+use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::walk_with;
 use crate::inbound::use_cases::walk::fixtures::{FillSummary, Reader};
+use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
+use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkProviderServicePort;
+use ryo_language::{
+    ByteSlice, FileId, FileTree, Position, TreeRead as _, count_from_le_bytes, finished,
+};
 use ryo_language::{CatalogMembership, RelationsItem};
 
 /// Build the production reader with separately measured worker and storage.
@@ -34,15 +43,6 @@ where
     super::decode::remap_nodes(rows, &summary.positions)
 }
 
-use crate::domain::file_view::types::WalkedTree;
-use crate::domain::syntax::service::{kind_bits, kinds as syntax_kinds};
-use crate::domain::syntax::types::Kind;
-use crate::fixtures::contract::QuietKit;
-use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
-use crate::outbound::syntax::types::SyntaxSource;
-use ryo_language::{
-    ByteSlice, FileId, FileTree, Position, TreeRead as _, count_from_le_bytes, finished,
-};
 /// Bind the parser and the same projections as the provider worker.
 pub(crate) fn parser_with(
     source: impl ryo_language::Trees + Send + Sync,

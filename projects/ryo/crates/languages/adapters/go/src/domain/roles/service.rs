@@ -623,6 +623,11 @@ impl<I: ryo_language::Instruments, S: SiblingsServicePort> RolesServicePort for 
             .take_while(move |each| Some(*each) != declared)
             .filter(|each| kind(tree, *each) == Kind::Node(Node::Ident))
     }
+}
+
+impl<I: ryo_language::Instruments, S: SiblingsServicePort> super::interface::ClassifyRoles
+    for RolesService<I, S>
+{
     fn vocabulary(&self) -> ryo_language::FieldNames {
         ryo_language::FieldNames(
             AstField::iter()

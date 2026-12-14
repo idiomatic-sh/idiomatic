@@ -12,7 +12,7 @@ use crate::domain::modfile::interface::Modfile as _;
 use crate::domain::modfile::service::ModfileService;
 use crate::domain::modfile::types::GoTreeWriter;
 use crate::domain::nodes::types::Node;
-use crate::domain::roles::interface::RolesServicePort;
+use crate::domain::roles::interface::ClassifyRoles;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::syntax::service::{kind_names, kind_of};
 use crate::domain::syntax::types::Kind;
@@ -128,7 +128,7 @@ where
     N: NotesPort + 'static,
     R: FillsServicePort<I>,
     B: FileViewServicePort<I> + Send + Sync + 'static,
-    K: RolesServicePort + Send + Sync + 'static,
+    K: ClassifyRoles + Send + Sync + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
 {
@@ -226,7 +226,7 @@ where
     N: NotesPort + 'static,
     R: FillsServicePort<I>,
     B: FileViewServicePort<I> + Send + Sync + 'static,
-    K: RolesServicePort + Send + Sync + 'static,
+    K: ClassifyRoles + Send + Sync + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
     V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, N, I, L, F, R, K, B>>>,
@@ -457,7 +457,7 @@ where
     N: NotesPort + 'static,
     R: FillsServicePort<I>,
     B: FileViewServicePort<I> + Send + Sync + 'static,
-    K: RolesServicePort + Send + Sync + 'static,
+    K: ClassifyRoles + Send + Sync + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
 {

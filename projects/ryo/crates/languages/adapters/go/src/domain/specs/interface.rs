@@ -5,7 +5,7 @@ use crate::domain::file_view::types::{WalkWords, WalkedTree};
 use ryo_language::{NodeId, Position};
 
 /// Operations for reading Go `ValueSpec`, `TypeSpec`, and `ImportSpec` declarations.
-pub(crate) trait SpecsServicePort: WriteResolutions {
+pub(crate) trait SpecsServicePort {
     /// Returns what the enclosing `GenDecl` of `spec` declares.
     fn declares(
         &self,

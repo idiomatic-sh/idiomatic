@@ -2,6 +2,8 @@
 
 use super::interface::FillsServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::definitions::types::DeclarationReaders;
+use crate::domain::go_names::service::GoNamesService;
 use crate::domain::relations::collections::relations::fixtures::contract;
 use crate::fixtures::contract::QuietKit;
 use ryo_language::{AbsenceCause, Cells as _, Comment, Coverage, Relation};
@@ -57,15 +59,20 @@ fn subject(input: Input) -> Value {
 fn succeeds() {
     let readers = crate::factory::relation_readers(
         &QuietKit,
-        &|| crate::domain::go_names::service::GoNamesService,
-        || crate::domain::go_names::service::GoNamesService,
+        &|| GoNamesService,
+        || GoNamesService,
         crate::domain::file_view::factory::new(QuietKit, |file, at| {
             ryo_language::CellsService.node_id(file, at)
         }),
-        crate::domain::roles::factory::new(
-            QuietKit,
-            crate::domain::siblings::factory::new(QuietKit),
-        ),
+        DeclarationReaders {
+            scopes: crate::domain::scopes::factory::new(QuietKit),
+            signatures: crate::domain::signatures::factory::new(QuietKit, GoNamesService),
+            specs: crate::domain::specs::factory::new(QuietKit, GoNamesService),
+            roles: crate::domain::roles::factory::new(
+                QuietKit,
+                crate::domain::siblings::factory::new(QuietKit),
+            ),
+        },
     );
     check(&super::factory::new(QuietKit, readers));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
@@ -88,4 +95,63 @@ fn measured_dispatch() {
         "comment",
     );
     assert_eq!(usize::from(sample.rows), 3);
+}
+
+#[test]
+fn supplied_readers_own_their_clocks() {
+    use crate::inbound::use_cases::walk::fixtures::Reader;
+    use ryo_language::{Function, Parameter, Resolves, Scope};
+    let scopes = ryo_replay::PointProbe::new(concat!(
+        env!("CARGO_CRATE_NAME"),
+        "::domain::scopes::service::ScopeWriter.scope_rows"
+    ));
+    let signatures = ryo_replay::PointProbe::new(concat!(
+        env!("CARGO_CRATE_NAME"),
+        "::domain::signatures::service::SignatureWriter.function_rows"
+    ));
+    let specs = ryo_replay::PointProbe::new(concat!(
+        env!("CARGO_CRATE_NAME"),
+        "::domain::specs::service::ResolutionWriter.resolves_rows"
+    ));
+    let worker = crate::factory::build_worker(
+        QuietKit,
+        crate::domain::language::factory::new(QuietKit),
+        || GoNamesService,
+        || GoNamesService,
+        DeclarationReaders {
+            scopes: crate::domain::scopes::factory::new(scopes.worker()),
+            signatures: crate::domain::signatures::factory::new(
+                signatures.worker(),
+                GoNamesService,
+            ),
+            specs: crate::domain::specs::factory::new(specs.worker(), GoNamesService),
+            roles: crate::domain::roles::factory::new(
+                QuietKit,
+                crate::domain::siblings::factory::new(QuietKit),
+            ),
+        },
+    );
+    let reader = Reader::new(worker, QuietKit);
+    let input = "package p\ntype T int\nvar x T\nfunc f(a int) {}\n";
+    let scope = scopes
+        .verify_once(|| reader.reading::<Scope>("input.go", input))
+        .expect("selected scope writer");
+    let function = signatures
+        .verify_once(|| reader.reading::<Function>("input.go", input))
+        .expect("selected function writer");
+    let resolves = specs
+        .verify_once(|| reader.reading::<Resolves>("input.go", input))
+        .expect("selected resolution writer");
+    assert_eq!(usize::from(scope.rows), 2);
+    assert_eq!(usize::from(function.rows), 1);
+    assert_eq!(usize::from(resolves.rows), 1);
+    let parameters = ryo_replay::PointProbe::new(concat!(
+        env!("CARGO_CRATE_NAME"),
+        "::domain::signatures::service::SignatureWriter.parameter_rows"
+    ));
+    let production = crate::fixtures::reading::new(parameters.worker(), parameters.storage());
+    let parameter = parameters
+        .verify_once(|| production.reading::<Parameter>("input.go", input))
+        .expect("production parameter writer");
+    assert_eq!(usize::from(parameter.rows), 1);
 }

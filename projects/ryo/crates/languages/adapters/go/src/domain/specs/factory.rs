@@ -7,6 +7,6 @@ use crate::domain::go_names::interface::GoNames;
 pub(crate) fn new(
     instruments: impl ryo_language::Instruments,
     names: impl GoNames + Clone + Send + Sync + 'static,
-) -> impl SpecsServicePort + Clone + Send + Sync + 'static {
+) -> impl SpecsServicePort + super::interface::WriteResolutions + Clone + Send + Sync + 'static {
     super::service::SpecsService::new(instruments, names)
 }

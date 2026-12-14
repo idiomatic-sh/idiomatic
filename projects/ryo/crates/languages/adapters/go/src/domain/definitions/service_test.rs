@@ -52,6 +52,12 @@ fn subject(node: Input) -> Value {
         source: ByteSlice::from(b"".as_slice()),
         file: FileId::from(0_u32),
     };
+    definitions(crate::domain::scopes::factory::new(QuietKit)).shape(&tree, Position::from(0_u32))
+}
+
+fn definitions(
+    scopes: impl crate::domain::scopes::interface::ScopesServicePort + Send + Sync + 'static,
+) -> impl super::interface::Definitions {
     super::factory::new(
         QuietKit,
         GoNamesService,
@@ -66,12 +72,11 @@ fn subject(node: Input) -> Value {
                 QuietKit,
                 crate::domain::siblings::factory::new(QuietKit),
             ),
-            scopes: crate::domain::scopes::factory::new(QuietKit),
+            scopes,
             signatures: crate::domain::signatures::factory::new(QuietKit, GoNamesService),
             specs: crate::domain::specs::factory::new(QuietKit, GoNamesService),
         },
     )
-    .shape(&tree, Position::from(0_u32))
 }
 
 #[test]
@@ -136,4 +141,49 @@ fn worker_uses_selected_tokens_for_assignments_and_literals() {
             assert_eq!(usize::from(filtered.rows), 1, "{relation:?}");
         }
     }
+}
+
+/// Give each declaration its own scope, without implementing any row writer.
+struct SelfOwned;
+
+impl crate::domain::scopes::interface::ScopesServicePort for SelfOwned {
+    fn scopeness(&self, _kind: Kind) -> crate::domain::scopes::types::Scopeness {
+        crate::domain::scopes::types::Scopeness::Scope
+    }
+    fn enclosing(
+        &self,
+        _tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Position {
+        at
+    }
+    fn owner(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> ryo_language::NodeId {
+        use ryo_language::Cells as _;
+        ryo_language::CellsService.node_id(tree.file, at)
+    }
+    fn scope_owner(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> ryo_language::NodeId {
+        self.owner(tree, at)
+    }
+}
+
+#[test]
+fn function_owner_comes_from_supplied_scopes() {
+    use crate::fixtures::reading::{position, tree_of, walked};
+    let source = b"package p\nfunc f() {}\n";
+    let table = tree_of(source);
+    let tree = walked(&table, source);
+    let function = position(&tree, Kind::Node(Node::FuncDecl), 0);
+    let declaration = definitions(SelfOwned)
+        .function_declaration(&tree, function)
+        .expect("named function");
+    assert_eq!(declaration.owner, function);
+    assert_ne!(declaration.owner, Position::from(0_u32));
 }

@@ -6,7 +6,7 @@ use crate::domain::syntax::types::Kind;
 use ryo_language::{NodeId, Position};
 
 /// Operations for resolving Go function/file ownership scopes.
-pub(crate) trait ScopesServicePort: WriteScopes {
+pub(crate) trait ScopesServicePort {
     /// Reports whether `kind` opens a Go scope (`FuncDecl` or `FuncLit`).
     fn scopeness(&self, kind: Kind) -> Scopeness;
     /// Returns the nearest enclosing function/literal position, or the file root.
