@@ -1,11 +1,10 @@
 //! The pnpm adapter runs the manifest reading port's shared cases.
-use super::adapter::ManifestReadingPnpmAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::packages::types::ManifestPath;
 use crate::domain::packages::types::{PackageName, Version};
 use crate::outbound::manifest_reading::fixtures::contract::check;
 use crate::outbound::manifest_reading::fixtures::fake::{Relocated, SelectedCatalog};
-use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
 use crate::outbound::manifest_reading::types::ManifestRequest;
 use ryo_language::{FilePath, ManifestFile, ManifestText};
 type Input = ();
@@ -20,7 +19,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |()| {
-        let adapter = ManifestReadingPnpmAdapter::new(
+        let adapter = super::factory::new(
             crate::fixtures::contract::QuietKit,
             crate::domain::packages::service::PackagesService,
             crate::domain::catalogs::service::CatalogsService,
@@ -63,7 +62,7 @@ fn succeeds() {
 
 /// Exercise the reader with alternative policies using the real parser.
 fn selected_policies() {
-    let adapter = ManifestReadingPnpmAdapter::new(
+    let adapter = super::factory::new(
         crate::fixtures::contract::QuietKit,
         Relocated,
         SelectedCatalog,

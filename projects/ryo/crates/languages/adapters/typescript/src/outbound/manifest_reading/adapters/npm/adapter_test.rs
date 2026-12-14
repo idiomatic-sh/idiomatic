@@ -1,5 +1,4 @@
 //! The npm adapter runs the manifest reading port's shared cases.
-use super::adapter::ManifestReadingNpmAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::catalogs::interface::{ReadRequirements, ResolveCatalogs as _};
 use crate::domain::packages::types::{
@@ -8,7 +7,7 @@ use crate::domain::packages::types::{
 };
 use crate::outbound::manifest_reading::fixtures::contract::check;
 use crate::outbound::manifest_reading::fixtures::fake::{Relocated, SelectedCatalog};
-use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
 use crate::outbound::manifest_reading::types::ManifestRequest;
 use ryo_language::{DependencyKind, FilePath, ManifestFile, ManifestText, Optionality};
 
@@ -60,7 +59,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |()| {
-        let adapter = ManifestReadingNpmAdapter::new(
+        let adapter = super::factory::new(
             crate::fixtures::contract::QuietKit,
             crate::domain::packages::service::PackagesService,
             crate::domain::catalogs::service::CatalogsService,
@@ -97,7 +96,7 @@ fn succeeds() {
         let requirements = PinnedRequirements(crate::domain::catalogs::types::RequirementReader {
             packages: crate::domain::packages::service::PackagesService,
         });
-        let linked = ManifestReadingNpmAdapter::new(
+        let linked = super::factory::new(
             crate::fixtures::contract::QuietKit,
             crate::domain::packages::service::PackagesService,
             crate::domain::catalogs::service::CatalogsService,
@@ -175,7 +174,7 @@ fn succeeds() {
 
 /// Exercise the reader with alternative policies using the real parser.
 fn selected_policies() {
-    let adapter = ManifestReadingNpmAdapter::new(
+    let adapter = super::factory::new(
         crate::fixtures::contract::QuietKit,
         Relocated,
         SelectedCatalog,

@@ -4,7 +4,7 @@ use super::constants::MANIFEST;
 use crate::domain::packages::types::{Declared, ManifestPath};
 use crate::outbound::manifest_reading::types::ManifestRequest;
 use crate::outbound::manifest_reading::{
-    errors::ManifestReadingError, interface::ManifestReadingPort,
+    errors::ManifestReadingError, interface::ManifestReadingOutboundPort,
 };
 use ryo_language::{ManifestFile, ManifestName};
 
@@ -13,17 +13,20 @@ const CLAIMS: &[ManifestName] = &[ManifestName::literal(MANIFEST)];
 
 /// Reads a project configuration's references, extensions and import paths.
 #[derive(Debug)]
-pub(crate) struct ManifestReadingTsconfigAdapter<I, P> {
+pub(super) struct ManifestReadingTsconfigAdapter<I, P> {
     /// Kit chosen by the provider composition root.
     instruments: I,
     /// Linked packages operations.
     pub(super) packages: P,
 }
 
-impl<I, P> ManifestReadingTsconfigAdapter<I, P> {
+impl<I, P> ManifestReadingTsconfigAdapter<I, P>
+where
+    I: ryo_language::Instruments,
+{
     /// Bind the reader once for all project requests.
     #[must_use = "the reader must be bound into the project"]
-    pub(crate) const fn new(instruments: I, packages: P) -> Self {
+    pub(super) const fn new(instruments: I, packages: P) -> Self {
         Self {
             instruments,
             packages,
@@ -34,7 +37,7 @@ impl<I, P> ManifestReadingTsconfigAdapter<I, P> {
 impl<
     I: ryo_language::Instruments,
     P: crate::domain::packages::interface::ManifestPaths + Send + Sync,
-> ManifestReadingPort for ManifestReadingTsconfigAdapter<I, P>
+> ManifestReadingOutboundPort for ManifestReadingTsconfigAdapter<I, P>
 {
     fn claims(&self) -> &'static [ManifestName] {
         CLAIMS

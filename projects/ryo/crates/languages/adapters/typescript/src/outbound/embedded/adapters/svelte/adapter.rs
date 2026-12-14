@@ -4,15 +4,25 @@ use super::constants::{
     EXTENSION, SVELTE_CLOSE, SVELTE_COMMENT_CLOSE, SVELTE_COMMENT_OPEN, SVELTE_LANG, SVELTE_OPEN,
     SVELTE_SELF_CLOSE, SVELTE_TAG_END, SVELTE_TSX, SVELTE_TYPESCRIPT,
 };
-use crate::outbound::embedded::interface::EmbeddedPort;
+use crate::outbound::embedded::interface::EmbeddedOutboundPort;
 use crate::outbound::embedded::types::{Block, BlockLanguage, Blocks, Markup, Start};
 use ryo_language::{Recognition, SourcePath};
 
 /// Finds the script blocks of a `.svelte` file.
 #[derive(Debug)]
-pub(crate) struct EmbeddedSvelteAdapter<I> {
+pub(super) struct EmbeddedSvelteAdapter<I> {
     /// The kit selected at provider construction.
-    pub(crate) instruments: I,
+    instruments: I,
+}
+
+impl<I> EmbeddedSvelteAdapter<I>
+where
+    I: ryo_language::Instruments,
+{
+    /// Bind this adapter to the worker recorder.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
 }
 
 /// The value of the `lang` attribute, however it is written: `lang="ts"`, `lang='ts'`, `lang=ts`, white space around the `=` allowed.
@@ -48,7 +58,7 @@ fn dialect(attributes: Markup<'_>) -> BlockLanguage {
     }
 }
 
-impl<I: ryo_language::Instruments> EmbeddedPort for EmbeddedSvelteAdapter<I> {
+impl<I: ryo_language::Instruments> EmbeddedOutboundPort for EmbeddedSvelteAdapter<I> {
     fn claims(&self, path: SourcePath<'_>) -> Recognition {
         if path.as_ref().ends_with(EXTENSION) {
             Recognition::Reads

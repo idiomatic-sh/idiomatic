@@ -1,10 +1,12 @@
 //! YAML workspace shape validation, member globs and catalogs.
 
-use super::adapter::ManifestReadingPnpmAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::catalogs::interface::ReadRequirements as _;
 use crate::domain::catalogs::service::CatalogsService;
 use crate::domain::packages::types::{Binding, Directory, Spec};
+use crate::outbound::manifest_reading::{
+    interface::ManifestReadingOutboundPort as _, types::ManifestRequest,
+};
 use ryo_language::{DependencyKind, FilePath, ManifestFile, ManifestText, Optionality};
 
 type Input = &'static str;
@@ -50,23 +52,23 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 fn subject(text: Input) -> Result<Value, Failure> {
-    let declared = ManifestReadingPnpmAdapter::new(
+    let declared = super::factory::new(
         crate::fixtures::contract::QuietKit,
         crate::domain::packages::service::PackagesService,
         CatalogsService,
     )
-    .read(
-        &ManifestFile {
+    .declared(ManifestRequest {
+        manifest: &ManifestFile {
             path: FilePath::from("pnpm-workspace.yaml".to_owned()),
             text: ManifestText::from(text.to_owned()),
         },
-        &[
+        candidates: &[
             FilePath::from("packages/core/package.json".to_owned()),
             FilePath::from("packages/skip/package.json".to_owned()),
             FilePath::from("other/package.json".to_owned()),
             FilePath::from("packages/core/tsconfig.json".to_owned()),
         ],
-    )
+    })
     .map_err(|error| match error {
         crate::outbound::manifest_reading::errors::ManifestReadingError::Unreadable(_message) => (),
     })?;

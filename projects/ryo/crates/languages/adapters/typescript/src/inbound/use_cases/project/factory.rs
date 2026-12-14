@@ -5,8 +5,8 @@ use crate::domain::catalogs::interface::ResolveCatalogs;
 use crate::domain::links::interface::ResolveLinks;
 use crate::domain::manifests::interface::Manifests;
 use crate::domain::packages::interface::AssemblePackages;
-use crate::outbound::manifest_reading::interface::ManifestReadingPort;
-use crate::outbound::notes::interface::NotesPort;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
+use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::types::ProjectPorts;
 
 /// Construct the project use case with the caller's manifest readers and services.
@@ -19,11 +19,11 @@ pub(crate) fn new<I, Npm, Pnpm, Bun, Config, N, M, P, C, L, X, F>(
 >
 where
     I: ryo_language::Instruments,
-    Npm: ManifestReadingPort + 'static,
-    Pnpm: ManifestReadingPort + 'static,
-    Bun: ManifestReadingPort + 'static,
-    Config: ManifestReadingPort + 'static,
-    N: NotesPort,
+    Npm: ManifestReadingOutboundPort + 'static,
+    Pnpm: ManifestReadingOutboundPort + 'static,
+    Bun: ManifestReadingOutboundPort + 'static,
+    Config: ManifestReadingOutboundPort + 'static,
+    N: NotesOutboundPort,
     M: Manifests + Send + Sync,
     P: AssemblePackages + Send + Sync,
     C: ResolveCatalogs + Send + Sync,

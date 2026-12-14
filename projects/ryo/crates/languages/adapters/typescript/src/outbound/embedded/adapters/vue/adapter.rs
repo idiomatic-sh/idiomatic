@@ -3,15 +3,25 @@
 use super::constants::{
     CLOSE, COMMENT_CLOSE, COMMENT_OPEN, EXTENSION, LANG, OPEN, SELF_CLOSE, TAG_END, TSX, TYPESCRIPT,
 };
-use crate::outbound::embedded::interface::EmbeddedPort;
+use crate::outbound::embedded::interface::EmbeddedOutboundPort;
 use crate::outbound::embedded::types::{Block, BlockLanguage, Blocks, Markup, Start};
 use ryo_language::{Recognition, SourcePath};
 
 /// Finds the script blocks of a `.vue` file.
 #[derive(Debug)]
-pub(crate) struct EmbeddedVueAdapter<I> {
+pub(super) struct EmbeddedVueAdapter<I> {
     /// The kit selected at provider construction.
-    pub(crate) instruments: I,
+    instruments: I,
+}
+
+impl<I> EmbeddedVueAdapter<I>
+where
+    I: ryo_language::Instruments,
+{
+    /// Bind this adapter to the worker recorder.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
 }
 
 /// The value of the `lang` attribute, however it is written: `lang="ts"`, `lang='ts'`, `lang=ts`, white space around the `=` allowed.
@@ -47,7 +57,7 @@ fn dialect(attributes: Markup<'_>) -> BlockLanguage {
     }
 }
 
-impl<I: ryo_language::Instruments> EmbeddedPort for EmbeddedVueAdapter<I> {
+impl<I: ryo_language::Instruments> EmbeddedOutboundPort for EmbeddedVueAdapter<I> {
     fn claims(&self, path: SourcePath<'_>) -> Recognition {
         if path.as_ref().ends_with(EXTENSION) {
             Recognition::Reads

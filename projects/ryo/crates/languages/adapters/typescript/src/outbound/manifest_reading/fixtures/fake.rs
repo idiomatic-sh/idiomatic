@@ -1,6 +1,6 @@
 //! A manifest reading port fake with the empty and refused contract cases.
 
-use super::super::{errors::ManifestReadingError, interface::ManifestReadingPort};
+use super::super::{errors::ManifestReadingError, interface::ManifestReadingOutboundPort};
 use crate::domain::packages::service::PackagesService;
 use crate::domain::packages::types::{
     Binding, Catalog, Containment, Declared, Directory, ManifestKind, ManifestPath, PackageName,
@@ -30,7 +30,7 @@ impl Default for ManifestReadingFake {
     }
 }
 
-impl ManifestReadingPort for ManifestReadingFake {
+impl ManifestReadingOutboundPort for ManifestReadingFake {
     fn claims(&self) -> &'static [ManifestName] {
         self.0
     }

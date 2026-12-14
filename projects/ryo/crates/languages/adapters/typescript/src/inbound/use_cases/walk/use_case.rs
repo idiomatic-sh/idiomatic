@@ -16,7 +16,7 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::syntax::types::{PatternNode, ScriptSource, Scripting, Stretch, Written};
 use crate::domain::tokens::types::Token;
 use crate::outbound::embedded::types::{BlockLanguage, Markup};
-use crate::outbound::notes::interface::NotesPort;
+use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::{SyntaxSource, WalkBuffers};
 use crate::types::TypescriptPoint;
@@ -35,7 +35,7 @@ use ryo_language::{
 use strum::EnumCount as _;
 
 /// Static dispatch over the language's embedded-script host adapters (such as `.vue` and `.svelte`).
-pub(crate) trait EmbeddedReaders: Send + Sync + 'static {
+pub(crate) trait EmbeddedReadersServicePort: Send + Sync + 'static {
     /// Whether any embedded adapter claims `path`.
     fn claims(&self, path: SourcePath<'_>) -> Recognition;
 
@@ -203,12 +203,12 @@ impl<S, E, N, I, L, F, R, K, T, M> WalkProviderServicePort
 where
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,
-    E: EmbeddedReaders,
+    E: EmbeddedReadersServicePort,
     R: FillsServicePort<I>,
     T: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
     M: ModelServicePort<Instruments = I>,
     K: FieldsServicePort + Send + Sync + 'static,
-    N: NotesPort + 'static,
+    N: NotesOutboundPort + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
 {
@@ -388,12 +388,12 @@ impl<S, E, N, I, L, F, R, K, T, M, V> WalkUseCase
 where
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,
-    E: EmbeddedReaders,
+    E: EmbeddedReadersServicePort,
     R: FillsServicePort<I>,
     T: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
     M: ModelServicePort<Instruments = I>,
     K: FieldsServicePort + Send + Sync + 'static,
-    N: NotesPort + 'static,
+    N: NotesOutboundPort + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
     V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, E, N, I, L, F, R, K, T, M>>>,
@@ -647,12 +647,12 @@ impl<S, E, N, I, L, F, R, K, T, M> Fillers
 where
     L: Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,
-    E: EmbeddedReaders,
+    E: EmbeddedReadersServicePort,
     R: FillsServicePort<I>,
     T: crate::domain::file_view::interface::FileViewServicePort<Instruments = I>,
     M: ModelServicePort<Instruments = I>,
     K: FieldsServicePort + Send + Sync + 'static,
-    N: NotesPort + 'static,
+    N: NotesOutboundPort + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
 {

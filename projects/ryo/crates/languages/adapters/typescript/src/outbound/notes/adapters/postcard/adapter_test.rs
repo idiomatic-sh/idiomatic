@@ -3,9 +3,8 @@
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::fact_notes::types::{ImportNote, ImportSpelling, Note, Specifier};
 use crate::outbound::notes::errors::NotesError;
-use crate::outbound::notes::factory::postcard;
 use crate::outbound::notes::fixtures::contract::check;
-use crate::outbound::notes::interface::NotesPort as _;
+use crate::outbound::notes::interface::NotesOutboundPort as _;
 use ryo_language::{Bytes, Offset};
 
 /// A scenario: what is written and read, and what it comes to.
@@ -35,13 +34,13 @@ fn note() -> Note {
 
 fn written_bytes(note: &Note) -> Bytes {
     let mut out = Bytes::from(vec![9, 9, 9]);
-    postcard(crate::fixtures::contract::QuietKit).write(note, &mut out);
+    super::factory::new(crate::fixtures::contract::QuietKit).write(note, &mut out);
     out
 }
 
 fn read_back() -> Result<String, NotesError> {
     let bytes = written_bytes(&note());
-    postcard(crate::fixtures::contract::QuietKit)
+    super::factory::new(crate::fixtures::contract::QuietKit)
         .note_in(bytes.as_slice())
         .map(|each| (each == note()).to_string())
 }
@@ -49,7 +48,7 @@ fn read_back() -> Result<String, NotesError> {
 fn cut_short() -> Result<String, NotesError> {
     let bytes = written_bytes(&note());
     let slice = <&[u8]>::from(bytes.as_slice());
-    postcard(crate::fixtures::contract::QuietKit)
+    super::factory::new(crate::fixtures::contract::QuietKit)
         .note_in(ryo_language::ByteSlice::from(&slice[..slice.len() - 1]))
         .map(|_| String::new())
 }
@@ -57,7 +56,7 @@ fn cut_short() -> Result<String, NotesError> {
 fn trailing() -> Result<String, NotesError> {
     let mut raw = Vec::from(written_bytes(&note()));
     raw.push(0);
-    postcard(crate::fixtures::contract::QuietKit)
+    super::factory::new(crate::fixtures::contract::QuietKit)
         .note_in(ryo_language::ByteSlice::from(raw.as_slice()))
         .map(|_| String::new())
 }
@@ -122,7 +121,7 @@ fn subject(shown: String) -> Value {
 
 #[test]
 fn succeeds() {
-    check(&postcard(crate::fixtures::contract::QuietKit));
+    check(&super::factory::new(crate::fixtures::contract::QuietKit));
     run(CASES, Word::Succeeds, |input| input().map(subject));
     run(CASES, Word::Refuses, |input| input().map(subject));
 }

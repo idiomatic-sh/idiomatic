@@ -5,7 +5,7 @@ use crate::domain::packages::constants::PACKAGE;
 use crate::domain::packages::types::{Declared, ManifestPath, RepositoryPath};
 use crate::outbound::manifest_reading::types::ManifestRequest;
 use crate::outbound::manifest_reading::{
-    errors::ManifestReadingError, interface::ManifestReadingPort,
+    errors::ManifestReadingError, interface::ManifestReadingOutboundPort,
 };
 use ryo_language::{ManifestFile, ManifestName};
 
@@ -14,7 +14,7 @@ const CLAIMS: &[ManifestName] = &[ManifestName::literal(MANIFEST)];
 
 /// Reads the members and catalogs of a pnpm workspace.
 #[derive(Debug)]
-pub(crate) struct ManifestReadingPnpmAdapter<I, P, C> {
+pub(super) struct ManifestReadingPnpmAdapter<I, P, C> {
     /// Kit chosen by the provider composition root.
     instruments: I,
     /// Linked packages operations.
@@ -23,10 +23,13 @@ pub(crate) struct ManifestReadingPnpmAdapter<I, P, C> {
     pub(super) catalogs: C,
 }
 
-impl<I, P, C> ManifestReadingPnpmAdapter<I, P, C> {
+impl<I, P, C> ManifestReadingPnpmAdapter<I, P, C>
+where
+    I: ryo_language::Instruments,
+{
     /// Bind the reader once for all project requests.
     #[must_use = "the reader must be bound into the project"]
-    pub(crate) const fn new(instruments: I, packages: P, catalogs: C) -> Self {
+    pub(super) const fn new(instruments: I, packages: P, catalogs: C) -> Self {
         Self {
             instruments,
             packages,
@@ -39,7 +42,7 @@ impl<
     I: ryo_language::Instruments,
     P: crate::domain::packages::interface::ManifestPaths + Send + Sync,
     C: crate::domain::catalogs::interface::CatalogEntries + Send + Sync,
-> ManifestReadingPort for ManifestReadingPnpmAdapter<I, P, C>
+> ManifestReadingOutboundPort for ManifestReadingPnpmAdapter<I, P, C>
 {
     fn claims(&self) -> &'static [ManifestName] {
         CLAIMS

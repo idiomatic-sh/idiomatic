@@ -16,8 +16,8 @@ use crate::domain::syntax_reading::types::WordSink;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::projects::notes_of;
-use crate::outbound::notes::factory::postcard;
-use crate::outbound::notes::interface::NotesPort as _;
+use crate::outbound::notes::adapters::postcard;
+use crate::outbound::notes::interface::NotesOutboundPort as _;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
     ByteSlice, Bytes, Count, Dictionary, FieldCode, FieldRequest, FileId, Flag, Instruments,
@@ -103,7 +103,9 @@ fn leaked(lines: Vec<String>) -> Value {
 
 fn subject(Given(path, text): Input) -> Result<Value, Failure> {
     let raw = notes_of(path, text);
-    let note = postcard(QuietKit).note_in(raw.as_slice()).map_err(drop)?;
+    let note = postcard::factory::new(QuietKit)
+        .note_in(raw.as_slice())
+        .map_err(drop)?;
     Ok(leaked(shown(&note)))
 }
 
@@ -359,7 +361,7 @@ where
     if let Err(error) = result {
         panic!("walk failed {error:?}");
     }
-    let Ok(note) = postcard(QuietKit).note_in(capture.0.as_slice()) else {
+    let Ok(note) = postcard::factory::new(QuietKit).note_in(capture.0.as_slice()) else {
         panic!("the encoded import note must round-trip")
     };
     shown(&note)

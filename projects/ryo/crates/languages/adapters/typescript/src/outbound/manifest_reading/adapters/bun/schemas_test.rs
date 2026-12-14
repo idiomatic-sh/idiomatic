@@ -1,10 +1,12 @@
 //! Bun catalog shapes: top level, beside the workspace packages, and neither.
 
-use super::adapter::ManifestReadingBunAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::catalogs::interface::ReadRequirements as _;
 use crate::domain::catalogs::service::CatalogsService;
 use crate::domain::packages::types::{Binding, Directory, Spec};
+use crate::outbound::manifest_reading::{
+    interface::ManifestReadingOutboundPort as _, types::ManifestRequest,
+};
 use ryo_language::{DependencyKind, FilePath, ManifestFile, ManifestText, Optionality};
 
 type Input = &'static str;
@@ -44,10 +46,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 fn subject(text: Input) -> Result<Value, Failure> {
-    ManifestReadingBunAdapter::new(crate::fixtures::contract::QuietKit, CatalogsService)
-        .read(&ManifestFile {
-            path: FilePath::from("package.json".to_owned()),
-            text: ManifestText::from(text.to_owned()),
+    super::factory::new(crate::fixtures::contract::QuietKit, CatalogsService)
+        .declared(ManifestRequest {
+            manifest: &ManifestFile {
+                path: FilePath::from("package.json".to_owned()),
+                text: ManifestText::from(text.to_owned()),
+            },
+            candidates: &[],
         })
         .map(|declared| {
             (

@@ -385,11 +385,11 @@ fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() -> Answer {
 
 /// Check both host formats against malformed bytes.
 fn an_invalid_host_stays_claimed_but_yields_no_partial_script() -> Answer {
-    use crate::inbound::use_cases::walk::use_case::EmbeddedReaders as _;
+    use crate::inbound::use_cases::walk::use_case::EmbeddedReadersServicePort as _;
     use ryo_language::{ByteSlice, SourcePath};
     let readers = crate::factory::TypeScriptEmbeddedReaders {
-        vue: crate::outbound::embedded::factory::vue(RootQuietInstruments),
-        svelte: crate::outbound::embedded::factory::svelte(RootQuietInstruments),
+        vue: crate::outbound::embedded::adapters::vue::factory::new(RootQuietInstruments),
+        svelte: crate::outbound::embedded::adapters::svelte::factory::new(RootQuietInstruments),
     };
     let mut recognized = 0_usize;
     let malformed = ByteSlice::from(b"<script>let a;</script>\xff".as_slice());

@@ -1,7 +1,7 @@
 //! Unit tests for the `walk` use case over fake ports and lazy-pass isolation over a counting spy.
 
 use super::fixtures::fake_walk;
-use super::use_case::{EmbeddedReaders, WalkPorts};
+use super::use_case::{EmbeddedReadersServicePort, WalkPorts};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::{FlowFacts, PatternFacts, SemanticFacts, TokenSpellings};
 use crate::domain::model::interface::ModelServicePort;
@@ -451,7 +451,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
 /// Empty embedded-script reader used with `CountingSyntax`.
 struct NoEmbedded;
 
-impl EmbeddedReaders for NoEmbedded {
+impl EmbeddedReadersServicePort for NoEmbedded {
     fn claims(&self, _path: SourcePath<'_>) -> Recognition {
         Recognition::Declines
     }

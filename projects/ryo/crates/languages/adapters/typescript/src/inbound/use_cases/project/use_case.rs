@@ -16,8 +16,8 @@ use crate::domain::packages::constants::SEPARATOR;
 use crate::domain::packages::interface::AssemblePackages;
 use crate::domain::packages::types::PackageSet;
 use crate::domain::packages::types::{Fact, ManifestPath};
-use crate::outbound::manifest_reading::interface::ManifestReadingPort;
-use crate::outbound::notes::interface::NotesPort;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
+use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::types::ProjectPorts;
 use crate::types::TypeScriptManifests;
 use ryo_language::project::interface::ProjectUseCase;
@@ -29,7 +29,7 @@ use ryo_language::{
 use ryo_language::{ManifestFile, NameText, Refused, ToolMessage};
 
 /// A single bound reader contributes facts only for the basenames it claims.
-trait ReadMatchingServicePort: ManifestReadingPort {
+trait ReadMatchingServicePort: ManifestReadingOutboundPort {
     /// Runs one manifest reader over `manifest` when its basename matches, recording facts or a deduplicated refusal.
     fn read_matching(
         &self,
@@ -43,7 +43,7 @@ trait ReadMatchingServicePort: ManifestReadingPort {
 
 impl<A> ReadMatchingServicePort for A
 where
-    A: ManifestReadingPort,
+    A: ManifestReadingOutboundPort,
 {
     fn read_matching(
         &self,
@@ -101,11 +101,11 @@ impl<I, Npm, Pnpm, Bun, Config, N, M, P, C, L, X, F> ProjectUseCase
     for ProjectUseCaseImpl<I, ProjectPorts<Npm, Pnpm, Bun, Config, N, M, P, C, L, X, F>>
 where
     I: ryo_language::Instruments,
-    Npm: ManifestReadingPort + 'static,
-    Pnpm: ManifestReadingPort + 'static,
-    Bun: ManifestReadingPort + 'static,
-    Config: ManifestReadingPort + 'static,
-    N: NotesPort,
+    Npm: ManifestReadingOutboundPort + 'static,
+    Pnpm: ManifestReadingOutboundPort + 'static,
+    Bun: ManifestReadingOutboundPort + 'static,
+    Config: ManifestReadingOutboundPort + 'static,
+    N: NotesOutboundPort,
     M: Manifests + Send + Sync,
     P: AssemblePackages + Send + Sync,
     C: ResolveCatalogs + Send + Sync,

@@ -4,7 +4,7 @@ use super::types::{Blocks, Markup};
 use ryo_language::{Recognition, SourcePath};
 
 /// What every `embedded` adapter implements.
-pub(crate) trait EmbeddedPort: Send + Sync {
+pub(crate) trait EmbeddedOutboundPort: Send + Sync {
     /// Whether the adapter reads the format of the file at `path`.
     fn claims(&self, path: SourcePath<'_>) -> Recognition;
 

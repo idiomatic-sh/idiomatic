@@ -1,6 +1,6 @@
 //! Test fixtures for the `walk` use case: fake ports and silent instruments.
 
-use super::use_case::{EmbeddedReaders, WalkPorts};
+use super::use_case::{EmbeddedReadersServicePort, WalkPorts};
 
 use crate::domain::syntax::types::Stretch;
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
@@ -28,7 +28,7 @@ impl Instruments for WalkQuietInstruments {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct EmptyEmbeddedReaders;
 
-impl EmbeddedReaders for EmptyEmbeddedReaders {
+impl EmbeddedReadersServicePort for EmptyEmbeddedReaders {
     fn claims(&self, _path: SourcePath<'_>) -> Recognition {
         Recognition::Declines
     }

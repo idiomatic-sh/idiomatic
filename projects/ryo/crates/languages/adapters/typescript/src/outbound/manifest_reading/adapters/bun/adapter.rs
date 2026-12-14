@@ -4,23 +4,26 @@ use super::constants::CLAIMS;
 use crate::domain::packages::types::{Declared, ManifestPath};
 use crate::outbound::manifest_reading::types::ManifestRequest;
 use crate::outbound::manifest_reading::{
-    errors::ManifestReadingError, interface::ManifestReadingPort,
+    errors::ManifestReadingError, interface::ManifestReadingOutboundPort,
 };
 use ryo_language::{ManifestFile, ManifestName};
 
 /// Reads the catalogs a Bun workspace declares in its root package manifest.
 #[derive(Debug)]
-pub(crate) struct ManifestReadingBunAdapter<I, C> {
+pub(super) struct ManifestReadingBunAdapter<I, C> {
     /// Kit chosen by the provider composition root.
     instruments: I,
     /// Linked catalogs operations.
     pub(super) catalogs: C,
 }
 
-impl<I, C> ManifestReadingBunAdapter<I, C> {
+impl<I, C> ManifestReadingBunAdapter<I, C>
+where
+    I: ryo_language::Instruments,
+{
     /// Bind the reader once for all project requests.
     #[must_use = "the reader must be bound into the project"]
-    pub(crate) const fn new(instruments: I, catalogs: C) -> Self {
+    pub(super) const fn new(instruments: I, catalogs: C) -> Self {
         Self {
             instruments,
             catalogs,
@@ -31,7 +34,7 @@ impl<I, C> ManifestReadingBunAdapter<I, C> {
 impl<
     I: ryo_language::Instruments,
     C: crate::domain::catalogs::interface::CatalogEntries + Send + Sync,
-> ManifestReadingPort for ManifestReadingBunAdapter<I, C>
+> ManifestReadingOutboundPort for ManifestReadingBunAdapter<I, C>
 {
     fn claims(&self) -> &'static [ManifestName] {
         CLAIMS

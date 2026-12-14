@@ -1,10 +1,9 @@
 //! The tsconfig adapter runs the manifest reading port's shared cases.
-use super::adapter::ManifestReadingTsconfigAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::packages::types::ManifestPath;
 use crate::outbound::manifest_reading::fixtures::contract::check;
 use crate::outbound::manifest_reading::fixtures::fake::Relocated;
-use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
 use crate::outbound::manifest_reading::types::ManifestRequest;
 use ryo_language::{FilePath, ManifestFile, ManifestText};
 type Input = ();
@@ -19,7 +18,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |()| {
-        check(&ManifestReadingTsconfigAdapter::new(
+        check(&super::factory::new(
             crate::fixtures::contract::QuietKit,
             crate::domain::packages::service::PackagesService,
         ));
@@ -30,8 +29,7 @@ fn succeeds() {
 
 /// Exercise the reader with alternative policies using the real parser.
 fn selected_policies() {
-    let adapter =
-        ManifestReadingTsconfigAdapter::new(crate::fixtures::contract::QuietKit, Relocated);
+    let adapter = super::factory::new(crate::fixtures::contract::QuietKit, Relocated);
     let declared = adapter
         .declared(ManifestRequest {
             manifest: &ManifestFile {

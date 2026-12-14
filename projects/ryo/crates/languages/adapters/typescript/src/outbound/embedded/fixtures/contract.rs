@@ -1,6 +1,6 @@
 //! What every `embedded` adapter must pass.
 
-use super::super::interface::EmbeddedPort;
+use super::super::interface::EmbeddedOutboundPort;
 use super::super::types::{BlockLanguage, Markup};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use ryo_language::{Recognition, SourcePath};
@@ -43,7 +43,7 @@ const CLAIMS: &[Case<Input, Recognition, Failure>] = &[Case {
 }];
 
 /// Run the contract over `adapter`, which claims files ending in `own`.
-pub(crate) fn check(adapter: &impl EmbeddedPort, own: Input) {
+pub(crate) fn check(adapter: &impl EmbeddedOutboundPort, own: Input) {
     run(BLOCKS, Word::Succeeds, |text| {
         let blocks = adapter.blocks(Markup(text)).0;
         Ok((

@@ -2,9 +2,8 @@
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
-use crate::outbound::embedded::factory::svelte;
 use crate::outbound::embedded::fixtures::contract::check;
-use crate::outbound::embedded::interface::EmbeddedPort as _;
+use crate::outbound::embedded::interface::EmbeddedOutboundPort as _;
 use crate::outbound::embedded::types::{BlockLanguage, Markup};
 
 /// What a row asks of the adapter.
@@ -80,7 +79,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(ask: Input) -> Value {
     match ask {
         Ask::Found(text) => Box::leak(
-            svelte(QuietKit)
+            super::factory::new(QuietKit)
                 .blocks(Markup(text))
                 .0
                 .iter()
@@ -101,9 +100,15 @@ fn subject(ask: Input) -> Value {
                 .into_boxed_str(),
         ),
         Ask::Aligned(text) => {
-            if svelte(QuietKit).blocks(Markup(text)).0.iter().all(|block| {
-                text.get(block.start.0..block.start.0 + block.text.0.len()) == Some(block.text.0)
-            }) {
+            if super::factory::new(QuietKit)
+                .blocks(Markup(text))
+                .0
+                .iter()
+                .all(|block| {
+                    text.get(block.start.0..block.start.0 + block.text.0.len())
+                        == Some(block.text.0)
+                })
+            {
                 "aligned"
             } else {
                 "misaligned"
@@ -114,6 +119,6 @@ fn subject(ask: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    check(&svelte(QuietKit), ".svelte");
+    check(&super::factory::new(QuietKit), ".svelte");
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

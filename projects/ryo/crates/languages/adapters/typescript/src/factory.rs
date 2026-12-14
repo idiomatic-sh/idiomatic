@@ -17,12 +17,12 @@ use crate::inbound::use_cases::walk::readers::fills::interface::{
 };
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::inbound::use_cases::walk::use_case::{
-    EmbeddedReaders, WalkPorts, blocks_to_stretches, markup_of,
+    EmbeddedReadersServicePort, WalkPorts, blocks_to_stretches, markup_of,
 };
-use crate::outbound::embedded::factory::{svelte, vue};
-use crate::outbound::embedded::interface::EmbeddedPort;
-use crate::outbound::manifest_reading::factory::{bun, npm, pnpm, tsconfig};
-use crate::outbound::notes::factory::postcard;
+use crate::outbound::embedded::adapters::{svelte, vue};
+use crate::outbound::embedded::interface::EmbeddedOutboundPort;
+use crate::outbound::manifest_reading::adapters::{bun, npm, pnpm, tsconfig};
+use crate::outbound::notes::adapters::postcard;
 use crate::types::ProjectPorts;
 use ryo_language::{ByteSlice, Instruments, Recognition, SourcePath};
 
@@ -34,8 +34,8 @@ pub(crate) struct TypeScriptEmbeddedReaders<V, S> {
     pub(crate) svelte: S,
 }
 
-impl<V: EmbeddedPort + 'static, S: EmbeddedPort + 'static> EmbeddedReaders
-    for TypeScriptEmbeddedReaders<V, S>
+impl<V: EmbeddedOutboundPort + 'static, S: EmbeddedOutboundPort + 'static>
+    EmbeddedReadersServicePort for TypeScriptEmbeddedReaders<V, S>
 {
     fn claims(&self, path: SourcePath<'_>) -> Recognition {
         if self.vue.claims(path) == Recognition::Reads
@@ -237,12 +237,12 @@ where
             ryo_language::TreesService,
         ),
         embedded: TypeScriptEmbeddedReaders {
-            vue: vue(instruments.clone()),
-            svelte: svelte(instruments.clone()),
+            vue: vue::factory::new(instruments.clone()),
+            svelte: svelte::factory::new(instruments.clone()),
         },
         notes: WalkNotes {
             facts: crate::domain::fact_notes::factory::new(syntax_reader, instruments.clone()),
-            codec: postcard(instruments.clone()),
+            codec: postcard::factory::new(instruments.clone()),
         },
         instruments,
     })
@@ -289,16 +289,16 @@ where
             catalogs,
             links,
             context: dependencies.context,
-            npm: npm(
+            npm: npm::factory::new(
                 instruments.clone(),
                 PackagesService,
                 CatalogsService,
                 requirements,
             ),
-            pnpm: pnpm(instruments.clone(), PackagesService, CatalogsService),
-            bun: bun(instruments.clone(), CatalogsService),
-            tsconfig: tsconfig(instruments.clone(), PackagesService),
-            notes: postcard(instruments),
+            pnpm: pnpm::factory::new(instruments.clone(), PackagesService, CatalogsService),
+            bun: bun::factory::new(instruments.clone(), CatalogsService),
+            tsconfig: tsconfig::factory::new(instruments.clone(), PackagesService),
+            notes: postcard::factory::new(instruments),
         },
     )
 }
