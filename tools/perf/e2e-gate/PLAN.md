@@ -27,6 +27,23 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Propagate worker scan errors · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Published | [Query failure handling and regression](https://github.com/idiomatic-sh/idiomatic/commit/8cf9fc7c97b7541813d83b788f72ccf72bd4c397) above [#877](https://github.com/idiomatic-sh/idiomatic/pull/877). |
+| Reproduced | The worker consumed scan counters and ignored the status. An injected scanner returned rows followed by a library error. The original workflow reported success. The first correction dropped the rows but reported zero files for two attempted scans. Both assertions failed before their respective fixes. |
+| Protected | Reject the affected request before cross-file evaluation, decoding or cache publication. Report the first failing path in canonical file order. Count both failed files, leave the cache empty, scan again on retry and return the independent sibling's row. |
+| Local | All 215 query, SDK and CLI unit tests passed, along with the query allocation and point suites, 14 behavioral scenarios, SDK allocation and 21 SDK contracts. Three-package Clippy with warnings denied and all-target workspace compilation passed with all features. Opus reviewed the final patch and reported no material issue. |
+| Replays | Reran 357 engine, query, SDK and CLI audit entries with zero errors. The full 1,791-entry run below belongs to #877. The seven large workloads and whole-program profiling remain open. |
+| Tools | Asymptote passed formatting, docs, gate, allocation, port and collection checks. All 12 allocation measurements held. |
+| Workspace | A clean-cache TM 0.1.6 scan found **14,834 findings and 50 suppressions**. No counts changed by rule and path against #877. The workspace gate remains red. |
+| Remote | At 06:08 UTC, [#876](https://github.com/idiomatic-sh/idiomatic/actions/runs/49222977700/job/151428777119) and [#877](https://github.com/idiomatic-sh/idiomatic/actions/runs/49223906158/job/151431721694) were still running. Track this change's CI separately. The next migration step is the reader's private visitor factory and shared behavior contract. |
+
+### Recheck the six scaffolds · 2026-12-14
+
+On the installed TM 0.1.6, a clean render of the [six example selections](specs/README.md#what-one-command-generates) produced 30 domain, 28 domain adapter, 45 CLI, 18 SDK and 106 language files. The workflow produced 20 files, then 47 after the three child commands. Edited all 20 factories and verified the hashes of all 274 files on a second render. Adding one new case per example produced six more manifests. All 280 hashes matched on the following render. These checks establish generated structure and edit preservation. Authors still supply real inputs, independent answers and runnable behavior. [#854](https://github.com/idiomatic-sh/idiomatic/pull/854) remains open for the single-command workflow fix.
+
 ### Reject invalid walk delivery · 2026-12-14
 
 | Evidence | Result |
