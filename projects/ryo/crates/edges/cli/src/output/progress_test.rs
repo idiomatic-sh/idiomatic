@@ -4,8 +4,9 @@ use std::sync::{Arc, Mutex};
 
 use tracing_subscriber::layer::SubscriberExt as _;
 
-use super::{Message, ProgressLine, ProgressShown, ProgressSlot, layer, with_progress};
+use super::{ProgressLine, ProgressShown, ProgressSlot, layer, message, with_progress};
 use crate::output::render::factory::render;
+use crate::output::render::interface::Render as _;
 use crate::output::render::types::Format;
 
 /// Keeps the message of every event it sees.
@@ -17,12 +18,11 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Seen {
         event: &tracing::Event<'_>,
         _context: tracing_subscriber::layer::Context<'_, S>,
     ) {
-        let mut message = Message::default();
-        event.record(&mut message);
+        let message = message(event);
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(message.0);
+            .push(message);
     }
 }
 

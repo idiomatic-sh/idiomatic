@@ -3,7 +3,7 @@
 //! what its `schemas.rs` writes ([`Encoded`]), markdown is its text, and terminal is its text,
 //! styled where stdout takes styles and paged through `less -FRX` on a terminal.
 //!
-//! On stderr, `Render::fail` prints the error and the next step from `crate::outcome::remedy`.
+//! On stderr, `Presentation::fail` prints the error and the next step from `crate::outcome::remedy`.
 //! Long commands also show one line of [`progress`]. The `--quiet` flag keeps only the error.
 
 pub(crate) mod pager;
@@ -15,13 +15,36 @@ pub(crate) mod schemas;
 #[path = "output_test.rs"]
 mod tests;
 
-use crate::output::render::types::Held;
 use std::io::Write as _;
 
 use crate::outcome::Outcome;
 use crate::outcome::remedy::Remedy;
 use crate::output::render::interface::{Encoded, Render};
 use crate::output::render::types::{Document, Format};
+
+/// Writes lines directly or collects a document until its encoding succeeds.
+pub(crate) enum Frame<'a, W> {
+    /// Direct line output.
+    Lines(&'a mut W),
+    /// Buffer awaiting successful encoding.
+    Whole(&'a mut Vec<u8>),
+}
+
+impl<W: std::io::Write> std::io::Write for Frame<'_, W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Lines(out) => out.write(buf),
+            Self::Whole(out) => out.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            Self::Lines(out) => out.flush(),
+            Self::Whole(out) => out.flush(),
+        }
+    }
+}
 
 /// Writes a finished [`ryo_query::RunReport`] to a stream in either JSON (`Document::Whole`) or tabular text
 /// (`Document::Lines`) form.
@@ -75,11 +98,14 @@ impl FormatSwitch {
     }
 }
 
-impl dyn Render + '_ {
+impl<R: Render> Presentation for R {}
+
+/// Common delivery and diagnostics for any renderer.
+pub(crate) trait Presentation: Render {
     /// Let the selected format decide whether it needs a payload before encoding it.
-    fn answer(&self, answer: &dyn Encoded) -> std::io::Result<()> {
+    fn answer(&self, answer: &impl Encoded) -> std::io::Result<()> {
         match self.answer_writer() {
-            Some(writer) => writer.write_answer(answer),
+            Some(writer) => writer(answer),
             None => Ok(()),
         }
     }
@@ -87,7 +113,7 @@ impl dyn Render + '_ {
     /// Prints `answer` through `render` and ends the command as `outcome`, or as
     /// [`Outcome::Error`] when stdout refuses it: the answer never reached its reader. A
     /// reader that closed the pipe (`| head`) took what it wanted, so the outcome stands.
-    pub(crate) fn present(&self, answer: &impl Encoded, outcome: Outcome) -> Outcome {
+    fn present(&self, answer: &impl Encoded, outcome: Outcome) -> Outcome {
         self.settle();
         match self.answer(answer) {
             Err(failed) if failed.kind() != std::io::ErrorKind::BrokenPipe => unwritten(&failed),
@@ -98,13 +124,9 @@ impl dyn Render + '_ {
     /// Streams the answer `body` writes through `render`: through the pager on a terminal, to stdout
     /// otherwise, and nowhere under `--quiet`. Ends as [`Outcome::Error`] when the pager cannot be
     /// spawned or waited for, and as `outcome` otherwise.
-    pub(crate) fn stream(
-        &self,
-        outcome: Outcome,
-        body: impl FnOnce(Box<dyn std::io::Write + Send>),
-    ) -> Outcome {
+    fn stream(&self, outcome: Outcome, body: impl FnOnce(render::types::Stream)) -> Outcome {
         self.settle();
-        match self.write_with(Box::new(body)) {
+        match self.write_with(body) {
             Err(failed) if failed.kind() != std::io::ErrorKind::BrokenPipe => unwritten(&failed),
             Ok(()) | Err(_) => outcome,
         }
@@ -113,11 +135,7 @@ impl dyn Render + '_ {
     /// Says why the command could not answer, `error` with each cause beneath it once
     /// (`error: cause: cause`), then what to do next (`help: …`), on stderr in every format,
     /// and ends the command as `outcome`, unless stderr refuses delivery.
-    pub(crate) fn fail(
-        &self,
-        error: &(impl std::error::Error + Remedy),
-        outcome: Outcome,
-    ) -> Outcome {
+    fn fail(&self, error: &(impl std::error::Error + Remedy), outcome: Outcome) -> Outcome {
         self.settle();
         let mut message = error.to_string();
         let mut cause = error.source();
@@ -144,18 +162,21 @@ impl dyn Render + '_ {
 /// # Errors
 ///
 /// `body`'s own failure, or `unwritable` of the error `out` refused the document with.
-pub(crate) fn written<E>(
+pub(crate) fn written<E, W>(
     document: Document,
-    mut out: Box<dyn std::io::Write + Send>,
-    body: impl FnOnce(Box<dyn std::io::Write + Send>) -> Result<(), E>,
+    mut out: W,
+    body: impl FnOnce(Frame<'_, W>) -> Result<(), E>,
     unwritable: impl FnOnce(&std::io::Error) -> E,
-) -> Result<(), E> {
+) -> Result<(), E>
+where
+    W: std::io::Write + Send,
+{
     if document != Document::Whole {
-        return body(out);
+        return body(Frame::Lines(&mut out));
     }
-    let held = Held::default();
-    body(Box::new(held.clone()))?;
-    out.write_all(&held.take())
+    let mut held = Vec::new();
+    body(Frame::Whole(&mut held))?;
+    out.write_all(&held)
         .and_then(|()| out.flush())
         .map_err(|error| unwritable(&error))
 }

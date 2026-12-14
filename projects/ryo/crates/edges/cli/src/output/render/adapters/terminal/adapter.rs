@@ -2,7 +2,7 @@
 
 use crate::output::pager::{PagerCommand, page_display, page_with};
 use crate::output::progress::{ProgressShown, ProgressSlot};
-use crate::output::render::interface::{AnswerWriter, Encoded, Render};
+use crate::output::render::interface::{Encoded, Render};
 use crate::output::render::types::{Destination, Document};
 use crate::output::render::types::{RenderPoint, RenderSession};
 
@@ -19,7 +19,7 @@ pub(crate) struct TerminalRender<I> {
 
 impl<I> TerminalRender<I> {
     /// Builds a terminal render holding `slot` and `pager`.
-    #[must_use = "box TerminalRender as a Render"]
+    #[must_use = "use TerminalRender as a Render"]
     pub(crate) const fn new(
         kit: I,
         slot: ProgressSlot,
@@ -34,22 +34,21 @@ impl<I> TerminalRender<I> {
     }
 }
 
-impl<I: instrumentation::Instruments> AnswerWriter for TerminalRender<I> {
-    fn write_answer(&self, answer: &dyn Encoded) -> std::io::Result<()> {
-        self.context.kit.measure(RenderPoint::Terminal.into(), || {
-            page_display(self.pager.as_ref(), &self.destination, answer)
-        })
-    }
-}
-
 impl<I: instrumentation::Instruments> Render for TerminalRender<I> {
-    fn answer_writer(&self) -> Option<&dyn AnswerWriter> {
-        Some(self)
+    fn answer_writer<A>(&self) -> Option<impl FnOnce(&A) -> std::io::Result<()>>
+    where
+        A: Encoded,
+    {
+        Some(move |answer: &A| {
+            self.context.kit.measure(RenderPoint::Terminal.into(), || {
+                page_display(self.pager.as_ref(), &self.destination, answer)
+            })
+        })
     }
 
     fn write_with(
         &self,
-        body: Box<dyn FnOnce(Box<dyn std::io::Write + Send>) + '_>,
+        body: impl FnOnce(crate::output::render::types::Stream),
     ) -> std::io::Result<()> {
         page_with(self.pager.as_ref(), &self.destination, body)
     }

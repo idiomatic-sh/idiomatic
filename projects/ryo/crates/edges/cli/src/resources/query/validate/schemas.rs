@@ -87,8 +87,7 @@ impl Remedy for ValidateSchemaError {
 }
 
 impl crate::output::render::interface::Encoded for AnswerSchema {
-    // ignore: idiomatic.arch/no-dyn-trait - implements Encoded::json for runtime-selected output writer
-    fn json(&self, to: &mut dyn std::io::Write) -> std::io::Result<()> {
+    fn json(&self, to: &mut impl std::io::Write) -> std::io::Result<()> {
         serde_json::to_writer(to, self).map_err(std::io::Error::from)
     }
 }

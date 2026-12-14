@@ -5,6 +5,7 @@ use super::RunSchemaError;
 use crate::cases::{Case, CaseName, Expect, Selection, Word, run};
 use crate::output::progress::ProgressSlot;
 use crate::output::render::factory::render;
+use crate::output::render::interface::Render as _;
 use crate::output::render::types::Format;
 
 /// What a row gives the schemas: a command line, as clap reads it, or the error a stream refuses
@@ -157,7 +158,7 @@ fn json_ended_by(kind: std::io::ErrorKind) -> Result<(), RunSchemaError> {
     );
     let ended = crate::output::written(
         json_render.document(),
-        Box::new(Refusing(kind)),
+        Refusing(kind),
         |mut held| {
             std::io::Write::write_all(&mut held, b"{}").map_err(|error| super::unwritten(&error))
         },

@@ -82,7 +82,7 @@ pub(crate) struct RunSettings {
 impl RunSettings {
     /// Derives composition settings from the process `edge` and `--memory-budget`.
     #[must_use = "pass RunSettings into query run composition"]
-    pub(crate) fn from_edge<I>(edge: &crate::edge::Edge<I>, memory: MemoryBudget) -> Self {
+    pub(crate) fn from_edge<I, R>(edge: &crate::edge::Edge<I, R>, memory: MemoryBudget) -> Self {
         Self {
             start: edge.start.clone(),
             skipped: edge.skipped.clone(),

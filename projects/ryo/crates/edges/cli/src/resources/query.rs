@@ -1,5 +1,7 @@
 //! `query`: one module per command.
 
+use crate::output::render::interface::Render;
+
 pub(crate) mod run;
 pub(crate) mod validate;
 
@@ -13,20 +15,20 @@ pub(crate) enum QueryCommand {
 }
 
 /// Dispatches `query` subcommands using the pre-built process edge.
-pub(crate) struct QueryDispatcher<'a, I> {
+pub(crate) struct QueryDispatcher<'a, I, R> {
     /// Edge holding root, skips, worker count, render, registered languages, and kit.
-    edge: &'a crate::edge::Edge<I>,
+    edge: &'a crate::edge::Edge<I, R>,
 }
 
-impl<'a, I> QueryDispatcher<'a, I> {
+impl<'a, I, R> QueryDispatcher<'a, I, R> {
     /// Creates a `query` dispatcher bound to `edge`.
     #[must_use = "invoke run() on QueryDispatcher"]
-    pub(crate) fn new(edge: &'a crate::edge::Edge<I>) -> Self {
+    pub(crate) fn new(edge: &'a crate::edge::Edge<I, R>) -> Self {
         Self { edge }
     }
 }
 
-impl<I: instrumentation::Instruments> QueryDispatcher<'_, I> {
+impl<I: instrumentation::Instruments, R: Render> QueryDispatcher<'_, I, R> {
     /// Runs one `query` command with the dispatcher's edge.
     pub(crate) fn run(&self, command: QueryCommand) -> crate::outcome::Outcome {
         match command {

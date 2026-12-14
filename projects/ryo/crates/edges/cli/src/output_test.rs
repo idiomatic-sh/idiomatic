@@ -1,11 +1,13 @@
 //! Proves how a command's answer is printed in each format, and each error with its next step.
 
+use super::Presentation as _;
 use super::progress::ProgressSlot;
 use super::render::factory::render;
 use super::render::interface::Encoded;
 use super::render::types::Format;
 use super::{FormatSwitch, unwritten, written};
 use crate::outcome::Outcome;
+use crate::output::render::interface::Render as _;
 
 /// An answer of one line of text, as a command's `schemas.rs` would write it.
 struct Line(&'static str);
@@ -17,7 +19,7 @@ impl std::fmt::Display for Line {
 }
 
 impl Encoded for Line {
-    fn json(&self, to: &mut dyn std::io::Write) -> std::io::Result<()> {
+    fn json(&self, to: &mut impl std::io::Write) -> std::io::Result<()> {
         serde_json::to_writer(to, self.0).map_err(std::io::Error::from)
     }
 }
@@ -86,7 +88,7 @@ fn print_succeeds_quietly() {
 #[test]
 fn markdown_succeeds_without_styles() {
     use super::render::types::Destination;
-    let output = super::Held::default();
+    let output = super::render::types::Held::default();
     let markdown = render(
         Format::Markdown,
         ProgressSlot::default(),
@@ -143,7 +145,7 @@ fn json_onto_refusing(kind: std::io::ErrorKind) -> Result<(), std::io::ErrorKind
     );
     written(
         json.document(),
-        Box::new(Refusing(kind)),
+        Refusing(kind),
         |mut held| std::io::Write::write_all(&mut held, b"{}").map_err(|error| error.kind()),
         std::io::Error::kind,
     )
@@ -180,7 +182,7 @@ fn written_leaves_nothing_when_the_body_stops() {
     );
     let outcome: Result<(), &str> = written(
         json.document(),
-        Box::new(Refusing(std::io::ErrorKind::StorageFull)),
+        Refusing(std::io::ErrorKind::StorageFull),
         |_held| Err("stopped"),
         |_error| "unwritten",
     );
@@ -189,6 +191,28 @@ fn written_leaves_nothing_when_the_body_stops() {
         Err("stopped"),
         "failing body never flushes partial JSON to stream"
     );
+}
+
+/// A failed encoder leaves only direct line output visible to the caller.
+#[test]
+fn partial_output_obeys_the_selected_framing() {
+    use super::render::types::Document;
+    use std::io::Write as _;
+    for (document, expected) in [(Document::Whole, ""), (Document::Lines, "partial")] {
+        let mut bytes = Vec::new();
+        let result = written(
+            document,
+            &mut bytes,
+            |mut frame| {
+                frame.write_all(b"partial").expect("write prefix");
+                frame.flush().expect("flush prefix");
+                Err("stopped")
+            },
+            |_| "unwritten",
+        );
+        assert_eq!(result, Err("stopped"));
+        assert_eq!(bytes, expected.as_bytes(), "{document:?}");
+    }
 }
 
 /// A redirected command must never mix its answer with another invocation.
@@ -202,7 +226,7 @@ fn redirected_answers_and_streams_use_the_injected_buffer() {
         (Format::Json, "\"value\"\n-stream"),
         (Format::Quiet, ""),
     ] {
-        let dest = super::Held::default();
+        let dest = super::render::types::Held::default();
         let render = render(
             format,
             ProgressSlot::default(),
@@ -211,10 +235,10 @@ fn redirected_answers_and_streams_use_the_injected_buffer() {
         );
         render.answer(&Line("value")).expect("answer");
         render
-            .write_with(Box::new(|mut out| {
+            .write_with(|mut out| {
                 out.write_all(b"-stream").expect("stream");
                 out.flush().expect("flush stream");
-            }))
+            })
             .expect("open stream");
         assert_eq!(dest.take(), expected.as_bytes(), "{format:?}");
     }
@@ -225,7 +249,7 @@ fn redirected_answers_and_streams_use_the_injected_buffer() {
 fn captured_terminal_strips_styles_from_answers_and_streams() {
     use super::render::types::Destination;
     use std::io::Write as _;
-    let dest = super::Held::default();
+    let dest = super::render::types::Held::default();
     let render = render(
         Format::Terminal,
         ProgressSlot::default(),
@@ -234,10 +258,12 @@ fn captured_terminal_strips_styles_from_answers_and_streams() {
     );
     render.answer(&Line("\x1b[1mvalue\x1b[0m")).expect("answer");
     render
-        .write_with(Box::new(|mut out| {
-            out.write_all(b"\x1b[1m-stream\x1b[0m").expect("stream");
+        .write_with(|mut out| {
+            out.write_all(b"\x1b[").expect("start style");
+            out.flush().expect("flush partial escape");
+            out.write_all(b"1m-stream\x1b[0m").expect("stream");
             out.flush().expect("flush stream");
-        }))
+        })
         .expect("open stream");
     assert_eq!(dest.take(), b"value-stream");
 }

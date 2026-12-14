@@ -9,7 +9,7 @@ fn render_contract() {
     let run = Invocation::default();
     let renderer = JsonRender::new(run.kit.clone(), run.slot.clone(), run.destination());
     let subject = crate::output::render::contract::RenderContractCase {
-        renderer: Box::new(renderer),
+        renderer,
         format: Format::Json,
         run,
     };

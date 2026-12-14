@@ -30,6 +30,7 @@ use crate::languages::LanguageRegistry;
 use crate::outcome::Outcome;
 use crate::output::progress::ProgressSlot;
 use crate::output::render::factory::render;
+use crate::output::render::interface::{Encoded, Render as _};
 use crate::output::render::types::Format;
 use crate::resources::{CliRunner, CommandLine, command};
 
@@ -359,7 +360,11 @@ fn resolve_root(root: Option<&str>) -> (String, Option<tempfile::TempDir>) {
 }
 
 /// Builds an [`Edge`] for `root` and `format` over linked languages.
-fn edge_of<I>(root: String, format: Format, kit: I) -> Edge<I>
+fn edge_of<I>(
+    root: String,
+    format: Format,
+    kit: I,
+) -> Edge<I, impl crate::output::render::interface::Render>
 where
     I: instrumentation::Instruments,
 {
@@ -400,7 +405,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
     )
     .map_err(|_refused| Outcome::Failure)?;
     let printed = Arc::new(Mutex::new(Vec::new()));
-    let out = Box::new(Shared(Arc::clone(&printed)));
+    let out = Shared(Arc::clone(&printed));
     let ran = RunCommand::new(&edge)
         .answer(&parsed.arguments, out)
         .map_err(|_failed| Outcome::Error);
@@ -449,7 +454,7 @@ fn printed(line: &[&'static str]) -> Printed {
     let edge = edge_of(resolved_root, format, Off);
     let limit = parsed.arguments.limit;
     let bytes = Arc::new(Mutex::new(Vec::new()));
-    let out = Box::new(Shared(Arc::clone(&bytes)));
+    let out = Shared(Arc::clone(&bytes));
     let _checked = super::schemas::request(
         edge.start.as_ref().to_owned(),
         &parsed.arguments.text,
@@ -852,10 +857,10 @@ fn query_run_crosses_lint_once() {
     let ok_executor = RunExecutor::new(
         ok_fake,
         report_writer(text_render.document(), recorder.clone()),
-        text_render.as_ref(),
+        &text_render,
     );
     ok_executor
-        .answer(request.clone(), Box::new(Shared(Arc::clone(&bytes))))
+        .answer(request.clone(), Shared(Arc::clone(&bytes)))
         .expect("fixed report prints cleanly");
     assert_eq!(
         ok_calls.load(Ordering::SeqCst),
@@ -886,10 +891,10 @@ fn query_run_crosses_lint_once() {
     let err_executor = RunExecutor::new(
         err_fake,
         report_writer(text_render.document(), recorder.clone()),
-        text_render.as_ref(),
+        &text_render,
     );
     let err = err_executor
-        .answer(request, Box::new(Shared(Arc::clone(&err_bytes))))
+        .answer(request, Shared(Arc::clone(&err_bytes)))
         .expect_err("error propagates");
     assert_eq!(writes(), 1, "no report measurement after a refused query");
     assert_eq!(
@@ -905,24 +910,31 @@ fn query_run_crosses_lint_once() {
 }
 
 /// Counting `Render` double that tracks whether `write_with` (output/pager opening) was invoked.
+#[derive(Default)]
 struct CountingRender {
+    /// Completed answers must never be requested for a row stream.
+    answer_requests: AtomicUsize,
     /// Number of times `write_with` was called.
-    streams_opened: Arc<AtomicUsize>,
+    streams_opened: AtomicUsize,
     /// Captured bytes written through `write_with`.
-    bytes: Arc<Mutex<Vec<u8>>>,
+    bytes: crate::output::render::types::Held,
 }
 
 impl crate::output::render::interface::Render for CountingRender {
-    fn answer_writer(&self) -> Option<&dyn crate::output::render::interface::AnswerWriter> {
-        panic!("query rows must use the streaming output path")
+    fn answer_writer<A>(&self) -> Option<impl FnOnce(&A) -> std::io::Result<()>>
+    where
+        A: Encoded,
+    {
+        let _prev = self.answer_requests.fetch_add(1, Ordering::SeqCst);
+        None::<fn(&A) -> std::io::Result<()>>
     }
 
     fn write_with(
         &self,
-        body: Box<dyn FnOnce(Box<dyn std::io::Write + Send>) + '_>,
+        body: impl FnOnce(crate::output::render::types::Stream),
     ) -> std::io::Result<()> {
         let _prev = self.streams_opened.fetch_add(1_usize, Ordering::SeqCst);
-        body(Box::new(Shared(Arc::clone(&self.bytes))));
+        crate::output::render::types::Destination::Captured(self.bytes.clone()).stream(body);
         Ok(())
     }
 
@@ -950,16 +962,11 @@ fn query_run_opens_output_stream_only_after_rows_succeeds() {
             .into_owned(),
     );
 
-    let fail_streams = Arc::new(AtomicUsize::new(0_usize));
-    let fail_bytes = Arc::new(Mutex::new(Vec::new()));
     let fail_edge = Edge::new(
         sample_root.clone(),
         WorkerCount::from(1_u32),
         registered.clone(),
-        Box::new(CountingRender {
-            streams_opened: Arc::clone(&fail_streams),
-            bytes: Arc::clone(&fail_bytes),
-        }),
+        CountingRender::default(),
     );
     let bad_args = RunArguments {
         text: vec!["not valid ryoql".to_owned()],
@@ -969,21 +976,21 @@ fn query_run_opens_output_stream_only_after_rows_succeeds() {
     let bad_outcome = RunCommand::new(&fail_edge).run(&bad_args);
     assert_eq!(bad_outcome, Outcome::Error, "invalid query returns Error");
     assert_eq!(
-        fail_streams.load(Ordering::SeqCst),
+        fail_edge.render.answer_requests.load(Ordering::SeqCst),
+        0,
+        "query rows must use the streaming output path"
+    );
+    assert_eq!(
+        fail_edge.render.streams_opened.load(Ordering::SeqCst),
         0_usize,
         "output stream/pager must never be opened when rows() fails"
     );
 
-    let ok_streams = Arc::new(AtomicUsize::new(0_usize));
-    let ok_bytes = Arc::new(Mutex::new(Vec::new()));
     let ok_edge = Edge::new(
         sample_root,
         WorkerCount::from(1_u32),
         registered,
-        Box::new(CountingRender {
-            streams_opened: Arc::clone(&ok_streams),
-            bytes: Arc::clone(&ok_bytes),
-        }),
+        CountingRender::default(),
     );
     let ok_args = RunArguments {
         text: vec![FUNCTIONS.to_owned()],
@@ -993,12 +1000,17 @@ fn query_run_opens_output_stream_only_after_rows_succeeds() {
     let ok_outcome = RunCommand::new(&ok_edge).run(&ok_args);
     assert_eq!(ok_outcome, Outcome::Success, "valid query returns Success");
     assert_eq!(
-        ok_streams.load(Ordering::SeqCst),
+        ok_edge.render.answer_requests.load(Ordering::SeqCst),
+        0,
+        "query rows must use the streaming output path"
+    );
+    assert_eq!(
+        ok_edge.render.streams_opened.load(Ordering::SeqCst),
         1_usize,
         "output stream/pager opens once after rows() succeeds"
     );
     assert!(
-        !ok_bytes.lock().expect("lock").is_empty(),
+        !ok_edge.render.bytes.take().is_empty(),
         "finished report was written to output stream"
     );
 }
@@ -1034,11 +1046,11 @@ fn query_run_preserves_output_errors() {
                 calls: Arc::new(AtomicUsize::new(0)),
             },
             report_writer(edge.render.document(), Off),
-            edge.render.as_ref(),
+            &edge.render,
         );
         let fail = |kind| {
             executor
-                .answer(request.clone(), Box::new(FailedOutput(kind)))
+                .answer(request.clone(), FailedOutput(kind))
                 .expect_err("sink refuses output")
         };
         assert!(matches!(

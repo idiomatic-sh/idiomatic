@@ -42,36 +42,115 @@ impl Destination {
     /// Keep the console locked for the entire answer, including its final flush.
     pub(crate) fn write(
         &self,
-        body: impl FnOnce(&mut dyn std::io::Write) -> std::io::Result<()>,
+        body: impl FnOnce(&mut Locked) -> std::io::Result<()>,
     ) -> std::io::Result<()> {
         match self {
+            Self::Console => body(&mut Locked::Console(anstream::stdout().lock())),
+            Self::Captured(buffer) => body(&mut Locked::Captured(Plain::new(buffer.clone()))),
             #[cfg(test)]
-            Self::Full => body(&mut std::io::Cursor::new([])),
-            Self::Console => body(&mut anstream::stdout().lock()),
-            Self::Captured(buffer) => {
-                let mut held = buffer.clone();
-                let sink: &mut dyn std::io::Write = &mut held;
-                body(&mut anstream::AutoStream::new(
-                    sink,
-                    anstream::ColorChoice::Never,
-                ))
-            }
+            Self::Full => body(&mut Locked::Full(std::io::Cursor::new([]))),
         }
     }
 
     /// Stream a command's rows to a buffered writer.
-    pub(crate) fn stream(&self, body: Box<dyn FnOnce(Box<dyn std::io::Write + Send>) + '_>) {
+    pub(crate) fn stream(&self, body: impl FnOnce(Stream)) {
         match self {
+            Self::Console => body(Stream::Console(std::io::BufWriter::new(anstream::stdout()))),
+            Self::Captured(buffer) => body(Stream::Captured(Plain::new(buffer.clone()))),
             #[cfg(test)]
-            Self::Full => body(Box::new(std::io::Cursor::new([]))),
-            Self::Console => body(Box::new(std::io::BufWriter::new(anstream::stdout()))),
-            Self::Captured(buffer) => {
-                let sink: Box<dyn std::io::Write + Send> = Box::new(buffer.clone());
-                body(Box::new(std::io::BufWriter::new(
-                    anstream::AutoStream::new(sink, anstream::ColorChoice::Never),
-                )));
-            }
+            Self::Full => body(Stream::Full(std::io::Cursor::new([]))),
         }
+    }
+}
+
+/// A completed answer holds the stdout lock on the caller's thread.
+type Locked = Output<anstream::AutoStream<std::io::StdoutLock<'static>>>;
+
+/// Reports use a buffered console and can move to a worker thread.
+pub(crate) type Stream = Output<std::io::BufWriter<anstream::AutoStream<std::io::Stdout>>>;
+
+/// Output opened for one answer or report.
+pub(crate) enum Output<C> {
+    /// The invocation's console writer.
+    Console(C),
+    /// Plain output captured by the caller.
+    Captured(Plain<Held>),
+    /// A pager that accepts ANSI styles.
+    StyledPager(std::io::BufWriter<std::process::ChildStdin>),
+    /// A pager with styles disabled.
+    PlainPager(Plain<std::process::ChildStdin>),
+    /// Suppressed output.
+    Quiet(std::io::Sink),
+    /// A writer that refuses every nonempty write.
+    #[cfg(test)]
+    Full(std::io::Cursor<[u8; 0]>),
+}
+
+impl Stream {
+    /// Apply the console's resolved style policy to the pager pipe.
+    pub(crate) fn pager(input: std::process::ChildStdin, choice: anstream::ColorChoice) -> Self {
+        if choice == anstream::ColorChoice::Never {
+            Self::PlainPager(Plain::new(input))
+        } else {
+            Self::StyledPager(std::io::BufWriter::new(input))
+        }
+    }
+}
+
+impl<C: std::io::Write> std::io::Write for Output<C> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Console(out) => out.write(buf),
+            Self::Captured(out) => out.write(buf),
+            Self::StyledPager(out) => out.write(buf),
+            Self::PlainPager(out) => out.write(buf),
+            Self::Quiet(out) => out.write(buf),
+            #[cfg(test)]
+            Self::Full(out) => out.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            Self::Console(out) => out.flush(),
+            Self::Captured(out) => out.flush(),
+            Self::StyledPager(out) => out.flush(),
+            Self::PlainPager(out) => out.flush(),
+            Self::Quiet(out) => out.flush(),
+            #[cfg(test)]
+            Self::Full(out) => out.flush(),
+        }
+    }
+}
+
+/// Strip ANSI sequences incrementally, including escapes split across writes.
+pub(crate) struct Plain<W: std::io::Write> {
+    /// State shared by consecutive writes.
+    strip: anstream::adapter::StripBytes,
+    /// Coalesce the printable fragments before writing them.
+    out: std::io::BufWriter<W>,
+}
+
+impl<W: std::io::Write> Plain<W> {
+    /// Begin a fresh stream with no pending escape.
+    fn new(out: W) -> Self {
+        Self {
+            strip: anstream::adapter::StripBytes::default(),
+            out: std::io::BufWriter::new(out),
+        }
+    }
+}
+
+impl<W: std::io::Write> std::io::Write for Plain<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        for text in self.strip.strip_next(buf) {
+            self.out.write_all(text)?;
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.out.flush()
     }
 }
 
@@ -115,8 +194,7 @@ pub(crate) struct RenderSession<I> {
     pub(crate) slot: crate::output::progress::ProgressSlot,
 }
 
-/// The bytes a run writes while it works, held to be written when it ends well: a run that stops on
-/// the way leaves stdout without a prefix of a document.
+/// Captured output shared by the invocation and its selected destination.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Held(Arc<Mutex<Vec<u8>>>);
 

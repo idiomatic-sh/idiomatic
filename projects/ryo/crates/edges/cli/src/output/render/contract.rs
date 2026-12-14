@@ -6,6 +6,7 @@ use std::io::{self, Write as _};
 use super::factory::render;
 use super::interface::{Encoded, Render};
 use super::types::{Destination, Document, Format, Held};
+use crate::output::Presentation as _;
 use crate::output::progress::{ProgressShown, ProgressSlot};
 use instrumentation::recording::Recorder;
 
@@ -59,7 +60,7 @@ impl std::fmt::Display for Answer {
 }
 
 impl Encoded for Answer {
-    fn json(&self, to: &mut dyn io::Write) -> io::Result<()> {
+    fn json(&self, to: &mut impl io::Write) -> io::Result<()> {
         self.encoded.set(self.encoded.get() + 1);
         to.write_all(b"42")
     }
@@ -74,25 +75,25 @@ impl std::fmt::Display for Refused {
 }
 
 impl Encoded for Refused {
-    fn json(&self, to: &mut dyn io::Write) -> io::Result<()> {
+    fn json(&self, to: &mut impl io::Write) -> io::Result<()> {
         to.flush()?;
         Err(io::Error::new(io::ErrorKind::InvalidData, "not encodable"))
     }
 }
 
 /// One renderer with the invocation it was composed for and the requested output policy.
-pub(super) struct RenderContractCase<R: ?Sized> {
-    pub(super) renderer: Box<R>,
+pub(super) struct RenderContractCase<R> {
+    pub(super) renderer: R,
     pub(super) format: Format,
     pub(super) run: Invocation,
 }
 
 impl<R> RenderContractCase<R>
 where
-    R: Render + ?Sized,
+    R: Render,
 {
     fn exercise(&self) {
-        let subject = self.renderer.as_ref();
+        let subject = &self.renderer;
         let format = self.format;
         let run = &self.run;
         let (document, text, encoded, bytes, stream, fallback) = match format {
@@ -120,7 +121,7 @@ where
         let writer = subject.answer_writer();
         assert_eq!(writer.is_none(), format == Format::Quiet);
         if let Some(writer) = writer {
-            writer.write_answer(&answer).expect("render answer");
+            writer(&answer).expect("render answer");
         }
         assert_eq!(answer.displayed.get(), text);
         assert_eq!(answer.encoded.get(), encoded);
@@ -129,19 +130,19 @@ where
 
         let mut called = false;
         subject
-            .write_with(Box::new(|mut out| {
+            .write_with(|mut out| {
                 called = true;
                 out.write_all(b"\x1b[1ma\x1b[0m\n").expect("first row");
                 out.write_all(b"b").expect("second row");
                 out.flush().expect("flush stream");
-            }))
+            })
             .expect("open stream");
         assert!(called, "even quiet must execute the streaming body");
         assert_eq!(run.output.take(), stream.as_bytes());
 
         let result = subject
             .answer_writer()
-            .map_or(Ok(()), |sink| sink.write_answer(&Refused));
+            .map_or(Ok(()), |sink| sink(&Refused));
         if format == Format::Json {
             let error = result.expect_err("JSON refusal must reach the caller");
             assert_eq!(error.kind(), io::ErrorKind::InvalidData);
@@ -152,12 +153,7 @@ where
         assert_eq!(run.output.take(), fallback.as_bytes());
         run.assert_calls(format, 2);
     }
-}
 
-impl<R> RenderContractCase<R>
-where
-    R: Render,
-{
     /// Require matching behavior through both the typed implementation and production dispatch.
     pub(super) fn check(&self) {
         self.exercise();
@@ -193,15 +189,15 @@ where
         // The callback owns stream writes. Only the callback receives a refused write.
         let mut streamed = None;
         refusing
-            .write_with(Box::new(|mut out| {
+            .write_with(|mut out| {
                 streamed = Some(out.write_all(b"row").map_err(|error| error.kind()));
-            }))
+            })
             .expect("opening a full destination still succeeds");
         assert_eq!(streamed, Some(expected));
         full.assert_calls(format, 1);
         ryo_replay::report::contract_subject(
             std::any::type_name_of_val(&Self::check),
-            self.renderer.as_ref(),
+            &self.renderer,
         );
     }
 }

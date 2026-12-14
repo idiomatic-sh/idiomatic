@@ -10,14 +10,13 @@ use std::fmt;
 /// What every command reads of where it runs: the directory the command line names as its root,
 /// the directories a walk skips, the selected render adapter, the machine's worker count,
 /// the registered language connections, and the injected instrumentation kit.
-pub(crate) struct Edge<I> {
+pub(crate) struct Edge<I, R> {
     /// The project's directory: where the command reads, with no search in its ancestors.
     pub(crate) start: RootPath,
     /// The directories every walk of the project skips: those the linked languages never read.
     pub(crate) skipped: SkippedDirectories,
     /// The render the command line's format picked, holding the run's progress slot.
-    // ignore: idiomatic.arch/no-dyn-trait - CLI Edge carries runtime-selected output Render adapter
-    pub(crate) render: Box<dyn Render>,
+    pub(crate) render: R,
     /// How many threads the machine can run at once, read once where the process starts.
     pub(crate) machine: WorkerCount,
     /// Paired language connections registered once at startup.
@@ -26,15 +25,14 @@ pub(crate) struct Edge<I> {
     pub(crate) kit: I,
 }
 
-impl<I: instrumentation::Instruments> Edge<I> {
+impl<I: instrumentation::Instruments, R: Render> Edge<I, R> {
     /// Builds the command edge using the registered language set's declared skips.
     #[must_use = "pass Edge to the dispatched resource command"]
     pub(crate) fn new(
         start: RootPath,
         machine: WorkerCount,
         registered: Registered<I>,
-        // ignore: idiomatic.arch/no-dyn-trait - CLI Edge carries runtime-selected output Render adapter
-        render: Box<dyn Render>,
+        render: R,
     ) -> Self {
         let skipped: Vec<FilePath> = registered
             .skipped()
@@ -52,7 +50,7 @@ impl<I: instrumentation::Instruments> Edge<I> {
     }
 }
 
-impl<I> fmt::Debug for Edge<I> {
+impl<I, R> fmt::Debug for Edge<I, R> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(Edge))
             .field("start", &self.start)

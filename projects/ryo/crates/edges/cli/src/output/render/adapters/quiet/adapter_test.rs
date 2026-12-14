@@ -9,7 +9,7 @@ fn render_contract() {
     let run = Invocation::default();
     let renderer = QuietRender::new(run.kit.clone(), run.slot.clone());
     let subject = crate::output::render::contract::RenderContractCase {
-        renderer: Box::new(renderer),
+        renderer,
         format: Format::Quiet,
         run,
     };

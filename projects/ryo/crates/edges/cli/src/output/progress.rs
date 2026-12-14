@@ -128,20 +128,22 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Progress {
         event: &tracing::Event<'_>,
         _context: tracing_subscriber::layer::Context<'_, S>,
     ) {
-        let mut message = Message::default();
-        event.record(&mut message);
-        self.slot.update(message.0);
+        let message = message(event);
+        self.slot.update(message);
     }
 }
 
 /// An event's `message` field.
-#[derive(Default)]
-struct Message(String);
-
-impl tracing::field::Visit for Message {
-    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+fn message(event: &tracing::Event<'_>) -> String {
+    use tracing_subscriber::field::MakeVisitor as _;
+    use tracing_subscriber::fmt::format::{Writer, debug_fn};
+    let mut message = String::new();
+    let fields = debug_fn(|out, field, value| {
         if field.name() == "message" {
-            self.0 = format!("{value:?}");
+            out.write_fmt(format_args!("{value:?}"))?;
         }
-    }
+        Ok(())
+    });
+    event.record(&mut fields.make_visitor(Writer::new(&mut message)));
+    message
 }

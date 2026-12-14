@@ -1,7 +1,7 @@
 //! Quiet render adapter: writes no answer and suppresses progress output.
 
 use crate::output::progress::{ProgressShown, ProgressSlot};
-use crate::output::render::interface::{AnswerWriter, Render};
+use crate::output::render::interface::{Encoded, Render};
 use crate::output::render::types::Document;
 use crate::output::render::types::{RenderPoint, RenderSession};
 
@@ -14,7 +14,7 @@ pub(crate) struct QuietRender<I> {
 
 impl<I> QuietRender<I> {
     /// Builds a quiet render holding `slot`.
-    #[must_use = "box QuietRender as a Render"]
+    #[must_use = "use QuietRender as a Render"]
     pub(crate) const fn new(kit: I, slot: ProgressSlot) -> Self {
         Self {
             context: RenderSession { kit, slot },
@@ -23,15 +23,20 @@ impl<I> QuietRender<I> {
 }
 
 impl<I: instrumentation::Instruments> Render for QuietRender<I> {
-    fn answer_writer(&self) -> Option<&dyn AnswerWriter> {
-        self.context.kit.measure(RenderPoint::Quiet.into(), || None)
+    fn answer_writer<A>(&self) -> Option<impl FnOnce(&A) -> std::io::Result<()>>
+    where
+        A: Encoded,
+    {
+        self.context.kit.measure(RenderPoint::Quiet.into(), || {
+            None::<fn(&A) -> std::io::Result<()>>
+        })
     }
 
     fn write_with(
         &self,
-        body: Box<dyn FnOnce(Box<dyn std::io::Write + Send>) + '_>,
+        body: impl FnOnce(crate::output::render::types::Stream),
     ) -> std::io::Result<()> {
-        body(Box::new(std::io::sink()));
+        body(crate::output::render::types::Stream::Quiet(std::io::sink()));
         Ok(())
     }
 

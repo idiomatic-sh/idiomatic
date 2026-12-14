@@ -101,14 +101,14 @@ where
             (Expect::Error(expected), Err(actual)) => expected == actual,
             _ => false,
         };
-        let expected: &dyn Debug = match &case.expect {
-            Expect::Value(value) => value,
-            Expect::Error(error) => error,
-            Expect::Refusal(_) => &case.word,
-        };
         if !met {
+            let expected = match &case.expect {
+                Expect::Value(value) => format!("{value:?}"),
+                Expect::Error(error) => format!("{error:?}"),
+                Expect::Refusal(_) => format!("{:?}", case.word),
+            };
             failed.push(format!(
-                "{}: expected {expected:?}, answered {answer:?}\n",
+                "{}: expected {expected}, answered {answer:?}\n",
                 case.name.0
             ));
         }

@@ -285,11 +285,6 @@ fn subject(input: Input) -> Result<Value, Failure> {
         }
         Offered::Rows(document, reader, total, shown) => {
             let kept = Arc::new(Mutex::new(Vec::new()));
-            let out: Box<dyn Write + Send> = match reader {
-                Reader::Refuses(kind) => Box::new(Refusing(kind)),
-                Reader::RefusesFlush(kind) => Box::new(RefusingFlush(kind)),
-                Reader::Takes => Box::new(Shared(Arc::clone(&kept))),
-            };
             let mut report = RunReport::default();
             report.columns = vec![Heading::from("a"), Heading::from("b")];
             report.rows = vec![TabularRow {
@@ -306,9 +301,13 @@ fn subject(input: Input) -> Result<Value, Failure> {
             }];
             report.total = RowCount::from(total);
             report.shown = RowCount::from(shown);
-            RowWriter::new(CellsService, document, instrumentation::Off)
-                .write_report(&report, out)
-                .map_err(|error| error.kind())?;
+            let writer = RowWriter::new(CellsService, document, instrumentation::Off);
+            match reader {
+                Reader::Refuses(kind) => writer.write_report(&report, Refusing(kind)),
+                Reader::RefusesFlush(kind) => writer.write_report(&report, RefusingFlush(kind)),
+                Reader::Takes => writer.write_report(&report, Shared(Arc::clone(&kept))),
+            }
+            .map_err(|error| error.kind())?;
             kept.lock()
                 .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
                 .unwrap_or_default()

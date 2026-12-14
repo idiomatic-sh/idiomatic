@@ -5,7 +5,7 @@
 //! Missing pager executables fall back to writing straight to the destination; other spawn or wait errors
 //! propagate to the caller.
 
-use crate::output::render::types::Destination;
+use crate::output::render::types::{Destination, Stream};
 use std::io::Write as _;
 
 #[cfg(test)]
@@ -75,7 +75,7 @@ impl PagerCommand {
 pub(crate) fn page_display(
     pager: Option<&PagerCommand>,
     destination: &Destination,
-    answer: &dyn std::fmt::Display,
+    answer: &impl std::fmt::Display,
 ) -> std::io::Result<()> {
     use std::io::IsTerminal as _;
     let stdout = std::io::stdout();
@@ -92,9 +92,8 @@ pub(crate) fn page_display(
         });
     };
     let choice = anstream::AutoStream::choice(&stdout);
-    let written = child.stdin.take().map_or(Ok(()), |mut pipe| {
-        let sink: &mut dyn std::io::Write = &mut pipe;
-        let mut styled = anstream::AutoStream::new(sink, choice);
+    let written = child.stdin.take().map_or(Ok(()), |pipe| {
+        let mut styled = Stream::pager(pipe, choice);
         write!(styled, "{answer}").and_then(|()| styled.flush())
     });
     // The pager's own exit status is the user's business (they may quit any way they like); only waiting matters.
@@ -116,7 +115,7 @@ pub(crate) fn page_display(
 pub(crate) fn page_with(
     pager: Option<&PagerCommand>,
     destination: &Destination,
-    body: Box<dyn FnOnce(Box<dyn std::io::Write + Send>) + '_>,
+    body: impl FnOnce(Stream),
 ) -> std::io::Result<()> {
     use std::io::IsTerminal as _;
     let stdout = std::io::stdout();
@@ -132,10 +131,7 @@ pub(crate) fn page_with(
     };
     let choice = anstream::AutoStream::choice(&stdout);
     if let Some(input) = child.stdin.take() {
-        let input: Box<dyn std::io::Write + Send> = Box::new(input);
-        body(Box::new(std::io::BufWriter::new(
-            anstream::AutoStream::new(input, choice),
-        )));
+        body(Stream::pager(input, choice));
     }
     let _: std::process::ExitStatus = child.wait()?;
     Ok(())

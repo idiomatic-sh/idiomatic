@@ -11,24 +11,16 @@ pub(crate) trait Encoded: std::fmt::Display {
     /// # Errors
     ///
     /// When `to` refuses the bytes, or the answer holds a value JSON cannot write.
-    fn json(&self, to: &mut dyn std::io::Write) -> std::io::Result<()>;
-}
-
-/// A format that encodes a completed answer for its destination.
-pub(crate) trait AnswerWriter {
-    /// Write the answer using the selected encoding.
-    ///
-    /// # Errors
-    ///
-    /// Returns an I/O error if writing or paging the output fails.
-    fn write_answer(&self, answer: &dyn Encoded) -> std::io::Result<()>;
+    fn json(&self, to: &mut impl std::io::Write) -> std::io::Result<()>;
 }
 
 /// How a command prints; one adapter per format (terminal, JSON, Markdown, quiet), picked once at
 /// composition so no other code matches on the format.
 pub(crate) trait Render: Send + Sync {
     /// Select the writer for one answer. Quiet mode records suppression and requests no payload.
-    fn answer_writer(&self) -> Option<&dyn AnswerWriter>;
+    fn answer_writer<A>(&self) -> Option<impl FnOnce(&A) -> std::io::Result<()>>
+    where
+        A: Encoded;
 
     /// Opens the output stream, runs `body`, closes the stream, and waits for any pager to exit.
     ///
@@ -37,7 +29,7 @@ pub(crate) trait Render: Send + Sync {
     /// Returns an I/O error if spawning or waiting on the pager fails.
     fn write_with(
         &self,
-        body: Box<dyn FnOnce(Box<dyn std::io::Write + Send>) + '_>,
+        body: impl FnOnce(crate::output::render::types::Stream),
     ) -> std::io::Result<()>;
 
     /// Whether the progress line is drawn, and the slot it is drawn into.

@@ -1,6 +1,7 @@
 //! `query validate`: parses, checks, composes, calls the service, presents.
 
 use crate::outcome::Outcome;
+use crate::output::{Presentation as _, render::interface::Render};
 use ryo_operators::operator_catalog::interface::OperatorCatalog;
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
@@ -18,7 +19,7 @@ pub(crate) struct ValidateArguments {
 }
 
 /// Composed `query validate` command owning its validator use case, operator catalog, and render.
-pub(crate) struct ValidateCommand<'a, V, C, I> {
+pub(crate) struct ValidateCommand<'a, V, C, I, R> {
     /// Pre-wired standalone validator use case.
     validator: V,
     /// Pre-wired operator catalog for spelling validated operator names.
@@ -26,20 +27,13 @@ pub(crate) struct ValidateCommand<'a, V, C, I> {
     /// Measuring kit supplied by the command composition root.
     kit: I,
     /// Render adapter selected for this invocation.
-    // ignore: idiomatic.arch/no-dyn-trait - CLI presentation boundary dispatches runtime-selected Render adapter
-    render: &'a dyn crate::output::render::interface::Render,
+    render: &'a R,
 }
 
-impl<'a, V, C, I> ValidateCommand<'a, V, C, I> {
+impl<'a, V, C, I, R> ValidateCommand<'a, V, C, I, R> {
     /// Constructs a composed `query validate` command from its wired collaborators.
     #[must_use = "invoke execute(), answer(), or run() on ValidateCommand"]
-    pub(crate) fn new(
-        validator: V,
-        operators: C,
-        kit: I,
-        // ignore: idiomatic.arch/no-dyn-trait - CLI presentation boundary dispatches runtime-selected Render adapter
-        render: &'a dyn crate::output::render::interface::Render,
-    ) -> Self {
+    pub(crate) fn new(validator: V, operators: C, kit: I, render: &'a R) -> Self {
         Self {
             validator,
             operators,
@@ -49,7 +43,7 @@ impl<'a, V, C, I> ValidateCommand<'a, V, C, I> {
     }
 }
 
-impl<V, C, I> ValidateCommand<'_, V, C, I>
+impl<V, C, I, R: Render> ValidateCommand<'_, V, C, I, R>
 where
     V: ValidateUseCase,
     C: OperatorCatalog,

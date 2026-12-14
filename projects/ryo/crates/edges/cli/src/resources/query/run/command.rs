@@ -2,6 +2,7 @@
 
 use super::schemas::RunSchemaError as RunRefusal;
 use crate::outcome::Outcome;
+use crate::output::{Presentation as _, render::interface::Render};
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase;
 use ryo_query::inbound::use_cases::rows::types::{RunReport, RunRequest};
 
@@ -25,25 +26,19 @@ pub(crate) struct RunArguments {
 }
 
 /// Composed `query run` executor owning its pre-wired [`RowsUseCase`], report writer and selected render adapter.
-pub(crate) struct RunExecutor<'a, U, W> {
+pub(crate) struct RunExecutor<'a, U, W, R> {
     /// Pre-wired rows use case constructed once from composition settings and collaborators.
     rows_use_case: U,
     /// The report encoder bound to this invocation.
     writer: W,
     /// Render adapter selected for this invocation.
-    // ignore: idiomatic.arch/no-dyn-trait - CLI presentation boundary dispatches runtime-selected Render adapter
-    render: &'a dyn crate::output::render::interface::Render,
+    render: &'a R,
 }
 
-impl<'a, U, W> RunExecutor<'a, U, W> {
+impl<'a, U, W, R> RunExecutor<'a, U, W, R> {
     /// Constructs a composed `query run` executor from the use case, report writer and render adapter.
     #[must_use = "invoke execute(), answer(), or deliver() on RunExecutor"]
-    pub(crate) fn new(
-        rows_use_case: U,
-        writer: W,
-        // ignore: idiomatic.arch/no-dyn-trait - CLI presentation boundary dispatches runtime-selected Render adapter
-        render: &'a dyn crate::output::render::interface::Render,
-    ) -> Self {
+    pub(crate) fn new(rows_use_case: U, writer: W, render: &'a R) -> Self {
         Self {
             rows_use_case,
             writer,
@@ -52,7 +47,9 @@ impl<'a, U, W> RunExecutor<'a, U, W> {
     }
 }
 
-impl<U: RowsUseCase, W: crate::output::render::interface::ReportWriter> RunExecutor<'_, U, W> {
+impl<U: RowsUseCase, W: crate::output::render::interface::ReportWriter, R: Render>
+    RunExecutor<'_, U, W, R>
+{
     /// Executes `request` once through the pre-wired [`RowsUseCase`].
     ///
     /// # Errors
@@ -66,8 +63,7 @@ impl<U: RowsUseCase, W: crate::output::render::interface::ReportWriter> RunExecu
     fn write_finished(
         &self,
         report: &RunReport,
-        // ignore: idiomatic.arch/no-dyn-trait - CLI presentation boundary writes to runtime-selected output stream
-        out: Box<dyn std::io::Write + Send>,
+        out: impl std::io::Write + Send,
     ) -> Result<(), RunRefusal> {
         let writer = &self.writer;
         crate::output::written(
@@ -94,8 +90,7 @@ impl<U: RowsUseCase, W: crate::output::render::interface::ReportWriter> RunExecu
     pub(super) fn answer(
         &self,
         request: RunRequest,
-        // ignore: idiomatic.arch/no-dyn-trait - CLI test presentation boundary writes to caller-supplied output sink
-        out: Box<dyn std::io::Write + Send>,
+        out: impl std::io::Write + Send,
     ) -> Result<(), RunRefusal> {
         let report = self.execute(request)?;
         self.write_finished(&report, out)
@@ -122,20 +117,20 @@ impl<U: RowsUseCase, W: crate::output::render::interface::ReportWriter> RunExecu
 }
 
 /// Composed `query run` command entry owning its borrowed process edge.
-pub(crate) struct RunCommand<'a, I> {
+pub(crate) struct RunCommand<'a, I, R> {
     /// Edge carrying root, skips, worker count, render, registered languages, and kit.
-    edge: &'a crate::edge::Edge<I>,
+    edge: &'a crate::edge::Edge<I, R>,
 }
 
-impl<'a, I> RunCommand<'a, I> {
+impl<'a, I, R> RunCommand<'a, I, R> {
     /// Constructs a `query run` command bound to `edge`.
     #[must_use = "invoke run() or answer() on RunCommand"]
-    pub(crate) fn new(edge: &'a crate::edge::Edge<I>) -> Self {
+    pub(crate) fn new(edge: &'a crate::edge::Edge<I, R>) -> Self {
         Self { edge }
     }
 }
 
-impl<I: instrumentation::Instruments> RunCommand<'_, I> {
+impl<I: instrumentation::Instruments, R: Render> RunCommand<'_, I, R> {
     /// Runs `query run`: checks its arguments once through its schemas, composes one
     /// [`RunExecutor`] from [`super::composition::RunSettings`], calls `RowsUseCase::rows` first
     /// (while progress draws cleanly without an open pager), and only then opens the render's
@@ -150,7 +145,7 @@ impl<I: instrumentation::Instruments> RunCommand<'_, I> {
 
     /// Execute the validated command and deliver its report to the chosen render.
     fn deliver(&self, arguments: &RunArguments) -> Outcome {
-        let render = self.edge.render.as_ref();
+        let render = &self.edge.render;
         let request = match super::schemas::request(
             self.edge.start.as_ref().to_owned(),
             &arguments.text,
@@ -183,8 +178,7 @@ impl<I: instrumentation::Instruments> RunCommand<'_, I> {
     pub(super) fn answer(
         &self,
         arguments: &RunArguments,
-        // ignore: idiomatic.arch/no-dyn-trait - CLI test presentation boundary writes to caller-supplied output sink
-        out: Box<dyn std::io::Write + Send>,
+        out: impl std::io::Write + Send,
     ) -> Result<(), RunRefusal> {
         let request = super::schemas::request(
             self.edge.start.as_ref().to_owned(),
@@ -197,7 +191,7 @@ impl<I: instrumentation::Instruments> RunCommand<'_, I> {
         );
         let rows_use_case = super::composition::build_rows(&settings, &self.edge.registered)
             .map_err(RunRefusal::Failed)?;
-        let render = self.edge.render.as_ref();
+        let render = &self.edge.render;
         let writer = super::composition::report_writer(render.document(), self.edge.kit.clone());
         RunExecutor::new(rows_use_case, writer, render).answer(request, out)
     }
