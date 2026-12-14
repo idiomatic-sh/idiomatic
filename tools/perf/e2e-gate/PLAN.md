@@ -27,6 +27,20 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Keyed reader attribution and independent answers · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [Member contract](https://github.com/idiomatic-sh/idiomatic/commit/5a14bb6a4), [compiled checks](https://github.com/idiomatic-sh/idiomatic/commit/46b13ebfc), [fixture ownership](https://github.com/idiomatic-sh/idiomatic/commit/9080eb8f0) and [factory matching](https://github.com/idiomatic-sh/idiomatic/commit/8253833db) follow [#895](https://github.com/idiomatic-sh/idiomatic/pull/895). No production implementation changed. |
+| Before migration | Confirmed 13,408 findings, 50 suppressions and zero undecided at the published #895 head. Requiring measured keyed calls raised the count to 13,420. Exactly 12 members lacked proofs, all Python. Token links have two keyed columns. |
+| Assets | Hosted TM 0.1.6 validated 391 versions, including 35 scenarios for measured reads. Across 147 members the isolated result changed from 12 findings to zero. The six scaffolds still reproduce 280 files and preserve 20 edited factories. Hosted workflow generation still requires [the child commands](specs/workflow.md). |
+| Exercise | A disposable run counted 86 pinned hits, one additional boundary hit and 33 misses across the 13 columns. Each call checked independent rows and evidence, ordinal, key count and one worker span with no storage or whole-fill fallback. Swapping the keyed recorders alone failed all 12 tests. Dropping an expected row after selecting the keys also failed all 12. |
+| Local | Strict Clippy, 1,465 library tests, 45 provider suite invocations, 72 integration checks and workspace compilation passed. Seven Asymptote tools passed, including component replays and 12 held performance baselines. All 1,795 replay audits passed across 24 crates. These checks establish correctness of the sampled inputs. They do not establish workload parity. |
+| Review | Claude Opus prompted disjoint file ownership, an injected cell encoder, tighter callback and factory matching and a multiple-bound scenario. The catalog declares expected order independently of the provider macro. The shared checker requires exactly one owning path on the file-local fixtures. |
+| Workspace | A full scan then found two cycle findings and a prohibited replay import. [The test edge](https://github.com/idiomatic-sh/idiomatic/commit/6805cf4ad) now converts the catalog position to a replay slot and the shared checker uses only catalog types. After this correction the 40 Python relation tests and strict package Clippy passed again. At 6805cf4ad the full scan returned to 13,408 with no change by rule and path, 50 suppressions and zero undecided. This scan preceded the scaffold comment and equivalent if-let cleanup. The final Python replay run verified all 192 individually selected operations. |
+| Remote | [#895 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49261238014) was running during the local checks. This PR still needs its own remote result. |
+| Next | Address 90 missing unit modules, 90 registry declarations, two placeholder modules and their two ownership findings across Python, Rust and TypeScript. Keep the existing independent expected rows as the single source for both suites. |
+
 ### Catalog fill discovery and four missing readers · 2026-12-14
 
 | Evidence | Result |
