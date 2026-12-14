@@ -64,6 +64,10 @@ impl PointLog {
     }
 }
 
+/// Selected leaf that must be nested in the declaration writer's span.
+const REFINEMENT: &str =
+    "ryo_rust::domain::refinements::service::RefinementsService.refinement_name";
+
 impl Instruments for PointLog {
     type Start = &'static str;
 
@@ -82,6 +86,16 @@ impl Instruments for PointLog {
     }
 
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
+
+    fn measure_leaf<T>(&self, point: PointName, operation: impl FnOnce() -> T) -> T {
+        if <&str>::from(point) != REFINEMENT {
+            return operation();
+        }
+        let start = self.enter(point);
+        let value = operation();
+        self.leave(start, &[]);
+        value
+    }
 }
 
 /// Verifies that every Rust point was entered and left in balanced pairs.
@@ -367,7 +381,7 @@ fn check_writer_cases<const N: usize, const M: usize>(
             )
             .map_err(|err| format!("writer walk failed: {err:?}"))?;
         let actual = log.selected(0, |name| {
-            matches!(name, FILE_VIEW | INDEX | NOTE | TOKEN)
+            matches!(name, FILE_VIEW | INDEX | NOTE | TOKEN | REFINEMENT)
                 || writers
                     .iter()
                     .any(|(_, item, point)| name == *item || name == *point)
@@ -380,6 +394,11 @@ fn check_writer_cases<const N: usize, const M: usize>(
                     Event::Enter(item),
                     Event::Enter(point),
                 ]);
+                if relation == Relation::Defines {
+                    for _ in 0..count {
+                        expected.extend([Event::Enter(REFINEMENT), Event::Leave(REFINEMENT, 0)]);
+                    }
+                }
                 if relation == Relation::Function {
                     for _ in 0..count {
                         expected.extend([Event::Enter(TOKEN), Event::Leave(TOKEN, 0)]);
