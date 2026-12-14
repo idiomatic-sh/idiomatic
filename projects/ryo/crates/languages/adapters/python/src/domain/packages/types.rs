@@ -212,14 +212,8 @@ pub(crate) struct Dependency {
     pub replacement: Replacement,
 }
 
-/// A package a workspace holds.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct PackageMembership {
-    /// The manifest of the workspace.
-    pub workspace: ManifestPath,
-    /// The manifest of the member.
-    pub package: ManifestPath,
-}
+/// The two manifests joined by a workspace declaration.
+pub(crate) type PackageMembership = crate::domain::patterns::types::Membership<ManifestPath>;
 
 /// What a requirement says: the name as written, the same normalized, and the marker.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -285,6 +279,15 @@ pub(crate) struct Wired<Row> {
     pub refused: Vec<Cause>,
 }
 
+impl<Row> Default for Wired<Row> {
+    fn default() -> Self {
+        Self {
+            rows: Vec::new(),
+            refused: Vec::new(),
+        }
+    }
+}
+
 /// Which metadata result the caller requested from an existing manifest read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MetadataDemand {
@@ -346,11 +349,4 @@ pub(crate) struct ManifestValidations {
     pub files: Vec<FileValidation>,
     /// Missing validators or unrepresentable file identities cannot imply known absence.
     pub incomplete: Vec<Reason>,
-}
-
-/// Read a repository relation with the worker selected by the project.
-#[derive(Debug)]
-pub(crate) struct PackageReader<'i, I> {
-    /// The project worker's instruments.
-    pub(crate) instruments: &'i I,
 }

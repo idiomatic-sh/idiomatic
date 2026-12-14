@@ -1,6 +1,8 @@
 //! The `pep621` adapter of the manifest reading port: the `[project]`, `[dependency-groups]` and `[build-system]` tables of a `pyproject.toml`
 //! read into the port's own types. The library's names stop here.
 
+use crate::domain::dependencies::interface::DependenciesServicePort;
+use crate::domain::packages::interface::PackagesServicePort;
 use ryo_language::{FilePath, ManifestFile, ManifestName};
 
 use super::constants::MANIFESTS;
@@ -12,12 +14,21 @@ use crate::outbound::manifest_reading::types::ManifestRead;
 
 /// The `pep621` manifest reading adapter.
 #[derive(Debug)]
-pub(crate) struct ManifestReadingPep621Adapter<I> {
+pub(crate) struct ManifestReadingPep621Adapter<I, P, D> {
+    /// Resolve package names and local references.
+    pub(crate) packages: P,
+    /// Interpret version constraints and checkout references.
+    pub(crate) dependencies: D,
     /// Kit chosen by the provider composition root.
     pub(crate) instruments: I,
 }
 
-impl<I: ryo_language::Instruments> ManifestReadingPort for ManifestReadingPep621Adapter<I> {
+impl<
+    I: ryo_language::Instruments,
+    P: PackagesServicePort + Send + Sync,
+    D: DependenciesServicePort + Send + Sync,
+> ManifestReadingPort for ManifestReadingPep621Adapter<I, P, D>
+{
     fn manifests(&self) -> &'static [ManifestName] {
         MANIFESTS
     }
@@ -42,7 +53,7 @@ impl<I: ryo_language::Instruments> ManifestReadingPort for ManifestReadingPep621
                 stringify!(::),
                 stringify!(ManifestReadingPep621Adapter.read)
             )),
-            || super::schemas::read(ryo_language::NameText::from(manifest.text.as_ref()), demand),
+            || self.decode(ryo_language::NameText::from(manifest.text.as_ref()), demand),
         )
     }
 }

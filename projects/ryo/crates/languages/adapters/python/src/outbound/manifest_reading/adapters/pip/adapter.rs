@@ -2,10 +2,11 @@
 //! repository for are the ones every project shares; the shapes `requirements-*.txt` and `requirements/*.txt` it claims when the
 //! repository hands them over.
 
+use crate::domain::dependencies::interface::DependenciesServicePort;
+use crate::domain::packages::interface::PackagesServicePort;
 use ryo_language::{FilePath, ManifestFile, ManifestName};
 
 use super::constants::{DIRECTORY, NAMES, PREFIX, SUFFIX};
-use super::schemas::read_manifest;
 use crate::domain::packages::types::ManifestPath;
 use crate::domain::packages::types::MetadataDemand;
 use crate::domain::patterns::constants::SEPARATOR;
@@ -15,25 +16,41 @@ use crate::outbound::manifest_reading::types::ManifestRead;
 
 /// The `pip` manifest reading adapter, over every manifest of the run's repository: the files a requirements file includes are read from them.
 #[derive(Debug)]
-pub(crate) struct ManifestReadingPipAdapter<I> {
+pub(crate) struct ManifestReadingPipAdapter<I, P, D> {
+    /// Resolve package names and local references.
+    pub(crate) packages: P,
+    /// Interpret version constraints and checkout references.
+    pub(crate) dependencies: D,
     /// Kit chosen by the provider composition root.
     pub(crate) instruments: I,
     /// Every manifest of the repository.
-    available: Vec<ManifestFile>,
+    pub(super) available: Vec<ManifestFile>,
 }
 
-impl<I> ManifestReadingPipAdapter<I> {
+impl<I, P, D> ManifestReadingPipAdapter<I, P, D> {
     /// The adapter over every manifest of the run's repository.
     #[must_use = "returns a value that should be used by the caller"]
-    pub(crate) fn new(instruments: I, available: Vec<ManifestFile>) -> Self {
+    pub(crate) fn new(
+        packages: P,
+        dependencies: D,
+        instruments: I,
+        available: Vec<ManifestFile>,
+    ) -> Self {
         Self {
+            packages,
+            dependencies,
             instruments,
             available,
         }
     }
 }
 
-impl<I: ryo_language::Instruments> ManifestReadingPort for ManifestReadingPipAdapter<I> {
+impl<
+    I: ryo_language::Instruments,
+    P: PackagesServicePort + Send + Sync,
+    D: DependenciesServicePort + Send + Sync,
+> ManifestReadingPort for ManifestReadingPipAdapter<I, P, D>
+{
     fn manifests(&self) -> &'static [ManifestName] {
         NAMES
     }
@@ -59,10 +76,9 @@ impl<I: ryo_language::Instruments> ManifestReadingPort for ManifestReadingPipAda
                 stringify!(ManifestReadingPipAdapter.read)
             )),
             || {
-                let mut reading = read_manifest(
+                let mut reading = self.read_manifest(
                     &ManifestPath(manifest.path.as_ref().into()),
                     ryo_language::NameText::from(manifest.text.as_ref()),
-                    &self.available,
                 );
                 if demand == MetadataDemand::Diagnostics {
                     reading.declaration = None;

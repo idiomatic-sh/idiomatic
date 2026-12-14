@@ -32,7 +32,11 @@ impl ReaderFactory for PepReaders {
         demand_of: &mut impl FnMut(&ManifestFile) -> Option<MetadataDemand>,
         on_reading: &mut impl FnMut(&ManifestFile, ManifestRead),
     ) {
-        let adapter = pep621(QuietKit);
+        let adapter = pep621(
+            crate::fixtures::contract::packages(),
+            crate::fixtures::contract::dependencies(),
+            QuietKit,
+        );
         for manifest in available {
             let Some(demand) = demand_of(manifest) else {
                 continue;
@@ -92,6 +96,8 @@ pub(super) fn project_contract(
     links: impl crate::domain::links::interface::LinksServicePort + Send + Sync,
 ) -> impl ProjectUseCase<Derived = Linked> + PerFileProject {
     project_factory::new(ProjectPorts {
+        packages: crate::fixtures::contract::packages(),
+        dependencies: crate::fixtures::contract::dependencies(),
         manifests: crate::domain::manifests::factory::new(QuietKit),
         links,
         namespace: crate::domain::project_namespace::factory::new(QuietKit),

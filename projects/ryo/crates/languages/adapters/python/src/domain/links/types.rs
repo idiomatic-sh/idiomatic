@@ -3,7 +3,9 @@
 use ryo_language::{FileId, Offset};
 
 use crate::domain::fact_notes::types::ImportSpelling;
-use crate::domain::packages::types::PackageSet;
+use crate::domain::packages::types::{
+    FilePlacement, PackageSet, Wired, Wiring, WorkspaceMembership,
+};
 
 /// An import written in one file that names a module another file is, by the files' numbers.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -52,6 +54,12 @@ pub(crate) struct Linked {
     pub analyzed: Vec<FileId>,
     /// The imports that name a module of the repository no file is, by file.
     pub unresolved: Vec<UnlinkedImport>,
+    /// Requested dependency rows and refusal messages.
+    pub wirings: Wired<Wiring>,
+    /// Requested workspace memberships.
+    pub holdings: Wired<WorkspaceMembership>,
+    /// Requested file ownership.
+    pub placements: Wired<FilePlacement>,
     /// What the manifests declared.
     pub packages: PackageSet,
 }

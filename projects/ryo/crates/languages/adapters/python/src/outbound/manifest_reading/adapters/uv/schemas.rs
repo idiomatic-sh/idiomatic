@@ -3,9 +3,9 @@
 //! of the repository is found, and at which revision of a git repository, and `override-dependencies` for the requirements that take
 //! the place of others.
 
+use super::adapter::ManifestReadingUvAdapter;
 use crate::domain::packages::constants::TOOL_TABLE;
-use crate::domain::packages::interface::Packages as _;
-use crate::domain::packages::service::PackagesService;
+use crate::domain::packages::interface::PackagesServicePort;
 use crate::domain::packages::types::{
     Checkout, Declared, ManifestPath, Marker, Naming, PackageName, Redirect, Reference, Revision,
     Written,
@@ -109,8 +109,15 @@ struct SourceEntrySchema {
     marker: Option<UvTextSchema>,
 }
 
-impl From<ManifestSchema> for Declared {
-    fn from(schema: ManifestSchema) -> Self {
+impl From<UvTextSchema> for Pattern {
+    fn from(text: UvTextSchema) -> Self {
+        Self(text.0.into())
+    }
+}
+
+impl<I, P: PackagesServicePort> ManifestReadingUvAdapter<I, P> {
+    /// Translate workspace globs, redirects and overrides into a package declaration.
+    fn project(&self, schema: ManifestSchema) -> Declared {
         let uv = schema.uv;
         let workspace = uv.workspace.unwrap_or_default();
         let directory = Directory(&schema.directory.0);
@@ -137,7 +144,10 @@ impl From<ManifestSchema> for Declared {
                 sources.push(Redirect {
                     name: PackageName(name.0.clone().into()),
                     location: entry.path.and_then(|path| {
-                        match PackagesService.locating(directory, PatternPart(path.0.as_str())) {
+                        match self
+                            .packages
+                            .locating(directory, PatternPart(path.0.as_str()))
+                        {
                             Reference::Located(location) => Some(location),
                             Reference::Named | Reference::Unresolvable => None,
                         }
@@ -162,18 +172,10 @@ impl From<ManifestSchema> for Declared {
                 });
             }
         }
-        Self {
+        Declared {
             name: Naming::Unnamed,
-            members: workspace
-                .members
-                .into_iter()
-                .map(|pattern| Pattern(pattern.0.into()))
-                .collect(),
-            excludes: workspace
-                .exclude
-                .into_iter()
-                .map(|pattern| Pattern(pattern.0.into()))
-                .collect(),
+            members: workspace.members.into_iter().map(Pattern::from).collect(),
+            excludes: workspace.exclude.into_iter().map(Pattern::from).collect(),
             requirements: Vec::new(),
             sources,
             overrides: uv
@@ -183,34 +185,34 @@ impl From<ManifestSchema> for Declared {
                 .collect(),
         }
     }
-}
 
-/// What the `uv` tables of the text of the `pyproject.toml` at `manifest` declare.
-///
-/// # Errors
-///
-/// `Unreadable` when the text is not TOML.
-pub(super) fn declared(
-    manifest: &ManifestPath,
-    text: NameText<'_>,
-) -> Result<Declared, ManifestReadingError> {
-    let unreadable = |error: toml::de::Error| ManifestReadingError::Unreadable {
-        reason: ToolMessage::from(error.message().to_owned()),
-    };
-    let pyproject: toml::Table = toml::from_str(<&str>::from(text)).map_err(unreadable)?;
-    let tool = match pyproject.get(TOOL_TABLE) {
-        Some(table) => table.clone().try_into::<ToolSchema>().map_err(unreadable)?,
-        None => ToolSchema::default(),
-    };
-    let uv = match tool.uv {
-        Some(table) => table.try_into::<UvSchema>().map_err(unreadable)?,
-        None => UvSchema::default(),
-    };
-    Ok(ManifestSchema {
-        directory: UvDirectorySchema(Directory::from(manifest).0.into()),
-        uv,
+    /// What the `uv` tables of the text of the `pyproject.toml` at `manifest` declare.
+    ///
+    /// # Errors
+    ///
+    /// `Unreadable` when the text is not TOML.
+    pub(super) fn declared(
+        &self,
+        manifest: &ManifestPath,
+        text: NameText<'_>,
+    ) -> Result<Declared, ManifestReadingError> {
+        let unreadable = |error: toml::de::Error| ManifestReadingError::Unreadable {
+            reason: ToolMessage::from(error.message().to_owned()),
+        };
+        let pyproject: toml::Table = toml::from_str(<&str>::from(text)).map_err(unreadable)?;
+        let tool = match pyproject.get(TOOL_TABLE) {
+            Some(table) => table.clone().try_into::<ToolSchema>().map_err(unreadable)?,
+            None => ToolSchema::default(),
+        };
+        let uv = match tool.uv {
+            Some(table) => table.try_into::<UvSchema>().map_err(unreadable)?,
+            None => UvSchema::default(),
+        };
+        Ok(self.project(ManifestSchema {
+            directory: UvDirectorySchema(Directory::from(manifest).0.into()),
+            uv,
+        }))
     }
-    .into())
 }
 
 #[cfg(test)]

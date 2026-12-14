@@ -317,3 +317,68 @@ fn scenario(given: Scenario) -> &'static str {
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
 }
+
+#[test]
+fn package_rows_follow_current_files_and_demand() -> Result<(), ProjectError> {
+    use crate::domain::packages::types::FilePlacement;
+    use ryo_language::FileId;
+    let project = fixtures::support::pep_contract();
+    let manifests = [ManifestFile {
+        path: FilePath::from("pyproject.toml".to_owned()),
+        text: ManifestText::from("[project]\nname = 'app'\ndependencies = ['requests']".to_owned()),
+    }];
+    let first = [FilePath::from("pyproject.toml".to_owned())];
+    let second = ["app.py", "pyproject.toml"].map(|path| FilePath::from(path.to_owned()));
+    let request = ProjectRequest {
+        search_scope: &ProjectSearchScope::default(),
+        given_inventory: &GivenProjectInventory::default(),
+        observed_entries: &ObservedEntries::default(),
+        repository: Repository::Disk,
+        root: &RootPath::from(String::new()),
+        manifests: &manifests,
+        files: &first,
+        notes: &[ByteSlice::from(&[][..])],
+        wanted: &[Relation::PackageDependency],
+    };
+    let initial = project.resolve(&request)?.derived;
+    assert_eq!(initial.placements.rows, vec![]);
+    assert_eq!(
+        initial
+            .wirings
+            .rows
+            .iter()
+            .map(|row| row.source)
+            .collect::<Vec<_>>(),
+        vec![FileId::from(0)]
+    );
+    let next = project
+        .resolve(&ProjectRequest {
+            files: &second,
+            notes: &[ByteSlice::from(&[][..]); 2],
+            wanted: &[Relation::PackageDependency, Relation::FilePackage],
+            ..request
+        })?
+        .derived;
+    assert_eq!(
+        next.wirings
+            .rows
+            .iter()
+            .map(|row| row.source)
+            .collect::<Vec<_>>(),
+        vec![FileId::from(1)]
+    );
+    assert_eq!(
+        next.placements.rows,
+        vec![
+            FilePlacement {
+                path: FileId::from(0),
+                package: FileId::from(1)
+            },
+            FilePlacement {
+                path: FileId::from(1),
+                package: FileId::from(1)
+            }
+        ]
+    );
+    Ok(())
+}

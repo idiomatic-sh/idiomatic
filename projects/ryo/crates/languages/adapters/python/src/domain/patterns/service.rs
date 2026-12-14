@@ -1,8 +1,8 @@
-//! The `patterns` service: free functions named by verb over the packages' patterns and directories, with no IO and no ports. A pattern
-//! is a glob of path parts: `*` and `?` inside one part, `**` for any number of parts.
+//! Resolve Python patterns from the supplied manifest data.
 
-use super::interface::{Patterns, WorkspaceEntry};
+use super::interface::PatternsServicePort;
 
+use super::types::{Membership, WorkspaceEntry};
 use crate::domain::patterns::constants::{ANY_ONE, ANY_PARTS, ANY_RUN, HERE, SEPARATOR};
 use crate::domain::patterns::types::{Directory, Matching, Pattern, PatternPart};
 
@@ -67,18 +67,20 @@ fn text_matches(pattern: PatternPart<'_>, text: PatternPart<'_>) -> Matching {
 }
 
 /// The `patterns` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct PatternsService;
+#[derive(Clone, Debug)]
+pub(super) struct PatternsService<I> {
+    /// Kit selected by the provider.
+    instruments: I,
+}
 
-impl Patterns for PatternsService {
-    type Matcher<'i, I: ryo_language::Instruments + 'i> = super::types::WorkspaceMatcher<'i, I>;
-    fn matcher<'i, I>(&self, instruments: &'i I) -> Self::Matcher<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::WorkspaceMatcher { instruments }
+impl<I: ryo_language::Instruments> PatternsService<I> {
+    /// Bind the inputs selected at project construction.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
+}
 
+impl<I: ryo_language::Instruments> PatternsServicePort for PatternsService<I> {
     fn matches_directory(&self, pattern: &Pattern, directory: Directory<'_>) -> Matching {
         let wanted: Vec<PatternPart<'_>> = pattern
             .0
@@ -94,6 +96,51 @@ impl Patterns for PatternsService {
             .collect();
         parts_match(&wanted, &found)
     }
+
+    fn members_of<'a, M>(
+        &self,
+        packages: impl Iterator<Item = WorkspaceEntry<'a, M>> + Clone,
+    ) -> Vec<Membership<M>>
+    where
+        M: Eq + Clone + 'a,
+    {
+        // Preserve the original reader point used by manifest replays.
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(WorkspaceMatcher.members_of)
+            )));
+        let mut found = Vec::new();
+        for workspace in packages.clone() {
+            if workspace.members.is_empty() {
+                continue;
+            }
+            let base = workspace.directory;
+            for member in packages.clone() {
+                if member.manifest == workspace.manifest {
+                    continue;
+                }
+                let Some(inside) = within(base, member.directory) else {
+                    continue;
+                };
+                let named_by = |patterns: &[Pattern]| {
+                    patterns
+                        .iter()
+                        .any(|pattern| self.matches_directory(pattern, inside) == Matching::Matches)
+                };
+                if named_by(workspace.members) && !named_by(workspace.excludes) {
+                    found.push(Membership {
+                        workspace: workspace.manifest.clone(),
+                        package: member.manifest.clone(),
+                    });
+                }
+            }
+        }
+        self.instruments.leave(mark, &[]);
+        found
+    }
 }
 
 /// The path `directory` has from `base`, when it is inside it.
@@ -106,45 +153,4 @@ fn within<'a>(base: Directory<'_>, directory: Directory<'a>) -> Option<Directory
         .strip_prefix(base.0)
         .and_then(|rest| rest.strip_prefix(SEPARATOR))
         .map(Directory)
-}
-impl<I: ryo_language::Instruments> super::interface::MatchWorkspaces
-    for super::types::WorkspaceMatcher<'_, I>
-{
-    fn members_of<P>(&self, packages: &[P]) -> Vec<P::Membership>
-    where
-        P: WorkspaceEntry,
-    {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(WorkspaceMatcher.members_of)
-            )));
-        let mut found = Vec::new();
-        for workspace in packages {
-            if workspace.members().is_empty() {
-                continue;
-            }
-            let base = workspace.directory();
-            for member in packages {
-                if member.manifest() == workspace.manifest() {
-                    continue;
-                }
-                let Some(inside) = within(base, member.directory()) else {
-                    continue;
-                };
-                let named_by = |patterns: &[Pattern]| {
-                    patterns.iter().any(|pattern| {
-                        PatternsService.matches_directory(pattern, inside) == Matching::Matches
-                    })
-                };
-                if named_by(workspace.members()) && !named_by(workspace.excludes()) {
-                    found.push(workspace.membership(member));
-                }
-            }
-        }
-        self.instruments.leave(mark, &[]);
-        found
-    }
 }

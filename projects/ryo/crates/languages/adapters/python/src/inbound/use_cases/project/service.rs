@@ -28,7 +28,11 @@ pub(crate) trait ReaderFactory: Send + Sync {
 }
 
 /// Collaborator ports injected into the Python project use case.
-pub(crate) struct ProjectPorts<R, C, N, I, F, P, M, L, S, G> {
+pub(crate) struct ProjectPorts<R, C, N, I, F, P, M, L, S, G, A, D> {
+    /// Package ownership and workspace membership.
+    pub(crate) packages: A,
+    /// Requirements between manifests.
+    pub(crate) dependencies: D,
     /// Determines whether the request needs source links.
     pub(crate) manifests: M,
     /// Project link resolution over decoded notes.
@@ -60,7 +64,7 @@ pub(super) struct ReadPackages {
     pub(super) consulted: Vec<ProjectDependency>,
 }
 
-impl<R, C, N, I, F, P, M, L, S, G> ProjectPorts<R, C, N, I, F, P, M, L, S, G>
+impl<R, C, N, I, F, P, M, L, S, G, A, D> ProjectPorts<R, C, N, I, F, P, M, L, S, G, A, D>
 where
     F: ryo_language::FilesServicePort + Send + Sync,
     G: MergingServicePort + Send + Sync,

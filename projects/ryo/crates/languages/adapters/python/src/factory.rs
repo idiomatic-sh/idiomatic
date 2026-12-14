@@ -42,7 +42,7 @@ use crate::outbound::brace_format::factory::ruff_literal_braceformat;
 use crate::outbound::format_syntax::factory::ruff_literal_cformat;
 use crate::outbound::literal_expression::factory::ruff_string_annotation;
 use crate::outbound::manifest_reading::factory::{pep621, pip, pipenv, poetry, uv};
-use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
+use crate::outbound::manifest_reading::interface::ManifestReadingPort;
 use crate::outbound::manifest_reading::types::{AvailableManifests, Claim, ManifestRead};
 use crate::outbound::module_context::factory::filesystem;
 use crate::outbound::notes::factory::postcard;
@@ -53,14 +53,29 @@ use ryo_language::{Instruments, ManifestFile, ManifestName};
 
 use crate::domain::language::constants::PYTHON_MANIFESTS;
 
-/// Factory building the five Python manifest readers for each project request.
-#[derive(Clone, Copy, Debug, Default)]
-struct PythonReaderFactory<I> {
-    /// Measuring kit supplied by the linked provider.
-    instruments: I,
+/// Only pip needs the current inventory to follow includes.
+struct PythonReaderFactory<E, U, T, F, V> {
+    /// Standard project metadata.
+    pep621: E,
+    /// Workspace membership and package redirects.
+    uv: U,
+    /// Poetry tables.
+    poetry: T,
+    /// Requirement files bound to the current inventory.
+    pip: F,
+    /// Pipfile declarations.
+    pipenv: V,
 }
 
-impl<I: Instruments> ReaderFactory for PythonReaderFactory<I> {
+impl<E, U, T, F, R, V> ReaderFactory for PythonReaderFactory<E, U, T, F, V>
+where
+    E: ManifestReadingPort,
+    U: ManifestReadingPort,
+    T: ManifestReadingPort,
+    F: Fn(AvailableManifests) -> R + Send + Sync,
+    R: ManifestReadingPort,
+    V: ManifestReadingPort,
+{
     fn manifests(&self) -> &'static [ManifestName] {
         PYTHON_MANIFESTS
     }
@@ -71,32 +86,25 @@ impl<I: Instruments> ReaderFactory for PythonReaderFactory<I> {
         demand_of: &mut impl FnMut(&ManifestFile) -> Option<MetadataDemand>,
         on_reading: &mut impl FnMut(&ManifestFile, ManifestRead),
     ) {
-        let pep621_reader = pep621(self.instruments.clone());
-        let uv_reader = uv(self.instruments.clone());
-        let poetry_reader = poetry(self.instruments.clone());
-        let pip_reader = pip(
-            self.instruments.clone(),
-            AvailableManifests(available.to_vec()),
-        );
-        let pipenv_reader = pipenv(self.instruments.clone());
+        let pip_reader = (self.pip)(AvailableManifests(available.to_vec()));
         for manifest in available {
             let Some(demand) = demand_of(manifest) else {
                 continue;
             };
-            if pep621_reader.claims(&manifest.path) == Claim::Reads {
-                on_reading(manifest, pep621_reader.read(manifest, demand));
+            if self.pep621.claims(&manifest.path) == Claim::Reads {
+                on_reading(manifest, self.pep621.read(manifest, demand));
             }
-            if uv_reader.claims(&manifest.path) == Claim::Reads {
-                on_reading(manifest, uv_reader.read(manifest, demand));
+            if self.uv.claims(&manifest.path) == Claim::Reads {
+                on_reading(manifest, self.uv.read(manifest, demand));
             }
-            if poetry_reader.claims(&manifest.path) == Claim::Reads {
-                on_reading(manifest, poetry_reader.read(manifest, demand));
+            if self.poetry.claims(&manifest.path) == Claim::Reads {
+                on_reading(manifest, self.poetry.read(manifest, demand));
             }
             if pip_reader.claims(&manifest.path) == Claim::Reads {
                 on_reading(manifest, pip_reader.read(manifest, demand));
             }
-            if pipenv_reader.claims(&manifest.path) == Claim::Reads {
-                on_reading(manifest, pipenv_reader.read(manifest, demand));
+            if self.pipenv.claims(&manifest.path) == Claim::Reads {
+                on_reading(manifest, self.pipenv.read(manifest, demand));
             }
         }
     }
@@ -494,7 +502,14 @@ where
     F: ryo_language::FilesServicePort + Send + Sync + 'static,
     C: ryo_language::ProjectContextServicePort + Send + Sync + 'static,
 {
+    let patterns = crate::domain::patterns::factory::new(instruments.clone());
+    let packages = crate::domain::packages::factory::new(patterns, instruments.clone());
+    let requirements =
+        crate::domain::dependencies::factory::new(packages.clone(), instruments.clone());
+    let pip_instruments = instruments.clone();
     project_factory::new(ProjectPorts {
+        packages: packages.clone(),
+        dependencies: requirements.clone(),
         manifests: crate::domain::manifests::factory::new(instruments.clone()),
         links: crate::domain::links::factory::new(instruments.clone()),
         namespace: crate::domain::project_namespace::factory::new(instruments.clone()),
@@ -502,7 +517,18 @@ where
         files: dependencies.files,
         project_context: dependencies.context,
         readers: PythonReaderFactory {
-            instruments: instruments.clone(),
+            pep621: pep621(packages.clone(), requirements.clone(), instruments.clone()),
+            uv: uv(packages.clone(), instruments.clone()),
+            poetry: poetry(packages.clone(), requirements.clone(), instruments.clone()),
+            pipenv: pipenv(packages.clone(), requirements.clone(), instruments.clone()),
+            pip: move |available| {
+                pip(
+                    packages.clone(),
+                    requirements.clone(),
+                    pip_instruments.clone(),
+                    available,
+                )
+            },
         },
         module_context: filesystem(instruments.clone()),
         notes: postcard(instruments.clone()),

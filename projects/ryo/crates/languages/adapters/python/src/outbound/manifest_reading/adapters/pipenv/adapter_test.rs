@@ -1,8 +1,9 @@
 //! The `pipenv` adapter of the manifest reading port: the port's contract rows run through it, and the paths it claims.
 
-use super::adapter::ManifestReadingPipenvAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract;
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
+use crate::outbound::manifest_reading::factory;
 use crate::outbound::manifest_reading::fixtures::contract::{Sample, check};
 use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
 use crate::outbound::manifest_reading::types::Claim;
@@ -31,17 +32,23 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(path: Input) -> Value {
-    ManifestReadingPipenvAdapter {
-        instruments: crate::fixtures::contract::QuietKit,
-    }
+    factory::pipenv(
+        contract::packages(),
+        contract::dependencies(),
+        contract::QuietKit,
+    )
     .claims(&FilePath::from(String::from(path)))
 }
 
 #[test]
 fn succeeds() {
     check(
-        |_| ManifestReadingPipenvAdapter {
-            instruments: crate::fixtures::contract::QuietKit,
+        |_| {
+            factory::pipenv(
+                contract::packages(),
+                contract::dependencies(),
+                contract::QuietKit,
+            )
         },
         Sample {
             path: "app/Pipfile",

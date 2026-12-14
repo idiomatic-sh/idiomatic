@@ -1,10 +1,12 @@
 //! The `pip` adapter of the manifest reading port: the port's contract rows run through it, and the shapes of path it claims.
 
-use super::adapter::ManifestReadingPipAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract;
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
+use crate::outbound::manifest_reading::factory;
 use crate::outbound::manifest_reading::fixtures::contract::{Sample, check};
 use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
+use crate::outbound::manifest_reading::types::AvailableManifests;
 use crate::outbound::manifest_reading::types::Claim;
 use ryo_language::FilePath;
 
@@ -49,14 +51,26 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(path: Input) -> Value {
-    ManifestReadingPipAdapter::new(crate::fixtures::contract::QuietKit, Vec::new())
-        .claims(&FilePath::from(String::from(path)))
+    factory::pip(
+        contract::packages(),
+        contract::dependencies(),
+        contract::QuietKit,
+        AvailableManifests(Vec::new()),
+    )
+    .claims(&FilePath::from(String::from(path)))
 }
 
 #[test]
 fn succeeds() {
     check(
-        |available| ManifestReadingPipAdapter::new(crate::fixtures::contract::QuietKit, available),
+        |available| {
+            factory::pip(
+                contract::packages(),
+                contract::dependencies(),
+                contract::QuietKit,
+                AvailableManifests(available),
+            )
+        },
         Sample {
             path: "requirements.txt",
             readable: "requests>=2\n",

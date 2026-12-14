@@ -1,9 +1,10 @@
 //! The `Pipfile`'s cases: each table gives its kind, a table form its marker and its directory.
 
-use super::declared;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract;
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
-use crate::outbound::manifest_reading::fixtures::shown::{Files, declared_with};
+use crate::outbound::manifest_reading::factory;
+use crate::outbound::manifest_reading::fixtures::shown::{Files, declared_by};
 use crate::selects;
 
 /// The manifests of a case: the first is read.
@@ -72,8 +73,17 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(files: Input) -> Result<Value, Failure> {
-    declared_with(|path, text, _| declared(path, text), files)
-        .map(|line| &*Box::leak(line.into_boxed_str()))
+    declared_by(
+        |_| {
+            factory::pipenv(
+                contract::packages(),
+                contract::dependencies(),
+                contract::QuietKit,
+            )
+        },
+        files,
+    )
+    .map(|line| &*Box::leak(line.into_boxed_str()))
 }
 
 #[test]

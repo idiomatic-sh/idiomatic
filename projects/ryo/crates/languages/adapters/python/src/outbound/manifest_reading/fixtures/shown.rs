@@ -1,6 +1,6 @@
 //! What an adapter's cases compare: a declaration, as one line of text.
 
-use crate::domain::packages::types::{Checkout, Declared, ManifestPath, Naming, Reference};
+use crate::domain::packages::types::{Checkout, Declared, Naming, Reference};
 use crate::domain::patterns::types::Pattern;
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
 use crate::outbound::manifest_reading::interface::ManifestReadingPort;
@@ -148,37 +148,4 @@ where
             ),
         })?
         .map(|declared| shown(&declared))
-}
-
-/// What `read` declares of the first of `files`, given all of them, as one line: the schemas of an adapter read without the adapter.
-///
-/// # Errors
-///
-/// When the row gives no manifest, or `read` refuses the first.
-pub(crate) fn declared_with(
-    read: impl Fn(
-        &ManifestPath,
-        ryo_language::NameText<'_>,
-        &[ManifestFile],
-    ) -> Result<Declared, ManifestReadingError>,
-    files: Files,
-) -> Result<String, ManifestReadingError> {
-    let all: Vec<ManifestFile> = files
-        .iter()
-        .map(|(path, text)| ManifestFile {
-            path: FilePath::from((*path).to_owned()),
-            text: ManifestText::from((*text).to_owned()),
-        })
-        .collect();
-    let Some(own) = all.first() else {
-        return Err(ManifestReadingError::Unreadable {
-            reason: ryo_language::ToolMessage::from("the row gives no manifest to read".to_owned()),
-        });
-    };
-    read(
-        &ManifestPath(Box::from(own.path.as_ref())),
-        ryo_language::NameText::from(own.text.as_ref()),
-        &all,
-    )
-    .map(|declared| shown(&declared))
 }

@@ -21,6 +21,18 @@ impl Instruments for QuietKit {
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
+/// Assemble the production package policy for provider tests.
+pub(crate) fn packages()
+-> impl crate::domain::packages::interface::PackagesServicePort + Clone + Send + Sync {
+    crate::domain::packages::factory::new(crate::domain::patterns::factory::new(QuietKit), QuietKit)
+}
+
+/// Assemble the production dependency policy for provider tests.
+pub(crate) fn dependencies()
+-> impl crate::domain::dependencies::interface::DependenciesServicePort + Clone + Send + Sync {
+    crate::domain::dependencies::factory::new(packages(), QuietKit)
+}
+
 /// Text showing a single syntax kind in fixture verification.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SampleText(pub(crate) &'static str);

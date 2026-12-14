@@ -1,9 +1,10 @@
 //! The Poetry tables' cases: each table of dependencies gives its kind, the interpreter is no dependency, and a table form gives its
 //! optionality, its marker and its directory.
 
-use super::super::adapter::ManifestReadingPoetryAdapter;
 use crate::cases::{Case, CaseName, Expect, Selection, Word, run};
+use crate::fixtures::contract;
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
+use crate::outbound::manifest_reading::factory;
 use crate::outbound::manifest_reading::fixtures::shown::{Files, declared_by};
 
 /// The manifests of a case: the first is read.
@@ -179,8 +180,12 @@ fn names_the_poetry_shape(failure: &Failure) -> Selection {
 
 fn subject(files: Input) -> Result<Value, Failure> {
     declared_by(
-        |_| ManifestReadingPoetryAdapter {
-            instruments: crate::fixtures::contract::QuietKit,
+        |_| {
+            factory::poetry(
+                contract::packages(),
+                contract::dependencies(),
+                contract::QuietKit,
+            )
         },
         files,
     )

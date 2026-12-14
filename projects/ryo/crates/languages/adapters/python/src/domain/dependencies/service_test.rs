@@ -1,17 +1,25 @@
 //! The `dependencies` service's cases: a requirement is found by name, by the directory it names, or by the directory its manifest sends
 //! the name to, and a requirement that names no package of the repository has no target; each says where its package comes from.
 
-use super::interface::{Dependencies as _, ReadDependencies as _};
-use super::service::DependenciesService;
+use super::interface::DependenciesServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::packages::interface::Packages as _;
-use crate::domain::packages::service::PackagesService;
+use crate::domain::packages::interface::PackagesServicePort;
 use crate::domain::packages::types::{
-    Checkout, Declared, Interpreter, ManifestPath, Marker, Naming, Package, PackageLocation,
-    PackageName, PackageSet, Redirect, Reference, Requirement, Revision, Written,
+    Cause, Checkout, Declared, Dependency, FilePlacement, Interpreter, ManifestPath, Marker,
+    Naming, Normalized, Package, PackageLocation, PackageMembership, PackageName, PackageSet,
+    Parsed, Redirect, Reference, Replacement, Requirement, Revision, Specifier, Wired, Wiring,
+    WorkspaceMembership, Written,
 };
-use crate::domain::patterns::types::Pattern;
-use ryo_language::{DependencyKind, DependencyOrigin, Optionality};
+use crate::domain::patterns::types::{Directory, Pattern, PatternPart};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::{
+    DependencyKind, DependencyOrigin, FileId, FilePath, Flag, Instruments, MeasurementCount,
+    Optionality, OutcomeName, PointName,
+};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 /// One source the manifest gives the package: the directory it sends to (none when outside the repository), its marker and the tag of
 /// a git repository it names (empty for none).
@@ -179,8 +187,8 @@ fn subject((text, directory, redirects, overrides, holding): Input) -> Value {
             Reference::Located(PackageLocation(each.into()))
         }),
         origin: directory.map_or(DependencyOrigin::Registry, |_| DependencyOrigin::Path),
-        specifier: PackagesService.specifier_of(&Written(text.into())),
-        exact: ryo_language::Flag::Lowered,
+        specifier: crate::fixtures::contract::packages().specifier_of(&Written(text.into())),
+        exact: Flag::Lowered,
         checkout: Checkout::default(),
         interpreter: Interpreter::default(),
     });
@@ -218,8 +226,7 @@ fn subject((text, directory, redirects, overrides, holding): Input) -> Value {
         .collect(),
         refused: Vec::new(),
     };
-    let targets: Vec<String> = DependenciesService
-        .reader(&crate::fixtures::contract::QuietKit)
+    let targets: Vec<String> = crate::fixtures::contract::dependencies()
         .dependencies_of(&packages)
         .into_iter()
         .map(|each| {
@@ -250,5 +257,188 @@ fn subject((text, directory, redirects, overrides, holding): Input) -> Value {
 
 #[test]
 fn succeeds() {
+    check(&super::factory::new(
+        crate::fixtures::contract::packages(),
+        QuietKit,
+    ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+fn repository() -> PackageSet {
+    let mut app = named("app/pyproject.toml", "app");
+    app.declared.requirements.push(Requirement {
+        written: Written("Lib_One==2".into()),
+        kind: DependencyKind::Normal,
+        optional: Optionality::Required,
+        reference: Reference::Named,
+        origin: DependencyOrigin::Registry,
+        specifier: Specifier("==2".into()),
+        exact: Flag::Raised,
+        checkout: Checkout::default(),
+        interpreter: Interpreter::default(),
+    });
+    PackageSet {
+        packages: vec![
+            app,
+            named("lib/pyproject.toml", "lib-one"),
+            named("vendor/pyproject.toml", "vendor"),
+        ],
+        refused: vec![],
+    }
+}
+
+fn files() -> [FilePath; 3] {
+    [
+        "app/pyproject.toml",
+        "lib/pyproject.toml",
+        "vendor/pyproject.toml",
+    ]
+    .map(|path| FilePath::from(path.to_owned()))
+}
+
+fn expected(target: &str) -> Dependency {
+    Dependency {
+        source: ManifestPath("app/pyproject.toml".into()),
+        target: Some(ManifestPath(target.into())),
+        binding: Some(PackageName("Lib_One".into())),
+        package: Some(Normalized("lib-one".into())),
+        origin: DependencyOrigin::Registry,
+        kind: DependencyKind::Normal,
+        condition: Marker("".into()),
+        optional: Optionality::Required,
+        requirement: Specifier("==2".into()),
+        exact: Flag::Raised,
+        checkout: Checkout::default(),
+        interpreter: Interpreter::default(),
+        replacement: Replacement::default(),
+    }
+}
+
+fn check(service: &impl DependenciesServicePort) {
+    assert_eq!(
+        service.url_revision(PatternPart("git+ssh://user@host/lib@main#egg=lib")),
+        Revision("main".into())
+    );
+    assert_eq!(
+        service.checkout_of(&Written("lib @ git+https://host/lib@v1".into())),
+        Checkout {
+            revision: Revision("v1".into()),
+            ..Checkout::default()
+        }
+    );
+    assert_eq!(
+        service.pep440_exactness(&Specifier("==2.*".into())),
+        Flag::Lowered
+    );
+    assert_eq!(
+        service.poetry_exactness(&Specifier("2.0".into())),
+        Flag::Raised
+    );
+    let set = repository();
+    assert_eq!(
+        service.dependencies_of(&set),
+        vec![expected("lib/pyproject.toml")]
+    );
+    assert_eq!(
+        service.wirings_in(&files(), &set),
+        Wired {
+            rows: vec![Wiring {
+                source: FileId::from(0),
+                target: FileId::from(1),
+                dependency: expected("lib/pyproject.toml")
+            }],
+            refused: vec![]
+        }
+    );
+}
+
+/// The vendor directory takes over the distribution name of the normal library.
+#[derive(Clone)]
+struct Vendored<P>(P);
+
+impl<P: PackagesServicePort> PackagesServicePort for Vendored<P> {
+    fn normalized(&self, name: &PackageName) -> Normalized {
+        match name.0.as_ref() {
+            "lib-one" => Normalized("upstream".into()),
+            "vendor" => Normalized("lib-one".into()),
+            _ => self.0.normalized(name),
+        }
+    }
+    fn parsed(&self, requirement: &Written) -> Parsed {
+        let mut parsed = self.0.parsed(requirement);
+        parsed.name = self.normalized(&parsed.written);
+        parsed
+    }
+    fn specifier_of(&self, requirement: &Written) -> Specifier {
+        self.0.specifier_of(requirement)
+    }
+    fn url_origin(&self, url: PatternPart<'_>) -> DependencyOrigin {
+        self.0.url_origin(url)
+    }
+    fn origin_of(&self, requirement: &Written) -> DependencyOrigin {
+        self.0.origin_of(requirement)
+    }
+    fn locating(&self, directory: Directory<'_>, relative: PatternPart<'_>) -> Reference {
+        self.0.locating(directory, relative)
+    }
+    fn file_of(&self, files: &[FilePath], manifest: &ManifestPath) -> Option<FileId> {
+        self.0.file_of(files, manifest)
+    }
+    fn causes_of(&self, packages: &PackageSet) -> Vec<Cause> {
+        self.0.causes_of(packages)
+    }
+    fn members_of(&self, packages: &PackageSet) -> Vec<PackageMembership> {
+        self.0.members_of(packages)
+    }
+    fn holdings_in(&self, files: &[FilePath], packages: &PackageSet) -> Wired<WorkspaceMembership> {
+        self.0.holdings_in(files, packages)
+    }
+    fn placed_in(&self, files: &[FilePath], packages: &PackageSet) -> Wired<FilePlacement> {
+        self.0.placed_in(files, packages)
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct WiringKit(Arc<AtomicUsize>);
+impl Instruments for WiringKit {
+    type Start = PointName;
+    fn enter(&self, point: PointName) -> Self::Start {
+        assert_eq!(
+            point,
+            PointName::from(
+                "ryo_python::domain::dependencies::service::DependencyReader.wirings_in"
+            )
+        );
+        assert_eq!(self.0.fetch_add(1, Ordering::SeqCst), 0);
+        point
+    }
+    fn leave(&self, start: PointName, counts: &[MeasurementCount]) {
+        assert_eq!(
+            start,
+            PointName::from(
+                "ryo_python::domain::dependencies::service::DependencyReader.wirings_in"
+            )
+        );
+        assert_eq!(counts.len(), 0);
+        assert_eq!(self.0.fetch_add(1, Ordering::SeqCst), 1);
+    }
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
+}
+
+#[test]
+fn selected_package_names_change_the_wired_manifest() {
+    let kit = WiringKit::default();
+    let service = super::factory::new(Vendored(crate::fixtures::contract::packages()), kit.clone());
+    assert_eq!(
+        service.wirings_in(&files(), &repository()),
+        Wired {
+            rows: vec![Wiring {
+                source: FileId::from(0),
+                target: FileId::from(2),
+                dependency: expected("vendor/pyproject.toml")
+            }],
+            refused: vec![]
+        }
+    );
+    assert_eq!(kit.0.load(Ordering::SeqCst), 2);
 }

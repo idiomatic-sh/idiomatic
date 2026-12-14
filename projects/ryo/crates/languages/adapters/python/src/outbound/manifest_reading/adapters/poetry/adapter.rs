@@ -1,10 +1,11 @@
 //! The `poetry` adapter of the manifest reading port: the `[tool.poetry]` tables of a `pyproject.toml`
 //! read into the port's own types. The library's names stop here.
 
+use crate::domain::dependencies::interface::DependenciesServicePort;
+use crate::domain::packages::interface::PackagesServicePort;
 use ryo_language::{FilePath, ManifestFile, ManifestName};
 
 use super::constants::MANIFESTS;
-use super::schemas::declared;
 use crate::domain::packages::types::ManifestPath;
 use crate::domain::packages::types::MetadataDemand;
 use crate::domain::patterns::constants::SEPARATOR;
@@ -14,12 +15,21 @@ use crate::outbound::manifest_reading::types::ManifestRead;
 
 /// The `poetry` manifest reading adapter.
 #[derive(Debug)]
-pub(crate) struct ManifestReadingPoetryAdapter<I> {
+pub(crate) struct ManifestReadingPoetryAdapter<I, P, D> {
+    /// Resolve package names and local references.
+    pub(crate) packages: P,
+    /// Interpret version constraints and checkout references.
+    pub(crate) dependencies: D,
     /// Kit chosen by the provider composition root.
     pub(crate) instruments: I,
 }
 
-impl<I: ryo_language::Instruments> ManifestReadingPort for ManifestReadingPoetryAdapter<I> {
+impl<
+    I: ryo_language::Instruments,
+    P: PackagesServicePort + Send + Sync,
+    D: DependenciesServicePort + Send + Sync,
+> ManifestReadingPort for ManifestReadingPoetryAdapter<I, P, D>
+{
     fn manifests(&self) -> &'static [ManifestName] {
         MANIFESTS
     }
@@ -53,7 +63,7 @@ impl<I: ryo_language::Instruments> ManifestReadingPort for ManifestReadingPoetry
                     };
                 }
                 ManifestRead {
-                    declaration: Some(declared(
+                    declaration: Some(self.declared(
                         &ManifestPath(manifest.path.as_ref().into()),
                         ryo_language::NameText::from(manifest.text.as_ref()),
                     )),

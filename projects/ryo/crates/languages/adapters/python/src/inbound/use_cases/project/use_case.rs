@@ -1,8 +1,10 @@
 //! The `project` use case implementing `ryo_language::project::interface::ProjectUseCase`.
 
 use super::service::{ProjectPorts, ReadPackages, ReaderFactory};
+use crate::domain::dependencies::interface::DependenciesServicePort;
 use crate::domain::fact_notes::types::Note;
 use crate::domain::manifests::interface::LinksDemand;
+use crate::domain::packages::interface::PackagesServicePort;
 use crate::types::PythonManifests;
 
 use crate::domain::links::interface::LinksServicePort;
@@ -35,12 +37,12 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(super) struct ProjectUseCaseImpl<R, C, N, I, F, P, M, L, S, G> {
+pub(super) struct ProjectUseCaseImpl<R, C, N, I, F, P, M, L, S, G, A, D> {
     /// Injected collaborators for manifest reading, module context, notes, and measurement.
-    ports: ProjectPorts<R, C, N, I, F, P, M, L, S, G>,
+    ports: ProjectPorts<R, C, N, I, F, P, M, L, S, G, A, D>,
 }
 
-impl<R, C, N, I, F, P, M, L, S, G> ProjectUseCaseImpl<R, C, N, I, F, P, M, L, S, G>
+impl<R, C, N, I, F, P, M, L, S, G, A, D> ProjectUseCaseImpl<R, C, N, I, F, P, M, L, S, G, A, D>
 where
     F: ryo_language::FilesServicePort + Send + Sync,
     P: ryo_language::ProjectContextServicePort + Send + Sync,
@@ -48,6 +50,8 @@ where
     M: ManifestsServicePort + Send + Sync,
     S: ProjectNamespaceServicePort + Send + Sync,
     G: MergingServicePort + Send + Sync,
+    A: PackagesServicePort + Send + Sync,
+    D: DependenciesServicePort + Send + Sync,
     R: ReaderFactory,
     C: ModuleContextPort,
     N: NotesPort,
@@ -55,7 +59,7 @@ where
 {
     /// Builds `ProjectUseCaseImpl` from its injected ports.
     #[must_use = "returns a value that should be used by the caller"]
-    pub(super) const fn new(ports: ProjectPorts<R, C, N, I, F, P, M, L, S, G>) -> Self {
+    pub(super) const fn new(ports: ProjectPorts<R, C, N, I, F, P, M, L, S, G, A, D>) -> Self {
         Self { ports }
     }
 
@@ -174,8 +178,8 @@ fn search_roots(scope: &ProjectSearchScope) -> Option<&[FilePath]> {
     }
 }
 
-impl<R, C, N, I, F, P, M, L, S, G> PerFileProject
-    for ProjectUseCaseImpl<R, C, N, I, F, P, M, L, S, G>
+impl<R, C, N, I, F, P, M, L, S, G, A, D> PerFileProject
+    for ProjectUseCaseImpl<R, C, N, I, F, P, M, L, S, G, A, D>
 where
     F: ryo_language::FilesServicePort + Send + Sync,
     P: ryo_language::ProjectContextServicePort + Send + Sync,
@@ -183,6 +187,8 @@ where
     M: ManifestsServicePort + Send + Sync,
     S: ProjectNamespaceServicePort + Send + Sync,
     G: MergingServicePort + Send + Sync,
+    A: PackagesServicePort + Send + Sync,
+    D: DependenciesServicePort + Send + Sync,
     R: ReaderFactory,
     C: ModuleContextPort,
     N: NotesPort,
@@ -301,8 +307,8 @@ where
     }
 }
 
-impl<R, C, N, I, F, P, M, L, S, G> ProjectUseCase
-    for ProjectUseCaseImpl<R, C, N, I, F, P, M, L, S, G>
+impl<R, C, N, I, F, P, M, L, S, G, A, D> ProjectUseCase
+    for ProjectUseCaseImpl<R, C, N, I, F, P, M, L, S, G, A, D>
 where
     F: ryo_language::FilesServicePort + Send + Sync,
     P: ryo_language::ProjectContextServicePort + Send + Sync,
@@ -310,6 +316,8 @@ where
     M: ManifestsServicePort + Send + Sync,
     S: ProjectNamespaceServicePort + Send + Sync,
     G: MergingServicePort + Send + Sync,
+    A: PackagesServicePort + Send + Sync,
+    D: DependenciesServicePort + Send + Sync,
     R: ReaderFactory,
     C: ModuleContextPort,
     N: NotesPort,
@@ -416,6 +424,24 @@ where
             derived.module_context = context_result?;
         }
         derived.manifest_validation = validation;
+        if request.wanted.contains(&Relation::PackageDependency) {
+            derived.wirings = self
+                .ports
+                .dependencies
+                .wirings_in(request.files, &derived.packages);
+        }
+        if request.wanted.contains(&Relation::WorkspaceMember) {
+            derived.holdings = self
+                .ports
+                .packages
+                .holdings_in(request.files, &derived.packages);
+        }
+        if request.wanted.contains(&Relation::FilePackage) {
+            derived.placements = self
+                .ports
+                .packages
+                .placed_in(request.files, &derived.packages);
+        }
         if request
             .wanted
             .contains(&Relation::ProjectNamespaceMembership)
