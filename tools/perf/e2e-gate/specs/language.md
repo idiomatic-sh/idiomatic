@@ -318,14 +318,11 @@ The [reader](../../../../projects/ryo/crates/languages/interface/src/walk/concep
 
 ```rust
 // Within TypedWalkReader::visit, after recognition and writer initialization.
-let outcome = {
-    let mut visitor = crate::file_visit::factory::new(instruments, &mut lend);
-    crate::walk::factory::new(walk, &mut writer, &mut self.scratch, &mut visitor)
-        .walk(request)
-};
+let outcome = crate::walk::factory::new(walk, &mut writer, &mut self.scratch, &mut lend)
+    .walk(request);
 ```
 
-The [visitor factory](../../../../projects/ryo/crates/languages/interface/src/connection/concepts/file_visit/factory.rs) borrows the recorder chosen at registration and the consumer for this visit. The provider hands back just the completed tree, original request and typed model. The [JSON implementation](../../../../projects/ryo/crates/languages/adapters/json/src/inbound/use_cases/walk/use_case.rs) and the generated walk use the same handoff.
+The reader's scoped visitor implements the [same port](../../../../projects/ryo/crates/languages/interface/src/connection/concepts/file_visit/interface.rs) as a test observer. The provider hands back just the completed tree, original request and typed model. The [JSON implementation](../../../../projects/ryo/crates/languages/adapters/json/src/inbound/use_cases/walk/use_case.rs) and the generated walk use the same handoff.
 
 ```rust
 // In the provider, while the file model is alive.
@@ -351,7 +348,7 @@ pub trait ParsedVisitServicePort<W: Fillers> {
 }
 ```
 
-The short mutable borrow lets a provider reuse its storage after the callback. The [shared service](../../../../projects/ryo/crates/languages/interface/src/connection/service.rs) binds the lazy fact source and lends it to the downstream `FileVisit` consumer as part of `FileFacts`. The engine decides which relations to request. A [unit test](../../../../projects/ryo/crates/languages/interface/src/walk/service_test.rs) gives the reader and storage distinct recorders and checks that only the reader records the lazy fill. The model's internal fields still need separate review.
+The short mutable borrow lets a provider reuse its storage after the callback. The [reader](../../../../projects/ryo/crates/languages/interface/src/walk/concepts/numbered/service.rs) binds the model to its registered recorder and lends lazy fact access to the engine through `NumberedConsumer`. A [test visitor](../../../../projects/ryo/crates/languages/adapters/python/src/inbound/use_cases/walk/use_case_test.rs) that only needs the file ID reads `file.request.file` directly. The engine decides which relations to request. A [unit test](../../../../projects/ryo/crates/languages/interface/src/walk/service_test.rs) gives the reader and storage distinct recorders and checks that only the reader records the lazy fill. The model's internal fields still need separate review.
 
 The operation drops before scratch resets on both success and failure. Adding a writer to the method is a [compile error](../../../../projects/ryo/crates/languages/interface/tests/ui/fail_walk_extra_dependency.rs). This protects the operation signature. The outer `TypedReader::visit` still accepts a tree, symbol arena and consumer. The engine still needs to bind these at its own boundary. The provider’s lower syntax adapters also need migration.
 

@@ -27,6 +27,18 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### One provider visit port · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Published | [Reader and fixtures](https://github.com/idiomatic-sh/idiomatic/commit/4d30d9be4) above [#875](https://github.com/idiomatic-sh/idiomatic/pull/875). The [walk example](specs/language.md#what-a-provider-implements-today) shows the shared port. |
+| Surface | The reader's scoped visitor and 27 test visitors across nine providers implement `ParsedVisitServicePort` directly. Removed `FileVisit`, `FileFacts`, the redundant visitor service, public module shortcut and visitor factory. The reader borrows its registered kit. File ID and syntax observers can inspect the model without a fact source. A focused test checks that debug output omits source and model contents. |
+| Local | At 4d30d9be4 all 1,086 unit tests, 45 provider suites, 71 contract and allocation tests, 27 UI examples and 997 replay audits passed. [Private visitor naming](https://github.com/idiomatic-sh/idiomatic/commit/a566955d4) then distinguished the provider source from the engine file source and named the private visitor for its service role. Rechecked the language library, UI, contracts and allocation tests, workspace compilation with all targets and features, Clippy with warnings denied across 14 packages, and the Asymptote formatting, documentation, gate and allocation checks. All 12 allocation measurements held. |
+| Workspace | TM 0.1.6 at a566955d4 reported **14,834 findings, 50 suppressions** across 24 crates. Compared with #875, 15 findings cleared and four appeared for the private numbered visitor. Supply its shared behavioral check and move construction and kit ownership behind the assigned factory. No rule or suppression changed. |
+| Review | Opus found no material issue in the shared path. Checked both fixture questions. Python's key checker already imports the connection trait and service below the implementation. JSON constructs the walk from a clone of the visitor's shared atomic counter. The ordinal regression passed. |
+| Remaining | The 39 direct `Connection::file_source` callers are test or benchmark code. Move the recorder to construction for those fixtures. The outer reader still takes a tree, symbols and consumer. Investigate duplicate callbacks and rollback after a late provider error. The registration result still erases the worker behind a boxed reader. |
+| Remote | [#872](https://github.com/idiomatic-sh/idiomatic/actions/runs/49214915105/job/151403095438) failed both boundary checks under both feature sets and reported nine timing regressions, including the Django catalog shape seen on #870. Investigate that recurrence without relaxing the gate. At 05:49 UTC #873–875 were pending. The new change needs its own remote verdict. |
+
 ### Borrow the parsed model across nine providers · 2026-12-14
 
 | Evidence | Result |
