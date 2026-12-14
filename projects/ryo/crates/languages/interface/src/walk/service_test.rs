@@ -31,7 +31,7 @@ use crate::connection::types::{
 };
 use crate::project::interface::{NoPerFileProject, ProjectUseCase};
 use crate::project::service::absent;
-use crate::{Dictionaries as _, DictionaryFactory};
+use crate::{Dictionaries as _, DictionaryFactory, SymbolTable as _, SymbolTableService};
 use crate::{FileTreeFactory, FileTrees as _};
 use instrumentation::{Instruments, Off};
 use ryo_operators::{Demand, TextCarriage};
@@ -194,7 +194,19 @@ impl<I: Instruments, V: ParsedVisitServicePort<CountingWalk<I>>> WalkUseCase
         let len =
             Offset::from(u32::try_from(<&[u8]>::from(request.source).len()).unwrap_or(u32::MAX));
         tree.enter_node(KindBits::from(1_u16), NO_FIELD, Offset::from(0_u32));
-        tree.token(KindBits::from(2_u16), NO_FIELD, Offset::from(0_u32), len);
+        let mut start = 0_usize;
+        for word in <&[u8]>::from(request.source).split(|byte| *byte == b' ') {
+            let end = start + word.len();
+            if !word.is_empty() {
+                tree.token(
+                    KindBits::from(2_u16),
+                    NO_FIELD,
+                    Offset::from(u32::try_from(start).expect("fixture token start")),
+                    Offset::from(u32::try_from(end).expect("fixture token end")),
+                );
+            }
+            start = end + 1;
+        }
         tree.diagnose(Offset::from(0_u32), len, NameText::from("sample"));
         tree.leave_node(len);
         let finished = tree_write::service::finished(tree);
@@ -420,6 +432,8 @@ fn assert_lazy_fill_attribution(
     let thread = std::thread::current().id();
     let snapshot = registered.snapshot().expect("closed reader points");
     let points = &snapshot.threads[&thread].points;
+    assert_eq!(points["language.token_words"].calls, 1);
+    assert_eq!(points["language.token_words"].counts["elements"], 2);
     assert_eq!(points["language.fill.function"].calls, 1);
     assert_eq!(points["language.fill.function"].outcomes["absent"], 1);
     let other = storage.snapshot().expect("closed storage points");
@@ -427,7 +441,8 @@ fn assert_lazy_fill_attribution(
         other
             .threads
             .values()
-            .all(|log| !log.points.contains_key("language.fill.function")),
+            .all(|log| !log.points.contains_key("language.fill.function")
+                && !log.points.contains_key("language.token_words")),
         "the reader owns lazy fill attribution even with a different tree and dictionary recorder"
     );
 }
@@ -481,59 +496,92 @@ fn detected_visits_use_the_same_recognition_policy_as_registration() {
 
 #[test]
 fn word_request_controls_token_word_population() {
+    let kit = instrumentation::recording::Recorder::default();
+    let storage = instrumentation::recording::Recorder::default();
+    let chosen = kit.clone();
     let parses = Arc::new(AtomicUsize::new(0_usize));
     let Ok(walk) = NumberedWalk::new(
         move || CountingWalk {
             language: NativeExtension(".src"),
             parses: Arc::clone(&parses),
-            recorder: Off,
+            recorder: chosen.clone(),
         },
-        DictionaryFactory::new(Off),
-        Off,
+        DictionaryFactory::new(storage.clone()),
+        kit.clone(),
     ) else {
         panic!("CountingWalk constructs NumberedWalk");
     };
     let mut reader = walk.open();
-    let (mut tree, mut symbols) = (FileTreeFactory::new(Off).empty(), Symbols::default());
-    let request = WalkRequest {
-        path: SourcePath::from("file.src"),
-        file: FileId::from(2_u32),
-        source: ByteSlice::from(&b"hello"[..]),
-        fields: FieldRequest::Unwanted,
-    };
-    let mut wanted_words = 0_usize;
-    let first = reader.visit(
-        VisitRequest {
-            request,
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
-            words: WordRequest::Wanted,
-        },
-        &mut tree,
-        &mut symbols,
-        &mut |file, _| wanted_words = file.words.len(),
-    );
-    let () = first.expect("visit with WordRequest::Wanted succeeds");
+    let mut tree = FileTreeFactory::new(storage.clone()).empty();
+    let mut symbols = Symbols::default();
+    let mut buffers = Vec::new();
+    for (ordinal, source, words, expected) in [
+        (
+            1_u32,
+            "red blue red",
+            WordRequest::Wanted,
+            &[None, Some("red"), Some("blue"), Some("red")][..],
+        ),
+        (2, "green", WordRequest::Wanted, &[None, Some("green")][..]),
+        (3, "ignored", WordRequest::Unwanted, &[][..]),
+    ] {
+        SymbolTableService.clear_symbols(&mut symbols);
+        let request = WalkRequest {
+            path: SourcePath::from("file.src"),
+            file: FileId::from(ordinal),
+            source: ByteSlice::from(source.as_bytes()),
+            fields: FieldRequest::Unwanted,
+        };
+        let mut seen = false;
+        reader
+            .visit(
+                VisitRequest {
+                    request,
+                    naming: LanguageNaming::Detected,
+                    notes: NoteRequest::Unwanted,
+                    words,
+                },
+                &mut tree,
+                &mut symbols,
+                &mut |file, arena| {
+                    seen = true;
+                    assert_eq!(file.words.len(), expected.len());
+                    if !file.words.is_empty() {
+                        buffers.push(file.words.as_ptr());
+                    }
+                    for (&symbol, spelling) in file.words.iter().zip(expected) {
+                        match spelling {
+                            None => assert_eq!(symbol, crate::NO_SYMBOL),
+                            Some(text) => assert_eq!(
+                                SymbolTableService.text_of(arena, request.source, symbol),
+                                crate::SymbolText::Text(NameText::from(*text)),
+                            ),
+                        }
+                    }
+                },
+            )
+            .expect("reader delivers each file");
+        assert!(seen);
+    }
+    assert_eq!(buffers.len(), 2);
     assert_eq!(
-        wanted_words, 2_usize,
-        "token words populated when WordRequest::Wanted"
+        buffers[0], buffers[1],
+        "shorter batch reuses the worker's allocation"
     );
-    let mut unwanted_words = usize::MAX;
-    let second = reader.visit(
-        VisitRequest {
-            request,
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
-            words: WordRequest::Unwanted,
-        },
-        &mut tree,
-        &mut symbols,
-        &mut |file, _| unwanted_words = file.words.len(),
-    );
-    let () = second.expect("visit with WordRequest::Unwanted succeeds");
+    let snapshot = kit.snapshot().expect("closed measurements");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points["language.numbered_visit"].calls, 3);
     assert_eq!(
-        unwanted_words, 0_usize,
-        "token words stay empty when WordRequest::Unwanted"
+        points["language.token_words"].calls, 2,
+        "skip unwanted batch"
+    );
+    assert_eq!(points["language.token_words"].counts["elements"], 6);
+    let other = storage.snapshot().expect("closed storage points");
+    assert!(
+        other
+            .threads
+            .values()
+            .all(|thread| !thread.points.contains_key("language.token_words"))
     );
 }
 

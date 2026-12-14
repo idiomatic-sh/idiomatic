@@ -3,20 +3,19 @@
 use super::interface::ParsedVisitServicePort;
 use super::service::NumberedVisitService;
 use super::types::NumberedVisitState;
+use crate::author::concepts::symbol_table::interface::TokenWordsServicePort;
 use crate::connection::concepts::typed_reader::interface::NumberedConsumer;
 use crate::connection::concepts::vocabulary::types::FieldNames;
 use crate::connection::interface::Fillers;
-use crate::connection::types::{NoteRequest, WordRequest};
 use instrumentation::Instruments;
 
 /// Construct the visitor for a single invocation of the provider.
 pub(crate) fn new<'a, 'buffers, W, I, C>(
     provider: &'a W,
     fields: &'a FieldNames,
-    notes_request: NoteRequest,
-    words_request: WordRequest,
     state: &'a mut NumberedVisitState<'buffers, I>,
     consume: &'a mut C,
+    tokens: &'a impl TokenWordsServicePort,
     instruments: &'a I,
 ) -> impl ParsedVisitServicePort<W> + 'a
 where
@@ -25,13 +24,5 @@ where
     C: NumberedConsumer<Instruments = I>,
     I: Instruments,
 {
-    NumberedVisitService::new(
-        provider,
-        fields,
-        notes_request,
-        words_request,
-        state,
-        consume,
-        instruments,
-    )
+    NumberedVisitService::new(provider, fields, state, consume, tokens, instruments)
 }

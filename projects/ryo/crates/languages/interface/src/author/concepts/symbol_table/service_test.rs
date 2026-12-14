@@ -1,6 +1,6 @@
 //! Unit tests for `SymbolTableService` interning, hashing, and closed-term lookups.
 
-use super::interface::SymbolTable as _;
+use super::interface::{SymbolTable, TokenWordsServicePort};
 use super::service::{
     SymbolTableService, bytes_of, find_hashed_in, find_or_add_hashed, hash_of, intern,
     name_made_across,
@@ -8,11 +8,16 @@ use super::service::{
 use super::types::{PlaceLookup, SymbolStorage, SymbolText, Symbols, SymbolsEngine};
 use crate::author::concepts::names::interface::Names as _;
 use crate::author::concepts::names::service::{NamesService, name_of};
+use crate::author::concepts::symbol_table::interface::OpenWordsServicePort as _;
+use crate::author::concepts::symbol_table::service::TokenWordsService;
 use crate::author::types::{ByteSlice, Bytes};
 use ryo_relations::{
-    CROSS_FILE, DeclarationKind, FileId, Origin, Terms as _, TermsService, TextHash, WorkerNumber,
+    CROSS_FILE, DeclarationKind, FileId, Name, NamePlace, Origin, Symbol, Terms as _, TermsService,
+    TextHash, WorkerNumber,
 };
 use ryo_table::{ByteSpan, Count, NameText, Offset};
+use ryo_tree::KindBits;
+use std::cell::RefCell;
 
 /// Shared fixture source containing two occurrences of `main`.
 const SOURCE_BYTES: &[u8] = b"mainmain";
@@ -370,8 +375,64 @@ fn intern_returns_no_symbol_for_invalid_or_out_of_bounds_ranges() {
     );
 }
 
+/// Record exactly which spellings entered the selected worker's table.
+struct ObservedTable<'a>(&'a RefCell<Vec<String>>);
+
+impl SymbolTable for ObservedTable<'_> {
+    fn clear_symbols(&self, symbols: &mut Symbols) {
+        SymbolTableService.clear_symbols(symbols);
+    }
+
+    fn intern_derived(
+        &self,
+        symbols: &mut Symbols,
+        source: ByteSlice<'_>,
+        text: NameText<'_>,
+    ) -> Symbol {
+        self.0.borrow_mut().push(<&str>::from(text).to_owned());
+        SymbolTableService.intern_derived(symbols, source, text)
+    }
+
+    fn place_of(&self, name: Name, places: &[NamePlace], across: &Symbols) -> PlaceLookup {
+        SymbolTableService.place_of(name, places, across)
+    }
+
+    fn text_of<'a>(
+        &self,
+        symbols: &'a Symbols,
+        source: ByteSlice<'a>,
+        symbol: Symbol,
+    ) -> SymbolText<'a> {
+        SymbolTableService.text_of(symbols, source, symbol)
+    }
+
+    fn vocabulary_symbol(
+        &self,
+        symbols: &mut Symbols,
+        source: ByteSlice<'_>,
+        number: KindBits,
+        text: NameText<'_>,
+    ) -> Symbol {
+        SymbolTableService.vocabulary_symbol(symbols, source, number, text)
+    }
+}
+
 #[test]
 fn ordered_words_keep_empty_slots_and_reuse_existing_symbols_and_storage() {
+    check_table(SymbolTableService);
+    let seen = RefCell::default();
+    check_table(ObservedTable(&seen));
+    assert_eq!(seen.into_inner(), ["second", "first", "second"]);
+}
+
+fn check_table(table: impl SymbolTable) {
+    check(
+        &super::factory::new::<_, _, TokenWordsService<'_, _, _>>(table, &instrumentation::Off)
+            .open(),
+    );
+}
+
+fn check(worker: &impl TokenWordsServicePort) {
     let mut symbols = Symbols::default();
     let source = ByteSlice::from(&b"first"[..]);
     let first = intern(&mut symbols, source, Offset::from(0), Offset::from(5));
@@ -383,8 +444,15 @@ fn ordered_words_keep_empty_slots_and_reuse_existing_symbols_and_storage() {
         Some(NameText::from("first")),
         Some(NameText::from("second")),
     ];
-    let worker = super::service::TokenWordsService::new(&instrumentation::Off);
-    worker.collect_words(&mut symbols, source, spellings.into_iter(), &mut words);
+    let batch = worker.collect_words(&mut symbols, source, spellings.into_iter(), &mut words);
+    let expected = [
+        Symbol::from(1_u32),
+        ryo_relations::NO_SYMBOL,
+        Symbol::from(0_u32),
+        Symbol::from(1_u32),
+    ];
+    assert_eq!(batch, expected);
+    assert_eq!(batch.as_ptr(), buffer);
     let [second, omitted, original, again] = words.as_slice() else {
         panic!("expected four slots")
     };
@@ -396,6 +464,9 @@ fn ordered_words_keep_empty_slots_and_reuse_existing_symbols_and_storage() {
         SymbolText::Text(NameText::from("second"))
     );
     assert_eq!(words.as_ptr(), buffer);
-    worker.collect_words(&mut symbols, source, std::iter::empty(), &mut words);
+    assert_eq!(
+        worker.collect_words(&mut symbols, source, std::iter::empty(), &mut words),
+        &[]
+    );
     assert_eq!(words.len(), 0);
 }

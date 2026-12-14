@@ -39,3 +39,32 @@ pub trait SymbolTable {
         text: NameText<'_>,
     ) -> Symbol;
 }
+
+/// Intern one spelling per numbered element in the reader's reusable buffer.
+pub(crate) trait TokenWordsServicePort {
+    /// The returned slice borrows the filled buffer, including every omitted slot.
+    fn collect_words<'s, 'out>(
+        &self,
+        symbols: &mut Symbols,
+        source: ByteSlice<'_>,
+        spellings: impl ExactSizeIterator<Item = Option<NameText<'s>>>,
+        words: &'out mut Vec<Symbol>,
+    ) -> &'out [Symbol];
+}
+
+/// Constructs the selected spelling worker from its bound inputs.
+pub(crate) trait OpenWordsServicePort {
+    /// The worker retained by the reader for all its visits.
+    type Collector: TokenWordsServicePort;
+
+    /// Consume the binding and initialize the worker.
+    fn open(self) -> Self::Collector;
+}
+
+/// Spelling workers associated with the registration, indexed by the recorder lifetime.
+pub(crate) trait TokenWordWorkers {
+    /// The collector may borrow the worker's instruments for its whole lifetime.
+    type Collector<'a>: TokenWordsServicePort
+    where
+        Self: 'a;
+}

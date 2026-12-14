@@ -200,6 +200,7 @@ where
             walk: self,
             worker: self.try_worker(),
             scratch: <W::Worker as WalkProviderServicePort>::Scratch::default(),
+            tokens: self.token_words(),
             words: Vec::new(),
             fact_words,
             named_words,
@@ -338,6 +339,8 @@ where
 
         let (outcome, elements, visits) = {
             let mut state = NumberedVisitState {
+                notes_request: notes,
+                words_request: words,
                 words: &mut self.words,
                 fact_words: &mut self.fact_words,
                 named_words: &mut self.named_words,
@@ -350,10 +353,9 @@ where
                 let mut lend = crate::connection::concepts::file_visit::factory::new(
                     &self.walk.walk,
                     &self.walk.vocabulary.fields,
-                    notes,
-                    words,
                     &mut state,
                     consume,
+                    &self.tokens,
                     instruments,
                 );
                 crate::walk::factory::new(walk, &mut writer, &mut self.scratch, &mut lend)

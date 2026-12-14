@@ -1,5 +1,6 @@
 //! Storage types for `NumberedWalk`, its per-worker reader, and internal visit bridges.
 
+use crate::author::concepts::symbol_table::interface::TokenWordWorkers;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::Bytes;
 use crate::connection::concepts::typed_reader::types::NumberedFile;
@@ -58,6 +59,8 @@ where
     pub(super) worker: Result<W::Worker, WalkError>,
     /// Reusable language scratch allocated once per worker.
     pub(super) scratch: <W::Worker as WalkProviderServicePort>::Scratch,
+    /// Spelling policy and recorder retained across all files on this worker.
+    pub(super) tokens: <NumberedWalk<W, I, D> as TokenWordWorkers>::Collector<'a>,
     /// Reusable token-word buffer populated when `WordRequest::Wanted` is requested.
     pub(super) words: Vec<Symbol>,
     /// Per-file dictionary layer for catalog fills and concrete renders.

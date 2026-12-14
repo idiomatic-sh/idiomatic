@@ -2,7 +2,7 @@
 
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::Bytes;
-use crate::connection::types::WalkRequest;
+use crate::connection::types::{NoteRequest, WalkRequest, WordRequest};
 use core::fmt;
 use instrumentation::CountAmount;
 use ryo_relations::Symbol;
@@ -29,8 +29,12 @@ impl<I, M> fmt::Debug for ParsedFile<'_, I, M> {
     }
 }
 
-/// Buffers borrowed for one walk and the counts the reader checks when it returns.
+/// Demand and buffers for this file, plus the counts checked after the walk.
 pub(crate) struct NumberedVisitState<'a, I> {
+    /// Project note demand for this file.
+    pub(crate) notes_request: NoteRequest,
+    /// Per-element spelling demand for this file.
+    pub(crate) words_request: WordRequest,
     /// Reusable token words for syntax screening.
     pub(crate) words: &'a mut Vec<Symbol>,
     /// Catalog fills and rendering use this dictionary.

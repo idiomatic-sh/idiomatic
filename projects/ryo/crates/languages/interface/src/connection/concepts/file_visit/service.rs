@@ -2,7 +2,7 @@
 
 use super::interface::ParsedVisitServicePort;
 use super::types::{NumberedVisitState, ParsedFile};
-use crate::author::concepts::symbol_table::service::TokenWordsService;
+use crate::author::concepts::symbol_table::interface::TokenWordsServicePort;
 use crate::author::types::ByteSlice;
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use crate::connection::concepts::typed_reader::interface::NumberedConsumer;
@@ -16,24 +16,22 @@ use ryo_table::{Count, NameText, Position};
 use ryo_tree::{ElementForm, FileTree, TokenText, TreeRead as _, TreeText as _};
 
 /// Bridge a provider's parsed model to a numbered file.
-pub(super) struct NumberedVisitService<'a, 'buffers, W, I, C> {
+pub(super) struct NumberedVisitService<'a, 'buffers, W, I, C, T> {
     /// Registration provider that classifies text-bearing token kinds.
     provider: &'a W,
     /// Field vocabulary checked at registration.
     fields: &'a FieldNames,
-    /// Project note demand.
-    notes_request: NoteRequest,
-    /// Per-element token demand.
-    words_request: WordRequest,
     /// Reader storage and callback counts.
     state: &'a mut NumberedVisitState<'buffers, I>,
     /// Downstream typed consumer.
     consume: &'a mut C,
+    /// Spelling collector bound before this visit.
+    tokens: &'a T,
     /// Recorder selected at registration.
     instruments: &'a I,
 }
 
-impl<'a, 'buffers, W, I, C> NumberedVisitService<'a, 'buffers, W, I, C>
+impl<'a, 'buffers, W, I, C, T> NumberedVisitService<'a, 'buffers, W, I, C, T>
 where
     W: Fillers<Instruments = I>,
     C: NumberedConsumer<Instruments = I>,
@@ -43,25 +41,24 @@ where
     pub(super) fn new(
         provider: &'a W,
         fields: &'a FieldNames,
-        notes_request: NoteRequest,
-        words_request: WordRequest,
         state: &'a mut NumberedVisitState<'buffers, I>,
         consume: &'a mut C,
+        tokens: &'a T,
         instruments: &'a I,
     ) -> Self {
         Self {
             provider,
             fields,
-            notes_request,
-            words_request,
             state,
             consume,
+            tokens,
             instruments,
         }
     }
 }
 
-impl<W, I, C> ParsedVisitServicePort<W> for NumberedVisitService<'_, '_, W, I, C>
+impl<W, I, C, T: TokenWordsServicePort> ParsedVisitServicePort<W>
+    for NumberedVisitService<'_, '_, W, I, C, T>
 where
     W: Fillers<Instruments = I>,
     C: NumberedConsumer<Instruments = I>,
@@ -89,22 +86,19 @@ where
         let completeness = facts.completeness();
         let count = usize::from(tree.element_count());
         self.state.elements = CountAmount::from(u64::try_from(count).unwrap_or(u64::MAX));
-        if self.words_request == WordRequest::Wanted {
+        let words = if self.state.words_request == WordRequest::Wanted {
             let spellings = (0..count).map(|index| {
                 let at = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
                 token_spelling(tree, source, at, self.provider.spells(tree.kind_of(at)))
             });
-            TokenWordsService::new(instruments).collect_words(
-                self.state.symbols,
-                source,
-                spellings,
-                self.state.words,
-            );
+            self.tokens
+                .collect_words(self.state.symbols, source, spellings, self.state.words)
         } else {
             self.state.words.clear();
-        }
+            &[]
+        };
         self.state.notes.as_mut_vec().clear();
-        if self.notes_request == NoteRequest::Wanted {
+        if self.state.notes_request == NoteRequest::Wanted {
             let notes_start = instruments.enter(PointName::from(LanguagePoint::Notes));
             facts.notes(tree, source, self.state.notes);
             let bytes = <&[u8]>::from(self.state.notes.as_slice()).len();
@@ -122,7 +116,7 @@ where
         self.consume.consume(
             NumberedFile {
                 tree,
-                words: self.state.words,
+                words,
                 fact_words: self.state.fact_words,
                 named_words: self.state.named_words,
                 fields: self.fields,

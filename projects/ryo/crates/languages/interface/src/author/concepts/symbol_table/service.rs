@@ -1,6 +1,6 @@
 //! Stateless service implementing per-file symbol interning and place lookup.
 
-use super::interface::SymbolTable;
+use super::interface::{OpenWordsServicePort, SymbolTable, TokenWordsServicePort};
 use super::types::{PlaceLookup, SymbolStorage, SymbolText, Symbols, SymbolsEngine};
 use crate::author::types::ByteSlice;
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
@@ -338,25 +338,42 @@ fn derive(engine: &mut SymbolsEngine, source: ByteSlice<'_>, text: NameText<'_>)
 }
 
 /// Interns one ordered spelling batch using the worker's instrument selection.
-pub(crate) struct TokenWordsService<'i, I: Instruments> {
+pub(crate) struct TokenWordsService<'i, S, I> {
+    /// Resolves spellings in this file's arena.
+    table: S,
     /// Borrowed walk worker kit, shared by this file's batch.
     instruments: &'i I,
 }
 
-impl<'i, I: Instruments> TokenWordsService<'i, I> {
-    /// Binds the instrumentation of the walk producing this batch.
-    pub(crate) fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+impl<'i, S, I: Instruments> From<(S, &'i I)> for TokenWordsService<'i, S, I> {
+    fn from((table, instruments): (S, &'i I)) -> Self {
+        Self { table, instruments }
     }
+}
 
-    /// Reuses the worker buffer and preserves an output slot for each omitted spelling.
-    pub(crate) fn collect_words<'s>(
+/// Single-use worker construction retaining the supplied policy and recorder.
+pub(super) struct OpenWordsService<F>(pub(super) F);
+
+impl<F, T> OpenWordsServicePort for OpenWordsService<F>
+where
+    F: FnOnce() -> T,
+    T: TokenWordsServicePort,
+{
+    type Collector = T;
+
+    fn open(self) -> T {
+        (self.0)()
+    }
+}
+
+impl<S: SymbolTable, I: Instruments> TokenWordsServicePort for TokenWordsService<'_, S, I> {
+    fn collect_words<'s, 'out>(
         &self,
         symbols: &mut Symbols,
         source: ByteSlice<'_>,
         spellings: impl ExactSizeIterator<Item = Option<NameText<'s>>>,
-        words: &mut Vec<Symbol>,
-    ) {
+        words: &'out mut Vec<Symbol>,
+    ) -> &'out [Symbol] {
         let start = self
             .instruments
             .enter(PointName::from(LanguagePoint::TokenWords));
@@ -364,7 +381,7 @@ impl<'i, I: Instruments> TokenWordsService<'i, I> {
         words.reserve(spellings.len());
         for spelling in spellings {
             words.push(spelling.map_or(NO_SYMBOL, |text| {
-                SymbolTableService.intern_derived(symbols, source, text)
+                self.table.intern_derived(symbols, source, text)
             }));
         }
         let value = CountAmount::from(u64::try_from(words.len()).unwrap_or(u64::MAX));
@@ -375,5 +392,6 @@ impl<'i, I: Instruments> TokenWordsService<'i, I> {
                 value,
             }],
         );
+        words
     }
 }

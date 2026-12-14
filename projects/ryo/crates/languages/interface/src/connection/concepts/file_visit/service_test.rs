@@ -2,6 +2,9 @@
 
 use super::interface::ParsedVisitServicePort;
 use super::types::{NumberedVisitState, ParsedFile};
+use crate::author::concepts::symbol_table::interface::OpenWordsServicePort as _;
+use crate::author::concepts::symbol_table::interface::TokenWordsServicePort;
+use crate::author::concepts::symbol_table::service::TokenWordsService;
 use crate::walk::concepts::numbered::service_test::SpelledWalk;
 use crate::{
     ByteSlice, Bytes, Dictionaries as _, DictionaryFactory, FactSource, FieldNames, FieldRequest,
@@ -10,6 +13,7 @@ use crate::{
     Symbols, SyntaxCompleteness, WalkRequest, WordRequest,
 };
 use instrumentation::{CountAmount, Off};
+use ryo_relations::Symbol;
 use ryo_table::{Count, NameText, Offset};
 use ryo_tree::{FileTree, KindBits, NO_FIELD, TreeWrite as _, tree_write};
 use std::cell::Cell;
@@ -74,8 +78,43 @@ fn check(
     assert_eq!(seen.get(), 1);
 }
 
+/// Observe spelling selection at the injected boundary while preserving its result.
+struct Observe<'a, T>(&'a Cell<usize>, T);
+
+impl<T: TokenWordsServicePort> TokenWordsServicePort for Observe<'_, T> {
+    fn collect_words<'s, 'out>(
+        &self,
+        symbols: &mut Symbols,
+        source: ByteSlice<'_>,
+        spellings: impl ExactSizeIterator<Item = Option<NameText<'s>>>,
+        words: &'out mut Vec<Symbol>,
+    ) -> &'out [Symbol] {
+        self.0.set(self.0.get() + 1);
+        self.1.collect_words(symbols, source, spellings, words)
+    }
+}
+
+fn collector() -> impl TokenWordsServicePort {
+    crate::author::concepts::symbol_table::factory::new::<_, _, TokenWordsService<'_, _, _>>(
+        SymbolTableService,
+        &Off,
+    )
+    .open()
+}
+
 #[test]
 fn publishes_only_the_first_model_and_counts_both_deliveries() {
+    first_delivery(&collector());
+    let batches = Cell::new(0_usize);
+    first_delivery(&Observe(&batches, collector()));
+    assert_eq!(
+        batches.get(),
+        1,
+        "only the first model reaches the chosen collector"
+    );
+}
+
+fn first_delivery(collector: &impl TokenWordsServicePort) {
     let mut tree = FileTreeFactory::new(Off).empty();
     let mut writer = tree_write::service::writer(&mut tree, Count::from(4_usize));
     writer.enter_node(KindBits::from(1_u16), NO_FIELD, Offset::from(0_u32));
@@ -90,6 +129,8 @@ fn publishes_only_the_first_model_and_counts_both_deliveries() {
     let dictionaries = DictionaryFactory::new(Off);
     let base = FrozenDictionary::default();
     let mut state = NumberedVisitState {
+        notes_request: NoteRequest::Wanted,
+        words_request: WordRequest::Wanted,
         words: &mut Vec::new(),
         fact_words: &mut dictionaries.layer(&base),
         named_words: &mut dictionaries.layer(&base),
@@ -103,10 +144,9 @@ fn publishes_only_the_first_model_and_counts_both_deliveries() {
         &mut super::factory::new(
             &SpelledWalk,
             &FieldNames(vec![NameText::from("child")]),
-            NoteRequest::Wanted,
-            WordRequest::Wanted,
             &mut state,
             &mut Sink(&probe, &[None, Some("one")]),
+            collector,
             &Off,
         ),
         &probe,
@@ -114,6 +154,26 @@ fn publishes_only_the_first_model_and_counts_both_deliveries() {
     );
     assert_eq!(state.visits, Count::from(2_usize));
     assert_eq!(state.elements, CountAmount::from(2_u64));
+    assert_eq!(state.words.len(), 2);
+    state.words_request = WordRequest::Unwanted;
+    state.visits = Count::from(0_usize);
+    probe.set(0);
+    check(
+        &mut super::factory::new(
+            &SpelledWalk,
+            &FieldNames(vec![NameText::from("child")]),
+            &mut state,
+            &mut Sink(&probe, &[]),
+            collector,
+            &Off,
+        ),
+        &probe,
+        finished,
+    );
+    assert!(
+        state.words.is_empty(),
+        "no stale symbols in the reader's buffer"
+    );
 }
 
 #[test]
@@ -137,6 +197,8 @@ fn only_a_leaf_has_text_whatever_the_kind() {
     let dictionaries = DictionaryFactory::new(Off);
     let base = FrozenDictionary::default();
     let mut state = NumberedVisitState {
+        notes_request: NoteRequest::Wanted,
+        words_request: WordRequest::Wanted,
         words: &mut Vec::new(),
         fact_words: &mut dictionaries.layer(&base),
         named_words: &mut dictionaries.layer(&base),
@@ -150,10 +212,9 @@ fn only_a_leaf_has_text_whatever_the_kind() {
         &mut super::factory::new(
             &SpelledWalk,
             &FieldNames(vec![NameText::from("child")]),
-            NoteRequest::Wanted,
-            WordRequest::Wanted,
             &mut state,
             &mut Sink(&probe, &[None, None, Some("one"), Some("one")]),
+            &collector(),
             &Off,
         ),
         &probe,
