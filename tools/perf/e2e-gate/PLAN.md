@@ -27,6 +27,16 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Bind Python node access to the parser and walk services · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Published | [Node binding](https://github.com/idiomatic-sh/idiomatic/commit/0ba67ce11) and [worker selection and substitution proof](https://github.com/idiomatic-sh/idiomatic/commit/f041a290e) on [#883](https://github.com/idiomatic-sh/idiomatic/pull/883). Python selects one node reader for Ruff syntax and the walk’s keyed, annotation, terminal, shape, key, type, layout, indentation and import passes. |
+| Local | Formatting and strict Clippy passed. The all-feature suite passed 105 unit cases plus allocation, conformance, routes and docs. The Python audit passed **192 saved entries** with wrong-answer controls. The same annotation file yields both expected eager rows with the ordinary and observing indexes. Mapping the annotation field to the absent return field instead changes detection and yields zero rows. The selected recorder sees one enter and one leave. |
+| Review | Opus identified the difference between service substitution and swapping the whole worker. The parser and domain now receive the same selected value through worker construction. The shared static fill contract still fixes the concrete node type on the provider file. The service-level substitution proves the annotation path. Opening a different complete graph from the CLI or SDK is still pending. |
+| TM | An intermediate scan removed 84 direct component findings and exposed 143 role selections when the narrow index contract made existing node uses visible. Keep the checks. Resolve those selections in the remaining readers. The combined scan will check final code and the cross-crate effects. TypeScript after review measured **1,193 findings** compared with 1,223 before #883. |
+| Remote | [#883](https://github.com/idiomatic-sh/idiomatic/actions/runs/49231623477/job/151456820263) started Ryo CI. The combined workspace and large workload checks remain open. |
+
 ### Inject the TypeScript import reader · 2026-12-14
 
 | Evidence | Result |
