@@ -27,6 +27,20 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Shared provider fixture expectations · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Published | [#896](https://github.com/idiomatic-sh/idiomatic/pull/896) introduced measured keyed checks. The next branch contains [external modules](https://github.com/idiomatic-sh/idiomatic/commit/26b6db2fc), [three provider migrations](https://github.com/idiomatic-sh/idiomatic/commit/dfa40bcd6), [fixture update checks](https://github.com/idiomatic-sh/idiomatic/commit/c75f2879e), [private imports](https://github.com/idiomatic-sh/idiomatic/commit/a688dddef) and [verified hashes](https://github.com/idiomatic-sh/idiomatic/commit/e249daa79). |
+| Baseline | Python lacked 52 fixture files and 52 declarations, TypeScript 36 and 36, Rust two and two. The two placeholder files also failed their templates and ownership checks. Total 184 findings. No inline registries in existing providers. |
+| Coverage | All nine providers have 196 typed fixture folders and 196 matching unit modules. Each unit module includes its own pinned rows. Python and TypeScript now compare the complete set of fixture folders on disk with the unit registry. Rust tests also exercise the separate extern-crate and mention inputs. |
+| Local | Hosted TM validated 391 versions. Regeneration preserved all 280 files, including 20 edited factories. The 365 library tests passed in normal builds and in fixture update mode. The three providers passed strict Clippy and all 15 allocation, conformance, numbered, point and route suite invocations. Six Asymptote checks reported no new issues and 12 held performance baselines. |
+| Failures caught | The initial combined scan removed 184 findings but exposed two reexports, two panicking closures and two module template mismatches. The Rust fixture update build exposed 24 compilation errors. Keeping typed unit cases available during updates fixed that build and exposed two analogous TM findings in Rust. Use private imports and keep update-mode selection in the fixture bundle. Unit tests still need syntactically valid typed answers. At a688dddef TM found 13,224 workspace findings, 50 suppressions and zero undecided. All 184 target findings cleared with zero new findings by rule and path. This snapshot precedes the verified manifest hashes and documentation. |
+| Replay | Import edits correctly invalidated 142 Python selectors on the first run. Verified all 90 changed row files byte for byte against the parent after only the module import substitution. Checked every referencing manifest against the old and new hashes. Only 48 Python and 35 TypeScript SHA-256 values changed. All 192 Python, 99 TypeScript and 83 Rust selectors then passed, as did all 374 replay audits. |
+| Review | Opus identified path redirects around the external module, missing checks on the directory inventory, and the broken Rust update mode. Disabling the redirect check in a disposable copy failed both negative scenarios. Restoring it passed them, including the documentation string control. |
+| Remote | [#896 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49265350113) had passed root, Tastemaker and Asymptote jobs. The Ryo job was running. This branch needs its own remote verdict. |
+| Next | Finish the provider fill services and the remaining constructor boundaries. Keep profiling and tuning behind the workspace gates. |
+
 ### Keyed reader attribution and independent answers · 2026-12-14
 
 | Evidence | Result |

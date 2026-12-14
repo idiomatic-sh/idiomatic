@@ -191,6 +191,18 @@ Expect::Value(Reading {
 
 The source and integration modules both load `tests/fixtures/relations/paths/expected.rs`. The central runner calls `check_item_contracts` with the registered fixtures and the production row provider. A fixture can also describe a fact the engine computes. It needs an oracle, but its presence alone cannot require another provider implementation. The collection rule requires the sibling module as soon as the item exists.
 
+For example, scaffolding the `paths` fixture creates the registration, the unit module and the one typed answer shared with integration tests.
+
+```rust
+// src/fixtures/relations.rs
+mod paths;
+
+// src/fixtures/relations/paths.rs
+include!("../../../tests/fixtures/relations/paths/expected.rs");
+```
+
+The [registry rule](../../../../projects/ryo/tastemaker/specs/language/0.5.38/rules/external-oracles/rule.toml) rejects inline modules and redirects through `path` or `cfg_attr`. Keep the fixture folder as the key. Two fixtures can exercise one catalog relation. Rust's `extern_crate` input exercises `Defines` and has its own row set. During fixture updates, the bundle omits pinned rows. Unit cases still compile the typed answers and require valid source files.
+
 The local proof exercises the collection contract and checks the member's expected rows. The production replay and its independent oracle remain separate obligations. An unknown sibling, a missing local proof and a constructor returning the concrete item fail separate checks.
 
 ### Provider inventory
