@@ -10,13 +10,6 @@ use crate::domain::node::types::SyntaxFile;
 
 /// The `format_syntax` concept interface.
 pub(crate) trait FormatSyntax {
-    /// Writer for one request, borrowing the same worker kit as the reader.
-    type Writer<'i, I: ryo_language::Instruments + 'i>: WriteFormats;
-    /// Bind a writer for the requested projection.
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments;
-
     /// Returns the parse summary and its stable outcome label.
     fn summary_of(&self, result: Option<&FormatParseResult>, unknown: DynamicInput) -> Summarized;
 
@@ -43,7 +36,7 @@ pub(crate) trait FormatSyntax {
 }
 
 /// Project the grammar into the requested rows on demand.
-pub(crate) trait WriteFormats {
+pub(crate) trait FormatSyntaxServicePort {
     /// Stream all `FormatParse` rows.
     fn parse_rows(
         &self,

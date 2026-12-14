@@ -1,4 +1,5 @@
 //! Demand-driven parses of individual preserved raw string-token bodies.
+pub(crate) mod factory;
 pub(crate) mod interface;
 pub(crate) mod service;
 

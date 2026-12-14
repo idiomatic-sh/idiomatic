@@ -112,3 +112,13 @@ where
         },
     });
 }
+
+/// Return the first string literal in the numbered source.
+pub(crate) fn literal_id(file: &SyntaxFile<'_, crate::fixtures::contract::QuietKit>) -> Position {
+    let place = file
+        .nodes
+        .iter()
+        .position(|node| matches!(node, AnyNodeRef::ExprStringLiteral(_)))
+        .expect("source literal");
+    Position::from(u32::try_from(place).expect("fixture position"))
+}

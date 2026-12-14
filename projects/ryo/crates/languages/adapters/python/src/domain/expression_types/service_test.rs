@@ -1,6 +1,7 @@
 //! Unit tests for the `expression_types` service.
 
 use super::interface::ExpressionTypes as _;
+use super::interface::ExpressionTypesServicePort;
 use super::service::ExpressionTypesService;
 use super::types::{BasicType, Resolution};
 use crate::cases::{Case, CaseName, Expect, Word, run};
@@ -78,7 +79,30 @@ fn subject(ask: Input) -> Value {
     }
 }
 
+/// Check the worker projection on a single string expression.
+fn check(service: &impl ExpressionTypesServicePort) {
+    crate::fixtures::syntax_files::with_file("'value'\n", &mut |file| {
+        let mut words = crate::fixtures::contracts::projection_words();
+        let mut memo = crate::domain::model_names::types::FixedWords::default();
+        let id = crate::fixtures::syntax_files::literal_id(file);
+
+        let mut rows = crate::fixtures::contracts::Projected::default();
+        let types = vec![Resolution::Unknown; file.nodes.len()];
+        service.expression_type_rows(file, &types, &mut words, &mut memo, &mut rows);
+        assert_eq!(rows.rows.len(), 1);
+        assert_eq!(
+            rows.rows[0].id,
+            crate::fixtures::contracts::node(u32::from(id))
+        );
+        assert_eq!(rows.partial, 0);
+    });
+}
+
 #[test]
 fn succeeds() {
+    check(&super::factory::new(
+        crate::domain::node::factory::new(),
+        crate::fixtures::contract::QuietKit,
+    ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

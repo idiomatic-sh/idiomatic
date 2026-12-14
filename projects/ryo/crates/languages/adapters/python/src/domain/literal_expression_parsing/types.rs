@@ -22,13 +22,6 @@ pub(crate) enum LiteralParseOutcome {
     Unavailable,
 }
 
-/// Writes one batch with the worker's instruments.
-#[derive(Debug)]
-pub(crate) struct LiteralParseWriter<'i, I> {
-    /// Kit selected when linking the provider.
-    pub(crate) instruments: &'i I,
-}
-
 /// The syntactic answer for one literal occurrence, including unavailable input.
 #[derive(Debug)]
 pub(crate) struct LiteralAnswer {

@@ -1,6 +1,6 @@
 //! Parse preserved logical token spellings without decoding or concatenating bodies.
 use super::constants::INCOMPLETE;
-use super::interface::{RawFormat, SegmentStream, WriteRawFields};
+use super::interface::{RawFormat, SegmentStream};
 use super::types::RawSegments;
 use super::types::{RawFormatBody, RawFormatToken};
 use crate::domain::format_syntax::interface::FormatSyntax as _;
@@ -9,8 +9,7 @@ use crate::domain::format_syntax::types::FormatParseResult;
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::model_names::types::FixedWords;
-use crate::domain::node::interface::NodeServicePort as _;
-use crate::domain::node::service::NodeService;
+use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::SyntaxFile;
 use ryo_language::{Dictionary, RawFormatFieldRow, Rows, SyntaxCompleteness};
 use ryo_language::{Missing, ReportText};
@@ -20,18 +19,6 @@ use ryo_language::{Missing, ReportText};
 pub(crate) struct RawFormatService;
 
 impl RawFormat for RawFormatService {
-    type Writer<'i, I: ryo_language::Instruments + 'i, S: SegmentStream> =
-        super::types::RawFieldWriter<'i, I, S>;
-    fn writer<'i, I, S>(&self, instruments: &'i I, strings: S) -> Self::Writer<'i, I, S>
-    where
-        I: ryo_language::Instruments,
-        S: SegmentStream,
-    {
-        super::types::RawFieldWriter {
-            instruments,
-            strings,
-        }
-    }
     /// Whether every token of a string was parsed.
     fn segments_whole(&self, parses: &[Option<FormatParseResult>]) -> SyntaxCompleteness {
         let unavailable = |parsed: &Option<FormatParseResult>| {
@@ -88,13 +75,20 @@ impl RawFormat for RawFormatService {
     }
 }
 
-impl<I, S> WriteRawFields for super::types::RawFieldWriter<'_, I, S>
-where
-    I: ryo_language::Instruments,
-    S: SegmentStream,
+/// Write rows with the syntax reader and recorder selected for this worker.
+pub(super) struct RawFieldWriter<I, N> {
+    /// Worker recorder.
+    pub(super) instruments: I,
+    /// Syntax reader selected at composition.
+    pub(super) nodes: N,
+}
+
+impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::RawFormatServicePort
+    for RawFieldWriter<I, N>
 {
     fn field_rows(
-        &mut self,
+        &self,
+        mut strings: impl SegmentStream,
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         memo: &mut FixedWords,
@@ -109,7 +103,7 @@ where
             )));
         let source = RawFormatService.source_whole(syntax);
         let mut whole = source;
-        while let Some(RawSegments { id, tokens, parses }) = self.strings.next_segments() {
+        while let Some(RawSegments { id, tokens, parses }) = strings.next_segments() {
             if RawFormatService.segments_whole(parses) == SyntaxCompleteness::Incomplete {
                 whole = SyntaxCompleteness::Incomplete;
                 continue;
@@ -129,8 +123,8 @@ where
                     let conversion = &*field.conversion.0.encode_utf8(&mut buffer);
                     let among = first_field.saturating_add(field.ordinal.0);
                     rows.write(RawFormatFieldRow {
-                        id: NodeService.node_cell(syntax, id),
-                        segment: NodeService.node_cell(syntax, *token),
+                        id: self.nodes.node_cell(syntax, id),
+                        segment: self.nodes.node_cell(syntax, *token),
                         segment_ordinal: ryo_language::Integer::from(
                             i64::try_from(segment_index).unwrap_or(i64::MAX),
                         ),
@@ -145,9 +139,11 @@ where
                             memo,
                             FormatSyntaxService.argument_kind(&field.argument),
                         ),
-                        mapping_key: NodeService
+                        mapping_key: self
+                            .nodes
                             .word(words, FormatSyntaxService.mapping_key(&field.argument)),
-                        conversion: NodeService
+                        conversion: self
+                            .nodes
                             .word(words, ryo_language::NameText::from(conversion)),
                         width_mode: ModelNamesService.fixed_word(
                             words,
@@ -160,7 +156,7 @@ where
                             FormatSyntaxService.quantity_mode(field.precision),
                         ),
                         file: syntax.file,
-                        span: NodeService.span_at(syntax, *token),
+                        span: self.nodes.span_at(syntax, *token),
                         flags: ModelNamesService.fixed_word(
                             words,
                             memo,

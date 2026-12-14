@@ -6,14 +6,12 @@ use crate::domain::node::types::SyntaxFile;
 
 /// The `expression_shapes` concept interface.
 pub(crate) trait ExpressionShapes {
-    /// Batch writer bound to the requesting worker.
-    type Writer<'i, I: ryo_language::Instruments + 'i>: WriteExpressionShapes;
+    /// Operators are meaningful; separators, redundant parentheses and lexical trivia are not.
+    fn significant(&self, token: Token) -> Option<Token>;
+}
 
-    /// Borrow the kit once for a complete file request.
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments;
-
+/// Stream the requested facts in syntax order.
+pub(crate) trait ExpressionShapesServicePort {
     /// The row of the expression `id`, whose shape's class is named by `class`; none for a node that is no expression.
     fn shape_row(
         &self,
@@ -22,12 +20,6 @@ pub(crate) trait ExpressionShapes {
         class: ryo_language::Position,
     ) -> Option<ryo_language::ExpressionShapeRow>;
 
-    /// Operators are meaningful; separators, redundant parentheses and lexical trivia are not.
-    fn significant(&self, token: Token) -> Option<Token>;
-}
-
-/// Stream the requested facts in syntax order.
-pub(crate) trait WriteExpressionShapes {
     /// Emit the complete result of one file request.
     fn expression_shape_rows(
         &self,

@@ -3,13 +3,6 @@ use crate::domain::expression_shapes::constants::STORAGE_REFUSED;
 use crate::domain::model::types::KeyTableState;
 use crate::domain::model_view::types::PartState;
 
-use crate::domain::expression_shapes::interface::{
-    ExpressionShapes as _, WriteExpressionShapes as _,
-};
-use crate::domain::expression_shapes::service::ExpressionShapesService;
-use crate::domain::node::interface::NodeIndexServicePort as _;
-use crate::domain::node::interface::NodeServicePort as _;
-use crate::domain::node::service::NodeService;
 use crate::domain::relations::types::PythonFile;
 use crate::domain::shape_facts::interface::ShapeFacts as _;
 use crate::types::IndexedFile;
@@ -17,15 +10,23 @@ use crate::types::IndexedFile;
 use crate::domain::expression_shapes::constants::INCOMPLETE;
 use crate::domain::shape_facts::types::ShapeBuild;
 /// One class per original Python expression occurrence.
-pub(super) struct ExpressionShapeItem<I> {
+pub(super) struct ExpressionShapeItem<I, G, W> {
     /// Recorder selected by the worker.
     instruments: I,
+    /// Worker-selected nodes.
+    nodes: G,
+    /// Worker-selected writer.
+    writer: W,
 }
 
-impl<I> ExpressionShapeItem<I> {
+impl<I, G, W> ExpressionShapeItem<I, G, W> {
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) const fn new(instruments: I, nodes: G, writer: W) -> Self {
+        Self {
+            instruments,
+            nodes,
+            writer,
+        }
     }
 }
 
@@ -77,7 +78,12 @@ fn shaped(
 
 // The engine fills `expression-shape` from the walked file: every row of the file, or the row of one expression, read from the
 // class the file's shapes give it.
-impl<I: ryo_language::Instruments> ryo_language::FillItem for ExpressionShapeItem<I> {
+impl<
+    I: ryo_language::Instruments,
+    G: crate::domain::node::interface::NodeServicePort,
+    W: crate::domain::expression_shapes::interface::ExpressionShapesServicePort,
+> ryo_language::FillItem for ExpressionShapeItem<I, G, W>
+{
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
     type Relation = ryo_language::ExpressionShape;
@@ -97,12 +103,17 @@ impl<I: ryo_language::Instruments> ryo_language::FillItem for ExpressionShapeIte
                 rows.partial(ryo_language::ReportText::from(STORAGE_REFUSED), ryo_language::Missing::Any);
                 return;
             }
-            ExpressionShapesService.writer(kit).expression_shape_rows(&file.syntax, &file.buffers.shapes.classes, rows);
+            self.writer.expression_shape_rows(&file.syntax, &file.buffers.shapes.classes, rows);
         }
     }
 }
 
-impl<I: ryo_language::Instruments> ryo_language::KeyedFillItem for ExpressionShapeItem<I> {
+impl<
+    I: ryo_language::Instruments,
+    G: crate::domain::node::interface::NodeServicePort,
+    W: crate::domain::expression_shapes::interface::ExpressionShapesServicePort,
+> ryo_language::KeyedFillItem for ExpressionShapeItem<I, G, W>
+{
     ryo_language::fills! {
         method ExpressionShapeItem, self, kit = &self.instruments;
         keys(ryo_language::ExpressionShape);
@@ -115,10 +126,10 @@ impl<I: ryo_language::Instruments> ryo_language::KeyedFillItem for ExpressionSha
                 rows.partial(ryo_language::ReportText::from(STORAGE_REFUSED), ryo_language::Missing::Any);
                 return;
             }
-            let found = NodeService.keyed_id(file.syntax.file, key).and_then(|id| {
-                let place = NodeService.place_of_id(file.syntax.tree, id)?;
-                let class = file.buffers.shapes.classes.get(usize::from(NodeService.index_of(place))).copied().flatten()?;
-                ExpressionShapesService.shape_row(&file.syntax, id, class)
+            let found = self.nodes.keyed_id(file.syntax.file, key).and_then(|id| {
+                let place = self.nodes.place_of_id(file.syntax.tree, id)?;
+                let class = file.buffers.shapes.classes.get(usize::from(self.nodes.index_of(place))).copied().flatten()?;
+                self.writer.shape_row(&file.syntax, id, class)
             });
             if let Some(row) = found {
                 rows.write(row);

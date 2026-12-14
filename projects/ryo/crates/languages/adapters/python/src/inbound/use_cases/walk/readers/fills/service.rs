@@ -1,6 +1,9 @@
 //! Dispatch each demand through the typed reader selected for this worker.
 
 use super::interface::{FillsServicePort, RelationReadersServicePort};
+use crate::domain::format_syntax::interface::FormatSyntaxServicePort;
+use crate::domain::literal_expression_parsing::interface::LiteralExpressionParsingServicePort;
+use crate::domain::raw_format::interface::RawFormatServicePort;
 use crate::types::IndexedFile;
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, Fill, FillDispatch as _, Instruments,
@@ -8,22 +11,37 @@ use ryo_language::{
 };
 
 /// One provider's relation readers and worker recorder.
-pub(super) struct FillsService<I, R> {
+pub(super) struct FillsService<I, R, F, P, L> {
     /// Recorder shared with the bound readers.
     instruments: I,
     /// Reader implementations selected at the provider edge.
     readers: R,
+    /// Projection for formats.
+    formats: F,
+    /// Projection for raw fields.
+    raw_fields: P,
+    /// Projection for literal parses.
+    literal_parses: L,
 }
 
-impl<I, R> FillsService<I, R>
+impl<I, R, F, P, L> FillsService<I, R, F, P, L>
 where
     I: Instruments,
 {
     /// Bind the selected dependencies for all files on the worker.
-    pub(super) const fn new(instruments: I, readers: R) -> Self {
+    pub(super) const fn new(
+        instruments: I,
+        readers: R,
+        formats: F,
+        raw_fields: P,
+        literal_parses: L,
+    ) -> Self {
         Self {
             instruments,
             readers,
+            formats,
+            raw_fields,
+            literal_parses,
         }
     }
 }
@@ -61,11 +79,23 @@ macro_rules! dispatch {
     };
 }
 
-impl<I, R> FillsServicePort<I> for FillsService<I, R>
+impl<I, R, F, P, L> FillsServicePort<I> for FillsService<I, R, F, P, L>
 where
     I: Instruments,
     R: RelationReadersServicePort<I>,
+    F: FormatSyntaxServicePort + Send + Sync + 'static,
+    P: RawFormatServicePort + Send + Sync + 'static,
+    L: LiteralExpressionParsingServicePort + Send + Sync + 'static,
 {
+    fn formats(&self) -> &impl FormatSyntaxServicePort {
+        &self.formats
+    }
+    fn raw_fields(&self) -> &impl RawFormatServicePort {
+        &self.raw_fields
+    }
+    fn literal_parses(&self) -> &impl LiteralExpressionParsingServicePort {
+        &self.literal_parses
+    }
     fn coverage(&self, relation: Relation) -> Coverage {
         match relation {
             Relation::AnalyzedSource

@@ -7,20 +7,12 @@ use ryo_language::NameText;
 
 /// The `literal_expression_parsing` concept interface.
 pub(crate) trait LiteralExpressionParsing {
-    /// Batch writer bound to the requesting worker.
-    type Writer<'i, I: ryo_language::Instruments + 'i>: WriteLiteralExpressionParsing;
-
-    /// Borrow the kit once for a complete file request.
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments;
-
     /// Translate an application-owned outcome into the stable relation vocabulary.
     fn outcome_name(&self, outcome: LiteralParseOutcome) -> NameText<'static>;
 }
 
 /// Stream the requested facts in syntax order.
-pub(crate) trait WriteLiteralExpressionParsing {
+pub(crate) trait LiteralExpressionParsingServicePort {
     /// Emit the complete result of one file request.
     fn parse_rows(
         &self,

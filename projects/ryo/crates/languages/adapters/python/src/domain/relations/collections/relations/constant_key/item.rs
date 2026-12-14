@@ -4,9 +4,6 @@ use crate::domain::key_facts::constants::STORAGE_REFUSED;
 use crate::domain::key_facts::interface::KeyFacts as _;
 use crate::domain::model::types::KeyClass;
 use crate::domain::model::types::KeyTableState;
-use crate::domain::node::interface::NodeIndexServicePort as _;
-use crate::domain::node::interface::NodeServicePort as _;
-use crate::domain::node::service::NodeService;
 use crate::domain::relations::types::PythonFile;
 use crate::types::IndexedFile;
 
@@ -17,15 +14,17 @@ use crate::domain::key_facts::constants::INCOMPLETE;
 use crate::domain::node::types::SyntaxFile;
 
 /// Reads one source's supported constant-expression keys.
-pub(super) struct ConstantKeyItem<I> {
+pub(super) struct ConstantKeyItem<I, G> {
     /// Recorder selected by the worker.
     instruments: I,
+    /// Worker-selected nodes.
+    nodes: G,
 }
 
-impl<I> ConstantKeyItem<I> {
+impl<I, G> ConstantKeyItem<I, G> {
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) const fn new(instruments: I, nodes: G) -> Self {
+        Self { instruments, nodes }
     }
 }
 
@@ -47,21 +46,25 @@ fn told_incomplete(
     }
 }
 
-/// The row of the constant `id`, whose value's class is `class`.
-fn key_row(
-    file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-    id: ryo_language::Position,
-    class: KeyClass,
-) -> ryo_language::ConstantKeyRow {
-    let (id, key) = (
-        NodeService.table_id(file.tree.segments, id),
-        NodeService.table_id(file.tree.segments, class.representative),
-    );
-    ryo_language::ConstantKeyRow {
-        id: NodeService.node_cell(file, id),
-        key: NodeService.node_cell(file, key),
-        file: file.file,
-        span: NodeService.span_at(file, id),
+impl<I, G: crate::domain::node::interface::NodeServicePort> ConstantKeyItem<I, G> {
+    /// The row of the constant `id`, whose value's class is `class`.
+    fn key_row(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        id: ryo_language::Position,
+        class: KeyClass,
+    ) -> ryo_language::ConstantKeyRow {
+        let (id, key) = (
+            self.nodes.table_id(file.tree.segments, id),
+            self.nodes
+                .table_id(file.tree.segments, class.representative),
+        );
+        ryo_language::ConstantKeyRow {
+            id: self.nodes.node_cell(file, id),
+            key: self.nodes.node_cell(file, key),
+            file: file.file,
+            span: self.nodes.span_at(file, id),
+        }
     }
 }
 
@@ -92,7 +95,9 @@ fn keyed_constants(
 
 // The engine fills `constant-key` from the walked file: every row of the file, or the row of one constant, read from the class
 // the file's keys give it.
-impl<I: ryo_language::Instruments> ryo_language::FillItem for ConstantKeyItem<I> {
+impl<I: ryo_language::Instruments, G: crate::domain::node::interface::NodeServicePort>
+    ryo_language::FillItem for ConstantKeyItem<I, G>
+{
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
     type Relation = ryo_language::ConstantKey;
@@ -113,7 +118,7 @@ impl<I: ryo_language::Instruments> ryo_language::FillItem for ConstantKeyItem<I>
             for (place, class) in classes.enumerate() {
                 if let Some(class) = class {
                     let place = ryo_language::Position::from(u32::try_from(place).unwrap_or(u32::MAX));
-                    rows.write(key_row(&file.syntax, place, *class));
+                    rows.write(self.key_row(&file.syntax, place, *class));
                 }
             }
             told_incomplete(file, rows);
@@ -121,7 +126,9 @@ impl<I: ryo_language::Instruments> ryo_language::FillItem for ConstantKeyItem<I>
     }
 }
 
-impl<I: ryo_language::Instruments> ryo_language::KeyedFillItem for ConstantKeyItem<I> {
+impl<I: ryo_language::Instruments, G: crate::domain::node::interface::NodeServicePort>
+    ryo_language::KeyedFillItem for ConstantKeyItem<I, G>
+{
     ryo_language::fills! {
         method ConstantKeyItem, self, kit = &self.instruments;
         keys(ryo_language::ConstantKey);
@@ -131,10 +138,10 @@ impl<I: ryo_language::Instruments> ryo_language::KeyedFillItem for ConstantKeyIt
                 rows.partial(ryo_language::ReportText::from(STORAGE_REFUSED), ryo_language::Missing::Any);
                 return;
             }
-            let found = NodeService.keyed_place(file.syntax.file, file.syntax.tree, key)
-                .and_then(|place| Some((place, file.buffers.keys.classes.get(usize::from(NodeService.index_of(place))).copied().flatten()?)));
+            let found = self.nodes.keyed_place(file.syntax.file, file.syntax.tree, key)
+                .and_then(|place| Some((place, file.buffers.keys.classes.get(usize::from(self.nodes.index_of(place))).copied().flatten()?)));
             if let Some((place, class)) = found {
-                rows.write(key_row(&file.syntax, place, class));
+                rows.write(self.key_row(&file.syntax, place, class));
             }
             told_incomplete(file, rows);
         }

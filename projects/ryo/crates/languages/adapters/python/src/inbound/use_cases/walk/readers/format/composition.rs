@@ -1,10 +1,6 @@
 //! Static binding from the Python composition to its percent-format grammar adapter.
-use crate::domain::format_syntax::interface::FormatSyntax as _;
-use crate::domain::format_syntax::interface::WriteFormats as _;
-use crate::domain::format_syntax::service::FormatSyntaxService;
-use crate::domain::format_syntax::types::{
-    FormatDialect, FormatInput, PercentOutcome, PercentWriter,
-};
+use crate::domain::format_syntax::interface::FormatSyntaxServicePort;
+use crate::domain::format_syntax::types::{FormatDialect, FormatInput, PercentOutcome};
 use crate::domain::literal_facts::interface::LiteralFacts as _;
 use crate::domain::literal_facts::service::LiteralFactsService;
 use crate::domain::literal_facts::types::StringValue;
@@ -17,26 +13,26 @@ use crate::domain::{nodes::types::Node, syntax::types::Kind};
 use crate::outbound::format_syntax::interface::FormatSyntaxPort;
 
 /// Fills decoded percent-format rows through an injected grammar and writer.
-pub(crate) struct FormatReader<'p, F, I, G> {
+pub(crate) struct FormatReader<'p, F, W, G> {
     /// Selected syntax reader.
     pub(crate) nodes: &'p G,
 
     /// Grammar selected at provider construction.
     port: &'p F,
     /// Projection bound to the requested worker.
-    writer: PercentWriter<'p, I>,
+    writer: &'p W,
 }
 
-impl<'p, P, I: ryo_language::Instruments, G: NodeServicePort> FormatReader<'p, P, I, G>
+impl<'p, P, W: FormatSyntaxServicePort, G: NodeServicePort> FormatReader<'p, P, W, G>
 where
     P: FormatSyntaxPort,
 {
     /// Bind the injected grammar and worker for one requested relation.
-    pub(crate) fn new(port: &'p P, instruments: &'p I, nodes: &'p G) -> Self {
+    pub(crate) fn new(port: &'p P, writer: &'p W, nodes: &'p G) -> Self {
         Self {
             nodes,
             port,
-            writer: FormatSyntaxService.writer(instruments),
+            writer,
         }
     }
 

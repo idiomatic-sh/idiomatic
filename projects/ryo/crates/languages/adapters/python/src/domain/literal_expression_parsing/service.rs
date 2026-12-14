@@ -4,8 +4,7 @@ use super::interface::LiteralExpressionParsing;
 use super::types::{LiteralAnswer, LiteralParseOutcome};
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
-use crate::domain::node::interface::NodeServicePort as _;
-use crate::domain::node::service::NodeService;
+use crate::domain::node::interface::NodeServicePort;
 
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::types::SyntaxFile;
@@ -19,15 +18,6 @@ pub(crate) const INCOMPLETE: &str = constants::INCOMPLETE;
 pub(crate) struct LiteralExpressionParsingService;
 
 impl LiteralExpressionParsing for LiteralExpressionParsingService {
-    type Writer<'i, I: ryo_language::Instruments + 'i> = super::types::LiteralParseWriter<'i, I>;
-
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::LiteralParseWriter { instruments }
-    }
-
     fn outcome_name(&self, outcome: LiteralParseOutcome) -> NameText<'static> {
         match outcome {
             LiteralParseOutcome::Parsed => NameText::from(constants::PARSED),
@@ -37,8 +27,16 @@ impl LiteralExpressionParsing for LiteralExpressionParsingService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::WriteLiteralExpressionParsing
-    for super::types::LiteralParseWriter<'_, I>
+/// Write rows with the syntax reader and recorder selected for this worker.
+pub(super) struct LiteralParseWriter<I, N> {
+    /// Worker recorder.
+    pub(super) instruments: I,
+    /// Syntax reader selected at composition.
+    pub(super) nodes: N,
+}
+
+impl<I: ryo_language::Instruments, N: NodeServicePort>
+    super::interface::LiteralExpressionParsingServicePort for LiteralParseWriter<I, N>
 {
     fn parse_rows(
         &self,
@@ -66,7 +64,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteLiteralExpressionParsi
                 whole = ryo_language::SyntaxCompleteness::Incomplete;
             }
             rows.write(ryo_language::LiteralExpressionParseRow {
-                id: NodeService.node_cell(syntax, id),
+                id: self.nodes.node_cell(syntax, id),
                 dialect: ModelNamesService.fixed_word(
                     words,
                     memo,
@@ -78,7 +76,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteLiteralExpressionParsi
                     LiteralExpressionParsingService.outcome_name(outcome),
                 ),
                 file: syntax.file,
-                span: NodeService.span_at(syntax, id),
+                span: self.nodes.span_at(syntax, id),
             });
         }
         if whole == ryo_language::SyntaxCompleteness::Incomplete {

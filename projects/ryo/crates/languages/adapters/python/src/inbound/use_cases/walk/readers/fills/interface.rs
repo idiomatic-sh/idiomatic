@@ -1,5 +1,8 @@
 //! Typed relation operations and the readers selected by the composition root.
 
+use crate::domain::format_syntax::interface::FormatSyntaxServicePort;
+use crate::domain::literal_expression_parsing::interface::LiteralExpressionParsingServicePort;
+use crate::domain::raw_format::interface::RawFormatServicePort;
 use crate::types::IndexedFile;
 use ryo_language::{
     Coverage, Demand, Dictionary, Fill, Instruments, Relation, RelationsItem, Rows,
@@ -135,6 +138,12 @@ pub(crate) trait FillsServicePort<I>: Send + Sync + 'static
 where
     I: Instruments,
 {
+    /// Return the worker projection for formats.
+    fn formats(&self) -> &impl FormatSyntaxServicePort;
+    /// Return the worker projection for raw fields.
+    fn raw_fields(&self) -> &impl RawFormatServicePort;
+    /// Return the worker projection for literal parses.
+    fn literal_parses(&self) -> &impl LiteralExpressionParsingServicePort;
     /// Describe the provider's support for this relation.
     fn coverage(&self, relation: Relation) -> Coverage;
 

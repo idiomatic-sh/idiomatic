@@ -177,3 +177,47 @@ observe!(BindingShadowRow, binding);
 observe!(BindingUseRow, binding);
 observe!(LookupScopeRow, scope);
 observe!(ImplicitSymbolRow, scope);
+
+/// Record a projection's output and whether it reported missing rows.
+pub(crate) struct Projected<T> {
+    /// Rows in emission order.
+    pub(crate) rows: Vec<T>,
+    /// Number of partial reports.
+    pub(crate) partial: usize,
+}
+
+impl<T> Default for Projected<T> {
+    fn default() -> Self {
+        Self {
+            rows: Vec::new(),
+            partial: 0,
+        }
+    }
+}
+
+impl<T> ryo_language::Rows<T> for Projected<T> {
+    fn write(&mut self, row: T) {
+        self.rows.push(row);
+    }
+
+    fn partial(&mut self, _cause: ryo_language::ReportText<'_>, _missing: ryo_language::Missing) {
+        self.partial += 1;
+    }
+
+    fn partial_at(
+        &mut self,
+        _file: ryo_language::FileId,
+        report: ryo_language::ReportText<'_>,
+        missing: ryo_language::Missing,
+    ) {
+        self.partial(report, missing);
+    }
+}
+
+/// Fresh dictionary for a single syntax projection.
+pub(crate) fn projection_words() -> ryo_language::Dictionary<QuietKit> {
+    ryo_language::Dictionaries::layer(
+        &ryo_language::DictionaryFactory::new(QuietKit),
+        &ryo_language::FrozenDictionary::default(),
+    )
+}

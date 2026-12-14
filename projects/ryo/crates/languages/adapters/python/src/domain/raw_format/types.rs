@@ -161,11 +161,3 @@ pub(crate) struct RawSegments<'a> {
     /// One answer per token, absent when its spelling was unavailable.
     pub(crate) parses: &'a [Option<crate::domain::format_syntax::types::FormatParseResult>],
 }
-
-/// The raw-field pass bound to the caller's stream and instruments.
-pub(crate) struct RawFieldWriter<'i, I, S> {
-    /// Kit selected by the worker.
-    pub(crate) instruments: &'i I,
-    /// Reads the next literal only once the previous one has been written.
-    pub(crate) strings: S,
-}

@@ -1,10 +1,7 @@
 //! Bind syntactic literal validity independently of embedded AST publication.
 
 use crate::domain::literal_expression_parsing::constants::CARRIER_OPEN;
-use crate::domain::literal_expression_parsing::interface::LiteralExpressionParsing as _;
-use crate::domain::literal_expression_parsing::interface::WriteLiteralExpressionParsing as _;
-use crate::domain::literal_expression_parsing::service::LiteralExpressionParsingService;
-use crate::domain::literal_expression_parsing::types::LiteralParseWriter;
+use crate::domain::literal_expression_parsing::interface::LiteralExpressionParsingServicePort;
 use crate::domain::literal_expression_parsing::types::{
     CarrierInput, LiteralAnswer, LiteralDialect, LiteralParseOutcome,
 };
@@ -28,30 +25,30 @@ use ruff_python_ast::AnyNodeRef;
 use ruff_text_size::Ranged as _;
 
 /// Fills `literal-expression-parse` rows through an injected `LiteralExpressionPort`.
-pub(crate) struct LiteralExpressionReader<'p, L, I, G, T> {
+pub(crate) struct LiteralExpressionReader<'p, L, W, G, T> {
     /// Selected syntax reader.
     pub(crate) nodes: &'p G,
     /// Source string projection.
     pub(crate) literals: &'p T,
 
     /// Whole-file writer for the streamed parse outcomes.
-    writer: LiteralParseWriter<'p, I>,
+    writer: &'p W,
     /// Injected string-annotation parser port.
     port: &'p L,
 }
 
-impl<'p, L, I: ryo_language::Instruments, G: NodeServicePort, T: WriteLiteralFacts>
-    LiteralExpressionReader<'p, L, I, G, T>
+impl<'p, L, W: LiteralExpressionParsingServicePort, G: NodeServicePort, T: WriteLiteralFacts>
+    LiteralExpressionReader<'p, L, W, G, T>
 where
     L: LiteralExpressionPort,
 {
     /// Bind the injected grammar and worker for one requested relation.
-    pub(crate) fn new(port: &'p L, instruments: &'p I, nodes: &'p G, literals: &'p T) -> Self {
+    pub(crate) fn new(port: &'p L, writer: &'p W, nodes: &'p G, literals: &'p T) -> Self {
         Self {
             nodes,
             literals,
+            writer,
             port,
-            writer: LiteralExpressionParsingService.writer(instruments),
         }
     }
 

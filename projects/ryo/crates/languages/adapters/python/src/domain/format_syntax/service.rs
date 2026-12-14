@@ -16,8 +16,7 @@ use super::types::{FormatErrorKind, FormatSummary};
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::model_names::types::FixedWords;
-use crate::domain::node::interface::NodeServicePort as _;
-use crate::domain::node::service::NodeService;
+use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::SyntaxFile;
 
 /// The `format_syntax` concept's implementation.
@@ -25,14 +24,6 @@ use crate::domain::node::types::SyntaxFile;
 pub(crate) struct FormatSyntaxService;
 
 impl FormatSyntax for FormatSyntaxService {
-    type Writer<'i, I: ryo_language::Instruments + 'i> = super::types::PercentWriter<'i, I>;
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::PercentWriter { instruments }
-    }
-
     fn summary_of(&self, result: Option<&FormatParseResult>, unknown: DynamicInput) -> Summarized {
         let summarized = |summary, outcome| Summarized {
             summary,
@@ -148,8 +139,16 @@ fn read_whole(
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::WriteFormats
-    for super::types::PercentWriter<'_, I>
+/// Write rows with the syntax reader and recorder selected for this worker.
+pub(super) struct PercentWriter<I, N> {
+    /// Worker recorder.
+    pub(super) instruments: I,
+    /// Syntax reader selected at composition.
+    pub(super) nodes: N,
+}
+
+impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::FormatSyntaxServicePort
+    for PercentWriter<I, N>
 {
     fn parse_rows(
         &self,
@@ -181,7 +180,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteFormats
                 whole = ryo_language::SyntaxCompleteness::Incomplete;
             }
             rows.write(ryo_language::FormatParseRow {
-                id: NodeService.node_cell(syntax, id),
+                id: self.nodes.node_cell(syntax, id),
                 dialect: ModelNamesService.fixed_word(
                     words,
                     memo,
@@ -194,7 +193,9 @@ impl<I: ryo_language::Instruments> super::interface::WriteFormats
                 ),
                 outcome: ModelNamesService.fixed_word(words, memo, summary.outcome),
                 error_category: ModelNamesService.fixed_word(words, memo, error.category),
-                error_character: NodeService.word(words, ryo_language::NameText::from(character)),
+                error_character: self
+                    .nodes
+                    .word(words, ryo_language::NameText::from(character)),
                 error_index: error.index,
                 positional_consumption: ryo_language::Integer::from(
                     i64::try_from(summary.summary.positional_consumption.0).unwrap_or(i64::MAX),
@@ -204,7 +205,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteFormats
                 dynamic_precision: FormatSyntaxService
                     .property_flag(summary.summary.dynamic_precision),
                 file: syntax.file,
-                span: NodeService.span_at(syntax, id),
+                span: self.nodes.span_at(syntax, id),
             });
         }
         if whole == ryo_language::SyntaxCompleteness::Incomplete {
@@ -243,7 +244,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteFormats
                 let mut buffer = [0_u8; 4];
                 let conversion = &*field.conversion.0.encode_utf8(&mut buffer);
                 rows.write(ryo_language::FormatFieldRow {
-                    id: NodeService.node_cell(syntax, id),
+                    id: self.nodes.node_cell(syntax, id),
                     ordinal: ryo_language::Integer::from(
                         i64::try_from(field.ordinal.0).unwrap_or(i64::MAX),
                     ),
@@ -252,9 +253,12 @@ impl<I: ryo_language::Instruments> super::interface::WriteFormats
                         memo,
                         FormatSyntaxService.argument_kind(&field.argument),
                     ),
-                    mapping_key: NodeService
+                    mapping_key: self
+                        .nodes
                         .word(words, FormatSyntaxService.mapping_key(&field.argument)),
-                    conversion: NodeService.word(words, ryo_language::NameText::from(conversion)),
+                    conversion: self
+                        .nodes
+                        .word(words, ryo_language::NameText::from(conversion)),
                     width_mode: ModelNamesService.fixed_word(
                         words,
                         memo,
@@ -266,7 +270,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteFormats
                         FormatSyntaxService.quantity_mode(field.precision),
                     ),
                     file: syntax.file,
-                    span: NodeService.span_at(syntax, id),
+                    span: self.nodes.span_at(syntax, id),
                 });
             }
         }

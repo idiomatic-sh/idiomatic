@@ -2,6 +2,7 @@
 
 /// Shared constants for literal expression parsing.
 pub(crate) mod constants;
+pub(crate) mod factory;
 pub(crate) mod interface;
 pub(crate) mod service;
 

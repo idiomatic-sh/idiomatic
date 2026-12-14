@@ -7,8 +7,7 @@ use super::interface::SemanticSyntax;
 use super::types::{TypeContext, TypingForm};
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
-use crate::domain::node::interface::NodeServicePort as _;
-use crate::domain::node::service::NodeService;
+use crate::domain::node::interface::NodeServicePort;
 use ryo_language::TreeRead as _;
 
 use crate::domain::model_names::types::FixedWords;
@@ -172,16 +171,6 @@ fn generic_subscription_operands(path: ryo_language::NameText<'_>) -> TypeContex
 pub(crate) struct SemanticSyntaxService;
 
 impl SemanticSyntax for SemanticSyntaxService {
-    type Writer<'i, I: ryo_language::Instruments + 'i> =
-        super::types::EmbeddedExpressionWriter<'i, I>;
-
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::EmbeddedExpressionWriter { instruments }
-    }
-
     fn typing_form(&self, path: ryo_language::NameText<'_>) -> TypingForm {
         if generic_subscription_operands(path) == TypeContext::Type {
             return TypingForm::Generic;
@@ -228,8 +217,16 @@ impl SemanticSyntax for SemanticSyntaxService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::WriteSemanticSyntax
-    for super::types::EmbeddedExpressionWriter<'_, I>
+/// Write rows with the syntax reader and recorder selected for this worker.
+pub(super) struct EmbeddedExpressionWriter<I, N> {
+    /// Worker recorder.
+    pub(super) instruments: I,
+    /// Syntax reader selected at composition.
+    pub(super) nodes: N,
+}
+
+impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::SemanticSyntaxServicePort
+    for EmbeddedExpressionWriter<I, N>
 {
     fn embedded_rows(
         &self,
@@ -259,7 +256,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteSemanticSyntax
                 host: ryo_language::Cells::node_id(
                     &ryo_language::CellsService,
                     syntax.file,
-                    NodeService.table_id(segments, segment.host),
+                    self.nodes.table_id(segments, segment.host),
                 ),
                 context: ModelNamesService.fixed_word(
                     words,

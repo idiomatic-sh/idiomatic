@@ -1,9 +1,4 @@
 //! Read one classification row per original expression and union member.
-use crate::domain::expression_types::interface::{ExpressionTypes as _, WriteExpressionTypes as _};
-use crate::domain::expression_types::service::ExpressionTypesService;
-use crate::domain::node::interface::NodeIndexServicePort as _;
-use crate::domain::node::interface::NodeServicePort as _;
-use crate::domain::node::service::NodeService;
 use crate::domain::relations::types::PythonFile;
 use crate::domain::type_facts::interface::TypeFacts as _;
 use crate::types::IndexedFile;
@@ -13,15 +8,23 @@ use crate::domain::model_view::types::PartState;
 /// The reason incomplete parser payloads cannot establish basic types.
 use super::constants::INCOMPLETE;
 /// Reads inferred expression classifications on demand.
-pub(super) struct ExpressionTypeItem<I> {
+pub(super) struct ExpressionTypeItem<I, G, W> {
     /// Recorder selected by the worker.
     instruments: I,
+    /// Worker-selected nodes.
+    nodes: G,
+    /// Worker-selected writer.
+    writer: W,
 }
 
-impl<I> ExpressionTypeItem<I> {
+impl<I, G, W> ExpressionTypeItem<I, G, W> {
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) const fn new(instruments: I, nodes: G, writer: W) -> Self {
+        Self {
+            instruments,
+            nodes,
+            writer,
+        }
     }
 }
 
@@ -62,7 +65,12 @@ fn typed(
 
 // The engine fills `expression-type` from the walked file: every row of the file, or the rows of one expression, read from the
 // type the file's types give it.
-impl<I: ryo_language::Instruments> ryo_language::FillItem for ExpressionTypeItem<I> {
+impl<
+    I: ryo_language::Instruments,
+    G: crate::domain::node::interface::NodeServicePort,
+    W: crate::domain::expression_types::interface::ExpressionTypesServicePort,
+> ryo_language::FillItem for ExpressionTypeItem<I, G, W>
+{
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
     type Relation = ryo_language::ExpressionType;
@@ -76,24 +84,29 @@ impl<I: ryo_language::Instruments> ryo_language::FillItem for ExpressionTypeItem
         ) {
             told_incomplete(file, rows);
             typed(file);
-            ExpressionTypesService.writer(kit).expression_type_rows(&file.syntax, &file.buffers.types, words, &mut file.model.words.get_mut().fixed, rows);
+            self.writer.expression_type_rows(&file.syntax, &file.buffers.types, words, &mut file.model.words.get_mut().fixed, rows);
         }
     }
 }
 
-impl<I: ryo_language::Instruments> ryo_language::KeyedFillItem for ExpressionTypeItem<I> {
+impl<
+    I: ryo_language::Instruments,
+    G: crate::domain::node::interface::NodeServicePort,
+    W: crate::domain::expression_types::interface::ExpressionTypesServicePort,
+> ryo_language::KeyedFillItem for ExpressionTypeItem<I, G, W>
+{
     ryo_language::fills! {
         method ExpressionTypeItem, self, kit = &self.instruments;
         keys(ryo_language::ExpressionType);
         key(ryo_language::Column::ExpressionType(ryo_language::ExpressionTypeColumn::Id)) |file, words, key, rows| {
             told_incomplete(file, rows);
             typed(file);
-            let Some(place) = NodeService.keyed_place(file.syntax.file, file.syntax.tree, key) else {
+            let Some(place) = self.nodes.keyed_place(file.syntax.file, file.syntax.tree, key) else {
                 return;
             };
-            if let Some(found) = file.buffers.types.get(usize::from(NodeService.index_of(place))) {
-                let id = NodeService.table_id(file.syntax.tree.segments, place);
-                ExpressionTypesService.type_rows(&file.syntax, words, &mut file.model.words.get_mut().fixed, id, found, rows);
+            if let Some(found) = file.buffers.types.get(usize::from(self.nodes.index_of(place))) {
+                let id = self.nodes.table_id(file.syntax.tree.segments, place);
+                self.writer.type_rows(&file.syntax, words, &mut file.model.words.get_mut().fixed, id, found, rows);
             }
         }
     }

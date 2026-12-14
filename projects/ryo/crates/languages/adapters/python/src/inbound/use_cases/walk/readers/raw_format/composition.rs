@@ -3,12 +3,13 @@
 use crate::domain::format_syntax::interface::FormatSyntax as _;
 use crate::domain::format_syntax::service::FormatSyntaxService;
 use crate::domain::literal_facts::interface::WriteLiteralFacts;
+use crate::domain::raw_format::interface::RawFormatServicePort;
 
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::node::interface::NodeServicePort;
 
-use crate::domain::raw_format::interface::{RawFormat as _, SegmentStream, WriteRawFields as _};
+use crate::domain::raw_format::interface::{RawFormat as _, SegmentStream};
 use crate::domain::raw_format::service::RawFormatService;
 use crate::domain::raw_format::types::RawSegments;
 use crate::domain::relations::types::PythonFile;
@@ -245,7 +246,7 @@ where
 }
 
 /// Link the grammar and field projection to the worker that requested raw fields.
-pub(crate) struct RawFieldReader<'p, F, I, G, T> {
+pub(crate) struct RawFieldReader<'p, F, W, G, T> {
     /// Selected syntax reader.
     pub(crate) nodes: &'p G,
     /// Source string projection.
@@ -254,13 +255,13 @@ pub(crate) struct RawFieldReader<'p, F, I, G, T> {
     /// Injected percent-format grammar.
     pub(crate) port: &'p F,
     /// Project the entire source with one worker kit.
-    pub(crate) instruments: &'p I,
+    pub(crate) writer: &'p W,
 }
 
-impl<F, I, G: NodeServicePort, T: WriteLiteralFacts> RawFieldReader<'_, F, I, G, T>
+impl<F, W, G: NodeServicePort, T: WriteLiteralFacts> RawFieldReader<'_, F, W, G, T>
 where
     F: FormatSyntaxPort,
-    I: ryo_language::Instruments,
+    W: RawFormatServicePort,
 {
     /// Reuse the file's scratch buffers without staging the parsed file.
     pub(crate) fn fill_field(
@@ -290,8 +291,12 @@ where
             tokens: &mut file.buffers.positions,
             parses: &mut file.buffers.format_parses,
         };
-        RawFormatService
-            .writer(self.instruments, strings)
-            .field_rows(&syntax, words, &mut file.model.words.get_mut().fixed, rows);
+        self.writer.field_rows(
+            strings,
+            &syntax,
+            words,
+            &mut file.model.words.get_mut().fixed,
+            rows,
+        );
     }
 }

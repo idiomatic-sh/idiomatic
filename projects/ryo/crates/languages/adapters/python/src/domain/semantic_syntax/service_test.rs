@@ -1,6 +1,7 @@
 //! Unit tests for the `semantic_syntax` service.
 
 use super::interface::SemanticSyntax as _;
+use super::interface::SemanticSyntaxServicePort;
 use super::service::SemanticSyntaxService;
 use super::types::TypingForm;
 use crate::cases::{Case, CaseName, Expect, Word, run};
@@ -43,7 +44,24 @@ fn subject(path: Input) -> Value {
     SemanticSyntaxService.typing_form(NameText::from(path))
 }
 
+/// Check the worker projection on a single string expression.
+fn check(service: &impl SemanticSyntaxServicePort) {
+    crate::fixtures::syntax_files::with_file("'value'\n", &mut |file| {
+        let mut words = crate::fixtures::contracts::projection_words();
+        let mut memo = crate::domain::model_names::types::FixedWords::default();
+
+        let mut rows = crate::fixtures::contracts::Projected::default();
+        service.embedded_rows(file, &mut memo, &mut words, &mut rows);
+        assert_eq!(rows.rows.len(), 0);
+        assert_eq!(rows.partial, 0);
+    });
+}
+
 #[test]
 fn succeeds() {
+    check(&super::factory::new(
+        crate::domain::node::factory::new(),
+        crate::fixtures::contract::QuietKit,
+    ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

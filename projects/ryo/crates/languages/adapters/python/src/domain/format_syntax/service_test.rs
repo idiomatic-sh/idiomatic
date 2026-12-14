@@ -1,6 +1,7 @@
 //! The `format_syntax` service's cases: flag characters fed in order until one is no flag, and the spelling of the flags kept.
 
 use super::interface::FormatSyntax as _;
+use super::interface::FormatSyntaxServicePort;
 use super::service::FormatSyntaxService;
 use super::types::{FlagRecognition, FormatCharacter, FormatFlags};
 use crate::cases::{Case, CaseName, Expect, Word, run};
@@ -55,7 +56,33 @@ fn subject(input: Input) -> (usize, &'static str) {
     (consumed, FormatSyntaxService.flag_text(flags).0)
 }
 
+/// Check the worker projection on a single string expression.
+fn check(service: &impl FormatSyntaxServicePort) {
+    crate::fixtures::syntax_files::with_file("'value'\n", &mut |file| {
+        let mut words = crate::fixtures::contracts::projection_words();
+        let mut memo = crate::domain::model_names::types::FixedWords::default();
+        let id = crate::fixtures::syntax_files::literal_id(file);
+
+        let mut rows = crate::fixtures::contracts::Projected::default();
+        let outcomes = || std::iter::once(super::types::PercentOutcome { id, parsed: None });
+        service.parse_rows(file, outcomes(), &mut words, &mut memo, &mut rows);
+        assert_eq!(rows.rows.len(), 1);
+        let mut fields = crate::fixtures::contracts::Projected::default();
+        service.field_rows(file, outcomes(), &mut words, &mut memo, &mut fields);
+        assert_eq!(fields.rows.len(), 0);
+        assert_eq!(
+            rows.rows[0].id,
+            crate::fixtures::contracts::node(u32::from(id))
+        );
+        assert_eq!(rows.partial, 0);
+    });
+}
+
 #[test]
 fn succeeds() {
+    check(&super::factory::new(
+        crate::domain::node::factory::new(),
+        crate::fixtures::contract::QuietKit,
+    ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

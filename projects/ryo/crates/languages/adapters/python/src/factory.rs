@@ -147,7 +147,13 @@ where
     let readers = relation_readers(instruments.clone(), nodes, literals.clone(), lexical);
     crate::types::PythonWalk {
         nodes,
-        fills: fills::factory::new(instruments.clone(), readers),
+        fills: fills::factory::new(
+            instruments.clone(),
+            readers,
+            crate::domain::format_syntax::factory::new(nodes, instruments.clone()),
+            crate::domain::raw_format::factory::new(nodes, instruments.clone()),
+            crate::domain::literal_expression_parsing::factory::new(nodes, instruments.clone()),
+        ),
         literals,
         instruments,
     }
@@ -241,7 +247,10 @@ where
         annotation_evaluation: relations::annotation_evaluation::factory::new(kit.clone()),
         compiler_feature: relations::compiler_feature::factory::new(kit.clone()),
         defines: relations::defines::factory::new(kit.clone(), Arc::clone(&lexical)),
-        embedded_expression: relations::embedded_expression::factory::new(kit.clone()),
+        embedded_expression: relations::embedded_expression::factory::new(
+            kit.clone(),
+            crate::domain::semantic_syntax::factory::new(nodes, kit.clone()),
+        ),
         function_terminal: relations::function_terminal::factory::new(kit.clone()),
         implicit_symbol: relations::implicit_symbol::factory::new(
             kit.clone(),
@@ -261,11 +270,19 @@ where
             Arc::clone(&bindings),
             Arc::clone(&keyed),
         ),
-        constant_key: relations::constant_key::factory::new(kit.clone()),
-        expression_shape: relations::expression_shape::factory::new(kit.clone()),
-        expression_type: relations::expression_type::factory::new(kit.clone()),
-        function: relations::function::factory::new(kit.clone()),
-        inherits: relations::inherits::factory::new(kit.clone()),
+        constant_key: relations::constant_key::factory::new(kit.clone(), nodes),
+        expression_shape: relations::expression_shape::factory::new(
+            kit.clone(),
+            nodes,
+            crate::domain::expression_shapes::factory::new(nodes, kit.clone()),
+        ),
+        expression_type: relations::expression_type::factory::new(
+            kit.clone(),
+            nodes,
+            crate::domain::expression_types::factory::new(nodes, kit.clone()),
+        ),
+        function: relations::function::factory::new(kit.clone(), nodes),
+        inherits: relations::inherits::factory::new(kit.clone(), nodes),
         lookup_scope: relations::lookup_scope::factory::new(
             kit.clone(),
             bindings,
@@ -567,7 +584,7 @@ where
     let walk = build_walk(
         instruments.clone(),
         crate::domain::language::factory::new,
-        || crate::domain::node::service::NodeService,
+        crate::domain::node::factory::new,
         settings,
     );
     let project = build_project(instruments.clone(), dependencies);

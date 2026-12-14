@@ -1268,7 +1268,7 @@ where
     ) -> Fill {
         let reader = FormatReader::new(
             file.format_syntax,
-            &self.ports.instruments,
+            self.direct().fills.formats(),
             &self.direct().nodes,
         );
         reader.fill_parse(&mut IndexedGuard::from(file), words, rows);
@@ -1284,7 +1284,7 @@ where
     ) -> Fill {
         let reader = FormatReader::new(
             file.format_syntax,
-            &self.ports.instruments,
+            self.direct().fills.formats(),
             &self.direct().nodes,
         );
         reader.fill_field(&mut IndexedGuard::from(file), words, rows);
@@ -1317,7 +1317,7 @@ where
     ) -> Fill {
         let reader = LiteralExpressionReader::new(
             file.literal_expression,
-            &self.ports.instruments,
+            self.direct().fills.literal_parses(),
             &self.direct().nodes,
             &self.direct().literals,
         );
@@ -1353,7 +1353,7 @@ where
             nodes: &self.direct().nodes,
             literals: &self.direct().literals,
             port,
-            instruments: &self.ports.instruments,
+            writer: self.direct().fills.raw_fields(),
         }
         .fill_field(&mut IndexedGuard::from(file), words, rows);
         Fill::Written(FillExtent::Whole)
