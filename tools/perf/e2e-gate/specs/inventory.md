@@ -4,16 +4,18 @@ This compares [the tool pin](https://github.com/idiomatic-sh/idiomatic/pull/825)
 
 ## Hosted 0.1.6 checkpoint
 
-The [pin change](https://github.com/idiomatic-sh/idiomatic/pull/825) reproduced 12,826 findings and 98 suppressions on 24 crates. The composed scaffold corrections add 99 findings with no removals or suppression changes. The [domain proof requirements](domain.md#executable-evidence) add another 113 with no removals. The [provider replay route](language.md#replay-dispatch) adds two in Python. The total is **13,040 findings and 98 suppressions**.
+The [pin change](https://github.com/idiomatic-sh/idiomatic/pull/825) reproduced 12,826 findings and 98 suppressions on 24 crates. The composed scaffold corrections add 99 findings with no removals or suppression changes. The [domain proof requirements](domain.md#executable-evidence) add another 113 with no removals. The [provider replay route](language.md#replay-dispatch) adds two in Python. The [constructor check](https://github.com/idiomatic-sh/idiomatic/pull/831) adds one for an unconstrained instrument type. Checking benchmark invocations adds 44 method findings. The total is **13,085 findings and 98 suppressions**.
 
 | Crate design | Findings |
 |---|---:|
 | CLI | 387 |
-| Domain adapter | 1,788 |
-| Domain | 2,886 |
+| Domain adapter | 1,829 |
+| Domain | 2,888 |
 | Language provider | 6,468 |
 | SDK | 535 |
-| Workflow | 976 |
+| Workflow | 978 |
+
+The constructor on `KindCheckService` accepts any instrument type. The operation bounds its type separately. The replay findings identify methods without a visible call path from a benchmark. For example, the walk benchmark defines `ProjectTables::witness` on a fake. A definition alone cannot establish a call to the service. Verify the real execution path before attributing missing measurements.
 
 Python handles replay errors with an assertion and returns success from its selected branch. The rule requires the same direct result propagation as the other eight providers. This identifies two departures from the canonical shape without demonstrating a swallowed error.
 
@@ -26,13 +28,13 @@ The local relation template now checks every captured relation. Python has 52 mi
 | Crate family| Crate | Findings |
 |---|---|---:|
 | cli-crate | `crates/edges/cli` | 387 |
-| domain-adapter-crate | `crates/engine` | 833 |
+| domain-adapter-crate | `crates/engine` | 859 |
 | domain-adapter-crate | `crates/kernel/table/adapters/store` | 288 |
-| domain-adapter-crate | `crates/languages/interface` | 667 |
+| domain-adapter-crate | `crates/languages/interface` | 682 |
 | domain-crate | `crates/kernel/operators` | 1,485 |
-| domain-crate | `crates/kernel/plan` | 426 |
+| domain-crate | `crates/kernel/plan` | 427 |
 | domain-crate | `crates/kernel/programs` | 119 |
-| domain-crate | `crates/kernel/relations` | 385 |
+| domain-crate | `crates/kernel/relations` | 386 |
 | domain-crate | `crates/kernel/ryoql` | 212 |
 | domain-crate | `crates/kernel/symbols` | 68 |
 | domain-crate | `crates/kernel/table/interface` | 110 |
@@ -48,8 +50,8 @@ The local relation template now checks every captured relation. Python has 52 mi
 | language-crate | `crates/languages/adapters/typescript` | 1,015 |
 | sdk-crate | `crates/edges/sdk` | 535 |
 | workflow-crate | `crates/workflows/query` | 901 |
-| workflow-crate | `crates/workflows/validate` | 75 |
-| **Total** | **24 crates** | **13,040** |
+| workflow-crate | `crates/workflows/validate` | 77 |
+| **Total** | **24 crates** | **13,085** |
 
 ## Changes by rule and template
 
@@ -81,6 +83,7 @@ The local relation template now checks every captured relation. Python has 52 mi
 | `idiomatic.arch/no-ignored-port-params` | 63 | 0 | 0 | 63 |
 | `idiomatic.arch/collection/item-module#template` | 53 | 0 | 0 | 53 |
 | `idiomatic.arch/port-layout` | 51 | 0 | 0 | 51 |
+| `idiomatic.arch/replay-covers-interface-methods` | 0 | 44 | 0 | 44 |
 | `idiomatic.ryo/language/language-outbound-syntax-adapters-library-adapter#template` | 41 | 0 | 0 | 41 |
 | `idiomatic.arch/component-unit` | 39 | 0 | 0 | 39 |
 | `idiomatic.arch/no-dyn-trait` | 39 | 0 | 0 | 39 |
@@ -175,7 +178,8 @@ The local relation template now checks every captured relation. Python has 52 mi
 | `idiomatic.ryo/domain-benchmarks/suite-target(contract-target)#template` | 0 | 1 | 0 | 1 |
 | `idiomatic.ryo/language/config-in-factory` | 1 | 0 | 0 | 1 |
 | `idiomatic.ryo/language/language-test-support(support-root)#template` | 1 | 0 | 0 | 1 |
-| **Total** | **12,826** | **214** | **0** | **13,040** |
+| `idiomatic.ryo/service-takes-instruments` | 0 | 1 | 0 | 1 |
+| **Total** | **12,826** | **259** | **0** | **13,085** |
 
 ## Separate compiled evidence
 

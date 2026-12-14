@@ -1,5 +1,7 @@
 ## 0.1.1
 
+Check method calls and static invocations from benchmark sources. Follow calls through methods of an unambiguous service or use case contract in the same crate. Multiple implementations can satisfy the same contract. Module names, bindings and function references alone no longer count.
+
 Keep caller-selected implementations behind the contracts owned by their consumers.
 
 # replay-covers-interface-methods

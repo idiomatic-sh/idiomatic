@@ -618,3 +618,87 @@ cargo test --offline --manifest-path workflows/atlas/Cargo.toml
 The isolated `nu-hex` check reported zero findings. Seven Rust tests passed. They exercised the same archive contract with the fake, a file and a cursor. The Cucumber scenario passed all three steps. The public caller doctest passed. Six compile-fail doctests checked the offset type and privacy of the plan factory, inbound implementation, application service, application error and positional adapter. The shared runner warned about its unused `Fails` and `Rejects` variants.
 
 In a separate mutation, importing the service, adapter and use-case implementations from the public factory produced three Rust privacy errors (E0603). Passing a `RecordId` instead of an `ArchiveOffset` produced E0308. The seven `idiomatic-rust/no-bare-*` rules passed against every Atlas Rust source with no path exemptions. Replacing the record field’s `RecordId` with a bare integer triggered `no-bare-integers`.
+
+## Measuring a private component
+
+Compile the benchmark as a separate consumer. Keep the application and adapter modules private. Give each component an independent selector, a production source and a named comparison in the capture manifest. They can share one input and one independent expected answer.
+
+| Selector | First measured source | Point |
+|---|---|---|
+| `atlas.plan` | `src/inbound/use_cases/plan/use_case.rs` | `archive.plan` |
+| `atlas.weigh` | `src/application/weigh/service.rs` | `archive.weigh` |
+| `atlas.read` | `src/outbound/archive/adapters/positional/adapter.rs` | `archive.read` |
+
+Each selector drives the public workflow. The recorder restricts the measurement to the selected point. The surrounding workflow still runs, so this does not measure the cost of an isolated function invocation. To substitute an entire private service at construction, use the [external composition design](composition.md).
+
+For example, the application replay restores two input bytes and an independently supplied two-byte answer. It opens the archive at byte one and verifies the computed weight.
+
+```rust
+// benches/application/weigh.rs
+use atlas::inbound::use_cases::plan::{
+    interface::PlanUseCase,
+    types::{ArchiveOffset, PlanRequest, RecordId},
+};
+use ryo_replay::{
+    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError,
+};
+
+pub(crate) struct WeighReplay;
+impl ReplayCase<RecordingKit> for WeighReplay {
+    const OPERATION: OperationId = OperationId::new("atlas.weigh");
+    type Prepared = (ComponentKit, [u8; 2]);
+    type Expected = u16;
+    type Output<'a> = Option<u16>;
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let input = capture
+            .file("archive.bin")?
+            .try_into()
+            .map_err(|_| ReplayError::new("expected two input bytes"))?;
+        let answer = capture
+            .file("expected.bin")?
+            .try_into()
+            .map_err(|_| ReplayError::new("expected one u16"))?;
+        Ok(Preparation {
+            prepared: (kit.at_point("archive.weigh"), input),
+            expected: u16::from_le_bytes(answer),
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let workflow = atlas::factory::new(
+            std::io::Cursor::new(state.1),
+            ArchiveOffset(1),
+            state.0.clone(),
+        );
+        workflow
+            .plan(PlanRequest {
+                record: RecordId(0),
+            })
+            .ok()
+            .map(|v| v.weight.0)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "weight",
+            (actual == Some(*expected))
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("wrong archive weight")),
+        );
+    }
+}
+```
+
+Register the case with the package's existing suite. Use the selector to run the operation and its negative control from the repository root.
+
+```sh
+python3 ci/scripts/checks/component_replays.py --package atlas --case atlas.weigh
+python3 ci/scripts/checks/replay_audit.py --package atlas --case atlas.weigh
+```
+
+In the disposable Atlas package, all three selectors recorded one expected point and rejected a changed weight. Selecting `archive.read` for `atlas.weigh` still returned 84, but failed the checks for the expected point, count, unexpected point and production entry. The rule checks visible calls and follows uniquely identifiable service contracts. It cannot tell which receiver was used from a Rust method name alone. The replay runner checks the actual recorded execution.

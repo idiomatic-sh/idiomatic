@@ -46,6 +46,16 @@ The [service scaffold](specs/domain.md#scaffold-a-service) exposes a required de
 
 The [Ryo job on the hosted pin](https://github.com/idiomatic-sh/idiomatic/actions/runs/49181820507/job/151296368735) failed. Its log reports TM findings, 3,458 public contract violations, 24 factory violations and 4,462 signature references outside the contracts. Default and all-feature checks report the same public API counts. The counts overlap and should be tracked separately. A successful definition validation does not clear these gates. Keep the PRs open and recheck the integrated changes without suppressions.
 
+### Replay method evidence
+
+The [Atlas proof](specs/workflow.md#measuring-a-private-component) exercised the private application service and adapter through the public use case. Three component selections each passed eight checks and nine audit checks. Measuring the wrong component failed four checks even with the correct answer. The experiment did not register a separate workflow selector.
+
+The method rule previously counted any identifier in a benchmark, including a module name. It now looks for actual method calls or static calls. It follows calls through service and use case implementations in the same crate when a single contract owns the method name. Several implementations of one contract remain eligible. Names shared by different contracts require direct evidence. Native scenarios and the real Atlas example cover the change. Compiled dispatch and wrong-answer controls still provide the runtime verdict.
+
+### Migration baseline on hosted TM 0.1.6
+
+The [24-crate inventory](specs/inventory.md#crate-inventory) records **13,085 findings and 98 suppressions**. Checking instrument bounds added one and checking visible calls added 44 since the provider selector change. No prior finding disappeared. Each [rule delta](specs/inventory.md#changes-by-rule-and-template) is relative to the tool pin with identical production sources. The generated allocation executable, CLI and SDK examples, domain services, workflow callers and provider selection were exercised in disposable workspaces. These results establish that the corrected designs can be implemented. Existing product failures remain open.
+
 ### Hosted Tastemaker 0.1.6
 
 The [release](https://github.com/idiomatic-sh/idiomatic/releases/tag/idiomatic-sh-tastemaker-v0.1.6) completed. The Linux ARM64 archive matched both the GitHub digest and the published checksums. The installed CLI and all nine tool pins agree. The installer reads the root pin. The [collision reproduction](TASTEMAKER.md#bugs-to-fix-immediately) now rejects both competing writers before creating any files.
@@ -60,7 +70,7 @@ GitHub confirmed cancellation of the latest check runs on [#815](https://github.
 |---|---|---|
 | Published | [#821](https://github.com/idiomatic-sh/idiomatic/pull/821) verifies concrete collection subjects. The preceding PRs cover scaffolds, outbound tests, worker recordings, regression checks and replay evidence. | Track each head in remote CI. Keep the stack open. |
 | Shared behavior | 20 native service scenarios and 25 inbound scenarios. Six service tests and three external callers passed on Rust 1.98 with warnings denied. Four tests passed in the isolated local and externally owned inbound examples. TM validated all 374 Ryo definitions, 314 root definitions and 341 definitions in each sibling. | Prove migrated implementations with real tests and substitutions. The service rule becomes applicable as each service adopts its ServicePort. Existing sources have no such service impls. |
-| Inventory | TM 0.1.4 found 12,826 findings and 98 suppressions on the integrated rules including the final direct-constructor negative control on [#822](https://github.com/idiomatic-sh/idiomatic/pull/822). Five existing service-test findings changed owner. Three missing inbound proofs, three unit template findings and one missing contract module account for the net seven. | Hosted TM 0.1.6 reproduced the original counts. The updated definitions added 214 findings with zero removals. See the [current breakdown](specs/inventory.md#changes-by-rule-and-template). A definition passing validation does not establish compliance of any crate. |
+| Inventory | TM 0.1.4 found 12,826 findings and 98 suppressions on the integrated rules including the final direct-constructor negative control on [#822](https://github.com/idiomatic-sh/idiomatic/pull/822). Five existing service-test findings changed owner. Three missing inbound proofs, three unit template findings and one missing contract module account for the net seven. | Hosted TM 0.1.6 reproduced the original counts. The updated definitions added 259 findings with zero removals. See the [current breakdown](specs/inventory.md#changes-by-rule-and-template). A definition passing validation does not establish compliance of any crate. |
 | Local and global profiles | [Acceptance checks](specs/README.md#local-and-whole-program-evidence) distinguish local replay clocks, worker measurements and process-level totals. | Verify the same recorder reaches each production boundary. Reconcile coverage, memory, nested clocks, unassigned work and observer overhead. Require equivalent answers with profiling off. |
 
 Start production migration after the asset checks and inventory are verified. Preserve individual replays throughout migration. Clear the production TM and public-boundary gates before profiling the full matrix. Require working local and global measurements before Agy's #194, #195 and #196.
@@ -114,7 +124,7 @@ The new compiled check first failed for the Rust syntax fake. The fake now uses 
 
 ### Migration order after enforcement
 
-Production changes remain on hold. The following work can reuse existing behavior. Counts overlap across groups and include findings with a shared cause.
+The six designs have passed local definition checks and the migration baseline is recorded. First align Python’s provider test harness with the generated selector path. Then migrate the shared production contracts in dependency order. The following work can reuse existing behavior. Counts overlap across groups and include findings with a shared cause.
 
 1. Start with symbols, then table, tree and relations. The nine-file symbols change and store changes through `db33e7880` apply cleanly. Recheck callers and compile before accepting any donor.
 2. Keep #808's operator and reader behavior. Only 140 of 269 pending operator edits have identical preimages. Use the old changes to map contract names. Plan and RyoQL can progress separately from the language interface.
