@@ -1,22 +1,29 @@
 //! The `binding_event` relation of the language: every lexical binding or deletion event in Python control flow.
 
-use crate::domain::binding_facts::interface::WriteBindingFacts as _;
+use crate::domain::binding_facts::interface::BindingFactsServicePort;
 use crate::types::IndexedFile;
 
 /// Reads the `binding_event` rows of one Python file from its syntax tree.
-pub(super) struct BindingEventItem<I> {
+pub(super) struct BindingEventItem<I, W> {
     /// Recorder selected by the worker.
     instruments: I,
+    /// Whole-file projection.
+    bindings: W,
 }
 
-impl<I> BindingEventItem<I> {
+impl<I, W> BindingEventItem<I, W> {
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) const fn new(instruments: I, bindings: W) -> Self {
+        Self {
+            instruments,
+            bindings,
+        }
     }
 }
 
-impl<I: ryo_language::Instruments> ryo_language::FillItem for BindingEventItem<I> {
+impl<I: ryo_language::Instruments, W: BindingFactsServicePort> ryo_language::FillItem
+    for BindingEventItem<I, W>
+{
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
     type Relation = ryo_language::BindingEvent;
@@ -28,7 +35,7 @@ impl<I: ryo_language::Instruments> ryo_language::FillItem for BindingEventItem<I
             words: &mut ryo_language::Dictionary<I>,
             rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
         ) {
-            file.bindings.binding_event_rows(file, words, rows);
+            self.bindings.binding_event_rows(file, words, rows);
         }
     }
 }

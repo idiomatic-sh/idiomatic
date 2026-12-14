@@ -2,8 +2,9 @@
 //! static resolutions, qualified names and implicit symbols, written from the model.
 
 pub(crate) mod constants;
+pub(crate) mod factory;
 pub(crate) mod interface;
-pub(crate) mod service;
+mod service;
 pub(crate) mod types;
 
 #[cfg(test)]

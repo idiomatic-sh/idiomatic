@@ -1,7 +1,6 @@
 //! The `string_annotations` service's cases: which strings of a source stand where the language reads a type expression.
 
-use super::interface::StringAnnotations as _;
-use super::service::StringAnnotationsService;
+use super::interface::StringAnnotationsServicePort as _;
 use super::types::{FormImports, FormSource};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model_view::types::QualifiedPath;
@@ -72,8 +71,11 @@ fn subject(asked: Input) -> &'static str {
             .map(|each| each.id)
             .collect();
         let mut imports = FormImports::default();
-        let annotations = StringAnnotationsService::new(
+        let annotations = super::factory::new(
             crate::factory::model_builder(crate::fixtures::contract::QuietKit),
+            crate::domain::model_lexical::service::ModelLexicalService,
+            crate::factory::lexical_facts(NodeService, crate::fixtures::contract::QuietKit),
+            crate::domain::semantic_syntax::service::SemanticSyntaxService,
             crate::fixtures::contract::QuietKit,
         );
         annotations.form_imports(file.tree, &aliases, &mut imports);

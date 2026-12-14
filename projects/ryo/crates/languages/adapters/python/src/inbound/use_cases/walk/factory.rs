@@ -10,8 +10,8 @@ use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::walk::interface::WalkProviderServicePort;
 
 /// Keep every selected dependency for the worker's lifetime.
-pub(crate) fn new<S, N, I, B, F, L, A, E, R>(
-    ports: WalkPorts<S, N, I, B, F, L, A, E, R>,
+pub(crate) fn new<S, N, I, B, F, L, A, E, H, R>(
+    ports: WalkPorts<S, N, I, B, F, L, A, E, H, R>,
 ) -> impl WalkProviderServicePort<Instruments = I>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
@@ -22,6 +22,10 @@ where
     B: BraceFormatPort,
     F: FormatSyntaxPort,
     L: LiteralExpressionPort,
+    H: crate::domain::string_annotations::interface::StringAnnotationsServicePort
+        + Send
+        + Sync
+        + 'static,
     R: FillsServicePort<I>,
 {
     WalkProviderService::new(ports)

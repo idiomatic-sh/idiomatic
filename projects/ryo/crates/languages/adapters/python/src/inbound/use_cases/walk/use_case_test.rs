@@ -1046,9 +1046,6 @@ fn projected_demands_and_selected_import_reader() {
             minor: PythonMinor(11),
         };
         let mut file = crate::domain::relations::types::PythonFile {
-            bindings: &walk.ports.bindings,
-            lexical: &walk.ports.lexical,
-            keyed: &walk.ports.keyed,
             renderer: &walk.ports.renderer,
             builder: &walk.ports.builder,
             indentation: &walk.ports.indentation,

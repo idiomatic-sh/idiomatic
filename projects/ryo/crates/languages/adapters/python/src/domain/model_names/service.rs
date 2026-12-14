@@ -102,14 +102,6 @@ fn grow(table: &mut NameTable) {
 pub(crate) struct ModelNamesService;
 
 impl ModelNames for ModelNamesService {
-    type Batch<'i, I: ryo_language::Instruments + 'i> = super::types::NameBatch<'i, I>;
-    fn batch<'i, I>(&self, instruments: &'i I) -> Self::Batch<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::NameBatch { instruments }
-    }
-
     fn text_of<'a>(&self, table: &'a NameTable, code: NameCode) -> Option<NameText<'a>> {
         if code >= UNKNOWN_NAME {
             return None;
@@ -223,7 +215,28 @@ impl Hasher for KeyHasher {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::BatchNames for super::types::NameBatch<'_, I> {
+/// The worker's measured projection of the model names vocabulary.
+#[derive(Clone)]
+pub(super) struct NameBatchService<I, P> {
+    /// Recorder selected at worker construction.
+    instruments: I,
+    /// Vocabulary used for each entry.
+    vocabulary: P,
+}
+
+impl<I: ryo_language::Instruments, P> NameBatchService<I, P> {
+    /// Bind the selected collaborators and recorder for this worker.
+    pub(super) const fn new(instruments: I, vocabulary: P) -> Self {
+        Self {
+            instruments,
+            vocabulary,
+        }
+    }
+}
+
+impl<I: ryo_language::Instruments, P: ModelNames> super::interface::NameBatchServicePort
+    for NameBatchService<I, P>
+{
     fn fixed_words<const N: usize>(
         &self,
         words: &mut Dictionary<impl ryo_language::Instruments>,
@@ -237,7 +250,7 @@ impl<I: ryo_language::Instruments> super::interface::BatchNames for super::types
                 stringify!(::),
                 stringify!(NameBatch.fixed_words)
             )));
-        let symbols = names.map(|name| ModelNamesService.fixed_word(words, known, name));
+        let symbols = names.map(|name| self.vocabulary.fixed_word(words, known, name));
         self.instruments.leave(mark, &[]);
         symbols
     }

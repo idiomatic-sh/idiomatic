@@ -1,7 +1,7 @@
 //! The `lexical_facts` concept's interface.
 
-use super::types::{NameProvenance, ProvenanceWords};
-use crate::domain::model_names::types::{FactWords, NameCode};
+use super::types::{NameProvenance, ProvenanceWords, ResolutionSource};
+use crate::domain::model_names::types::FactWords;
 use crate::domain::model_view::interface::SemanticsAccess;
 use crate::domain::model_view::types::QualifiedPath;
 use crate::domain::model_view::types::{ModelRead, SemanticModel};
@@ -12,14 +12,7 @@ use ryo_language::{
 };
 
 /// The `lexical_facts` concept interface.
-pub(crate) trait LexicalFacts {
-    /// A file writer constructed by the linked provider.
-    type Writer<I: ryo_language::Instruments>: WriteLexicalFacts;
-    /// Bind once for all files handled by this provider.
-    fn writer<I>(&self, instruments: I) -> Self::Writer<I>
-    where
-        I: ryo_language::Instruments;
-
+pub(crate) trait LexicalFactsServicePort {
     /// The bytes of the node `at`.
     fn span_at(
         &self,
@@ -52,7 +45,7 @@ pub(crate) trait LexicalFacts {
         at: Position,
     ) -> Option<ReferenceRow>;
 
-    /// The row of the name expression `at`, when it is read and `resolved` gives its name a definition of the file: the model's
+    /// The row of the name expression `at`, when it is read and resolution gives its name a definition of the file: the model's
     /// resolution part for every name, or the static rule asked of this name alone.
     fn resolves_row(
         &self,
@@ -60,7 +53,7 @@ pub(crate) trait LexicalFacts {
         words: &mut Dictionary<impl ryo_language::Instruments>,
         known: &mut FactWords,
         at: Position,
-        resolved: impl FnOnce(NameCode) -> Option<Position>,
+        source: ResolutionSource,
     ) -> Option<ResolvesRow>;
 
     /// Where the name or attribute expression `at` comes from, with its path left in `path` when it has one. It reads the model's
@@ -71,10 +64,7 @@ pub(crate) trait LexicalFacts {
         at: Position,
         path: &mut QualifiedPath,
     ) -> NameProvenance;
-}
 
-/// Whole-file lexical relation writers.
-pub(crate) trait WriteLexicalFacts {
     /// Writes one row per scope.
     fn scope_rows<V>(&self, file: &mut V, rows: &mut impl Rows<ScopeRow>)
     where
@@ -135,4 +125,14 @@ pub(crate) trait WriteLexicalFacts {
         rows: &mut impl Rows<ImplicitSymbolRow>,
     ) where
         V: SemanticsAccess;
+}
+
+/// Measured projections for the implicit and qualified name catalogs.
+pub(crate) struct Vocabulary<W, U, Q> {
+    /// Provenance labels, in insertion order.
+    pub(crate) batch: W,
+    /// Unknown path for an unproven origin.
+    pub(crate) origins: U,
+    /// Versioned builtin entries.
+    pub(crate) builtins: Q,
 }

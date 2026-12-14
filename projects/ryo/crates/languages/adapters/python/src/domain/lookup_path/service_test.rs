@@ -1,7 +1,6 @@
 //! The clauses of the lookup path, each from a source and the rows of one reference, rendered by source line: the rows (`paths`) and from the semantic model (`stepped`).
 
-use super::interface::LookupPath as _;
-use super::service::LookupPathService;
+use super::interface::LookupPathServicePort as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model_lexical::interface::ModelLexical as _;
 use crate::domain::model_lexical::service::ModelLexicalService;
@@ -168,7 +167,7 @@ fn subject((source, line, text): Input) -> &'static str {
                     FlowContext::Type => "type",
                     FlowContext::Deletion => "deletion",
                 };
-                LookupPathService.stepped(read, each, &mut |scope, depth| {
+                crate::fixtures::contracts::lookup().stepped(read, each, &mut |scope, depth| {
                     rows.push(format!(
                         "d{} {context} scope=[{}]",
                         i64::from(depth),

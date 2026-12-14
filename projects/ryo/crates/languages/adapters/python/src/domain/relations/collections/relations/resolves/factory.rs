@@ -1,8 +1,10 @@
 //! Construct the worker's `resolves` reader.
 
 /// Bind the caller's inputs for the worker's lifetime.
-pub(crate) fn new<I>(
+pub(crate) fn new<I, W, K>(
     instruments: I,
+    lexical: W,
+    keyed: K,
 ) -> impl for<'a> ryo_language::KeyedFillItem<
     Instruments = I,
     Relation = ryo_language::Resolves,
@@ -12,6 +14,8 @@ pub(crate) fn new<I>(
 + 'static
 where
     I: ryo_language::Instruments,
+    W: crate::domain::lexical_facts::interface::LexicalFactsServicePort + Send + Sync + 'static,
+    K: crate::domain::keyed_rows::interface::KeyedRowsServicePort + Send + Sync + 'static,
 {
-    super::item::ResolvesItem::new(instruments)
+    super::item::ResolvesItem::new(instruments, lexical, keyed)
 }

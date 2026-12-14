@@ -7,7 +7,7 @@ use crate::domain::semantic_syntax::types::TypeContext;
 use ryo_language::Position;
 
 /// The `string_annotations` concept interface.
-pub(crate) trait StringAnnotations {
+pub(crate) trait StringAnnotationsServicePort {
     /// Writes into `imports` the aliases of `aliases` that bring a name of a module with typing forms.
     fn form_imports(
         &self,

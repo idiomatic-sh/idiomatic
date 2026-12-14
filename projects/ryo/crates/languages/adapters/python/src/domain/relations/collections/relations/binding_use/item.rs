@@ -1,22 +1,29 @@
 //! The `binding_use` relation of the language: pairs of binding events reaching reads in Python control flow.
 
-use crate::domain::binding_facts::interface::WriteBindingFacts as _;
+use crate::domain::binding_facts::interface::BindingFactsServicePort;
 use crate::types::IndexedFile;
 
 /// Reads the `binding_use` rows of one Python file from its syntax tree.
-pub(super) struct BindingUseItem<I> {
+pub(super) struct BindingUseItem<I, W> {
     /// Recorder selected by the worker.
     instruments: I,
+    /// Whole-file projection.
+    bindings: W,
 }
 
-impl<I> BindingUseItem<I> {
+impl<I, W> BindingUseItem<I, W> {
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) const fn new(instruments: I, bindings: W) -> Self {
+        Self {
+            instruments,
+            bindings,
+        }
     }
 }
 
-impl<I: ryo_language::Instruments> ryo_language::FillItem for BindingUseItem<I> {
+impl<I: ryo_language::Instruments, W: BindingFactsServicePort> ryo_language::FillItem
+    for BindingUseItem<I, W>
+{
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
     type Relation = ryo_language::BindingUse;
@@ -28,7 +35,7 @@ impl<I: ryo_language::Instruments> ryo_language::FillItem for BindingUseItem<I> 
             words: &mut ryo_language::Dictionary<I>,
             rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
         ) {
-            file.bindings.binding_use_rows(file, words, rows);
+            self.bindings.binding_use_rows(file, words, rows);
         }
     }
 }

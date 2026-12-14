@@ -6,15 +6,7 @@ use crate::domain::model_view::types::ModelRead;
 use ryo_language::{Dictionary, Integer, LookupScopeRow, NameText, Position, Rows};
 
 /// The `lookup_path` concept interface.
-pub(crate) trait LookupPath {
-    /// Batch writer bound to the requesting worker.
-    type Writer<'i, I: ryo_language::Instruments + 'i>: WriteLookupPath;
-
-    /// Borrow the kit once for a complete file request.
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments;
-
+pub(crate) trait LookupPathServicePort {
     /// The word of what a read is for.
     fn context_word(&self, context: FlowContext) -> NameText<'static>;
     /// Writes the rows of the lookup path of one read: one row per namespace its name is looked up in, nearest first.
@@ -34,10 +26,7 @@ pub(crate) trait LookupPath {
         step: &mut F,
     ) where
         F: FnMut(Position, Integer);
-}
 
-/// Stream the requested facts in syntax order.
-pub(crate) trait WriteLookupPath {
     /// Emit the complete result of one file request.
     fn paths(
         &self,

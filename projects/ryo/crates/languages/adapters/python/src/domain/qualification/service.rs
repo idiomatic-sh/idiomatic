@@ -22,15 +22,6 @@ fn is_builtin(name: NameText<'_>) -> ryo_language::Flag {
 pub(crate) struct QualificationService;
 
 impl Qualification for QualificationService {
-    type Writer<'i, I: ryo_language::Instruments + 'i> = super::types::BuiltinWriter<'i, I>;
-
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::BuiltinWriter { instruments }
-    }
-
     fn builtin_named(&self, name: NameText<'_>) -> Option<Version> {
         if is_builtin(name) == ryo_language::Flag::Lowered {
             return None;
@@ -43,8 +34,27 @@ impl Qualification for QualificationService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::WriteQualification
-    for super::types::BuiltinWriter<'_, I>
+/// The worker's measured projection of the qualification vocabulary.
+#[derive(Clone)]
+pub(super) struct BuiltinWriterService<I, P> {
+    /// Recorder selected at worker construction.
+    instruments: I,
+    /// Vocabulary used for each entry.
+    vocabulary: P,
+}
+
+impl<I: ryo_language::Instruments, P> BuiltinWriterService<I, P> {
+    /// Bind the selected collaborators and recorder for this worker.
+    pub(super) const fn new(instruments: I, vocabulary: P) -> Self {
+        Self {
+            instruments,
+            vocabulary,
+        }
+    }
+}
+
+impl<I: ryo_language::Instruments, P: Qualification> super::interface::BuiltinWriterServicePort
+    for BuiltinWriterService<I, P>
 {
     fn builtin_rows(&self, rows: &mut impl BuiltinRows) {
         let mark = self
@@ -55,7 +65,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteQualification
                 stringify!(BuiltinWriter.builtin_rows)
             )));
         for name in BUILTIN_NAMES {
-            if let Some(since) = QualificationService.builtin_named(*name) {
+            if let Some(since) = self.vocabulary.builtin_named(*name) {
                 rows.write(Builtin { name: *name, since });
             }
         }

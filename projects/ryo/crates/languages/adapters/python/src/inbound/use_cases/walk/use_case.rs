@@ -32,8 +32,7 @@ use crate::domain::standard_library::interface::StandardLibrary as _;
 use crate::domain::standard_library::service::StandardLibraryService;
 use crate::domain::standard_library::types::TargetVersion;
 use crate::domain::standard_library::types::{ModulePath, StandardLibraryMembership};
-use crate::domain::string_annotations::interface::StringAnnotations as _;
-use crate::domain::string_annotations::service::StringAnnotationsService;
+use crate::domain::string_annotations::interface::StringAnnotationsServicePort;
 use crate::domain::string_annotations::types::{FormImports, FormSource};
 use crate::domain::syntax::service::{kind_names, kind_of};
 use crate::domain::syntax::types::Kind;
@@ -140,20 +139,11 @@ impl<P> WalkProviderService<P> {
 }
 
 /// The ports the walk calls, which the edge injects.
-pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, A, E, R> {
+pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, A, E, H, R> {
     /// Interpolation rows for the standard format grammar.
     pub(crate) fstrings: <PythonSemantics as SemanticProvider<I>>::FStrings,
     /// Readers shared by direct and lazy file views.
     pub(crate) direct: PythonWalk<I, R>,
-    /// Binding writer for unkeyed demands.
-    pub(crate) bindings: crate::domain::binding_facts::types::BindingWriter<I>,
-    /// Lexical writer for unkeyed demands.
-    pub(crate) lexical: crate::domain::lexical_facts::types::LexicalWriter<I>,
-    /// Keyed semantic rows bound to the walk.
-    pub(crate) keyed: crate::domain::keyed_rows::service::KeyedRowsService<
-        I,
-        <PythonSemantics as SemanticProvider<I>>::Nodes,
-    >,
     /// Lazy semantic stages selected by the provider.
     pub(crate) builder: <PythonSemantics as SemanticProvider<I>>::Builder,
     /// File-level evaluations writer.
@@ -197,8 +187,7 @@ pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, A, E, R> {
     /// Native file recognition, bound at provider construction.
     pub(crate) language: A,
     /// Classifies type expressions for each batch of string hosts.
-    pub(crate) annotations:
-        StringAnnotationsService<I, <PythonSemantics as SemanticProvider<I>>::Builder>,
+    pub(crate) annotations: H,
     /// The settings the files are read under.
     pub(crate) settings: Settings,
     /// The parser adapter.
@@ -331,8 +320,18 @@ impl WalkScratch for PythonWalkScratch {
     }
 }
 
-impl<S, N, I, B, F, L, A, E, R: FillsServicePort<I>> WalkProviderServicePort
-    for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R>>
+impl<
+    S,
+    N,
+    I,
+    B,
+    F,
+    L,
+    A,
+    E,
+    H: StringAnnotationsServicePort + Send + Sync + 'static,
+    R: FillsServicePort<I>,
+> WalkProviderServicePort for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R>>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
@@ -510,8 +509,20 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, N, I, B, F, L, A, E, R: FillsServicePort<I>, V> WalkUseCase
-    for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R>>, V>
+impl<
+    S,
+    N,
+    I,
+    B,
+    F,
+    L,
+    A,
+    E,
+    H: StringAnnotationsServicePort + Send + Sync + 'static,
+    R: FillsServicePort<I>,
+    V,
+> WalkUseCase
+    for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R>>, V>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
@@ -521,7 +532,7 @@ where
     B: BraceFormatPort,
     F: FormatSyntaxPort,
     L: LiteralExpressionPort,
-    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R>>>,
+    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R>>>,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;
@@ -566,9 +577,6 @@ where
                     buffers: &mut scratch.file.buffers,
                     nodes: &provider.ports.direct.nodes,
                     typed: std::cell::OnceCell::new(),
-                    bindings: &provider.ports.bindings,
-                    lexical: &provider.ports.lexical,
-                    keyed: &provider.ports.keyed,
                     builder: &provider.ports.builder,
                     evaluations: &provider.ports.evaluations,
                     terminals: &provider.ports.terminals,
@@ -660,8 +668,18 @@ pub(crate) fn fixed_names() -> FixedNames {
     )
 }
 
-impl<S, N, I, B, F, L, A, E, R: FillsServicePort<I>>
-    WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R>>
+impl<
+    S,
+    N,
+    I,
+    B,
+    F,
+    L,
+    A,
+    E,
+    H: StringAnnotationsServicePort + Send + Sync + 'static,
+    R: FillsServicePort<I>,
+> WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R>>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
@@ -812,9 +830,6 @@ where
                 usize::try_from(u32::from(segment.first)).unwrap_or(usize::MAX)
             });
         let file = PythonFile {
-            bindings: source.bindings,
-            lexical: source.lexical,
-            keyed: source.keyed,
             builder: source.builder,
             evaluations: source.evaluations,
             terminals: source.terminals,
@@ -995,8 +1010,18 @@ impl<I: Instruments, R: FillsServicePort<I>> PythonWalk<I, R> {
         self
     }
 }
-impl<S, N, I: Instruments, B, F, L, A, E, R: FillsServicePort<I>>
-    WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R>>
+impl<
+    S,
+    N,
+    I: Instruments,
+    B,
+    F,
+    L,
+    A,
+    E,
+    H: StringAnnotationsServicePort + Send + Sync + 'static,
+    R: FillsServicePort<I>,
+> WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R>>
 {
     /// Readers shared by lazy and direct views.
     const fn direct(&self) -> &PythonWalk<I, R> {
@@ -1113,9 +1138,19 @@ impl<I: Instruments, R: FillsServicePort<I>> Fillers for PythonWalk<I, R> {
     }
 }
 
-impl<S, N, I, B, F, L, A, E, R: FillsServicePort<I>>
-    ryo_language::SyntaxRenderer<WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R>>>
-    for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R>>
+impl<
+    S,
+    N,
+    I,
+    B,
+    F,
+    L,
+    A,
+    E,
+    H: StringAnnotationsServicePort + Send + Sync + 'static,
+    R: FillsServicePort<I>,
+> ryo_language::SyntaxRenderer<WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R>>>
+    for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R>>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
@@ -1147,8 +1182,18 @@ where
     }
 }
 
-impl<S, N, I, B, F, L, A, E, R: FillsServicePort<I>> Fillers
-    for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R>>
+impl<
+    S,
+    N,
+    I,
+    B,
+    F,
+    L,
+    A,
+    E,
+    H: StringAnnotationsServicePort + Send + Sync + 'static,
+    R: FillsServicePort<I>,
+> Fillers for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R>>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,

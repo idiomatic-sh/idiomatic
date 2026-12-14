@@ -1,22 +1,29 @@
 //! The `qualified_name` relation of the language: statically resolved dotted names.
 
-use crate::domain::lexical_facts::interface::WriteLexicalFacts as _;
+use crate::domain::lexical_facts::interface::LexicalFactsServicePort;
 use crate::types::IndexedFile;
 
 /// Reads the `qualified_name` rows of one Python file from its syntax tree.
-pub(super) struct QualifiedNameItem<I> {
+pub(super) struct QualifiedNameItem<I, W> {
     /// Recorder selected by the worker.
     instruments: I,
+    /// Whole-file projection.
+    lexical: W,
 }
 
-impl<I> QualifiedNameItem<I> {
+impl<I, W> QualifiedNameItem<I, W> {
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) const fn new(instruments: I, lexical: W) -> Self {
+        Self {
+            instruments,
+            lexical,
+        }
     }
 }
 
-impl<I: ryo_language::Instruments> ryo_language::FillItem for QualifiedNameItem<I> {
+impl<I: ryo_language::Instruments, W: LexicalFactsServicePort> ryo_language::FillItem
+    for QualifiedNameItem<I, W>
+{
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
     type Relation = ryo_language::QualifiedName;
@@ -28,7 +35,7 @@ impl<I: ryo_language::Instruments> ryo_language::FillItem for QualifiedNameItem<
             words: &mut ryo_language::Dictionary<I>,
             rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
         ) {
-            file.lexical.qualified_name_rows(file, words, rows);
+            self.lexical.qualified_name_rows(file, words, rows);
         }
     }
 }

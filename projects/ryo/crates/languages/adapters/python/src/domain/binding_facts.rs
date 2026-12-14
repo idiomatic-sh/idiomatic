@@ -2,9 +2,9 @@
 //! evaluation order (binding events, reads, uses and shadows), written from the model's flow part.
 
 pub(crate) mod constants;
+pub(crate) mod factory;
 pub(crate) mod interface;
-pub(crate) mod service;
-pub(crate) mod types;
+mod service;
 
 #[cfg(test)]
 mod service_test;

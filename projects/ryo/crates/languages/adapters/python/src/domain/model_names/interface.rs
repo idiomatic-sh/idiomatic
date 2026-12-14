@@ -7,13 +7,6 @@ use ryo_language::{Dictionary, NameText, Symbol};
 
 /// The `model_names` concept interface.
 pub(crate) trait ModelNames: InternNames + FindName {
-    /// Ordered word batches tied to the requesting worker.
-    type Batch<'i, I: ryo_language::Instruments + 'i>: BatchNames;
-    /// Bind the worker kit for one batch of fixed names.
-    fn batch<'i, I>(&self, instruments: &'i I) -> Self::Batch<'i, I>
-    where
-        I: ryo_language::Instruments;
-
     /// The text of the name `code`; none for the code of no name and for the unknown names of a wildcard import.
     #[must_use = "returns a value that should be used by the caller"]
     fn text_of<'a>(&self, table: &'a NameTable, code: NameCode) -> Option<NameText<'a>>;
@@ -57,7 +50,7 @@ pub(crate) trait ModelNames: InternNames + FindName {
 }
 
 /// Resolve a complete vocabulary for a projection in declaration order.
-pub(crate) trait BatchNames {
+pub(crate) trait NameBatchServicePort {
     /// Preserve dictionary insertion order, duplicates and the empty symbol.
     fn fixed_words<const N: usize>(
         &self,

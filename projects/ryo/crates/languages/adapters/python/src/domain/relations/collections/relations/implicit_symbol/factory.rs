@@ -1,8 +1,9 @@
 //! Construct the worker's `implicit_symbol` reader.
 
 /// Bind the caller's inputs for the worker's lifetime.
-pub(crate) fn new<I>(
+pub(crate) fn new<I, W>(
     instruments: I,
+    lexical: W,
 ) -> impl for<'a> ryo_language::FillItem<
     Instruments = I,
     Relation = ryo_language::ImplicitSymbol,
@@ -12,6 +13,7 @@ pub(crate) fn new<I>(
 + 'static
 where
     I: ryo_language::Instruments,
+    W: crate::domain::lexical_facts::interface::LexicalFactsServicePort + Send + Sync + 'static,
 {
-    super::item::ImplicitSymbolItem::new(instruments)
+    super::item::ImplicitSymbolItem::new(instruments, lexical)
 }

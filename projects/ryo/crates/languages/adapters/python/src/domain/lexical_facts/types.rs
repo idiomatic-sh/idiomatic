@@ -44,15 +44,10 @@ pub(crate) struct CatalogName {
     pub minor: ryo_language::Integer,
 }
 
-/// Whole-file lexical relations selected at link time.
-#[derive(Debug)]
-pub(crate) struct LexicalWriter<I> {
-    /// Measuring kit supplied by the provider.
-    pub(crate) instruments: I,
-}
-
 /// Project the versioned catalog into implicit symbols for one module.
-pub(crate) struct ImplicitBuiltins<'a, R, I> {
+pub(crate) struct ImplicitBuiltins<'a, R, I, N> {
+    /// Vocabulary for interned catalog names.
+    pub(crate) names: &'a N,
     /// The file's top-level scope.
     pub(crate) scope: ryo_language::NodeId,
     /// File requesting the inventory.
@@ -65,4 +60,13 @@ pub(crate) struct ImplicitBuiltins<'a, R, I> {
     pub(crate) held: &'a mut crate::domain::model_names::types::FixedWords,
     /// The actual implicit symbol output.
     pub(crate) rows: &'a mut R,
+}
+
+/// Resolution work required by the current demand.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ResolutionSource {
+    /// Use the whole-file model.
+    Built,
+    /// Resolve just the requested name.
+    Single,
 }

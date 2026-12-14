@@ -1,7 +1,5 @@
 //! Link or register this provider with caller-supplied dependencies.
 
-use crate::domain::binding_facts::interface::BindingFacts as _;
-use crate::domain::lexical_facts::interface::LexicalFacts as _;
 use crate::domain::literal_facts::service::LiteralWriter;
 use crate::domain::model_declarations::interface::ModelDeclarations;
 use crate::domain::model_declarations::service::ModelDeclarationsService;
@@ -152,95 +150,176 @@ where
     }
 }
 
+/// Select lexical projections for both the relation readers and typing forms.
+pub(crate) fn lexical_facts(
+    nodes: impl crate::domain::node::interface::NodeServicePort + Clone + Send + Sync + 'static,
+    instruments: impl Instruments,
+) -> impl crate::domain::lexical_facts::interface::LexicalFactsServicePort + Clone + Send + Sync + 'static
+{
+    crate::domain::lexical_facts::factory::new(
+        ModelLexicalService,
+        ModelNamesService,
+        nodes,
+        ryo_language::CellsService,
+        ModelResolutionService,
+        crate::domain::lexical_facts::interface::Vocabulary {
+            batch: crate::domain::model_names::factory::new(ModelNamesService, instruments.clone()),
+            origins: crate::domain::unresolved_names::factory::new(
+                crate::domain::unresolved_names::service::UnresolvedNamesService,
+                instruments.clone(),
+            ),
+            builtins: crate::domain::qualification::factory::new(
+                crate::domain::qualification::service::QualificationService,
+                instruments.clone(),
+            ),
+        },
+        instruments,
+    )
+}
+
+/// Share the same lexical and binding choices between whole-file and keyed reads.
+fn semantic_rows(
+    nodes: impl crate::domain::node::interface::NodeServicePort + Copy + Send + Sync + 'static,
+    instruments: impl Instruments,
+) -> (
+    impl crate::domain::lexical_facts::interface::LexicalFactsServicePort
+    + Clone
+    + Send
+    + Sync
+    + 'static,
+    impl crate::domain::binding_facts::interface::BindingFactsServicePort
+    + Clone
+    + Send
+    + Sync
+    + 'static,
+    impl crate::domain::keyed_rows::interface::KeyedRowsServicePort + Clone + Send + Sync + 'static,
+) {
+    let lexical = lexical_facts(nodes, instruments.clone());
+    let lookup = crate::domain::lookup_path::factory::new(
+        ModelLexicalService,
+        ModelNamesService,
+        lexical.clone(),
+        ModelDeclarationsService,
+        ModelDefinitionsService,
+        instruments.clone(),
+    );
+    let bindings = crate::domain::binding_facts::factory::new(
+        ModelLexicalService,
+        ModelNamesService,
+        lexical.clone(),
+        lookup.clone(),
+        instruments.clone(),
+    );
+    let keyed = crate::domain::keyed_rows::factory::new(
+        nodes,
+        lexical.clone(),
+        bindings.clone(),
+        lookup,
+        ModelNamesService,
+        crate::domain::model_view::service::ModelViewService,
+        instruments,
+    );
+    (lexical, bindings, keyed)
+}
+
 /// Bind every catalog reader once to the worker's instruments and projections.
 pub(crate) fn relation_readers<I>(
-    instruments: I,
+    kit: I,
     nodes: <PythonSemantics as SemanticProvider<I>>::Nodes,
     literals: <PythonSemantics as SemanticProvider<I>>::Literals,
 ) -> impl RelationReadersServicePort<I>
 where
     I: Instruments,
 {
+    let (lexical, bindings, keyed) = semantic_rows(nodes, kit.clone());
     Readers {
-        binding_event: relations::binding_event::factory::new(instruments.clone()),
-        binding_resolution: relations::binding_resolution::factory::new(instruments.clone()),
-        binding_use: relations::binding_use::factory::new(instruments.clone()),
-        annotation_evaluation: relations::annotation_evaluation::factory::new(instruments.clone()),
-        compiler_feature: relations::compiler_feature::factory::new(instruments.clone()),
-        defines: relations::defines::factory::new(instruments.clone()),
-        embedded_expression: relations::embedded_expression::factory::new(instruments.clone()),
-        function_terminal: relations::function_terminal::factory::new(instruments.clone()),
-        implicit_symbol: relations::implicit_symbol::factory::new(instruments.clone()),
-        language_target: relations::language_target::factory::new(instruments.clone()),
-        qualified_name: relations::qualified_name::factory::new(instruments.clone()),
-        source_location: relations::source_location::factory::new(instruments.clone(), nodes),
-        syntax_error: relations::syntax_error::factory::new(instruments.clone()),
-        binding_read: relations::binding_read::factory::new(instruments.clone()),
-        binding_shadow: relations::binding_shadow::factory::new(instruments.clone()),
-        constant_key: relations::constant_key::factory::new(instruments.clone()),
-        expression_shape: relations::expression_shape::factory::new(instruments.clone()),
-        expression_type: relations::expression_type::factory::new(instruments.clone()),
-        function: relations::function::factory::new(instruments.clone()),
-        inherits: relations::inherits::factory::new(instruments.clone()),
-        lookup_scope: relations::lookup_scope::factory::new(instruments.clone()),
-        reference: relations::reference::factory::new(instruments.clone()),
-        resolves: relations::resolves::factory::new(instruments.clone()),
-        scope: relations::scope::factory::new(instruments.clone()),
+        binding_event: relations::binding_event::factory::new(kit.clone(), bindings.clone()),
+        binding_resolution: relations::binding_resolution::factory::new(
+            kit.clone(),
+            bindings.clone(),
+        ),
+        binding_use: relations::binding_use::factory::new(kit.clone(), bindings.clone()),
+        annotation_evaluation: relations::annotation_evaluation::factory::new(kit.clone()),
+        compiler_feature: relations::compiler_feature::factory::new(kit.clone()),
+        defines: relations::defines::factory::new(kit.clone(), lexical.clone()),
+        embedded_expression: relations::embedded_expression::factory::new(kit.clone()),
+        function_terminal: relations::function_terminal::factory::new(kit.clone()),
+        implicit_symbol: relations::implicit_symbol::factory::new(kit.clone(), lexical.clone()),
+        language_target: relations::language_target::factory::new(kit.clone()),
+        qualified_name: relations::qualified_name::factory::new(kit.clone(), lexical.clone()),
+        source_location: relations::source_location::factory::new(kit.clone(), nodes),
+        syntax_error: relations::syntax_error::factory::new(kit.clone()),
+        binding_read: relations::binding_read::factory::new(
+            kit.clone(),
+            bindings.clone(),
+            keyed.clone(),
+        ),
+        binding_shadow: relations::binding_shadow::factory::new(
+            kit.clone(),
+            bindings.clone(),
+            keyed.clone(),
+        ),
+        constant_key: relations::constant_key::factory::new(kit.clone()),
+        expression_shape: relations::expression_shape::factory::new(kit.clone()),
+        expression_type: relations::expression_type::factory::new(kit.clone()),
+        function: relations::function::factory::new(kit.clone()),
+        inherits: relations::inherits::factory::new(kit.clone()),
+        lookup_scope: relations::lookup_scope::factory::new(kit.clone(), bindings, keyed.clone()),
+        reference: relations::reference::factory::new(kit.clone(), lexical.clone(), keyed.clone()),
+        resolves: relations::resolves::factory::new(kit.clone(), lexical.clone(), keyed.clone()),
+        scope: relations::scope::factory::new(kit.clone(), lexical, keyed),
         token_link: relations::token_link::factory::new(
-            instruments.clone(),
+            kit.clone(),
             nodes,
             ModelNamesService,
             crate::domain::token_links::service::TokenLinksService,
         ),
-        annotates: relations::annotates::factory::new(instruments.clone(), nodes),
-        assigns: relations::assigns::factory::new(instruments.clone(), nodes),
-        static_call: relations::static_call::factory::new(instruments.clone(), nodes),
-        bytes_literal: relations::bytes_literal::factory::new(
-            instruments.clone(),
-            literals.clone(),
-        ),
+        annotates: relations::annotates::factory::new(kit.clone(), nodes),
+        assigns: relations::assigns::factory::new(kit.clone(), nodes),
+        static_call: relations::static_call::factory::new(kit.clone(), nodes),
+        bytes_literal: relations::bytes_literal::factory::new(kit.clone(), literals.clone()),
         call_argument: relations::call_argument::factory::new(
-            instruments.clone(),
-            CallArgumentWriter::new(nodes, instruments.clone()),
+            kit.clone(),
+            CallArgumentWriter::new(nodes, kit.clone()),
         ),
-        comment: relations::comment::factory::new(instruments.clone(), nodes),
+        comment: relations::comment::factory::new(kit.clone(), nodes),
         decorates: relations::decorates::factory::new(
-            instruments.clone(),
+            kit.clone(),
             nodes,
-            CallArgumentWriter::new(nodes, instruments.clone()),
+            CallArgumentWriter::new(nodes, kit.clone()),
         ),
-        identifier: relations::identifier::factory::new(instruments.clone(), nodes),
+        identifier: relations::identifier::factory::new(kit.clone(), nodes),
         interpolated_string_literal: relations::interpolated_string_literal::factory::new(
-            instruments.clone(),
+            kit.clone(),
             literals.clone(),
         ),
         literal_properties: relations::literal_properties::factory::new(
-            instruments.clone(),
+            kit.clone(),
             literals.clone(),
         ),
         numeric_literal: relations::numeric_literal::factory::new(
-            instruments.clone(),
-            NumericLiteralWriter::new(nodes, instruments.clone()),
+            kit.clone(),
+            NumericLiteralWriter::new(nodes, kit.clone()),
         ),
         parameter: relations::parameter::factory::new(
-            instruments.clone(),
+            kit.clone(),
             nodes,
-            CallArgumentWriter::new(nodes, instruments.clone()),
+            CallArgumentWriter::new(nodes, kit.clone()),
         ),
         standard_library_import: relations::standard_library_import::factory::new(
-            instruments.clone(),
+            kit.clone(),
             StandardImportWriter::new(
                 nodes,
-                instruments.clone(),
-                CallArgumentWriter::new(nodes, instruments.clone()),
+                kit.clone(),
+                CallArgumentWriter::new(nodes, kit.clone()),
             ),
         ),
         static_import: relations::static_import::factory::new(
-            instruments.clone(),
+            kit.clone(),
             nodes,
-            CallArgumentWriter::new(nodes, instruments.clone()),
+            CallArgumentWriter::new(nodes, kit.clone()),
         ),
-        string_literal: relations::string_literal::factory::new(instruments, literals),
+        string_literal: relations::string_literal::factory::new(kit, literals),
     }
 }
 
@@ -259,6 +338,10 @@ pub(crate) fn worker_ports<I, A>(
     impl crate::outbound::literal_expression::interface::LiteralExpressionPort,
     A,
     impl crate::domain::fact_notes::interface::FactNotesServicePort,
+    impl crate::domain::string_annotations::interface::StringAnnotationsServicePort
+    + Send
+    + Sync
+    + 'static,
     impl FillsServicePort<I>,
 >
 where
@@ -273,14 +356,6 @@ where
             instruments.clone(),
         ),
         direct: direct_walk(instruments.clone(), nodes),
-        bindings: crate::domain::binding_facts::service::BindingFactsService
-            .writer(instruments.clone()),
-        keyed: crate::domain::keyed_rows::service::KeyedRowsService::new(
-            nodes,
-            instruments.clone(),
-        ),
-        lexical: crate::domain::lexical_facts::service::LexicalFactsService
-            .writer(instruments.clone()),
         evaluations:
             crate::domain::annotation_evaluation::service::AnnotationEvaluationService::new(
                 nodes,
@@ -312,8 +387,11 @@ where
             ),
             instruments.clone(),
         ),
-        annotations: crate::domain::string_annotations::service::StringAnnotationsService::new(
+        annotations: crate::domain::string_annotations::factory::new(
             builder.clone(),
+            ModelLexicalService,
+            lexical_facts(nodes, instruments.clone()),
+            crate::domain::semantic_syntax::service::SemanticSyntaxService,
             instruments.clone(),
         ),
         builder,

@@ -8,7 +8,7 @@ use ryo_language::{
 };
 
 /// The `keyed_rows` concept interface.
-pub(crate) trait KeyedRows {
+pub(crate) trait KeyedRowsServicePort {
     /// Writes the row of the scope `key` names: one read of the scope's column.
     fn scope_rows_of<V>(&self, file: &mut V, key: CellWord, rows: &mut impl Rows<ScopeRow>)
     where

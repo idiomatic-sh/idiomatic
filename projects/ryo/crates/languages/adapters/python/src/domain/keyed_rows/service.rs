@@ -3,26 +3,20 @@
 //! reads, or less, and looks the key up there: none walks the file's nodes, its reads or its shadows. A row is built by the
 //! function that builds it for the whole relation, so the rows of every key together are the whole relation's rows.
 
-use super::interface::KeyedRows;
-use crate::domain::binding_facts::interface::BindingFacts as _;
-use crate::domain::binding_facts::service::BindingFactsService;
-use crate::domain::lexical_facts::interface::LexicalFacts as _;
-use crate::domain::lexical_facts::service::LexicalFactsService;
-use crate::domain::lookup_path::interface::LookupPath as _;
-use crate::domain::lookup_path::service::LookupPathService;
+use super::interface::KeyedRowsServicePort;
+use crate::domain::binding_facts::interface::BindingFactsServicePort;
+use crate::domain::lexical_facts::interface::LexicalFactsServicePort;
+use crate::domain::lookup_path::interface::LookupPathServicePort;
 use crate::domain::model_flow::interface::FlowIndex as _;
-use crate::domain::model_names::interface::FindName as _;
-use crate::domain::model_names::service::ModelNamesService;
-use crate::domain::model_resolution::interface::ResolveName as _;
-use crate::domain::model_resolution::service::ModelResolutionService;
+use crate::domain::model_names::interface::FindName;
+use crate::domain::model_view::interface::ModelView;
 use crate::domain::node::interface::NodeServicePort;
 
 use crate::domain::model_view::types::QualifiedPath;
 
 use crate::domain::model_names::types::DottedText;
 
-use crate::domain::model_view::interface::{ModelView as _, SemanticsAccess};
-use crate::domain::model_view::service::ModelViewService;
+use crate::domain::model_view::interface::SemanticsAccess;
 use crate::domain::model_view::types::{ModelPart, ModelRead};
 
 use ryo_language::{
@@ -45,19 +39,54 @@ fn key_text(
     }
 }
 
-/// The `keyed_rows` concept's implementation.
-#[derive(Clone, Debug)]
-pub(crate) struct KeyedRowsService<I, G> {
-    /// Syntax node access selected by the provider.
+/// Worker-bound keyed rows.
+#[derive(Clone)]
+pub(super) struct KeyedRowsService<I, G, P, B, T, F, M> {
+    /// Translate parser positions to file positions.
     nodes: G,
-    /// Worker kit selected by the provider.
+    /// Project lexical rows and source positions.
+    facts: P,
+    /// Project binding reads and shadows.
+    bindings: B,
+    /// Traverse the namespaces visible to each read.
+    lookup: T,
+    /// Look up file names and their vocabulary.
+    names: F,
+    /// Request the model parts needed for this operation.
+    view: M,
+    /// Recorder selected by the provider.
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments, G: NodeServicePort> KeyedRowsService<I, G> {
-    /// Bind all keyed operations once at composition.
-    pub(crate) const fn new(nodes: G, instruments: I) -> Self {
-        Self { nodes, instruments }
+impl<
+    I: ryo_language::Instruments,
+    G: NodeServicePort,
+    P: LexicalFactsServicePort,
+    B: BindingFactsServicePort,
+    T: LookupPathServicePort,
+    F: FindName,
+    M: ModelView,
+> KeyedRowsService<I, G, P, B, T, F, M>
+{
+    /// Bind the selected collaborators and recorder for this worker.
+    pub(super) const fn new(
+        nodes: G,
+        facts: P,
+        bindings: B,
+        lookup: T,
+        names: F,
+        view: M,
+        instruments: I,
+    ) -> Self {
+        Self {
+            nodes,
+            facts,
+            bindings,
+            lookup,
+            names,
+            view,
+            instruments,
+        }
     }
 
     /// The node of the file's own tree a key cell names, by its place; none for a cell that names no node of it. The relations
@@ -69,11 +98,20 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> KeyedRowsService<I, G> {
     ) -> Option<Position> {
         self.nodes
             .keyed_place(read.file, read.tree, key)
-            .filter(|at| *at < LexicalFactsService.own_count(read))
+            .filter(|at| *at < self.facts.own_count(read))
     }
 }
 
-impl<I: ryo_language::Instruments, G: NodeServicePort> KeyedRows for KeyedRowsService<I, G> {
+impl<
+    I: ryo_language::Instruments,
+    G: NodeServicePort,
+    P: LexicalFactsServicePort,
+    B: BindingFactsServicePort,
+    T: LookupPathServicePort,
+    F: FindName,
+    M: ModelView,
+> KeyedRowsServicePort for KeyedRowsService<I, G, P, B, T, F, M>
+{
     fn scope_rows_of<V>(&self, file: &mut V, key: CellWord, rows: &mut impl Rows<ScopeRow>)
     where
         V: SemanticsAccess,
@@ -85,10 +123,10 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> KeyedRows for KeyedRowsSe
                 stringify!(::),
                 stringify!(KeyedRowsService.scope_rows_of)
             )));
-        let read = ModelViewService.read(file, ModelPart::Lexical);
+        let read = self.view.read(file, ModelPart::Lexical);
         if let Some(row) = self
             .own_place(read, key)
-            .and_then(|at| LexicalFactsService.scope_row(read, at))
+            .and_then(|at| self.facts.scope_row(read, at))
         {
             rows.write(row);
         }
@@ -111,11 +149,11 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> KeyedRows for KeyedRowsSe
                 stringify!(::),
                 stringify!(KeyedRowsService.reference_rows_of)
             )));
-        let read = ModelViewService.read(file, ModelPart::Lexical);
+        let read = self.view.read(file, ModelPart::Lexical);
         if let Some(at) = self.own_place(read, key) {
             let mut known = read.model.words.borrow_mut();
             let mut path = QualifiedPath(std::mem::take(&mut known.path.0));
-            if let Some(row) = LexicalFactsService.reference_row(read, words, &mut path, at) {
+            if let Some(row) = self.facts.reference_row(read, words, &mut path, at) {
                 rows.write(row);
             }
             known.path = DottedText(path.0);
@@ -139,21 +177,16 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> KeyedRows for KeyedRowsSe
                 stringify!(::),
                 stringify!(KeyedRowsService.resolves_rows_of)
             )));
-        let read = ModelViewService.read(file, ModelPart::Lexical);
+        let read = self.view.read(file, ModelPart::Lexical);
         if let Some(at) = self.own_place(read, key) {
             let mut known = read.model.words.borrow_mut();
-            let resolved = |name| {
-                ModelResolutionService.resolve(
-                    &read.model.definitions,
-                    &read.model.lexical,
-                    read.tree,
-                    at,
-                    name,
-                )
-            };
-            if let Some(row) =
-                LexicalFactsService.resolves_row(read, words, &mut known, at, resolved)
-            {
+            if let Some(row) = self.facts.resolves_row(
+                read,
+                words,
+                &mut known,
+                at,
+                crate::domain::lexical_facts::types::ResolutionSource::Single,
+            ) {
                 rows.write(row);
             }
         }
@@ -176,16 +209,16 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> KeyedRows for KeyedRowsSe
                 stringify!(::),
                 stringify!(KeyedRowsService.binding_read_rows_of)
             )));
-        if let Some(read) = BindingFactsService.flow_read(file, ModelPart::ReadsByName, rows)
-            && let Some(name) = key_text(words, key)
-                .and_then(|text| ModelNamesService.find(&read.model.names, text))
+        if let Some(read) = self.bindings.flow_read(file, ModelPart::ReadsByName, rows)
+            && let Some(name) =
+                key_text(words, key).and_then(|text| self.names.find(&read.model.names, text))
         {
             let mut known = read.model.words.borrow_mut();
             for at in read.model.flow.reads_of(name) {
                 let Some(each) = read.model.flow.reads.get(usize::from(at)) else {
                     continue;
                 };
-                let row = BindingFactsService.read_row(read, words, &mut known, each);
+                let row = self.bindings.read_row(read, words, &mut known, each);
                 // A word that is no text of these words reads as the empty text: only a row that holds the key is the key's.
                 if u64::from(u32::from(row.name)) == u64::from(key) {
                     rows.write(row);
@@ -211,13 +244,15 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> KeyedRows for KeyedRowsSe
                 stringify!(::),
                 stringify!(KeyedRowsService.binding_shadow_rows_of)
             )));
-        if let Some(read) = BindingFactsService.flow_read(file, ModelPart::ShadowsByBinding, rows)
+        if let Some(read) = self
+            .bindings
+            .flow_read(file, ModelPart::ShadowsByBinding, rows)
             && let Some(binding) = self.nodes.keyed_place(read.file, read.tree, key)
         {
             let mut known = read.model.words.borrow_mut();
             for at in read.model.flow.shadows_of(binding) {
                 if let Some(each) = read.model.flow.shadows.get(usize::from(at)) {
-                    rows.write(BindingFactsService.shadow_row(read, words, &mut known, each));
+                    rows.write(self.bindings.shadow_row(read, words, &mut known, each));
                 }
             }
         }
@@ -240,13 +275,13 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> KeyedRows for KeyedRowsSe
                 stringify!(::),
                 stringify!(KeyedRowsService.lookup_scope_rows_of)
             )));
-        if let Some(read) = BindingFactsService.flow_read(file, ModelPart::ReadsByNode, rows)
+        if let Some(read) = self.bindings.flow_read(file, ModelPart::ReadsByNode, rows)
             && let Some(reference) = self.nodes.keyed_place(read.file, read.tree, key)
         {
             let mut known = read.model.words.borrow_mut();
             for at in read.model.flow.references_of(reference) {
                 if let Some(each) = read.model.flow.reads.get(usize::from(at)) {
-                    LookupPathService.path_rows(read, words, &mut known, each, rows);
+                    self.lookup.path_rows(read, words, &mut known, each, rows);
                 }
             }
         }

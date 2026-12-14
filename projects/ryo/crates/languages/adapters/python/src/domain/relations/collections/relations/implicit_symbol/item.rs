@@ -1,22 +1,29 @@
 //! Emit the enumerated potential implicit-name catalog once per physical module.
 
-use crate::domain::lexical_facts::interface::WriteLexicalFacts as _;
+use crate::domain::lexical_facts::interface::LexicalFactsServicePort;
 use crate::types::IndexedFile;
 
 /// Enumerated Python implicit-name providers; entries are potential origins, not live values.
-pub(super) struct ImplicitSymbolItem<I> {
+pub(super) struct ImplicitSymbolItem<I, W> {
     /// Recorder selected by the worker.
     instruments: I,
+    /// Whole-file projection.
+    lexical: W,
 }
 
-impl<I> ImplicitSymbolItem<I> {
+impl<I, W> ImplicitSymbolItem<I, W> {
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) const fn new(instruments: I, lexical: W) -> Self {
+        Self {
+            instruments,
+            lexical,
+        }
     }
 }
 
-impl<I: ryo_language::Instruments> ryo_language::FillItem for ImplicitSymbolItem<I> {
+impl<I: ryo_language::Instruments, W: LexicalFactsServicePort> ryo_language::FillItem
+    for ImplicitSymbolItem<I, W>
+{
     type Instruments = I;
     type File<'f> = IndexedFile<'f, I>;
     type Relation = ryo_language::ImplicitSymbol;
@@ -28,7 +35,7 @@ impl<I: ryo_language::Instruments> ryo_language::FillItem for ImplicitSymbolItem
             words: &mut ryo_language::Dictionary<I>,
             rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
         ) {
-            file.lexical.implicit_symbol_rows(file, words, rows);
+            self.lexical.implicit_symbol_rows(file, words, rows);
         }
     }
 }

@@ -216,9 +216,6 @@ fn check_class_refusal(relation: Relation, reason: &str) {
             visits = visits.saturating_add(1);
             let target = view.model.target;
             let mut file = PythonFile {
-                bindings: &walk.ports.bindings,
-                lexical: &walk.ports.lexical,
-                keyed: &walk.ports.keyed,
                 renderer: &walk.ports.renderer,
                 builder: &walk.ports.builder,
                 indentation: &walk.ports.indentation,

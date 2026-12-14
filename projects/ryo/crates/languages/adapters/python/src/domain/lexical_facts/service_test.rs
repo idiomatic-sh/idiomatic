@@ -1,8 +1,6 @@
 //! Unit tests for the `lexical_facts` service.
 
-use super::interface::LexicalFacts as _;
-use super::interface::WriteLexicalFacts as _;
-use super::service::LexicalFactsService;
+use super::interface::LexicalFactsServicePort as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
 use ryo_language::{FileId, Missing, ReportText, Rows, ScopeRow};
@@ -49,9 +47,11 @@ fn subject(source: Input) -> usize {
     let mut count = 0_usize;
     viewed(&mut fixture, source, FileId::from(0_u32), &mut |view| {
         let mut sink = ScopeSink::default();
-        LexicalFactsService
-            .writer(crate::fixtures::contract::QuietKit)
-            .scope_rows(view, &mut sink);
+        crate::factory::lexical_facts(
+            crate::domain::node::service::NodeService,
+            crate::fixtures::contract::QuietKit,
+        )
+        .scope_rows(view, &mut sink);
         count = sink.0.len();
     });
     count
@@ -60,4 +60,35 @@ fn subject(source: Input) -> usize {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// A builtin and an unresolved expression exercise both vocabulary projections.
+#[test]
+fn qualified_names_use_the_worker_recorder() {
+    use crate::domain::relations::collections::relations::fixtures::contract::{self, Source};
+    use crate::fixtures::contracts::probe;
+    use crate::fixtures::relations;
+    use ryo_language::QualifiedName;
+
+    for name in [
+        "ryo_python::domain::lexical_facts::service::LexicalWriter.qualified_name_rows",
+        "ryo_python::domain::model_names::service::NameBatch.fixed_words",
+        "ryo_python::domain::unresolved_names::service::OriginSymbols.unknown_path",
+    ] {
+        let point = ryo_replay::PointProbe::new(name);
+        let reader = probe(point.worker(), point.storage());
+        let source = Source::Fixture(
+            &[(
+                "input.py",
+                include_str!("../../../tests/fixtures/relations/qualified_name/input.py"),
+            )],
+            relations::named("qualified_name"),
+        );
+        let count = contract::check(source, |path, text| {
+            point
+                .verify_once(|| reader.reading::<QualifiedName>(path, text))
+                .expect("one worker call per qualified-name projection")
+        });
+        assert_eq!(count, 2);
+    }
 }

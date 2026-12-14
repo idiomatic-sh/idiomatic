@@ -25,21 +25,32 @@ const fn reason_code(reason: Unresolved) -> UnknownReason {
 pub(crate) struct UnresolvedNamesService;
 
 impl UnresolvedNames for UnresolvedNamesService {
-    type Origins<'i, I: ryo_language::Instruments + 'i> = super::types::OriginSymbols<'i, I>;
-    fn origins<'i, I>(&self, instruments: &'i I) -> Self::Origins<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::OriginSymbols { instruments }
-    }
-
     fn unknown(&self, reason: Unresolved) -> Symbol {
         TermsService.unknown_symbol(reason_code(reason))
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::UnresolvedOrigins
-    for super::types::OriginSymbols<'_, I>
+/// The worker's measured projection of the unresolved names vocabulary.
+#[derive(Clone)]
+pub(super) struct OriginSymbolsService<I, P> {
+    /// Recorder selected at worker construction.
+    instruments: I,
+    /// Vocabulary used for each entry.
+    vocabulary: P,
+}
+
+impl<I: ryo_language::Instruments, P> OriginSymbolsService<I, P> {
+    /// Bind the selected collaborators and recorder for this worker.
+    pub(super) const fn new(instruments: I, vocabulary: P) -> Self {
+        Self {
+            instruments,
+            vocabulary,
+        }
+    }
+}
+
+impl<I: ryo_language::Instruments, P: UnresolvedNames> super::interface::OriginSymbolsServicePort
+    for OriginSymbolsService<I, P>
 {
     fn unknown_path(&self) -> Symbol {
         self.instruments.measure_leaf(
@@ -48,7 +59,7 @@ impl<I: ryo_language::Instruments> super::interface::UnresolvedOrigins
                 stringify!(::),
                 stringify!(OriginSymbols.unknown_path)
             )),
-            || UnresolvedNamesService.unknown(Unresolved::QualifiedOrigin),
+            || self.vocabulary.unknown(Unresolved::QualifiedOrigin),
         )
     }
 }
