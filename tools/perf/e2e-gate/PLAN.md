@@ -27,6 +27,16 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Scaffold the bound parser call in every walk · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [dc7e69a5a](https://github.com/idiomatic-sh/idiomatic/commit/dc7e69a5a) on [#955](https://github.com/idiomatic-sh/idiomatic/pull/955). Contract 0.8.21, language 0.5.48 and language-crate 0.4.39 now bind the syntax reader to the parser, writer and scratch before passing the single file request. The old reference example passed all three to read. No application code changed. |
+| Local | TM 0.1.7 validated the three definitions from scratch. A fresh provider generated the typed reader construction and propagated parse failure before tree publication and visitation. Rerendering all six designs preserved all 20 edited factories. Opus review kept scratch selection explicit and removed a parser scratch constraint from the fill implementation. |
+| Limits | Rust’s shared reader trait checks the operation signature. The template supplies the pattern and leaves model projection to the provider. No claim of TM data-flow verification. |
+| Workspace | TM found 9,063 violations (0 net cleared since #955, 6,188 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 0 findings and added 0. Suppressions moved from 32 to 32. |
+| Remote | [#955 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49394538144) is pending. [#951](https://github.com/idiomatic-sh/idiomatic/actions/runs/49382411559/job/151984575257) failed the Django scheduler spread thread CPU gate, signature checks and public consumer checks (3,351 findings in each feature configuration). |
+
 ### Build operator buffers from the worker’s store · 2026-12-14
 
 | Evidence | Result |
