@@ -474,7 +474,10 @@ fn validated_batches_append_in_order_and_a_failed_read_preserves_prior_rows() {
     let accepted = LanguagePortService::new(Languages(vec![success]), Recorder::default());
     let rejected = LanguagePortService::new(Languages(vec![failure]), Recorder::default());
     let failing = LanguagePortService::new(
-        Languages(vec![conn("gamma", ReplyMode::FailManifest("after writing"))]),
+        Languages(vec![conn(
+            "gamma",
+            ReplyMode::FailManifest("after writing"),
+        )]),
         Recorder::default(),
     );
     let mut rows = ProjectFileRows::new();
