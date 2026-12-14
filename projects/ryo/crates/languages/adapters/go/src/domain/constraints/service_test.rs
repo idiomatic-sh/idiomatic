@@ -3,12 +3,17 @@
 use super::interface::ConstraintsServicePort;
 use super::types::{At, Constraint, ConstraintBytes};
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::modfile::types::GoTreeWriter;
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::interface::Output as _;
+use crate::domain::syntax::service::kinds;
 use crate::domain::syntax::service::span_of;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::reading::{position, tree_of, walked};
 use ryo_language::NameText;
+use ryo_language::{Count, Offset, finished, writer};
 
 type Input = (&'static [u8], usize);
 type Value = Constraint;
@@ -66,9 +71,14 @@ fn check(service: &impl ConstraintsServicePort) {
     let table = tree_of(source);
     let tree = walked(&table, source);
     let comment = |index| position(&tree, Kind::Token(Token::Comment), index);
-    let seeded =
-        crate::fixtures::reading::seeded(["go:build", "linux && arm64", "+build", "linux,arm64"]);
-    let [modern, expression, legacy, tags] = seeded.1;
+    let seeded = crate::fixtures::reading::seeded([
+        "go:build",
+        "linux && arm64",
+        "+build",
+        "linux,arm64",
+        "",
+    ]);
+    let [modern, expression, legacy, tags, empty] = seeded.1;
     let mut dictionary = seeded.0;
     let mut scratch = crate::domain::file_view::types::GoFillScratch::default();
     let words = crate::fixtures::reading::words(&mut dictionary, &mut scratch);
@@ -104,5 +114,32 @@ fn check(service: &impl ConstraintsServicePort) {
     assert_eq!(
         service.directive_rows(&tree, &words).collect::<Vec<_>>(),
         [first, second]
+    );
+
+    // The current parser stops before an invalid byte. Supply the full comment span to
+    // exercise the service contract when a syntax reader retains those bytes.
+    let bytes = b"//go:build linux\xff\n";
+    let mut parsed = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut builder = writer(&mut parsed, Count::from(kinds().count()));
+    let mut out = GoTreeWriter {
+        builder: &mut builder,
+    };
+    let start = Offset::from(0_u32);
+    let end = Offset::from(17_u32);
+    out.enter(Kind::Node(Node::File), start);
+    out.token(Kind::Token(Token::Comment), start, end, None);
+    out.leave(Offset::from(18_u32));
+    let invalid = walked(finished(&mut builder), bytes);
+    let at = position(&invalid, Kind::Token(Token::Comment), 0);
+    assert_eq!(service.constraint_at(&invalid, at), Constraint::GoBuild);
+    let undecodable = ryo_language::DirectiveRow {
+        file: invalid.file,
+        span: ryo_language::ByteSpan { start, end },
+        kind: empty,
+        text: empty,
+    };
+    assert_eq!(
+        service.directive_rows(&invalid, &words).collect::<Vec<_>>(),
+        [undecodable]
     );
 }
