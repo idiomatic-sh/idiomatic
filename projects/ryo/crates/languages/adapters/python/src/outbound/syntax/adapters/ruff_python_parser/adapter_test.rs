@@ -92,7 +92,12 @@ fn diff_root(actual_root: &str, dump: &str) -> Option<String> {
 
 /// Count completed whole-file parses at the production measurement point.
 #[derive(Clone, Default)]
-struct ParseLog(Arc<AtomicUsize>);
+struct ParseLog {
+    /// Completed module parses.
+    modules: Arc<AtomicUsize>,
+    /// Completed parser visits.
+    visits: Arc<AtomicUsize>,
+}
 
 impl Instruments for ParseLog {
     type Start = PointName;
@@ -102,10 +107,17 @@ impl Instruments for ParseLog {
     fn leave(&self, start: Self::Start, _counts: &[MeasurementCount]) {
         if start
             == PointName::from(
+                "ryo_python::outbound::syntax::adapters::ruff_python_parser::adapter::SyntaxRuffPythonParserAdapter.read",
+            )
+        {
+            let _previous = self.visits.fetch_add(1, Ordering::Relaxed);
+        }
+        if start
+            == PointName::from(
                 "ryo_python::outbound::syntax::adapters::ruff_python_parser::walk::service::RuffPasses.parse_module",
             )
         {
-            let _previous = self.0.fetch_add(1, Ordering::Relaxed);
+            let _previous = self.modules.fetch_add(1, Ordering::Relaxed);
         }
     }
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
@@ -162,7 +174,7 @@ fn subject(ask: Input) -> Value {
                 "def good():\n    pass\n",
             );
             assert!(parsed.iter().any(|(_, text)| text == "good"));
-            assert_eq!(log.0.load(Ordering::Relaxed), 1);
+            assert_eq!(log.modules.load(Ordering::Relaxed), 1);
             let (recovered, _) = observations(
                 &measured,
                 log.clone(),
@@ -170,7 +182,7 @@ fn subject(ask: Input) -> Value {
                 "x =\ndef kept():\n    pass\n",
             );
             assert!(recovered.iter().any(|(_, text)| text == "kept"));
-            assert_eq!(log.0.load(Ordering::Relaxed), 2);
+            assert_eq!(log.modules.load(Ordering::Relaxed), 2);
             String::new()
         }
         Ask::EmptyRoot => {
@@ -215,6 +227,7 @@ fn subject(ask: Input) -> Value {
 fn succeeds() {
     let adapter = default_parser();
     check(&adapter);
+    check_reader_lifetime();
     assert_eq!(
         ruff_python_ast::PythonVersion::latest(),
         ruff_python_ast::PythonVersion::PY315,
@@ -305,4 +318,64 @@ fn default_parser() -> impl crate::domain::node::interface::ParsedModuleServiceP
         crate::domain::node::factory::new(),
         annotations(QuietKit),
     )
+}
+
+/// The native parse and the visitor share one measurement and one set of buffers.
+fn check_reader_lifetime() {
+    let log = ParseLog::default();
+    let parser = super::factory::new(
+        Settings::default(),
+        log.clone(),
+        crate::factory::node_fields(log.clone()),
+        crate::domain::node::factory::new(),
+        annotations(log.clone()),
+    );
+    observe_reader(&parser, &log);
+}
+
+/// Inspect storage after the native module is released on success and early return.
+fn observe_reader<S>(parser: &S, log: &ParseLog)
+where
+    S: crate::domain::node::interface::ParsedModuleServicePort<ParseLog>,
+{
+    use crate::domain::model_view::types::PythonScratch;
+    use crate::outbound::syntax::fixtures::contract::request;
+    use ryo_language::walk::interface::SyntaxReadServicePort as _;
+    use ryo_language::{Count, FileTreeFactory, FileTrees as _, WalkError, writer};
+    let mut tree = FileTreeFactory::new(log.clone()).empty();
+    let mut scratch = PythonScratch::default();
+    let input = request("types.py", b"value: 'pkg.Type'\n");
+    let kinds = Count::from(crate::domain::syntax::service::kinds().count());
+    let mut sink = writer(&mut tree, kinds);
+    let mut reader = S::Reader::from((parser, &mut sink, &mut scratch));
+    reader.read(&input).expect("annotation");
+    let module = S::parsed(&mut reader).expect("published tree");
+    assert_eq!(module.ast.segments.len(), 1);
+    let capacity = (
+        module.ast.parents.capacity(),
+        module.ast.ends.capacity(),
+        module.ast.segments.capacity(),
+    );
+    assert_eq!(log.visits.load(Ordering::Relaxed), 0);
+    drop(reader);
+    assert_eq!(log.visits.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        (
+            scratch.walk.parents.capacity(),
+            scratch.walk.ends.capacity(),
+            scratch.walk.segments.capacity()
+        ),
+        capacity
+    );
+    assert!(
+        scratch.walk.parents.is_empty()
+            && scratch.walk.ends.is_empty()
+            && scratch.walk.segments.is_empty()
+    );
+    let mut next_sink = writer(&mut tree, kinds);
+    let mut next_reader = S::Reader::from((parser, &mut next_sink, &mut scratch));
+    next_reader.read(&input).expect("reused annotation");
+    assert_eq!(next_reader.read(&input), Err(WalkError::Library));
+    drop(next_reader);
+    assert_eq!(log.visits.load(Ordering::Relaxed), 2);
 }

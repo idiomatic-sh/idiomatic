@@ -33,7 +33,7 @@ impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake {
 /// Borrow one destination and retain the completed module for the visitor.
 pub(crate) struct SyntaxFakeReader<'a, 'tree, I> {
     /// File tree under construction.
-    builder: &'a mut FileTreeWriter<'tree, I>,
+    builder: Option<&'a mut FileTreeWriter<'tree, I>>,
     /// Shared language model.
     scratch: &'a mut PythonScratch,
     /// The module once read.
@@ -55,7 +55,7 @@ impl<'a, 'tree, I>
         ),
     ) -> Self {
         Self {
-            builder,
+            builder: Some(builder),
             scratch,
             ast: None,
         }
@@ -67,7 +67,7 @@ impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
         if self.ast.is_some() {
             return Err(WalkError::Library);
         }
-        let builder = &mut *self.builder;
+        let builder = self.builder.as_deref_mut().ok_or(WalkError::Library)?;
         let bytes: &[u8] = request.source.into();
         let end = Offset::from(u32::try_from(bytes.len()).expect("short source"));
         let start = Offset::from(0_u32);
@@ -82,13 +82,21 @@ impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
             builder.token(kind_bits(Kind::Token(token)), none, start, end);
         }
         builder.leave_node(end);
-        let recovered = std::str::from_utf8(bytes).err().map(|error| {
-            builder.diagnose(
-                Offset::from(u32::try_from(error.valid_up_to()).expect("short source")),
-                end,
-                "invalid UTF-8".into(),
-            );
-            String::from_utf8_lossy(bytes).replace('�', "$")
+        let recovered = std::str::from_utf8(bytes).err().map(|_invalid| {
+            let mut text = String::with_capacity(bytes.len());
+            for chunk in bytes.utf8_chunks() {
+                text.push_str(chunk.valid());
+                if !chunk.invalid().is_empty() {
+                    let from = text.len();
+                    text.extend(std::iter::repeat_n('$', chunk.invalid().len()));
+                    builder.diagnose(
+                        Offset::from(u32::try_from(from).expect("short source")),
+                        Offset::from(u32::try_from(text.len()).expect("short source")),
+                        "invalid UTF-8".into(),
+                    );
+                }
+            }
+            text
         });
         let status = if recovered.is_some() {
             SyntaxCompleteness::Incomplete
@@ -128,7 +136,7 @@ impl<I: Instruments> ParsedModuleServicePort<I> for SyntaxFake {
     fn parsed<'r>(reader: &'r mut Self::Reader<'_, '_>) -> Result<ParsedModule<'r, I>, WalkError> {
         let ast = reader.ast.as_ref().ok_or(WalkError::Library)?;
         Ok(ParsedModule {
-            table: ryo_language::finished(reader.builder),
+            table: ryo_language::finished(reader.builder.take().ok_or(WalkError::Library)?),
             ast,
             model: &mut reader.scratch.model,
             built: Built::default(),

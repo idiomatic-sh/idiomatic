@@ -93,7 +93,7 @@ where
 }
 
 /// Standard file request for parser contract tests.
-fn request<'a>(path: &'a str, source: &'a [u8]) -> ryo_language::WalkRequest<'a> {
+pub(crate) fn request<'a>(path: &'a str, source: &'a [u8]) -> ryo_language::WalkRequest<'a> {
     ryo_language::WalkRequest {
         path: ryo_language::SourcePath::from(path),
         source: ryo_language::ByteSlice::from(source),
@@ -117,7 +117,7 @@ pub(crate) fn check(adapter: &impl ParsedModuleServicePort<crate::fixtures::cont
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }
 
-/// Verify exact spans and stub policy across a malformed UTF-8 comment and two clean files.
+/// Verify exact spans and stub policy while reusing scratch across clean and malformed files.
 fn check_reuse<S>(adapter: &S)
 where
     S: ParsedModuleServicePort<crate::fixtures::contract::QuietKit>,
@@ -144,6 +144,14 @@ where
             AnnotatedDeclarations::Declared,
             Some("#$"),
             &[(1, 2)],
+        ),
+        (
+            "mixed.py",
+            b"#\xef\xbf\xbd\xe2\x82a\xffz",
+            BindingAnnotationTiming::Immediate,
+            AnnotatedDeclarations::Unbound,
+            Some("#\u{fffd}$$a$z"),
+            &[(4, 6), (7, 8)],
         ),
         (
             "c.py",
@@ -176,7 +184,10 @@ where
             assert_eq!(kind_of(parsed.table.kind_of(at)), kind);
             assert_eq!(u32::from(parsed.table.parent_of(at)), 0);
             assert_eq!(u32::from(parsed.table.span_of(at).start), 0);
-            assert_eq!(u32::from(parsed.table.span_of(at).end), 2);
+            assert_eq!(
+                usize::try_from(u32::from(parsed.table.span_of(at).end)),
+                Ok(source.len())
+            );
         }
         assert_eq!(
             parsed
@@ -186,5 +197,6 @@ where
                 .collect::<Vec<_>>(),
             errors
         );
+        assert!(matches!(S::parsed(&mut reader), Err(WalkError::Library)));
     }
 }

@@ -111,7 +111,7 @@ pub(super) struct SyntaxRuffPythonParserReader<'a, 'tree, I: Instruments, N, G, 
     /// Parser configuration selected by the worker.
     worker: &'a SyntaxRuffPythonParserAdapter<I, N, G, H>,
     /// Engine destination for this file.
-    writer: &'a mut FileTreeWriter<'tree, I>,
+    writer: Option<&'a mut FileTreeWriter<'tree, I>>,
     /// Buffers shared with annotation expansion.
     scratch: &'a mut PythonScratch,
     /// Native module after dropping the token streams.
@@ -138,7 +138,7 @@ impl<'a, 'tree, I: Instruments, N, G, H>
     ) -> Self {
         Self {
             worker,
-            writer,
+            writer: Some(writer),
             scratch,
             ast: None,
             built: Built::default(),
@@ -168,6 +168,7 @@ impl<I: Instruments, N: NodeFields, G: NodeServicePort, H: StringAnnotationsServ
         if self.mark.is_some() {
             return Err(WalkError::Library);
         }
+        let writer = self.writer.as_deref_mut().ok_or(WalkError::Library)?;
         let worker = self.worker;
         self.mark = Some(worker.passes.instruments.enter(PointName::from(concat!(
             module_path!(),
@@ -181,12 +182,11 @@ impl<I: Instruments, N: NodeFields, G: NodeServicePort, H: StringAnnotationsServ
         };
         let scratch = &mut *self.scratch;
         let buffers = std::mem::take(&mut scratch.walk);
-        let (ast, returned) =
-            worker
-                .passes
-                .walked(&input, self.writer, buffers, &mut |tree, hosts| {
-                    worker.type_hosts(scratch, &mut self.built, tree, hosts);
-                });
+        let (ast, returned) = worker
+            .passes
+            .walked(&input, writer, buffers, &mut |tree, hosts| {
+                worker.type_hosts(scratch, &mut self.built, tree, hosts);
+            });
         scratch.walk = returned;
         self.ast = Some(ast);
         Ok(())
@@ -202,9 +202,10 @@ where
 {
     fn parsed<'r>(reader: &'r mut Self::Reader<'_, '_>) -> Result<ParsedModule<'r, I>, WalkError> {
         let ast = reader.ast.as_ref().ok_or(WalkError::Library)?;
+        let writer = reader.writer.take().ok_or(WalkError::Library)?;
         let instruments = &reader.worker.passes.instruments;
         let mark = instruments.enter(PointName::from(PythonPoint::WalkFinished));
-        let table = ryo_language::finished(reader.writer);
+        let table = ryo_language::finished(writer);
         instruments.leave(mark, &[]);
         Ok(ParsedModule {
             table,
