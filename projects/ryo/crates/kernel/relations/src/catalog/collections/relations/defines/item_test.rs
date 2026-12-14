@@ -1,7 +1,8 @@
 //! The `defines` relation's cases.
 
+use super::item::Schema;
 use crate::catalog::interface::RelationsItem as _;
-use crate::catalog::types::{Defines, DefinesRow};
+use crate::catalog::types::DefinesRow;
 use crate::cells::types::{FileId, NodeId};
 use crate::terms::types::DeclarationKind;
 use crate::terms::types::Symbol;
@@ -33,6 +34,6 @@ fn a_row_is_7_numbers_in_column_order() {
         CellWord::from(17_u64),
         CellWord::from(81_604_378_647_u64),
     ];
-    let actual = Defines::words(row());
+    let actual = Schema::words(row());
     crate::cases::words(&actual, &expected);
 }

@@ -1,5 +1,8 @@
 //! The `decorates` relation: an attribute of a declaration that carries one, by the path it names and the arguments it passes, in its place.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::Decorates;
+
 /// The declaration of `decorates`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]

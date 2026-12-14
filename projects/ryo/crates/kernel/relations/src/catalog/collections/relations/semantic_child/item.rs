@@ -1,5 +1,8 @@
 //! The `semantic_child` relation: an edge of the syntax tree, ordered under its parent.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::SemanticChild;
+
 /// The declaration of `semantic_child`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]

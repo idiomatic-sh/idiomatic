@@ -1,6 +1,7 @@
 //! Typed storage for one real import membership row.
+use super::item::Schema;
 use crate::catalog::interface::RelationsItem as _;
-use crate::catalog::types::{StandardLibraryImport, StandardLibraryImportRow};
+use crate::catalog::types::StandardLibraryImportRow;
 use crate::cells::types::{FileId, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::CellWord;
@@ -12,7 +13,7 @@ fn an_import_membership_keeps_its_occurrence_target_and_file() {
         CellWord::from(5_u64),
         CellWord::from(7_u64),
     ];
-    let actual = StandardLibraryImport::words(StandardLibraryImportRow {
+    let actual = Schema::words(StandardLibraryImportRow {
         occurrence: NodeId::from(3_u64),
         target: Symbol::from(5_u32),
         file: FileId::from(7_u32),

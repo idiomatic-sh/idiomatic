@@ -1,5 +1,8 @@
 //! The `filesystem_file` relation: one row for each file the run inventories, whatever kind of file it is.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::FilesystemFile;
+
 /// The declaration of `filesystem_file`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]

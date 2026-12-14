@@ -1,7 +1,8 @@
 //! The `source_dependency` relation's cases.
 
+use super::item::Schema;
 use crate::catalog::interface::RelationsItem as _;
-use crate::catalog::types::{SourceDependency, SourceDependencyRow};
+use crate::catalog::types::SourceDependencyRow;
 use crate::cells::types::FileId;
 use crate::terms::types::Symbol;
 use ryo_table::{ByteSpan, CellWord, Offset};
@@ -26,6 +27,6 @@ fn a_row_is_4_numbers_in_column_order() {
         CellWord::from(30_064_771_083_u64),
         CellWord::from(13_u64),
     ];
-    let actual = SourceDependency::words(row());
+    let actual = Schema::words(row());
     crate::cases::words(&actual, &expected);
 }

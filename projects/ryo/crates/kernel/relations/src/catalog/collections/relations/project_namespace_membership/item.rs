@@ -1,5 +1,8 @@
 //! Observed project entry kinds for the dotted prefixes of an absolute import.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::ProjectNamespaceMembership;
+
 #[macro_export]
 #[doc(hidden)]
 macro_rules! project_namespace_membership {

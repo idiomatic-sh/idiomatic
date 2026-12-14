@@ -1,5 +1,8 @@
 //! The parse outcome of one regular-expression pattern carried by a source element.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::PatternParse;
+
 /// The declaration of `pattern-parse`.
 #[macro_export]
 #[doc(hidden)]

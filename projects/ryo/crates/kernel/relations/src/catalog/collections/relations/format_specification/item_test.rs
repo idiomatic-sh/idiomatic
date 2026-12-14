@@ -1,6 +1,7 @@
 //! The twelve named columns preserve their declared order.
+use super::item::Schema;
 use crate::catalog::interface::RelationsItem as _;
-use crate::catalog::types::{FormatSpecification, FormatSpecificationRow};
+use crate::catalog::types::FormatSpecificationRow;
 use crate::cells::types::{FileId, Integer, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::{ByteSpan, CellWord, Offset};
@@ -21,7 +22,7 @@ fn row_codec_preserves_field_ancestry_and_origin() {
         CellWord::from(10_u64),
         CellWord::from(38_654_705_674_u64),
     ];
-    let actual = FormatSpecification::words(FormatSpecificationRow {
+    let actual = Schema::words(FormatSpecificationRow {
         id: NodeId::from(1_u64),
         ordinal: Integer::from(2_i64),
         parent_ordinal: Integer::from(-1_i64),

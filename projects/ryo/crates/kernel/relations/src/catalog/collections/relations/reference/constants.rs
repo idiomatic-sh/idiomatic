@@ -1,6 +1,8 @@
 //! Rule-language spellings of this relation and its columns.
 
+use super::item::Schema;
 use crate::catalog::constants;
+use crate::catalog::interface::RelationsItem;
 use crate::catalog::types::NameRef;
 use crate::catalog::types::ReferenceColumn;
 
@@ -8,7 +10,7 @@ use crate::catalog::types::ReferenceColumn;
 pub(crate) const NAME: NameRef<'static> = constants::REFERENCE;
 
 /// The spelling of one typed column.
-pub(crate) const fn column_name(column: ReferenceColumn) -> NameRef<'static> {
+pub(crate) const fn column_name(column: <Schema as RelationsItem>::Column) -> NameRef<'static> {
     match column {
         ReferenceColumn::Occurrence => constants::OCCURRENCE,
         ReferenceColumn::Owner => constants::OWNER,

@@ -1,7 +1,8 @@
 //! The `mapping` relation's cases.
 
+use super::item::Schema;
 use crate::catalog::interface::RelationsItem as _;
-use crate::catalog::types::{Mapping, MappingRow};
+use crate::catalog::types::MappingRow;
 use crate::cells::types::{FileId, Integer, NodeId};
 use crate::terms::types::MappingKind;
 use ryo_table::CellWord;
@@ -25,6 +26,6 @@ fn a_row_is_5_numbers_in_column_order() {
         CellWord::from(11_u64),
         CellWord::from(13_u64),
     ];
-    let actual = Mapping::words(row());
+    let actual = Schema::words(row());
     crate::cases::words(&actual, &expected);
 }

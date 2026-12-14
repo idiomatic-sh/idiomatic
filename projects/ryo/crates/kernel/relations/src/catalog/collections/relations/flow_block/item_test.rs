@@ -1,6 +1,7 @@
 //! Typed item contract for `flow-block`.
+use super::item::Schema;
 use crate::catalog::interface::RelationsItem as _;
-use crate::catalog::types::{FlowBlock, FlowBlockRow};
+use crate::catalog::types::FlowBlockRow;
 
 use crate::cells::types::{FileId, Flag, Integer};
 use ryo_table::CellWord;
@@ -14,7 +15,7 @@ fn flow_block_preserves_typed_columns() {
         CellWord::from(1_u64),
         CellWord::from(5_u64),
     ];
-    let actual = FlowBlock::words(FlowBlockRow {
+    let actual = Schema::words(FlowBlockRow {
         block: Integer::from(1_i64),
         reachable: Flag::Raised,
         live: Flag::Raised,

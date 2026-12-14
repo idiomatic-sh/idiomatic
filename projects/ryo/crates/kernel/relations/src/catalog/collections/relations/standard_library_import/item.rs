@@ -1,5 +1,8 @@
 //! An imported module whose absolute root belongs to the selected language release's standard library.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::StandardLibraryImport;
+
 /// Declare one real import occurrence with its absolute imported path.
 #[macro_export]
 #[doc(hidden)]

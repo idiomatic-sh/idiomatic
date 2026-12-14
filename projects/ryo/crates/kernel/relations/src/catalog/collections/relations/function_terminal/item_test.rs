@@ -1,6 +1,7 @@
 //! Function outcome rows retain the definition node and its source location.
+use super::item::Schema;
 use crate::catalog::interface::RelationsItem as _;
-use crate::catalog::types::{FunctionTerminal, FunctionTerminalRow};
+use crate::catalog::types::FunctionTerminalRow;
 use crate::cells::types::{FileId, NodeId};
 use ryo_table::{ByteSpan, CellWord, Offset};
 
@@ -12,7 +13,7 @@ fn terminal_outcome_row_retains_identity() {
         CellWord::from(7_u64),
         CellWord::from(47_244_640_269_u64),
     ];
-    let actual = FunctionTerminal::words(FunctionTerminalRow {
+    let actual = Schema::words(FunctionTerminalRow {
         id: NodeId::from(3_u64),
         outcome: crate::terms::types::Symbol::from(17_u32),
         file: FileId::from(7_u32),

@@ -1,6 +1,7 @@
 //! Independent distinct cells guard the public binding fact layout.
+use super::item::Schema;
 use crate::catalog::interface::RelationsItem as _;
-use crate::catalog::types::{BindingRead, BindingReadRow};
+use crate::catalog::types::BindingReadRow;
 use crate::cells::types::{FileId, Integer, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::{ByteSpan, CellWord, Offset};
@@ -19,7 +20,7 @@ fn distinct_identities_and_state_preserve_their_columns() {
         CellWord::from(15_u64),
         CellWord::from(47_244_640_269_u64),
     ];
-    let actual = BindingRead::words(BindingReadRow {
+    let actual = Schema::words(BindingReadRow {
         reference: NodeId::from(3_u64),
         name: Symbol::from(5_u32),
         scope: NodeId::from(7_u64),

@@ -1,5 +1,8 @@
 //! Canonical numeric payloads retain the original occurrence and source interval.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::NumericLiteral;
+
 /// Declare parser-decoded numeric literals without constraining integer precision to row words.
 #[macro_export]
 #[doc(hidden)]

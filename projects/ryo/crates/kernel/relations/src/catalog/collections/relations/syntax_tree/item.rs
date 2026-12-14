@@ -1,5 +1,8 @@
 //! The `syntax_tree` relation: a node or a token of the syntax tree, whitespace and comments included.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::SyntaxTree;
+
 /// The declaration of `syntax_tree`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]

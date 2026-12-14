@@ -299,17 +299,7 @@ each_relation!(catalog_types);
 
 /// Membership witness supplied by an admitted item.
 #[derive(Clone, Copy, Debug)]
-pub struct CatalogMembership(());
-
-/// Issue the sealed witness only for the catalog's declared member types.
-macro_rules! admissions {
-    ($( $group:ident { $( $item:ident $module:ident $row:ident $column:ident ; )* } )*) => {
-        $($( impl From<[crate::catalog::types::$item; 0]> for CatalogMembership {
-            fn from(_: [crate::catalog::types::$item; 0]) -> Self { Self(()) }
-        } )*)*
-    };
-}
-each_relation!(admissions);
+pub struct CatalogMembership(pub(super) ());
 
 /// Capabilities that a language may elect to provide.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

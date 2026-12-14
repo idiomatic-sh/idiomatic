@@ -1,6 +1,8 @@
 //! Rule-language spellings of this relation and its columns.
 
+use super::item::Schema;
 use crate::catalog::constants;
+use crate::catalog::interface::RelationsItem;
 use crate::catalog::types::SyntaxTreeColumn;
 use crate::catalog::types::{NameRef, wrap_name_ref};
 
@@ -8,7 +10,7 @@ use crate::catalog::types::{NameRef, wrap_name_ref};
 pub(crate) const NAME: NameRef<'static> = wrap_name_ref("syntax-tree");
 
 /// The spelling of one typed column.
-pub(crate) const fn column_name(column: SyntaxTreeColumn) -> NameRef<'static> {
+pub(crate) const fn column_name(column: <Schema as RelationsItem>::Column) -> NameRef<'static> {
     match column {
         SyntaxTreeColumn::Id => constants::ID,
         SyntaxTreeColumn::Kind => constants::KIND,

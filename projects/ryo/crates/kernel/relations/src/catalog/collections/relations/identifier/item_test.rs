@@ -1,6 +1,7 @@
 //! Distinct values guard the inherited identifier row layout.
+use super::item::Schema;
 use crate::catalog::interface::RelationsItem as _;
-use crate::catalog::types::{Identifier, IdentifierRow};
+use crate::catalog::types::IdentifierRow;
 use crate::{
     cells::types::{FileId, NodeId},
     terms::types::Symbol,
@@ -15,7 +16,7 @@ fn canonical_identifier_keeps_original_byte_span() {
         CellWord::from(7_u64),
         CellWord::from(47_244_640_269_u64),
     ];
-    let actual = Identifier::words(IdentifierRow {
+    let actual = Schema::words(IdentifierRow {
         id: NodeId::from(3_u64),
         name: Symbol::from(5_u32),
         file: FileId::from(7_u32),

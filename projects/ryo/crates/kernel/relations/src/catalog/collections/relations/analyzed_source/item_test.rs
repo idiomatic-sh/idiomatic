@@ -1,7 +1,8 @@
 //! The `analyzed_source` relation's cases.
 
+use super::item::Schema;
 use crate::catalog::interface::RelationsItem as _;
-use crate::catalog::types::{AnalyzedSource, AnalyzedSourceRow};
+use crate::catalog::types::AnalyzedSourceRow;
 use crate::cells::types::FileId;
 use ryo_table::CellWord;
 
@@ -14,6 +15,6 @@ fn row() -> AnalyzedSourceRow {
 #[test]
 fn a_row_is_1_numbers_in_column_order() {
     let expected = [CellWord::from(3_u64)];
-    let actual = AnalyzedSource::words(row());
+    let actual = Schema::words(row());
     crate::cases::words(&actual, &expected);
 }

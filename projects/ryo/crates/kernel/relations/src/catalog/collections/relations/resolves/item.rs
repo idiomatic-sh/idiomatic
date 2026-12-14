@@ -1,5 +1,8 @@
 //! The `resolves` relation: a name occurrence, with the declaration or import that binds it in the file.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::Resolves;
+
 /// The declaration of `resolves`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]

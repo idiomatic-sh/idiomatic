@@ -1,5 +1,8 @@
 //! The `filesystem_read_failure` relation: primary inventoried paths the input edge could not read.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::FilesystemReadFailure;
+
 /// The declaration of `filesystem_read_failure`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]

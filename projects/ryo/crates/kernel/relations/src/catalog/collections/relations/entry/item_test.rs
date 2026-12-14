@@ -1,7 +1,8 @@
 //! The `entry` relation's cases.
 
+use super::item::Schema;
 use crate::catalog::interface::RelationsItem as _;
-use crate::catalog::types::{Entry, EntryRow};
+use crate::catalog::types::EntryRow;
 use crate::cells::types::{FileId, Flag, Integer, NodeId};
 use crate::terms::types::Symbol;
 use crate::terms::types::ValueKind;
@@ -47,6 +48,6 @@ fn a_row_is_14_numbers_in_column_order() {
         CellWord::from(41_u64),
         CellWord::from(16_u64),
     ];
-    let actual = Entry::words(row());
+    let actual = Schema::words(row());
     crate::cases::words(&actual, &expected);
 }

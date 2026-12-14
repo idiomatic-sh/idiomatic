@@ -1,5 +1,8 @@
 //! Collision-safe classes of structurally equal parsed expressions.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::ExpressionShape;
+
 /// Declare structural identity without exposing hashes or parser-library types.
 #[macro_export]
 #[doc(hidden)]

@@ -1,6 +1,7 @@
 //! Every embedded-expression column has an independently chosen value.
+use super::item::Schema;
 use crate::catalog::interface::RelationsItem as _;
-use crate::catalog::types::{EmbeddedExpression, EmbeddedExpressionRow};
+use crate::catalog::types::EmbeddedExpressionRow;
 use crate::cells::types::{FileId, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::{ByteSpan, CellWord, Offset};
@@ -16,7 +17,7 @@ fn embedded_provenance_row_layout() {
         CellWord::from(13_u64),
         CellWord::from(73_014_444_051_u64),
     ];
-    let actual = EmbeddedExpression::words(EmbeddedExpressionRow {
+    let actual = Schema::words(EmbeddedExpressionRow {
         root: NodeId::from(3_u64),
         host: NodeId::from(5_u64),
         context: Symbol::from(7_u32),

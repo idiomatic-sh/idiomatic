@@ -1,5 +1,8 @@
 //! A decoded format string's grammar outcome and consumption summary.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::FormatParse;
+
 /// The declaration of `format-parse`.
 #[macro_export]
 #[doc(hidden)]

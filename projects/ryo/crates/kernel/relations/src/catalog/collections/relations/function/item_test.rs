@@ -1,7 +1,8 @@
 //! The `function` relation's cases.
 
+use super::item::Schema;
 use crate::catalog::interface::RelationsItem as _;
-use crate::catalog::types::{Function, FunctionRow};
+use crate::catalog::types::FunctionRow;
 use crate::cells::types::{FileId, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::{ByteSpan, CellWord, Offset};
@@ -26,6 +27,6 @@ fn a_row_is_4_numbers_in_column_order() {
         CellWord::from(7_u64),
         CellWord::from(47_244_640_271_u64),
     ];
-    let actual = Function::words(row());
+    let actual = Schema::words(row());
     crate::cases::words(&actual, &expected);
 }

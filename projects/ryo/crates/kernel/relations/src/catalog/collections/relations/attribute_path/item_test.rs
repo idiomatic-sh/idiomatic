@@ -1,6 +1,7 @@
 //! Distinct values guard the attribute-path row layout.
+use super::item::Schema;
 use crate::catalog::interface::RelationsItem as _;
-use crate::catalog::types::{AttributePath, AttributePathRow};
+use crate::catalog::types::AttributePathRow;
 use crate::{
     cells::types::{FileId, NodeId},
     terms::types::Symbol,
@@ -15,7 +16,7 @@ fn attribute_path_keeps_its_columns() {
         CellWord::from(7_u64),
         CellWord::from(47_244_640_269_u64),
     ];
-    let actual = AttributePath::words(AttributePathRow {
+    let actual = Schema::words(AttributePathRow {
         id: NodeId::from(3_u64),
         name: Symbol::from(5_u32),
         file: FileId::from(7_u32),

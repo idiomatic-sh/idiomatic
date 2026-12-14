@@ -1,5 +1,8 @@
 //! Explicit provenance for an embedded expression, independent of macros.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::EmbeddedExpression;
+
 /// Declare embedded-expression provenance and source mapping.
 #[macro_export]
 #[doc(hidden)]

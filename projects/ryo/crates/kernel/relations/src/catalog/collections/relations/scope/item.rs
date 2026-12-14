@@ -1,6 +1,9 @@
 //! The `scope` relation: every scope of a file with the scope that directly encloses it. The module of a file is a scope too, and the
 //! one that encloses itself: of the scopes of a file, exactly one has its own node for its parent.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::Scope;
+
 /// The declaration of `scope`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]

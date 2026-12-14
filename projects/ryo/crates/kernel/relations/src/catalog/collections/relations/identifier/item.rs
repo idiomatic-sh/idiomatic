@@ -1,5 +1,8 @@
 //! A canonical identifier occurrence retains its original source extent.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::Identifier;
+
 /// Declare lexical identity separately from source tokens and resolved names.
 #[macro_export]
 #[doc(hidden)]

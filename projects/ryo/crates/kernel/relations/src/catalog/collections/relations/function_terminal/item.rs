@@ -1,5 +1,8 @@
 //! Terminal behavior of function bodies.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::FunctionTerminal;
+
 #[macro_export]
 #[doc(hidden)]
 macro_rules! function_terminal {

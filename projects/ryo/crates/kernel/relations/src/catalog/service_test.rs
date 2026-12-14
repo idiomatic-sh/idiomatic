@@ -165,14 +165,16 @@ fn node_table_relations() {
 #[test]
 fn every_typed_column_has_the_same_dispatch_ordinal() {
     use crate::catalog::collections::relations::interface::ErasedColumns;
+    use crate::catalog::interface::ColumnOrdinal;
     fn check<I>(tag: fn(I::Column) -> crate::catalog::types::Column)
     where
         I: ErasedColumns,
+        I::Column: ColumnOrdinal,
         crate::catalog::types::CatalogMembership: From<[I; 0]>,
     {
         assert_eq!(I::COLUMNS.len(), I::columns().len());
         for &column in I::columns() {
-            let index = usize::try_from(u32::from(I::ordinal(column))).expect("column index");
+            let index = usize::try_from(u32::from(column.ordinal())).expect("column index");
             assert_eq!(I::COLUMNS.get(index), Some(&tag(column)));
         }
     }

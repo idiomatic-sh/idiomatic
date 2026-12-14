@@ -1,7 +1,8 @@
 //! The `syntax_child` relation's cases.
 
+use super::item::Schema;
 use crate::catalog::interface::RelationsItem as _;
-use crate::catalog::types::{SyntaxChild, SyntaxChildRow};
+use crate::catalog::types::SyntaxChildRow;
 use crate::cells::types::{FileId, Integer, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::CellWord;
@@ -25,6 +26,6 @@ fn a_row_is_5_numbers_in_column_order() {
         CellWord::from(11_u64),
         CellWord::from(13_u64),
     ];
-    let actual = SyntaxChild::words(row());
+    let actual = Schema::words(row());
     crate::cases::words(&actual, &expected);
 }

@@ -1,5 +1,8 @@
 //! One element of a parsed regular-expression pattern.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::PatternSyntax;
+
 /// The declaration of `pattern-syntax`.
 #[macro_export]
 #[doc(hidden)]

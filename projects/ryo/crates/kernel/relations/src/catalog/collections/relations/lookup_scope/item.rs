@@ -1,5 +1,8 @@
 //! For each read or deletion of a name, the namespaces in which the name is looked up, nearest first.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::LookupScope;
+
 /// Declare the reusable static lookup-path fact.
 #[macro_export]
 #[doc(hidden)]

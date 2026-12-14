@@ -1,7 +1,8 @@
 //! The `directive` relation's cases.
 
+use super::item::Schema;
 use crate::catalog::interface::RelationsItem as _;
-use crate::catalog::types::{Directive, DirectiveRow};
+use crate::catalog::types::DirectiveRow;
 use crate::cells::types::FileId;
 use crate::terms::types::Symbol;
 use ryo_table::{ByteSpan, CellWord, Offset};
@@ -26,6 +27,6 @@ fn a_row_is_4_numbers_in_column_order() {
         CellWord::from(5_u64),
         CellWord::from(9_u64),
     ];
-    let actual = Directive::words(row());
+    let actual = Schema::words(row());
     crate::cases::words(&actual, &expected);
 }

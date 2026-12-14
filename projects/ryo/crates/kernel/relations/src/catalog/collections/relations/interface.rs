@@ -10,6 +10,4 @@ where
 {
     /// One-based position of the column whose values are unique under the declared form.
     const UNIQUE_ORDINAL: Option<core::num::NonZeroU32>;
-    /// The column’s zero-based position in its declared schema.
-    fn ordinal(column: Self::Column) -> ryo_table::ColumnNumber;
 }

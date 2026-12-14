@@ -1,6 +1,8 @@
 //! Rule-language spellings of this relation and its columns.
 
+use super::item::Schema;
 use crate::catalog::constants;
+use crate::catalog::interface::RelationsItem;
 use crate::catalog::types::ImplBlockColumn;
 use crate::catalog::types::{NameRef, wrap_name_ref};
 
@@ -8,7 +10,7 @@ use crate::catalog::types::{NameRef, wrap_name_ref};
 pub(crate) const NAME: NameRef<'static> = wrap_name_ref("impl-block");
 
 /// The spelling of one typed column.
-pub(crate) const fn column_name(column: ImplBlockColumn) -> NameRef<'static> {
+pub(crate) const fn column_name(column: <Schema as RelationsItem>::Column) -> NameRef<'static> {
     match column {
         ImplBlockColumn::Id => constants::ID,
         ImplBlockColumn::SelfType => wrap_name_ref("self-type"),

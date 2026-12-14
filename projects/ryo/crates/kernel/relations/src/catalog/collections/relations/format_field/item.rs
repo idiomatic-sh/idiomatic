@@ -1,5 +1,8 @@
 //! One conversion and its argument consumption in a parsed format string.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::FormatField;
+
 /// The declaration of `format-field`.
 #[macro_export]
 #[doc(hidden)]

@@ -1,5 +1,8 @@
 //! For each read or deletion and each namespace on its lookup path, the event in effect there in schedule order.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::BindingResolution;
+
 /// Declare the reusable static resolution fact.
 #[macro_export]
 #[doc(hidden)]

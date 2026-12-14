@@ -1,5 +1,8 @@
 //! The `impl_block` relation: an inherent or trait implementation block, with its self type and kind (`"inherent"` or `"trait"`).
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::ImplBlock;
+
 /// The declaration of `impl_block`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]

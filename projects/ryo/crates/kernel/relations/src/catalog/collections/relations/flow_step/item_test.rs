@@ -1,6 +1,7 @@
 //! Typed item contract for `flow-step`.
+use super::item::Schema;
 use crate::catalog::interface::RelationsItem as _;
-use crate::catalog::types::{FlowStep, FlowStepRow};
+use crate::catalog::types::FlowStepRow;
 
 use crate::cells::types::{FileId, Integer, NodeId};
 use crate::terms::types::Symbol;
@@ -15,7 +16,7 @@ fn flow_step_preserves_typed_columns() {
         CellWord::from(4_u64),
         CellWord::from(5_u64),
     ];
-    let actual = FlowStep::words(FlowStepRow {
+    let actual = Schema::words(FlowStepRow {
         block: Integer::from(1_i64),
         ordinal: Integer::from(2_i64),
         step_kind: Symbol::from(3_u32),

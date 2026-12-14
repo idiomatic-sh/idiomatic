@@ -1,5 +1,8 @@
 //! The basic blocks of the control flow graphs of a file's functions.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::FlowBlock;
+
 /// The declaration of `flow-block`.
 #[macro_export]
 #[doc(hidden)]

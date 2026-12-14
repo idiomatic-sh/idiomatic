@@ -1,5 +1,8 @@
 //! Decoded byte-string literals, independent of their source spelling.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::BytesLiteral;
+
 /// The declaration of `bytes-literal`.
 #[macro_export]
 #[doc(hidden)]

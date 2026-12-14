@@ -1,5 +1,8 @@
 //! Static reference classification; definite absence, possible absence and unsupported knowledge are distinct.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::BindingRead;
+
 /// Declare the reusable static binding fact.
 #[macro_export]
 #[doc(hidden)]

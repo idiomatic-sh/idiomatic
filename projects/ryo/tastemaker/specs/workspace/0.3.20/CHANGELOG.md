@@ -1,3 +1,7 @@
+## 0.3.20
+
+Enforce a single public catalog contract for the row generator. Require bound operations in the collection as in all other production code.
+
 ## 0.3.19
 
 Distinguish ordinary lowercase verbs in comments from language names in code, strings and marked examples.

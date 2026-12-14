@@ -1,6 +1,9 @@
 //! The `prose` relation: the text a reader of a document reads, in runs: a paragraph, an item of a list, the title of a heading, a cell of
 //! a table, with its inline markup joined and its code and raw markup masked.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::Prose;
+
 /// The declaration of `prose`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]

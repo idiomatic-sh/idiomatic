@@ -1,7 +1,8 @@
 //! The `impl_block` relation's cases.
 
+use super::item::Schema;
 use crate::catalog::interface::RelationsItem as _;
-use crate::catalog::types::{ImplBlock, ImplBlockRow};
+use crate::catalog::types::ImplBlockRow;
 use crate::{
     cells::types::{FileId, NodeId},
     terms::types::Symbol,
@@ -30,6 +31,6 @@ fn a_row_is_5_numbers_in_column_order() {
         CellWord::from(9_u64),
         CellWord::from(47_244_640_271_u64),
     ];
-    let actual = ImplBlock::words(row());
+    let actual = Schema::words(row());
     crate::cases::words(&actual, &expected);
 }

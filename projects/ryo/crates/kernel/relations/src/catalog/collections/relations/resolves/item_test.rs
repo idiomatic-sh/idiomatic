@@ -1,7 +1,8 @@
 //! The `resolves` relation's cases.
 
+use super::item::Schema;
 use crate::catalog::interface::RelationsItem as _;
-use crate::catalog::types::{Resolves, ResolvesRow};
+use crate::catalog::types::ResolvesRow;
 use crate::cells::types::{FileId, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::{ByteSpan, CellWord, Offset};
@@ -30,6 +31,6 @@ fn a_row_is_6_numbers_in_column_order() {
         CellWord::from(13_u64),
         CellWord::from(73_014_444_051_u64),
     ];
-    let actual = Resolves::words(row());
+    let actual = Schema::words(row());
     crate::cases::words(&actual, &expected);
 }

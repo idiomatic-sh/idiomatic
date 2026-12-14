@@ -1,6 +1,7 @@
 //! Expression classifications preserve resolution and source identity.
+use super::item::Schema;
 use crate::catalog::interface::RelationsItem as _;
-use crate::catalog::types::{ExpressionType, ExpressionTypeRow};
+use crate::catalog::types::ExpressionTypeRow;
 use crate::cells::types::{FileId, NodeId};
 use ryo_table::{ByteSpan, CellWord, Offset};
 
@@ -13,7 +14,7 @@ fn expression_type_row_retains_resolution_and_type() {
         CellWord::from(7_u64),
         CellWord::from(47_244_640_269_u64),
     ];
-    let actual = ExpressionType::words(ExpressionTypeRow {
+    let actual = Schema::words(ExpressionTypeRow {
         id: NodeId::from(3_u64),
         resolution: crate::terms::types::Symbol::from(17_u32),
         type_: crate::terms::types::Symbol::from(23_u32),

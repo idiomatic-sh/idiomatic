@@ -1,5 +1,8 @@
 //! The `function` relation: one row for each function declaration of a file.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::Function;
+
 /// The declaration of `function`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]

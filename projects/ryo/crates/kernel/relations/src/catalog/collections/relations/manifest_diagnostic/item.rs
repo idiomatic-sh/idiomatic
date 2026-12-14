@@ -1,5 +1,8 @@
 //! Diagnostics of manifest syntax and metadata schemas, independent of any lint rule.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::ManifestDiagnostic;
+
 /// Typed manifest diagnostic declaration.
 #[macro_export]
 #[doc(hidden)]

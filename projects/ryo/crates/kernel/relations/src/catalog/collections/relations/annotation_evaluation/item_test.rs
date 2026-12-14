@@ -1,6 +1,7 @@
 //! A row of the shared relation keeps its file, element, annotation and the two words beside them.
+use super::item::Schema;
 use crate::catalog::interface::RelationsItem as _;
-use crate::catalog::types::{AnnotationEvaluation, AnnotationEvaluationRow};
+use crate::catalog::types::AnnotationEvaluationRow;
 use crate::cells::types::{FileId, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::CellWord;
@@ -14,7 +15,7 @@ fn a_row_holds_its_element_annotation_and_words_beside_its_file() {
         CellWord::from(23_u64),
         CellWord::from(7_u64),
     ];
-    let actual = AnnotationEvaluation::words(AnnotationEvaluationRow {
+    let actual = Schema::words(AnnotationEvaluationRow {
         id: NodeId::from(3_u64),
         root: NodeId::from(1_u64),
         evaluation: Symbol::from(19_u32),

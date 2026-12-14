@@ -1,5 +1,8 @@
 //! The basic block each element of a file's functions is evaluated in.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::FlowMember;
+
 /// The declaration of `flow-member`.
 #[macro_export]
 #[doc(hidden)]

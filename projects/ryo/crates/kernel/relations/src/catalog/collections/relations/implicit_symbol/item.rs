@@ -1,5 +1,8 @@
 //! Potential implicit names of a language execution environment; file identity binds the provider catalog.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::ImplicitSymbol;
+
 /// Declare the reusable builtin catalog relation.
 #[macro_export]
 #[doc(hidden)]

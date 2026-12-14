@@ -1,5 +1,8 @@
 //! When a language evaluates the expression of an annotation, computed by a language provider.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::AnnotationEvaluation;
+
 /// Declare the shared row without interpreting the words a language answers with.
 #[macro_export]
 #[doc(hidden)]

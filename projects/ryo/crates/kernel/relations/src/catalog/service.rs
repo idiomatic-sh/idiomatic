@@ -2,6 +2,7 @@
 
 use crate::catalog::collections::relations::interface::ErasedColumns as _;
 use crate::catalog::interface::Catalog;
+use crate::catalog::interface::ColumnOrdinal as _;
 use crate::catalog::interface::RelationsItem;
 use crate::catalog::types::{
     Column, ColumnKeyness, ColumnLookup, Expansions, FactForm, NameRef, NodeExtent, Relation,
@@ -90,7 +91,7 @@ macro_rules! catalog {
                 let index = usize::from(crate::catalog::interface::Catalog::number_of(self, relation));
                 let Some(key) = UNIQUE.get(index).copied().flatten() else { return ColumnKeyness::Plain; };
                 let ordinal = match column {
-                    $($( Column::$item(typed) => crate::catalog::types::$item::ordinal(typed), )*)*
+                    $($( Column::$item(typed) => typed.ordinal(), )*)*
                 };
                 let unique = key.get() == u32::from(ordinal) + 1;
                 if unique { ColumnKeyness::Key } else { ColumnKeyness::Plain }
@@ -236,3 +237,13 @@ impl<C: Catalog, I: instrumentation::Instruments> ResolveCatalog for CatalogRead
         self.catalog.host_kind(kind)
     }
 }
+
+/// Issue the sealed witness only for the catalog's declared member types.
+macro_rules! admissions {
+    ($( $group:ident { $( $item:ident $module:ident $row:ident $column:ident ; )* } )*) => {
+        $($( impl From<[crate::catalog::types::$item; 0]> for crate::catalog::types::CatalogMembership {
+            fn from(_: [crate::catalog::types::$item; 0]) -> Self { Self(()) }
+        } )*)*
+    };
+}
+each_relation!(admissions);

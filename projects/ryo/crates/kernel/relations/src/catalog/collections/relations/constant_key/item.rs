@@ -1,5 +1,8 @@
 //! Supported parser-derived constant-expression equivalence classes.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::ConstantKey;
+
 /// The declaration of `constant-key`.
 #[macro_export]
 #[doc(hidden)]

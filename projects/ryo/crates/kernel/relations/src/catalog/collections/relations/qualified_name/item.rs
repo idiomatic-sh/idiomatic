@@ -1,5 +1,8 @@
 //! Proven lexical origins of expressions, independent of lint policy.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::QualifiedName;
+
 /// Declare canonical provenance and numeric language-version components.
 #[macro_export]
 #[doc(hidden)]

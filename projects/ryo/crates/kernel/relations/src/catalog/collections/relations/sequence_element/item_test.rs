@@ -1,7 +1,8 @@
 //! The `sequence_element` relation's cases.
 
+use super::item::Schema;
 use crate::catalog::interface::RelationsItem as _;
-use crate::catalog::types::{SequenceElement, SequenceElementRow};
+use crate::catalog::types::SequenceElementRow;
 use crate::cells::types::{FileId, Flag, Integer, NodeId};
 use crate::terms::types::Symbol;
 use crate::terms::types::ValueKind;
@@ -45,6 +46,6 @@ fn a_row_is_13_numbers_in_column_order() {
         CellWord::from(41_u64),
         CellWord::from(16_u64),
     ];
-    let actual = SequenceElement::words(row());
+    let actual = Schema::words(row());
     crate::cases::words(&actual, &expected);
 }

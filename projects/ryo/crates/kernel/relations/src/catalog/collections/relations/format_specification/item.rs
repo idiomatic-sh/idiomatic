@@ -1,5 +1,8 @@
 //! Standard formatting syntax observations, independent of a value's custom __format__.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::FormatSpecification;
+
 /// The format-specification declaration.
 #[macro_export]
 #[doc(hidden)]

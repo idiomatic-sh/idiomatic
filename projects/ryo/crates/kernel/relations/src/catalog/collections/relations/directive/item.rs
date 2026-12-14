@@ -1,6 +1,9 @@
 //! The `directive` relation: an instruction to the build tool that is written in a source file, by its kind and its text as the tool
 //! reads it.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::Directive;
+
 /// The declaration of `directive`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]

@@ -1,5 +1,8 @@
 //! The `static_import` relation: a name an import brings into scope.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::StaticImport;
+
 /// The declaration of `static_import`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]

@@ -1,7 +1,8 @@
 //! The `parameter` relation's cases.
 
+use super::item::Schema;
 use crate::catalog::interface::RelationsItem as _;
-use crate::catalog::types::{Parameter, ParameterRow};
+use crate::catalog::types::ParameterRow;
 use crate::cells::types::{FileId, Integer, NodeId};
 use crate::terms::types::ParameterKind;
 use crate::terms::types::Symbol;
@@ -35,6 +36,6 @@ fn a_row_is_8_numbers_in_column_order() {
         CellWord::from(19_u64),
         CellWord::from(98_784_247_835_u64),
     ];
-    let actual = Parameter::words(row());
+    let actual = Schema::words(row());
     crate::cases::words(&actual, &expected);
 }

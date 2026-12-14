@@ -1,5 +1,8 @@
 //! The `syntax_error` relation: a diagnostic of the parser, kept beside the recovered tree.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::SyntaxError;
+
 /// The declaration of `syntax_error`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]

@@ -1,5 +1,8 @@
 //! Explicit compiler-language modes computed by a language provider.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::CompilerFeature;
+
 /// Declare the shared feature row without interpreting language-specific feature names.
 #[macro_export]
 #[doc(hidden)]

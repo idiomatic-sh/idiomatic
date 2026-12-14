@@ -1,5 +1,8 @@
 //! The `entry` relation: one row for each key of a data document.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::Entry;
+
 /// The declaration of `entry`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]

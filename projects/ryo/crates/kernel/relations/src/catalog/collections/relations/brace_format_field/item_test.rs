@@ -1,6 +1,7 @@
 //! Typed item contract for brace-format fields.
+use super::item::Schema;
 use crate::catalog::interface::RelationsItem as _;
-use crate::catalog::types::{BraceFormatField, BraceFormatFieldRow};
+use crate::catalog::types::BraceFormatFieldRow;
 use crate::cells::types::{FileId, Flag, Integer, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::{ByteSpan, CellWord, Offset};
@@ -19,7 +20,7 @@ fn brace_format_field_preserves_typed_columns() {
         CellWord::from(9_u64),
         CellWord::from((0xa_u64 << 32_u32) | 0xa),
     ];
-    let actual = BraceFormatField::words(BraceFormatFieldRow {
+    let actual = Schema::words(BraceFormatFieldRow {
         id: NodeId::from(1_u64),
         ordinal: Integer::from(2_i64),
         context: Symbol::from(3_u32),

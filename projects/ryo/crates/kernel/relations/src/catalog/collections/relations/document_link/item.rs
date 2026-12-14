@@ -1,5 +1,8 @@
 //! The `document_link` relation: a link in a document, with its enclosing node and target as written.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::DocumentLink;
+
 /// The declaration of `document_link`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]

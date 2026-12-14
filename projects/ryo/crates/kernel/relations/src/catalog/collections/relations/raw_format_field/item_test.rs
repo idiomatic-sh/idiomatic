@@ -1,6 +1,7 @@
 //! Global order and local conversion identity remain separate typed columns.
+use super::item::Schema;
 use crate::catalog::interface::RelationsItem as _;
-use crate::catalog::types::{RawFormatField, RawFormatFieldRow};
+use crate::catalog::types::RawFormatFieldRow;
 use crate::cells::types::{FileId, Integer, NodeId};
 use crate::terms::types::Symbol;
 use ryo_table::{ByteSpan, CellWord, Offset};
@@ -22,7 +23,7 @@ fn raw_field_preserves_both_ordinals() {
         CellWord::from((0xc_u64 << 32_u32) | 0xd),
         CellWord::from(14_u64),
     ];
-    let actual = RawFormatField::words(RawFormatFieldRow {
+    let actual = Schema::words(RawFormatFieldRow {
         id: NodeId::from(1_u64),
         segment: NodeId::from(2_u64),
         segment_ordinal: Integer::from(3_i64),

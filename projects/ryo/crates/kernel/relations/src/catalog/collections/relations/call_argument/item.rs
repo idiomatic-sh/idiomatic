@@ -1,5 +1,8 @@
 //! The `call_argument` relation: an argument of a call of a path written out, by its place among the arguments.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::CallArgument;
+
 /// The declaration of `call_argument`: its columns, named once, handed to the macro that makes of them what a relation is.
 #[macro_export]
 #[doc(hidden)]

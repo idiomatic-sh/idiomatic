@@ -1,7 +1,8 @@
 //! The `filesystem_line` relation's cases.
 
+use super::item::Schema;
 use crate::catalog::interface::RelationsItem as _;
-use crate::catalog::types::{FilesystemLine, FilesystemLineRow};
+use crate::catalog::types::FilesystemLineRow;
 use crate::{
     cells::types::{FileId, Integer},
     terms::types::Symbol,
@@ -28,6 +29,6 @@ fn a_row_is_4_numbers_in_column_order() {
         CellWord::from(47_244_640_271_u64),
         CellWord::from(7_u64),
     ];
-    let actual = FilesystemLine::words(row());
+    let actual = Schema::words(row());
     crate::cases::words(&actual, &expected);
 }

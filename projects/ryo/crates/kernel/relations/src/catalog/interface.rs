@@ -178,3 +178,9 @@ where
     /// The cell kind of one column.
     fn kind(column: Self::Column) -> ryo_table::table::types::CellKind;
 }
+
+/// Position of a typed column in the declaration stored by the catalog.
+pub(crate) trait ColumnOrdinal {
+    /// Erase the typed identity to its zero-based position.
+    fn ordinal(self) -> ryo_table::ColumnNumber;
+}

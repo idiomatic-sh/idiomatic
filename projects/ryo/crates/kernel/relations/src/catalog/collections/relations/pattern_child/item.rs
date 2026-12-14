@@ -1,5 +1,8 @@
 //! One edge of a parsed regular-expression pattern.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::PatternChild;
+
 /// The declaration of `pattern-child`.
 #[macro_export]
 #[doc(hidden)]

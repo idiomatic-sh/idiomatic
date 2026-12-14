@@ -1,5 +1,8 @@
 //! The `source-location` relation: source coordinates shared by all language readers.
 
+/// The member whose columns this entry names and whose rows it encodes.
+pub(super) type Schema = crate::catalog::types::SourceLocation;
+
 /// Declares the columns of source locations.
 #[macro_export]
 #[doc(hidden)]
