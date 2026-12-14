@@ -86,8 +86,8 @@ impl ReaderFactory for EmptyReaders {
 }
 
 /// Builds the project use case using the PEP 621 adapter alone.
-pub(in crate::inbound::use_cases::project) fn pep_contract() -> impl ProjectUseCase<Derived = Linked>
-{
+pub(in crate::inbound::use_cases::project) fn pep_contract()
+-> impl ProjectUseCase<Derived = Linked> + PerFileProject {
     project_factory::new(ProjectPorts {
         manifests: crate::domain::manifests::service::ManifestsService::new(QuietKit),
         links: LinksService.resolver(QuietKit),
@@ -105,7 +105,7 @@ pub(in crate::inbound::use_cases::project) fn pep_contract() -> impl ProjectUseC
 
 /// Builds the project use case using `ManifestReadingFake` alone.
 pub(in crate::inbound::use_cases::project) fn fake_contract()
--> impl ProjectUseCase<Derived = Linked> {
+-> impl ProjectUseCase<Derived = Linked> + PerFileProject {
     project_factory::new(ProjectPorts {
         manifests: crate::domain::manifests::service::ManifestsService::new(QuietKit),
         links: LinksService.resolver(QuietKit),

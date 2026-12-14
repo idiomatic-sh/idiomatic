@@ -40,7 +40,7 @@ use crate::outbound::pattern_matching::factory::globset;
 use crate::outbound::repository::factory::native;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::OpaqueMacros;
-use crate::types::ProjectInputs;
+use crate::types::RustProjectInputs;
 use ryo_language::ProjectContextService;
 use ryo_language::{Instruments, RootPath};
 
@@ -407,7 +407,7 @@ where
     let listing = crate::domain::link_state::service::LinkStateService::new(instruments.clone());
     let repository_kit = instruments.clone();
     project::factory::new(
-        ProjectInputs {
+        RustProjectInputs {
             open_repository: move |root: &RootPath| native(repository_kit.clone(), root.clone()),
             indexer: package_index(instruments.clone()),
             selector: CargoSelection::new(instruments.clone()),

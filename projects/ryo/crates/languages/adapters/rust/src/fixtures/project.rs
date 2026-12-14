@@ -17,7 +17,7 @@ use crate::outbound::notes::factory::postcard;
 use crate::outbound::notes::interface::NotesPort as _;
 use crate::outbound::pattern_matching::factory::globset;
 use crate::outbound::repository::fixtures::fake::RepositoryFake;
-use crate::types::ProjectInputs;
+use crate::types::RustProjectInputs;
 use ryo_language::ProjectContextService;
 use ryo_language::RootPath;
 
@@ -299,7 +299,7 @@ pub(crate) fn use_case_with_listing(
         files.push((source.to_owned(), String::new()));
     }
     project::factory::new(
-        ProjectInputs {
+        RustProjectInputs {
             indexer: crate::factory::package_index(QuietKit),
             selector: crate::factory::CargoSelection::new(QuietKit),
             paths: PathsService,

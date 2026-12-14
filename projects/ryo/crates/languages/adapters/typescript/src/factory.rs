@@ -7,11 +7,9 @@ use crate::domain::catalogs::{
 };
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::language::constants::{NAME, TYPESCRIPT_MANIFESTS};
+use crate::domain::language::constants::NAME;
 use crate::domain::links::{interface::Links, service::LinksService, types::LinkResolver};
-use crate::domain::manifests::interface::ManifestReaders;
-use crate::domain::packages::constants::SEPARATOR;
-use crate::domain::packages::types::{Fact, ManifestPath, PackageAssembler};
+use crate::domain::packages::types::PackageAssembler;
 use crate::domain::packages::{interface::Packages, service::PackagesService};
 use crate::domain::relations::collections::relations;
 use crate::domain::syntax::types::Stretch;
@@ -27,13 +25,9 @@ use crate::inbound::use_cases::walk::use_case::{
 use crate::outbound::embedded::factory::{svelte, vue};
 use crate::outbound::embedded::interface::EmbeddedPort;
 use crate::outbound::manifest_reading::factory::{bun, npm, pnpm, tsconfig};
-use crate::outbound::manifest_reading::interface::ManifestReadingPort;
 use crate::outbound::notes::factory::postcard;
-use crate::types::ProjectPorts;
-use ryo_language::{
-    ByteSlice, FilePath, Instruments, ManifestFile, ManifestName, NameText, Recognition, Refused,
-    SourcePath, ToolMessage,
-};
+use crate::types::{ProjectPorts, TypeScriptManifestReader};
+use ryo_language::{ByteSlice, Instruments, Recognition, SourcePath};
 
 /// Static composition of TypeScript's Vue and Svelte embedded-script host adapters.
 pub(crate) struct TypeScriptEmbeddedReaders<V, S> {
@@ -74,96 +68,6 @@ impl<V: EmbeddedPort + 'static, S: EmbeddedPort + 'static> EmbeddedReaders
             });
         }
         None
-    }
-}
-
-/// Runs one manifest reader over `manifest` when its basename matches, recording facts or a deduplicated refusal.
-fn read_with_adapter<A>(
-    adapter: &A,
-    candidates: &[FilePath],
-    file_name: Option<NameText<'_>>,
-    manifest: &ManifestFile,
-    facts: &mut Vec<Fact>,
-    refused: &mut Vec<Refused>,
-) where
-    A: ManifestReadingPort,
-{
-    if !adapter
-        .claims()
-        .iter()
-        .any(|name| Some(<&str>::from(*name)) == file_name.map(<&str>::from))
-    {
-        return;
-    }
-    match adapter.declared(crate::outbound::manifest_reading::types::ManifestRequest {
-        manifest,
-        candidates,
-    }) {
-        Ok(declared) => facts.push(Fact {
-            manifest: ManifestPath(manifest.path.as_ref().to_owned().into()),
-            about: adapter.about(manifest),
-            declared,
-        }),
-        Err(error) => {
-            if !refused.iter().any(|entry| entry.path == manifest.path) {
-                refused.push(Refused {
-                    path: manifest.path.clone(),
-                    reason: ToolMessage::from(error.to_string()),
-                });
-            }
-        }
-    }
-}
-
-/// Static composition of TypeScript's four manifest readers (`npm`, `pnpm`, `bun`, `tsconfig`).
-struct TypeScriptManifestReaders<N, P, B, T> {
-    /// npm and Yarn package manifests.
-    npm: N,
-    /// pnpm workspaces.
-    pnpm: P,
-    /// Bun catalogs.
-    bun: B,
-    /// TypeScript project configuration.
-    tsconfig: T,
-}
-
-impl<N, P, B, T> ManifestReaders for TypeScriptManifestReaders<N, P, B, T>
-where
-    N: ManifestReadingPort + 'static,
-    P: ManifestReadingPort + 'static,
-    B: ManifestReadingPort + 'static,
-    T: ManifestReadingPort + 'static,
-{
-    fn manifests(&self) -> &'static [ManifestName] {
-        TYPESCRIPT_MANIFESTS
-    }
-
-    fn read_all(
-        &self,
-        candidates: &[FilePath],
-        manifests: &[ManifestFile],
-        facts: &mut Vec<Fact>,
-        refused: &mut Vec<Refused>,
-    ) {
-        for manifest in manifests {
-            let file_name = manifest
-                .path
-                .as_ref()
-                .rsplit(SEPARATOR)
-                .next()
-                .map(NameText::from);
-            read_with_adapter(&self.npm, candidates, file_name, manifest, facts, refused);
-            read_with_adapter(&self.pnpm, candidates, file_name, manifest, facts, refused);
-            read_with_adapter(&self.bun, candidates, file_name, manifest, facts, refused);
-            read_with_adapter(
-                &self.tsconfig,
-                candidates,
-                file_name,
-                manifest,
-                facts,
-                refused,
-            );
-        }
     }
 }
 
@@ -300,7 +204,7 @@ where
             catalogs,
             links,
             context: ryo_language::ProjectContextService,
-            readers: TypeScriptManifestReaders {
+            readers: TypeScriptManifestReader {
                 npm: npm(
                     instruments.clone(),
                     PackagesService,

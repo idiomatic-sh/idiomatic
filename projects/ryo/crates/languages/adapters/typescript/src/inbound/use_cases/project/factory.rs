@@ -1,9 +1,9 @@
 //! Bind TypeScript's project services to the supplied instruments.
 
+use super::use_case::ManifestReadersServicePort;
 use super::use_case::ProjectUseCaseImpl;
 use crate::domain::catalogs::interface::ResolveCatalogs;
 use crate::domain::links::interface::ResolveLinks;
-use crate::domain::manifests::interface::ManifestReaders;
 use crate::domain::manifests::interface::Manifests;
 use crate::domain::packages::interface::AssemblePackages;
 use crate::outbound::notes::interface::NotesPort;
@@ -19,7 +19,7 @@ pub(crate) fn new<I, R, N, M, P, C, L, X, F>(
 >
 where
     I: ryo_language::Instruments,
-    R: ManifestReaders,
+    R: ManifestReadersServicePort,
     N: NotesPort,
     M: Manifests + Send + Sync,
     P: AssemblePackages + Send + Sync,

@@ -49,3 +49,15 @@ pub(crate) struct ProjectPorts<R, N, M, P, C, L, X, F> {
 
 /// Dispatch manifest readers for the TypeScript project model.
 pub(crate) struct TypeScriptManifests;
+
+/// Static composition of TypeScript's four manifest readers (`npm`, `pnpm`, `bun`, `tsconfig`).
+pub(crate) struct TypeScriptManifestReader<N, P, B, T> {
+    /// npm and Yarn package manifests.
+    pub(crate) npm: N,
+    /// pnpm workspaces.
+    pub(crate) pnpm: P,
+    /// Bun catalogs.
+    pub(crate) bun: B,
+    /// TypeScript project configuration.
+    pub(crate) tsconfig: T,
+}

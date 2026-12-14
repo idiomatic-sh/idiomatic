@@ -8,7 +8,7 @@ use crate::outbound::literal_expression::interface::LiteralExpressionPort;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::settings::Settings;
-use ryo_language::project::interface::ProjectUseCase;
+use ryo_language::project::interface::{PerFileProject, ProjectUseCase};
 
 /// Link the production worker and dictionary with independently chosen instruments.
 pub(crate) fn linked<I>(
@@ -77,7 +77,8 @@ pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkProvide
 
 /// Builds the concrete `ProjectUseCase` with all five Python manifest adapters.
 #[must_use = "caller resolves Python project manifests through this use case"]
-pub(crate) fn project() -> impl ProjectUseCase<Derived = crate::domain::links::types::Linked> {
+pub(crate) fn project()
+-> impl ProjectUseCase<Derived = crate::domain::links::types::Linked> + PerFileProject {
     crate::factory::build_project(
         QuietKit,
         ryo_language::author::concepts::files::factory::new(QuietKit),

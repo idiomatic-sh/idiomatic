@@ -1,8 +1,8 @@
 //! Test fixtures for the `project` use case.
 
+use super::use_case::ManifestReadersServicePort;
 use crate::domain::catalogs::types::{CatalogResolver, RequirementReader};
 use crate::domain::links::{service::LinksService, types::LinkResolver};
-use crate::domain::manifests::interface::ManifestReaders;
 use crate::domain::packages::service::PackagesService;
 use crate::domain::packages::types::{Fact, ManifestPath, PackageAssembler};
 use crate::outbound::manifest_reading::fixtures::fake::ManifestReadingFake;
@@ -18,7 +18,7 @@ pub(crate) struct FakeManifestReaders {
     pub(crate) reader: ManifestReadingFake,
 }
 
-impl ManifestReaders for FakeManifestReaders {
+impl ManifestReadersServicePort for FakeManifestReaders {
     fn manifests(&self) -> &'static [ManifestName] {
         self.reader.claims()
     }

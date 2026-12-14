@@ -31,7 +31,7 @@ impl From<RustPoint> for PointName {
 
 /// Domain services and outbound adapters supplied to project resolution.
 #[derive(Debug)]
-pub(crate) struct ProjectInputs<
+pub(crate) struct RustProjectInputs<
     Indexer,
     Selector,
     Reader,

@@ -45,7 +45,8 @@ where
 
 /// The `project` use case over the language's real outbound adapters.
 #[must_use = "builds the concrete Go project reader for crate unit tests"]
-pub(crate) fn project() -> impl ProjectUseCase<Derived = Linked> {
+pub(crate) fn project()
+-> impl ProjectUseCase<Derived = Linked, PerFile = ryo_language::NoPerFileProject> {
     crate::factory::build_project(
         QuietKit,
         ryo_language::author::concepts::files::factory::new(QuietKit),
