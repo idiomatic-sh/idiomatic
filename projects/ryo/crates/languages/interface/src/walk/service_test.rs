@@ -3,7 +3,7 @@
 use super::concepts::numbered::interface::LanguageRegistration;
 use super::concepts::numbered::types::NumberedWalk;
 use super::constants::{NO_CONFIGURATION, UNAVAILABLE_CAPABILITY};
-use super::interface::WalkUseCase;
+use super::interface::{LanguageServicePort, WalkUseCase};
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{ByteSlice, FixedNames, ManifestName, PrimaryFileRole, SourcePath};
@@ -46,7 +46,20 @@ use ryo_tree::{FileTree, FileTreeWriter, KindBits, NO_FIELD, TreeWrite as _, tre
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+struct NativeExtension(&'static str);
+
+impl LanguageServicePort for NativeExtension {
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+        if path.as_ref().ends_with(self.0) {
+            Recognition::Reads
+        } else {
+            Recognition::Declines
+        }
+    }
+}
+
 struct CountingWalk<I> {
+    language: NativeExtension,
     parses: Arc<AtomicUsize>,
     instruments: I,
 }
@@ -136,7 +149,7 @@ impl<I: Instruments> WalkUseCase for CountingWalk<I> {
         fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> { NO_CONFIGURATION }
         fn includes_expansions(&self, _: Relation) -> Expansions { Expansions::Excluded }
         fn named_declarations(&self) -> &'static [FileRelation] { &[] }
-        fn recognizes(&self, _: SourcePath<'_>) -> Recognition { Recognition::Reads }
+        fn recognizes(&self, path: SourcePath<'_>) -> Recognition { self.language.recognizes(path) }
         fn skips(&self) -> &'static [SkippedDirectory] { &[] }
         fn source_words(&self) -> SourceWords { SourceWords::Undeclared }
         fn unknown_reasons(&self) -> &'static [UnknownName] { &[] }
@@ -250,6 +263,7 @@ fn visit_parses_once_per_file() {
     let parses = Arc::new(AtomicUsize::new(0_usize));
     let walk = NumberedWalk::new(
         CountingWalk {
+            language: NativeExtension(".src"),
             parses: Arc::clone(&parses),
             instruments: Off,
         },
@@ -344,6 +358,7 @@ fn word_request_controls_token_word_population() {
     let parses = Arc::new(AtomicUsize::new(0_usize));
     let Ok(walk) = NumberedWalk::new(
         CountingWalk {
+            language: NativeExtension(".src"),
             parses,
             instruments: Off,
         },
@@ -400,7 +415,7 @@ fn word_request_controls_token_word_population() {
 fn link_macro_and_unavailable_capability_constant() {
     let (name, build) = crate::link!(
         "sample",
-        walk: CountingWalk { parses: Arc::new(AtomicUsize::new(0_usize)), instruments: Off },
+        walk: CountingWalk { language: NativeExtension(".src"), parses: Arc::new(AtomicUsize::new(0_usize)), instruments: Off },
         project: StubProjectUseCase,
         dictionaries: DictionaryFactory::new(Off),
         instruments: Off,
@@ -415,13 +430,21 @@ fn link_macro_and_unavailable_capability_constant() {
     assert!(!build.as_ref().is_empty(), "records crate package version");
     let ordinary = crate::link!(
         "sample",
-        walk: CountingWalk { parses: Arc::new(AtomicUsize::new(0_usize)), instruments: Off },
+        walk: CountingWalk { language: NativeExtension(".src"), parses: Arc::new(AtomicUsize::new(0_usize)), instruments: Off },
         project: StubProjectUseCase,
         dictionaries: DictionaryFactory::new(Off),
         instruments: Off,
     )
     .expect("link! builds ordinary LanguageConnection<Off>");
     assert_eq!(ordinary.name().as_ref(), "sample");
+    assert_eq!(
+        ordinary.walk().recognizes(SourcePath::from("file.src")),
+        Recognition::Reads
+    );
+    assert_eq!(
+        ordinary.walk().recognizes(SourcePath::from("file.txt")),
+        Recognition::Declines
+    );
     assert!(
         !<&str>::from(UNAVAILABLE_CAPABILITY).is_empty(),
         "UNAVAILABLE_CAPABILITY non-empty"
@@ -582,7 +605,7 @@ fn ordinary_registration_uses_the_numbered_walk_kit_once_and_preserves_the_engin
     let kit = RegistrationProbe::default();
     let layers = Arc::new(AtomicUsize::new(0));
     let original = crate::link!("registered",
-        walk:CountingWalk{parses:Arc::new(AtomicUsize::new(0)),instruments:kit.clone()},
+        walk:CountingWalk{language:NativeExtension(".src"),parses:Arc::new(AtomicUsize::new(0)),instruments:kit.clone()},
         project:StubProjectUseCase,
         dictionaries: RegistrationDictionaries {
             factory: DictionaryFactory::new(kit.clone()),
