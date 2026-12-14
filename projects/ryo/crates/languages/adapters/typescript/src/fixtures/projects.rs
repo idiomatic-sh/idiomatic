@@ -169,7 +169,7 @@ pub(crate) fn request(files: &[(&str, &str)], wanted: Vec<Relation>) -> OwnedPro
 }
 
 /// Sink for the row type declared by this fixture’s manifest item.
-pub(crate) type ItemSink<Item> =
+type ItemSink<Item> =
     Written<<<Item as ryo_language::declared::Manifest>::Relation as RelationsItem>::Row>;
 
 /// What the item writes for the repository whose files are `files`, the run asking for the links between them.

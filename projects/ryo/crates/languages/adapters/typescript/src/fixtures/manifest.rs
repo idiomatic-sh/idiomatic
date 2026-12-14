@@ -102,7 +102,9 @@ pub(crate) fn check<Item>(
 ) where
     Item: ManifestItem<
             crate::fixtures::contract::QuietKit,
-            super::projects::ItemSink<Item>,
+            super::projects::Written<
+                <<Item as ryo_language::declared::Manifest>::Relation as RelationsItem>::Row,
+            >,
             Derived = Linked,
         >,
     CatalogMembership: From<[Item::Relation; 0]>,

@@ -204,7 +204,7 @@ pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
 }
 
 /// Sink for the row type declared by this fixture’s manifest item.
-pub(crate) type ItemSink<Item> =
+type ItemSink<Item> =
     Sink<<<Item as ryo_language::declared::Manifest>::Relation as RelationsItem>::Row>;
 
 /// What the item writes for the repository whose files are `files`, shown with every column.

@@ -239,7 +239,7 @@ where
 }
 
 /// Sink for the row type declared by this fixture’s manifest item.
-pub(crate) type ItemSink<Item> = Sink<
+type ItemSink<Item> = Sink<
     <<Item as ryo_language::declared::Manifest>::Relation as ryo_language::RelationsItem>::Row,
 >;
 
