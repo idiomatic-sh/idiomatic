@@ -1,12 +1,12 @@
 //! Unit tests for the `walk` use case over fake ports and lazy-pass isolation over a counting spy.
 
-use super::fixtures::fake_walk;
-use super::use_case::WalkPorts;
+use super::fixtures::{WalkQuietInstruments, fake_walk, host_walk};
+use super::use_case::{SOFT_CAP_TEXT_BYTES, SOFT_CAP_WALK_ITEMS, WalkPorts};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::{FlowFacts, PatternFacts, SemanticFacts, TokenSpellings};
 use crate::domain::model::interface::ModelServicePort;
 use crate::domain::model::types::{ReadIndexes, ShapeTable};
-use crate::domain::syntax::types::Dialect;
+use crate::domain::syntax::types::{Dialect, Stretch, Written};
 use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::outbound::embedded::fixtures::fake::EmbeddedFake;
@@ -31,6 +31,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 enum Given {
     /// Walk consecutive embedded files with the same engine scratch.
     WarmHost,
+    /// Both real adapters feed aligned TypeScript and TSX to the parser.
+    MixedHosts,
+    /// An injected adapter reports a second block outside the host.
+    BadRange(usize, usize),
     /// The caller can select a file that the native language would skip.
     SelectedRecognition(&'static str),
     /// Checks `recognizes` on `path`.
@@ -94,6 +98,24 @@ type Value = Outcome;
 type Failure = WalkError;
 
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("vue_and_svelte_preserve_host_offsets_and_select_tsx"),
+        word: Word::Succeeds,
+        input: || Given::MixedHosts,
+        expect: Expect::Value(Outcome::Visits(2)),
+    },
+    Case {
+        name: CaseName("inverted_script_range_fails_the_walk"),
+        word: Word::Refuses,
+        input: || Given::BadRange(3, 2),
+        expect: Expect::Error(WalkError::Library),
+    },
+    Case {
+        name: CaseName("script_range_past_the_host_fails_the_walk"),
+        word: Word::Refuses,
+        input: || Given::BadRange(2, 5),
+        expect: Expect::Error(WalkError::Library),
+    },
     Case {
         name: CaseName("embedded_walk_reuses_ranges_and_masked_bytes_across_files"),
         word: Word::Succeeds,
@@ -399,6 +421,8 @@ fn subject(given: Input) -> Result<Value, Failure> {
     let walk = fake_walk();
     match given {
         Given::WarmHost => warm_host(),
+        Given::MixedHosts => mixed_hosts(),
+        Given::BadRange(start, end) => bad_range(start, end),
         Given::SelectedRecognition(name) => {
             let path = SourcePath::from(name);
             let selected = crate::fixtures::contracts::selected_walk();
@@ -467,8 +491,12 @@ fn subject(given: Input) -> Result<Value, Failure> {
 }
 
 /// Records each host that made it past extraction and parsing.
-#[derive(Default)]
-struct HostVisits(usize);
+struct HostVisits {
+    /// Expected path for the current walk.
+    path: &'static str,
+    /// Successful walks observed by this visitor.
+    count: usize,
+}
 
 impl<W: ryo_language::Fillers> ryo_language::ParsedVisitServicePort<W> for HostVisits {
     fn visit<'file>(
@@ -477,9 +505,128 @@ impl<W: ryo_language::Fillers> ryo_language::ParsedVisitServicePort<W> for HostV
     ) where
         W: 'file,
     {
-        assert_eq!(file.request.path.as_ref(), "view.component");
-        self.0 += 1;
+        use ryo_language::TreeText as _;
+        assert_eq!(file.request.path.as_ref(), self.path);
+        assert_eq!(usize::from(file.tree.syntax_error_count()), 0);
+        self.count += 1;
     }
+}
+
+/// The TS declaration and JSX expression require the TSX dialect together.
+fn mixed_hosts() -> Result<Outcome, WalkError> {
+    use crate::outbound::embedded::adapters::{svelte, vue};
+    use ryo_language::Fillers as _;
+    let walk = host_walk(
+        oxc_parser::factory::new(
+            WalkQuietInstruments,
+            crate::factory::numbered_fields(WalkQuietInstruments),
+            ryo_language::SourceTextService::owned(WalkQuietInstruments),
+            ryo_language::TreesService,
+        ),
+        vue::factory::new(WalkQuietInstruments),
+        svelte::factory::new(WalkQuietInstruments),
+    );
+    let kinds = ryo_language::Count::from(walk.vocabulary().kinds.0.len());
+    let host = concat!(
+        "é\r\n<script lang=\"ts\">const n: number = 2;</script>",
+        "\r\n界\n<script lang=\"tsx\">const x = <p>é{n}</p>;</script>\r\n🌊"
+    );
+    let masked = concat!(
+        "  \r\n                  const n: number = 2;         ",
+        "\r\n   \n                   const x = <p>é{n}</p>;         \r\n    "
+    );
+    let mut scratch = super::use_case::TypeScriptScratch::default();
+    let mut count = 0;
+    for path in ["view.vue", "view.svelte"] {
+        let mut visits = HostVisits { path, count: 0 };
+        let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+            WalkQuietInstruments,
+        ));
+        ryo_language::walk::factory::new(
+            &walk,
+            &mut writer(&mut tree, kinds),
+            &mut scratch,
+            &mut visits,
+        )
+        .walk(WalkRequest {
+            path: SourcePath::from(path),
+            file: FileId::from(0_u32),
+            source: ByteSlice::from(host.as_bytes()),
+            fields: FieldRequest::Wanted,
+        })?;
+        assert_eq!(scratch.script, masked.as_bytes());
+        assert_eq!(
+            scratch
+                .blocks
+                .iter()
+                .map(|block| block.written)
+                .collect::<Vec<_>>(),
+            [Written::TypeScript, Written::Tsx]
+        );
+        assert_eq!(visits.count, 1);
+        count += visits.count;
+        scratch.reset_after_file();
+    }
+    Ok(Outcome::Visits(count))
+}
+
+/// Simulates an adapter bug after a valid first block.
+struct InvalidHost(Stretch);
+
+impl crate::outbound::embedded::interface::EmbeddedOutboundPort for InvalidHost {
+    fn claims(&self, path: SourcePath<'_>) -> Recognition {
+        EmbeddedFake.claims(path)
+    }
+
+    fn blocks(&self, text: crate::outbound::embedded::types::Markup<'_>, out: &mut Vec<Stretch>) {
+        assert_eq!(text.0, "x;y;");
+        out.clear();
+        out.push(Stretch {
+            start: 0_usize.into(),
+            end: 2_usize.into(),
+            written: Written::Script,
+        });
+        out.push(self.0);
+    }
+}
+
+/// A corrupt range must never result in a partial visit.
+fn bad_range(start: usize, end: usize) -> Result<Outcome, WalkError> {
+    use ryo_language::Fillers as _;
+    let walk = host_walk(
+        crate::outbound::syntax::fixtures::fake::SyntaxFake,
+        InvalidHost(Stretch {
+            start: start.into(),
+            end: end.into(),
+            written: Written::Script,
+        }),
+        EmbeddedFake,
+    );
+    let kinds = ryo_language::Count::from(walk.vocabulary().kinds.0.len());
+    let mut visits = HostVisits {
+        path: "view.component",
+        count: 0,
+    };
+    let mut scratch = super::use_case::TypeScriptScratch::default();
+    let mut tree =
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(WalkQuietInstruments));
+    let result = ryo_language::walk::factory::new(
+        &walk,
+        &mut writer(&mut tree, kinds),
+        &mut scratch,
+        &mut visits,
+    )
+    .walk(WalkRequest {
+        path: SourcePath::from("view.component"),
+        file: FileId::from(0_u32),
+        source: ByteSlice::from(b"x;y;".as_slice()),
+        fields: FieldRequest::Wanted,
+    });
+    assert_eq!(visits.count, 0);
+    scratch.reset_after_file();
+    assert_eq!(scratch.blocks, []);
+    assert_eq!(scratch.script, b"");
+    result.map(|()| Outcome::Visits(visits.count))
 }
 
 /// Exercise the worker scratch used by the real walk, including the unsupported-host path.
@@ -488,10 +635,13 @@ fn warm_host() -> Result<Outcome, WalkError> {
     let walk = fake_walk();
     let kinds = ryo_language::Count::from(walk.vocabulary().kinds.0.len());
     let mut scratch = super::use_case::TypeScriptScratch::<()>::default();
-    let mut visits = HostVisits::default();
+    let mut visits = HostVisits {
+        path: "view.component",
+        count: 0,
+    };
     let mut read = |source: &[u8], buffers: &mut super::use_case::TypeScriptScratch<()>| {
         let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-            super::fixtures::WalkQuietInstruments,
+            WalkQuietInstruments,
         ));
         ryo_language::walk::factory::new(&walk, &mut writer(&mut tree, kinds), buffers, &mut visits)
             .walk(WalkRequest {
@@ -524,12 +674,12 @@ fn warm_host() -> Result<Outcome, WalkError> {
     assert_eq!(scratch.script, b"");
     assert_eq!(scratch.blocks.as_ptr(), ranges);
     assert_eq!(scratch.script.as_ptr(), bytes);
-    scratch.script.reserve(64 * 1024);
-    scratch.blocks.reserve(8192);
+    scratch.script.reserve(4 * SOFT_CAP_TEXT_BYTES);
+    scratch.blocks.reserve(4 * SOFT_CAP_WALK_ITEMS);
     scratch.reset_after_file();
-    assert!(scratch.script.capacity() <= 16 * 1024);
-    assert!(scratch.blocks.capacity() <= 2048);
-    Ok(Outcome::Visits(visits.0))
+    assert!(scratch.script.capacity() <= SOFT_CAP_TEXT_BYTES);
+    assert!(scratch.blocks.capacity() <= SOFT_CAP_WALK_ITEMS);
+    Ok(Outcome::Visits(visits.count))
 }
 
 /// Counting spy wrapping `SyntaxOxcParserAdapter` to assert exact lazy invocation counts.

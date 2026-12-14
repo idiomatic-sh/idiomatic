@@ -54,9 +54,9 @@ fn script_bytes<'a>(
     source: ScriptSource<'_>,
     bytes: ByteSlice<'a>,
     script: &'a mut Vec<u8>,
-) -> ByteSlice<'a> {
+) -> Result<ByteSlice<'a>, WalkError> {
     let ScriptSource::Embedded(blocks) = source else {
-        return bytes;
+        return Ok(bytes);
     };
     let host = <&[u8]>::from(bytes);
     script.clear();
@@ -66,11 +66,12 @@ fn script_bytes<'a>(
     }));
     for block in blocks {
         let range = usize::from(block.start)..usize::from(block.end);
-        if let (Some(place), Some(body)) = (script.get_mut(range.clone()), host.get(range)) {
-            place.copy_from_slice(body);
-        }
+        // Invalid adapter offsets must not silently omit part of a component.
+        let body = host.get(range.clone()).ok_or(WalkError::Library)?;
+        let place = script.get_mut(range).ok_or(WalkError::Library)?;
+        place.copy_from_slice(body);
     }
-    ByteSlice::from(script.as_slice())
+    Ok(ByteSlice::from(script.as_slice()))
 }
 
 /// Accept only complete UTF-8 hosts so extracted spans always refer to the original bytes.
@@ -116,13 +117,13 @@ where
 }
 
 /// Soft capacity retained in control-flow, decoded-entry, and sibling stacks between files.
-const SOFT_CAP_WALK_ITEMS: usize = 2_048;
+pub(super) const SOFT_CAP_WALK_ITEMS: usize = 2_048;
 
 /// Soft capacity retained in parsed regex pattern carrier lists between files.
 const SOFT_CAP_PATTERNS: usize = 256;
 
 /// Soft byte capacity retained per text buffer between files (`16 KiB`).
-const SOFT_CAP_TEXT_BYTES: usize = 16 * 1024;
+pub(super) const SOFT_CAP_TEXT_BYTES: usize = 16 * 1024;
 
 /// Shrink an already-cleared `Vec` back to `cap` only when its capacity exceeds `cap`.
 #[inline]
@@ -490,7 +491,7 @@ where
             return Err(WalkError::Unsupported);
         }
         let dialect = Dialect::from(script_source);
-        let script_bytes = script_bytes(script_source, request.source, &mut scratch.script);
+        let script_bytes = script_bytes(script_source, request.source, &mut scratch.script)?;
         let syntax_mark = provider
             .ports
             .instruments

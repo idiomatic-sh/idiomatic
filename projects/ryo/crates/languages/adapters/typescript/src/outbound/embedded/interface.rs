@@ -10,5 +10,6 @@ pub(crate) trait EmbeddedOutboundPort: Send + Sync {
     fn claims(&self, path: SourcePath<'_>) -> Recognition;
 
     /// Replace `out` with the script byte ranges of `text` in file order.
+    /// Reuse existing storage when the ranges fit the available capacity.
     fn blocks(&self, text: Markup<'_>, out: &mut Vec<Stretch>);
 }

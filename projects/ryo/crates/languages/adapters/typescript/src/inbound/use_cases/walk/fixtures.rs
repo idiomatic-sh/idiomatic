@@ -2,6 +2,8 @@
 
 use super::use_case::WalkPorts;
 use crate::outbound::embedded::fixtures::fake::EmbeddedFake;
+use crate::outbound::embedded::interface::EmbeddedOutboundPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::outbound::notes::fixtures::fake::NotesFake;
@@ -37,6 +39,21 @@ pub(crate) fn fake_walk() -> impl ryo_language::walk::interface::WalkProviderSer
     Instruments = WalkQuietInstruments,
     Scratch = super::use_case::TypeScriptScratch<()>,
 > {
+    host_walk(SyntaxFake, EmbeddedFake, EmbeddedFake)
+}
+
+/// Bind the test's parser and host adapters to the same walk as the standard fakes.
+pub(super) fn host_walk<S>(
+    syntax: S,
+    vue: impl EmbeddedOutboundPort + 'static,
+    svelte: impl EmbeddedOutboundPort + 'static,
+) -> impl ryo_language::walk::interface::WalkProviderServicePort<
+    Instruments = WalkQuietInstruments,
+    Scratch = super::use_case::TypeScriptScratch<S::Scratch>,
+>
+where
+    S: SyntaxOutboundPort<WalkQuietInstruments> + 'static,
+{
     let keys = ryo_language::KeysService;
     let indexes = crate::domain::model::factory::new(WalkQuietInstruments, keys);
     super::factory::new(WalkPorts {
@@ -53,9 +70,9 @@ pub(crate) fn fake_walk() -> impl ryo_language::walk::interface::WalkProviderSer
         ),
         language: crate::domain::language::factory::new(WalkQuietInstruments),
         views: crate::domain::file_view::factory::new(WalkQuietInstruments),
-        syntax: SyntaxFake,
-        vue: EmbeddedFake,
-        svelte: EmbeddedFake,
+        syntax,
+        vue,
+        svelte,
         notes: WalkNotes {
             facts: crate::domain::fact_notes::factory::new(
                 crate::factory::tree_readers(WalkQuietInstruments).1,
