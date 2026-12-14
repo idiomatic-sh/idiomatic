@@ -5,7 +5,6 @@ use crate::fixtures::reading::{Cell, Expected, normalize_rows};
 use ryo_language::{
     CatalogMembership, CellKind, ColumnNumber, FactAnswer, FillExtent, PartialRows, RelationsItem,
 };
-use ryo_replay::KeySlot;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A captured fixture or a boundary with its independently specified result.
@@ -53,11 +52,20 @@ pub(crate) fn check(source: Source, read: impl Fn(&str, &str) -> Reading) -> usi
     actual.rows.len()
 }
 
+/// One-based position in the independent catalog declaration.
+#[derive(Clone, Copy)]
+pub(crate) struct KeyPosition {
+    /// Position of this column.
+    pub(crate) ordinal: usize,
+    /// Total declared columns.
+    pub(crate) count: usize,
+}
+
 /// Probe every declared column with the distinct keys from independent expected rows.
 /// Reassemble the answer before normalizing equivalence classes across different keys.
 pub(crate) fn check_keys<Item>(
     source: &Source,
-    read: impl Fn(&str, &str, Key<'_>, KeySlot) -> Reading,
+    read: impl Fn(&str, &str, Key<'_>, KeyPosition) -> Reading,
 ) where
     Item: RelationsItem,
     CatalogMembership: From<[Item; 0]>,
@@ -66,7 +74,10 @@ pub(crate) fn check_keys<Item>(
     assert!(!Item::KEYS.is_empty(), "{relation:?} has no keyed column");
     let columns = Item::COLUMNS;
     for (ordinal, name) in Item::KEYS.iter().enumerate() {
-        let slot = KeySlot::new(ordinal + 1, Item::KEYS.len()).expect("catalog key slot");
+        let slot = KeyPosition {
+            ordinal: ordinal + 1,
+            count: Item::KEYS.len(),
+        };
         let index = columns
             .iter()
             .position(|column| column == name)

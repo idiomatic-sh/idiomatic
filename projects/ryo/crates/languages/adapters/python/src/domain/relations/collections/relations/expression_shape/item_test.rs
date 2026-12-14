@@ -45,7 +45,9 @@ fn subject(source: Input) -> Value {
         ".fill"
     ));
     let reader = probe(point.worker(), point.storage());
-    check_keys::<ExpressionShape>(&source, |path, text, key, slot| {
+    check_keys::<ExpressionShape>(&source, |path, text, key, position| {
+        let slot =
+            ryo_replay::KeySlot::new(position.ordinal, position.count).expect("catalog key slot");
         point
             .verify_keyed_once(slot, || reader.keyed::<ExpressionShape>(path, text, key))
             .expect("one worker keyed fill")

@@ -264,7 +264,16 @@ impl<I: Instruments, C: Cells> RelationProbe<I, C> {
                 let dfs = dfs_order_map(file.tree);
                 let demand = match key {
                     Some(selector) => self.demand(selector, file_id, &dfs, file.fact_words),
-                    None => super::walking::whole_demand(relation),
+                    None => {
+                        let columns = (0..width)
+                            .map(|idx| {
+                                ryo_language::ColumnNumber::from(
+                                    u32::try_from(idx).expect("column fits"),
+                                )
+                            })
+                            .collect();
+                        Demand::Columns(ryo_language::ColumnSet(columns))
+                    }
                 };
                 let mut sink = ColumnSink::default();
                 let answer = file
