@@ -27,6 +27,17 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Public API inventory for higher-ranked returns · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [4b750908d](https://github.com/idiomatic-sh/idiomatic/commit/4b750908d) on [#915](https://github.com/idiomatic-sh/idiomatic/pull/915). The [#908 consumer run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49303847906) stopped before completing its inventory. The pinned Rust grammar rejects a valid higher-ranked trait after another bound in an opaque return. |
+| Fix | Inventory now recognizes only complete higher-ranked bound groups in that return position. It blanks the binder in a private parsing buffer, preserves names and byte offsets and requires a clean second parse. Unknown or malformed forms still fail. Rust compilation and signature checks use the original source. |
+| Review | Opus challenged a workaround that reordered Ryo’s bounds. Reverted it. A temporary crate now exercises the original order, a public leak, trait signatures, qualified and chained bounds, and malformed inputs. |
+| Local | Ruff formatting and lint passed. The boundary suite passed 41 tests with 66 subtests. Asymptote ran the tests and both consumer checks. Both checks finished all 24 libraries and correctly failed with 3,431 public contract violations each, including 3,411 forbidden paths and 20 missing publications. Default and all-feature output matched. This is separate from TM. |
+| Workspace | The Ryo subtree matches the parent exactly. TM found 11,700 violations (0 net cleared since #915, 3,551 since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 0 findings and added 0. All 50 suppressions remain. |
+| Remote | [#915](https://github.com/idiomatic-sh/idiomatic/actions/runs/49319069922) passed root and started Ryo. Verify this PR on GitHub. Continue reducing the exposed API through the owning factories, preserving the consumer gate. |
+
 ### CSS, HTML, JSON, Markdown and TOML worker views · 2026-12-14
 
 | Evidence | Result |
