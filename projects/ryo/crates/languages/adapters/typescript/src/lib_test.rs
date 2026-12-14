@@ -207,7 +207,7 @@ fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() {
         ));
     }
     if cfg!(bless) {
-        assert!(bundle.relations.is_empty());
+        assert_eq!(bundle.relations.len(), 0_usize);
     } else {
         let folders: std::collections::BTreeSet<_> = bundle
             .relations
