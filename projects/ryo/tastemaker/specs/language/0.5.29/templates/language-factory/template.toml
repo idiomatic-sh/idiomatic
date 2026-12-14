@@ -1,5 +1,5 @@
 description = "The provider composition root exposes direct linking and registration."
-why = "The caller supplies worker dependencies, instruments, dictionaries and a registrar. The registrar selects the result of the single `ryo_language::link!` invocation. The edge binds four private constructors once. It may replace any component and supplies each parser with a writer and each fill dispatcher with the selected syntax service. The worker owns both, its recognition service, visitor and scratch."
+why = "The caller supplies worker dependencies, instruments, dictionaries and a registrar. The registrar selects the result of the single `ryo_language::link!` invocation. The edge binds four private constructors once. It may replace any component and supplies each parser with a writer and each fill dispatcher with the selected syntax service. The worker owns the parser, recognition service and visitor. The engine visitor owns the reader and scratch."
 content = '''
 {%- set library = captures.library | default([]) | first | default("") -%}
 {% if scaffold | default(false) -%}

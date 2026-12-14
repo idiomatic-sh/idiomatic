@@ -392,7 +392,7 @@ pub trait WalkBuildersServicePort<I: Instruments, D: WalkDependenciesServicePort
     type Parser: walk::interface::SyntaxOutboundPort<I>;
     type Language: walk::interface::LanguageServicePort + Send + Sync + 'static;
     type Syntax: SyntaxServicePort;
-    type Fills: FillDispatch<Recorder = I>;
+    type Fills: FillDispatch<Recorder = I, Syntax = Self::Parser>;
     fn parser(&self) -> &impl Fn(I, D::Writer) -> Self::Parser;
     fn language(&self) -> &impl Fn(I) -> Self::Language;
     fn syntax(&self) -> &impl Fn(I, D::Cells) -> Self::Syntax;
@@ -402,7 +402,7 @@ pub trait WalkBuildersServicePort<I: Instruments, D: WalkDependenciesServicePort
 pub trait BoundWalkServicePort<I: Instruments> {
     type Parser: walk::interface::SyntaxOutboundPort<I>;
     type Language: walk::interface::LanguageServicePort + Send + Sync + 'static;
-    type Visit: ParsedVisitServicePort<Instruments = I>;
+    type Visit: ParsedVisitServicePort<I, Syntax = Self::Parser>;
     fn parts(&self) -> WalkWorkerParts<Self::Parser, Self::Language, Self::Visit>;
 }
 pub trait WalkFactoryServicePort {
@@ -420,7 +420,7 @@ where
 }
 ```
 
-The shared crate implements the builders trait on the tuple in the order shown in `build_walk`. The edge can use all four factories or supply its own components. For example, the following excerpt shows how to replace the parser without changing the other bindings. The caller’s associated parser type implements the shared parser contract. The caller owns the writer, cells, catalog, visit and scratch factories.
+The shared crate implements the builders trait on the tuple in the order shown in `build_walk`. The edge can use all four factories or supply its own components. This example replaces the parser. The default fill factory fixes its parser type to the default builder’s output. The edge therefore also binds a reader factory for the selected parser type. This factory can reuse the generic reader implementation when it accepts that model. It creates no second parser. The caller owns the writer, cells, catalog, visit and scratch factories.
 
 ```rust
 fn parts(&self) -> WalkWorkerParts<Self::Parser, Self::Language, Self::Visit> {
@@ -428,7 +428,7 @@ fn parts(&self) -> WalkWorkerParts<Self::Parser, Self::Language, Self::Visit> {
     let parser = test_parser::factory::new(kit.clone(), self.writer.create());
     let language = (self.builders.language())(kit.clone());
     let syntax = (self.builders.syntax())(kit.clone(), self.cells.create());
-    let fills = (self.builders.fills())(kit.clone(), self.catalog.create(), syntax);
+    let fills = (self.reader_factory)(kit.clone(), self.catalog.create(), syntax);
     let visit = (self.engine_visitor_factory)(kit, fills, self.scratch.create());
     WalkWorkerParts {
         parser,
@@ -456,36 +456,80 @@ The walk's `readers/fills` implements only the provider side of this contract. T
 
 ```rust
 // Proposed shared language contract
-pub struct FillRequest<'a, I: Instruments> {
-    pub file: &'a ParsedFile<'a, I>,
-    pub demand: &'a RelationDemand,
+pub struct FillRequest<'visit, 'file: 'visit, M> {
+    pub file: &'visit ParsedFile<'file, M>,
 }
-
 pub trait FillDispatch {
     type Recorder: Instruments;
-    fn dispatch(&mut self, request: FillRequest<'_, Self::Recorder>) -> Result<FillRows, FillError>;
+    type Syntax: SyntaxOutboundPort<Self::Recorder>;
+    type Index<'visit>: Default
+    where
+        Self: 'visit;
+    fn dispatch<'visit, 'file: 'visit>(
+        &mut self,
+        request: FillRequest<
+            'visit,
+            'file,
+            <Self::Syntax as SyntaxOutboundPort<Self::Recorder>>::Model<'file>,
+        >,
+        demand: &RelationDemand,
+        index: &mut Self::Index<'visit>,
+    ) -> Result<FillRows, FillError>
+    where
+        Self: 'visit,
+        Self::Syntax: 'file;
     fn reset_after_file(&mut self);
 }
 
 // src/inbound/use_cases/walk/readers/fills/interface.rs
+use ryo_language::walk::interface::SyntaxOutboundPort;
+use ryo_language::{FillError, FillRequest, FillRows, RelationDemand};
+
 pub(crate) trait FillsServicePort: ryo_language::FillDispatch {
-    fn fill(&mut self, request: FillRequest<'_, Self::Recorder>) -> Result<FillRows, FillError>;
+    fn fill<'visit, 'file: 'visit>(
+        &mut self,
+        request: FillRequest<
+            'visit,
+            'file,
+            <Self::Syntax as SyntaxOutboundPort<Self::Recorder>>::Model<'file>,
+        >,
+        demand: &RelationDemand,
+        index: &mut Self::Index<'visit>,
+    ) -> Result<FillRows, FillError>
+    where
+        Self: 'visit,
+        Self::Syntax: 'file;
 }
 
 // src/inbound/use_cases/walk/readers/fills/factory.rs
-pub(crate) fn new<I, C, S>(
-    instruments: I, catalog: C, syntax: S,
-) -> impl super::interface::FillsServicePort<Recorder = I>
+pub(crate) fn new<P, I, C, S>(
+    instruments: I,
+    catalog: C,
+    syntax: S,
+) -> impl super::interface::FillsServicePort<Recorder = I, Syntax = P>
 where
-    I: Instruments,
-    C: Catalog,
-    S: SyntaxServicePort,
+    P: ryo_language::walk::interface::SyntaxOutboundPort<I>,
+    I: ryo_language::Instruments,
+    C: ryo_language::Catalog,
+    S: ryo_language::walk::interface::SyntaxServicePort,
 {
-    super::service::FillsService::new(instruments, catalog, syntax)
+    super::service::FillsService::<P, I, C, S>::new(instruments, catalog, syntax)
 }
 ```
 
-The engine visitor calls `dispatch` only for a requested relation, lending the same parsed file and a typed demand for that relation and its columns. A provider reads `request.file.tree` without parsing the source again. The visitor calls `reset_after_file` on its bound reader on both paths before reusing the worker. Each reader clears its own per-file state. A reader without an index has no index to clear.
+The engine visitor creates one empty index for this visit. The engine decides which demands survive screening. Each dispatch takes a short mutable borrow of that index and reads the same parsed file. A provider that has no use for an index sets `Index<'visit> = ()`. A provider that indexes borrowed syntax can use a lazily initialized index containing references to the model. The index drops before the model, even when a read fails. Neither can escape to the next visit.
+
+```rust
+// Inside the engine visitor. F is the configured reader type.
+let mut index = F::Index::default();
+for demand in &self.pending {
+    let request = FillRequest { file: &file };
+    let rows = self.reader.dispatch(request, demand, &mut index)?;
+    self.output.record(rows);
+}
+```
+
+The reader’s associated syntax type must match the selected parser exactly. A different model requires a reader that understands it. The engine does not inspect the model.
 
 ## Additional services and readers
 
@@ -521,23 +565,37 @@ The caller selects the reader when constructing the fill dispatcher. A component
 
 ## Runtime requests and failures
 
-The proposed visitor receives two values. The request describes this file and the tree borrows the parser's result. The shared language contract fixes the shape. The instrument type parameter connects the parser and visitor at compile time. No recorder is passed into `visit`.
+The visitor receives file data. `WalkRequest` identifies the input, `TreeView` borrows its syntax columns, and the provider supplies a typed model. The model can be empty, owned, or borrowed from the parser. For example, Python can lend its AST, Rust can preserve token metadata and a document parser can keep decoding offsets. The type parameter names data. No instruments, ports or mutable worker storage travel inside the file.
 
 ```rust
-pub struct ParsedFile<'a, I: Instruments> {
+pub struct ParsedFile<'a, M> {
     pub request: WalkRequest<'a>,
-    pub tree: &'a FileTree<I>,
+    pub tree: TreeView<'a>,
+    pub model: M,
 }
 
-pub trait ParsedVisitServicePort {
-    type Instruments: Instruments;
-
+pub trait SyntaxOutboundPort<I: Instruments> {
+    type Model<'a>
+    where
+        Self: 'a;
+    fn read<'a>(
+        &'a mut self,
+        request: WalkRequest<'a>,
+    ) -> Result<ParsedFile<'a, Self::Model<'a>>, WalkError>;
+}
+pub trait ParsedVisitServicePort<I: Instruments> {
+    type Syntax: SyntaxOutboundPort<I>;
+    fn visit<'a>(
+        &mut self,
+        file: ParsedFile<'a, <Self::Syntax as SyntaxOutboundPort<I>>::Model<'a>>,
+    ) -> Result<(), WalkError>
+    where
+        Self::Syntax: 'a;
     fn reset_after_file(&mut self);
-    fn visit(&mut self, file: ParsedFile<'_, Self::Instruments>) -> Result<(), WalkError>;
 }
 ```
 
-The syntax adapter owns its writer. Its `read` operation returns `&FileTree<I>`. The measurement wrapper calls the closure once and preserves the borrow. The engine visitor can request a relation through its bound reader. A provider keeps any scratch for its own parser or index inside that component. Inspect substitutions through a recorder injected into the test doubles. Keep the recorder and its observations off the file.
+The adapter receives the whole request because the path can select a dialect and field demand affects the tree. It owns its writer and lends an immutable view of the completed columns. The worker propagates a fatal parse error before calling the visitor. Recoverable syntax diagnostics stay with the parse. The engine visitor requests relations through its bound reader. Inspect substitutions through a recorder injected into the test doubles. Keep the recorder and its observations off the file.
 
 ```rust
 fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
@@ -550,9 +608,7 @@ fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
 }
 ```
 
-This handoff borrows the parsed tree and the source bytes. The visitor returns its own failure directly. The shared type and trait above are proposed contracts. Production still passes a writer, scratch and visitor to `walk`. Migrating the existing lazy fact readers and proving their results remains a separate step.
-
-The caller invokes `reset_after_file` on the worker after either outcome. The worker delegates to the engine visitor, which clears its pending work before reuse. The wrapper maps a failure to its own `RunError`.
+The shared engine runner owns cleanup. It calls `reset_after_file` after a successful visit, a parser failure or a visitor failure. The worker delegates to the engine visitor, which clears its pending requests and resets the bound reader. The syntax service maps vocabulary and spans from its arguments. Its contract permits no retained file state. The reader owns any reusable scratch. Its visit index and all per-file borrows have ended by this point. The production runner and nine providers still need migration.
 
 ```rust
 enum RunError { Walk(WalkError) }
@@ -639,7 +695,7 @@ python3 ci/scripts/checks/replay_audit.py --package idiomatic-sh-ryo-css --case 
 
 The TM scenarios reject a missing or bypassed worker builder, substituted dependencies, and a replaced dictionary or registrar. The shared constructor check recognizes direct named arguments to a qualified macro returned from a factory. The provider check verifies the particular registration macro. Neither check proves what expanded code does.
 
-A Rust 2024 check used the generated walk and reader factories, the walk, dispatch and reset methods, and the proposed shared contracts. It filled the two reader implementation slots and used stand-ins for the parser, visitor and index. Four visits on one worker exercised a skipped read, a reader error, a visitor error after a successful read and a successful retry. Three reads used the same parsed view as the visitor. The source address stayed unchanged. The visitor and reader each reset four times. Omitting either reset broke the next visit. Adding a dependency field to the file literal failed compilation. This checks the example in isolation. Production still needs the shared runner, replay coverage and real provider measurements.
+The Rust 2024 exercise used the rendered walk factory, worker constructor, recognition, walk and reset methods. It ran the same seven requests against an owned model and a borrowed model. Each made seven parse attempts, six visits, eight reads, five lazy index builds and seven resets of each owner. Cases covered a skipped read, two demands on one index, parse failure, reader failure, visitor failure and successful reuse. Removing either reset broke reuse. Rust rejected keeping borrowed index entries beyond the visit. These are isolated checks using stand-ins. They do not establish production replay coverage, memory use or speed.
 
 An earlier isolated Rust 2024 proof compiled a shared contract, a provider and an external caller. It used generated parser, language, syntax, walk and project constructors. The baseline invoked all four provider factories and each replacement skipped the corresponding factory. The caller registered a baseline and swapped the parser, recognition service, syntax reader and fill dispatcher one at a time. Each binding ran three visits across two workers with exact trace assertions. A direct import of the private inbound factory failed with E0603. The walk constructor eliminated the four dependency-parameter findings on the earlier selector method. The original registration method had three more dependency findings. Moving those inputs to the shared constructor reduced the isolated interface check to zero and reproduced all five traces byte for byte. The experiment used stand-in contracts and simplified operations. It did not run the production registration macro, real parsers or allocation checks.
 

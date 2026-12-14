@@ -1,5 +1,7 @@
 ## 0.8.14
 
+Bind each reader to its parser type, accept the borrowed file model and scope the lazy index to a single visit. Exercise both reader outcomes.
+
 Bind the worker to caller-selected implementations through shared, statically dispatched contracts.
 
 ## 0.8.13

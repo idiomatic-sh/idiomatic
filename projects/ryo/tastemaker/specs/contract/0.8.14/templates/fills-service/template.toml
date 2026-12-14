@@ -58,7 +58,7 @@ where
     type Index<'visit> = {% if scaffold | default(false) %}compile_error!("TM: supply a defaultable visit-local index or () for an unindexed reader"){% else %}(){% endif %} where Self: 'visit;
 
     fn reset_after_file(&mut self) {
-        {% if scaffold | default(false) %}compile_error!("TM: clear worker scratch on every outcome, leaving the index to its visit"){% endif %}
+        {% if scaffold | default(false) %}compile_error!("TM: clear reader scratch after success or failure. The visit owns the index and the syntax service retains no file state"){% endif %}
     }
 
     fn dispatch<'visit, 'file: 'visit>(
@@ -152,7 +152,7 @@ where
     type Index<'visit> = std::cell::OnceCell<ryo_language::NameText<'static>> where Self: 'visit;
 
     fn reset_after_file(&mut self) {
-        // This reader keeps all per-file state in the caller's index.
+        // Only the visit index stores file state. The syntax service is stateless across files.
     }
 
     fn dispatch<'visit, 'file: 'visit>(
