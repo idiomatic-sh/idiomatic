@@ -101,7 +101,7 @@ fn replayed_output(
         if index.is_multiple_of(64) {
             scratch
                 .token_bits
-                .push(crate::domain::fields::types::TokenBitWord::default());
+                .push(crate::domain::syntax::types::TokenBitWord::default());
         }
         if matches!(piece, Piece::Token(..)) {
             scratch.token_bits.last_mut().expect("token word").0 |= 1_u64 << (index % 64);

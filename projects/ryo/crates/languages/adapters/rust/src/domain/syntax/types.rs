@@ -97,13 +97,17 @@ pub(crate) struct OpaqueMacros<'a>(pub &'a [&'a str]);
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TapeTexts(pub(crate) String);
 
+/// One 64-element bitmask word recording which written `FileTree` elements are token leaves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TokenBitWord(pub(crate) u64);
+
 /// Parser state kept by each worker between walks.
 #[derive(Debug, Default)]
 pub(crate) struct ParserScratch {
     /// Buffer for decoded strings and formatted numeric values.
     pub(crate) scratch_text: TapeTexts,
     /// Token positions used by field classification and lazy hydration.
-    pub(crate) token_bits: Vec<crate::domain::fields::types::TokenBitWord>,
+    pub(crate) token_bits: Vec<TokenBitWord>,
     /// Number of emitted nodes and tokens including macro expansions.
     pub(crate) written: ryo_language::Count,
 }

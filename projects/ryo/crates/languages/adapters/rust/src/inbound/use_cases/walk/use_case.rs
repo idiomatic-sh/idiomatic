@@ -13,9 +13,9 @@ use ryo_language::{
     WalkVocabulary,
 };
 
-use crate::domain::fields::types::TokenBitWord;
 use crate::domain::file_view::types::RustFile;
 use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS};
+use crate::domain::syntax::types::TokenBitWord;
 
 use crate::domain::mention::constants::MENTION;
 use crate::domain::model::interface::Model as _;

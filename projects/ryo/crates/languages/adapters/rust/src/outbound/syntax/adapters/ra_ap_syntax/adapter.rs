@@ -1,13 +1,13 @@
 //! Stream rust-analyzer events directly into the file writer bound for this visit.
 
-use super::arguments::service::ArgumentExpansion as _;
+use super::arguments::service::{ArgumentExpansion as _, Output};
 use super::constants::RUST_SOURCE_WORD_COLUMNS;
 use super::schemas::repaired;
-use super::types::{ArgumentList, Cursor, RustPasses, RustText, Walker};
-use super::writer::service::{Output, SourceStream as _};
-use crate::domain::fields::types::TokenBitWord;
+use super::types::{ArgumentList, Cursor, RustPasses, RustText, StringLiteral, Walker};
+use super::writer::service::{SourceStream as _, decoded_string};
 use crate::domain::language::constants::EMPTY_TEXT;
-use crate::domain::syntax::types::{Leaf, OpaqueMacros, ParserScratch, TapeTexts};
+use crate::domain::syntax::types::TokenBitWord;
+use crate::domain::syntax::types::{Leaf, OpaqueMacros, ParserScratch};
 use ra_ap_syntax::Edition;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
 use ryo_language::{
@@ -198,29 +198,18 @@ impl<I: Instruments> Output for SyntaxRaApSyntaxReader<'_, '_, I> {
         self.writer.leave_node(end);
     }
 
-    fn token(&mut self, kind: KindBits, start: Offset, end: Offset, decoded: Option<NameText<'_>>) {
-        self.open(kind, start, Leaf::Token);
-        if let Some(value) = decoded {
-            self.writer.node_property(PropertyId::from(0_u16), value);
-        }
-        self.writer.leave_node(end);
-    }
-
-    fn token_decoded_with(
+    fn token(
         &mut self,
         kind: KindBits,
         start: Offset,
         end: Offset,
-        write: impl FnOnce(&mut TapeTexts) -> Flag,
+        literal: Option<StringLiteral<'_>>,
     ) {
-        self.scratch.scratch_text.0.clear();
-        let ok = write(&mut self.scratch.scratch_text);
         self.open(kind, start, Leaf::Token);
-        if ok == Flag::Raised {
-            self.writer.node_property(
-                PropertyId::from(0_u16),
-                NameText::from(self.scratch.scratch_text.0.as_str()),
-            );
+        if let Some(written) = literal
+            && let Some(value) = decoded_string(written, &mut self.scratch.scratch_text)
+        {
+            self.writer.node_property(PropertyId::from(0_u16), value);
         }
         self.writer.leave_node(end);
     }

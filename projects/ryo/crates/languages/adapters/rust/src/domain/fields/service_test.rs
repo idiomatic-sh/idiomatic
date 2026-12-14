@@ -1,7 +1,6 @@
 //! Verify both the returned classifier and how the tree owner applies it.
 
 use super::interface::FieldsServicePort;
-use super::types::TokenBitWord;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::labels::{
     factory as labels,
@@ -9,6 +8,7 @@ use crate::domain::labels::{
     types::{Category, Field},
 };
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::TokenBitWord;
 use crate::domain::syntax::{
     service::{kind_bits, kinds},
     types::{Kind, Leaf},

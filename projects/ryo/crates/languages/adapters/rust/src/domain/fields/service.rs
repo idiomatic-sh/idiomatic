@@ -1,11 +1,12 @@
 //! Implementation of `FieldsServicePort`: says the grammar role of an element under its parent.
 
 use super::interface::FieldsServicePort;
-use super::types::{TokenBitWord, WrittenFieldTree};
+use super::types::WrittenFieldTree;
 use crate::domain::labels::interface::LabelsServicePort;
 use crate::domain::labels::types::{Category, Closing, Field, Following, Precedence};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_of;
+use crate::domain::syntax::types::TokenBitWord;
 use crate::domain::syntax::types::{Kind, Leaf};
 use crate::domain::tokens::types::Token;
 use ryo_language::{FieldCode, Position, TreeRead as _, field_code_from_le_bytes};

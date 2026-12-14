@@ -5,13 +5,12 @@ use super::super::constants::{ARRAY_ROOTS, LIST_ROOTS, MATCHES, VEC};
 use super::super::schemas::step_of;
 use super::super::types::{
     ArgumentGrammar, ArgumentList, Cursor, HeldMacro, MacroArgument, MacroName, NodeChildren,
-    RustPasses, RustText, Step, Walker,
+    RustPasses, RustText, Step, StringLiteral, Walker,
 };
-use super::super::writer::service::Output;
 use crate::domain::syntax::types::OpaqueMacros;
 use ra_ap_parser::{LexedStr, PrefixEntryPoint, TopEntryPoint};
 use ra_ap_syntax::{Edition, SyntaxKind};
-use ryo_language::{Count, Flag, Offset};
+use ryo_language::{Count, Flag, KindBits, NameText, Offset, Position, PropertyId, ReportText};
 
 /// The arguments of the call whose token tree `done` held, ending at `end` of `text`.
 pub(in super::super) fn called(
@@ -240,6 +239,43 @@ pub(in super::super) fn index(offset_val: Offset) -> Count {
 /// The offset a text index stands for.
 pub(in super::super) fn offset(index_val: Count) -> Offset {
     Offset::from(u32::try_from(usize::from(index_val)).unwrap_or(u32::MAX))
+}
+
+/// Sink receiving preorder syntax events from a parser walk.
+pub(in super::super) trait Output {
+    /// Opens a syntax node of `kind` at `start`.
+    fn enter(&mut self, kind: KindBits, start: Offset);
+
+    /// Closes the open syntax node at `end`.
+    fn leave(&mut self, end: Offset);
+
+    /// Emit a token with its original literal when string decoding is needed.
+    fn token(
+        &mut self,
+        kind: KindBits,
+        start: Offset,
+        end: Offset,
+        literal: Option<StringLiteral<'_>>,
+    );
+
+    /// Records a scalar string property on the open node.
+    fn property(&mut self, key: PropertyId, value: NameText<'_>);
+
+    /// Formats a scalar property directly onto the open node.
+    ///
+    /// # Errors
+    ///
+    /// Returns any formatting error raised by `value`.
+    fn formatted(&mut self, key: PropertyId, value: std::fmt::Arguments<'_>) -> std::fmt::Result;
+
+    /// Records a parser diagnostic over `start..end`.
+    fn diagnostic(&mut self, message: ReportText<'_>, start: Offset, end: Offset);
+
+    /// Reopens `host` for appended macro expansion trees.
+    fn adopt(&mut self, host: Position);
+
+    /// Closes the current macro adoption block.
+    fn release(&mut self);
 }
 
 /// Advance the parser walker through a source step or a reparsed argument step.

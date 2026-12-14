@@ -1,7 +1,7 @@
 //! The adapter's writing of the parser's steps into an [`Output`] sink: a node entered and left,
 //! a token with the value it stands for, and what the parser could not read.
 
-use super::super::arguments::service::{ArgumentStep, called, index, offset};
+use super::super::arguments::service::{ArgumentStep, Output, called, index, offset};
 use super::super::constants::{CRLF, LF};
 use super::super::schemas::{kind_of, step_of};
 use super::super::types::{
@@ -14,74 +14,49 @@ use crate::domain::numeric_literals::service::NumericLiteralsService;
 use crate::domain::numeric_literals::types::NumberValue;
 use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_SUFFIX, NUMERIC_VALUE};
 use crate::domain::syntax::service::kind_bits;
-use crate::domain::syntax::types::LexemeText;
-
-use crate::domain::syntax::types::TapeTexts;
+use crate::domain::syntax::types::{LexemeText, TapeTexts};
 use ra_ap_parser::{LexedStr, TopEntryPoint};
 use ra_ap_syntax::{Edition, SyntaxKind};
 use rustc_literal_escaper::unescape_str;
 use ryo_language::{
-    Count, Decoded as _, DecodedService, Flag, FloatBuffer, KindBits, NameText, Offset, Position,
-    PropertyId, ReportText,
+    Count, Decoded as _, DecodedService, Flag, FloatBuffer, NameText, Offset, Position, ReportText,
 };
 
-/// Emits a string literal token, borrowing directly when no escape or CRLF normalization is
-/// needed and otherwise decoding into the builder's reusable scratch buffer.
-fn emit_string_token(
-    builder: &mut impl Output,
-    kind: KindBits,
-    start: Offset,
-    end: Offset,
-    literal: StringLiteral<'_>,
-) {
+/// Borrow a plain literal or decode escapes and CRLF into the parser's reusable buffer.
+pub(in super::super) fn decoded_string<'a>(
+    literal: StringLiteral<'a>,
+    scratch: &'a mut TapeTexts,
+) -> Option<NameText<'a>> {
     let raw_literal = literal.0;
     if let Some(raw) = raw_literal.strip_prefix('r') {
         let hashes = raw.len() - raw.trim_start_matches('#').len();
-        let Some(inner) = raw
-            .len()
-            .checked_sub(hashes + 1)
-            .and_then(|limit| raw.get(hashes + 1..limit))
-        else {
-            builder.token(kind, start, end, None);
-            return;
-        };
+        let inner = raw.get(hashes + 1..raw.len().checked_sub(hashes + 1)?)?;
         if !inner.contains(CRLF) {
-            builder.token(kind, start, end, Some(NameText::from(inner)));
-            return;
+            return Some(NameText::from(inner));
         }
-        builder.token_decoded_with(kind, start, end, |scratch: &mut TapeTexts| {
-            let mut rest = inner;
-            while let Some(idx) = rest.find(CRLF) {
-                if let Some(before) = rest.get(..idx) {
-                    scratch.0.push_str(before);
-                }
-                scratch.0.push_str(LF);
-                rest = rest.get(idx + CRLF.len()..).unwrap_or_default();
+        scratch.0.clear();
+        let mut rest = inner;
+        while let Some(idx) = rest.find(CRLF) {
+            if let Some(before) = rest.get(..idx) {
+                scratch.0.push_str(before);
             }
-            scratch.0.push_str(rest);
-            Flag::Raised
-        });
-        return;
+            scratch.0.push_str(LF);
+            rest = rest.get(idx + CRLF.len()..).unwrap_or_default();
+        }
+        scratch.0.push_str(rest);
+        return Some(NameText::from(scratch.0.as_str()));
     }
-    let Some(inner) = raw_literal
-        .strip_prefix('"')
-        .and_then(|rest| rest.strip_suffix('"'))
-    else {
-        builder.token(kind, start, end, None);
-        return;
-    };
+    let inner = raw_literal.strip_prefix('"')?.strip_suffix('"')?;
     if !inner.bytes().any(|byte| byte == b'\\' || byte == b'\r') {
-        builder.token(kind, start, end, Some(NameText::from(inner)));
-        return;
+        return Some(NameText::from(inner));
     }
-    builder.token_decoded_with(kind, start, end, |scratch: &mut TapeTexts| {
-        let mut wrong = false;
-        unescape_str(inner, |_, character| match character {
-            Ok(each) => scratch.0.push(each),
-            Err(_) => wrong = true,
-        });
-        if wrong { Flag::Lowered } else { Flag::Raised }
+    scratch.0.clear();
+    let mut wrong = false;
+    unescape_str(inner, |_, character| match character {
+        Ok(each) => scratch.0.push(each),
+        Err(_) => wrong = true,
     });
+    (!wrong).then_some(NameText::from(scratch.0.as_str()))
 }
 
 /// Writes what the numeric literal `written` stands for as properties of the open literal node.
@@ -136,7 +111,7 @@ pub(in super::super) fn emit(
             if *kind == SyntaxKind::STRING
                 && let Some(written) = text.0.get(from..to)
             {
-                emit_string_token(builder, bits, cursor.position, end, StringLiteral(written));
+                builder.token(bits, cursor.position, end, Some(StringLiteral(written)));
             } else {
                 builder.token(bits, cursor.position, end, None);
             }
@@ -328,45 +303,4 @@ impl<I: ryo_language::Instruments> SourceStream for RustPasses<I> {
 
         self.instruments.leave(mark, &[]);
     }
-}
-
-/// Sink receiving preorder syntax events from a parser walk.
-pub(in super::super) trait Output {
-    /// Opens a syntax node of `kind` at `start`.
-    fn enter(&mut self, kind: KindBits, start: Offset);
-
-    /// Closes the open syntax node at `end`.
-    fn leave(&mut self, end: Offset);
-
-    /// Emits a token of `kind` over `start..end`, optionally with a parser-decoded value.
-    fn token(&mut self, kind: KindBits, start: Offset, end: Offset, decoded: Option<NameText<'_>>);
-
-    /// Emits a token of `kind` over `start..end`, decoding into a reusable scratch buffer when
-    /// `write` returns `Flag::Raised` and omitting the decoded value when `Flag::Lowered`.
-    fn token_decoded_with(
-        &mut self,
-        kind: KindBits,
-        start: Offset,
-        end: Offset,
-        write: impl FnOnce(&mut TapeTexts) -> Flag,
-    );
-
-    /// Records a scalar string property on the open node.
-    fn property(&mut self, key: PropertyId, value: NameText<'_>);
-
-    /// Formats a scalar property directly onto the open node.
-    ///
-    /// # Errors
-    ///
-    /// Returns any formatting error raised by `value`.
-    fn formatted(&mut self, key: PropertyId, value: std::fmt::Arguments<'_>) -> std::fmt::Result;
-
-    /// Records a parser diagnostic over `start..end`.
-    fn diagnostic(&mut self, message: ReportText<'_>, start: Offset, end: Offset);
-
-    /// Reopens `host` for appended macro expansion trees.
-    fn adopt(&mut self, host: Position);
-
-    /// Closes the current macro adoption block.
-    fn release(&mut self);
 }

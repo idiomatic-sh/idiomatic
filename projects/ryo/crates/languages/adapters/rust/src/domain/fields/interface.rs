@@ -1,7 +1,7 @@
 //! Contract for assigning Rust grammar field roles to elements under their parents.
 
-use super::types::TokenBitWord;
 use crate::domain::syntax::types::Leaf;
+use crate::domain::syntax::types::TokenBitWord;
 use ryo_language::{FieldCode, Position};
 
 /// Assign roles to the completed syntax tree of one file.
