@@ -1,9 +1,9 @@
-//! Shared contract rows every `LazyFactsServicePort` implementation (real adapter and fake) must pass.
+//! Shared contract rows every `ScriptParserServicePort` implementation (real adapter and fake) must pass.
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::interface::LazyFactsServicePort;
-use crate::domain::file_view::types::{FlowInput, FlowScope, ParserScratch, SyntaxSource};
+use crate::domain::file_view::interface::ScriptParserServicePort;
+use crate::domain::file_view::types::{FlowInput, FlowScope, ParserScratch, ScriptInput};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::{Dialect, Kind, PatternNode};
@@ -45,7 +45,7 @@ type Value = bool;
 /// Failure type (infallible for contract rows).
 type Failure = ();
 
-/// Shared contract rows run against every `LazyFactsServicePort` implementation.
+/// Shared contract rows run against every `ScriptParserServicePort` implementation.
 pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("an_empty_file_writes_at_least_its_root"),
@@ -65,7 +65,7 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 #[must_use = "caller asserts on the elements produced by the syntax adapter"]
 pub(crate) fn elements_of<S>(adapter: &S, source: &str) -> Vec<(Kind, String)>
 where
-    S: LazyFactsServicePort<crate::fixtures::contract::QuietKit>,
+    S: ScriptParserServicePort<crate::fixtures::contract::QuietKit>,
 {
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
         crate::fixtures::contract::QuietKit,
@@ -98,10 +98,10 @@ where
     collected
 }
 
-/// Runs the shared `LazyFactsServicePort` contract rows on `adapter`.
+/// Runs the shared `ScriptParserServicePort` contract rows on `adapter`.
 pub(crate) fn check<S>(adapter: &S)
 where
-    S: LazyFactsServicePort<crate::fixtures::contract::QuietKit>,
+    S: ScriptParserServicePort<crate::fixtures::contract::QuietKit>,
 {
     let words = adapter.source_words();
     let SourceWords::Declared { identifier, .. } = words else {
@@ -137,19 +137,15 @@ where
     let ParserScratch {
         walk: buffers,
         projection: scratch,
-        ..
     } = &mut scratch;
-    adapter.read_semantics(
-        SyntaxSource(sample.as_bytes()),
-        Dialect::TypeScript,
-        finalized,
-        scratch,
-        &mut buffers.semantics,
-    );
+    let script = ScriptInput {
+        text: ryo_language::ByteSlice::from(sample.as_bytes()),
+        dialect: Dialect::TypeScript,
+    };
+    adapter.read_semantics(script, finalized, scratch, &mut buffers.semantics);
     adapter.read_flow(
         FlowInput {
-            text: SyntaxSource(sample.as_bytes()),
-            dialect: Dialect::TypeScript,
+            script,
             scope: FlowScope::GraphOnly,
         },
         finalized,
@@ -159,8 +155,7 @@ where
     );
     adapter.read_flow(
         FlowInput {
-            text: SyntaxSource(sample.as_bytes()),
-            dialect: Dialect::TypeScript,
+            script,
             scope: FlowScope::NodesOnly,
         },
         finalized,
@@ -169,12 +164,13 @@ where
         None,
     );
     adapter.read_patterns(
-        SyntaxSource(sample.as_bytes()),
+        script.text,
         finalized,
         &buffers.decoded,
         Some(&buffers.semantics),
         &mut buffers.patterns,
     );
+    check_dialect_binding(adapter);
     check_reuse(adapter);
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }
@@ -229,5 +225,49 @@ where
             assert_eq!(u32::from(span.start), 0);
             assert_eq!(usize::try_from(u32::from(span.end)), Ok(source.len()));
         }
+    }
+}
+
+/// The grammar belongs to one reader. Reusing its buffers must not retain that selection.
+fn check_dialect_binding<S>(adapter: &S)
+where
+    S: ScriptParserServicePort<crate::fixtures::contract::QuietKit>,
+{
+    use crate::fixtures::contract::QuietKit;
+    use ryo_language::{SyntaxAcceptance, TreeText as _, WalkError};
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut scratch = ParserScratch::default();
+    let kinds = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
+    let source = b"const node: JSX.Element = <p/>;";
+    for host in ["page.vue", "page.svelte"] {
+        let embedded = request(source, host);
+        let mut output = writer(&mut tree, kinds);
+        S::with_dialect(
+            S::Reader::from((adapter, &mut output, &mut scratch)),
+            Dialect::Tsx,
+        )
+        .read(&embedded)
+        .expect("the host selected TSX");
+        assert_eq!(
+            finished(&mut output).acceptance_of(),
+            SyntaxAcceptance::Accepted
+        );
+        let mut unbound = writer(&mut tree, kinds);
+        assert_eq!(
+            read(adapter, &mut unbound, &mut scratch, &embedded),
+            Err(WalkError::Unsupported)
+        );
+        let mut native = writer(&mut tree, kinds);
+        read(
+            adapter,
+            &mut native,
+            &mut scratch,
+            &request(source, "page.tsx"),
+        )
+        .expect("the native path selects TSX");
+        assert_eq!(
+            finished(&mut native).acceptance_of(),
+            SyntaxAcceptance::Accepted
+        );
     }
 }

@@ -3,9 +3,9 @@
 use super::fixtures::{WalkQuietInstruments, fake_walk, host_walk};
 use super::use_case::{SOFT_CAP_TEXT_BYTES, SOFT_CAP_WALK_ITEMS, WalkPorts};
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::file_view::interface::LazyFactsServicePort;
+use crate::domain::file_view::interface::{LazyFactsServicePort, ScriptParserServicePort};
 use crate::domain::file_view::types::{FlowFacts, PatternFacts, SemanticFacts, TokenSpellings};
-use crate::domain::file_view::types::{FlowInput, FlowScope, SyntaxSource};
+use crate::domain::file_view::types::{FlowInput, FlowScope, ScriptInput};
 use crate::domain::model::interface::ModelServicePort;
 use crate::domain::model::types::{ReadIndexes, ShapeTable};
 use crate::domain::syntax::types::{Dialect, Stretch, Written};
@@ -753,6 +753,24 @@ impl<'a, 'tree: 'a, I: ryo_language::Instruments, S: SyntaxOutboundPort<I>>
     }
 }
 
+impl<S, I: ryo_language::Instruments> ScriptParserServicePort<I> for CountingSyntax<S>
+where
+    S: ScriptParserServicePort<I>,
+{
+    fn with_dialect<'a, 'tree>(
+        reader: Self::Reader<'a, 'tree>,
+        dialect: Dialect,
+    ) -> Self::Reader<'a, 'tree>
+    where
+        'tree: 'a,
+    {
+        CountingReader {
+            inner: S::with_dialect(reader.inner, dialect),
+            counts: reader.counts,
+        }
+    }
+}
+
 impl<R: SyntaxReadServicePort> SyntaxReadServicePort for CountingReader<'_, R> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let _prev = self.counts.reads.fetch_add(1_usize, Ordering::Relaxed);
@@ -768,14 +786,13 @@ where
 
     fn read_semantics(
         &self,
-        text: SyntaxSource<'_>,
-        dialect: Dialect,
+        script: ScriptInput<'_>,
         tree: &FileTree<I>,
         scratch: &mut Self::Projection,
         out: &mut SemanticFacts,
     ) {
         let _prev = self.counts.semantics.fetch_add(1_usize, Ordering::Relaxed);
-        self.inner.read_semantics(text, dialect, tree, scratch, out);
+        self.inner.read_semantics(script, tree, scratch, out);
     }
 
     fn read_flow(
@@ -803,7 +820,7 @@ where
 
     fn read_patterns(
         &self,
-        text: SyntaxSource<'_>,
+        text: ByteSlice<'_>,
         tree: &FileTree<I>,
         decoded: &TokenSpellings,
         semantics: Option<&SemanticFacts>,

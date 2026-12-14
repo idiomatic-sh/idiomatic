@@ -5,8 +5,8 @@
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;
 use crate::domain::fields::interface::FieldsServicePort;
-use crate::domain::file_view::interface::LazyFactsServicePort;
-use crate::domain::file_view::types::{ParserScratch, WalkBuffers};
+use crate::domain::file_view::interface::ScriptParserServicePort;
+use crate::domain::file_view::types::{ParserScratch, ScriptInput, WalkBuffers};
 use crate::domain::file_view::types::{PassState, TypeScriptFile, TypeScriptWalkFile};
 use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS, UNKNOWN_REASONS};
 use crate::domain::model::interface::ModelServicePort;
@@ -225,7 +225,7 @@ impl<S, E, H, N, I, L, F, R, K, T, M> EmbeddedReadersServicePort
     for WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M>>
 where
     L: LanguageServicePort + Send + Sync + 'static,
-    S: LazyFactsServicePort<I>,
+    S: ScriptParserServicePort<I>,
     E: EmbeddedOutboundPort + 'static,
     H: EmbeddedOutboundPort + 'static,
     R: FillsServicePort<I>,
@@ -274,7 +274,7 @@ impl<S, E, H, N, I, L, F, R, K, T, M> WalkProviderServicePort
     for WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M>>
 where
     L: LanguageServicePort + Send + Sync + 'static,
-    S: LazyFactsServicePort<I>,
+    S: ScriptParserServicePort<I>,
     E: EmbeddedOutboundPort + 'static,
     H: EmbeddedOutboundPort + 'static,
     R: FillsServicePort<I>,
@@ -460,7 +460,7 @@ impl<S, E, H, N, I, L, F, R, K, T, M, V> WalkUseCase
     for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M>>, V>
 where
     L: LanguageServicePort + Send + Sync + 'static,
-    S: LazyFactsServicePort<I>,
+    S: ScriptParserServicePort<I>,
     E: EmbeddedOutboundPort + 'static,
     H: EmbeddedOutboundPort + 'static,
     R: FillsServicePort<I>,
@@ -501,14 +501,14 @@ where
             .ports
             .instruments
             .enter(PointName::from(TypescriptPoint::Syntax));
-        scratch.parser.dialect = Some(dialect);
-        let walk_result =
-            S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.parser)).read(
-                &WalkRequest {
-                    source: script_bytes,
-                    ..request
-                },
-            );
+        let walk_result = S::with_dialect(
+            S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.parser)),
+            dialect,
+        )
+        .read(&WalkRequest {
+            source: script_bytes,
+            ..request
+        });
         if let Err(err) = walk_result {
             provider.ports.instruments.leave(
                 syntax_mark,
@@ -534,8 +534,10 @@ where
             let mut file = TypeScriptWalkFile {
                 table,
                 source: request.source,
-                script: script_bytes,
-                dialect,
+                script: ScriptInput {
+                    text: script_bytes,
+                    dialect,
+                },
                 file: request.file,
                 model: &mut scratch.model,
                 decoded: &scratch.parser.walk.decoded,
@@ -711,7 +713,7 @@ impl<S, E, H, N, I, L, F, R, K, T, M> Fillers
     for WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M>>
 where
     L: Send + Sync + 'static,
-    S: LazyFactsServicePort<I>,
+    S: ScriptParserServicePort<I>,
     E: EmbeddedOutboundPort + 'static,
     H: EmbeddedOutboundPort + 'static,
     R: FillsServicePort<I>,

@@ -292,8 +292,7 @@ pub(in super::super) fn finalize_flow_positions(
         if let Some(sem_out) = semantics_target {
             let fallback_alloc = take_allocator(scratch);
             collect_semantics(
-                input.text,
-                input.dialect,
+                input.script,
                 tree,
                 &fallback_alloc,
                 &mut scratch.sorted_idents,

@@ -2,7 +2,7 @@
 
 use super::interface::{FillsServicePort, RelationReadersServicePort};
 use crate::domain::file_view::interface::LazyFactsServicePort;
-use crate::domain::file_view::types::{FlowInput, FlowScope, SyntaxSource};
+use crate::domain::file_view::types::{FlowInput, FlowScope};
 use crate::domain::file_view::types::{PassState, TokenOrdinal, TokenSpellings};
 use crate::domain::file_view::types::{TypeScriptFile, TypeScriptWalkFile};
 use crate::domain::nodes::types::Node;
@@ -148,8 +148,7 @@ where
     fn ensure_semantics(&mut self) {
         if self.semantics_ready == PassState::Unloaded {
             self.syntax.read_semantics(
-                SyntaxSource(<&[u8]>::from(self.script)),
-                self.dialect,
+                self.script,
                 self.table,
                 self.syntax_scratch,
                 self.semantics_buf,
@@ -165,8 +164,7 @@ where
             let semantics_out = piggyback.then_some(&mut *self.semantics_buf);
             self.syntax.read_flow(
                 FlowInput {
-                    text: SyntaxSource(<&[u8]>::from(self.script)),
-                    dialect: self.dialect,
+                    script: self.script,
                     scope: FlowScope::GraphOnly,
                 },
                 self.table,
@@ -194,8 +192,7 @@ where
             let semantics_out = piggyback.then_some(&mut *self.semantics_buf);
             self.syntax.read_flow(
                 FlowInput {
-                    text: SyntaxSource(<&[u8]>::from(self.script)),
-                    dialect: self.dialect,
+                    script: self.script,
                     scope,
                 },
                 self.table,
@@ -217,7 +214,7 @@ where
     /// only when a `RegExp(...)` constructor call exists in the file.
     fn ensure_patterns(&mut self) {
         if self.patterns_ready == PassState::Unloaded {
-            if has_regexp_constructor(self.table, self.script, self.decoded)
+            if has_regexp_constructor(self.table, self.script.text, self.decoded)
                 == CarrierPresence::Present
             {
                 self.ensure_semantics();
@@ -227,7 +224,7 @@ where
                 PassState::Unloaded => None,
             };
             self.syntax.read_patterns(
-                SyntaxSource(<&[u8]>::from(self.script)),
+                self.script.text,
                 self.table,
                 self.decoded,
                 semantics,
@@ -281,7 +278,9 @@ where
 
     /// Ensures `patterns_buf` only when the file carries regexes, then borrows a `TypeScriptFile`.
     fn source_location_view(&mut self) -> TypeScriptFile<'_, I> {
-        if has_pattern_carriers(self.table, self.script, self.decoded) == CarrierPresence::Present {
+        if has_pattern_carriers(self.table, self.script.text, self.decoded)
+            == CarrierPresence::Present
+        {
             self.ensure_patterns();
         }
         let patterns = match self.patterns_ready {

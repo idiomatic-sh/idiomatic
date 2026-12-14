@@ -2,9 +2,9 @@
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::interface::LazyFactsServicePort;
+use crate::domain::file_view::interface::{LazyFactsServicePort, ScriptParserServicePort};
 use crate::domain::file_view::types::{FlowFacts, SemanticFacts};
-use crate::domain::file_view::types::{FlowInput, FlowScope, ParserScratch, SyntaxSource};
+use crate::domain::file_view::types::{FlowInput, FlowScope, ParserScratch, ScriptInput};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_name;
 use crate::domain::syntax::types::{Dialect, PatternNode};
@@ -167,8 +167,10 @@ fn subject(ask: Input) -> Value {
             }
             let mut semantics = SemanticFacts::default();
             adapter.read_semantics(
-                SyntaxSource(source.as_bytes()),
-                Dialect::TypeScript,
+                ScriptInput {
+                    text: ryo_language::ByteSlice::from(source.as_bytes()),
+                    dialect: Dialect::TypeScript,
+                },
                 finalized,
                 &mut scratch.projection,
                 &mut semantics,
@@ -271,13 +273,11 @@ fn check_piggybacked_semantics() -> String {
             ]
         );
         let mut standalone = SemanticFacts::default();
-        adapter.read_semantics(
-            SyntaxSource(source.as_bytes()),
+        let script = ScriptInput {
+            text: ryo_language::ByteSlice::from(source.as_bytes()),
             dialect,
-            finalized,
-            &mut scratch.projection,
-            &mut standalone,
-        );
+        };
+        adapter.read_semantics(script, finalized, &mut scratch.projection, &mut standalone);
         assert_eq!(
             log.completed(),
             [PointName::from(
@@ -285,7 +285,7 @@ fn check_piggybacked_semantics() -> String {
             )]
         );
         adapter.read_patterns(
-            SyntaxSource(source.as_bytes()),
+            script.text,
             finalized,
             &scratch.walk.decoded,
             Some(&standalone),
@@ -300,8 +300,7 @@ fn check_piggybacked_semantics() -> String {
         if let Err(error) = check_flow_passes(
             &adapter,
             &log,
-            dialect,
-            source,
+            script,
             finalized,
             &mut scratch.projection,
             &standalone,
@@ -316,8 +315,7 @@ fn check_piggybacked_semantics() -> String {
 fn check_flow_passes<S>(
     adapter: &S,
     log: &OxcPassLog,
-    dialect: Dialect,
-    source: &str,
+    script: ScriptInput<'_>,
     finalized: &FileTree<OxcPassLog>,
     scratch: &mut S::Projection,
     standalone: &SemanticFacts,
@@ -325,6 +323,7 @@ fn check_flow_passes<S>(
 where
     S: LazyFactsServicePort<OxcPassLog>,
 {
+    let dialect = script.dialect;
     let pass = PointName::from(
         "ryo_typescript::outbound::syntax::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter.read_flow",
     );
@@ -335,8 +334,7 @@ where
     let mut graph_piggybacked = SemanticFacts::default();
     adapter.read_flow(
         FlowInput {
-            text: SyntaxSource(source.as_bytes()),
-            dialect,
+            script,
             scope: FlowScope::GraphOnly,
         },
         finalized,
@@ -354,8 +352,7 @@ where
     let mut piggybacked = SemanticFacts::default();
     adapter.read_flow(
         FlowInput {
-            text: SyntaxSource(source.as_bytes()),
-            dialect,
+            script,
             scope: FlowScope::Full,
         },
         finalized,
@@ -366,8 +363,7 @@ where
     assert_eq!(log.completed(), [graph, pass]);
     adapter.read_flow(
         FlowInput {
-            text: SyntaxSource(source.as_bytes()),
-            dialect,
+            script,
             scope: FlowScope::NodesOnly,
         },
         finalized,
@@ -443,8 +439,10 @@ fn flow_uses_its_own_source_reader() {
 
     adapter.read_flow(
         FlowInput {
-            text: SyntaxSource(source),
-            dialect: Dialect::TypeScript,
+            script: ScriptInput {
+                text: ryo_language::ByteSlice::from(source.as_slice()),
+                dialect: Dialect::TypeScript,
+            },
             scope: FlowScope::GraphOnly,
         },
         finished(&mut file_writer),
@@ -456,7 +454,7 @@ fn flow_uses_its_own_source_reader() {
 }
 
 /// Bind the source reader and parser passes to the same recorder.
-fn recording_adapter(log: &OxcPassLog) -> impl LazyFactsServicePort<OxcPassLog> {
+fn recording_adapter(log: &OxcPassLog) -> impl ScriptParserServicePort<OxcPassLog> {
     let reader = ryo_language::SourceTextService::owned(log.clone());
     super::factory::new(
         log.clone(),

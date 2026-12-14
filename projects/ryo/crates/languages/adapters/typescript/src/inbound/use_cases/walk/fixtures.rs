@@ -1,7 +1,7 @@
 //! Test fixtures for the `walk` use case: fake ports and silent instruments.
 
 use super::use_case::WalkPorts;
-use crate::domain::file_view::interface::LazyFactsServicePort;
+use crate::domain::file_view::interface::ScriptParserServicePort;
 use crate::outbound::embedded::fixtures::fake::EmbeddedFake;
 use crate::outbound::embedded::interface::EmbeddedOutboundPort;
 
@@ -52,7 +52,7 @@ pub(super) fn host_walk<S>(
     Scratch = super::use_case::TypeScriptScratch<S::Projection>,
 >
 where
-    S: LazyFactsServicePort<WalkQuietInstruments>,
+    S: ScriptParserServicePort<WalkQuietInstruments>,
 {
     let keys = ryo_language::KeysService;
     let indexes = crate::domain::model::factory::new(WalkQuietInstruments, keys);

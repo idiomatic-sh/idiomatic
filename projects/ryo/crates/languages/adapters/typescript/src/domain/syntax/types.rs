@@ -108,6 +108,25 @@ impl From<ScriptSource<'_>> for Recognition {
     }
 }
 
+/// Only native script paths provide a grammar without a selection from the host reader.
+impl TryFrom<(Option<Dialect>, SourcePath<'_>)> for Dialect {
+    type Error = ryo_language::WalkError;
+
+    fn try_from((selected, path): (Option<Dialect>, SourcePath<'_>)) -> Result<Self, Self::Error> {
+        if let Some(dialect) = selected {
+            return Ok(dialect);
+        }
+        if crate::domain::language::constants::EXTENSIONS
+            .iter()
+            .any(|ext| path.as_ref().ends_with(ext))
+        {
+            Ok(Self::from(path))
+        } else {
+            Err(ryo_language::WalkError::Unsupported)
+        }
+    }
+}
+
 impl From<SourcePath<'_>> for Dialect {
     fn from(path: SourcePath<'_>) -> Self {
         let raw = <&str>::from(path);

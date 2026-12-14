@@ -1,8 +1,8 @@
 //! The fake of the `syntax` port: what tests stand in for it with.
 
-use crate::domain::file_view::interface::LazyFactsServicePort;
+use crate::domain::file_view::interface::{LazyFactsServicePort, ScriptParserServicePort};
 use crate::domain::file_view::types::{FlowFacts, PatternFacts, SemanticFacts, TokenSpellings};
-use crate::domain::file_view::types::{FlowInput, FlowScope, ParserScratch, SyntaxSource};
+use crate::domain::file_view::types::{FlowInput, FlowScope, ParserScratch, ScriptInput};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::{Dialect, Kind};
@@ -43,6 +43,8 @@ impl<I: ryo_language::Instruments> SyntaxOutboundPort<I> for SyntaxFake {
 
 /// A single visit to a file using the worker's parser storage.
 pub(crate) struct SyntaxFakeReader<'a, 'tree, I> {
+    /// Explicit grammar selected by the walk.
+    dialect: Option<Dialect>,
     /// Numbered syntax output.
     builder: &'a mut FileTreeWriter<'tree, I>,
     /// Storage retained across visits.
@@ -63,12 +65,32 @@ impl<'a, 'tree, I>
             &'a mut ParserScratch<()>,
         ),
     ) -> Self {
-        Self { builder, scratch }
+        Self {
+            builder,
+            scratch,
+            dialect: None,
+        }
+    }
+}
+
+impl<I: ryo_language::Instruments> ScriptParserServicePort<I> for SyntaxFake {
+    fn with_dialect<'a, 'tree>(
+        reader: Self::Reader<'a, 'tree>,
+        dialect: Dialect,
+    ) -> Self::Reader<'a, 'tree>
+    where
+        'tree: 'a,
+    {
+        SyntaxFakeReader {
+            dialect: Some(dialect),
+            ..reader
+        }
     }
 }
 
 impl<I: ryo_language::Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
     fn read(&mut self, request: &ryo_language::WalkRequest<'_>) -> Result<(), WalkError> {
+        let _dialect = Dialect::try_from((self.dialect, request.path))?;
         let text: &[u8] = request.source.into();
         let builder = &mut *self.builder;
         let buffers = &mut self.scratch.walk;
@@ -120,8 +142,7 @@ impl<I: ryo_language::Instruments> LazyFactsServicePort<I> for SyntaxFake {
 
     fn read_semantics(
         &self,
-        _text: SyntaxSource<'_>,
-        _dialect: Dialect,
+        _script: ScriptInput<'_>,
         _tree: &FileTree<I>,
         _scratch: &mut Self::Projection,
         out: &mut SemanticFacts,
@@ -164,7 +185,7 @@ impl<I: ryo_language::Instruments> LazyFactsServicePort<I> for SyntaxFake {
 
     fn read_patterns(
         &self,
-        _text: SyntaxSource<'_>,
+        _text: ryo_language::ByteSlice<'_>,
         _tree: &FileTree<I>,
         _decoded: &TokenSpellings,
         _semantics: Option<&SemanticFacts>,

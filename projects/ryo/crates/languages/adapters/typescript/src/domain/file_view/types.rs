@@ -220,11 +220,8 @@ pub(crate) struct TypeScriptWalkFile<'f, S, P, N, I> {
     pub table: &'f FileTree<I>,
     /// Original file bytes handed to `WalkRequest`.
     pub source: ByteSlice<'f>,
-    /// Effective TypeScript/JavaScript bytes (identical to `source` for native files; extracted
-    /// script stretch for `.vue`/`.svelte`).
-    pub script: ByteSlice<'f>,
-    /// Dialect used to parse `script`.
-    pub dialect: Dialect,
+    /// Script bytes and grammar selected once for all passes.
+    pub script: ScriptInput<'f>,
     /// File identifier for the run.
     pub file: FileId,
     /// Reusable per-file reader indexes.
@@ -262,10 +259,14 @@ pub(crate) struct OpenedTree<'f, I> {
     pub elements: ryo_language::Count,
 }
 
-/// The bytes of a typescript file, borrowed: what the port reads into a tree. The language reads typescript as UTF-8; bytes that are not are
-/// part of the file the parser could not read.
+/// The native source or a masked host script and the grammar used to read it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SyntaxSource<'a>(pub &'a [u8]);
+pub(crate) struct ScriptInput<'a> {
+    /// Source bytes at their original file offsets.
+    pub text: ByteSlice<'a>,
+    /// The grammar selected by the walk.
+    pub dialect: Dialect,
+}
 
 /// Opaque handle stored in `WalkBuffers::sibling_pieces` while writing a node's children.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -288,10 +289,8 @@ pub(crate) enum FlowScope {
 /// Borrowed source input, dialect, and requested granularity for `LazyFactsServicePort::read_flow`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct FlowInput<'a> {
-    /// Borrowed TypeScript/JavaScript source bytes.
-    pub text: SyntaxSource<'a>,
-    /// Dialect used to parse `text`.
-    pub dialect: Dialect,
+    /// Script already projected by the syntax pass.
+    pub script: ScriptInput<'a>,
     /// Control-flow granularity to materialize.
     pub scope: FlowScope,
 }
@@ -322,8 +321,6 @@ pub(crate) struct WalkBuffers {
 /// Storage shared by a file's initial parse and its subsequent lazy passes.
 #[derive(Debug, Default)]
 pub(crate) struct ParserScratch<P> {
-    /// The host's script dialect for this read, when selected by the walk.
-    pub(crate) dialect: Option<Dialect>,
     /// Syntax outputs and reusable sibling stacks.
     pub(crate) walk: WalkBuffers,
     /// Parser-specific storage also used for semantic analysis.

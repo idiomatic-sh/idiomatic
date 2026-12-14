@@ -11,13 +11,13 @@ use super::super::types::{
     DraftRedeclaration, DraftReference, FlowDraft, IdentPlace, OxcWalkScratch,
 };
 use crate::domain::bindings::constants::{READ_WRITE, TYPE, VALUE, WRITE};
-use crate::domain::file_view::types::SyntaxSource;
+use crate::domain::file_view::types::ScriptInput;
 use crate::domain::file_view::types::{
     DiagnosticMessage, RedeclarationFact, ReferenceFact, SemanticDiagnostic, SemanticFacts,
 };
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{kind_bits, kind_of};
-use crate::domain::syntax::types::{Dialect, Kind};
+use crate::domain::syntax::types::Kind;
 use oxc_allocator::Allocator;
 use oxc_ast::AstKind;
 use oxc_ast::ast::Program;
@@ -26,8 +26,7 @@ use oxc_parser::Parser;
 use oxc_semantic::{Scoping, SemanticBuilderReturn};
 use oxc_span::Span;
 use ryo_language::{
-    ByteSlice, ByteSpan, FileTree, NameText, Offset, Position, TreeRead as _, Trees as _,
-    TreesService,
+    ByteSpan, FileTree, NameText, Offset, Position, TreeRead as _, Trees as _, TreesService,
 };
 
 /// Maps an Oxc `IdentifierReference` or `BindingIdentifier` start offset onto its exact `FileTree`
@@ -226,16 +225,15 @@ pub(in super::super) fn populate_semantics_from_return(
 
 /// Lazily computes `oxc_semantic` binding facts and semantic early errors without CFG construction.
 pub(in super::super) fn collect_semantics(
-    text: SyntaxSource<'_>,
-    dialect: Dialect,
+    script: ScriptInput<'_>,
     tree: &FileTree<impl ryo_language::Instruments>,
     allocator: &Allocator,
     sorted_idents: &mut Vec<IdentPlace>,
     out: &mut SemanticFacts,
 ) {
-    let readable = TreesService.readable_text(ByteSlice::from(text.0)).0;
+    let readable = TreesService.readable_text(script.text).0;
     let source_str = <&str>::from(readable);
-    let source_type = source_type_of(dialect);
+    let source_type = source_type_of(script.dialect);
     let parsed = Parser::new(allocator, source_str, source_type)
         .with_options(parse_options())
         .parse();
@@ -259,8 +257,7 @@ pub(in super::super) trait SemanticAnalysis {
     /// Perform the on-demand standalone semantic pass, including scratch recycling.
     fn semantic_facts(
         &self,
-        text: SyntaxSource<'_>,
-        dialect: Dialect,
+        script: ScriptInput<'_>,
         tree: &FileTree<impl ryo_language::Instruments>,
         scratch: &mut OxcWalkScratch,
         out: &mut SemanticFacts,
@@ -270,8 +267,7 @@ pub(in super::super) trait SemanticAnalysis {
 impl<I: ryo_language::Instruments, R> SemanticAnalysis for OxcPasses<I, R> {
     fn semantic_facts(
         &self,
-        text: SyntaxSource<'_>,
-        dialect: Dialect,
+        script: ScriptInput<'_>,
         tree: &FileTree<impl ryo_language::Instruments>,
         scratch: &mut OxcWalkScratch,
         out: &mut SemanticFacts,
@@ -284,14 +280,7 @@ impl<I: ryo_language::Instruments, R> SemanticAnalysis for OxcPasses<I, R> {
                 stringify!(OxcPasses.semantic_facts)
             )));
         let allocator = take_allocator(scratch);
-        collect_semantics(
-            text,
-            dialect,
-            tree,
-            &allocator,
-            &mut scratch.sorted_idents,
-            out,
-        );
+        collect_semantics(script, tree, &allocator, &mut scratch.sorted_idents, out);
         return_allocator(scratch, allocator);
         clear_and_shrink_sorted_idents(scratch);
         self.instruments.leave(mark, &[]);

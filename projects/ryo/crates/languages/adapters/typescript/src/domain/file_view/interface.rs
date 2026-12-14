@@ -1,7 +1,7 @@
 //! Contract for reading a walked TypeScript file's numbered tree for relation fillers.
 
 use super::types::{
-    FlowFacts, FlowInput, OpenedTree, ParserScratch, PatternFacts, SemanticFacts, SyntaxSource,
+    FlowFacts, FlowInput, OpenedTree, ParserScratch, PatternFacts, ScriptInput, SemanticFacts,
     TokenSpellings, TypeScriptFile,
 };
 use crate::domain::syntax::types::{Dialect, Kind};
@@ -63,10 +63,21 @@ pub(crate) trait FileViewServicePort: Clone + Send + Sync + 'static {
     );
 }
 
-/// TypeScript analysis available on demand after the shared syntax reader finishes.
-pub(crate) trait LazyFactsServicePort<I: ryo_language::Instruments>:
-    SyntaxOutboundPort<I, Scratch = ParserScratch<Self::Projection>>
+/// A worker shares the same parser storage between syntax and on-demand analysis.
+pub(crate) trait ScriptParserServicePort<I: ryo_language::Instruments>:
+    LazyFactsServicePort<I> + SyntaxOutboundPort<I, Scratch = ParserScratch<Self::Projection>>
 {
+    /// Select a script grammar for one bound reader, including scripts embedded in host markup.
+    fn with_dialect<'a, 'tree>(
+        reader: Self::Reader<'a, 'tree>,
+        dialect: Dialect,
+    ) -> Self::Reader<'a, 'tree>
+    where
+        'tree: 'a;
+}
+
+/// TypeScript analysis available on demand after the shared syntax reader finishes.
+pub(crate) trait LazyFactsServicePort<I: ryo_language::Instruments> {
     /// Retained parser storage that subsequent passes can borrow.
     type Projection: WalkScratch;
 
@@ -74,8 +85,7 @@ pub(crate) trait LazyFactsServicePort<I: ryo_language::Instruments>:
     /// `with_build_nodes(false)`) mapped onto `tree`'s positions, reusing `scratch`.
     fn read_semantics(
         &self,
-        text: SyntaxSource<'_>,
-        dialect: Dialect,
+        script: ScriptInput<'_>,
         tree: &FileTree<I>,
         scratch: &mut Self::Projection,
         out: &mut SemanticFacts,
@@ -98,7 +108,7 @@ pub(crate) trait LazyFactsServicePort<I: ryo_language::Instruments>:
     /// pattern node positions in the high-bit namespace.
     fn read_patterns(
         &self,
-        text: SyntaxSource<'_>,
+        text: ryo_language::ByteSlice<'_>,
         tree: &FileTree<I>,
         decoded: &TokenSpellings,
         semantics: Option<&SemanticFacts>,

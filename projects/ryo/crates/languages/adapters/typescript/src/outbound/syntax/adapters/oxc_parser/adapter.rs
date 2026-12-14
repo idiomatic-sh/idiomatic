@@ -26,10 +26,10 @@ use super::types::{
 use super::writer::service::NumberedWriter;
 use super::writer::service::TreeProjection as _;
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::interface::LazyFactsServicePort;
+use crate::domain::file_view::interface::{LazyFactsServicePort, ScriptParserServicePort};
 use crate::domain::file_view::types::{FlowFacts, PatternFacts, SemanticFacts, TokenSpellings};
 use crate::domain::file_view::types::{
-    FlowInput, FlowScope, ParserScratch, SiblingHandle, SyntaxSource,
+    FlowInput, FlowScope, ParserScratch, ScriptInput, SiblingHandle,
 };
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{LOWERED_FLAG, RAISED_FLAG, TYPESCRIPT_SYNTAX_FLAG};
@@ -306,6 +306,8 @@ impl<
 pub(super) struct SyntaxOxcParserReader<'a, 'tree, I, T, F, R> {
     /// Parser and instruments selected by the worker.
     parser: &'a SyntaxOxcParserAdapter<I, T, F, R>,
+    /// The walk resolves the grammar for the current file before reading.
+    dialect: Option<Dialect>,
     /// Numbered syntax output.
     builder: &'a mut FileTreeWriter<'tree, I>,
     /// Storage retained across visits.
@@ -328,8 +330,30 @@ impl<'a, 'tree, I, T, F, R>
     ) -> Self {
         Self {
             parser,
+            dialect: None,
             builder,
             scratch,
+        }
+    }
+}
+
+impl<
+    I: ryo_language::Instruments,
+    R: crate::domain::numbered_fields::interface::NumberedFieldsServicePort<Instruments = I>,
+    T: Trees + Send + Sync + 'static,
+    F: Trees + Send + Sync + 'static,
+> ScriptParserServicePort<I> for SyntaxOxcParserAdapter<I, T, F, R>
+{
+    fn with_dialect<'a, 'tree>(
+        reader: Self::Reader<'a, 'tree>,
+        dialect: Dialect,
+    ) -> Self::Reader<'a, 'tree>
+    where
+        'tree: 'a,
+    {
+        SyntaxOxcParserReader {
+            dialect: Some(dialect),
+            ..reader
         }
     }
 }
@@ -342,12 +366,7 @@ impl<
 > SyntaxReadServicePort for SyntaxOxcParserReader<'_, '_, I, T, F, R>
 {
     fn read(&mut self, request: &ryo_language::WalkRequest<'_>) -> Result<(), WalkError> {
-        let text = SyntaxSource(request.source.into());
-        let dialect = self
-            .scratch
-            .dialect
-            .take()
-            .unwrap_or_else(|| Dialect::from(request.path));
+        let dialect = Dialect::try_from((self.dialect, request.path))?;
         let mark = self
             .parser
             .passes
@@ -358,8 +377,14 @@ impl<
                 stringify!(SyntaxOxcParserAdapter.read)
             )));
         let mut out = NumberedWriter::new(self.builder, &mut self.scratch.walk);
-        self.parser
-            .project(text, dialect, &mut out, &mut self.scratch.projection);
+        self.parser.project(
+            ScriptInput {
+                text: request.source,
+                dialect,
+            },
+            &mut out,
+            &mut self.scratch.projection,
+        );
         self.parser.passes.instruments.leave(mark, &[]);
         Ok(())
     }
@@ -376,14 +401,12 @@ impl<
 
     fn read_semantics(
         &self,
-        text: SyntaxSource<'_>,
-        dialect: Dialect,
+        script: ScriptInput<'_>,
         tree: &FileTree<I>,
         scratch: &mut Self::Projection,
         out: &mut SemanticFacts,
     ) {
-        self.passes
-            .semantic_facts(text, dialect, tree, scratch, out);
+        self.passes.semantic_facts(script, tree, scratch, out);
     }
 
     fn read_flow(
@@ -408,14 +431,14 @@ impl<
 
     fn read_patterns(
         &self,
-        text: SyntaxSource<'_>,
+        text: ByteSlice<'_>,
         tree: &FileTree<I>,
         decoded: &TokenSpellings,
         semantics: Option<&SemanticFacts>,
         out: &mut PatternFacts,
     ) {
         self.passes
-            .pattern_facts(ByteSlice::from(text.0), tree, decoded, semantics, out);
+            .pattern_facts(text, tree, decoded, semantics, out);
     }
 
     fn source_words(&self) -> SourceWords {
@@ -507,16 +530,16 @@ impl<
     /// and shrinks oversized scratch allocations back to soft caps before returning.
     fn project(
         &self,
-        text: SyntaxSource<'_>,
-        dialect: Dialect,
+        script: ScriptInput<'_>,
         out: &mut NumberedWriter<'_, '_, '_, impl ryo_language::Instruments>,
         scratch: &mut OxcWalkScratch,
     ) {
-        let source = self.source.readable_text(ByteSlice::from(text.0)).0;
+        let source = self.source.readable_text(script.text).0;
         let source_str = <&str>::from(source);
-        let source_type = source_type_of(dialect);
+        let source_type = source_type_of(script.dialect);
         let readable = Offset::from(u32::try_from(source_str.len()).unwrap_or(u32::MAX));
-        let length = Offset::from(u32::try_from(text.0.len()).unwrap_or(u32::MAX));
+        let length =
+            Offset::from(u32::try_from(<&[u8]>::from(script.text).len()).unwrap_or(u32::MAX));
         let root = {
             let allocator = take_allocator(scratch);
             let parsed = Parser::new(&allocator, source_str, source_type)
@@ -577,15 +600,12 @@ impl<
         out: &mut FlowFacts,
         semantics_out: Option<&mut SemanticFacts>,
     ) {
-        let readable = self
-            .flow_source
-            .readable_text(ByteSlice::from(input.text.0))
-            .0;
+        let readable = self.flow_source.readable_text(input.script.text).0;
         let allocator = take_allocator(scratch);
         let parsed = Parser::new(
             &allocator,
             <&str>::from(readable),
-            source_type_of(input.dialect),
+            source_type_of(input.script.dialect),
         )
         .with_options(parse_options())
         .parse();
