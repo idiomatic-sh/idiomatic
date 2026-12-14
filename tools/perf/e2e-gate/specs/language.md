@@ -835,6 +835,19 @@ The adapter receives the whole request because the path can select a dialect and
 
 The current shared reader ends the operation and calls `scratch.reset_after_file()` after each attempted parse. The engine must also release its pending requests and index before the next file. Exercise successful reuse after failures as well as consecutive successful visits.
 
+### File-view lifetime
+
+The [CSS walk](../../../../projects/ryo/crates/languages/adapters/css/src/inbound/use_cases/walk/use_case.rs) uses two consecutive borrows. The syntax reader releases the writer and parser buffers before the view reader borrows the completed state. The edge chooses the view worker through its [factory](../../../../projects/ryo/crates/languages/adapters/css/src/domain/file_view/factory.rs). The same service type has two states. The worker owns the collaborators selected at construction. Its file reader borrows the worker’s instruments and the file buffers. Only the borrowed state implements the operation that opens a file.
+
+```rust
+S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.parser))
+    .read(&request)?;
+let file = F::Reader::from((&provider.ports.views, scratch))
+    .open(ryo_language::finished(tree), &request);
+```
+
+The [view contract](../../../../projects/ryo/crates/languages/adapters/css/src/domain/file_view/interface.rs) gives the worker and the file separate lifetimes. The result may retain the file buffers after the reader is consumed. The walk owner calls `reset_after_file` after a walk. Opening a view does not reset the parser’s output. Keep the request free of dependencies. Preserve the existing measurement at the operation and test that opening the next file at the same span cannot read the previous file’s decoded text.
+
 ## Shared syntax behavior
 
 Both generated tests run local cases and call the same checker in `src/outbound/syntax/fixtures/contract.rs`. The checker opens a tree and binds its writer for each case. The adapter test uses the component factory and the fake test supplies its own scripted implementation.

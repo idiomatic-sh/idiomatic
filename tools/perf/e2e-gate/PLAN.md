@@ -27,6 +27,19 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Bind file-view readers to reusable buffers · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [ddb543a24](https://github.com/idiomatic-sh/idiomatic/commit/ddb543a24) on [#972](https://github.com/idiomatic-sh/idiomatic/pull/972). The CSS, HTML, JSON, Markdown and TOML file views borrow their worker and its scratch when constructing each short-lived reader. Opening a view consumes the reader and takes only the completed tree and request. Worker and scratch have independent lifetimes. The returned file never holds the worker. Each provider has one FileViewService. Its worker state owns the selected ports, and the short-lived state borrows instruments and scratch. |
+| Coverage | The syntax readers already used constructor binding. Rule 0.1.3 found the same leak in the next operation on these five file paths. Keep the existing worker factories, the shared Rust constructor pattern, and the generic domain concept placement. No per-language exception. Go's second dictionary operation and TypeScript's projection work have different lifetimes and remain open. |
+| Local | Formatting, strict Clippy across all targets and features, and 149 tests passed. The CSS regression resets and reuses the same buffer, then checks that the previous decoding disappeared. Opus checked ownership and asked about visibility, imports and the measuring point. All five compile. The stable FileViewService.open name is intentional because five capture manifests require it. The 112 independently selected replays matched their answers and rejected mutated answers. Each provider recorded exactly one production entry at view.open. |
+| Defect proof | The walk owner performs reset. Removing the explicit reset from the test made the CSS test read the previous decoded comment at the same span. Restoring it made the test pass. The port runner verified ten outbound implementations. Opus questioned reader visibility and observation coverage. Strict compilation and the five captured calls verified both. Asymptote ran workspace formatting, Clippy, documentation and doctests on the integrated reader branch with zero new issues. |
+| Earlier CI | [#964](https://github.com/idiomatic-sh/idiomatic/actions/runs/49412679954/job/152092147615) reported 112 timing failures plus both consumer and signature configurations. [#965](https://github.com/idiomatic-sh/idiomatic/actions/runs/49412724063/job/152092276981) failed 11 component timings plus both consumer and signature configurations. |
+| Remaining | All ten worker-state diagnostics on open disappeared. Five are now on From, where the rule treats a worker and a reader with distinct type arguments as the same owner. Five new contract findings require direct proof of open on the borrowed port. No suppressions or rule exemptions. The earlier two-struct version added 78 findings and lost attribution for 53 existing method checks. The single service restored that coverage. |
+| Workspace | TM found 8,713 violations (0 net cleared since #972, 6,538 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 5 findings and added 5. Suppressions moved from 30 to 30. |
+| Remote | [#972 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49421933965) was in progress when this checkpoint was written. Workspace public contracts and component timings remain open. |
+
 ### Scaffold passive relation declarations separately · 2026-12-14
 
 | Evidence | Result |
