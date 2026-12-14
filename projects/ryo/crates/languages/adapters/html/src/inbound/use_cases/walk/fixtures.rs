@@ -67,8 +67,9 @@ pub(crate) fn failing_walk_with<I>(
 where
     I: Instruments,
 {
-    let views =
-        crate::domain::file_view::factory::new(instruments.clone(), ryo_language::CellsService);
+    let views = crate::domain::file_view::factory::new(instruments.clone(), |file, at| {
+        ryo_language::Cells::node_id(&ryo_language::CellsService, file, at)
+    });
     let readers = crate::factory::build_readers(instruments.clone(), views.clone());
     let fills = super::readers::fills::factory::new(instruments.clone(), readers);
     let language = crate::domain::language::factory::new(instruments.clone());

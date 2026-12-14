@@ -9,10 +9,10 @@ pub(crate) trait FileViewServicePort<I>
 where
     I: ryo_language::Instruments,
 {
-    /// Commit the syntax tree and bind the file's reusable side tables.
+    /// Borrow the completed tree and bind the file's reusable side tables.
     fn open<'f>(
         &self,
-        writer: &'f mut ryo_language::FileTreeWriter<'_, I>,
+        tree: &'f FileTree<I>,
         request: &ryo_language::WalkRequest<'f>,
         scratch: &'f mut HtmlScratch,
     ) -> HtmlFile<'f, I>;

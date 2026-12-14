@@ -284,8 +284,13 @@ where
             provider.ports.instruments.leave(start, &[]);
             syntax_result?;
         }
-        let mut file = provider.ports.views.open(tree, &request, scratch);
-        let finished_tree = file.tree;
+        let start = provider
+            .ports
+            .instruments
+            .enter(PointName::from(HtmlPoint::WalkFinished));
+        let finished_tree = ryo_language::finished(tree);
+        let mut file = provider.ports.views.open(finished_tree, &request, scratch);
+        provider.ports.instruments.leave(start, &[]);
         self.visit.visit(ParsedFile {
             tree: finished_tree,
             request,

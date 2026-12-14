@@ -10,8 +10,9 @@ use crate::fixtures::contracts::syntax;
 use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{
-    ByteSlice, ByteSpan, CellsService, Count, FieldRequest, FileId, FrozenDictionary, Lookup as _,
-    NameText, NodeId, Offset, Position, SourcePath, Symbol, TextId, WalkRequest,
+    ByteSlice, ByteSpan, Count, FieldRequest, FileId, FrozenDictionary, Lookup as _, NameText,
+    NodeId, Offset, Position, SourcePath, Symbol, TextId, TreeRead as _, TreeWrite as _,
+    WalkRequest,
 };
 
 type Input = &'static str;
@@ -27,6 +28,31 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 /// Verify the parsed tree, source positions, node identities and resolved target.
 fn check(service: &impl FileViewServicePort<QuietKit>) {
+    // A known tree keeps the ordered traversal contract independent of the parser layout.
+    let mut sample = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut builder = ryo_language::writer(&mut sample, Count::from(3_usize));
+    builder.enter_node(1.into(), 0.into(), 0.into());
+    builder.token(2.into(), 0.into(), 0.into(), 1.into());
+    builder.token(2.into(), 0.into(), 1.into(), 2.into());
+    builder.leave_node(2.into());
+    let table = ryo_language::finished(&mut builder);
+    let root = Position::from(0_u32);
+    let first = Position::from(1_u32);
+    let second = Position::from(2_u32);
+    assert_eq!(
+        service.elements(table).collect::<Vec<_>>(),
+        [root, first, second]
+    );
+    assert_eq!(service.parent(table, second), Position::from(0_u32));
+    assert_eq!(
+        service.children(table, root).collect::<Vec<_>>(),
+        [first, second]
+    );
+    assert_eq!(
+        service.node_cell(FileId::from(5_u32), second),
+        NodeId::from(5002_u64)
+    );
+
     let source = b"<!-- hi --><a href=\"help.html\">ok</a>";
     let request = WalkRequest {
         path: SourcePath::from("docs/sample.html"),
@@ -41,31 +67,30 @@ fn check(service: &impl FileViewServicePort<QuietKit>) {
         .expect("HTML syntax");
     let mut scratch = HtmlScratch::default();
     assert_eq!(
-        service.open(&mut writer, &request, &mut scratch).file,
+        service
+            .open(ryo_language::finished(&mut writer), &request, &mut scratch)
+            .file,
         FileId::from(5_u32)
     );
     let tree = &storage;
-    // The root, document, seven DOM nodes and thirteen property nodes precede four tokens.
-    let expected = (0_u32..26).map(Position::from).collect::<Vec<_>>();
-    assert_eq!(service.elements(tree).collect::<Vec<_>>(), expected);
-    let comment = Position::from(2_u32);
-    let attribute = Position::from(7_u32);
+    let count = u32::try_from(usize::from(tree.element_count())).expect("small sample");
+    let find = |node| {
+        (0_u32..count)
+            .map(Position::from)
+            .find(|&at| {
+                crate::domain::syntax::service::kind_of(tree.kind_of(at)) == Kind::Node(node)
+            })
+            .expect("sample node")
+    };
+    let comment = find(Node::Comment);
+    let attribute = find(Node::Attribute);
     assert_eq!(service.kind(tree, comment), Kind::Node(Node::Comment));
-    assert_eq!(service.parent(tree, comment), Position::from(1_u32));
-    assert_eq!(
-        service.children(tree, comment).collect::<Vec<_>>(),
-        [Position::from(10_u32)]
-    );
     assert_eq!(
         service.span_at(tree, comment),
         ByteSpan {
             start: Offset::from(0_u32),
             end: Offset::from(11_u32)
         }
-    );
-    assert_eq!(
-        service.node_cell(request.file, comment),
-        NodeId::from((5_u64 << 32_u32) | 2)
     );
     assert_eq!(
         service.target(tree, attribute),
@@ -85,9 +110,14 @@ fn check(service: &impl FileViewServicePort<QuietKit>) {
     );
 }
 
+/// Distinguish the selected encoder from the catalog default.
+fn numbered(file: FileId, at: Position) -> NodeId {
+    NodeId::from(1000 * u64::from(u32::from(file)) + u64::from(u32::from(at)))
+}
+
 /// Check a dictionary round trip independently of the numeric symbol.
 fn subject(input: Input) -> Value {
-    let view = super::factory::new(QuietKit, CellsService);
+    let view = super::factory::new(QuietKit, numbered);
     let mut words = ryo_language::Dictionaries::layer(
         &ryo_language::DictionaryFactory::new(QuietKit),
         &FrozenDictionary::default(),
@@ -100,20 +130,23 @@ fn subject(input: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(QuietKit, CellsService));
-    worker_measures_file_completion();
+    check(&super::factory::new(QuietKit, numbered));
+    worker_measures_file_completion("html.walk.finished");
+    worker_measures_file_completion(concat!(
+        env!("CARGO_CRATE_NAME"),
+        "::domain::file_view::service::FileViewService.open"
+    ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
-fn worker_measures_file_completion() {
-    let answer = crate::fixtures::reading::reading::<ryo_language::Comment>("<!-- hello -->");
-    crate::domain::relations::collections::relations::fixtures::contract::check::<
-        ryo_language::Comment,
-    >(&answer);
-    let point = ryo_replay::PointProbe::new("html.walk.finished");
+fn worker_measures_file_completion(name: &'static str) {
+    let point = ryo_replay::PointProbe::new(name);
     let reader = crate::fixtures::reading::new(point.worker(), point.storage());
     let measured = point
         .verify_once(|| reader.read_at::<ryo_language::Comment>("doc.html", b"<!-- hello -->"))
         .expect("one completion on the worker");
+    crate::domain::relations::collections::relations::fixtures::contract::check::<
+        ryo_language::Comment,
+    >(&measured.answer);
     assert_eq!(measured.rows, Count::from(1_usize));
 }

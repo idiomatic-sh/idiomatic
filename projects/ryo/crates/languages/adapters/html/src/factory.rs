@@ -53,8 +53,9 @@ pub(crate) fn build_worker<I>(
 where
     I: Instruments,
 {
-    let views =
-        crate::domain::file_view::factory::new(instruments.clone(), ryo_language::CellsService);
+    let views = crate::domain::file_view::factory::new(instruments.clone(), |file, at| {
+        ryo_language::Cells::node_id(&ryo_language::CellsService, file, at)
+    });
     let readers = build_readers(instruments.clone(), views.clone());
     let fills = fills::factory::new(instruments.clone(), readers);
     let syntax = crate::outbound::syntax::adapters::swc_html_parser::factory::new(

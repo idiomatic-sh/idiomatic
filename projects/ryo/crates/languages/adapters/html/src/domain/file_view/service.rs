@@ -6,39 +6,47 @@ use crate::domain::syntax::constants::{EMPTY, TARGET_PROPERTY};
 use crate::domain::syntax::service::{kind_of, property_id};
 use crate::domain::syntax::types::{Kind, Property};
 use ryo_language::{
-    ByteSpan, Cells, Dictionary, FileId, FileTree, Intern as _, NameText, NodeId, Position,
-    PropertyText, Symbol, TextBytes, TreeRead as _, TreeText as _,
+    ByteSpan, Dictionary, FileId, FileTree, Intern as _, NameText, NodeId, Position, PropertyText,
+    Symbol, TextBytes, TreeRead as _, TreeText as _,
 };
 
 /// Reads the completed tree and converts node positions for a worker.
 #[derive(Clone, Debug)]
 pub(super) struct FileViewService<I, C> {
-    /// Recorder for finishing a walk.
+    /// Recorder for opening the completed tree.
     instruments: I,
     /// Encode a file and position as a catalog node.
-    cells: C,
+    node_id: C,
 }
 
 impl<I: ryo_language::Instruments, C> FileViewService<I, C> {
     /// Bind the worker's recorder and cell codec.
-    pub(super) const fn new(instruments: I, cells: C) -> Self {
-        Self { instruments, cells }
+    pub(super) const fn new(instruments: I, node_id: C) -> Self {
+        Self {
+            instruments,
+            node_id,
+        }
     }
 }
 
-impl<I: ryo_language::Instruments, C: Cells> FileViewServicePort<I> for FileViewService<I, C> {
+impl<I: ryo_language::Instruments, C: Fn(FileId, Position) -> NodeId> FileViewServicePort<I>
+    for FileViewService<I, C>
+{
     fn open<'f>(
         &self,
-        writer: &'f mut ryo_language::FileTreeWriter<'_, I>,
+        tree: &'f FileTree<I>,
         request: &ryo_language::WalkRequest<'f>,
         scratch: &'f mut HtmlScratch,
     ) -> HtmlFile<'f, I> {
-        let start = self.instruments.enter(ryo_language::PointName::from(
-            crate::types::HtmlPoint::WalkFinished,
-        ));
-        let finished_tree = ryo_language::finished(writer);
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(FileViewService.open)
+            )));
         let view = HtmlFile {
-            tree: finished_tree,
+            tree,
             source: request.source,
             file: request.file,
             line_starts: &mut scratch.line_starts,
@@ -92,7 +100,7 @@ impl<I: ryo_language::Instruments, C: Cells> FileViewServicePort<I> for FileView
     }
 
     fn node_cell(&self, file: FileId, at: Position) -> NodeId {
-        self.cells.node_id(file, at)
+        (self.node_id)(file, at)
     }
 
     fn word(&self, words: &mut Dictionary<I>, text: NameText<'_>) -> Symbol {

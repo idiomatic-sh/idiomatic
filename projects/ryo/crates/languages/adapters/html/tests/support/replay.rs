@@ -64,6 +64,9 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         Comment at "html.walk.syntax" => ("walk.syntax", "comment", "input.html"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Comment at "ryo_html::domain::file_view::service::FileViewService.open" => ("view.open", "comment", "input.html"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
         Comment at "html.walk.finished" => ("walk.finished", "comment", "input.html"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;

@@ -7,8 +7,11 @@ use ryo_language::{
 };
 use std::sync::{Arc, Mutex};
 
+/// The view opens within the worker's tree publication span.
+const VIEW_OPEN: &str = "ryo_html::domain::file_view::service::FileViewService.open";
+
 /// Expected HTML instrumentation point literals.
-const EXPECTED_POINTS: [&str; 2] = ["html.walk.syntax", "html.walk.finished"];
+const EXPECTED_POINTS: [&str; 3] = ["html.walk.syntax", "html.walk.finished", VIEW_OPEN];
 
 /// One recorded enter or leave event.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,7 +64,16 @@ fn assert_all_points_lifo_balanced(events: &[Event]) {
     let mut stack: Vec<&'static str> = Vec::new();
     for event in events {
         match *event {
-            Event::Enter(name) => stack.push(name),
+            Event::Enter(name) => {
+                if name == VIEW_OPEN {
+                    assert_eq!(
+                        stack.last(),
+                        Some(&"html.walk.finished"),
+                        "view opened outside the publication span"
+                    );
+                }
+                stack.push(name);
+            }
             Event::Leave(name, count) => {
                 assert!(
                     count < usize::MAX,
