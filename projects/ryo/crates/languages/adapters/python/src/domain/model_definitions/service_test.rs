@@ -61,7 +61,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject((source, name): Input) -> Value {
-    let lookups = crate::factory::model_lookups(QuietKit);
+    let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
     let mut words = Vec::new();
     viewed(
         &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit)),
@@ -169,7 +169,10 @@ fn routed_deletion_follows_nonlocal_binding() {
     let file = indexed.view(&mut fixture, FileId::from(0));
     let tree = file.tree;
     let mut model = SemanticModel::default();
-    let builder = crate::factory::model_builder(&crate::factory::model_lookups(QuietKit));
+    let builder = crate::factory::model_builder(&crate::factory::model_lookups(
+        ModelLexicalService,
+        QuietKit,
+    ));
     builder
         .lexical
         .build(&mut model.lexical, &mut model.names, tree);
@@ -178,10 +181,10 @@ fn routed_deletion_follows_nonlocal_binding() {
         .definitions
         .build(&mut model.definitions, &model.lexical, &model.names, tree);
     let outer = Position::from(1);
-    let [hazard] = model.lexical.hazards.as_slice() else {
+    let [initial] = model.lexical.hazards.as_slice() else {
         panic!("one deletion");
     };
-    assert_ne!(hazard.scope, outer);
+    assert_ne!(initial.scope, outer);
     let route = ryo_replay::PointProbe::new(ROUTE);
     let bind = ryo_replay::PointProbe::new(BIND);
     let declarations = crate::domain::model_declarations::factory::new(

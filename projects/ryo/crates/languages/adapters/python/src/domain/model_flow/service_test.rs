@@ -4,6 +4,7 @@ use super::interface::BuildFlow as _;
 use super::types::FlowModel;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model_frames::types::{FrameCode, FrameModel, Reaching};
+use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::model_lexical::types::NamespaceKey;
 use crate::domain::model_reaching::types::{FlowReadState, FlowSource};
 use crate::domain::model_view::interface::SemanticsAccess as _;
@@ -133,7 +134,7 @@ impl crate::domain::model_frames::interface::FrameLookup for EmptyFrames {
 }
 
 fn subject((source, visibility): Input) -> Value {
-    let lookups = crate::factory::model_lookups(QuietKit);
+    let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
     let mut flow = FlowModel::default();
     viewed(
         &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit)),
@@ -154,7 +155,7 @@ fn subject((source, visibility): Input) -> Value {
                     .flow
                     .build(&mut flow, input),
                 Visibility::Empty => {
-                    let lexical = crate::domain::model_lexical::service::ModelLexicalService;
+                    let lexical = ModelLexicalService;
                     let definitions = lookups.definitions.clone();
                     let declarations = lookups.declarations.clone();
                     let frames =

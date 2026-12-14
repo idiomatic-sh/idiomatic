@@ -7,6 +7,7 @@ use super::use_case::{PythonWalkScratch, is_identifier};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::labels::interface::Labels as _;
 use crate::domain::labels::service::LabelsService;
+use crate::domain::model_lexical::service::ModelLexicalService;
 
 use crate::domain::syntax::service::{kind_name, kind_of, kinds};
 use crate::fixtures::contract::{ColumnSink, QuietKit};
@@ -474,7 +475,7 @@ where
         Err(error) => return format!("linked failed: {error}\n"),
     };
     // Only the registered walk has the format reader. The portless filler shares its grammar.
-    let lookups = crate::factory::model_lookups(QuietKit);
+    let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
     let portless = crate::factory::direct_walk(
         &lookups,
         crate::domain::node::service::NodeService,

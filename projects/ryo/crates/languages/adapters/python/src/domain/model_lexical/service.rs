@@ -254,9 +254,6 @@ impl ModelLexicalService {
     }
 }
 impl ModelLexical for ModelLexicalService {
-    type Builder<I: ryo_language::Instruments, L: ModelLexical, N: InternNames> =
-        super::types::LexicalBuilder<I, L, N>;
-
     fn index_of(&self, at: Position) -> Count {
         Count::from(usize::try_from(u32::from(at)).unwrap_or(usize::MAX))
     }

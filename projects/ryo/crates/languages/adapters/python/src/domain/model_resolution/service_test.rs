@@ -50,7 +50,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(source: Input) -> Value {
-    let lookups = crate::factory::model_lookups(QuietKit);
+    let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
     let mut answer = None;
     viewed(
         &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit)),

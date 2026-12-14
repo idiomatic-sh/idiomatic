@@ -225,7 +225,7 @@ fn check(service: &impl LookupPathServicePort) {
 
 #[test]
 fn succeeds() {
-    let lookups = crate::factory::model_lookups(QuietKit);
+    let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
     let facts = crate::factory::lexical_facts(NodeService, &lookups);
     check(&super::factory::new(
         ModelLexicalService,

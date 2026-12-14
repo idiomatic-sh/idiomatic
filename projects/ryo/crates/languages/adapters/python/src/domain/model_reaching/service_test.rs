@@ -3,6 +3,7 @@
 use super::interface::ListMutations as _;
 use super::types::{FlowSource, ReachModel};
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::model_view::interface::SemanticsAccess as _;
 use crate::domain::model_view::types::ModelPart;
 use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
@@ -39,7 +40,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(source: Input) -> Value {
-    let lookups = crate::factory::model_lookups(crate::fixtures::contract::QuietKit);
+    let lookups =
+        crate::factory::model_lookups(ModelLexicalService, crate::fixtures::contract::QuietKit);
     let mut reach = ReachModel::default();
     viewed(
         &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(
@@ -51,7 +53,7 @@ fn subject(source: Input) -> Value {
             let tree = view.tree;
             let model = view.semantics(ModelPart::Flow).model;
             crate::domain::model_reaching::service::ModelReachingService::new(
-                crate::domain::model_lexical::service::ModelLexicalService,
+                ModelLexicalService,
                 lookups.definitions.clone(),
                 lookups.declarations.clone(),
                 crate::domain::model_frames::service::ModelFramesService::new(

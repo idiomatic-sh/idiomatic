@@ -3,6 +3,7 @@
 use super::interface::StringAnnotationsServicePort;
 use super::types::FormSource;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::model_view::types::FormImports;
 use crate::domain::model_view::types::QualifiedPath;
 use crate::domain::model_view::types::{Built, SemanticModel};
@@ -72,10 +73,11 @@ fn subject(asked: Input) -> &'static str {
             .map(|each| each.id)
             .collect();
         let mut imports = FormImports::default();
-        let lookups = crate::factory::model_lookups(crate::fixtures::contract::QuietKit);
+        let lookups =
+            crate::factory::model_lookups(ModelLexicalService, crate::fixtures::contract::QuietKit);
         let annotations = super::factory::new(
             crate::factory::model_builder(&lookups),
-            crate::domain::model_lexical::service::ModelLexicalService,
+            ModelLexicalService,
             crate::factory::lexical_facts(NodeService, &lookups),
             crate::domain::semantic_syntax::factory::new(
                 NodeService,
@@ -164,10 +166,10 @@ fn check(service: &impl StringAnnotationsServicePort) {
 #[test]
 fn succeeds() {
     use crate::fixtures::contract::QuietKit;
-    let lookups = crate::factory::model_lookups(QuietKit);
+    let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
     check(&super::factory::new(
         crate::factory::model_builder(&lookups),
-        crate::domain::model_lexical::service::ModelLexicalService,
+        ModelLexicalService,
         crate::factory::lexical_facts(NodeService, &lookups),
         crate::domain::semantic_syntax::factory::new(NodeService, QuietKit),
         QuietKit,

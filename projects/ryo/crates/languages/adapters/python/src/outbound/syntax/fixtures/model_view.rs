@@ -3,6 +3,7 @@
 
 use crate::domain::model::types::BindingAnnotationTiming;
 use crate::domain::model_lexical::constants::MODULE;
+use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::model_view::interface::BuildModel as _;
 use crate::types::{PythonSemantics, SemanticProvider};
@@ -62,6 +63,7 @@ impl SemanticsAccess for FixtureView<'_> {
         self.asked = Count::from(usize::from(self.asked).saturating_add(1_usize));
         Self::Builder::built(
             &crate::factory::model_builder(&crate::factory::model_lookups(
+                ModelLexicalService,
                 crate::fixtures::contract::QuietKit,
             )),
             self.model,

@@ -3,6 +3,7 @@
 use super::contract::QuietKit;
 use crate::domain::format_syntax::interface::FormatSyntaxServicePort;
 use crate::domain::literal_expression_parsing::interface::LiteralExpressionParsingServicePort;
+use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::model_view::interface::ParsedModuleServicePort;
 use crate::domain::raw_format::interface::RawFormatServicePort;
 use crate::inbound::use_cases::walk::use_case::{WalkPorts, WalkProviderService};
@@ -68,12 +69,15 @@ pub(crate) fn walk_with_nodes<G>(
     impl crate::domain::indent_region::interface::IndentRegionServicePort + Send + Sync + 'static,
 >
 where
-    PythonSemantics: SemanticProvider<QuietKit, Nodes = G>,
+    PythonSemantics: SemanticProvider<
+            QuietKit,
+            Nodes = G,
+            Builder = crate::factory::WorkerModel<QuietKit, ModelLexicalService>,
+        >,
     G: crate::domain::node::interface::NodeServicePort + Copy + Send + Sync + 'static,
-    <PythonSemantics as SemanticProvider<QuietKit>>::Builder: Clone + Send + Sync + 'static,
 {
     WalkProviderService::new(crate::factory::worker_ports(
-        QuietKit,
+        crate::factory::model_lookups(ModelLexicalService, QuietKit),
         crate::domain::language::factory::new(QuietKit),
         nodes,
         Settings::default(),
@@ -96,7 +100,7 @@ impl ryo_language::walk::interface::LanguageServicePort for SelectedFile {
 /// Keep the production worker graph while substituting its recognition policy.
 pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkProviderServicePort {
     crate::inbound::use_cases::walk::factory::new(crate::factory::worker_ports(
-        QuietKit,
+        crate::factory::model_lookups(ModelLexicalService, QuietKit),
         SelectedFile,
         crate::domain::node::factory::new(),
         Settings::default(),
@@ -134,9 +138,9 @@ where
 /// Select the real namespace traversal for semantic row tests.
 pub(crate) fn lookup()
 -> impl crate::domain::lookup_path::interface::LookupPathServicePort + Send + Sync + 'static {
-    let lookups = crate::factory::model_lookups(QuietKit);
+    let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
     crate::domain::lookup_path::factory::new(
-        crate::domain::model_lexical::service::ModelLexicalService,
+        ModelLexicalService,
         crate::domain::model_names::service::ModelNamesService,
         crate::factory::lexical_facts(crate::domain::node::factory::new(), &lookups),
         lookups.declarations,

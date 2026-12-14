@@ -2,6 +2,7 @@
 
 use super::interface::FillsServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::relations::collections::relations::fixtures::contract::{self, Source};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::{AbsenceCause, Comment, Coverage, Relation};
@@ -58,7 +59,7 @@ fn subject(input: Input) -> Value {
 fn succeeds() {
     let nodes = crate::domain::node::service::NodeService;
     let literals = crate::domain::literal_facts::service::LiteralWriter::new(nodes, QuietKit);
-    let lookups = crate::factory::model_lookups(QuietKit);
+    let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
     let readers = crate::factory::relation_readers(
         &lookups,
         nodes,

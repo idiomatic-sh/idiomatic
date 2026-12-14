@@ -1,5 +1,6 @@
 //! The `ruff_python_parser` adapter of the syntax port: runs the port contract and standard checks.
 
+use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::node::types::{ChildField, Placed};
 use crate::domain::node_fields::interface::NodeFields;
 
@@ -300,10 +301,10 @@ fn annotations(
 + Sync
 + 'static {
     let nodes = crate::domain::node::factory::new();
-    let lookups = crate::factory::model_lookups(kit.clone());
+    let lookups = crate::factory::model_lookups(ModelLexicalService, kit.clone());
     crate::domain::string_annotations::factory::new(
         crate::factory::model_builder(&lookups),
-        crate::domain::model_lexical::service::ModelLexicalService,
+        ModelLexicalService,
         crate::factory::lexical_facts(nodes, &lookups),
         crate::domain::semantic_syntax::factory::new(nodes, kit.clone()),
         kit,
