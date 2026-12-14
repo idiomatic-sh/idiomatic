@@ -30,6 +30,22 @@ engine/src/
 
 The commands add the concept module, interface, component factory, service and test. Add the public types and error below. Each crate has one public constructor, `factory::new`. Add further concepts to the same crate without adding another constructor or manifest entry.
 
+For a service whose only dependency is its recorder, the generic service scaffold names the first bound `Dependency`. Bind it to the required trait by import, or spell the actual bound as in the ledger example below. In Ryo the instrument type must implement `instrumentation::Instruments`. Its generic parameter can have any name. Give other collaborators separate fields and constructor inputs. A type alias or aggregate is unnecessary for a single collaborator.
+
+```rust
+use instrumentation::Instruments as Dependency;
+
+pub(super) struct LedgerService<Recorder> {
+    kit: Recorder,
+}
+
+impl<Recorder: Dependency> LedgerService<Recorder> {
+    pub(super) fn new(kit: Recorder) -> Self {
+        Self { kit }
+    }
+}
+```
+
 ## Executable evidence
 
 In a Ryo domain or domain adapter crate the service at `src/ledger/service.rs` owns a contract suite, an allocation suite and a selectable replay. Run from the product workspace. Use the same subject as the service directory.

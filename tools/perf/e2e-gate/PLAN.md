@@ -38,6 +38,14 @@ The [CLI](specs/cli.md) and [SDK](specs/sdk.md) now generate private implementat
 
 A filled CLI rendered in a disposable Ryo workspace compiled with warnings denied. Supplying two implementations at the public factory produced the expected two exit codes. The same command used a crate-visible connection and the generated private service. Both documentation examples compiled and ran. The output checks verified exact JSON and line termination and distinguished a closed pipe from a permission failure. Native negative controls covered implementation names, missing command arguments, collaborator parameters and refusal cases.
 
+### Constructor evidence
+
+The [service scaffold](specs/domain.md#scaffold-a-service) exposes a required dependency bound. The Ryo check follows the input through a generic bound, a borrow, an associated type or a field of a typed bundle. Six generated domain and domain adapter services compiled and passed their tests using the real instrumentation contract. A separate standard-library example used a local trait. Substituting an unrelated bound failed the constructor checks. Test-only constructors are excluded. A same-named bundle or an imported alias in another module cannot qualify a constructor. Both rules caught sibling aliases and unrelated traits imported as `Instruments` after the fix. The first workspace pass found a real unbound generic on the plan kind checker. Its operation implementation has the bound, while the constructor itself accepts any type.
+
+### Remote migration evidence
+
+The [Ryo job on the hosted pin](https://github.com/idiomatic-sh/idiomatic/actions/runs/49181820507/job/151296368735) failed. Its log reports TM findings, 3,458 public contract violations, 24 factory violations and 4,462 signature references outside the contracts. Default and all-feature checks report the same public API counts. The counts overlap and should be tracked separately. A successful definition validation does not clear these gates. Keep the PRs open and recheck the integrated changes without suppressions.
+
 ### Hosted Tastemaker 0.1.6
 
 The [release](https://github.com/idiomatic-sh/idiomatic/releases/tag/idiomatic-sh-tastemaker-v0.1.6) completed. The Linux ARM64 archive matched both the GitHub digest and the published checksums. The installed CLI and all nine tool pins agree. The installer reads the root pin. The [collision reproduction](TASTEMAKER.md#bugs-to-fix-immediately) now rejects both competing writers before creating any files.

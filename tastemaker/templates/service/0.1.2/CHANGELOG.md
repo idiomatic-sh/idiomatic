@@ -1,5 +1,7 @@
 ## 0.1.2
 
+The scaffold names the dependency trait import and applies its bound to the constructor and contract implementation. Each independent collaborator gets its own constructor input.
+
 Name required Rust inputs in the scaffold and check unfinished slots with Tastemaker.
 
 ## 0.1.1

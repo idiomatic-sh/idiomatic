@@ -6,17 +6,20 @@ content = '''
 // Import the contract from its owner. Bind dependencies at construction.
 compile_error!("TM: bind {{ concept | pascal }}ServicePort and its request, report and error types");
 
+// Add one field and constructor input per independent collaborator.
+compile_error!("TM: import the required dependency trait as Dependency. For measured services bind the recorder contract here and add other collaborators separately");
+
 pub(crate) struct {{ concept | pascal }}Service<D> {
     dependencies: D,
 }
 
-impl<D> {{ concept | pascal }}Service<D> {
+impl<D: Dependency> {{ concept | pascal }}Service<D> {
     pub(crate) fn new(dependencies: D) -> Self {
         Self { dependencies }
     }
 }
 
-impl<D> {{ concept | pascal }}ServicePort for {{ concept | pascal }}Service<D> {
+impl<D: Dependency> {{ concept | pascal }}ServicePort for {{ concept | pascal }}Service<D> {
     fn {{ concept }}(&self, request: {{ concept | pascal }}Request) -> Result<{{ concept | pascal }}Report, {{ concept | pascal }}Error> {
         compile_error!("TM: implement {{ concept }} using the injected dependencies")
     }

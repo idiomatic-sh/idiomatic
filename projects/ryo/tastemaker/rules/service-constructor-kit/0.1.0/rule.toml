@@ -75,10 +75,16 @@ let inline = select owner, subject, name from generics;
 let subjects = union(left=inline, right=predicates);
 let bounds = select l.parent as subject, r.id as bound from live as l join live as r on l.id = r.parent where l.kind = "type-bound-list" and r.kind = "type-bound";
 let written = select l.subject as subject, r.target as target from bounds as l join paths as r on l.bound = r.owner;
-let located = select l.subject as subject, l.target as target, r.file as file from written as l join nodes as r on l.subject = r.id;
+let namespaces = select id from nodes where glob_any(kind, "{source-file,item-list,block-expr}");
 let imports = antijoin(left="static-import", right=inactive, left-on=["occurrence"], right-on=["id"]);
-let imported = select l.subject as subject, r.target as target from located as l join imports as r on l.file = r.file and l.target = r.binding;
-let traits = union(left=written, right=imported);
+let aliases = select occurrence as id, binding, target from imports;
+let scoped-imports = axis(from=aliases, relation="syntax-child", direction=nearest-ancestor, domain=namespaces);
+let subjects-by-id = select subject as id, target from written;
+let scoped-uses = axis(from=subjects-by-id, relation="syntax-child", direction=nearest-ancestor, domain=namespaces);
+let rewrites = select l.id as subject, r.binding as binding, r.target as target from scoped-uses as l join scoped-imports as r on l.related = r.related and l.target = r.binding;
+let original = antijoin(left=written, right=rewrites, left-on=["subject","target"], right-on=["subject","binding"]);
+let imported = select subject, target from rewrites;
+let traits = union(left=original, right=imported);
 let bound = select l.owner as owner, l.name as name, r.target as target from subjects as l join traits as r on l.subject = r.subject;
 let kits = select owner, name from bound where glob_any(target, "{Instruments,*::Instruments}");
 let env-traits = select l.id as id, l.scope as scope, r.name as name from root as l join "defines" as r on l.id = r.id where l.kind = "trait";
@@ -357,3 +363,41 @@ then.findings = [
   { path = "src/service.rs", line = 6 },
   { path = "src/service.rs", line = 12 },
 ]
+
+[[scenarios]]
+id = "sibling-imports"
+scenario = "An import alias identifies the instrument trait only within its declaring module."
+given.files.'src/service.rs' = '''
+mod measured {
+    use instrumentation::Instruments as Meter;
+    struct ReadService<D>(D);
+    impl<D: Meter> ReadService<D> { fn new(kit: D) -> Self { Self(kit) } }
+}
+mod unrelated {
+    use std::fmt::Debug as Meter;
+    struct WriteService<D>(D);
+    impl<D: Meter> WriteService<D> { fn new(value: D) -> Self { Self(value) } }
+}
+mod shadow {
+    use std::fmt::Debug as Instruments;
+    struct SaveService<D>(D);
+    impl<D: Instruments> SaveService<D> { fn new(value: D) -> Self { Self(value) } }
+}
+'''
+then.findings = [
+  { path = "src/service.rs", line = 9 },
+  { path = "src/service.rs", line = 14 },
+]
+
+[[scenarios]]
+id = "adjacent-bounds"
+scenario = "Resolving an alias preserves the other bounds on the same parameter."
+given.files.'src/service.rs' = '''
+use std::fmt::Debug as Trace;
+use instrumentation::Instruments as Meter;
+struct ReadService<D>(D);
+impl<D: Instruments + Trace> ReadService<D> { fn new(kit: D) -> Self { Self(kit) } }
+struct WriteService<D>(D);
+impl<D: Trace + Meter> WriteService<D> { fn new(kit: D) -> Self { Self(kit) } }
+'''
+then.findings = []

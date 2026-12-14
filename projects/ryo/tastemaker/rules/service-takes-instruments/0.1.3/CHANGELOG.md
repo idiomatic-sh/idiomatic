@@ -2,6 +2,8 @@
 
 ## 0.1.3
 
+Check the Instruments bound on the supplied input, including a selected Parts field or a locally constrained associated type. Owned and borrowed parameters can use descriptive names. Check free constructors and methods against bundles in their own module. Exclude test-only constructors.
+
 Recognize a borrowed instrument parameter when its generic has an Instruments bound on the same implementation.
 
 ## 0.1.2
