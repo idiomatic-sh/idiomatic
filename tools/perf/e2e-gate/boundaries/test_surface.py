@@ -94,6 +94,45 @@ class SurfaceTests(unittest.TestCase):
         self.assertFalse(surface.admits("domain", ("x", "types"), "mod", True))
         self.assertFalse(surface.admits("cli", ("resources", "Alias"), "type", True))
 
+    def test_locked_group_discovers_siblings_and_excludes_only_its_container(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            crates = root / "crates"
+            for subdir in ("one", "two", "storage/api", "storage/backends/disk"):
+                (crates / "parts" / subdir).mkdir(parents=True)
+            (root / "tastemaker.toml").write_text("""
+                [[specs]]
+                spec = "idiomatic.ryo/group"
+                include = ["crates/parts"]
+            """)
+            (root / "tastemaker.lock").write_text("""
+                [packages."idiomatic.ryo".specs]
+                group = "0.1.0"
+            """)
+            group = root / "tastemaker/specs/group/0.1.0"
+            group.mkdir(parents=True)
+            (group / "spec.toml").write_text("""
+                [[specs]]
+                spec = "idiomatic.ryo/domain-crate@0.2.0"
+                include = ["{component}"]
+                exclude = ["storage"]
+                [[specs]]
+                spec = "idiomatic.ryo/domain-crate@0.2.0"
+                include = ["storage/api"]
+                [[specs]]
+                spec = "idiomatic.ryo/domain-adapter-crate@0.2.0"
+                include = ["storage/backends/{implementation}"]
+            """)
+            self.assertEqual(
+                surface.placements(crates),
+                {
+                    "parts/one": "domain",
+                    "parts/two": "domain",
+                    "parts/storage/api": "domain",
+                    "parts/storage/backends/disk": "domain-adapter",
+                },
+            )
+
     def test_all_roles_share_the_factory_boundary(self):
         for role in ("domain", "domain-adapter", "workflow", "sdk", "language", "cli"):
             with self.subTest(role=role):

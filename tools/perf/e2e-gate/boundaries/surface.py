@@ -166,12 +166,22 @@ def inventory(root, *, observe=None):
 
 
 def placements(crates):
-    """Read crate roles from the product manifest, including captured providers."""
+    """Resolve the same pinned crate placements as the collection contract gate."""
+    # This script also runs directly from the product directory under uv.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "ci/scripts/checks"))
+    try:
+        from crate_roles import crate_roles
+    finally:
+        sys.path.pop(0)
+
     manifest = tomllib.loads((crates.parent / "tastemaker.toml").read_text())
     roles = {}
-    for spec in manifest["specs"]:
-        role = spec["spec"].removeprefix("idiomatic.ryo/").removesuffix("-crate")
-        if spec["spec"] != f"idiomatic.ryo/{role}-crate" or role not in {
+    for spec in crate_roles(
+        manifest["specs"], lambda path: (crates.parent / path).read_text()
+    ):
+        family = spec["spec"].partition("@")[0]
+        role = family.removeprefix("idiomatic.ryo/").removesuffix("-crate")
+        if family != f"idiomatic.ryo/{role}-crate" or role not in {
             "domain",
             "domain-adapter",
             "workflow",
