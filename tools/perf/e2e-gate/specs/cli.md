@@ -227,7 +227,7 @@ let providers = languages::Providers {
 let connections = languages::register(kit.clone(), &mut registrar, providers)?;
 ```
 
-The example substitutes one syntax service. The generated call remains the same.
+The example substitutes one syntax service. When a provider declares settings, supply the typed value as the third element of its tuple. The generated call forwards that value after the registrar. The fixed grammar in this example takes four arguments.
 
 ```rust
 ryo_wren::factory::new(
@@ -238,4 +238,4 @@ ryo_wren::factory::new(
 )?
 ```
 
-The local two-provider proof compiled the generated registry with warnings denied. Both configurations returned `[[10, 12, 10], [19, 21, 19]]`. Recorder counts distinguished the substitution. Rust rejected the wrong dictionary instrument type and a private import. The build rejected a third provider missing from Cargo dependencies, linked it after the declaration and refused to overwrite an authored file. This used stand-in providers. The production CLI still needs migration.
+The local two-provider proof compiled the generated registry with warnings denied. Both configurations returned `[[10, 12, 10], [19, 21, 19]]`. Recorder counts distinguished the substitution. Rust rejected the wrong dictionary instrument type and a private import. The build rejected a third provider missing from Cargo dependencies, linked it after the declaration and refused to overwrite an authored file. This used stand-in providers. A second generated registry combined a fixed grammar and a configured grammar. Swapping the settings file between providers moved the fifth argument with it. With warnings denied, the configured factory received the selected value and Rust rejected a bare integer in its place. The production CLI selects typed defaults until its worker migration.

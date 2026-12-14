@@ -1,5 +1,7 @@
 //! The names of the `language` concept: the file names the language reads, text that came from disk.
 
+use ryo_language::ParseConfigurationIdentity;
+
 /// The extension of a Python source module.
 pub(crate) const EXTENSION: &str = ".py";
 
@@ -100,3 +102,31 @@ pub(crate) const COUNT_ELEMENTS: &str = "elements";
 pub(crate) const COUNT_STRINGS: &str = "strings";
 /// Standard-library probe module name used to verify target-version catalog coverage.
 pub(crate) const STDLIB_PROBE_MODULE: &str = "os";
+
+/// Configuration identity for Python 3.7.
+pub(crate) const IDENTITY_PY37: ParseConfigurationIdentity<'static> =
+    ParseConfigurationIdentity::literal(b"python-target=3.7");
+/// Configuration identity for Python 3.8.
+pub(crate) const IDENTITY_PY38: ParseConfigurationIdentity<'static> =
+    ParseConfigurationIdentity::literal(b"python-target=3.8");
+/// Configuration identity for Python 3.9.
+pub(crate) const IDENTITY_PY39: ParseConfigurationIdentity<'static> =
+    ParseConfigurationIdentity::literal(b"python-target=3.9");
+/// Configuration identity for Python 3.10.
+pub(crate) const IDENTITY_PY310: ParseConfigurationIdentity<'static> =
+    ParseConfigurationIdentity::literal(b"python-target=3.10");
+/// Configuration identity for Python 3.11.
+pub(crate) const IDENTITY_PY311: ParseConfigurationIdentity<'static> =
+    ParseConfigurationIdentity::literal(b"python-target=3.11");
+/// Configuration identity for Python 3.12.
+pub(crate) const IDENTITY_PY312: ParseConfigurationIdentity<'static> =
+    ParseConfigurationIdentity::literal(b"python-target=3.12");
+/// Configuration identity for Python 3.13.
+pub(crate) const IDENTITY_PY313: ParseConfigurationIdentity<'static> =
+    ParseConfigurationIdentity::literal(b"python-target=3.13");
+/// Configuration identity for Python 3.14.
+pub(crate) const IDENTITY_PY314: ParseConfigurationIdentity<'static> =
+    ParseConfigurationIdentity::literal(b"python-target=3.14");
+/// Configuration identity for Python 3.15.
+pub(crate) const IDENTITY_PY315: ParseConfigurationIdentity<'static> =
+    ParseConfigurationIdentity::literal(b"python-target=3.15");

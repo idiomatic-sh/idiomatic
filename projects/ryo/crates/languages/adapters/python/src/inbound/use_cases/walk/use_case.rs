@@ -287,7 +287,7 @@ where
     }
 
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
-        self.ports.settings.identity()
+        self.ports.settings.into()
     }
 
     fn includes_expansions(&self, relation: Relation) -> Expansions {

@@ -261,6 +261,8 @@ let connection = ryo_python::factory::new(
 )?;
 ```
 
+A fixed grammar needs no settings file. When a provider has a real configuration choice, scaffold `provider-settings` at the provider root. Declare `pub mod settings;` in `src/lib.rs`. The only new file is `src/settings.rs`. The [record rule](../../../../projects/ryo/tastemaker/specs/language/0.5.29/rules/provider-settings/rule.toml) requires a public `Settings` struct with typed fields and a derived default. The [input rule](../../../../projects/ryo/tastemaker/specs/language/0.5.29/rules/settings-input/rule.toml) checks that the factory receives `settings: crate::settings::Settings` as its fifth argument. The CLI generator discovers this file and passes the provider’s default. Other callers can select a different value.
+
 The former `linked` calls use `OrdinaryRegistration`. For the former `register` calls, supply the custom registrar instead. Both paths use the same provider code. The worker factory below remains a migration target.
 
 The [link macro](../../../../projects/ryo/crates/languages/interface/src/connection/service.rs) checks the fixed vocabulary first. A failure returns before the registrar can publish anything. On success it passes the checked walk and linked project to the [shared factory](../../../../projects/ryo/crates/languages/interface/src/factory.rs). The [registration contract](../../../../projects/ryo/crates/languages/interface/src/walk/concepts/numbered/interface.rs) lets the caller choose the result. Registration consumes the bound inputs once.

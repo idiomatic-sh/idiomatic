@@ -1,12 +1,13 @@
 //! Measurement points and semantic stage binding of the Python language provider.
 
 use crate::domain::language::constants::{
-    POINT_PROJECT_CONTEXT, POINT_PROJECT_MANIFEST, POINT_WALK_FINISHED, POINT_WALK_MODEL,
-    POINT_WALK_SYNTAX,
+    IDENTITY_PY37, IDENTITY_PY38, IDENTITY_PY39, IDENTITY_PY310, IDENTITY_PY311, IDENTITY_PY312,
+    IDENTITY_PY313, IDENTITY_PY314, IDENTITY_PY315, POINT_PROJECT_CONTEXT, POINT_PROJECT_MANIFEST,
+    POINT_WALK_FINISHED, POINT_WALK_MODEL, POINT_WALK_SYNTAX,
 };
 use crate::domain::standard_library::types::{PythonMajor, PythonMinor, TargetVersion};
-use crate::settings::PythonTargetVersion;
-use ryo_language::PointName;
+use crate::settings::{PythonTargetVersion, Settings};
+use ryo_language::{ParseConfigurationIdentity, PointName};
 
 /// Measurement points emitted by the Python language provider during file walks and project reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,6 +84,22 @@ impl From<PythonTargetVersion> for TargetVersion {
                 major: PythonMajor(3),
                 minor: PythonMinor(15),
             },
+        }
+    }
+}
+
+impl From<Settings> for ParseConfigurationIdentity<'static> {
+    fn from(settings: Settings) -> Self {
+        match settings.target_version() {
+            PythonTargetVersion::Py37 => IDENTITY_PY37,
+            PythonTargetVersion::Py38 => IDENTITY_PY38,
+            PythonTargetVersion::Py39 => IDENTITY_PY39,
+            PythonTargetVersion::Py310 => IDENTITY_PY310,
+            PythonTargetVersion::Py311 => IDENTITY_PY311,
+            PythonTargetVersion::Py312 => IDENTITY_PY312,
+            PythonTargetVersion::Py313 => IDENTITY_PY313,
+            PythonTargetVersion::Py314 => IDENTITY_PY314,
+            PythonTargetVersion::Py315 | PythonTargetVersion::Latest => IDENTITY_PY315,
         }
     }
 }

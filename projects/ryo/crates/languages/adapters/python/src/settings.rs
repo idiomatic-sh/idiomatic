@@ -1,7 +1,5 @@
 //! Immutable settings that affect how the Python parser reads a source file.
 
-use ryo_language::ParseConfigurationIdentity;
-
 /// Settings that determine version-related parser diagnostics.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Settings {
@@ -20,34 +18,6 @@ impl Settings {
     #[must_use = "returns a value that should be used by the caller"]
     pub(crate) const fn target_version(self) -> PythonTargetVersion {
         self.target_version
-    }
-
-    /// Canonical identity of the effective parser setting.
-    #[must_use = "returns a value that should be used by the caller"]
-    pub(crate) const fn identity(self) -> ParseConfigurationIdentity<'static> {
-        match self.target_version {
-            PythonTargetVersion::Py37 => ParseConfigurationIdentity::literal(b"python-target=3.7"),
-            PythonTargetVersion::Py38 => ParseConfigurationIdentity::literal(b"python-target=3.8"),
-            PythonTargetVersion::Py39 => ParseConfigurationIdentity::literal(b"python-target=3.9"),
-            PythonTargetVersion::Py310 => {
-                ParseConfigurationIdentity::literal(b"python-target=3.10")
-            }
-            PythonTargetVersion::Py311 => {
-                ParseConfigurationIdentity::literal(b"python-target=3.11")
-            }
-            PythonTargetVersion::Py312 => {
-                ParseConfigurationIdentity::literal(b"python-target=3.12")
-            }
-            PythonTargetVersion::Py313 => {
-                ParseConfigurationIdentity::literal(b"python-target=3.13")
-            }
-            PythonTargetVersion::Py314 => {
-                ParseConfigurationIdentity::literal(b"python-target=3.14")
-            }
-            PythonTargetVersion::Py315 | PythonTargetVersion::Latest => {
-                ParseConfigurationIdentity::literal(b"python-target=3.15")
-            }
-        }
     }
 }
 
