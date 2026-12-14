@@ -8,12 +8,12 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{child, end, is_inside, kind, kind_bits, parent, start};
 use crate::domain::syntax::types::{Containment, Kind};
 use crate::domain::tokens::types::Token;
-use ryo_language::{ByteSpan, Decoded as _, DecodedService, DecodedText, StringLiteralRow};
+use ryo_language::{ByteSpan, Decoded, DecodedText, StringLiteralRow};
 use ryo_language::{Position, Tree};
 
 /// Reads string literal rows for one requested file.
 #[derive(Debug)]
-pub(super) struct StringLiteralsService<I, V, E, C, S> {
+pub(super) struct StringLiteralsService<I, V, E, C, S, D> {
     /// Kit selected when linking the provider.
     instruments: I,
     /// Walked file traversal and cell conversion.
@@ -24,17 +24,27 @@ pub(super) struct StringLiteralsService<I, V, E, C, S> {
     cells: C,
     /// Find the lexical owner.
     scopes: S,
+    /// Decode stored text with the syntax worker’s policy.
+    decoded: D,
 }
 
-impl<I: ryo_language::Instruments, V, E, C, S> StringLiteralsService<I, V, E, C, S> {
+impl<I: ryo_language::Instruments, V, E, C, S, D> StringLiteralsService<I, V, E, C, S, D> {
     /// Bind the worker kit and file access once.
-    pub(super) const fn new(instruments: I, view: V, elements: E, cells: C, scopes: S) -> Self {
+    pub(super) const fn new(
+        instruments: I,
+        view: V,
+        elements: E,
+        cells: C,
+        scopes: S,
+        decoded: D,
+    ) -> Self {
         Self {
             instruments,
             view,
             elements,
             cells,
             scopes,
+            decoded,
         }
     }
 }
@@ -45,7 +55,8 @@ impl<
     E: ryo_language::ElementReads,
     C: ryo_language::Cells,
     S: crate::domain::scopes::interface::Scopes,
-> StringLiteralsServicePort for StringLiteralsService<I, V, E, C, S>
+    D: Decoded,
+> StringLiteralsServicePort for StringLiteralsService<I, V, E, C, S, D>
 {
     fn string_literal_rows(
         &self,
@@ -72,8 +83,7 @@ impl<
             let Some(string) = self.string_token(&tree, at) else {
                 continue;
             };
-            let DecodedText::Text(decoded) = DecodedService.decoded_at(tree.elements, string)
-            else {
+            let DecodedText::Text(decoded) = self.decoded.decoded_at(tree.elements, string) else {
                 continue;
             };
             let value = self.view.intern_derived(symbols, tree.source, decoded);

@@ -56,8 +56,12 @@ fn subject(scenario: Scenario) -> &'static str {
                 source: ByteSlice::from(text.as_bytes()),
                 file: FileId::from(0_u32),
             };
-            let note =
-                crate::factory::note_extractor(crate::fixtures::contract::QuietKit).note_of(&tree);
+            let note = crate::factory::note_extractor(
+                crate::fixtures::contract::QuietKit,
+                ryo_language::ElementReadsService,
+                ryo_language::DecodedService,
+            )
+            .note_of(&tree);
             let cleanliness = if note.clean.0 { "clean" } else { "broken" };
             Box::leak(format!("{cleanliness},{}", note.declared.len()).into_boxed_str())
         }

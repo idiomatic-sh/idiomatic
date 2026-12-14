@@ -203,7 +203,13 @@ impl ryo_language::Decoded for RewrittenNumber {
         elements: &'e ryo_language::Elements,
         at: ryo_language::Position,
     ) -> ryo_language::DecodedText<'e> {
-        ryo_language::DecodedService.decoded_at(elements, at)
+        match ryo_language::DecodedService.decoded_at(elements, at) {
+            ryo_language::DecodedText::Text(_) => {
+                ryo_language::DecodedText::Text("selected.rs".into())
+            }
+            other
+            @ (ryo_language::DecodedText::Unrecorded | ryo_language::DecodedText::NotUtf8) => other,
+        }
     }
 
     fn binary64_text<'b>(

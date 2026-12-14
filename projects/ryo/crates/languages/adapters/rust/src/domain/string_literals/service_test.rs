@@ -57,6 +57,7 @@ fn subject(scenario: Scenario) -> &'static str {
                         ElementReadsService,
                         ryo_language::CellsService,
                         crate::domain::scopes::service::ScopesService,
+                        ryo_language::DecodedService,
                     )
                     .string_token(&tree, at)
                 })

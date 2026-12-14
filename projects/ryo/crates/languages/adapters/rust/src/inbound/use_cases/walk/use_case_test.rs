@@ -951,4 +951,9 @@ fn check_numeric_decoder() {
     expected[1][2] = Cell::Name("10.500".into());
     expected[1][3] = Cell::Flag(false);
     assert_eq!(selected, expected);
+    let text = r#"fn f() { let s = "source.rs"; }"#;
+    let strings =
+        FillProbe::new(&worker, QuietKit).read::<ryo_language::StringLiteral>("s.rs", text);
+    assert_eq!(strings.len(), 1);
+    assert_eq!(strings[0][2], Cell::Name("selected.rs".into()));
 }

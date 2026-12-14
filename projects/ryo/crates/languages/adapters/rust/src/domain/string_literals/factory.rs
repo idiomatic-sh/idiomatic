@@ -10,6 +10,7 @@ pub(crate) fn new(
     elements: impl ryo_language::ElementReads + Send + Sync,
     cells: impl ryo_language::Cells + Send + Sync,
     scopes: impl crate::domain::scopes::interface::Scopes + Send + Sync,
+    decoded: impl ryo_language::Decoded + Send + Sync,
 ) -> impl StringLiteralsServicePort + Send + Sync {
-    super::service::StringLiteralsService::new(instruments, view, elements, cells, scopes)
+    super::service::StringLiteralsService::new(instruments, view, elements, cells, scopes, decoded)
 }
