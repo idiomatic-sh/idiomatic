@@ -27,6 +27,20 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Worker-owned relation readers · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Published | Stacked on [#898](https://github.com/idiomatic-sh/idiomatic/pull/898). [Contract](https://github.com/idiomatic-sh/idiomatic/commit/23d9fdfa9), [measurement rule](https://github.com/idiomatic-sh/idiomatic/commit/b39194bfe), [provider implementation](https://github.com/idiomatic-sh/idiomatic/commit/d75ab99f3). |
+| Baseline | The stricter contract raised 117 findings on unchanged code, 13 per provider. Two clean scans matched at 13,394 findings, 50 suppressions and zero undecided. Hosted TM 0.1.6 validated 391 definitions. |
+| Protection | All nine providers now bind the selected typed readers and recorder once per walk worker. The [dispatch contract](specs/language.md#worker-dispatch-contract) checks 147 relations and a measured comment replay per provider. Each replay still has the same selector, inputs and expected results. Only the dispatch source and point moved. |
+| Negative evidence | In disposable copies each of the nine worker tests rejected a storage recorder substituted for the worker and an incorrect expected row count. All 18 deliberate failures were detected. These probes target the measured comment path. They do not prove every specialized operation has a separate timing span. |
+| Review | Claude Opus flagged grammar code and name drift and premature publication of Python analysis state. The interrupted Python case failed before the fix. Its follow-up checks direct and lazy reads in the standard case suite. Go, Rust and TypeScript compare the worker’s published names against their field codes. Typed borrowed projections keep lazy index creation inside relation timing. Python’s specialized format reads, notes and rendering still need separate attribution checks. |
+| TM | The [last implementation scan](https://github.com/idiomatic-sh/idiomatic/commit/d041e28d7) found **12,934 findings, 50 suppressions and zero undecided**. By rule and path, 490 diagnostics disappeared and 30 appeared relative to the locked contract. This is a net reduction of 460 for this migration and 2,317 from the original 15,251 including rule changes. Remaining findings include Python’s special operations and Rust worker construction. |
+| Local | Strict Clippy, all-target workspace check, 1,485 library tests on the integrated revision and 45 provider test targets passed. The final Python and TypeScript reruns passed 148 and 97 library tests after moving assertions into shared case tables. The eight selected Asymptote checks passed during integration, including both replay gates and allocations. Final revision and remote checks are tracked separately. |
+| Remote | [#896](https://github.com/idiomatic-sh/idiomatic/actions/runs/49265350113) is red on architecture, the relation compile-fail fixture and query and SDK replay timing. [#897](https://github.com/idiomatic-sh/idiomatic/actions/runs/49266734175) and [#898](https://github.com/idiomatic-sh/idiomatic/actions/runs/49269022599) were still running. This PR requires its own checks. |
+| Next | Repair the missing member of the negative relation fixture. Verify shared role resolution and typed benchmark scaffolds before changing the nine provider workloads. Keep performance tuning on hold. |
+
 ### Walk reader discovery · 2026-12-14
 
 | Evidence | Result |
