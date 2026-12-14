@@ -1,6 +1,6 @@
 //! Unit tests for the `manifests` domain service.
 
-use super::interface::ManifestsServicePort as _;
+use super::interface::ManifestsServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::{Files, ManifestName, PrimaryFileRole, SourcePath};
@@ -20,82 +20,50 @@ impl Files for SourceOnly {
     }
 }
 
-/// Scenarios exercising `ManifestsService`.
-#[derive(Clone, Copy)]
-enum Scenario {
-    /// Lists the manifest filenames owned by Rust.
-    Names,
-    /// Use the caller's classifier instead of native Cargo recognition.
-    Override,
-    /// Classify a repository path.
-    Path(&'static str),
-}
-
-/// Case table for `manifests`.
-/// Case input type.
-type Input = Scenario;
-/// Case value type.
-type Value = &'static str;
-/// Case failure type.
+/// Repository path supplied to the Rust classifier.
+type Input = &'static str;
+/// Classification returned by the caller's file reader.
+type Value = PrimaryFileRole;
+/// File role classification is infallible.
 type Failure = ();
 
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
-        name: CaseName("declares_cargo_toml_as_rust_manifest"),
+        name: CaseName("cargo_manifest_at_root_is_configuration"),
         word: Word::Succeeds,
-        input: || Scenario::Names,
-        expect: Expect::Value("Cargo.toml"),
-    },
-    Case {
-        name: CaseName("cargo_manifest_in_package_is_configuration"),
-        word: Word::Succeeds,
-        input: || Scenario::Path("packages/app/Cargo.toml"),
-        expect: Expect::Value("configuration"),
-    },
-    Case {
-        name: CaseName("caller_can_override_cargo_classification"),
-        word: Word::Succeeds,
-        input: || Scenario::Override,
-        expect: Expect::Value("source"),
+        input: || "Cargo.toml",
+        expect: Expect::Value(PrimaryFileRole::Configuration),
     },
     Case {
         name: CaseName("manifest_suffix_is_not_a_manifest"),
         word: Word::Succeeds,
-        input: || Scenario::Path("src/NotCargo.toml"),
-        expect: Expect::Value("source"),
+        input: || "src/NotCargo.toml",
+        expect: Expect::Value(PrimaryFileRole::Source),
     },
 ];
 
-/// Runs one `manifests` test scenario.
-fn subject(scenario: Scenario) -> &'static str {
-    let native = || {
-        super::factory::new(
-            QuietKit,
-            ryo_language::author::concepts::files::factory::new(QuietKit),
-        )
-    };
-    let role = |answer| match answer {
-        PrimaryFileRole::Configuration => "configuration",
-        PrimaryFileRole::Source => "source",
-    };
-    match scenario {
-        Scenario::Path(path) => role(native().primary_role(SourcePath::from(path))),
-        Scenario::Override => role(
-            super::factory::new(QuietKit, SourceOnly)
-                .primary_role(SourcePath::from("packages/app/Cargo.toml")),
-        ),
-        Scenario::Names => {
-            let names: Vec<&str> = native()
-                .names()
-                .iter()
-                .map(|each| <&str>::from(*each))
-                .collect();
-            Box::leak(names.join(",").into_boxed_str())
-        }
-    }
+/// Rust owns the names and delegates classification of a nested manifest.
+fn check(service: &impl ManifestsServicePort, expected: PrimaryFileRole) {
+    assert_eq!(service.names(), &[ManifestName::literal(b"Cargo.toml")]);
+    assert_eq!(
+        service.primary_role(SourcePath::from("packages/app/Cargo.toml")),
+        expected
+    );
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let files = || ryo_language::author::concepts::files::factory::new(QuietKit);
+    check(
+        &super::factory::new(QuietKit, files()),
+        PrimaryFileRole::Configuration,
+    );
+    check(
+        &super::factory::new(QuietKit, SourceOnly),
+        PrimaryFileRole::Source,
+    );
+    let service = super::factory::new(QuietKit, files());
+    run(CASES, Word::Succeeds, |path| {
+        Ok(service.primary_role(SourcePath::from(path)))
+    });
 }
