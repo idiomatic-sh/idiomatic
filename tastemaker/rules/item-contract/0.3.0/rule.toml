@@ -26,7 +26,7 @@ let owned-items = select i.path as path, i.member as member, a.scope as scope fr
 let tree-nodes = select id,kind from "syntax-tree" where text="";
 let edges = select c.parent as parent,n.id as id,n.kind as kind from "syntax-child" as c join tree-nodes as n on c.child=n.id;
 let sources = select id from tree-nodes where kind="source-file";
-let guarded = select declaration as id,occurrence from "decorates" where glob_any(target,"{ignore,should_panic,cfg}") or (target="cfg_attr" and matches(arguments,"\b(ignore|should_panic|cfg|cfg_attr)\b"));
+let guarded = select declaration as id,occurrence from "decorates" where glob_any(target,"{ignore,should_panic,cfg}") or (target="cfg_attr" and matches(arguments,",\s*(ignore|should_panic|cfg|cfg_attr)\b"));
 let enabled = select occurrence from "decorates" where target="cfg" and matches(arguments,"\A\s*test\s*\z");
 let gates = antijoin(left=guarded,right=enabled,left-on=["occurrence"],right-on=["occurrence"]);
 let enabled-files = antijoin(left=sources,right=gates,left-on=["id"],right-on=["id"]);
@@ -240,7 +240,7 @@ then.findings = [{ path = "pkg/src/collection/alpha/item.rs" }]
 id = "lint"
 scenario = "A conditional lint leaves the suite and registry active."
 given.files."pkg/tests/units.rs" = '#[cfg_attr(test, allow(dead_code))] fn cases() { Vec::from([case_of(Choice::Alpha, alpha::expected())]) }'
-given.files."pkg/tests/suite.rs" = '#[cfg_attr(test, allow(dead_code))] #[test] fn exercised() { verify(registry::cases()); }'
+given.files."pkg/tests/suite.rs" = '#[cfg_attr(test, doc = "see cfg")] #[cfg_attr(test, allow(dead_code))] #[test] fn exercised() { verify(registry::cases()); }'
 
 [[scenarios]]
 id = "feature"

@@ -10,7 +10,7 @@ let contract-keys = project(from=contracts, columns=["root", "collection"]);
 let required = select l."file" as "file", l."span" as "span" from item-tests as l join contract-keys as r on l."root" = r."root" and l."collection" = r."collection";
 let edges = select c.parent as parent,n.id as id,n.kind as kind from "syntax-child" as c join tree-nodes as n on c.child=n.id;
 let top = select e.id as id,e.parent as root from edges as e join tree-nodes as n on e.parent=n.id where n.kind="source-file" and e.kind="fn";
-let guarded = select declaration as id,occurrence from "decorates" where glob_any(target,"{ignore,should_panic,cfg}") or (target="cfg_attr" and matches(arguments,"\b(ignore|should_panic|cfg|cfg_attr)\b"));
+let guarded = select declaration as id,occurrence from "decorates" where glob_any(target,"{ignore,should_panic,cfg}") or (target="cfg_attr" and matches(arguments,",\s*(ignore|should_panic|cfg|cfg_attr)\b"));
 let enabled = select occurrence from "decorates" where target="cfg" and matches(arguments,"\A\s*test\s*\z");
 let gates = antijoin(left=guarded,right=enabled,left-on=["occurrence"],right-on=["occurrence"]);
 let eligible = antijoin(left=top,right=gates,left-on=["root"],right-on=["id"]);
@@ -348,7 +348,7 @@ scenario = "A conditional lint leaves the shared checker active."
 given.files.'src/collections/passes/fixtures/contract.rs' = "pub fn check(item: &Item) {}"
 given.files.'src/collections/passes/pass_a/item_test.rs' = '''
 use super::super::fixtures::contract::check;
-#[cfg_attr(test, allow(dead_code))] #[test] fn succeeds() { check(&item); }
+#[cfg_attr(test, doc = "see cfg")] #[cfg_attr(test, allow(dead_code))] #[test] fn succeeds() { check(&item); }
 '''
 
 [[scenarios]]
