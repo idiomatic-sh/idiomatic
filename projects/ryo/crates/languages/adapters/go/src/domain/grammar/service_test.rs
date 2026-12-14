@@ -1,8 +1,10 @@
 //! The `grammar` service's cases: moving about the library's tree held as plain data, and where `go/ast` ends a node.
 
-use super::interface::GrammarAssemblyServicePort as _;
-use super::interface::GrammarServicePort as _;
-use super::interface::GrammarSpanServicePort as _;
+mod assembly;
+mod spans;
+use super::interface::GrammarAssemblyServicePort;
+use super::interface::GrammarServicePort;
+use super::interface::GrammarSpanServicePort;
 use super::types::{
     ByteIndex, Concrete, GoText, GrammarForm, Index, Naming, NodeLink, NodePresence, Raw, Role,
 };
@@ -285,5 +287,53 @@ fn subject(question: Input) -> Value {
 
 #[test]
 fn succeeds() {
+    check(&super::factory::new(QuietKit));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// Verify the complete table, traversal order and interpreted source positions.
+fn check(service: &impl GrammarServicePort) {
+    let input = tree();
+    let label = Index(1);
+    let name = Index(2);
+    let expected = raw(
+        GrammarForm::Name,
+        Some(Role::Type),
+        Naming::Named,
+        (0, 1),
+        at(Some(1), None, None, Some(3), None),
+    );
+    assert_eq!(service.raw(&input, name), expected);
+    assert_eq!(service.form(&input, label), GrammarForm::Labeled);
+    assert_eq!(service.stop(&input, Index(4)), ByteIndex(8));
+    assert_eq!(
+        service.parent_form(&input, name),
+        Some(GrammarForm::Labeled)
+    );
+    assert_eq!(
+        service.children(&input, label).collect::<Vec<_>>(),
+        [name, Index(3), Index(4)]
+    );
+    assert_eq!(
+        service.children_back(&input, label).collect::<Vec<_>>(),
+        [Index(4), Index(3), name]
+    );
+    assert_eq!(service.named(&input, label).collect::<Vec<_>>(), [name]);
+    assert_eq!(
+        service.child_count(&input, label),
+        ryo_language::Count::from(3_usize)
+    );
+    assert_eq!(
+        service.named_count(&input, label),
+        ryo_language::Count::from(2_usize)
+    );
+    assert_eq!(service.first(&input, label), Some(name));
+    assert_eq!(service.field(&input, label, Role::Type), Some(name));
+    assert_eq!(
+        service.spelled(&input, label, Token::Lbrace),
+        Some(Index(3))
+    );
+    assert_eq!(service.next_token(&input, Index(3)), ByteIndex(20));
+    assert_eq!(service.empty_label(&input, label), Some(ByteIndex(20)));
+    assert_eq!(service.written(&input, name), GoText("L"));
 }

@@ -1,14 +1,15 @@
 //! The `pieces` service's cases: the nodes and tokens found are kept in the order of the file, and a string keeps its source span.
 
 use super::interface::PieceOrderingServicePort as _;
-use super::interface::PiecesServicePort as _;
+mod ordering;
+use super::interface::PiecesServicePort;
 use super::types::AstPieces;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::grammar::interface::{GrammarServicePort, GrammarSpanServicePort};
-use crate::domain::grammar::types::Role;
 use crate::domain::grammar::types::{ByteIndex, Concrete, Index};
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
+use crate::domain::tree_shapes::interface::TreeShapesServicePort as _;
 use crate::fixtures::contract::QuietKit;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -83,10 +84,14 @@ fn subject(finding: Input) -> Value {
 
 #[test]
 fn succeeds() {
+    check(&super::factory::new(
+        QuietKit,
+        crate::domain::grammar::factory::new(QuietKit),
+    ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
-/// Read raw parser limits for return types that need no Go-specific adjustment.
+/// Observe the selected grammar without changing its source positions.
 #[derive(Clone)]
 struct ResultSpans<'a, G> {
     /// Worker navigation over the parsed fixture.
@@ -100,58 +105,86 @@ struct ResultSpans<'a, G> {
 impl<G: GrammarServicePort> GrammarSpanServicePort for ResultSpans<'_, G> {
     fn start(&self, tree: &Concrete<'_>, at: Index) -> ByteIndex {
         self.read_start.store(true, Ordering::Relaxed);
-        self.grammar.raw(tree, at).start
+        self.grammar.start(tree, at)
     }
 
     fn ending(&self, tree: &Concrete<'_>, at: Index) -> ByteIndex {
         self.read_end.store(true, Ordering::Relaxed);
-        self.grammar.raw(tree, at).end
+        self.grammar.ending(tree, at)
     }
 }
 
-/// Place a field directly over each result using the selected span reader.
-fn check_results(spans: impl GrammarSpanServicePort + Clone + Send + Sync) {
-    let writer = super::factory::new(QuietKit, spans);
+/// The writer and the declaration reader receive the same worker grammar.
+#[test]
+fn discovery_uses_the_selected_result_spans() {
+    let grammar = crate::domain::grammar::factory::new(QuietKit);
+    let read_start = AtomicBool::default();
+    let read_end = AtomicBool::default();
+    let (shapes, _) = crate::factory::tree_shapes(QuietKit, grammar, |kit, selected| {
+        super::factory::new(
+            kit,
+            ResultSpans {
+                grammar: selected,
+                read_start: &read_start,
+                read_end: &read_end,
+            },
+        )
+    });
+    let mut pending = Vec::new();
     for (source, start, end) in [
         ("package p\nfunc f() int {return 1}\n", 19, 22),
         ("package p\nfunc goLong() string {return \"\"}\n", 24, 30),
     ] {
-        let Some(tree) = crate::outbound::syntax::fixtures::library::concreted(source) else {
-            panic!("expected a parsed function")
-        };
-        let Some(at) = tree
+        let (tree, _) = crate::fixtures::found::construct(
+            source,
+            crate::domain::grammar::types::GrammarForm::Function,
+        );
+        let mut pieces = AstPieces::default();
+        shapes.find_into(&tree, &mut pieces, &mut pending);
+        let results = pieces
             .nodes
             .iter()
-            .position(|node| node.role == Some(Role::Result))
-            .and_then(|at| u32::try_from(at).ok())
-        else {
-            panic!("expected an indexed function result in {source}")
-        };
-        let mut pieces = AstPieces::default();
-        writer.over(&mut pieces, &tree, Node::Field, Index(at));
+            .filter(|node| {
+                matches!(node.kind, Node::FieldList | Node::Field) && node.start >= ByteIndex(start)
+            })
+            .map(|node| (node.kind, node.start.0, node.end.0))
+            .collect::<Vec<_>>();
         assert_eq!(
-            pieces.nodes,
-            [super::types::Placed {
-                kind: Node::Field,
-                start: ByteIndex(start),
-                end: ByteIndex(end),
-                order: super::types::PieceOrder(0)
-            }]
+            results,
+            [(Node::FieldList, start, end), (Node::Field, start, end)]
         );
+        assert!(read_start.swap(false, Ordering::Relaxed));
+        assert!(read_end.swap(false, Ordering::Relaxed));
     }
 }
 
-#[test]
-fn over_uses_both_selected_span_limits() {
-    let grammar = crate::domain::grammar::factory::new(QuietKit);
-    check_results(grammar.clone());
-    let read_start = AtomicBool::default();
-    let read_end = AtomicBool::default();
-    check_results(ResultSpans {
-        grammar,
-        read_start: &read_start,
-        read_end: &read_end,
-    });
-    assert!(read_start.load(Ordering::Relaxed));
-    assert!(read_end.load(Ordering::Relaxed));
+/// Check writes into an initially empty syntax table.
+fn check(service: &impl PiecesServicePort) {
+    use crate::domain::grammar::types::GrammarForm;
+    use crate::fixtures::found::{construct, placed};
+    let (tree, at) = construct("package p\n", GrammarForm::Name);
+
+    let mut over_pieces = AstPieces::default();
+    let expected_over = placed(&[(Node::Ident, 8, 9)]);
+    assert_ne!(over_pieces, expected_over);
+    service.over(&mut over_pieces, &tree, Node::Ident, at);
+    assert_eq!(over_pieces, expected_over);
+
+    let mut node_pieces = AstPieces::default();
+    let expected_node = placed(&[(Node::Field, 3, 9)]);
+    assert_ne!(node_pieces, expected_node);
+    service.node(&mut node_pieces, Node::Field, ByteIndex(3), ByteIndex(9));
+    assert_eq!(node_pieces, expected_node);
+
+    let mut token_pieces = AstPieces::default();
+    let expected_token = AstPieces {
+        lexemes: vec![super::types::Lexeme {
+            kind: Token::Ident,
+            span: ByteIndex(8)..ByteIndex(9),
+        }],
+        ..AstPieces::default()
+    };
+    assert_ne!(token_pieces, expected_token);
+    service.token(&mut token_pieces, Token::Ident, ByteIndex(8), ByteIndex(9));
+    assert_eq!(token_pieces, expected_token);
 }

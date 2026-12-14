@@ -77,7 +77,11 @@ fn parser_with(
     source: impl ryo_language::Trees + Send + Sync,
 ) -> impl crate::outbound::syntax::interface::SyntaxOutboundPort {
     let grammar = crate::domain::grammar::factory::new(QuietKit);
-    let (shapes, order) = crate::factory::tree_shapes(QuietKit, grammar.clone());
+    let (shapes, order) = crate::factory::tree_shapes(
+        QuietKit,
+        grammar.clone(),
+        crate::domain::pieces::factory::new,
+    );
     super::factory::new(QuietKit, source, grammar, shapes, order)
 }
 

@@ -2,7 +2,7 @@
 
 use crate::domain::grammar::interface::GrammarServicePort;
 use crate::domain::links::types::Linked;
-use crate::domain::pieces::interface::PieceOrderingServicePort;
+use crate::domain::pieces::interface::{PieceOrderingServicePort, PiecesServicePort};
 use crate::domain::tree_shapes::interface::TreeShapesServicePort;
 use ryo_language::project::interface::ProjectUseCase;
 
@@ -64,7 +64,11 @@ where
     });
     let readers = relation_readers(&instruments, &tokens, names, views.clone());
     let grammar = crate::domain::grammar::factory::new(instruments.clone());
-    let (shapes, order) = tree_shapes(instruments.clone(), grammar.clone());
+    let (shapes, order) = tree_shapes(
+        instruments.clone(),
+        grammar.clone(),
+        crate::domain::pieces::factory::new,
+    );
     walk::factory::new(WalkPorts {
         fields: RolesService.classifier(instruments.clone()),
         language,
@@ -87,15 +91,21 @@ where
 }
 
 /// Share the worker's grammar and piece writer across all syntax projections.
-pub(crate) fn tree_shapes(
-    instruments: impl Instruments,
-    grammar: impl GrammarServicePort + Clone + Send + Sync,
+pub(crate) fn tree_shapes<I, G, P>(
+    instruments: I,
+    grammar: G,
+    writer: impl FnOnce(I, G) -> P,
 ) -> (
     impl TreeShapesServicePort + Send + Sync,
     impl PieceOrderingServicePort + Send + Sync,
-) {
+)
+where
+    I: Instruments,
+    G: GrammarServicePort + Clone + Send + Sync,
+    P: PiecesServicePort + Clone + Send + Sync,
+{
     use crate::domain::{declarations, expressions, statements, tree_shapes};
-    let pieces = crate::domain::pieces::factory::new(instruments.clone(), grammar.clone());
+    let pieces = writer(instruments.clone(), grammar.clone());
     let declarations =
         declarations::factory::new(instruments.clone(), grammar.clone(), pieces.clone());
     let expressions = expressions::factory::new(

@@ -1,6 +1,6 @@
 //! The `shapes` service's cases: the nodes of `go/ast` the library's nodes are, whole, with the nodes the other services of the domain find. Each row finds the nodes of a source's tree, in order.
 
-use super::interface::TreeShapesServicePort as _;
+use super::interface::TreeShapesServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::pieces::interface::PieceOrderingServicePort as _;
 use crate::fixtures::contract::QuietKit;
@@ -305,7 +305,27 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 #[test]
 fn succeeds() {
     let grammar = crate::domain::grammar::factory::new(QuietKit);
-    let (shapes, order) = crate::factory::tree_shapes(QuietKit, grammar);
+    let writer = crate::domain::pieces::factory::new(QuietKit, grammar.clone());
+    let declarations =
+        crate::domain::declarations::factory::new(QuietKit, grammar.clone(), writer.clone());
+    let expressions = crate::domain::expressions::factory::new(
+        QuietKit,
+        grammar.clone(),
+        writer.clone(),
+        declarations.clone(),
+    );
+    let statements =
+        crate::domain::statements::factory::new(QuietKit, grammar.clone(), writer.clone());
+    check(&super::factory::new(
+        QuietKit,
+        grammar.clone(),
+        writer,
+        declarations,
+        expressions,
+        statements,
+    ));
+    let (shapes, order) =
+        crate::factory::tree_shapes(QuietKit, grammar, crate::domain::pieces::factory::new);
     let pending = std::cell::RefCell::new(Vec::new());
     run(CASES, Word::Succeeds, |source| {
         let answer = found_by(source, |tree, pieces| {
@@ -314,4 +334,33 @@ fn succeeds() {
         });
         Ok(Box::leak(answer.into_boxed_str()))
     });
+}
+
+/// Verify the whole discovery pass, including both token spans.
+fn check(service: &impl TreeShapesServicePort) {
+    use crate::domain::grammar::types::{ByteIndex, GrammarForm};
+    use crate::domain::nodes::types::Node;
+    use crate::domain::pieces::types::{AstPieces, Lexeme};
+    use crate::domain::tokens::types::Token;
+    use crate::fixtures::found::{construct, placed};
+    let (tree, _) = construct("package p\n", GrammarForm::Source);
+    let mut pieces = AstPieces::default();
+    let mut pending = Vec::new();
+    let expected = AstPieces {
+        lexemes: vec![
+            Lexeme {
+                kind: Token::Package,
+                span: ByteIndex(0)..ByteIndex(7),
+            },
+            Lexeme {
+                kind: Token::Ident,
+                span: ByteIndex(8)..ByteIndex(9),
+            },
+        ],
+        ..placed(&[(Node::Ident, 8, 9)])
+    };
+    assert_ne!(pieces, expected);
+    service.find_into(&tree, &mut pieces, &mut pending);
+    assert_eq!(pieces, expected);
+    assert_eq!(pending, []);
 }

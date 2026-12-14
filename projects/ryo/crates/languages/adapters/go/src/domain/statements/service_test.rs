@@ -1,12 +1,14 @@
 //! The `statements` service's cases: the nodes `go/ast` makes of a switch, a select, a type switch, a loop, a receive, a label and a jump. Each row runs the service over the nodes of a source's tree and says the nodes it finds, in order.
 
-use super::interface::StatementsServicePort as _;
+use super::interface::StatementsServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::grammar::interface::GrammarServicePort as _;
 use crate::domain::grammar::types::{GrammarForm, Index};
 use crate::domain::nodes::types::Node;
+use crate::domain::pieces::types::AstPieces;
+use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::found::found_by;
+use crate::fixtures::found::{construct, found_by, placed};
 
 /// A source.
 type Input = &'static str;
@@ -106,5 +108,81 @@ fn subject(source: Input) -> Value {
 
 #[test]
 fn succeeds() {
+    let grammar = crate::domain::grammar::factory::new(QuietKit);
+    let writer = crate::domain::pieces::factory::new(QuietKit, grammar.clone());
+    check(&super::factory::new(
+        QuietKit,
+        grammar.clone(),
+        writer.clone(),
+    ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// Check every projection against exact Go node kinds, order and byte ranges.
+fn check(service: &impl StatementsServicePort) {
+    let (clauses_tree, clauses_at) =
+        construct("package p\nfunc f() { switch x {} }\n", GrammarForm::Switch);
+    let mut clauses_pieces = AstPieces::default();
+    let expected_clauses = placed(&[(Node::SwitchStmt, 21, 32), (Node::BlockStmt, 30, 32)]);
+    assert_ne!(clauses_pieces, expected_clauses);
+    service.clauses(
+        &clauses_tree,
+        &mut clauses_pieces,
+        Node::SwitchStmt,
+        clauses_at,
+    );
+    assert_eq!(clauses_pieces, expected_clauses);
+
+    let (switch_tree, switch_at) = construct(
+        "package p\nfunc f() { switch x.(type) {} }\n",
+        GrammarForm::TypeSwitch,
+    );
+    let mut switch_pieces = AstPieces::default();
+    let expected_switch = placed(&[
+        (Node::TypeSwitchStmt, 21, 39),
+        (Node::BlockStmt, 37, 39),
+        (Node::ExprStmt, 28, 36),
+        (Node::TypeAssertExpr, 28, 36),
+    ]);
+    assert_ne!(switch_pieces, expected_switch);
+    service.type_switch(&switch_tree, &mut switch_pieces, switch_at);
+    assert_eq!(switch_pieces, expected_switch);
+
+    let (loop_stmt_tree, loop_stmt_at) = construct(
+        "package p\nfunc f() { for range a {} }\n",
+        GrammarForm::Loop,
+    );
+    let mut loop_stmt_pieces = AstPieces::default();
+    let expected_loop_stmt = placed(&[(Node::RangeStmt, 21, 35)]);
+    assert_ne!(loop_stmt_pieces, expected_loop_stmt);
+    service.repetition(&loop_stmt_tree, &mut loop_stmt_pieces, loop_stmt_at);
+    assert_eq!(loop_stmt_pieces, expected_loop_stmt);
+
+    let (receive_tree, receive_at) = construct(
+        "package p\nfunc f() { select {case <-c:} }\n",
+        GrammarForm::Receive,
+    );
+    let mut receive_pieces = AstPieces::default();
+    let expected_receive = placed(&[(Node::ExprStmt, 34, 37)]);
+    assert_ne!(receive_pieces, expected_receive);
+    service.receive(&receive_tree, &mut receive_pieces, receive_at);
+    assert_eq!(receive_pieces, expected_receive);
+
+    let (labeled_tree, labeled_at) =
+        construct("package p\nfunc f() { L: x++ }\n", GrammarForm::Labeled);
+    let mut labeled_pieces = AstPieces::default();
+    let expected_labeled = placed(&[(Node::LabeledStmt, 21, 27)]);
+    assert_ne!(labeled_pieces, expected_labeled);
+    service.labeled(&labeled_tree, &mut labeled_pieces, labeled_at);
+    assert_eq!(labeled_pieces, expected_labeled);
+
+    let (jump_tree, jump_at) = construct(
+        "package p\nfunc f() { goto L }\n",
+        GrammarForm::Branch(Token::Goto),
+    );
+    let mut jump_pieces = AstPieces::default();
+    let expected_jump = placed(&[(Node::BranchStmt, 21, 27)]);
+    assert_ne!(jump_pieces, expected_jump);
+    service.branch(&jump_tree, &mut jump_pieces, jump_at, Token::Goto);
+    assert_eq!(jump_pieces, expected_jump);
 }

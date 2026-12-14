@@ -175,12 +175,9 @@ impl<I: Instruments> super::interface::GrammarAssemblyServicePort for GrammarSer
                 stringify!(GrammarAssembler.assemble)
             )));
         nodes.clear();
-        for (at, mut raw) in records {
-            debug_assert_eq!(
-                usize::try_from(at.0),
-                Ok(nodes.len()),
-                "preorder index drift"
-            );
+        for (position, mut raw) in records {
+            let at = Index(u32::try_from(nodes.len()).unwrap_or(u32::MAX));
+            assert_eq!(position, at, "preorder index drift");
             let link = std::num::NonZeroU32::new(at.0.saturating_add(1_u32)).map(NodeLink);
             if let Some(parent) = raw.parent.and_then(|each| linked_node(nodes, each)) {
                 raw.previous = parent.last;
