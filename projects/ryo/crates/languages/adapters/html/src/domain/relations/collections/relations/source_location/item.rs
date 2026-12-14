@@ -63,7 +63,7 @@ fn place(starts: &[Offset], offset: Offset) -> SourcePoint {
 impl<I, V> FillItem for SourceLocationItem<I, V>
 where
     I: Instruments,
-    V: FileViewServicePort + 'static,
+    V: FileViewServicePort<I> + 'static,
 {
     type Instruments = I;
     type Relation = SourceLocation;

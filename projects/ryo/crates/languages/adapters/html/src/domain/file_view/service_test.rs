@@ -40,7 +40,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// Verify the parsed tree, source positions, node identities and resolved target.
-fn check(view: &impl FileViewServicePort, scenario: Scenario) -> Value {
+fn check(view: &impl FileViewServicePort<QuietKit>, scenario: Scenario) -> Value {
     match scenario {
         Scenario::WalkAndRead => {
             let source = b"<!-- hi --><a href=\"help.html\">ok</a>";

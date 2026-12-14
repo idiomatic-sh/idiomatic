@@ -20,7 +20,7 @@ where
     S: SyntaxOutboundPort + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
-    F: FileViewServicePort + Send + Sync + 'static,
+    F: FileViewServicePort<I> + Send + Sync + 'static,
 {
     WalkProviderService::new(WalkPorts {
         language,

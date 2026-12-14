@@ -25,7 +25,7 @@ impl<I, V> StringLiteralItem<I, V> {
 impl<I, V> FillItem for StringLiteralItem<I, V>
 where
     I: Instruments,
-    V: FileViewServicePort + 'static,
+    V: FileViewServicePort<I> + 'static,
 {
     type Instruments = I;
     type Relation = StringLiteral;

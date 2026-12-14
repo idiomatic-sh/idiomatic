@@ -87,7 +87,7 @@ impl WalkScratch for HtmlScratch {
 impl<S, I, L, R, F> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, R, F>>
 where
     R: FillsServicePort<I>,
-    F: FileViewServicePort + Send + Sync + 'static,
+    F: FileViewServicePort<I> + Send + Sync + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort + 'static,
     I: Instruments,
@@ -261,7 +261,7 @@ impl<S, I, L, R, F, V> WalkUseCase
     for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, I, L, R, F>>, V>
 where
     R: FillsServicePort<I>,
-    F: FileViewServicePort + Send + Sync + 'static,
+    F: FileViewServicePort<I> + Send + Sync + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort + 'static,
     I: Instruments,
@@ -335,7 +335,7 @@ where
     S: SyntaxOutboundPort + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
-    F: FileViewServicePort + Send + Sync + 'static,
+    F: FileViewServicePort<I> + Send + Sync + 'static,
 {
     type Instruments = I;
     fn instruments(&self) -> &Self::Instruments {

@@ -33,17 +33,15 @@ impl<I: ryo_language::Instruments, V> WalkedValuesService<I, V> {
     }
 }
 
-impl<I: ryo_language::Instruments, V: FileViewServicePort> WalkedValuesServicePort
+impl<I: ryo_language::Instruments, V: FileViewServicePort<I>> WalkedValuesServicePort<I>
     for WalkedValuesService<I, V>
 {
-    fn defines_rows<K>(
+    fn defines_rows(
         &self,
-        file: &mut HtmlFile<'_, K>,
-        words: &mut ryo_language::Dictionary<K>,
+        file: &mut HtmlFile<'_, I>,
+        words: &mut ryo_language::Dictionary<I>,
         rows: &mut impl ryo_language::Rows<DefinesRow>,
-    ) where
-        K: ryo_language::Instruments,
-    {
+    ) {
         let start = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -86,14 +84,12 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort> WalkedValuesServicePo
         }
         self.instruments.leave(start, &[]);
     }
-    fn prose_rows<K>(
+    fn prose_rows(
         &self,
-        file: &mut HtmlFile<'_, K>,
-        words: &mut ryo_language::Dictionary<K>,
+        file: &mut HtmlFile<'_, I>,
+        words: &mut ryo_language::Dictionary<I>,
         rows: &mut impl ryo_language::Rows<ProseRow>,
-    ) where
-        K: ryo_language::Instruments,
-    {
+    ) {
         let start = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -119,10 +115,7 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort> WalkedValuesServicePo
         }
         self.instruments.leave(start, &[]);
     }
-    fn scope_rows<K>(&self, file: &HtmlFile<'_, K>, rows: &mut impl ryo_language::Rows<ScopeRow>)
-    where
-        K: ryo_language::Instruments,
-    {
+    fn scope_rows(&self, file: &HtmlFile<'_, I>, rows: &mut impl ryo_language::Rows<ScopeRow>) {
         let start = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -148,14 +141,12 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort> WalkedValuesServicePo
         }
         self.instruments.leave(start, &[]);
     }
-    fn reference_rows<K>(
+    fn reference_rows(
         &self,
-        file: &HtmlFile<'_, K>,
-        words: &mut ryo_language::Dictionary<K>,
+        file: &HtmlFile<'_, I>,
+        words: &mut ryo_language::Dictionary<I>,
         rows: &mut impl ryo_language::Rows<ReferenceRow>,
-    ) where
-        K: ryo_language::Instruments,
-    {
+    ) {
         let start = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -181,9 +172,9 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort> WalkedValuesServicePo
     }
 }
 
-impl<I, V: FileViewServicePort> WalkedValuesService<I, V> {
+impl<I: ryo_language::Instruments, V: FileViewServicePort<I>> WalkedValuesService<I, V> {
     /// Whether the element is the document root.
-    fn is_root(&self, tree: &FileTree<impl ryo_language::Instruments>, at: Position) -> Rootness {
+    fn is_root(&self, tree: &FileTree<I>, at: Position) -> Rootness {
         if self.view.parent(tree, at) == at {
             Rootness::Root
         } else {
@@ -192,7 +183,7 @@ impl<I, V: FileViewServicePort> WalkedValuesService<I, V> {
     }
 
     /// Find the enclosing section or the root.
-    fn owner(&self, tree: &FileTree<impl ryo_language::Instruments>, at: Position) -> Position {
+    fn owner(&self, tree: &FileTree<I>, at: Position) -> Position {
         let mut cursor = self.view.parent(tree, at);
         while cursor != self.view.parent(tree, cursor)
             && self.section(tree, cursor) != Section::Section
@@ -203,7 +194,7 @@ impl<I, V: FileViewServicePort> WalkedValuesService<I, V> {
     }
 
     /// Classify a section heading or label.
-    fn defined(&self, tree: &FileTree<impl ryo_language::Instruments>, at: Position) -> Defined {
+    fn defined(&self, tree: &FileTree<I>, at: Position) -> Defined {
         if self.anchor(tree, at) == Anchor::Definition {
             return Defined::Label;
         }
@@ -216,23 +207,14 @@ impl<I, V: FileViewServicePort> WalkedValuesService<I, V> {
     }
 
     /// Collect the section title.
-    fn section_name_into(
-        &self,
-        tree: &FileTree<impl ryo_language::Instruments>,
-        heading: Position,
-        out: &mut TextBuffer,
-    ) {
+    fn section_name_into(&self, tree: &FileTree<I>, heading: Position, out: &mut TextBuffer) {
         out.0.clear();
         let mut any = Wording::Silent;
         self.title_words(tree, heading, out, &mut any);
     }
 
     /// Classify URL attributes.
-    fn reference(
-        &self,
-        tree: &FileTree<impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Reference {
+    fn reference(&self, tree: &FileTree<I>, at: Position) -> Reference {
         let element = self.view.parent(tree, at);
         url_valued(
             [
@@ -247,7 +229,7 @@ impl<I, V: FileViewServicePort> WalkedValuesService<I, V> {
     }
 
     /// Find the section that owns this prose.
-    fn run_owner(&self, tree: &FileTree<impl ryo_language::Instruments>, at: Position) -> Position {
+    fn run_owner(&self, tree: &FileTree<I>, at: Position) -> Position {
         if self.section(tree, at) == Section::Section {
             at
         } else {
@@ -256,7 +238,7 @@ impl<I, V: FileViewServicePort> WalkedValuesService<I, V> {
     }
 
     /// Check whether the run contains readable text.
-    fn run_words(&self, tree: &FileTree<impl ryo_language::Instruments>, at: Position) -> Wording {
+    fn run_words(&self, tree: &FileTree<I>, at: Position) -> Wording {
         if self.view.kind(tree, at) != Kind::Node(Node::Element)
             || self.flow(tree, at) == Flow::Inline
             || self.readable(tree, at) == Readability::Excluded
@@ -269,19 +251,14 @@ impl<I, V: FileViewServicePort> WalkedValuesService<I, V> {
     }
 
     /// Assemble a prose run in the reusable buffer.
-    fn run_name_into(
-        &self,
-        tree: &FileTree<impl ryo_language::Instruments>,
-        at: Position,
-        out: &mut TextBuffer,
-    ) {
+    fn run_name_into(&self, tree: &FileTree<I>, at: Position, out: &mut TextBuffer) {
         out.0.clear();
         let mut any = Wording::Silent;
         self.gather(tree, Some(out), at, &mut any, &mut Gap::Closed);
     }
 
     /// An HTML identifier attribute defines an anchor.
-    fn anchor(&self, tree: &FileTree<impl ryo_language::Instruments>, at: Position) -> Anchor {
+    fn anchor(&self, tree: &FileTree<I>, at: Position) -> Anchor {
         if !<&str>::from(self.view.property(tree, at, Property::Namespace)).is_empty()
             || <&str>::from(self.view.property(tree, at, Property::Value)).is_empty()
         {
@@ -302,11 +279,7 @@ impl<I, V: FileViewServicePort> WalkedValuesService<I, V> {
     }
 
     /// The heading that titles the section at `at`: the first `h1` to `h6` it holds, outside the sections it holds.
-    fn title(
-        &self,
-        tree: &FileTree<impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Option<Position> {
+    fn title(&self, tree: &FileTree<I>, at: Position) -> Option<Position> {
         self.view.children(tree, at).find_map(|child| {
             if self.view.kind(tree, child) != Kind::Node(Node::Element)
                 || self.section(tree, child) == Section::Section
@@ -327,7 +300,7 @@ impl<I, V: FileViewServicePort> WalkedValuesService<I, V> {
     /// Writes the words of the text the element at `at` holds, one space apart.
     fn title_words(
         &self,
-        tree: &FileTree<impl ryo_language::Instruments>,
+        tree: &FileTree<I>,
         at: Position,
         name: &mut TextBuffer,
         any: &mut Wording,
@@ -369,11 +342,7 @@ impl<I, V: FileViewServicePort> WalkedValuesService<I, V> {
     }
 
     /// Human-readable text excludes script and style data and template contents: the element at `at` and what it sits in.
-    fn readable(
-        &self,
-        tree: &FileTree<impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Readability {
+    fn readable(&self, tree: &FileTree<I>, at: Position) -> Readability {
         let mut cursor = at;
         loop {
             if matches!(
@@ -390,7 +359,7 @@ impl<I, V: FileViewServicePort> WalkedValuesService<I, V> {
     }
 
     /// Whether the element at `at` is part of the run around it or holds a run of its own.
-    fn flow(&self, tree: &FileTree<impl ryo_language::Instruments>, at: Position) -> Flow {
+    fn flow(&self, tree: &FileTree<I>, at: Position) -> Flow {
         if INLINE.contains(&<&str>::from(self.view.property(tree, at, Property::Name))) {
             Flow::Inline
         } else {
@@ -401,7 +370,7 @@ impl<I, V: FileViewServicePort> WalkedValuesService<I, V> {
     /// Walks the text of the run at `at`, writing each word into `name` when it is given, and noting in `any` that a word was read.
     fn gather(
         &self,
-        tree: &FileTree<impl ryo_language::Instruments>,
+        tree: &FileTree<I>,
         mut name: Option<&mut TextBuffer>,
         at: Position,
         any: &mut Wording,
@@ -463,7 +432,7 @@ impl<I, V: FileViewServicePort> WalkedValuesService<I, V> {
     }
 
     /// A nested section starts a new heading search.
-    fn section(&self, tree: &FileTree<impl ryo_language::Instruments>, at: Position) -> Section {
+    fn section(&self, tree: &FileTree<I>, at: Position) -> Section {
         if self.view.kind(tree, at) == Kind::Node(Node::Element)
             && matches!(
                 <&str>::from(self.view.property(tree, at, Property::Name)),

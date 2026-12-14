@@ -53,7 +53,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 
 /// Verify the four writers share the same node identities, dictionary and section owner.
-fn check(values: &impl WalkedValuesServicePort, source: Input) -> Value {
+fn check(values: &impl WalkedValuesServicePort<QuietKit>, source: Input) -> Value {
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut writer = ryo_language::writer(&mut tree, Count::from(64_usize));
     let request = WalkRequest {
@@ -160,59 +160,50 @@ struct ObservedView<V> {
     traversals: Arc<AtomicUsize>,
 }
 
-impl<V: FileViewServicePort> FileViewServicePort for ObservedView<V> {
-    fn open<'f, I>(
+impl<I: Instruments, V: FileViewServicePort<I>> FileViewServicePort<I> for ObservedView<V> {
+    fn open<'f>(
         &self,
         writer: &'f mut ryo_language::FileTreeWriter<'_, I>,
         request: &WalkRequest<'f>,
         scratch: &'f mut HtmlScratch,
-    ) -> HtmlFile<'f, I>
-    where
-        I: Instruments,
-    {
+    ) -> HtmlFile<'f, I> {
         self.inner.open(writer, request, scratch)
     }
-    fn kind(&self, tree: &FileTree<impl Instruments>, at: Position) -> Kind {
+    fn kind(&self, tree: &FileTree<I>, at: Position) -> Kind {
         self.inner.kind(tree, at)
     }
-    fn children<'t, K>(
+    fn children<'t>(
         &self,
-        tree: &'t FileTree<K>,
+        tree: &'t FileTree<I>,
         at: Position,
-    ) -> impl Iterator<Item = Position> + use<'t, K, V>
-    where
-        K: Instruments,
-    {
+    ) -> impl Iterator<Item = Position> + use<'t, I, V> {
         self.inner.children(tree, at)
     }
-    fn parent(&self, tree: &FileTree<impl Instruments>, at: Position) -> Position {
+    fn parent(&self, tree: &FileTree<I>, at: Position) -> Position {
         self.inner.parent(tree, at)
     }
-    fn elements(&self, tree: &FileTree<impl Instruments>) -> impl Iterator<Item = Position> {
+    fn elements(&self, tree: &FileTree<I>) -> impl Iterator<Item = Position> {
         let _previous = self.traversals.fetch_add(1, Ordering::Relaxed);
         self.inner.elements(tree)
     }
     fn property<'t>(
         &self,
-        tree: &'t FileTree<impl Instruments>,
+        tree: &'t FileTree<I>,
         at: Position,
         property: Property,
     ) -> NameText<'t> {
         self.inner.property(tree, at, property)
     }
-    fn target<'t>(&self, tree: &'t FileTree<impl Instruments>, at: Position) -> NameText<'t> {
+    fn target<'t>(&self, tree: &'t FileTree<I>, at: Position) -> NameText<'t> {
         self.inner.target(tree, at)
     }
-    fn span_at(&self, tree: &FileTree<impl Instruments>, at: Position) -> ByteSpan {
+    fn span_at(&self, tree: &FileTree<I>, at: Position) -> ByteSpan {
         self.inner.span_at(tree, at)
     }
     fn node_cell(&self, file: FileId, at: Position) -> NodeId {
         self.inner.node_cell(file, at)
     }
-    fn word<K>(&self, words: &mut Dictionary<K>, text: NameText<'_>) -> Symbol
-    where
-        K: Instruments,
-    {
+    fn word(&self, words: &mut Dictionary<I>, text: NameText<'_>) -> Symbol {
         self.inner.word(words, text)
     }
 }

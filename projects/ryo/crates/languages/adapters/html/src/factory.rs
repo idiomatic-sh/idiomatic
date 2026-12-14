@@ -23,7 +23,7 @@ where
 /// Bind every reader to the worker's measuring kit.
 pub(crate) fn build_readers<I>(
     instruments: I,
-    view: impl FileViewServicePort + Clone + Send + Sync + 'static,
+    view: impl FileViewServicePort<I> + Clone + Send + Sync + 'static,
 ) -> impl fills::interface::RelationReadersServicePort<I>
 where
     I: Instruments,

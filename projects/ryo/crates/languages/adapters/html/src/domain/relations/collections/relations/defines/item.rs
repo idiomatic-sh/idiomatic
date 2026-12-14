@@ -27,7 +27,7 @@ impl<I, V> DefinesItem<I, V> {
 impl<I, V> FillItem for DefinesItem<I, V>
 where
     I: Instruments,
-    V: WalkedValuesServicePort + 'static,
+    V: WalkedValuesServicePort<I> + 'static,
 {
     type Instruments = I;
     type Relation = Defines;

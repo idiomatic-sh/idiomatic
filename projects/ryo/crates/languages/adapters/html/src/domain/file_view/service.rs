@@ -26,16 +26,13 @@ impl<I: ryo_language::Instruments, C> FileViewService<I, C> {
     }
 }
 
-impl<I: ryo_language::Instruments, C: Cells> FileViewServicePort for FileViewService<I, C> {
-    fn open<'f, K>(
+impl<I: ryo_language::Instruments, C: Cells> FileViewServicePort<I> for FileViewService<I, C> {
+    fn open<'f>(
         &self,
-        writer: &'f mut ryo_language::FileTreeWriter<'_, K>,
+        writer: &'f mut ryo_language::FileTreeWriter<'_, I>,
         request: &ryo_language::WalkRequest<'f>,
         scratch: &'f mut HtmlScratch,
-    ) -> HtmlFile<'f, K>
-    where
-        K: ryo_language::Instruments,
-    {
+    ) -> HtmlFile<'f, I> {
         let start = self.instruments.enter(ryo_language::PointName::from(
             crate::types::HtmlPoint::WalkFinished,
         ));
@@ -50,36 +47,30 @@ impl<I: ryo_language::Instruments, C: Cells> FileViewServicePort for FileViewSer
         self.instruments.leave(start, &[]);
         view
     }
-    fn kind(&self, tree: &FileTree<impl ryo_language::Instruments>, at: Position) -> Kind {
+    fn kind(&self, tree: &FileTree<I>, at: Position) -> Kind {
         kind_of(tree.kind_of(at))
     }
 
-    fn children<'t, K>(
+    fn children<'t>(
         &self,
-        tree: &'t FileTree<K>,
+        tree: &'t FileTree<I>,
         at: Position,
-    ) -> impl Iterator<Item = Position> + use<'t, K, I, C>
-    where
-        K: ryo_language::Instruments,
-    {
+    ) -> impl Iterator<Item = Position> + use<'t, I, C> {
         tree.children_of(at).iter().copied()
     }
 
-    fn parent(&self, tree: &FileTree<impl ryo_language::Instruments>, at: Position) -> Position {
+    fn parent(&self, tree: &FileTree<I>, at: Position) -> Position {
         tree.parent_of(at)
     }
 
-    fn elements(
-        &self,
-        tree: &FileTree<impl ryo_language::Instruments>,
-    ) -> impl Iterator<Item = Position> {
+    fn elements(&self, tree: &FileTree<I>) -> impl Iterator<Item = Position> {
         let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
         (0_u32..count).map(Position::from)
     }
 
     fn property<'t>(
         &self,
-        tree: &'t FileTree<impl ryo_language::Instruments>,
+        tree: &'t FileTree<I>,
         at: Position,
         property: Property,
     ) -> NameText<'t> {
@@ -89,18 +80,14 @@ impl<I: ryo_language::Instruments, C: Cells> FileViewServicePort for FileViewSer
         }
     }
 
-    fn target<'t>(
-        &self,
-        tree: &'t FileTree<impl ryo_language::Instruments>,
-        at: Position,
-    ) -> NameText<'t> {
+    fn target<'t>(&self, tree: &'t FileTree<I>, at: Position) -> NameText<'t> {
         match tree.property_of(at, TARGET_PROPERTY) {
             PropertyText::Recorded(text) => text,
             PropertyText::Unrecorded => NameText::from(EMPTY),
         }
     }
 
-    fn span_at(&self, tree: &FileTree<impl ryo_language::Instruments>, at: Position) -> ByteSpan {
+    fn span_at(&self, tree: &FileTree<I>, at: Position) -> ByteSpan {
         tree.span_of(at)
     }
 
@@ -108,10 +95,7 @@ impl<I: ryo_language::Instruments, C: Cells> FileViewServicePort for FileViewSer
         self.cells.node_id(file, at)
     }
 
-    fn word<K>(&self, words: &mut Dictionary<K>, text: NameText<'_>) -> Symbol
-    where
-        K: ryo_language::Instruments,
-    {
+    fn word(&self, words: &mut Dictionary<I>, text: NameText<'_>) -> Symbol {
         let id = words.intern(TextBytes::from(<&str>::from(text).as_bytes()));
         Symbol::from(u32::from(id))
     }

@@ -3,7 +3,7 @@
 /// Bind the worker's instruments to the reader.
 pub(crate) fn new<I>(
     instruments: I,
-    values: impl crate::domain::walked_values::interface::WalkedValuesServicePort
+    values: impl crate::domain::walked_values::interface::WalkedValuesServicePort<I>
     + Send
     + Sync
     + 'static,
