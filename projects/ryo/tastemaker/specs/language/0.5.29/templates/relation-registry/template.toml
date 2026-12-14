@@ -1,0 +1,43 @@
+description = "Register each relation with the production runner."
+why = "Unit and integration checks read the same independent oracle. Each registered item is compared through the measured provider."
+content = '''
+{% if scaffold | default(false) -%}
+//! Exercise each declared relation with its own expected rows.
+use super::contract::Expected;
+use ryo_language::Relation;
+{% for name in captures.relation | default([]) %}
+mod {{ name }} {
+    include!("../fixtures/relations/{{ name }}/expected.rs");
+}
+{% endfor %}
+pub(crate) struct RelationFixture {
+    pub(crate) relation: Relation,
+    pub(crate) expected: Expected,
+}
+
+fn fixture(relation: Relation, expected: Expected) -> RelationFixture {
+    RelationFixture { relation, expected }
+}
+
+pub(crate) fn item_fixtures() -> Vec<RelationFixture> {
+    Vec::from([
+{% for name in captures.relation | default([]) %}
+        fixture(Relation::{{ name | pascal }}, {{ name }}::expected()),
+{% endfor %}
+    ])
+}
+{% endif -%}
+'''
+
+[given]
+file = "tests/support/relations.rs"
+
+[[scenarios]]
+id = "present"
+scenario = "The registry belongs beside the shared checker."
+given.files.'tests/support/relations.rs' = 'pub(crate) fn item_fixtures() -> Vec<RelationFixture> { Vec::from([fixture(Relation::Function, function::expected())]) }'
+
+[[scenarios]]
+id = "missing"
+scenario = "The runner cannot use an absent registry."
+then.findings = [{ rule = "#count", path = "." }]

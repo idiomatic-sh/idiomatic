@@ -3,9 +3,13 @@ why = "The language is complete or says what it lacks: this file is placed at co
 content = '''
 use crate::fixtures::contract::Expected;
 {% for relation in captures.relation | default([]) %}
+{% if scaffold | default(false) -%}
+mod {{ relation }};
+{% else -%}
 mod {{ relation }} {
     include!("../../tests/fixtures/relations/{{ relation }}/expected.rs");
 }
+{% endif -%}
 {% endfor %}
 pub(super) fn expected() -> Vec<Expected> {
     vec![

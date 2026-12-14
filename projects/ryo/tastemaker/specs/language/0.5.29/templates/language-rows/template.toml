@@ -2,7 +2,7 @@ description = "The expected rows of one relation fixture, `tests/fixtures/relati
 why = "A relation fixture is an input and the typed rows it must give, side by side, so that the allocation test and the conformance read every relation without anyone editing them. The rows are Rust, not a table in a data file, and are the language's own; the template asks for the function `expected` that returns them, which the typed fixtures of the language call."
 content = '''
 {% if scaffold | default(false) -%}
-use crate::fixtures::contract::Expected;
+use super::super::contract::Expected;
 
 pub(super) fn expected() -> Expected {
     compile_error!("TM: specify the expected typed rows for {{ relation }}")

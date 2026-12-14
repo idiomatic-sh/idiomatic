@@ -4,7 +4,7 @@ conditions = { growth-proof = { description = "The provider runs a separate grow
 specs = [
   { spec = "idiomatic.ryo/provider-port@0.1.0", include = ["src/outbound/{port}"], exclude = ["src/outbound/syntax"], count = { min = 0 }, description = "A parser-only language needs no extra ports. Each additional port owns an interface, registry and shared proof." },
   { spec = "idiomatic.ryo/provider-implementation@0.1.0", include = ["src/outbound/{port}/adapters/{implementation}"], exclude = ["src/outbound/syntax/adapters/*", "src/outbound/manifest_reading/adapters/*", "src/outbound/embedded/adapters/*"], count = { min = 0 }, description = "Require the implementation and proof of each adapter without a specialized parser, manifest reader or embedding scaffold." },
-  { alias = "relation-member", spec = "idiomatic.ryo/relation-member@0.1.0", include = ["src/domain/relations/collections/relations/{item}"], exclude = ["src/domain/relations/collections/relations/fixtures"], count = { min = 0 }, description = "Every relation owns a private implementation, an injected factory and the collection proof." },
+  { alias = "relation-member", spec = "idiomatic.ryo/relation-member@0.1.0", include = ["src/domain/relations/collections/relations/{relation}"], exclude = ["src/domain/relations/collections/relations/fixtures"], description = "Every relation owns a private implementation, an injected factory and the collection proof." },
   { spec = "idiomatic.ryo/file-recognition@0.1.5", include = ["src/domain/language"], params = { lang = { param = "lang" } }, description = "Native path classification with the shared domain concept checks." },
   { spec = "idiomatic.ryo/provider-adapter@0.1.2", include = ["src/outbound/{port}/adapters/{implementation}"], count = { min = 0 }, description = "Discover each adapter and apply the same shared contract proof to every port." },
   { alias = "domain-concept", spec = "idiomatic.arch/concept@0.2.9", include = ["src/domain/{concept}"], exclude = ["src/domain/extras", "src/domain/language", "src/domain/nodes", "src/domain/relations", "src/domain/syntax", "src/domain/tokens"], count = { min = 0 }, params = { item-trait = ["relations=ryo_language::FillItem", "manifests=ryo_language::ManifestItem", "links=ryo_language::ManifestItem"], implements = [], contracts = [] }, description = "Every other domain concept of the language is a concept, with its nested parts and groups of cases: the five this spec places itself (the extras, the nodes, the relations, the syntax and the tokens) are left to it." },
@@ -18,7 +18,7 @@ templates = [
   { template = "provider-points", file = "src/types.rs", description = "Keep private measurement point types at the provider boundary." },
   { template = "provider-proof", file = "src/lib_test.rs", description = "Run the linked provider through its public factory and verify its instrumentation." },
   { alias = "extra-domain-module", template = "idiomatic.arch/part-module@0.1.0", file = "src/domain/{concept:dir}.rs", exclude = ["src/domain/extras.rs", "src/domain/language.rs", "src/domain/nodes.rs", "src/domain/relations.rs", "src/domain/syntax.rs", "src/domain/tokens.rs"], count = { min = 0 }, description = "A domain module names an actual concept directory and declares only its roles." },
-  { alias = "relation-module", template = "language-domain-relations-collections-relations-syntax-tree", file = "src/domain/relations/collections/relations/{item:dir}.rs", exclude = ["src/domain/relations/collections/relations/fixtures.rs", "src/domain/relations/collections/relations/syntax_tree.rs"], count = { min = 0 }, description = "The sibling module for each relation exposes the item factory and keeps its implementation and proof private." },
+  { alias = "relation-module", template = "language-domain-relations-collections-relations-syntax-tree", file = "src/domain/relations/collections/relations/{relation:dir}.rs", exclude = ["src/domain/relations/collections/relations/fixtures.rs"], description = "The sibling module for each relation exposes the item factory and keeps its implementation and proof private." },
   { alias = "allocation-input", template = "language-tree", file = "tests/fixtures/allocation/{sample}", description = "The original file bytes consumed by each allocation test." },
   { alias = "syntax-component-construction", template = "syntax-factory", file = "src/domain/syntax/factory.rs", description = "Return this component through its contract." },
   { alias = "vocabulary-component-construction", template = "idiomatic.arch/component-constructor@0.1.0", file = "src/domain/{concept}/factory.rs", exclude = ["src/domain/syntax/factory.rs", "src/domain/language/factory.rs"], count = { min = 0 }, description = "Each additional service owns its constructor." },
@@ -28,7 +28,7 @@ templates = [
   { template = "contracts", file = "src/inbound/use_cases.rs", description = "The provider declares the `walk` and `project` use case modules." },
   { alias = "walk-module", template = "contract-module", file = "src/inbound/use_cases/walk.rs", params = { contract = "walk" }, description = "The walk module declares the use case and its test." },
   { alias = "project-module", template = "contract-module", file = "src/inbound/use_cases/project.rs", params = { contract = "project" }, description = "The project module declares the use case and its test." },
-  { alias = "unit-oracle", template = "language-fixture", file = "src/fixtures/relations/{relation}.rs", count = { min = 0 }, description = "Each local relation module reads its own typed oracle." },
+  { alias = "unit-oracle", template = "language-fixture", file = "src/fixtures/relations/{relation}.rs", description = "Each local relation module reads its own typed oracle." },
   { alias = "manifest-fixture", template = "idiomatic.ryo/provider-test-role@0.1.0", file = "src/fixtures/manifest.rs", count = { when = { condition = "manifest-proof" }, then = 1, else = 0 }, params = { purpose = "Compare manifest item answers with the independent project fixtures." }, description = "Compare manifest item answers with the independent project fixtures." },
   { alias = "kind-node", template = "idiomatic.ryo/provider-test-role@0.1.0", file = "src/fixtures/kinds/node.rs", count = { when = { condition = "split-kinds" }, then = 1, else = 0 }, params = { purpose = "Document coverage of node kinds with fixture examples." }, description = "Document coverage of node kinds with fixture examples." },
   { alias = "kind-token", template = "idiomatic.ryo/provider-test-role@0.1.0", file = "src/fixtures/kinds/token.rs", count = { when = { condition = "split-kinds" }, then = 1, else = 0 }, params = { purpose = "Document coverage of token kinds with fixture examples." }, description = "Document coverage of token kinds with fixture examples." },
@@ -59,7 +59,7 @@ templates = [
   { alias = "support-contract", template = "idiomatic.ryo/provider-test-role@0.1.0", file = "tests/support/contract.rs", params = { purpose = "Share typed expected rows and the measuring kit between integration tests." }, description = "Share typed expected rows and the measuring kit between integration tests." },
   { alias = "support-numbered", template = "idiomatic.ryo/provider-test-role@0.1.0", file = "tests/support/numbered.rs", params = { purpose = "Verify numbered visits through the linked provider." }, description = "Verify numbered visits through the linked provider." },
   { alias = "support-points", template = "idiomatic.ryo/provider-test-role@0.1.0", file = "tests/support/points.rs", params = { purpose = "Check instrumentation counts and balanced measuring points." }, description = "Check instrumentation counts and balanced measuring points." },
-  { alias = "support-relations", template = "idiomatic.ryo/provider-test-role@0.1.0", file = "tests/support/relations.rs", params = { purpose = "Register each concrete relation with independently authored expected rows." }, description = "Register each concrete relation with independently authored expected rows." },
+  { alias = "support-relations", template = "relation-registry", file = "tests/support/relations.rs", description = "Register each concrete relation with independently authored expected rows." },
   { alias = "support-routes", template = "idiomatic.ryo/provider-test-role@0.1.0", file = "tests/support/routes.rs", params = { purpose = "Check frozen digests for each provider route." }, description = "Check frozen digests for each provider route." },
   { alias = "support-tables-fake", template = "idiomatic.ryo/provider-test-role@0.1.0", file = "tests/support/tables_fake.rs", params = { purpose = "Capture the table writes made during integration tests." }, description = "Capture the table writes made during integration tests." },
   { alias = "support-growth", template = "idiomatic.ryo/provider-test-role@0.1.0", file = "tests/support/growth.rs", count = { when = { condition = "growth-proof" }, then = 1, else = 0 }, params = { purpose = "Compare generated workloads at the two declared input sizes." }, description = "Compare generated workloads at the two declared input sizes." },
@@ -84,7 +84,6 @@ templates = [
   { template = "language-domain-relations-collections-relations", file = "src/domain/relations/collections/relations.rs", description = "A file of the `relations` collection (its local cases): relations.rs." },
   { template = "language-domain-relations-collections-relations-fixtures", file = "src/domain/relations/collections/relations/fixtures.rs", description = "A file of the `relations` collection (its local cases): fixtures.rs." },
   { template = "language-domain-relations-collections-relations-fixtures-contract", file = "src/domain/relations/collections/relations/fixtures/contract.rs", description = "A file of the `relations` collection (its local cases): contract.rs." },
-  { template = "language-domain-relations-collections-relations-syntax-tree", file = "src/domain/relations/collections/relations/syntax_tree.rs", count = { min = 0 }, description = "A file of the `relations` collection (the syntax_tree item): syntax_tree.rs." },
   { template = "language-domain-relations-collections-relations-syntax-tree-item", file = "src/domain/relations/collections/relations/syntax_tree/item.rs", params = { lang = { param = "lang" } }, count = { min = 0 }, description = "A file of the `relations` collection (the syntax_tree item): item.rs." },
   { template = "language-domain-relations-collections-relations-syntax-tree-item-test", file = "src/domain/relations/collections/relations/syntax_tree/item_test.rs", count = { min = 0 }, description = "A file of the `relations` collection (the syntax_tree item): item_test.rs." },
   { template = "language-domain-syntax", file = "src/domain/syntax.rs", params = { lang = { param = "lang" } }, description = "The module file of the `syntax` concept: the kind of an element of a tree, its number and its name: it declares the files beside it." },
@@ -797,6 +796,7 @@ pub(crate) mod fixtures;
 files.'demo/src/domain/relations/collections/relations/fixtures.rs' = '''
 //! The test support of the `relations` collection: the cases every item shares.
 
+use crate::fixtures::contract::check_item;
 pub(crate) mod contract;
 '''
 files.'demo/src/domain/relations/collections/relations/fixtures/contract.rs' = '''
@@ -825,7 +825,8 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[Case {
 /// # Panics
 ///
 /// When the item breaks the contract.
-pub(crate) fn check<Item: ryo_language::FillItem>() {
+pub(crate) fn check<Item: ryo_language::FillItem>(item: &mut Item) {
+    super::check_item(item);
     run(CASES, Word::Succeeds, |()| {
         Ok(!<Item::Relation as ryo_language::CatalogRelation>::columns().is_empty())
     });
@@ -835,6 +836,48 @@ files.'demo/src/domain/relations/collections/relations/syntax_tree/factory.rs' =
 //! Construct the checked syntax relation.
 use ryo_language::FillItem;
 pub(crate) fn new<I: ryo_language::Instruments>(kit: I) -> impl FillItem { super::item::SyntaxTreeItem::new(kit) }
+'''
+files.'demo/src/fixtures/relations/syntax_tree.rs' = 'include!("../../../tests/fixtures/relations/syntax_tree/expected.rs");'
+files.'demo/src/domain/relations/collections/relations/function/item.rs' = '''
+pub(super) struct FunctionItem<I>(I);
+impl<I: ryo_language::Instruments> ryo_language::FillItem for FunctionItem<I> {}
+'''
+files.'demo/src/domain/relations/collections/relations/function/item_test.rs' = '''
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::{QuietKit, Reading};
+use crate::fixtures::reading::reading;
+type Input = &'static str;
+type Value = Reading;
+type Failure = ();
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("empty_file_has_no_functions"),
+        word: Word::Succeeds,
+        input: || "",
+        expect: Expect::Value(Reading { rows: &[], causes: &[] }),
+    },
+    Case {
+        name: CaseName("a_comment_is_no_function"),
+        word: Word::Succeeds,
+        input: || "// no declaration",
+        expect: Expect::Value(Reading { rows: &[], causes: &[] }),
+    },
+];
+#[test]
+fn succeeds() {
+    let mut item = super::factory::new(QuietKit);
+    super::super::fixtures::contract::check(&mut item);
+    run(CASES, Word::Succeeds, |source| Ok(reading(&mut item, source)));
+}
+'''
+files.'demo/src/domain/relations/collections/relations/function/factory.rs' = '''
+pub(crate) fn new<I: ryo_language::Instruments>(kit: I) -> impl ryo_language::FillItem { super::item::FunctionItem::new(kit) }
+'''
+files.'demo/src/domain/relations/collections/relations/function.rs' = '''
+pub(crate) mod factory;
+mod item;
+#[cfg(test)]
+mod item_test;
 '''
 files.'demo/src/domain/relations/collections/relations/syntax_tree.rs' = '''
 //! One item of a collection.
@@ -1345,8 +1388,9 @@ pub(crate) const SHOWN: &str = "item.demo";
 ///
 /// When the source cannot be read.
 #[must_use]
-pub(crate) fn reading<Item: FillItem>(source: &'static str) -> Reading {
-    crate::fixtures::contract::reading::<Item>(
+pub(crate) fn reading(item: &mut impl FillItem, source: &'static str) -> Reading {
+    crate::fixtures::contract::reading(
+        item,
         &crate::fixtures::contracts::linked().expect("the provider links"),
         ryo_language::SourcePath::from(SHOWN),
         ryo_language::SampleText(source),
@@ -3116,6 +3160,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -3441,6 +3486,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -3749,6 +3795,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -4064,6 +4111,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -4368,6 +4416,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -4672,6 +4721,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -5271,6 +5321,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -5716,6 +5767,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -6247,6 +6299,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -6877,6 +6930,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -7243,6 +7297,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -7572,6 +7627,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -7895,6 +7951,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -8213,6 +8270,7 @@ fn main() -> Result<(), String> {
 given.files.'demo/tests/fixtures/corpus/NOTICE' = '''
 This directory holds real-world demo files, copied unchanged and pinned: README.md names the source and the version pinned of each. Place the files beside this file, with the license of each source.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -8506,6 +8564,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -8820,6 +8879,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -9189,6 +9249,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -9557,6 +9618,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -9977,6 +10039,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // Nothing.
 '''
@@ -10593,6 +10656,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -11194,6 +11258,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -11835,6 +11900,7 @@ The official test suite of the language and where it is published.
 The release or commit of the suite that is pinned here.
 '''
 then.findings = [
+  { rule = 'idiomatic.ryo/language/language-fixture(unit-oracle)#missing', path = 'demo/src/fixtures/relations/function.rs' },
   { rule = 'idiomatic.ryo/language/language-rows(relation-rows)#missing', path = 'demo/tests/fixtures/relations/function/expected.rs' },
 ]
 
@@ -12406,6 +12472,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -12800,6 +12867,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -13208,6 +13276,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -13590,6 +13659,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -14031,6 +14101,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -14432,6 +14503,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -14801,6 +14873,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -15197,6 +15270,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -15602,6 +15676,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -15976,6 +16051,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -16063,7 +16139,8 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[Case {
 /// # Panics
 ///
 /// When the item breaks the contract.
-pub(crate) fn check<Item: ryo_language::FillItem>() {
+pub(crate) fn check<Item: ryo_language::FillItem>(item: &mut Item) {
+    crate::fixtures::contract::check_item(item);
     run(CASES, Word::Succeeds, |()| {
         Ok(!<Item::Relation as ryo_language::CatalogRelation>::columns().is_empty())
     });
@@ -16124,8 +16201,9 @@ pub(crate) const SHOWN: &str = "item.demo";
 ///
 /// When the source cannot be read.
 #[must_use]
-pub(crate) fn reading<Item: FillItem>(source: &'static str) -> Reading {
-    crate::fixtures::contract::reading::<Item>(
+pub(crate) fn reading(item: &mut impl FillItem, source: &'static str) -> Reading {
+    crate::fixtures::contract::reading(
+        item,
         &crate::fixtures::contracts::linked().expect("the provider links"),
         ryo_language::SourcePath::from(SHOWN),
         ryo_language::SampleText(source),
@@ -16757,6 +16835,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -16844,7 +16923,8 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[Case {
 /// # Panics
 ///
 /// When the item breaks the contract.
-pub(crate) fn check<Item: ryo_language::FillItem>() {
+pub(crate) fn check<Item: ryo_language::FillItem>(item: &mut Item) {
+    crate::fixtures::contract::check_item(item);
     run(CASES, Word::Succeeds, |()| {
         Ok(!<Item::Relation as ryo_language::CatalogRelation>::columns().is_empty())
     });
@@ -16905,8 +16985,9 @@ pub(crate) const SHOWN: &str = "item.demo";
 ///
 /// When the source cannot be read.
 #[must_use]
-pub(crate) fn reading<Item: FillItem>(source: &'static str) -> Reading {
-    crate::fixtures::contract::reading::<Item>(
+pub(crate) fn reading(item: &mut impl FillItem, source: &'static str) -> Reading {
+    crate::fixtures::contract::reading(
+        item,
         &crate::fixtures::contracts::linked().expect("the provider links"),
         ryo_language::SourcePath::from(SHOWN),
         ryo_language::SampleText(source),
@@ -17539,6 +17620,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -17626,7 +17708,8 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[Case {
 /// # Panics
 ///
 /// When the item breaks the contract.
-pub(crate) fn check<Item: ryo_language::FillItem>() {
+pub(crate) fn check<Item: ryo_language::FillItem>(item: &mut Item) {
+    crate::fixtures::contract::check_item(item);
     run(CASES, Word::Succeeds, |()| {
         Ok(!<Item::Relation as ryo_language::CatalogRelation>::columns().is_empty())
     });
@@ -17687,8 +17770,9 @@ pub(crate) const SHOWN: &str = "item.demo";
 ///
 /// When the source cannot be read.
 #[must_use]
-pub(crate) fn reading<Item: FillItem>(source: &'static str) -> Reading {
-    crate::fixtures::contract::reading::<Item>(
+pub(crate) fn reading(item: &mut impl FillItem, source: &'static str) -> Reading {
+    crate::fixtures::contract::reading(
+        item,
         &crate::fixtures::contracts::linked().expect("the provider links"),
         ryo_language::SourcePath::from(SHOWN),
         ryo_language::SampleText(source),
@@ -18216,6 +18300,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -18305,7 +18390,8 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[Case {
 /// # Panics
 ///
 /// When the item breaks the contract.
-pub(crate) fn check<Item: ryo_language::FillItem>() {
+pub(crate) fn check<Item: ryo_language::FillItem>(item: &mut Item) {
+    crate::fixtures::contract::check_item(item);
     run(CASES, Word::Succeeds, |()| {
         Ok(!<Item::Relation as ryo_language::CatalogRelation>::columns().is_empty())
     });
@@ -18366,8 +18452,9 @@ pub(crate) const SHOWN: &str = "item.demo";
 ///
 /// When the source cannot be read.
 #[must_use]
-pub(crate) fn reading<Item: FillItem>(source: &'static str) -> Reading {
-    crate::fixtures::contract::reading::<Item>(
+pub(crate) fn reading(item: &mut impl FillItem, source: &'static str) -> Reading {
+    crate::fixtures::contract::reading(
+        item,
         &crate::fixtures::contracts::linked().expect("the provider links"),
         ryo_language::SourcePath::from(SHOWN),
         ryo_language::SampleText(source),
@@ -18997,6 +19084,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -19084,7 +19172,8 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[Case {
 /// # Panics
 ///
 /// When the item breaks the contract.
-pub(crate) fn check<Item: ryo_language::FillItem>() {
+pub(crate) fn check<Item: ryo_language::FillItem>(item: &mut Item) {
+    crate::fixtures::contract::check_item(item);
     run(CASES, Word::Succeeds, |()| {
         Ok(!<Item::Relation as ryo_language::CatalogRelation>::columns().is_empty())
     });
@@ -19145,8 +19234,9 @@ pub(crate) const SHOWN: &str = "item.demo";
 ///
 /// When the source cannot be read.
 #[must_use]
-pub(crate) fn reading<Item: FillItem>(source: &'static str) -> Reading {
-    crate::fixtures::contract::reading::<Item>(
+pub(crate) fn reading(item: &mut impl FillItem, source: &'static str) -> Reading {
+    crate::fixtures::contract::reading(
+        item,
         &crate::fixtures::contracts::linked().expect("the provider links"),
         ryo_language::SourcePath::from(SHOWN),
         ryo_language::SampleText(source),
@@ -19778,6 +19868,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -20107,6 +20198,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -20502,6 +20594,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -20895,6 +20988,7 @@ The real-world files of the demo language that are held here and where each is p
 
 The release or commit of each source that is pinned here.
 '''
+given.files.'demo/src/fixtures/relations/function.rs' = 'include!("../../../tests/fixtures/relations/function/expected.rs");'
 given.files.'demo/tests/fixtures/relations/function/expected.rs' = '''
 // The rows the input of `relations/function` must give: none while the language reads no tree.
 
@@ -21239,7 +21333,8 @@ given.files.'demo/tests/fixtures/relations/paths/expected.rs' = 'pub(super) fn e
 given.files.'demo/tests/fixtures/relations/paths/input.demo' = 'source'
 given.files.'demo/src/fixtures/relations.rs' = '''
 mod syntax_tree { include!("../../tests/fixtures/relations/syntax_tree/expected.rs"); }
-pub(super) fn expected() -> Vec<Expected> { vec![syntax_tree::expected()] }
+mod function { include!("../../tests/fixtures/relations/function/expected.rs"); }
+pub(super) fn expected() -> Vec<Expected> { vec![syntax_tree::expected(), function::expected()] }
 '''
 then.only = ['idiomatic.ryo/language/language-relations#template']
 then.findings = [{ rule = 'idiomatic.ryo/language/language-relations#template', path = 'demo/src/fixtures/relations.rs' }]
