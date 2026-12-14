@@ -1,6 +1,6 @@
 //! Registration contract invoked by `link!` before walk erasure.
 
-use super::schema::NumberedWalk;
+use super::types::NumberedWalk;
 use crate::author::concepts::symbol_table::interface::SymbolTable;
 use crate::connection::concepts::manifest::interface::ProjectEngine;
 use crate::connection::concepts::vocabulary::types::LanguageBuild;

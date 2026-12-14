@@ -1,7 +1,7 @@
 //! Unit tests for `WalkUseCase`, `NumberedWalk` single-parse visits, `LanguageRegistration`, and `link!`.
 
 use super::concepts::numbered::interface::LanguageRegistration;
-use super::concepts::numbered::schema::NumberedWalk;
+use super::concepts::numbered::types::NumberedWalk;
 use super::constants::{NO_CONFIGURATION, UNAVAILABLE_CAPABILITY};
 use super::interface::{
     LanguageServicePort, SyntaxOutboundPort, SyntaxReadServicePort, WalkProviderServicePort,

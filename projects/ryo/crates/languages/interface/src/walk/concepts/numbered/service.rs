@@ -4,8 +4,8 @@ use super::constants::{
     PROJECTIONS, RETAIN_NOTES_BYTES, RETAIN_WORDS, TRIGGER_NOTES_BYTES, TRIGGER_WORDS,
 };
 use super::interface::{LanguageRegistration, RegistrationServicePort};
-use super::schema::{CheckedVocabulary, NumberedWalk};
-use super::types::{ClosureConsumer, OrdinaryRegistration, TypedWalkReader};
+use super::schema::CheckedVocabulary;
+use super::types::{ClosureConsumer, NumberedWalk, OrdinaryRegistration, TypedWalkReader};
 use crate::author::concepts::symbol_table::interface::SymbolTable;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{Bytes, SourcePath};

@@ -298,7 +298,7 @@ macro_rules! link {
                 $walk,
                 dictionaries,
                 || {
-                    fn select_table<I, R>(registrar: &R, _: &I) -> R::Table
+                    fn select_table<I, R>(registrar: &R, _: &I) -> <R as $crate::LanguageRegistration<I>>::Table
                     where
                         I: $crate::Instruments,
                         R: $crate::LanguageRegistration<I>,

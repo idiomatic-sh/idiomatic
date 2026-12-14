@@ -1,7 +1,7 @@
 //! Registration rejects invalid names before selecting the symbol table.
 
-use super::schema::NumberedWalk;
 use super::service_test::{DuplicateFixedWalk, EmptyFixedWalk, SpelledWalk};
+use super::types::NumberedWalk;
 use crate::DictionaryFactory;
 use crate::author::errors::FixedNamesError;
 use crate::author::types::FixedWord;
