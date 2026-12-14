@@ -58,7 +58,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("the_walk_uses_the_injected_recognition_policy"),
         word: Word::Succeeds,
         input: || Given::SelectedRecognition,
-        expect: Expect::Value("declines,reads"),
+        expect: Expect::Value("asked,4,1"),
     },
     Case {
         name: CaseName("the_kind_count_is_the_count_of_the_language_s_kinds"),
@@ -249,19 +249,33 @@ fn probe_linked_naming(
     Ok("walked")
 }
 
+/// Verify that a file chosen by the replacement port produces a Go function.
+fn visit_selected<W>(instance: &W) -> Result<&'static str, WalkError>
+where
+    W: WalkUseCase,
+{
+    let path = SourcePath::from("selected.probe");
+    let selected = selected_walk();
+    if instance.recognizes(path) != Recognition::Declines
+        || selected.recognizes(path) != Recognition::Reads
+    {
+        return Ok("unexpected recognition");
+    }
+    let summary = fill_with(
+        &selected,
+        path,
+        SyntaxSource(b"package p\nfunc alpha() {}\n"),
+        Relation::Function,
+        Demand::Exists,
+    )?;
+    Ok(classify_fill(&summary, 4, 1))
+}
+
 /// Executes one `walk` behavioral scenario.
 fn subject(given: Given) -> Result<&'static str, WalkError> {
     let instance = walk();
     match given {
-        Given::SelectedRecognition => {
-            let path = SourcePath::from("selected.probe");
-            Ok(
-                match (instance.recognizes(path), selected_walk().recognizes(path)) {
-                    (Recognition::Declines, Recognition::Reads) => "declines,reads",
-                    _ => "unexpected recognition",
-                },
-            )
-        }
+        Given::SelectedRecognition => visit_selected(&instance),
         Given::KindCount => {
             if kind_count_of(&instance) == kinds().count() && kinds().count() > 0 {
                 Ok("matches")

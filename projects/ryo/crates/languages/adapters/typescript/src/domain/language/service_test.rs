@@ -195,10 +195,14 @@ fn subject(scenario: Input) -> Value {
                     written: *written,
                 })
                 .collect();
-            let source = ScriptSource {
-                path: ryo_language::SourcePath::from(path),
-                bytes: ryo_language::ByteSlice::from(&bytes[..]),
-                blocks: Some(&blocks),
+            let path = ryo_language::SourcePath::from(path);
+            let source = if language.recognizes(path) == ryo_language::Recognition::Reads {
+                ScriptSource::Native(path)
+            } else {
+                ScriptSource::Embedded {
+                    bytes: ryo_language::ByteSlice::from(&bytes[..]),
+                    blocks: &blocks,
+                }
             };
             let reads = ryo_language::Recognition::from(source) == ryo_language::Recognition::Reads;
             let read_as = match Scripting::from(source) {

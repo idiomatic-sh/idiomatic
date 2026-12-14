@@ -31,7 +31,7 @@ use strum::EnumCount as _;
 #[derive(Clone, Copy, Debug)]
 enum Given {
     /// The caller can select a file that the native language would skip.
-    SelectedRecognition,
+    SelectedRecognition(&'static str),
     /// Checks `recognizes` on `path`.
     Recognizes(&'static str),
     /// Checks `uses_project` returns `ProjectUse::Ignores`.
@@ -90,8 +90,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("the_walk_uses_the_injected_recognition_policy"),
         word: Word::Succeeds,
-        input: || Given::SelectedRecognition,
+        input: || Given::SelectedRecognition("selected.probe"),
         expect: Expect::Value(Outcome::Selected(Recognition::Declines, Recognition::Reads)),
+    },
+    Case {
+        name: CaseName("a_native_claim_wins_when_an_embedded_reader_finds_no_blocks"),
+        word: Word::Succeeds,
+        input: || Given::SelectedRecognition("selected.vue"),
+        expect: Expect::Value(Outcome::Selected(Recognition::Reads, Recognition::Reads)),
     },
     Case {
         name: CaseName("typescript_extension_is_recognized"),
@@ -346,11 +352,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(given: Input) -> Result<Value, Failure> {
     let walk = fake_walk();
     match given {
-        Given::SelectedRecognition => {
-            let path = SourcePath::from("selected.probe");
+        Given::SelectedRecognition(name) => {
+            let path = SourcePath::from(name);
+            let selected = crate::fixtures::contracts::selected_walk();
+            let verdict = selected.recognizes(path);
+            visit_selected(&selected, path)?;
             Ok(Outcome::Selected(
                 crate::fixtures::contracts::walk().recognizes(path),
-                crate::fixtures::contracts::selected_walk().recognizes(path),
+                verdict,
             ))
         }
         Given::Recognizes(path) => Ok(Outcome::Recognized(walk.recognizes(SourcePath::from(path)))),
@@ -533,6 +542,31 @@ impl FileVisit for FillListVisit<'_> {
                 .push(sink.columns.first().map_or(0_usize, Vec::len));
         }
     }
+}
+
+/// Verify that the selected path is parsed as source and lends its bindings to the visitor.
+fn visit_selected<W>(walk: &W, path: SourcePath<'_>) -> Result<(), WalkError>
+where
+    W: ryo_language::walk::interface::WalkUseCase<Instruments = QuietKit>,
+{
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut visitor = FillListVisit {
+        relations: &[Relation::BindingRead],
+        counts: Vec::new(),
+    };
+    walk.walk(
+        WalkRequest {
+            path,
+            file: FileId::from(0_u32),
+            source: ByteSlice::from(LAZY_SAMPLE.as_bytes()),
+            fields: FieldRequest::Wanted,
+        },
+        &mut writer(&mut tree, W::KIND_COUNT),
+        &mut W::Scratch::default(),
+        &mut visitor,
+    )?;
+    assert!(matches!(visitor.counts.as_slice(), [rows] if *rows > 0));
+    Ok(())
 }
 
 /// Runs `walk()` on `source` with `CountingSyntax`, fills `relations`, and returns pass counts.

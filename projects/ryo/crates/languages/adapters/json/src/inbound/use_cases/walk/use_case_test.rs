@@ -63,7 +63,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("the_walk_uses_the_injected_recognition_policy"),
         word: Word::Succeeds,
         input: || Given::SelectedRecognition,
-        expect: Expect::Value("declines,reads"),
+        expect: Expect::Value("asked,14,1"),
     },
     Case {
         name: CaseName("ordinal_models_are_lazy_and_reused_only_within_one_file"),
@@ -213,13 +213,6 @@ where
     W: WalkUseCase<Instruments = QuietKit> + Fillers,
 {
     match given {
-        Given::SelectedRecognition => {
-            let path = SourcePath::from("selected.probe");
-            match (instance.recognizes(path), selected_walk().recognizes(path)) {
-                (Recognition::Declines, Recognition::Reads) => "declines,reads",
-                _ => "unexpected recognition",
-            }
-        }
         Given::KindCount => {
             if kind_count_of(instance) == 19 && kinds().count() == 19 {
                 "19"
@@ -285,7 +278,8 @@ where
             ) => "not_code,no_such,not_doc,not_yet",
             _ => "unexpected",
         },
-        Given::LazyPlaces
+        Given::SelectedRecognition
+        | Given::LazyPlaces
         | Given::DemandColumns
         | Given::DemandExists
         | Given::LinkedNumbered
@@ -298,10 +292,26 @@ where
 fn subject(given: Given) -> Result<&'static str, WalkError> {
     let instance = walk();
     match given {
+        Given::SelectedRecognition => {
+            let path = SourcePath::from("selected.probe");
+            let selected = selected_walk();
+            if instance.recognizes(path) != Recognition::Declines
+                || selected.recognizes(path) != Recognition::Reads
+            {
+                return Ok("unexpected recognition");
+            }
+            let summary = fill_with(
+                &selected,
+                path,
+                SyntaxSource(br#"{"a": 1}"#),
+                Relation::Entry,
+                &Demand::Exists,
+            )?;
+            Ok(classify_entry_fill(&summary))
+        }
         Given::KindCount
         | Given::Vocabulary
         | Given::Spells
-        | Given::SelectedRecognition
         | Given::Recognition
         | Given::CoverageAbsent => Ok(check_metadata(&instance, given)),
         Given::LazyPlaces => lazy_places(),

@@ -41,7 +41,8 @@ impl ryo_language::walk::interface::LanguageServicePort for SelectedFile {
 }
 
 /// Keep the production walk's parser, file views and instruments while replacing recognition.
-pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkUseCase {
+pub(crate) fn selected_walk()
+-> impl ryo_language::walk::interface::WalkUseCase<Instruments = QuietKit> {
     let selected = crate::build_walk(QuietKit);
     GoWalk {
         ports: WalkPorts {

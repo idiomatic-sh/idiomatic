@@ -331,13 +331,18 @@ where
             self.ports.instruments.leave(mark, &[]);
             found
         };
-        let script_source = ScriptSource {
-            path: request.path,
-            bytes: request.source,
-            blocks: stretches.as_deref(),
+        let script_source = match stretches.as_deref() {
+            Some(blocks)
+                if self.ports.language.recognizes(request.path) == Recognition::Declines =>
+            {
+                ScriptSource::Embedded {
+                    bytes: request.source,
+                    blocks,
+                }
+            }
+            _ => ScriptSource::Native(request.path),
         };
-        if script_source.blocks.is_some() && Recognition::from(script_source) != Recognition::Reads
-        {
+        if Recognition::from(script_source) != Recognition::Reads {
             return Err(WalkError::Unsupported);
         }
         let scripting = Scripting::from(script_source);

@@ -7,7 +7,6 @@ use crate::domain::language::constants::{
     MODULE_EXTENSION, SCRIPT_COMMONJS_EXTENSION, SCRIPT_EXTENSION, SCRIPT_JSX_EXTENSION,
     SCRIPT_MODULE_EXTENSION,
 };
-use crate::domain::language::types::NativePath;
 use crate::domain::nodes::types::Node;
 use crate::domain::packages::constants::SEPARATOR;
 use crate::domain::tokens::types::Token;
@@ -87,23 +86,25 @@ pub(crate) struct Stretch<'a> {
     pub written: Written,
 }
 
-/// The original bytes and any embedded script spans found in them.
+/// Source selected by the walk after resolving native and embedded claims.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ScriptSource<'a> {
-    /// The original source path.
-    pub path: SourcePath<'a>,
-    /// The complete file before extracting script blocks.
-    pub bytes: ByteSlice<'a>,
-    /// Script blocks discovered by a reader for the file's format.
-    pub blocks: Option<&'a [Stretch<'a>]>,
+pub(crate) enum ScriptSource<'a> {
+    /// A native file read in its entirety.
+    Native(SourcePath<'a>),
+    /// The script spans discovered by a reader for another format.
+    Embedded {
+        /// The complete file before extracting script blocks.
+        bytes: ByteSlice<'a>,
+        /// Script blocks at their original offsets.
+        blocks: &'a [Stretch<'a>],
+    },
 }
 
 impl From<ScriptSource<'_>> for Recognition {
     fn from(source: ScriptSource<'_>) -> Self {
-        if source.blocks.is_some_and(|blocks| !blocks.is_empty()) {
-            Self::Reads
-        } else {
-            Self::from(NativePath(source.path))
+        match source {
+            ScriptSource::Embedded { blocks: [], .. } => Self::Declines,
+            ScriptSource::Native(_) | ScriptSource::Embedded { .. } => Self::Reads,
         }
     }
 }
@@ -165,15 +166,9 @@ impl From<SourcePath<'_>> for Dialect {
 
 impl From<ScriptSource<'_>> for Scripting {
     fn from(source: ScriptSource<'_>) -> Self {
-        let ScriptSource {
-            path,
-            bytes,
-            blocks,
-        } = source;
-        let Some(blocks) =
-            blocks.filter(|_| Recognition::from(NativePath(path)) == Recognition::Declines)
-        else {
-            return Scripting::Own(Dialect::from(path));
+        let (bytes, blocks) = match source {
+            ScriptSource::Native(path) => return Scripting::Own(Dialect::from(path)),
+            ScriptSource::Embedded { bytes, blocks } => (bytes, blocks),
         };
         let mut script: Vec<u8> = <&[u8]>::from(bytes)
             .iter()

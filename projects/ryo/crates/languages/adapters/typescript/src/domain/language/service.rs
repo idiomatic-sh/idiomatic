@@ -1,6 +1,6 @@
 //! Native path recognition.
 
-use super::types::NativePath;
+use super::constants::EXTENSIONS;
 use ryo_language::walk::interface::LanguageServicePort;
 use ryo_language::{Recognition, SourcePath};
 
@@ -28,7 +28,12 @@ impl<I: ryo_language::Instruments> LanguageServicePort for LanguageService<I> {
                 stringify!(::),
                 stringify!(LanguageService.recognizes)
             )));
-        let answer = Recognition::from(NativePath(path));
+        let raw = <&str>::from(path);
+        let answer = if EXTENSIONS.iter().any(|extension| raw.ends_with(extension)) {
+            Recognition::Reads
+        } else {
+            Recognition::Declines
+        };
         self.instruments.leave(start, &[]);
         answer
     }

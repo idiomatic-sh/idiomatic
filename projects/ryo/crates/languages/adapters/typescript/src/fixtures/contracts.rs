@@ -28,12 +28,12 @@ pub(crate) fn project() -> impl ProjectUseCase<Derived = Linked> {
     crate::build_project(QuietKit)
 }
 
-/// A caller that selects a single file outside the native extension set.
+/// A caller that selects two files outside the native extension set.
 struct SelectedFile;
 
 impl ryo_language::walk::interface::LanguageServicePort for SelectedFile {
     fn recognizes(&self, path: ryo_language::SourcePath<'_>) -> ryo_language::Recognition {
-        if path.as_ref() == "selected.probe" {
+        if matches!(path.as_ref(), "selected.probe" | "selected.vue") {
             ryo_language::Recognition::Reads
         } else {
             ryo_language::Recognition::Declines
@@ -42,7 +42,8 @@ impl ryo_language::walk::interface::LanguageServicePort for SelectedFile {
 }
 
 /// Keep the production walk's parser, file views and instruments while replacing recognition.
-pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkUseCase {
+pub(crate) fn selected_walk()
+-> impl ryo_language::walk::interface::WalkUseCase<Instruments = QuietKit> {
     let selected = crate::build_walk(QuietKit);
     TypeScriptWalk {
         ports: WalkPorts {
