@@ -58,7 +58,7 @@ impl<I: Instruments, M: BuildModel<Instruments = I>, G> SemanticsAccess
     }
 }
 
-/// Passes a `PythonFile` directly into `run` (for `PythonWalk<I>`).
+/// Passes a `PythonFile` directly into `run` (for `PythonWalk<I, R>`).
 fn with_direct<I, M, G, R>(
     file: &mut PythonFile<'_, I, M, G>,
     run: impl FnOnce(&mut PythonFile<'_, I, M, G>) -> R,
@@ -139,7 +139,7 @@ macro_rules! written {
                     module_path!(), stringify!(::), stringify!($module)
                 )));
                 let answer = $with(file, |target| {
-                    worker.$module.$fill(target, words, demand, rows)
+                    worker.readers.$module().$fill(target, words, demand, rows)
                 });
                 instruments.leave(start, &[]);
                 answer
@@ -297,7 +297,7 @@ pub(super) const fn coverage_of(relation: Relation) -> Coverage {
     }
 }
 
-/// Coverage for portless `PythonWalk<I>`, where the 8 port-backed relations fill `NotYetRead`.
+/// Coverage for portless `PythonWalk<I, R>`, where the 8 port-backed relations fill `NotYetRead`.
 const fn coverage_without_ports(relation: Relation) -> Coverage {
     if matches!(
         relation,
@@ -381,15 +381,17 @@ fn vocabulary_of(
     }
 }
 
-impl<I: Instruments> PythonWalk<I> {
+impl<I: Instruments, R: crate::types::RelationReaders<I>> PythonWalk<I, R> {
     /// Direct readers also serve already indexed views.
     const fn direct(&self) -> &Self {
         self
     }
 }
-impl<S, N, I: Instruments, B, F, L, A, E> ProviderWalk<WalkPorts<S, N, I, B, F, L, A, E>> {
+impl<S, N, I: Instruments, B, F, L, A, E, R: crate::types::RelationReaders<I>>
+    ProviderWalk<WalkPorts<S, N, I, B, F, L, A, E, R>>
+{
     /// Readers shared by lazy and direct views.
-    const fn direct(&self) -> &PythonWalk<I> {
+    const fn direct(&self) -> &PythonWalk<I, R> {
         &self.ports.direct
     }
 }
@@ -449,7 +451,9 @@ macro_rules! python_fillers_body {
     };
 }
 
-impl<I: Instruments> ryo_language::SyntaxRenderer<PythonWalk<I>> for PythonWalk<I> {
+impl<I: Instruments, R: crate::types::RelationReaders<I>>
+    ryo_language::SyntaxRenderer<PythonWalk<I, R>> for PythonWalk<I, R>
+{
     const SUPPORT: ryo_language::RenderSupport = ryo_language::RenderSupport::Supported;
 
     fn render(
@@ -461,7 +465,7 @@ impl<I: Instruments> ryo_language::SyntaxRenderer<PythonWalk<I>> for PythonWalk<
     }
 }
 
-impl<I: Instruments> Fillers for PythonWalk<I> {
+impl<I: Instruments, R: crate::types::RelationReaders<I>> Fillers for PythonWalk<I, R> {
     type Instruments = I;
     fn instruments(&self) -> &Self::Instruments {
         &self.instruments
@@ -541,9 +545,9 @@ impl<I: Instruments> Fillers for PythonWalk<I> {
     }
 }
 
-impl<S, N, I, B, F, L, A, E>
-    ryo_language::SyntaxRenderer<ProviderWalk<WalkPorts<S, N, I, B, F, L, A, E>>>
-    for ProviderWalk<WalkPorts<S, N, I, B, F, L, A, E>>
+impl<S, N, I, B, F, L, A, E, R: crate::types::RelationReaders<I>>
+    ryo_language::SyntaxRenderer<ProviderWalk<WalkPorts<S, N, I, B, F, L, A, E, R>>>
+    for ProviderWalk<WalkPorts<S, N, I, B, F, L, A, E, R>>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
@@ -576,7 +580,8 @@ where
     }
 }
 
-impl<S, N, I, B, F, L, A, E> Fillers for ProviderWalk<WalkPorts<S, N, I, B, F, L, A, E>>
+impl<S, N, I, B, F, L, A, E, R: crate::types::RelationReaders<I>> Fillers
+    for ProviderWalk<WalkPorts<S, N, I, B, F, L, A, E, R>>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,

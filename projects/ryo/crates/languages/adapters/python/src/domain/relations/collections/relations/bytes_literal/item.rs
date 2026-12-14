@@ -5,7 +5,7 @@ use crate::domain::model_view::types::ModelPart;
 use crate::types::IndexedFile;
 
 /// Optional reader for original byte-string occurrences.
-pub(crate) struct BytesLiteralItem<I, W> {
+pub(super) struct BytesLiteralItem<I, W> {
     /// Worker recorder.
     instruments: I,
     /// Worker projection.
@@ -14,7 +14,7 @@ pub(crate) struct BytesLiteralItem<I, W> {
 
 impl<I, W> BytesLiteralItem<I, W> {
     /// Bind the reader at worker construction.
-    pub(crate) const fn new(instruments: I, writer: W) -> Self {
+    pub(super) const fn new(instruments: I, writer: W) -> Self {
         Self {
             instruments,
             writer,

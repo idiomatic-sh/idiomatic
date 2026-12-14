@@ -103,11 +103,11 @@ pub(crate) struct WalkNotes<N, E> {
 }
 
 /// The ports the walk calls, which the edge injects.
-pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, A, E> {
+pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, A, E, R> {
     /// Interpolation rows for the standard format grammar.
     pub(crate) fstrings: <PythonSemantics as SemanticProvider<I>>::FStrings,
     /// Readers shared by direct and lazy file views.
-    pub(crate) direct: crate::types::PythonWalk<I>,
+    pub(crate) direct: crate::types::PythonWalk<I, R>,
     /// Binding writer for unkeyed demands.
     pub(crate) bindings: crate::domain::binding_facts::types::BindingWriter<I>,
     /// Lexical writer for unkeyed demands.
@@ -294,8 +294,8 @@ impl WalkScratch for PythonWalkScratch {
     }
 }
 
-impl<S, N, I, B, F, L, A, E> WalkProviderServicePort
-    for ProviderWalk<WalkPorts<S, N, I, B, F, L, A, E>>
+impl<S, N, I, B, F, L, A, E, R: crate::types::RelationReaders<I>> WalkProviderServicePort
+    for ProviderWalk<WalkPorts<S, N, I, B, F, L, A, E, R>>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
@@ -473,8 +473,8 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, N, I, B, F, L, A, E, V> WalkUseCase
-    for WalkUseCaseImpl<'_, '_, ProviderWalk<WalkPorts<S, N, I, B, F, L, A, E>>, V>
+impl<S, N, I, B, F, L, A, E, R: crate::types::RelationReaders<I>, V> WalkUseCase
+    for WalkUseCaseImpl<'_, '_, ProviderWalk<WalkPorts<S, N, I, B, F, L, A, E, R>>, V>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
@@ -484,7 +484,7 @@ where
     B: BraceFormatPort,
     F: FormatSyntaxPort,
     L: LiteralExpressionPort,
-    V: ParsedVisitServicePort<ProviderWalk<WalkPorts<S, N, I, B, F, L, A, E>>>,
+    V: ParsedVisitServicePort<ProviderWalk<WalkPorts<S, N, I, B, F, L, A, E, R>>>,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;
@@ -622,7 +622,8 @@ pub(crate) fn fixed_names() -> FixedNames {
     )
 }
 
-impl<S, N, I, B, F, L, A, E> ProviderWalk<WalkPorts<S, N, I, B, F, L, A, E>>
+impl<S, N, I, B, F, L, A, E, R: crate::types::RelationReaders<I>>
+    ProviderWalk<WalkPorts<S, N, I, B, F, L, A, E, R>>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,

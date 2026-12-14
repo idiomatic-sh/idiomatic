@@ -5,7 +5,7 @@ use crate::domain::file_view::types::FileParts;
 use ryo_language::{Annotates, AnnotatesRow, Dictionary, FillItem, Rows};
 
 /// The reader implementing the `annotates` relation's rows.
-pub(crate) struct AnnotatesItem<I, W> {
+pub(super) struct AnnotatesItem<I, W> {
     /// Recorder selected by the worker.
     instruments: I,
     /// Writer for this relation.
@@ -14,7 +14,7 @@ pub(crate) struct AnnotatesItem<I, W> {
 
 impl<I, W> AnnotatesItem<I, W> {
     /// Bind the direct inputs for this reader at worker construction.
-    pub(crate) const fn new(instruments: I, writer: W) -> Self {
+    pub(super) const fn new(instruments: I, writer: W) -> Self {
         Self {
             instruments,
             writer,
@@ -27,22 +27,14 @@ impl<I: ryo_language::Instruments, W: WriteBindings> FillItem for AnnotatesItem<
     type File<'a> = FileParts<'a>;
     type Relation = Annotates;
 
-    fn fill(
-        &self,
-        file: &mut Self::File<'_>,
-        words: &mut Dictionary<I>,
-        rows: &mut impl Rows<AnnotatesRow>,
-    ) {
-        self.instruments.measure_component(
-            ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(AnnotatesItem.fill)
-            )),
-            &[],
-            || {
-                self.writer.annotates_rows(file.into(), words, rows);
-            },
-        );
+    ryo_language::fills! {
+        method AnnotatesItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut Self::File<'_>,
+            words: &mut Dictionary<I>,
+            rows: &mut impl Rows<AnnotatesRow>,
+        ) {
+            self.writer.annotates_rows(file.into(), words, rows);
+        }
     }
 }

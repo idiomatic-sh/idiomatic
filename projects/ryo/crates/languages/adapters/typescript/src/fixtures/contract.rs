@@ -2,9 +2,9 @@
 
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, ColumnNumber, ColumnSet, Demand, Dictionary,
-    FactAnswer, FieldRequest, FileId, FillItem, Instruments, KindBits, LanguageConnection,
-    LanguageNaming, MeasurementCount, NoteRequest, OutcomeName, PointName, RelationsItem,
-    SourcePath, Symbols, TableFill, VisitRequest, WalkError, WalkRequest, WordRequest,
+    FactAnswer, FieldRequest, FileId, Instruments, KindBits, LanguageConnection, LanguageNaming,
+    MeasurementCount, NoteRequest, OutcomeName, PointName, RelationsItem, SourcePath, Symbols,
+    TableFill, VisitRequest, WalkError, WalkRequest, WordRequest,
 };
 
 /// Quiet `Instruments` implementation for unit tests.
@@ -114,25 +114,27 @@ pub(crate) struct Reading {
     pub(crate) columns: usize,
 }
 
-/// Walks `source` as `path` through `language` and fills `Item`'s relation into a column sink.
+/// Walks `source` as `path` through `language` and fills relation `R` into a column sink.
 ///
 /// # Errors
 ///
 /// Returns `WalkError` if walking `source` fails.
-pub(crate) fn reading<Item>(
-    language: &LanguageConnection<QuietKit>,
+pub(crate) fn reading<R, I>(
+    language: &LanguageConnection<I>,
+    kit: I,
     path: SourcePath<'_>,
     source: SampleText,
 ) -> Result<Reading, WalkError>
 where
-    Item: FillItem,
-    ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
+    R: RelationsItem,
+    I: Instruments,
+    ryo_language::CatalogMembership: From<[R; 0]>,
 {
     let walk = language.walk();
     let mut reader = walk.open();
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(kit));
     let mut symbols = Symbols::default();
-    let relation = <Item::Relation as RelationsItem>::relation();
+    let relation = R::relation();
     let width = CatalogService.kinds(relation).len();
     let cols: Box<[ColumnNumber]> = (0..width)
         .map(|idx| ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
@@ -152,7 +154,7 @@ where
     let mut summary = Reading::default();
     reader.visit(request, &mut tree, &mut symbols, &mut |file, _symbols| {
         let mut sink = ColumnSink::default();
-        let words: &mut Dictionary<QuietKit> = file.fact_words;
+        let words: &mut Dictionary<I> = file.fact_words;
         let answer = file.facts.fill(relation, &demand, words, &mut sink);
         assert!(
             !matches!(answer, FactAnswer::Refused(_)),

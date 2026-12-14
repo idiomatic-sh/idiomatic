@@ -3,7 +3,7 @@
 use crate::types::IndexedFile;
 
 /// The optional decoded f-string literal reader.
-pub(crate) struct InterpolatedStringLiteralItem<I, W> {
+pub(super) struct InterpolatedStringLiteralItem<I, W> {
     /// Worker recorder.
     instruments: I,
     /// Worker projection.
@@ -12,7 +12,7 @@ pub(crate) struct InterpolatedStringLiteralItem<I, W> {
 
 impl<I, W> InterpolatedStringLiteralItem<I, W> {
     /// Bind the reader at worker construction.
-    pub(crate) const fn new(instruments: I, writer: W) -> Self {
+    pub(super) const fn new(instruments: I, writer: W) -> Self {
         Self {
             instruments,
             writer,

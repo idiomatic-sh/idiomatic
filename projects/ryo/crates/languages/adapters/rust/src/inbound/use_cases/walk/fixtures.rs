@@ -143,8 +143,12 @@ pub(crate) fn failing_walk() -> RustWalk<
 }
 
 /// Summary of one relation fill produced by `FillProbe`.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct FillSummary {
+    /// The actual written cells and the dictionary that resolves their symbols.
+    pub(crate) sink: ColumnSink,
+    /// Frozen worker words after the relation has filled its columns.
+    pub(crate) lookup: ryo_language::FrozenDictionary,
     /// Answer returned by `FactSource::fill`.
     pub(crate) answer: FactAnswer,
     /// Number of columns written into the sink.
@@ -165,10 +169,8 @@ pub(crate) struct DemandVisitor<'a, W, I> {
     pub(crate) demand: Demand,
     /// Observed answer returned by `facts.fill`.
     pub(crate) answer: Option<FactAnswer>,
-    /// Number of rows written into the column sink.
-    pub(crate) row_count: Count,
-    /// Number of columns written into the column sink.
-    pub(crate) column_count: Count,
+    /// Keep the written columns for the typed fixture assertions.
+    sink: ColumnSink,
 }
 
 impl<I: Instruments, W: ryo_language::Fillers<Instruments = I>>
@@ -181,11 +183,8 @@ impl<I: Instruments, W: ryo_language::Fillers<Instruments = I>>
         W: 'file,
     {
         let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
-        let mut sink = ColumnSink::default();
-        let answer = facts.fill(self.relation, &self.demand, &mut self.words, &mut sink);
-        self.answer = Some(answer);
-        self.column_count = Count::from(sink.columns.len());
-        self.row_count = Count::from(sink.columns.first().map_or(0, Vec::len));
+        self.answer =
+            Some(facts.fill(self.relation, &self.demand, &mut self.words, &mut self.sink));
     }
 }
 
@@ -227,8 +226,7 @@ impl<'a, W: WalkProviderServicePort<Instruments = I>, I: Instruments> FillProbe<
             relation,
             demand,
             answer: None,
-            row_count: Count::from(0_usize),
-            column_count: Count::from(0_usize),
+            sink: ColumnSink::default(),
         };
         let request = WalkRequest {
             path,
@@ -243,8 +241,10 @@ impl<'a, W: WalkProviderServicePort<Instruments = I>, I: Instruments> FillProbe<
             .unwrap_or(FactAnswer::Refused(AbsenceCause::NotYetRead));
         Ok(FillSummary {
             answer,
-            columns: visitor.column_count,
-            rows: visitor.row_count,
+            columns: Count::from(visitor.sink.columns.len()),
+            rows: Count::from(visitor.sink.columns.first().map_or(0, Vec::len)),
+            sink: visitor.sink,
+            lookup: ryo_language::freeze(visitor.words),
         })
     }
 }

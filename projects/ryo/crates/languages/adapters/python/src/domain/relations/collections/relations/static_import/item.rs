@@ -19,7 +19,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 
 /// Reads the `static-import` rows of one Python file from its syntax tree.
-pub(crate) struct StaticImportItem<I, G, W> {
+pub(super) struct StaticImportItem<I, G, W> {
     /// Worker recorder.
     instruments: I,
     /// Worker node reader.
@@ -30,7 +30,7 @@ pub(crate) struct StaticImportItem<I, G, W> {
 
 impl<I, G, W> StaticImportItem<I, G, W> {
     /// Bind the reader at worker construction.
-    pub(crate) const fn new(instruments: I, nodes: G, writer: W) -> Self {
+    pub(super) const fn new(instruments: I, nodes: G, writer: W) -> Self {
         Self {
             instruments,
             nodes,

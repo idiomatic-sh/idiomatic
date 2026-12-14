@@ -5,6 +5,6 @@ error[E0080]: evaluation panicked: fills! key clause names a column not declared
 56 | |     BadKeyItem<I> => TokenLink, file<'f>(<BadKeyWalk as ryo_language::Fillers>::File<'f>) |_file, _words, _rows| {}
 57 | |     key(Column::TokenLink(TokenLinkColumn::LinkKind)) |_file, _words, _key, _rows| {}
 58 | | }
-   | |_^ evaluation of `_` failed here
+   | |_^ evaluation of `<BadKeyItem<I> as ryo_language::KeyedFillItem>::KEYS::_` failed here
    |
    = note: this error originates in the macro `$crate::panic::panic_2021` which comes from the expansion of the macro `ryo_language::fills` (in Nightly builds, run with -Z macro-backtrace for more info)

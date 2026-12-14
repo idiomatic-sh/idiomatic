@@ -13,36 +13,7 @@ use crate::domain::links::{interface::Links, service::LinksService, types::LinkR
 use crate::domain::packages::constants::SEPARATOR;
 use crate::domain::packages::types::{Fact, ManifestPath, PackageAssembler};
 use crate::domain::packages::{interface::Packages, service::PackagesService};
-use crate::domain::relations::collections::relations::annotates::item::AnnotatesItem;
-use crate::domain::relations::collections::relations::assigns::item::AssignsItem;
-use crate::domain::relations::collections::relations::binding_read::item::BindingReadItem;
-use crate::domain::relations::collections::relations::binding_use::item::BindingUseItem;
-use crate::domain::relations::collections::relations::call_argument::item::CallArgumentItem;
-use crate::domain::relations::collections::relations::comment::item::CommentItem;
-use crate::domain::relations::collections::relations::compiler_feature::item::CompilerFeatureItem;
-use crate::domain::relations::collections::relations::decorates::item::DecoratesItem;
-use crate::domain::relations::collections::relations::defines::item::DefinesItem;
-use crate::domain::relations::collections::relations::directive::item::DirectiveItem;
-use crate::domain::relations::collections::relations::expression_shape::item::ExpressionShapeItem;
-use crate::domain::relations::collections::relations::flow_block::item::FlowBlockItem;
-use crate::domain::relations::collections::relations::flow_edge::item::FlowEdgeItem;
-use crate::domain::relations::collections::relations::flow_member::item::FlowMemberItem;
-use crate::domain::relations::collections::relations::flow_step::item::FlowStepItem;
-use crate::domain::relations::collections::relations::function::item::FunctionItem;
-use crate::domain::relations::collections::relations::inherits::item::InheritsItem;
-use crate::domain::relations::collections::relations::numeric_literal::item::NumericLiteralItem;
-use crate::domain::relations::collections::relations::parameter::item::ParameterItem;
-use crate::domain::relations::collections::relations::pattern_child::item::PatternChildItem;
-use crate::domain::relations::collections::relations::pattern_parse::item::PatternParseItem;
-use crate::domain::relations::collections::relations::pattern_syntax::item::PatternSyntaxItem;
-use crate::domain::relations::collections::relations::reference::item::ReferenceItem;
-use crate::domain::relations::collections::relations::resolves::item::ResolvesItem;
-use crate::domain::relations::collections::relations::scope::item::ScopeItem;
-use crate::domain::relations::collections::relations::static_call::item::StaticCallItem;
-use crate::domain::relations::collections::relations::static_import::item::StaticImportItem;
-use crate::domain::relations::collections::relations::string_literal::item::StringLiteralItem;
-use crate::domain::relations::collections::relations::syntax_error::item::SyntaxErrorItem;
-use crate::domain::relations::collections::relations::visibility::item::VisibilityItem;
+use crate::domain::relations::collections::relations;
 use crate::domain::syntax::types::Stretch;
 use crate::inbound::use_cases::project::use_case::{
     ManifestReaders, ProjectContract, ProjectPorts,
@@ -223,36 +194,36 @@ where
     I: Instruments,
 {
     RelationReaders {
-        comment: CommentItem::new(instruments.clone()),
-        numeric_literal: NumericLiteralItem::new(instruments.clone()),
-        string_literal: StringLiteralItem::new(instruments.clone()),
-        parameter: ParameterItem::new(instruments.clone()),
-        call_argument: CallArgumentItem::new(instruments.clone()),
-        function: FunctionItem::new(instruments.clone()),
-        compiler_feature: CompilerFeatureItem::new(instruments.clone()),
-        decorates: DecoratesItem::new(instruments.clone()),
-        static_import: StaticImportItem::new(instruments.clone()),
-        defines: DefinesItem::new(instruments.clone()),
-        reference: ReferenceItem::new(instruments.clone()),
-        scope: ScopeItem::new(instruments.clone()),
-        annotates: AnnotatesItem::new(instruments.clone()),
-        assigns: AssignsItem::new(instruments.clone()),
-        directive: DirectiveItem::new(instruments.clone()),
-        static_call: StaticCallItem::new(instruments.clone()),
-        visibility: VisibilityItem::new(instruments.clone()),
-        inherits: InheritsItem::new(instruments.clone()),
-        expression_shape: ExpressionShapeItem::new(instruments.clone()),
-        resolves: ResolvesItem::new(instruments.clone()),
-        binding_read: BindingReadItem::new(instruments.clone()),
-        binding_use: BindingUseItem::new(instruments.clone()),
-        syntax_error: SyntaxErrorItem::new(instruments.clone()),
-        flow_block: FlowBlockItem::new(instruments.clone()),
-        flow_edge: FlowEdgeItem::new(instruments.clone()),
-        flow_member: FlowMemberItem::new(instruments.clone()),
-        flow_step: FlowStepItem::new(instruments.clone()),
-        pattern_syntax: PatternSyntaxItem::new(instruments.clone()),
-        pattern_child: PatternChildItem::new(instruments.clone()),
-        pattern_parse: PatternParseItem::new(instruments.clone()),
+        comment: relations::comment::factory::new(instruments.clone()),
+        numeric_literal: relations::numeric_literal::factory::new(instruments.clone()),
+        string_literal: relations::string_literal::factory::new(instruments.clone()),
+        parameter: relations::parameter::factory::new(instruments.clone()),
+        call_argument: relations::call_argument::factory::new(instruments.clone()),
+        function: relations::function::factory::new(instruments.clone()),
+        compiler_feature: relations::compiler_feature::factory::new(instruments.clone()),
+        decorates: relations::decorates::factory::new(instruments.clone()),
+        static_import: relations::static_import::factory::new(instruments.clone()),
+        defines: relations::defines::factory::new(instruments.clone()),
+        reference: relations::reference::factory::new(instruments.clone()),
+        scope: relations::scope::factory::new(instruments.clone()),
+        annotates: relations::annotates::factory::new(instruments.clone()),
+        assigns: relations::assigns::factory::new(instruments.clone()),
+        directive: relations::directive::factory::new(instruments.clone()),
+        static_call: relations::static_call::factory::new(instruments.clone()),
+        visibility: relations::visibility::factory::new(instruments.clone()),
+        inherits: relations::inherits::factory::new(instruments.clone()),
+        expression_shape: relations::expression_shape::factory::new(instruments.clone()),
+        resolves: relations::resolves::factory::new(instruments.clone()),
+        binding_read: relations::binding_read::factory::new(instruments.clone()),
+        binding_use: relations::binding_use::factory::new(instruments.clone()),
+        syntax_error: relations::syntax_error::factory::new(instruments.clone()),
+        flow_block: relations::flow_block::factory::new(instruments.clone()),
+        flow_edge: relations::flow_edge::factory::new(instruments.clone()),
+        flow_member: relations::flow_member::factory::new(instruments.clone()),
+        flow_step: relations::flow_step::factory::new(instruments.clone()),
+        pattern_syntax: relations::pattern_syntax::factory::new(instruments.clone()),
+        pattern_child: relations::pattern_child::factory::new(instruments.clone()),
+        pattern_parse: relations::pattern_parse::factory::new(instruments.clone()),
         source_location: SourceLocationItem::new(instruments.clone()),
     }
 }

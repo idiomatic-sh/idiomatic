@@ -7,7 +7,7 @@ use crate::domain::model_view::types::ModelPart;
 use crate::types::IndexedFile;
 
 /// Reads the `string-literal` rows of one Python file from its syntax tree.
-pub(crate) struct StringLiteralItem<I, W> {
+pub(super) struct StringLiteralItem<I, W> {
     /// Worker recorder.
     instruments: I,
     /// Worker projection.
@@ -16,7 +16,7 @@ pub(crate) struct StringLiteralItem<I, W> {
 
 impl<I, W> StringLiteralItem<I, W> {
     /// Bind the reader at worker construction.
-    pub(crate) const fn new(instruments: I, writer: W) -> Self {
+    pub(super) const fn new(instruments: I, writer: W) -> Self {
         Self {
             instruments,
             writer,

@@ -9,14 +9,14 @@ use crate::domain::syntax::constants::{
 };
 use ryo_language::{PropertyText, TreeText as _};
 /// Read one explicit Python future-annotations flag, independent of native deferred annotations.
-pub(crate) struct CompilerFeatureItem<I> {
+pub(super) struct CompilerFeatureItem<I> {
     /// Recorder selected by the worker.
     instruments: I,
 }
 
 impl<I> CompilerFeatureItem<I> {
     /// Bind the reader at worker construction.
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
@@ -33,25 +33,36 @@ pub(crate) fn feature_flag(mode: PropertyText<'_>) -> Option<ryo_language::Flag>
 }
 
 // The engine fills `compiler-feature` from the walked file: every row of the file, once.
-ryo_language::fills! {
-    CompilerFeatureItem<I> => ryo_language::CompilerFeature, file<'f>(IndexedFile<'f, I>) |file, words, rows| {
-        /// One row of the relation.
-        type Row = <ryo_language::CompilerFeature as ryo_language::RelationsItem>::Row;
-        let memo = &mut file.model.words.get_mut().fixed;
-        let mode = file.syntax.table.property_of(
-            ryo_language::Position::from(0),
-            MODULE_FUTURE_ANNOTATIONS,
-        );
-        match feature_flag(mode) {
-            Some(enabled) => rows.write(Row {
-                file: file.syntax.file,
-                feature: ModelNamesService.fixed_word(words, memo, ryo_language::NameText::from(super::constants::FUTURE_ANNOTATIONS)),
-                enabled,
-            }),
-            None => rows.partial(
-                ryo_language::ReportText::from(super::constants::INCOMPLETE),
-                ryo_language::Missing::Any,
-            ),
+impl<I: ryo_language::Instruments> ryo_language::FillItem for CompilerFeatureItem<I> {
+    type Instruments = I;
+    type File<'f> = IndexedFile<'f, I>;
+    type Relation = ryo_language::CompilerFeature;
+
+    ryo_language::fills! {
+        method CompilerFeatureItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut Self::File<'_>,
+            words: &mut ryo_language::Dictionary<I>,
+            rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
+        ) {
+            /// One row of the relation.
+            type Row = <ryo_language::CompilerFeature as ryo_language::RelationsItem>::Row;
+            let memo = &mut file.model.words.get_mut().fixed;
+            let mode = file.syntax.table.property_of(
+                ryo_language::Position::from(0),
+                MODULE_FUTURE_ANNOTATIONS,
+            );
+            match feature_flag(mode) {
+                Some(enabled) => rows.write(Row {
+                    file: file.syntax.file,
+                    feature: ModelNamesService.fixed_word(words, memo, ryo_language::NameText::from(super::constants::FUTURE_ANNOTATIONS)),
+                    enabled,
+                }),
+                None => rows.partial(
+                    ryo_language::ReportText::from(super::constants::INCOMPLETE),
+                    ryo_language::Missing::Any,
+                ),
+            }
         }
     }
 }

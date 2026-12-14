@@ -4,10 +4,10 @@
 #[cfg(test)]
 pub(crate) fn check<Item>()
 where
-    Item: ryo_language::FillItem,
-    ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
+    Item: ryo_language::RelationsItem,
+    ryo_language::CatalogMembership: From<[Item; 0]>,
 {
-    let relation = <Item::Relation as ryo_language::RelationsItem>::relation();
+    let relation = Item::relation();
     let language = match crate::fixtures::contracts::linked() {
         Ok(linked) => linked,
         Err(error) => panic!("python language links cleanly for item check: {error}"),

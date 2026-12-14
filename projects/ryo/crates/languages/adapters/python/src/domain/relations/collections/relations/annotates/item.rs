@@ -11,7 +11,7 @@ use crate::types::IndexedFile;
 use crate::domain::node::types::Numbered;
 
 /// Reads the `annotates` rows of one Python file from its syntax tree.
-pub(crate) struct AnnotatesItem<I, G> {
+pub(super) struct AnnotatesItem<I, G> {
     /// Worker recorder.
     instruments: I,
     /// Worker node reader.
@@ -20,7 +20,7 @@ pub(crate) struct AnnotatesItem<I, G> {
 
 impl<I, G> AnnotatesItem<I, G> {
     /// Bind the reader at worker construction.
-    pub(crate) const fn new(instruments: I, nodes: G) -> Self {
+    pub(super) const fn new(instruments: I, nodes: G) -> Self {
         Self { instruments, nodes }
     }
 }

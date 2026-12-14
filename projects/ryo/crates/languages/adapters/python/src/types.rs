@@ -44,48 +44,80 @@ pub(crate) type IndexedFile<'f, I> = crate::domain::relations::types::PythonFile
     <PythonSemantics as SemanticProvider<I>>::Nodes,
 >;
 
-/// Keep each reader field and its associated type bound together.
+/// The worker's readers for indexed files and lazy walk views.
+pub(crate) struct PythonWalk<I: ryo_language::Instruments, R> {
+    /// Recorder for direct relation calls.
+    pub(crate) instruments: I,
+    /// Syntax reader shared by relation items and format grammars.
+    pub(crate) nodes: <PythonSemantics as SemanticProvider<I>>::Nodes,
+    /// String token projection shared with the source-based grammars.
+    pub(crate) literals: <PythonSemantics as SemanticProvider<I>>::Literals,
+    /// Relation readers selected during worker construction.
+    pub(crate) readers: R,
+}
+
+/// Static type selection for the linked provider's semantic stages.
+pub(crate) trait SemanticProvider<I: ryo_language::Instruments> {
+    /// Interpolation writer selected for the standard format grammar.
+    type FStrings: crate::domain::standard_format_spec::interface::WriteFString
+        + Send
+        + Sync
+        + 'static;
+    /// One worker-selected projection for token and decoded literal consumers.
+    type Literals: crate::domain::literal_facts::interface::WriteLiteralFacts
+        + Clone
+        + Send
+        + Sync
+        + 'static;
+    /// Node access shared by the linked file readers.
+    type Nodes: crate::domain::node::interface::NodeServicePort + Copy + Send + Sync + 'static;
+    /// Builder stored on the walk and lent to file views.
+    type Builder: crate::domain::model_view::interface::BuildModel<Instruments = I>;
+}
+
+/// Keep the worker's heterogeneous readers together behind their fill contracts.
 macro_rules! readers {
     ($( $name:ident: $relation:ident => $contract:ident; )*) => {
-        /// The worker's readers for indexed files and lazy walk views.
-        pub(crate) struct PythonWalk<I: ryo_language::Instruments> {
-            /// Recorder for direct relation calls.
-            pub(crate) instruments: I,
-            /// Syntax reader shared by relation items and format grammars.
-            pub(crate) nodes: <PythonSemantics as SemanticProvider<I>>::Nodes,
-            /// String token projection shared with the source-based grammars.
-            pub(crate) literals: <PythonSemantics as SemanticProvider<I>>::Literals,
+        /// Readers shared between direct and lazy dispatch.
+        pub(crate) trait RelationReaders<I: ryo_language::Instruments>: Send + Sync + 'static {
             $(
-                /// Reader bound to the worker for this relation.
-                pub(crate) $name: <PythonSemantics as SemanticProvider<I>>::$relation,
-            )*
-        }
-
-        /// Static type selection for the linked provider's semantic stages.
-        pub(crate) trait SemanticProvider<I: ryo_language::Instruments> {
-            $(
-                /// Reader implementation selected at worker construction.
+                /// Reader selected for this relation.
                 type $relation: for<'f> ryo_language::$contract<
                     Instruments = I,
                     File<'f> = IndexedFile<'f, I>,
                     Relation = ryo_language::$relation,
-                > + Send + Sync + 'static;
+                >;
+                /// Borrow the worker's reader.
+                fn $name(&self) -> &Self::$relation;
             )*
-            /// Interpolation writer selected for the standard format grammar.
-            type FStrings: crate::domain::standard_format_spec::interface::WriteFString
-                + Send
-                + Sync
-                + 'static;
-            /// One worker-selected projection for token and decoded literal consumers.
-            type Literals: crate::domain::literal_facts::interface::WriteLiteralFacts
-                + Clone
-                + Send
-                + Sync
-                + 'static;
-            /// Node access shared by the linked file readers.
-            type Nodes: crate::domain::node::interface::NodeServicePort + Copy + Send + Sync + 'static;
-            /// Builder stored on the walk and lent to file views.
-            type Builder: crate::domain::model_view::interface::BuildModel<Instruments = I>;
+        }
+
+        /// Concrete storage inferred from the root's factory calls.
+        pub(crate) struct BoundReaders<$($relation),*> {
+            $(
+                /// Reader for this relation.
+                pub(crate) $name: $relation,
+            )*
+        }
+
+        impl<I: ryo_language::Instruments, $($relation),*> RelationReaders<I>
+            for BoundReaders<$($relation),*>
+        where
+            $(
+                $relation: for<'f> ryo_language::$contract<
+                    Instruments = I,
+                    File<'f> = IndexedFile<'f, I>,
+                    Relation = ryo_language::$relation,
+                > + Send + Sync + 'static,
+            )*
+        {
+            $(
+                type $relation = $relation;
+
+                fn $name(&self) -> &Self::$relation {
+                    &self.$name
+                }
+            )*
         }
     };
 }

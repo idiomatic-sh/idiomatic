@@ -3,7 +3,7 @@ use crate::types::IndexedFile;
 
 /// Reads only requested import aliases; membership is attached to the current
 /// file model's configured Python target, not the process running the worker.
-pub(crate) struct StandardLibraryImportItem<I, W> {
+pub(super) struct StandardLibraryImportItem<I, W> {
     /// Worker recorder.
     instruments: I,
     /// Worker projection.
@@ -12,7 +12,7 @@ pub(crate) struct StandardLibraryImportItem<I, W> {
 
 impl<I, W> StandardLibraryImportItem<I, W> {
     /// Bind the reader at worker construction.
-    pub(crate) const fn new(instruments: I, writer: W) -> Self {
+    pub(super) const fn new(instruments: I, writer: W) -> Self {
         Self {
             instruments,
             writer,

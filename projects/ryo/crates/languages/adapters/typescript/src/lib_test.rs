@@ -83,13 +83,16 @@ where
 
 type FieldEvents = Vec<(&'static str, bool)>;
 
-/// Each root must record exactly one ordered field enumeration during vocabulary construction.
+/// Record vocabulary construction and the function reader selected by the worker.
 #[derive(Clone, Default)]
-struct FieldTrace(std::sync::Arc<std::sync::Mutex<FieldEvents>>);
+struct WorkerTrace(std::sync::Arc<std::sync::Mutex<FieldEvents>>);
 
-impl FieldTrace {
+impl WorkerTrace {
     fn record(&self, point: &'static str, entering: bool) {
-        if matches!(point, "language.vocabulary" | "OrderedFields.names") {
+        if matches!(
+            point,
+            "language.vocabulary" | "OrderedFields.names" | "FunctionItem.fill"
+        ) {
             self.0.lock().expect("trace lock").push((point, entering));
         }
     }
@@ -105,7 +108,7 @@ impl FieldTrace {
     }
 }
 
-impl Instruments for FieldTrace {
+impl Instruments for WorkerTrace {
     type Start = &'static str;
     fn enter(&self, point: PointName) -> Self::Start {
         let full = <&str>::from(point);
@@ -121,7 +124,7 @@ impl Instruments for FieldTrace {
 
 #[test]
 fn both_registrars_record_field_names_inside_the_walk_vocabulary_span() {
-    let trace = FieldTrace::default();
+    let trace = WorkerTrace::default();
     let _connection = crate::factory::new(
         trace.clone(),
         ryo_language::author::concepts::files::factory::new(trace.clone()),
@@ -214,17 +217,14 @@ fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() {
     let slice = crate::fixtures::contract::bytes_of(sample);
     assert_eq!(<&[u8]>::from(slice).len(), sample.len());
     assert_ne!(crate::cases::Word::Fails, crate::cases::Word::Rejects);
-    let read = crate::fixtures::reading::reading::<
-        crate::domain::relations::collections::relations::function::item::FunctionItem<
-            crate::fixtures::contract::QuietKit,
-        >,
-    >(sample);
+    let read = crate::fixtures::reading::reading::<ryo_language::Function, _>(
+        crate::fixtures::contract::QuietKit,
+        sample,
+    );
     assert_eq!(read.rows, 1_usize);
     assert!(read.columns > 0_usize);
     crate::domain::relations::collections::relations::fixtures::contract::check::<
-        crate::domain::relations::collections::relations::function::item::FunctionItem<
-            crate::fixtures::contract::QuietKit,
-        >,
+        ryo_language::Function,
     >();
     let walked = crate::outbound::syntax::fixtures::library::walk()(sample);
     assert_ne!(walked.len(), 0_usize);
@@ -261,5 +261,32 @@ fn an_invalid_host_stays_claimed_but_yields_no_partial_script() {
         readers
             .stretches(SourcePath::from("file.ts"), malformed)
             .is_none()
+    );
+}
+
+#[test]
+fn function_reader_uses_the_workers_recorder() {
+    use crate::fixtures::contract::QuietKit;
+    use crate::fixtures::reading::reading;
+    use ryo_language::Function;
+
+    let sample = "function sample(): number { return 1; }\n";
+    let trace = WorkerTrace::default();
+    let quiet = reading::<Function, _>(QuietKit, sample);
+    assert_eq!(quiet.rows, 1);
+    assert!(trace.0.lock().expect("trace lock").is_empty());
+    let recorded = reading::<Function, _>(trace.clone(), sample);
+    assert_eq!(recorded, quiet);
+    let calls: Vec<_> = trace
+        .0
+        .lock()
+        .expect("trace lock")
+        .iter()
+        .copied()
+        .filter(|(name, _)| *name == "FunctionItem.fill")
+        .collect();
+    assert_eq!(
+        calls,
+        [("FunctionItem.fill", true), ("FunctionItem.fill", false)]
     );
 }

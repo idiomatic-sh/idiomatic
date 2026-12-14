@@ -3,7 +3,7 @@
 use crate::types::IndexedFile;
 
 /// Optional numeric literal reader; no projection runs until this relation is requested.
-pub(crate) struct NumericLiteralItem<I, W> {
+pub(super) struct NumericLiteralItem<I, W> {
     /// Worker recorder.
     instruments: I,
     /// Worker projection.
@@ -12,7 +12,7 @@ pub(crate) struct NumericLiteralItem<I, W> {
 
 impl<I, W> NumericLiteralItem<I, W> {
     /// Bind the reader at worker construction.
-    pub(crate) const fn new(instruments: I, writer: W) -> Self {
+    pub(super) const fn new(instruments: I, writer: W) -> Self {
         Self {
             instruments,
             writer,

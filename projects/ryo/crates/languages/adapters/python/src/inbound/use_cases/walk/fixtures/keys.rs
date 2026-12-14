@@ -184,12 +184,12 @@ use crate::domain::node::types::{SyntaxFile, Wholeness};
 use crate::domain::relations::types::PythonFile;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
-use crate::types::PythonWalk;
+use crate::types::IndexedFile;
 use ryo_language::{FileId, FrozenDictionary, Missing, NameText, PartialRows, SyntaxCompleteness};
 
 /// Dispatch through the real worker and keep every emitted column, including partial fills.
 fn class_fill(
-    file: &mut <PythonWalk<QuietKit> as ryo_language::Fillers>::File<'_>,
+    file: &mut IndexedFile<'_, QuietKit>,
     relation: Relation,
     demand: &Demand,
     words: &mut Dictionary<QuietKit>,

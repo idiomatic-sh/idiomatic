@@ -15,17 +15,7 @@ use crate::domain::packages::service::PackagesService;
 use crate::domain::packages::types::PackageReader;
 use crate::domain::paths::{interface::SelectProject as _, service::PathsService};
 use crate::domain::references::service::ReferencesService;
-use crate::domain::relations::collections::relations::{
-    annotates::item::AnnotatesItem, assigns::item::AssignsItem,
-    attribute_path::item::AttributePathItem, call_argument::item::CallArgumentItem,
-    comment::item::CommentItem, decorates::item::DecoratesItem, defines::item::DefinesItem,
-    expression_shape::item::ExpressionShapeItem, function::item::FunctionItem,
-    inherits::item::InheritsItem, numeric_literal::item::NumericLiteralItem,
-    parameter::item::ParameterItem, reference::item::ReferenceItem, resolves::item::ResolvesItem,
-    scope::item::ScopeItem, static_call::item::StaticCallItem,
-    static_import::item::StaticImportItem, string_literal::item::StringLiteralItem,
-    syntax_error::item::SyntaxErrorItem, visibility::item::VisibilityItem,
-};
+use crate::domain::relations::collections::relations;
 use crate::domain::rust_targets::interface::DiscoverTargets as _;
 use crate::domain::syntax::constants::OPAQUE_MACROS;
 use crate::domain::{attribute_paths, imports, resolutions, string_literals, visibilities};
@@ -152,8 +142,8 @@ relation_readers! {
 
 /// Build all readers once, before a worker visits any files.
 fn relation_readers<I>(
-    instruments: I,
-    view: impl crate::domain::file_view::interface::FileViewServicePort + Clone + Send + Sync,
+    kit: I,
+    view: impl crate::domain::file_view::interface::FileViewServicePort + Clone + Send + Sync + 'static,
     elements: impl ryo_language::ElementReads + Copy + Send + Sync + 'static,
     cells: impl ryo_language::Cells + Copy + Send + Sync + 'static,
     scopes: impl crate::domain::scopes::interface::Scopes + Copy + Send + Sync + 'static,
@@ -162,7 +152,7 @@ where
     I: Instruments,
 {
     let bindings = BindingWriter::new(
-        instruments.clone(),
+        kit.clone(),
         view.clone(),
         elements,
         cells,
@@ -170,16 +160,16 @@ where
         scopes,
     );
     let declarations = DeclarationWriter::new(
-        instruments.clone(),
+        kit.clone(),
         view.clone(),
         elements,
         cells,
         DeclarationsService,
         scopes,
     );
-    let scope_rows = ScopeWriter::new(instruments.clone(), view.clone(), elements, cells, scopes);
+    let scope_rows = ScopeWriter::new(kit.clone(), view.clone(), elements, cells, scopes);
     let references = ReferenceWriter::new(
-        instruments.clone(),
+        kit.clone(),
         view.clone(),
         elements,
         cells,
@@ -187,67 +177,61 @@ where
         scopes,
     );
     let numbers = NumberWriter::new(
-        instruments.clone(),
+        kit.clone(),
         view.clone(),
         elements,
         cells,
         NumericLiteralsService,
     );
     RustReaders {
-        annotates: AnnotatesItem::new(instruments.clone(), bindings.clone()),
-        assigns: AssignsItem::new(instruments.clone(), bindings.clone()),
-        attribute_path: AttributePathItem::new(
-            instruments.clone(),
-            attribute_paths::factory::new(instruments.clone(), view.clone(), elements, cells),
+        annotates: relations::annotates::factory::new(kit.clone(), bindings.clone()),
+        assigns: relations::assigns::factory::new(kit.clone(), bindings.clone()),
+        attribute_path: relations::attribute_path::factory::new(
+            kit.clone(),
+            attribute_paths::factory::new(kit.clone(), view.clone(), elements, cells),
         ),
-        call_argument: CallArgumentItem::new(instruments.clone(), references.clone()),
-        comment: CommentItem::new(instruments.clone(), view.clone(), elements, cells),
-        decorates: DecoratesItem::new(instruments.clone(), references.clone()),
-        defines: DefinesItem::new(instruments.clone(), declarations.clone()),
-        expression_shape: ExpressionShapeItem::new(
-            instruments.clone(),
+        call_argument: relations::call_argument::factory::new(kit.clone(), references.clone()),
+        comment: relations::comment::factory::new(kit.clone(), view.clone(), elements, cells),
+        decorates: relations::decorates::factory::new(kit.clone(), references.clone()),
+        defines: relations::defines::factory::new(kit.clone(), declarations.clone()),
+        expression_shape: relations::expression_shape::factory::new(
+            kit.clone(),
             view.clone(),
-            rust_shapes(instruments.clone()),
+            rust_shapes(kit.clone()),
             elements,
             cells,
             ryo_language::ShapesService,
         ),
-        function: FunctionItem::new(instruments.clone(), scope_rows.clone()),
-        inherits: InheritsItem::new(instruments.clone(), declarations),
-        numeric_literal: NumericLiteralItem::new(instruments.clone(), numbers),
-        parameter: ParameterItem::new(instruments.clone(), bindings),
-        reference: ReferenceItem::new(instruments.clone(), references.clone()),
-        resolves: ResolvesItem::new(
-            instruments.clone(),
-            resolutions::factory::new(instruments.clone(), view.clone(), elements, cells),
+        function: relations::function::factory::new(kit.clone(), scope_rows.clone()),
+        inherits: relations::inherits::factory::new(kit.clone(), declarations),
+        numeric_literal: relations::numeric_literal::factory::new(kit.clone(), numbers),
+        parameter: relations::parameter::factory::new(kit.clone(), bindings),
+        reference: relations::reference::factory::new(kit.clone(), references.clone()),
+        resolves: relations::resolves::factory::new(
+            kit.clone(),
+            resolutions::factory::new(kit.clone(), view.clone(), elements, cells),
         ),
-        scope: ScopeItem::new(instruments.clone(), scope_rows),
+        scope: relations::scope::factory::new(kit.clone(), scope_rows),
         source_location: SourceLocationItem::new(
-            instruments.clone(),
+            kit.clone(),
             view.clone(),
-            crate::domain::model::service::RustLineIndex::new(instruments.clone()),
+            crate::domain::model::service::RustLineIndex::new(kit.clone()),
             elements,
             cells,
         ),
-        static_call: StaticCallItem::new(instruments.clone(), references),
-        static_import: StaticImportItem::new(
-            instruments.clone(),
-            imports::factory::new(instruments.clone(), view.clone(), elements, cells, scopes),
+        static_call: relations::static_call::factory::new(kit.clone(), references),
+        static_import: relations::static_import::factory::new(
+            kit.clone(),
+            imports::factory::new(kit.clone(), view.clone(), elements, cells, scopes),
         ),
-        string_literal: StringLiteralItem::new(
-            instruments.clone(),
-            string_literals::factory::new(
-                instruments.clone(),
-                view.clone(),
-                elements,
-                cells,
-                scopes,
-            ),
+        string_literal: relations::string_literal::factory::new(
+            kit.clone(),
+            string_literals::factory::new(kit.clone(), view.clone(), elements, cells, scopes),
         ),
-        syntax_error: SyntaxErrorItem::new(instruments.clone(), view.clone(), elements),
-        visibility: VisibilityItem::new(
-            instruments.clone(),
-            visibilities::factory::new(instruments, view, elements, cells),
+        syntax_error: relations::syntax_error::factory::new(kit.clone(), view.clone(), elements),
+        visibility: relations::visibility::factory::new(
+            kit.clone(),
+            visibilities::factory::new(kit, view, elements, cells),
         ),
     }
 }

@@ -21,7 +21,7 @@ use crate::domain::node::types::Numbered;
 use ruff_python_ast::AnyNodeRef;
 
 /// Reads the `assigns` rows of one Python file from its syntax tree.
-pub(crate) struct AssignsItem<I, G> {
+pub(super) struct AssignsItem<I, G> {
     /// Worker recorder.
     instruments: I,
     /// Worker node reader.
@@ -30,7 +30,7 @@ pub(crate) struct AssignsItem<I, G> {
 
 impl<I, G> AssignsItem<I, G> {
     /// Bind the reader at worker construction.
-    pub(crate) const fn new(instruments: I, nodes: G) -> Self {
+    pub(super) const fn new(instruments: I, nodes: G) -> Self {
         Self { instruments, nodes }
     }
 }

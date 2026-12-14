@@ -3,7 +3,7 @@ use crate::domain::node::interface::WriteNode as _;
 use crate::types::IndexedFile;
 
 /// Python lexical identifier occurrences.
-pub(crate) struct IdentifierItem<I, G> {
+pub(super) struct IdentifierItem<I, G> {
     /// Worker recorder.
     instruments: I,
     /// Worker node reader.
@@ -12,7 +12,7 @@ pub(crate) struct IdentifierItem<I, G> {
 
 impl<I, G> IdentifierItem<I, G> {
     /// Bind the reader at worker construction.
-    pub(crate) const fn new(instruments: I, nodes: G) -> Self {
+    pub(super) const fn new(instruments: I, nodes: G) -> Self {
         Self { instruments, nodes }
     }
 }

@@ -9,9 +9,18 @@ use ryo_language::project::interface::ProjectUseCase;
 /// Use the production factory with quiet instruments for policy and reader checks.
 pub(crate) fn linked()
 -> Result<ryo_language::LanguageConnection<QuietKit>, ryo_language::FixedNamesError> {
-    let kit = QuietKit;
-    let dependencies = ryo_language::author::concepts::files::factory::new(kit);
-    let dictionaries = ryo_language::DictionaryFactory::new(kit);
+    linked_with(QuietKit)
+}
+
+/// Link the production worker graph with the caller's recorder.
+pub(crate) fn linked_with<I>(
+    kit: I,
+) -> Result<ryo_language::LanguageConnection<I>, ryo_language::FixedNamesError>
+where
+    I: ryo_language::Instruments,
+{
+    let dependencies = ryo_language::author::concepts::files::factory::new(kit.clone());
+    let dictionaries = ryo_language::DictionaryFactory::new(kit.clone());
     crate::factory::new(
         kit,
         dependencies,

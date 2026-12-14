@@ -51,7 +51,9 @@ impl<'i, I: instrumentation::Instruments> FillKeyService<'i, I> {
 /// `Item<I> => Relation, file<'f>(Model<'f, I>)` and supply a row-writing body.
 /// A fourth body binding borrows that kit for nested measurements. The measured
 /// point is independent of generic types. Key clauses are checked against the catalog.
-/// The `method` arm measures a method in a handwritten implementation with extra ports.
+/// Use the `method` arm inside an explicit implementation with extra ports.
+/// Inside `KeyedFillItem`, follow the receiver with `keys(Relation);` and the key
+/// clauses. This retains the catalog and duplicate-key checks of the whole-item form.
 #[macro_export]
 macro_rules! fills {
     (
@@ -91,7 +93,6 @@ macro_rules! fills {
                 $words: &mut $crate::Dictionary<Self::Instruments>,
                 $rows: &mut impl $crate::Rows<<$relation as $crate::RelationsItem>::Row>,
             ) {
-
                 let instruments: &$kit = &self.instruments;
                 $crate::fills!(@measure instruments, $item.fill, {
                     $(let $worker = instruments;)?
@@ -110,80 +111,92 @@ macro_rules! fills {
         @keyed $item:ident<$($borrow:lifetime,)? $kit:ident>, $relation:ty;
         $( ($column:expr) |$file:ident, $words:ident, $key:ident, $rows:ident| { $($body:tt)* } )+
     ) => {
-        $crate::fills!(@no_duplicate_keys $( $column ),+);
-
-        $(
-            const _: () = {
-                const DECLARED_COLUMN: $crate::Column = $column;
-                let mut remaining = <$relation as $crate::RelationsItem>::KEYS;
-                let mut found = false;
-                while let [first, tail @ ..] = remaining {
-                    if let DECLARED_COLUMN = *first {
-                        found = true;
-                        break;
-                    }
-                    remaining = tail;
-                }
-                ::core::assert!(
-                    found,
-                    "fills! key clause names a column not declared in RelationsItem::KEYS",
-                );
-            };
-        )+
-
         impl<$kit: $crate::Instruments> $crate::KeyedFillItem for $item<$($borrow,)? $kit> {
-            const KEYS: &'static [$crate::Column] = &[ $( $column ),+ ];
-
-            fn fill_key(
-                &self,
-                file: &mut Self::File<'_>,
-                words: &mut $crate::Dictionary<Self::Instruments>,
-                column: $crate::Column,
-                key: $crate::CellWord,
-                rows: &mut impl $crate::Rows<<$relation as $crate::RelationsItem>::Row>,
-            ) {
-
-                let instruments: &$kit = &self.instruments;
-                let selected = $crate::walk::service::FillKeyService::new(instruments)
-                    .key_ordinal(<Self as $crate::KeyedFillItem>::KEYS, column);
-                $(
-                    // Resolve the selector slot and provider metrics at compile time.
-                    let inventory = const {
-                        const ACTIVE: $crate::Column = $column;
-                        let declared = <Self as $crate::KeyedFillItem>::KEYS;
-                        let mut keys = declared;
-                        let mut count = 0_u64;
-                        let mut ordinal = 0_u64;
-                        let mut slot = 0_usize;
-                        while let [head, tail @ ..] = keys {
-                            count += 1;
-                            if let ACTIVE = *head {
-                                ordinal = count;
-                                slot = declared.len() - tail.len();
-                            }
-                            keys = tail;
-                        }
-                        (count, ordinal, slot)
-                    };
-                    if <usize as ::core::convert::From<_>>::from(selected) == inventory.2 {
-                        let ($file, $words, $key, $rows) = (file, words, key, rows);
-                        return instruments.measure_component(
-                            ::core::concat!(::core::module_path!(), ::core::stringify!(::), ::core::stringify!($item.fill_key)).into(),
-                            &[
-                                $crate::MeasurementCount {
-                                    name: ::core::stringify!(key_count).into(),
-                                    value: inventory.0.into(),
-                                },
-                                $crate::MeasurementCount {
-                                    name: ::core::stringify!(key_ordinal).into(),
-                                    value: inventory.1.into(),
-                                },
-                            ],
-                            || { $($body)* },
-                        );
-                    }
-                )+
+            $crate::fills! {
+                method $item, self, kit = &self.instruments;
+                keys($relation);
+                $( key($column) |$file, $words, $key, $rows| { $($body)* } )+
             }
+        }
+    };
+    (
+        method $item:ident, $this:ident, $worker:ident = $selected:expr;
+        keys($relation:ty);
+        $( key($column:expr) |$file:ident, $words:ident, $key:ident, $rows:ident| { $($body:tt)* } )+
+    ) => {
+        const KEYS: &'static [$crate::Column] = {
+            $crate::fills!(@no_duplicate_keys $( $column ),+);
+
+            $(
+                const _: () = {
+                    const DECLARED_COLUMN: $crate::Column = $column;
+                    let mut remaining = <$relation as $crate::RelationsItem>::KEYS;
+                    let mut found = false;
+                    while let [first, tail @ ..] = remaining {
+                        if let DECLARED_COLUMN = *first {
+                            found = true;
+                            break;
+                        }
+                        remaining = tail;
+                    }
+                    ::core::assert!(
+                        found,
+                        "fills! key clause names a column not declared in RelationsItem::KEYS",
+                    );
+                };
+            )+
+
+            &[ $( $column ),+ ]
+        };
+
+        fn fill_key(
+            &$this,
+            file: &mut Self::File<'_>,
+            words: &mut $crate::Dictionary<Self::Instruments>,
+            column: $crate::Column,
+            key: $crate::CellWord,
+            rows: &mut impl $crate::Rows<<$relation as $crate::RelationsItem>::Row>,
+        ) {
+            let $worker: &Self::Instruments = $selected;
+            let selected = $crate::walk::service::FillKeyService::new($worker)
+                .key_ordinal(<Self as $crate::KeyedFillItem>::KEYS, column);
+            $(
+                // Resolve the selector slot and provider metrics at compile time.
+                let inventory = const {
+                    const ACTIVE: $crate::Column = $column;
+                    let declared = <Self as $crate::KeyedFillItem>::KEYS;
+                    let mut keys = declared;
+                    let mut count = 0_u64;
+                    let mut ordinal = 0_u64;
+                    let mut slot = 0_usize;
+                    while let [head, tail @ ..] = keys {
+                        count += 1;
+                        if let ACTIVE = *head {
+                            ordinal = count;
+                            slot = declared.len() - tail.len();
+                        }
+                        keys = tail;
+                    }
+                    (count, ordinal, slot)
+                };
+                if <usize as ::core::convert::From<_>>::from(selected) == inventory.2 {
+                    let ($file, $words, $key, $rows) = (file, words, key, rows);
+                    return $worker.measure_component(
+                        ::core::concat!(::core::module_path!(), ::core::stringify!(::), ::core::stringify!($item.fill_key)).into(),
+                        &[
+                            $crate::MeasurementCount {
+                                name: ::core::stringify!(key_count).into(),
+                                value: inventory.0.into(),
+                            },
+                            $crate::MeasurementCount {
+                                name: ::core::stringify!(key_ordinal).into(),
+                                value: inventory.1.into(),
+                            },
+                        ],
+                        || { $($body)* },
+                    );
+                }
+            )+
         }
     };
     (@no_duplicate_keys) => {};

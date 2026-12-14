@@ -24,7 +24,7 @@ use crate::domain::node::types::Numbered;
 use ruff_python_ast::AnyNodeRef;
 
 /// Reads the `static-call` rows of one Python file from its syntax tree.
-pub(crate) struct StaticCallItem<I, G> {
+pub(super) struct StaticCallItem<I, G> {
     /// Worker recorder.
     instruments: I,
     /// Worker node reader.
@@ -33,7 +33,7 @@ pub(crate) struct StaticCallItem<I, G> {
 
 impl<I, G> StaticCallItem<I, G> {
     /// Bind the reader at worker construction.
-    pub(crate) const fn new(instruments: I, nodes: G) -> Self {
+    pub(super) const fn new(instruments: I, nodes: G) -> Self {
         Self { instruments, nodes }
     }
 }

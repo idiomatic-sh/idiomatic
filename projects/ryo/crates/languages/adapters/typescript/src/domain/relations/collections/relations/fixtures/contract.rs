@@ -2,12 +2,12 @@
 
 /// Verifies the linked walk answers the relation declared by this item.
 #[cfg(test)]
-pub(crate) fn check<Item>()
+pub(crate) fn check<R>()
 where
-    Item: ryo_language::FillItem,
-    ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
+    R: ryo_language::RelationsItem,
+    ryo_language::CatalogMembership: From<[R; 0]>,
 {
-    let relation = <Item::Relation as ryo_language::RelationsItem>::relation();
+    let relation = R::relation();
     let language = match crate::fixtures::contracts::linked() {
         Ok(linked) => linked,
         Err(error) => panic!("typescript language links cleanly for item check: {error}"),

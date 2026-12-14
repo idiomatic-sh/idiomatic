@@ -1,2 +1,3 @@
 //! Generic Python lexical name provenance.
-pub(crate) mod item;
+pub(crate) mod factory;
+mod item;

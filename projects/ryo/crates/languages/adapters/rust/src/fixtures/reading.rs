@@ -14,7 +14,7 @@ pub(crate) const SHOWN: &str = "item.rs";
 ///
 /// Panics if walking `source` returns a `WalkError`.
 #[must_use = "returns the answer and row dimensions from walking the sample source"]
-pub(crate) fn reading<Item>(source: &'static str) -> FillSummary
+pub(crate) fn reading<Item>(shown: &str, source: &'static str) -> FillSummary
 where
     Item: RelationsItem,
     CatalogMembership: From<[Item; 0]>,
@@ -23,7 +23,7 @@ where
     let walk = walk();
     let count = Count::from(<Item as RelationsItem>::columns().len());
     match FillProbe::new(&walk, crate::fixtures::contract::QuietKit).fill(
-        SourcePath::from(SHOWN),
+        SourcePath::from(shown),
         SyntaxSource(source.as_bytes()),
         relation,
         all_columns(count),

@@ -4,20 +4,31 @@ use crate::domain::binding_facts::interface::WriteBindingFacts as _;
 use crate::types::IndexedFile;
 
 /// Reads the `binding_event` rows of one Python file from its syntax tree.
-pub(crate) struct BindingEventItem<I> {
+pub(super) struct BindingEventItem<I> {
     /// Recorder selected by the worker.
     instruments: I,
 }
 
 impl<I> BindingEventItem<I> {
     /// Bind the reader at worker construction.
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-ryo_language::fills! {
-    BindingEventItem<I> => ryo_language::BindingEvent, file<'f>(IndexedFile<'f, I>) |file, words, rows| {
-        file.bindings.binding_event_rows(file, words, rows);
+impl<I: ryo_language::Instruments> ryo_language::FillItem for BindingEventItem<I> {
+    type Instruments = I;
+    type File<'f> = IndexedFile<'f, I>;
+    type Relation = ryo_language::BindingEvent;
+
+    ryo_language::fills! {
+        method BindingEventItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut Self::File<'_>,
+            words: &mut ryo_language::Dictionary<I>,
+            rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
+        ) {
+            file.bindings.binding_event_rows(file, words, rows);
+        }
     }
 }

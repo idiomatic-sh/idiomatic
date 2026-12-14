@@ -23,21 +23,7 @@ use crate::domain::model_schedule::service::ModelScheduleService;
 use crate::domain::model_view::types::ModelBuilder;
 use crate::domain::name_facts::service::CallArgumentWriter;
 use crate::domain::numeric_literals::service::NumericLiteralWriter;
-use crate::domain::relations::collections::relations::annotates::item::AnnotatesItem;
-use crate::domain::relations::collections::relations::assigns::item::AssignsItem;
-use crate::domain::relations::collections::relations::bytes_literal::item::BytesLiteralItem;
-use crate::domain::relations::collections::relations::call_argument::item::CallArgumentItem;
-use crate::domain::relations::collections::relations::comment::item::CommentItem;
-use crate::domain::relations::collections::relations::decorates::item::DecoratesItem;
-use crate::domain::relations::collections::relations::identifier::item::IdentifierItem;
-use crate::domain::relations::collections::relations::interpolated_string_literal::item::InterpolatedStringLiteralItem;
-use crate::domain::relations::collections::relations::literal_properties::item::LiteralPropertiesItem;
-use crate::domain::relations::collections::relations::numeric_literal::item::NumericLiteralItem;
-use crate::domain::relations::collections::relations::parameter::item::ParameterItem;
-use crate::domain::relations::collections::relations::standard_library_import::item::StandardLibraryImportItem;
-use crate::domain::relations::collections::relations::static_call::item::StaticCallItem;
-use crate::domain::relations::collections::relations::static_import::item::StaticImportItem;
-use crate::domain::relations::collections::relations::string_literal::item::StringLiteralItem;
+use crate::domain::relations::collections::relations;
 use crate::domain::standard_library::service::StandardImportWriter;
 
 use crate::types::{PythonSemantics, SemanticProvider};
@@ -45,29 +31,6 @@ use crate::types::{PythonSemantics, SemanticProvider};
 use crate::domain::links::{interface::Links as _, service::LinksService};
 use crate::domain::model_view::types::ProviderWalk;
 use crate::domain::packages::types::MetadataDemand;
-use crate::domain::relations::collections::relations::annotation_evaluation::item::AnnotationEvaluationItem;
-use crate::domain::relations::collections::relations::binding_event::item::BindingEventItem;
-use crate::domain::relations::collections::relations::binding_read::item::BindingReadItem;
-use crate::domain::relations::collections::relations::binding_resolution::item::BindingResolutionItem;
-use crate::domain::relations::collections::relations::binding_shadow::item::BindingShadowItem;
-use crate::domain::relations::collections::relations::binding_use::item::BindingUseItem;
-use crate::domain::relations::collections::relations::compiler_feature::item::CompilerFeatureItem;
-use crate::domain::relations::collections::relations::constant_key::item::ConstantKeyItem;
-use crate::domain::relations::collections::relations::defines::item::DefinesItem;
-use crate::domain::relations::collections::relations::embedded_expression::item::EmbeddedExpressionItem;
-use crate::domain::relations::collections::relations::expression_shape::item::ExpressionShapeItem;
-use crate::domain::relations::collections::relations::expression_type::item::ExpressionTypeItem;
-use crate::domain::relations::collections::relations::function::item::FunctionItem;
-use crate::domain::relations::collections::relations::function_terminal::item::FunctionTerminalItem;
-use crate::domain::relations::collections::relations::implicit_symbol::item::ImplicitSymbolItem;
-use crate::domain::relations::collections::relations::inherits::item::InheritsItem;
-use crate::domain::relations::collections::relations::language_target::item::LanguageTargetItem;
-use crate::domain::relations::collections::relations::lookup_scope::item::LookupScopeItem;
-use crate::domain::relations::collections::relations::qualified_name::item::QualifiedNameItem;
-use crate::domain::relations::collections::relations::reference::item::ReferenceItem;
-use crate::domain::relations::collections::relations::resolves::item::ResolvesItem;
-use crate::domain::relations::collections::relations::scope::item::ScopeItem;
-use crate::domain::relations::collections::relations::syntax_error::item::SyntaxErrorItem;
 use crate::inbound::use_cases::project::service::{ProjectPorts, ReaderFactory};
 use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::inbound::use_cases::walk::readers::source_location::composition::SourceLocationItem;
@@ -175,81 +138,94 @@ where
 pub(crate) fn direct_walk<I>(
     instruments: I,
     nodes: <PythonSemantics as SemanticProvider<I>>::Nodes,
-) -> crate::types::PythonWalk<I>
+) -> crate::types::PythonWalk<I, impl crate::types::RelationReaders<I>>
 where
     I: Instruments,
 {
     let literals = LiteralWriter::new(nodes, instruments.clone());
     crate::types::PythonWalk {
         nodes,
-        binding_event: BindingEventItem::new(instruments.clone()),
-        binding_resolution: BindingResolutionItem::new(instruments.clone()),
-        binding_use: BindingUseItem::new(instruments.clone()),
-        annotation_evaluation: AnnotationEvaluationItem::new(instruments.clone()),
-        compiler_feature: CompilerFeatureItem::new(instruments.clone()),
-        defines: DefinesItem::new(instruments.clone()),
-        embedded_expression: EmbeddedExpressionItem::new(instruments.clone()),
-        function_terminal: FunctionTerminalItem::new(instruments.clone()),
-        implicit_symbol: ImplicitSymbolItem::new(instruments.clone()),
-        language_target: LanguageTargetItem::new(instruments.clone()),
-        qualified_name: QualifiedNameItem::new(instruments.clone()),
-        source_location: SourceLocationItem::new(instruments.clone()),
-        syntax_error: SyntaxErrorItem::new(instruments.clone()),
-        binding_read: BindingReadItem::new(instruments.clone()),
-        binding_shadow: BindingShadowItem::new(instruments.clone()),
-        constant_key: ConstantKeyItem::new(instruments.clone()),
-        expression_shape: ExpressionShapeItem::new(instruments.clone()),
-        expression_type: ExpressionTypeItem::new(instruments.clone()),
-        function: FunctionItem::new(instruments.clone()),
-        inherits: InheritsItem::new(instruments.clone()),
-        lookup_scope: LookupScopeItem::new(instruments.clone()),
-        reference: ReferenceItem::new(instruments.clone()),
-        resolves: ResolvesItem::new(instruments.clone()),
-        scope: ScopeItem::new(instruments.clone()),
-        token_link: TokenLinkItem::new(instruments.clone()),
-        annotates: AnnotatesItem::new(instruments.clone(), nodes),
-        assigns: AssignsItem::new(instruments.clone(), nodes),
-        static_call: StaticCallItem::new(instruments.clone(), nodes),
-        bytes_literal: BytesLiteralItem::new(instruments.clone(), literals.clone()),
-        call_argument: CallArgumentItem::new(
-            instruments.clone(),
-            CallArgumentWriter::new(nodes, instruments.clone()),
-        ),
-        comment: CommentItem::new(instruments.clone(), nodes),
-        decorates: DecoratesItem::new(
-            instruments.clone(),
-            nodes,
-            CallArgumentWriter::new(nodes, instruments.clone()),
-        ),
-        identifier: IdentifierItem::new(instruments.clone(), nodes),
-        interpolated_string_literal: InterpolatedStringLiteralItem::new(
-            instruments.clone(),
-            literals.clone(),
-        ),
-        literal_properties: LiteralPropertiesItem::new(instruments.clone(), literals.clone()),
-        numeric_literal: NumericLiteralItem::new(
-            instruments.clone(),
-            NumericLiteralWriter::new(nodes, instruments.clone()),
-        ),
-        parameter: ParameterItem::new(
-            instruments.clone(),
-            nodes,
-            CallArgumentWriter::new(nodes, instruments.clone()),
-        ),
-        standard_library_import: StandardLibraryImportItem::new(
-            instruments.clone(),
-            StandardImportWriter::new(
-                nodes,
+        readers: crate::types::BoundReaders {
+            binding_event: relations::binding_event::factory::new(instruments.clone()),
+            binding_resolution: relations::binding_resolution::factory::new(instruments.clone()),
+            binding_use: relations::binding_use::factory::new(instruments.clone()),
+            annotation_evaluation: relations::annotation_evaluation::factory::new(
+                instruments.clone(),
+            ),
+            compiler_feature: relations::compiler_feature::factory::new(instruments.clone()),
+            defines: relations::defines::factory::new(instruments.clone()),
+            embedded_expression: relations::embedded_expression::factory::new(instruments.clone()),
+            function_terminal: relations::function_terminal::factory::new(instruments.clone()),
+            implicit_symbol: relations::implicit_symbol::factory::new(instruments.clone()),
+            language_target: relations::language_target::factory::new(instruments.clone()),
+            qualified_name: relations::qualified_name::factory::new(instruments.clone()),
+            source_location: SourceLocationItem::new(instruments.clone()),
+            syntax_error: relations::syntax_error::factory::new(instruments.clone()),
+            binding_read: relations::binding_read::factory::new(instruments.clone()),
+            binding_shadow: relations::binding_shadow::factory::new(instruments.clone()),
+            constant_key: relations::constant_key::factory::new(instruments.clone()),
+            expression_shape: relations::expression_shape::factory::new(instruments.clone()),
+            expression_type: relations::expression_type::factory::new(instruments.clone()),
+            function: relations::function::factory::new(instruments.clone()),
+            inherits: relations::inherits::factory::new(instruments.clone()),
+            lookup_scope: relations::lookup_scope::factory::new(instruments.clone()),
+            reference: relations::reference::factory::new(instruments.clone()),
+            resolves: relations::resolves::factory::new(instruments.clone()),
+            scope: relations::scope::factory::new(instruments.clone()),
+            token_link: TokenLinkItem::new(instruments.clone()),
+            annotates: relations::annotates::factory::new(instruments.clone(), nodes),
+            assigns: relations::assigns::factory::new(instruments.clone(), nodes),
+            static_call: relations::static_call::factory::new(instruments.clone(), nodes),
+            bytes_literal: relations::bytes_literal::factory::new(
+                instruments.clone(),
+                literals.clone(),
+            ),
+            call_argument: relations::call_argument::factory::new(
                 instruments.clone(),
                 CallArgumentWriter::new(nodes, instruments.clone()),
             ),
-        ),
-        static_import: StaticImportItem::new(
-            instruments.clone(),
-            nodes,
-            CallArgumentWriter::new(nodes, instruments.clone()),
-        ),
-        string_literal: StringLiteralItem::new(instruments.clone(), literals.clone()),
+            comment: relations::comment::factory::new(instruments.clone(), nodes),
+            decorates: relations::decorates::factory::new(
+                instruments.clone(),
+                nodes,
+                CallArgumentWriter::new(nodes, instruments.clone()),
+            ),
+            identifier: relations::identifier::factory::new(instruments.clone(), nodes),
+            interpolated_string_literal: relations::interpolated_string_literal::factory::new(
+                instruments.clone(),
+                literals.clone(),
+            ),
+            literal_properties: relations::literal_properties::factory::new(
+                instruments.clone(),
+                literals.clone(),
+            ),
+            numeric_literal: relations::numeric_literal::factory::new(
+                instruments.clone(),
+                NumericLiteralWriter::new(nodes, instruments.clone()),
+            ),
+            parameter: relations::parameter::factory::new(
+                instruments.clone(),
+                nodes,
+                CallArgumentWriter::new(nodes, instruments.clone()),
+            ),
+            standard_library_import: relations::standard_library_import::factory::new(
+                instruments.clone(),
+                StandardImportWriter::new(
+                    nodes,
+                    instruments.clone(),
+                    CallArgumentWriter::new(nodes, instruments.clone()),
+                ),
+            ),
+            static_import: relations::static_import::factory::new(
+                instruments.clone(),
+                nodes,
+                CallArgumentWriter::new(nodes, instruments.clone()),
+            ),
+            string_literal: relations::string_literal::factory::new(
+                instruments.clone(),
+                literals.clone(),
+            ),
+        },
         literals,
         instruments,
     }
@@ -271,6 +247,7 @@ pub(crate) fn build_worker<I, A>(
         impl crate::outbound::literal_expression::interface::LiteralExpressionPort,
         A,
         impl crate::domain::fact_notes::interface::FactNotesServicePort,
+        impl crate::types::RelationReaders<I>,
     >,
 >
 where
@@ -388,49 +365,6 @@ where
 }
 
 impl<I: Instruments> SemanticProvider<I> for PythonSemantics {
-    type BindingEvent = BindingEventItem<I>;
-    type BindingResolution = BindingResolutionItem<I>;
-    type BindingUse = BindingUseItem<I>;
-    type AnnotationEvaluation = AnnotationEvaluationItem<I>;
-    type CompilerFeature = CompilerFeatureItem<I>;
-    type Defines = DefinesItem<I>;
-    type EmbeddedExpression = EmbeddedExpressionItem<I>;
-    type FunctionTerminal = FunctionTerminalItem<I>;
-    type ImplicitSymbol = ImplicitSymbolItem<I>;
-    type LanguageTarget = LanguageTargetItem<I>;
-    type QualifiedName = QualifiedNameItem<I>;
-    type SourceLocation = SourceLocationItem<I>;
-    type SyntaxError = SyntaxErrorItem<I>;
-    type BindingRead = BindingReadItem<I>;
-    type BindingShadow = BindingShadowItem<I>;
-    type ConstantKey = ConstantKeyItem<I>;
-    type ExpressionShape = ExpressionShapeItem<I>;
-    type ExpressionType = ExpressionTypeItem<I>;
-    type Function = FunctionItem<I>;
-    type Inherits = InheritsItem<I>;
-    type LookupScope = LookupScopeItem<I>;
-    type Reference = ReferenceItem<I>;
-    type Resolves = ResolvesItem<I>;
-    type Scope = ScopeItem<I>;
-    type TokenLink = TokenLinkItem<I>;
-    type Annotates = AnnotatesItem<I, Self::Nodes>;
-    type Assigns = AssignsItem<I, Self::Nodes>;
-    type StaticCall = StaticCallItem<I, Self::Nodes>;
-    type BytesLiteral = BytesLiteralItem<I, Self::Literals>;
-    type CallArgument = CallArgumentItem<I, CallArgumentWriter<I, Self::Nodes>>;
-    type Comment = CommentItem<I, Self::Nodes>;
-    type Decorates = DecoratesItem<I, Self::Nodes, CallArgumentWriter<I, Self::Nodes>>;
-    type Identifier = IdentifierItem<I, Self::Nodes>;
-    type InterpolatedStringLiteral = InterpolatedStringLiteralItem<I, Self::Literals>;
-    type LiteralProperties = LiteralPropertiesItem<I, Self::Literals>;
-    type NumericLiteral = NumericLiteralItem<I, NumericLiteralWriter<I, Self::Nodes>>;
-    type Parameter = ParameterItem<I, Self::Nodes, CallArgumentWriter<I, Self::Nodes>>;
-    type StandardLibraryImport = StandardLibraryImportItem<
-        I,
-        StandardImportWriter<I, Self::Nodes, CallArgumentWriter<I, Self::Nodes>>,
-    >;
-    type StaticImport = StaticImportItem<I, Self::Nodes, CallArgumentWriter<I, Self::Nodes>>;
-    type StringLiteral = StringLiteralItem<I, Self::Literals>;
     type FStrings = crate::domain::standard_format_spec::service::FStringWriter<
         I,
         Self::Nodes,

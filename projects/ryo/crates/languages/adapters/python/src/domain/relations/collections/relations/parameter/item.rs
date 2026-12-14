@@ -12,7 +12,7 @@ use crate::domain::syntax::types::Kind;
 use ruff_python_ast::AnyNodeRef;
 
 /// Reads the `parameter` rows of one Python file from its syntax tree.
-pub(crate) struct ParameterItem<I, G, W> {
+pub(super) struct ParameterItem<I, G, W> {
     /// Worker recorder.
     instruments: I,
     /// Worker node reader.
@@ -23,7 +23,7 @@ pub(crate) struct ParameterItem<I, G, W> {
 
 impl<I, G, W> ParameterItem<I, G, W> {
     /// Bind the reader at worker construction.
-    pub(crate) const fn new(instruments: I, nodes: G, writer: W) -> Self {
+    pub(super) const fn new(instruments: I, nodes: G, writer: W) -> Self {
         Self {
             instruments,
             nodes,

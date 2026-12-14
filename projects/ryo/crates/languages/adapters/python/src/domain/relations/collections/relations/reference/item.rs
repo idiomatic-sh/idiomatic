@@ -5,23 +5,41 @@ use crate::domain::lexical_facts::interface::WriteLexicalFacts as _;
 use crate::types::IndexedFile;
 
 /// Reads the `reference` rows of one Python file from its syntax tree.
-pub(crate) struct ReferenceItem<I> {
+pub(super) struct ReferenceItem<I> {
     /// Recorder selected by the worker.
     instruments: I,
 }
 
 impl<I> ReferenceItem<I> {
     /// Bind the reader at worker construction.
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-ryo_language::fills! {
-    ReferenceItem<I> => ryo_language::Reference, file<'f>(IndexedFile<'f, I>) |file, words, rows| {
-        file.lexical.reference_rows(file, words, rows);
+impl<I: ryo_language::Instruments> ryo_language::FillItem for ReferenceItem<I> {
+    type Instruments = I;
+    type File<'f> = IndexedFile<'f, I>;
+    type Relation = ryo_language::Reference;
+
+    ryo_language::fills! {
+        method ReferenceItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut Self::File<'_>,
+            words: &mut ryo_language::Dictionary<I>,
+            rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
+        ) {
+            file.lexical.reference_rows(file, words, rows);
+        }
     }
-    key(ryo_language::Column::Reference(ryo_language::ReferenceColumn::Occurrence)) |file, words, key, rows| {
-        file.keyed.reference_rows_of(file, words, key, rows);
+}
+
+impl<I: ryo_language::Instruments> ryo_language::KeyedFillItem for ReferenceItem<I> {
+    ryo_language::fills! {
+        method ReferenceItem, self, kit = &self.instruments;
+        keys(ryo_language::Reference);
+        key(ryo_language::Column::Reference(ryo_language::ReferenceColumn::Occurrence)) |file, words, key, rows| {
+            file.keyed.reference_rows_of(file, words, key, rows);
+        }
     }
 }

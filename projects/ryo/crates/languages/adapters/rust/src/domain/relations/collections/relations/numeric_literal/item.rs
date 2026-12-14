@@ -6,7 +6,7 @@ use crate::domain::numeric_literals::interface::WriteNumbers;
 use ryo_language::{Dictionary, FillItem, NumericLiteral, NumericLiteralRow, Rows};
 
 /// The reader implementing the `numeric_literal` relation's rows.
-pub(crate) struct NumericLiteralItem<I, W> {
+pub(super) struct NumericLiteralItem<I, W> {
     /// Recorder selected by the worker.
     instruments: I,
     /// Writer for this relation.
@@ -15,7 +15,7 @@ pub(crate) struct NumericLiteralItem<I, W> {
 
 impl<I, W> NumericLiteralItem<I, W> {
     /// Bind the direct inputs for this reader at worker construction.
-    pub(crate) const fn new(instruments: I, writer: W) -> Self {
+    pub(super) const fn new(instruments: I, writer: W) -> Self {
         Self {
             instruments,
             writer,
@@ -28,22 +28,14 @@ impl<I: ryo_language::Instruments, W: WriteNumbers> FillItem for NumericLiteralI
     type File<'a> = FileParts<'a>;
     type Relation = NumericLiteral;
 
-    fn fill(
-        &self,
-        file: &mut Self::File<'_>,
-        words: &mut Dictionary<I>,
-        rows: &mut impl Rows<NumericLiteralRow>,
-    ) {
-        self.instruments.measure_component(
-            ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(NumericLiteralItem.fill)
-            )),
-            &[],
-            || {
-                self.writer.numeric_literal_rows(file.into(), words, rows);
-            },
-        );
+    ryo_language::fills! {
+        method NumericLiteralItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut Self::File<'_>,
+            words: &mut Dictionary<I>,
+            rows: &mut impl Rows<NumericLiteralRow>,
+        ) {
+            self.writer.numeric_literal_rows(file.into(), words, rows);
+        }
     }
 }

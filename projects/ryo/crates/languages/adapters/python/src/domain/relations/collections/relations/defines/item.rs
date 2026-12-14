@@ -4,20 +4,31 @@ use crate::domain::lexical_facts::interface::WriteLexicalFacts as _;
 use crate::types::IndexedFile;
 
 /// Reads the `defines` rows of one Python file from its syntax tree.
-pub(crate) struct DefinesItem<I> {
+pub(super) struct DefinesItem<I> {
     /// Recorder selected by the worker.
     instruments: I,
 }
 
 impl<I> DefinesItem<I> {
     /// Bind the reader at worker construction.
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-ryo_language::fills! {
-    DefinesItem<I> => ryo_language::Defines, file<'f>(IndexedFile<'f, I>) |file, words, rows| {
-        file.lexical.defines_rows(file, words, rows);
+impl<I: ryo_language::Instruments> ryo_language::FillItem for DefinesItem<I> {
+    type Instruments = I;
+    type File<'f> = IndexedFile<'f, I>;
+    type Relation = ryo_language::Defines;
+
+    ryo_language::fills! {
+        method DefinesItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut Self::File<'_>,
+            words: &mut ryo_language::Dictionary<I>,
+            rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
+        ) {
+            file.lexical.defines_rows(file, words, rows);
+        }
     }
 }

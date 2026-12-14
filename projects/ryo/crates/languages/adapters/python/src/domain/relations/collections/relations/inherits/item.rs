@@ -21,14 +21,14 @@ use crate::domain::syntax::types::Kind;
 use ruff_python_ast::{AnyNodeRef, Expr};
 
 /// Reads the `inherits` rows of one Python file from its syntax tree.
-pub(crate) struct InheritsItem<I> {
+pub(super) struct InheritsItem<I> {
     /// Recorder selected by the worker.
     instruments: I,
 }
 
 impl<I> InheritsItem<I> {
     /// Bind the reader at worker construction.
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
@@ -72,34 +72,52 @@ fn bases_above<'f>(
 }
 
 // The engine fills `inherits` from the walked file: every row of the file, or the row of one base, read from the class above it.
-ryo_language::fills! {
-    InheritsItem<I> => ryo_language::Inherits, file<'f>(IndexedFile<'f, I>) |file, words, rows| {
-        let name = &mut file.buffers.text;
-        for Numbered { id, node } in NodeService.nodes_of_kind(&file.syntax, Kind::Node(Node::ClassDef)) {
-            let AnyNodeRef::StmtClassDef(class) = node else {
-                continue;
-            };
-            let Some(arguments) = &class.arguments else {
-                continue;
-            };
-            for expression in &arguments.args {
-                if let Some(row) = base_row(&file.syntax, words, name, id, expression) {
-                    rows.write(row);
+impl<I: ryo_language::Instruments> ryo_language::FillItem for InheritsItem<I> {
+    type Instruments = I;
+    type File<'f> = IndexedFile<'f, I>;
+    type Relation = ryo_language::Inherits;
+
+    ryo_language::fills! {
+        method InheritsItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut Self::File<'_>,
+            words: &mut ryo_language::Dictionary<I>,
+            rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
+        ) {
+            let name = &mut file.buffers.text;
+            for Numbered { id, node } in NodeService.nodes_of_kind(&file.syntax, Kind::Node(Node::ClassDef)) {
+                let AnyNodeRef::StmtClassDef(class) = node else {
+                    continue;
+                };
+                let Some(arguments) = &class.arguments else {
+                    continue;
+                };
+                for expression in &arguments.args {
+                    if let Some(row) = base_row(&file.syntax, words, name, id, expression) {
+                        rows.write(row);
+                    }
                 }
             }
         }
     }
-    key(ryo_language::Column::Inherits(ryo_language::InheritsColumn::Occurrence)) |file, words, key, rows| {
-        let Some(at) = NodeService.keyed_node(&file.syntax, key) else {
-            return;
-        };
-        let Some(Numbered { id, node: AnyNodeRef::StmtClassDef(class) }) = bases_above(&file.syntax, at) else {
-            return;
-        };
-        let bases = class.arguments.iter().flat_map(|arguments| &arguments.args);
-        for expression in bases.filter(|expression| NodeService.id_of(*expression) == Some(at)) {
-            if let Some(row) = base_row(&file.syntax, words, &mut file.buffers.text, id, expression) {
-                rows.write(row);
+}
+
+impl<I: ryo_language::Instruments> ryo_language::KeyedFillItem for InheritsItem<I> {
+    ryo_language::fills! {
+        method InheritsItem, self, kit = &self.instruments;
+        keys(ryo_language::Inherits);
+        key(ryo_language::Column::Inherits(ryo_language::InheritsColumn::Occurrence)) |file, words, key, rows| {
+            let Some(at) = NodeService.keyed_node(&file.syntax, key) else {
+                return;
+            };
+            let Some(Numbered { id, node: AnyNodeRef::StmtClassDef(class) }) = bases_above(&file.syntax, at) else {
+                return;
+            };
+            let bases = class.arguments.iter().flat_map(|arguments| &arguments.args);
+            for expression in bases.filter(|expression| NodeService.id_of(*expression) == Some(at)) {
+                if let Some(row) = base_row(&file.syntax, words, &mut file.buffers.text, id, expression) {
+                    rows.write(row);
+                }
             }
         }
     }

@@ -13,14 +13,14 @@ use crate::domain::model_view::types::PartState;
 /// The reason incomplete parser payloads cannot establish basic types.
 use super::constants::INCOMPLETE;
 /// Reads inferred expression classifications on demand.
-pub(crate) struct ExpressionTypeItem<I> {
+pub(super) struct ExpressionTypeItem<I> {
     /// Recorder selected by the worker.
     instruments: I,
 }
 
 impl<I> ExpressionTypeItem<I> {
     /// Bind the reader at worker construction.
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
@@ -62,21 +62,39 @@ fn typed(
 
 // The engine fills `expression-type` from the walked file: every row of the file, or the rows of one expression, read from the
 // type the file's types give it.
-ryo_language::fills! {
-    ExpressionTypeItem<I> => ryo_language::ExpressionType, file<'f>(IndexedFile<'f, I>) |file, words, rows, kit| {
-        told_incomplete(file, rows);
-        typed(file);
-        ExpressionTypesService.writer(kit).expression_type_rows(&file.syntax, &file.buffers.types, words, &mut file.model.words.get_mut().fixed, rows);
+impl<I: ryo_language::Instruments> ryo_language::FillItem for ExpressionTypeItem<I> {
+    type Instruments = I;
+    type File<'f> = IndexedFile<'f, I>;
+    type Relation = ryo_language::ExpressionType;
+
+    ryo_language::fills! {
+        method ExpressionTypeItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut Self::File<'_>,
+            words: &mut ryo_language::Dictionary<I>,
+            rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
+        ) {
+            told_incomplete(file, rows);
+            typed(file);
+            ExpressionTypesService.writer(kit).expression_type_rows(&file.syntax, &file.buffers.types, words, &mut file.model.words.get_mut().fixed, rows);
+        }
     }
-    key(ryo_language::Column::ExpressionType(ryo_language::ExpressionTypeColumn::Id)) |file, words, key, rows| {
-        told_incomplete(file, rows);
-        typed(file);
-        let Some(place) = NodeService.keyed_place(file.syntax.file, file.syntax.tree, key) else {
-            return;
-        };
-        if let Some(found) = file.buffers.types.get(usize::from(NodeService.index_of(place))) {
-            let id = NodeService.table_id(file.syntax.tree.segments, place);
-            ExpressionTypesService.type_rows(&file.syntax, words, &mut file.model.words.get_mut().fixed, id, found, rows);
+}
+
+impl<I: ryo_language::Instruments> ryo_language::KeyedFillItem for ExpressionTypeItem<I> {
+    ryo_language::fills! {
+        method ExpressionTypeItem, self, kit = &self.instruments;
+        keys(ryo_language::ExpressionType);
+        key(ryo_language::Column::ExpressionType(ryo_language::ExpressionTypeColumn::Id)) |file, words, key, rows| {
+            told_incomplete(file, rows);
+            typed(file);
+            let Some(place) = NodeService.keyed_place(file.syntax.file, file.syntax.tree, key) else {
+                return;
+            };
+            if let Some(found) = file.buffers.types.get(usize::from(NodeService.index_of(place))) {
+                let id = NodeService.table_id(file.syntax.tree.segments, place);
+                ExpressionTypesService.type_rows(&file.syntax, words, &mut file.model.words.get_mut().fixed, id, found, rows);
+            }
         }
     }
 }

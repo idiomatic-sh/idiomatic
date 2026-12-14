@@ -5,22 +5,33 @@ use crate::types::IndexedFile;
 
 /// Reads each enabled annotation expression once, from the native module root. It reads what completion adds, so it is
 /// `expanded`: a request that wants it has the annotations expanded. Expanded elements hold no module, so it still reads once.
-pub(crate) struct EmbeddedExpressionItem<I> {
+pub(super) struct EmbeddedExpressionItem<I> {
     /// Recorder selected by the worker.
     instruments: I,
 }
 
 impl<I> EmbeddedExpressionItem<I> {
     /// Bind the reader at worker construction.
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
 // The engine fills `embedded-expression` from the walked file: every row of the file, once. The walk embeds the expression of a
 // string only where the language reads the string as a type expression, so every segment it wrote is a row.
-ryo_language::fills! {
-    EmbeddedExpressionItem<I> => ryo_language::EmbeddedExpression, file<'f>(IndexedFile<'f, I>) |file, words, rows, kit| {
-        SemanticSyntaxService.writer(kit).embedded_rows(&file.syntax, &mut file.model.words.get_mut().fixed, words, rows);
+impl<I: ryo_language::Instruments> ryo_language::FillItem for EmbeddedExpressionItem<I> {
+    type Instruments = I;
+    type File<'f> = IndexedFile<'f, I>;
+    type Relation = ryo_language::EmbeddedExpression;
+
+    ryo_language::fills! {
+        method EmbeddedExpressionItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut Self::File<'_>,
+            words: &mut ryo_language::Dictionary<I>,
+            rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
+        ) {
+            SemanticSyntaxService.writer(kit).embedded_rows(&file.syntax, &mut file.model.words.get_mut().fixed, words, rows);
+        }
     }
 }

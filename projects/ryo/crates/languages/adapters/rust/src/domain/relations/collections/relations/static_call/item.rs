@@ -5,7 +5,7 @@ use crate::domain::references::interface::WriteReferences;
 use ryo_language::{Dictionary, FillItem, Rows, StaticCall, StaticCallRow};
 
 /// The reader implementing the `static_call` relation's rows.
-pub(crate) struct StaticCallItem<I, W> {
+pub(super) struct StaticCallItem<I, W> {
     /// Recorder selected by the worker.
     instruments: I,
     /// Writer for this relation.
@@ -14,7 +14,7 @@ pub(crate) struct StaticCallItem<I, W> {
 
 impl<I, W> StaticCallItem<I, W> {
     /// Bind the direct inputs for this reader at worker construction.
-    pub(crate) const fn new(instruments: I, writer: W) -> Self {
+    pub(super) const fn new(instruments: I, writer: W) -> Self {
         Self {
             instruments,
             writer,
@@ -27,22 +27,14 @@ impl<I: ryo_language::Instruments, W: WriteReferences> FillItem for StaticCallIt
     type File<'a> = FileParts<'a>;
     type Relation = StaticCall;
 
-    fn fill(
-        &self,
-        file: &mut Self::File<'_>,
-        words: &mut Dictionary<I>,
-        rows: &mut impl Rows<StaticCallRow>,
-    ) {
-        self.instruments.measure_component(
-            ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(StaticCallItem.fill)
-            )),
-            &[],
-            || {
-                self.writer.static_call_rows(file.into(), words, rows);
-            },
-        );
+    ryo_language::fills! {
+        method StaticCallItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut Self::File<'_>,
+            words: &mut Dictionary<I>,
+            rows: &mut impl Rows<StaticCallRow>,
+        ) {
+            self.writer.static_call_rows(file.into(), words, rows);
+        }
     }
 }

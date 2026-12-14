@@ -889,13 +889,23 @@ struct MultiArmLinks<I> {
 
 crate::fills! {
     MultiArmLinks<I> => crate::TokenLink, file<'f>(<CountingWalk<Off> as Fillers>::File<'f>) |_file, _words, _rows| {}
-    key(crate::Column::TokenLink(crate::TokenLinkColumn::Source)) |file, _words, key, _rows| {
-        assert_eq!(u64::from(key), 0x0000_0002_0000_0007_u64);
-        file.file = FileId::from(1_u32);
-    }
-    key(crate::Column::TokenLink(crate::TokenLinkColumn::Target)) |file, _words, key, _rows| {
-        assert_eq!(u64::from(key), 0x0000_0002_0000_0007_u64);
-        file.file = FileId::from(2_u32);
+}
+
+impl<I> crate::KeyedFillItem for MultiArmLinks<I>
+where
+    I: Instruments,
+{
+    crate::fills! {
+        method MultiArmLinks, self, kit = &self.instruments;
+        keys(crate::TokenLink);
+        key(crate::Column::TokenLink(crate::TokenLinkColumn::Source)) |file, _words, key, _rows| {
+            assert_eq!(u64::from(key), 0x0000_0002_0000_0007_u64);
+            file.file = FileId::from(1_u32);
+        }
+        key(crate::Column::TokenLink(crate::TokenLinkColumn::Target)) |file, _words, key, _rows| {
+            assert_eq!(u64::from(key), 0x0000_0002_0000_0007_u64);
+            file.file = FileId::from(2_u32);
+        }
     }
 }
 

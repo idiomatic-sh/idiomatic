@@ -13,7 +13,7 @@ use ryo_language::{
 };
 
 /// The reader implementing the `syntax_error` relation's rows.
-pub(crate) struct SyntaxErrorItem<I, V, E> {
+pub(super) struct SyntaxErrorItem<I, V, E> {
     /// Recorder selected by the worker.
     instruments: I,
     /// Traversal and dictionary access for this file.
@@ -24,7 +24,7 @@ pub(crate) struct SyntaxErrorItem<I, V, E> {
 
 impl<I, V, E> SyntaxErrorItem<I, V, E> {
     /// Bind the direct inputs for this reader at worker construction.
-    pub(crate) const fn new(instruments: I, view: V, elements: E) -> Self {
+    pub(super) const fn new(instruments: I, view: V, elements: E) -> Self {
         Self {
             instruments,
             view,
@@ -40,60 +40,52 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort, E: ElementReads> Fill
     type File<'a> = FileParts<'a>;
     type Relation = SyntaxError;
 
-    fn fill(
-        &self,
-        file: &mut Self::File<'_>,
-        words: &mut Dictionary<I>,
-        rows: &mut impl Rows<SyntaxErrorRow>,
-    ) {
-        self.instruments.measure_component(
-            ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(SyntaxErrorItem.fill)
-            )),
-            &[],
-            || {
-                let FileParts { tree, symbols, .. } = FileParts::from(file);
-                let root_kind = kind_bits(Kind::Node(Node::SourceFile));
-                for at in self.view.visited(tree.elements, VisitScope::OwnOnly) {
-                    if self.elements.kind_at(tree.elements, at) != root_kind {
-                        continue;
-                    }
-                    if is_root(&tree, at) != Rootness::Root {
-                        continue;
-                    }
-                    for (index, diagnostic) in self.elements.diagnostics(tree.elements).enumerate()
-                    {
-                        let number = ChildOrdinal::from(u32::try_from(index).unwrap_or(u32::MAX));
-                        let phase = self.view.intern_derived(
-                            symbols,
-                            tree.source,
-                            NameText::from(PARSE_PHASE),
-                        );
-                        let impact = self.view.intern_derived(
-                            symbols,
-                            tree.source,
-                            NameText::from(INCOMPLETE_IMPACT),
-                        );
-                        let code = self.view.intern_derived(
-                            symbols,
-                            tree.source,
-                            NameText::from(UNSPECIFIED_CODE),
-                        );
-                        let message = diagnostic_message(&tree, symbols, &diagnostic);
-                        rows.write(SyntaxErrorRow {
-                            id: diagnostic_id(&tree, number),
-                            message: self.view.cell(message, symbols, tree.source, words),
-                            phase: self.view.cell(phase, symbols, tree.source, words),
-                            impact: self.view.cell(impact, symbols, tree.source, words),
-                            code: self.view.cell(code, symbols, tree.source, words),
-                            file: tree.file,
-                            span: diagnostic_span(&diagnostic),
-                        });
-                    }
+    ryo_language::fills! {
+        method SyntaxErrorItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut Self::File<'_>,
+            words: &mut Dictionary<I>,
+            rows: &mut impl Rows<SyntaxErrorRow>,
+        ) {
+            let FileParts { tree, symbols, .. } = FileParts::from(file);
+            let root_kind = kind_bits(Kind::Node(Node::SourceFile));
+            for at in self.view.visited(tree.elements, VisitScope::OwnOnly) {
+                if self.elements.kind_at(tree.elements, at) != root_kind {
+                    continue;
                 }
-            },
-        );
+                if is_root(&tree, at) != Rootness::Root {
+                    continue;
+                }
+                for (index, diagnostic) in self.elements.diagnostics(tree.elements).enumerate()
+                {
+                    let number = ChildOrdinal::from(u32::try_from(index).unwrap_or(u32::MAX));
+                    let phase = self.view.intern_derived(
+                        symbols,
+                        tree.source,
+                        NameText::from(PARSE_PHASE),
+                    );
+                    let impact = self.view.intern_derived(
+                        symbols,
+                        tree.source,
+                        NameText::from(INCOMPLETE_IMPACT),
+                    );
+                    let code = self.view.intern_derived(
+                        symbols,
+                        tree.source,
+                        NameText::from(UNSPECIFIED_CODE),
+                    );
+                    let message = diagnostic_message(&tree, symbols, &diagnostic);
+                    rows.write(SyntaxErrorRow {
+                        id: diagnostic_id(&tree, number),
+                        message: self.view.cell(message, symbols, tree.source, words),
+                        phase: self.view.cell(phase, symbols, tree.source, words),
+                        impact: self.view.cell(impact, symbols, tree.source, words),
+                        code: self.view.cell(code, symbols, tree.source, words),
+                        file: tree.file,
+                        span: diagnostic_span(&diagnostic),
+                    });
+                }
+            }
+        }
     }
 }

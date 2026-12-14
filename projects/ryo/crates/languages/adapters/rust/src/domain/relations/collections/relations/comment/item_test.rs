@@ -1,0 +1,34 @@
+//! Check `comment` through the same reader used by the worker.
+
+use super::super::fixtures::contract::{Source, check};
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use ryo_language::Comment;
+
+type Input = Source;
+type Value = usize;
+type Failure = ();
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("comment_fixture_matches_the_pinned_rows"),
+        word: Word::Succeeds,
+        input: || {
+            Source::Fixture(
+                "comment",
+                include_str!("../../../../../../tests/fixtures/relations/comment/input.rs"),
+            )
+        },
+        expect: Expect::Value(7),
+    },
+    Case {
+        name: CaseName("function_without_comments_writes_no_rows"),
+        word: Word::Succeeds,
+        input: || Source::Sample("fn empty() {}"),
+        expect: Expect::Value(0),
+    },
+];
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |source| Ok(check::<Comment>(source)));
+}

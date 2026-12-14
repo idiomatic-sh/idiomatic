@@ -4,34 +4,49 @@ use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TypeScriptFile;
 use ryo_language::Integer;
+use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// Reads the `flow-member` rows of one TypeScript file from the graphs its read kept.
-pub(crate) struct FlowMemberItem<I> {
+pub(super) struct FlowMemberItem<I> {
     /// Recorder selected by the worker.
     instruments: I,
 }
 
 impl<I> FlowMemberItem<I> {
     /// Bind the reader at worker construction.
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
 // The engine fills `flow-member` from the walked file: every node's block, once.
-ryo_language::fills! {
-    FlowMemberItem<I> => ryo_language::FlowMember, file<'f>(TypeScriptFile<'f, I>) |file, _words, rows| {
-        /// One row of the relation.
-        type Row = <ryo_language::FlowMember as ryo_language::RelationsItem>::Row;
-        let Some(flow) = &file.flow else {
-            return;
-        };
-        for member in &flow.members {
-            rows.write(Row {
-                node: FileViewService.node_cell(file, member.node),
-                block: Integer::from(i64::from(u32::from(member.block))),
-                file: file.file,
-            });
+impl<I> FillItem for FlowMemberItem<I>
+where
+    I: Instruments,
+{
+    type Instruments = I;
+    type Relation = ryo_language::FlowMember;
+    type File<'f> = TypeScriptFile<'f, I>;
+
+    ryo_language::fills! {
+        method FlowMemberItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut Self::File<'_>,
+            _words: &mut Dictionary<I>,
+            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
+        ) {
+            /// One row of the relation.
+            type Row = <ryo_language::FlowMember as RelationsItem>::Row;
+            let Some(flow) = &file.flow else {
+                return;
+            };
+            for member in &flow.members {
+                rows.write(Row {
+                    node: FileViewService.node_cell(file, member.node),
+                    block: Integer::from(i64::from(u32::from(member.block))),
+                    file: file.file,
+                });
+            }
         }
     }
 }

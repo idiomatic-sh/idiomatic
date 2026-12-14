@@ -3,7 +3,7 @@
 use crate::types::IndexedFile;
 
 /// Reads the `call-argument` rows of one Python file from its syntax tree.
-pub(crate) struct CallArgumentItem<I, W> {
+pub(super) struct CallArgumentItem<I, W> {
     /// Worker recorder.
     instruments: I,
     /// Worker projection.
@@ -12,7 +12,7 @@ pub(crate) struct CallArgumentItem<I, W> {
 
 impl<I, W> CallArgumentItem<I, W> {
     /// Bind the reader at worker construction.
-    pub(crate) const fn new(instruments: I, writer: W) -> Self {
+    pub(super) const fn new(instruments: I, writer: W) -> Self {
         Self {
             instruments,
             writer,

@@ -39,6 +39,7 @@ pub(crate) fn walk() -> ProviderWalk<
         impl LiteralExpressionPort,
         impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
         impl crate::domain::fact_notes::interface::FactNotesServicePort,
+        impl crate::types::RelationReaders<QuietKit>,
     >,
 > {
     crate::factory::build_worker(

@@ -1,9 +1,8 @@
 //! Reading a source with the language's own walk, for the tests of the items of a relation: the
-//! rows the language writes of the item's relation, each in full, and the causes for which it says
-//! the relation is read only in part.
+//! dimension checks for the relation served by the production worker.
 
 use crate::fixtures::contract::{Reading, SampleText};
-use ryo_language::{CatalogMembership, FillItem, SourcePath};
+use ryo_language::{CatalogMembership, RelationsItem, SourcePath};
 
 /// The path every source is read as, which a file cell of a row shows.
 pub(crate) const SHOWN: &str = "item.py";
@@ -13,11 +12,11 @@ pub(crate) const SHOWN: &str = "item.py";
 /// # Panics
 ///
 /// Panics when linking or reading the source fails.
-#[must_use = "caller inspects the rows and partial causes returned for the sample"]
+#[must_use = "caller inspects the dimensions of the returned table"]
 pub(crate) fn reading<Item>(source: &'static str) -> Reading
 where
-    Item: FillItem,
-    CatalogMembership: From<[Item::Relation; 0]>,
+    Item: RelationsItem,
+    CatalogMembership: From<[Item; 0]>,
 {
     let language = match crate::fixtures::contracts::linked() {
         Ok(linked) => linked,

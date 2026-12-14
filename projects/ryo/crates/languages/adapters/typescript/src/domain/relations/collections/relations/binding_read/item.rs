@@ -15,50 +15,65 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReading as _;
 use crate::domain::syntax_reading::service::SyntaxReadingService;
 use ryo_language::Integer;
+use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// Reads the `binding_read` rows of one TypeScript file from its syntax tree.
-pub(crate) struct BindingReadItem<I> {
+pub(super) struct BindingReadItem<I> {
     /// Recorder selected by the worker.
     instruments: I,
 }
 
 impl<I> BindingReadItem<I> {
     /// Bind the reader at worker construction.
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
 // The engine fills `binding-read` from the walked file: every row of the file, once.
-ryo_language::fills! {
-    BindingReadItem<I> => ryo_language::BindingRead, file<'f>(TypeScriptFile<'f, I>) |file, words, rows, kit| {
-        /// One row of the relation.
-        type Row = <ryo_language::BindingRead as ryo_language::RelationsItem>::Row;
-        let file = &*file;
-        let bindings = BindingsService::new(kit);
-        let mut word_buf = file.model.word_buf.borrow_mut();
-        let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
-        for at in FileViewService.of_kinds(
-            file,
-            &[Kind::Node(Node::Identifier), Kind::Node(Node::JSXIdentifier)],
+impl<I> FillItem for BindingReadItem<I>
+where
+    I: Instruments,
+{
+    type Instruments = I;
+    type Relation = ryo_language::BindingRead;
+    type File<'f> = TypeScriptFile<'f, I>;
+
+    ryo_language::fills! {
+        method BindingReadItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut Self::File<'_>,
+            words: &mut Dictionary<I>,
+            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
         ) {
-            let Some(context) = bindings.context(file, &mut words, at) else {
-                continue;
-            };
-            let index = bindings.indexed(file, &file.model.bindings);
-            let state = bindings.state(file, &mut words, &index, at);
-            rows.write(Row {
-                reference: FileViewService.node_cell(file, at),
-                name: NameFactsService.identifier(file, &mut words, at),
-                scope: FileViewService.node_cell(file, ScopesService.enclosing(file, at)),
-                phase: FileViewService.node_cell(file, bindings.phase(file, at)),
-                context,
-                state,
-                since_major: Integer::from(0),
-                since_minor: Integer::from(0),
-                file: file.file,
-                span: FileViewService.span_at(file, at),
-            });
+            /// One row of the relation.
+            type Row = <ryo_language::BindingRead as RelationsItem>::Row;
+            let file = &*file;
+            let bindings = BindingsService::new(kit);
+            let mut word_buf = file.model.word_buf.borrow_mut();
+            let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
+            for at in FileViewService.of_kinds(
+                file,
+                &[Kind::Node(Node::Identifier), Kind::Node(Node::JSXIdentifier)],
+            ) {
+                let Some(context) = bindings.context(file, &mut words, at) else {
+                    continue;
+                };
+                let index = bindings.indexed(file, &file.model.bindings);
+                let state = bindings.state(file, &mut words, &index, at);
+                rows.write(Row {
+                    reference: FileViewService.node_cell(file, at),
+                    name: NameFactsService.identifier(file, &mut words, at),
+                    scope: FileViewService.node_cell(file, ScopesService.enclosing(file, at)),
+                    phase: FileViewService.node_cell(file, bindings.phase(file, at)),
+                    context,
+                    state,
+                    since_major: Integer::from(0),
+                    since_minor: Integer::from(0),
+                    file: file.file,
+                    span: FileViewService.span_at(file, at),
+                });
+            }
         }
     }
 }

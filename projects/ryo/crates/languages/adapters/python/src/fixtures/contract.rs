@@ -134,7 +134,7 @@ impl ryo_language::TableFill for ColumnSink {
     }
 }
 
-/// Summary of rows and partial causes produced by reading one sample through a `FillItem`.
+/// Dimensions of a sample read through the production worker.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Reading {
     /// Number of rows written for the item's relation.
@@ -154,15 +154,15 @@ pub(crate) fn reading<Item>(
     source: SampleText,
 ) -> Result<Reading, ryo_language::WalkError>
 where
-    Item: ryo_language::FillItem,
-    ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
+    Item: ryo_language::RelationsItem,
+    ryo_language::CatalogMembership: From<[Item; 0]>,
 {
     use ryo_language::Catalog as _;
     let walk = language.walk();
     let mut reader = walk.open();
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut symbols = ryo_language::Symbols::default();
-    let relation = <Item::Relation as ryo_language::RelationsItem>::relation();
+    let relation = Item::relation();
     let width = ryo_language::CatalogService.kinds(relation).len();
     let cols: Box<[ryo_language::ColumnNumber]> = (0..width)
         .map(|idx| ryo_language::ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))

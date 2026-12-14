@@ -17,14 +17,14 @@ use crate::domain::key_facts::constants::INCOMPLETE;
 use crate::domain::node::types::SyntaxFile;
 
 /// Reads one source's supported constant-expression keys.
-pub(crate) struct ConstantKeyItem<I> {
+pub(super) struct ConstantKeyItem<I> {
     /// Recorder selected by the worker.
     instruments: I,
 }
 
 impl<I> ConstantKeyItem<I> {
     /// Bind the reader at worker construction.
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
@@ -67,7 +67,7 @@ fn key_row(
 
 /// Keys the constants of the file, when no fill of the file has yet: a value's class is named by a member of it, so the
 /// constants are keyed whole, once, by the first fill that asks, whole or by key.
-pub(crate) fn keyed_constants(
+fn keyed_constants(
     file: &mut PythonFile<
         '_,
         impl ryo_language::Instruments,
@@ -92,33 +92,51 @@ pub(crate) fn keyed_constants(
 
 // The engine fills `constant-key` from the walked file: every row of the file, or the row of one constant, read from the class
 // the file's keys give it.
-ryo_language::fills! {
-    ConstantKeyItem<I> => ryo_language::ConstantKey, file<'f>(IndexedFile<'f, I>) |file, words, rows| {
-        keyed_constants(file, words);
-        if file.buffers.keys.state == KeyTableState::Partial {
-            rows.partial(ryo_language::ReportText::from(STORAGE_REFUSED), ryo_language::Missing::Any);
-            return;
-        }
-        let classes = file.buffers.keys.classes.iter();
-        for (place, class) in classes.enumerate() {
-            if let Some(class) = class {
-                let place = ryo_language::Position::from(u32::try_from(place).unwrap_or(u32::MAX));
-                rows.write(key_row(&file.syntax, place, *class));
+impl<I: ryo_language::Instruments> ryo_language::FillItem for ConstantKeyItem<I> {
+    type Instruments = I;
+    type File<'f> = IndexedFile<'f, I>;
+    type Relation = ryo_language::ConstantKey;
+
+    ryo_language::fills! {
+        method ConstantKeyItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut Self::File<'_>,
+            words: &mut ryo_language::Dictionary<I>,
+            rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
+        ) {
+            keyed_constants(file, words);
+            if file.buffers.keys.state == KeyTableState::Partial {
+                rows.partial(ryo_language::ReportText::from(STORAGE_REFUSED), ryo_language::Missing::Any);
+                return;
             }
+            let classes = file.buffers.keys.classes.iter();
+            for (place, class) in classes.enumerate() {
+                if let Some(class) = class {
+                    let place = ryo_language::Position::from(u32::try_from(place).unwrap_or(u32::MAX));
+                    rows.write(key_row(&file.syntax, place, *class));
+                }
+            }
+            told_incomplete(file, rows);
         }
-        told_incomplete(file, rows);
     }
-    key(ryo_language::Column::ConstantKey(ryo_language::ConstantKeyColumn::Id)) |file, words, key, rows| {
-        keyed_constants(file, words);
-        if file.buffers.keys.state == KeyTableState::Partial {
-            rows.partial(ryo_language::ReportText::from(STORAGE_REFUSED), ryo_language::Missing::Any);
-            return;
+}
+
+impl<I: ryo_language::Instruments> ryo_language::KeyedFillItem for ConstantKeyItem<I> {
+    ryo_language::fills! {
+        method ConstantKeyItem, self, kit = &self.instruments;
+        keys(ryo_language::ConstantKey);
+        key(ryo_language::Column::ConstantKey(ryo_language::ConstantKeyColumn::Id)) |file, words, key, rows| {
+            keyed_constants(file, words);
+            if file.buffers.keys.state == KeyTableState::Partial {
+                rows.partial(ryo_language::ReportText::from(STORAGE_REFUSED), ryo_language::Missing::Any);
+                return;
+            }
+            let found = NodeService.keyed_place(file.syntax.file, file.syntax.tree, key)
+                .and_then(|place| Some((place, file.buffers.keys.classes.get(usize::from(NodeService.index_of(place))).copied().flatten()?)));
+            if let Some((place, class)) = found {
+                rows.write(key_row(&file.syntax, place, class));
+            }
+            told_incomplete(file, rows);
         }
-        let found = NodeService.keyed_place(file.syntax.file, file.syntax.tree, key)
-            .and_then(|place| Some((place, file.buffers.keys.classes.get(usize::from(NodeService.index_of(place))).copied().flatten()?)));
-        if let Some((place, class)) = found {
-            rows.write(key_row(&file.syntax, place, class));
-        }
-        told_incomplete(file, rows);
     }
 }

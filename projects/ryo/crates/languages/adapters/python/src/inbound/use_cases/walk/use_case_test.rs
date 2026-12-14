@@ -947,14 +947,15 @@ impl<R> ryo_language::Rows<R> for ProjectedRows<R> {
 }
 
 /// Observe a worker's release and project membership for the selected catalog.
-struct CatalogProbe<'a, W> {
+struct CatalogProbe<W> {
     writer: W,
-    observed: &'a std::cell::Cell<crate::domain::standard_library::types::TargetVersion>,
+    observed:
+        std::sync::Arc<std::sync::OnceLock<crate::domain::standard_library::types::TargetVersion>>,
     release: crate::domain::standard_library::types::TargetVersion,
 }
 
 impl<W: crate::domain::standard_library::interface::WriteStandardLibrary>
-    crate::domain::standard_library::interface::WriteStandardLibrary for CatalogProbe<'_, W>
+    crate::domain::standard_library::interface::WriteStandardLibrary for CatalogProbe<W>
 {
     fn standard_library_import_rows(
         &self,
@@ -964,7 +965,7 @@ impl<W: crate::domain::standard_library::interface::WriteStandardLibrary>
         words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::StandardLibraryImportRow>,
     ) {
-        self.observed.set(target);
+        assert_eq!(self.observed.set(target), Ok(()));
         self.writer
             .standard_library_import_rows(syntax, self.release, names, words, rows);
     }
@@ -1001,8 +1002,9 @@ fn check_projection<R>(
 fn projected_demands_and_selected_import_reader() {
     use crate::domain::model_view::types::{Analysed, Built};
     use crate::domain::node::service::NodeService;
-    use crate::domain::relations::collections::relations::standard_library_import::item::StandardLibraryImportItem;
+    use crate::domain::relations::collections::relations::standard_library_import::factory;
     use crate::domain::standard_library::types::{PythonMajor, PythonMinor, TargetVersion};
+    use crate::types::RelationReaders as _;
 
     use ryo_language::{FillItem as _, Fillers as _};
     let source = "import os, tomllib\n# example\n@decorate\ndef f(x: int):\n    name = 'ok'\n    return show(x, 42, b'abc', f'hello {x}')\n";
@@ -1065,12 +1067,13 @@ fn projected_demands_and_selected_import_reader() {
         }
         let mut ordinary = ProjectedRows(Vec::new());
         worker
-            .standard_library_import
+            .readers
+            .standard_library_import()
             .fill(&mut file, &mut words, &mut ordinary);
         check_import_targets(&ordinary.0, &mut words);
         // tomllib joined the standard library in Python 3.11.
         for minor in [11, 10] {
-            let observed = std::cell::Cell::default();
+            let observed = std::sync::Arc::new(std::sync::OnceLock::new());
             let probe = CatalogProbe {
                 writer: crate::domain::standard_library::service::StandardImportWriter::new(
                     NodeService,
@@ -1080,16 +1083,16 @@ fn projected_demands_and_selected_import_reader() {
                         QuietKit,
                     ),
                 ),
-                observed: &observed,
+                observed: std::sync::Arc::clone(&observed),
                 release: TargetVersion {
                     major: PythonMajor(3),
                     minor: PythonMinor(minor),
                 },
             };
-            let selected = StandardLibraryImportItem::new(QuietKit, probe);
+            let selected = factory::new(QuietKit, probe);
             let mut actual = ProjectedRows(Vec::new());
             selected.fill(&mut file, &mut words, &mut actual);
-            assert_eq!(observed.get(), target);
+            assert_eq!(observed.get(), Some(&target));
             if minor == 11 {
                 assert_eq!(actual.0, ordinary.0);
             } else {

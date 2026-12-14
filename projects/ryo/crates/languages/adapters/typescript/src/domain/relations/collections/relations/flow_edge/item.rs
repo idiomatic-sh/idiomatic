@@ -4,41 +4,56 @@ use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::syntax_reading::interface::SyntaxReading as _;
 use crate::domain::syntax_reading::service::SyntaxReadingService;
 use ryo_language::author::concepts::flow::service::FlowWordsService;
+use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 use ryo_language::{Flow as _, Integer};
 
 /// Reads the `flow-edge` rows of one TypeScript file from the graphs its read kept.
-pub(crate) struct FlowEdgeItem<I> {
+pub(super) struct FlowEdgeItem<I> {
     /// Recorder selected by the worker.
     instruments: I,
 }
 
 impl<I> FlowEdgeItem<I> {
     /// Bind the reader at worker construction.
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
 // The engine fills `flow-edge` from the walked file: every edge of the file's control flow graphs, once.
-ryo_language::fills! {
-    FlowEdgeItem<I> => ryo_language::FlowEdge, file<'f>(TypeScriptFile<'f, I>) |file, words, rows, worker| {
-        /// One row of the relation.
-        type Row = <ryo_language::FlowEdge as ryo_language::RelationsItem>::Row;
-        let file = &*file;
-        let mut word_buf = file.model.word_buf.borrow_mut();
-        let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
-        let Some(flow) = &file.flow else {
-            return;
-        };
-        let vocabulary = FlowWordsService::new(worker);
-        for edge in &flow.edges {
-            rows.write(Row {
-                source: Integer::from(i64::from(u32::from(edge.source))),
-                target: Integer::from(i64::from(u32::from(edge.target))),
-                edge_kind: SyntaxReadingService.derived(&mut words, vocabulary.flow_edge_word(edge.kind)),
-                ordinal: Integer::from(i64::from(u32::from(edge.ordinal))),
-                file: file.file,
-            });
+impl<I> FillItem for FlowEdgeItem<I>
+where
+    I: Instruments,
+{
+    type Instruments = I;
+    type Relation = ryo_language::FlowEdge;
+    type File<'f> = TypeScriptFile<'f, I>;
+
+    ryo_language::fills! {
+        method FlowEdgeItem, self, worker = &self.instruments;
+        fn fill(
+            file: &mut Self::File<'_>,
+            words: &mut Dictionary<I>,
+            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
+        ) {
+            /// One row of the relation.
+            type Row = <ryo_language::FlowEdge as RelationsItem>::Row;
+            let file = &*file;
+            let mut word_buf = file.model.word_buf.borrow_mut();
+            let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
+            let Some(flow) = &file.flow else {
+                return;
+            };
+            let vocabulary = FlowWordsService::new(worker);
+            for edge in &flow.edges {
+                rows.write(Row {
+                    source: Integer::from(i64::from(u32::from(edge.source))),
+                    target: Integer::from(i64::from(u32::from(edge.target))),
+                    edge_kind: SyntaxReadingService.derived(&mut words, vocabulary.flow_edge_word(edge.kind)),
+                    ordinal: Integer::from(i64::from(u32::from(edge.ordinal))),
+                    file: file.file,
+                });
+            }
         }
     }
 }

@@ -9,7 +9,7 @@ use crate::domain::token_links::types::TokenAt;
 use crate::domain::tokens::types::Token as Lexed;
 
 /// Reads the `comment` rows of one Python file from its syntax tree.
-pub(crate) struct CommentItem<I, G> {
+pub(super) struct CommentItem<I, G> {
     /// Worker recorder.
     instruments: I,
     /// Worker node reader.
@@ -18,7 +18,7 @@ pub(crate) struct CommentItem<I, G> {
 
 impl<I, G> CommentItem<I, G> {
     /// Bind the reader at worker construction.
-    pub(crate) const fn new(instruments: I, nodes: G) -> Self {
+    pub(super) const fn new(instruments: I, nodes: G) -> Self {
         Self { instruments, nodes }
     }
 }

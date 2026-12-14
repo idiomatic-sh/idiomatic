@@ -12,46 +12,61 @@ use crate::domain::scopes::service::ScopesService;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReading as _;
 use crate::domain::syntax_reading::service::SyntaxReadingService;
+use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// Reads the `reference` rows of one TypeScript file from its syntax tree.
-pub(crate) struct ReferenceItem<I> {
+pub(super) struct ReferenceItem<I> {
     /// Recorder selected by the worker.
     instruments: I,
 }
 
 impl<I> ReferenceItem<I> {
     /// Bind the reader at worker construction.
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
 // The engine fills `reference` from the walked file: every row of the file, once.
-ryo_language::fills! {
-    ReferenceItem<I> => ryo_language::Reference, file<'f>(TypeScriptFile<'f, I>) |file, words, rows| {
-        /// One row of the relation.
-        type Row = <ryo_language::Reference as ryo_language::RelationsItem>::Row;
-        let file = &*file;
-        let mut word_buf = file.model.word_buf.borrow_mut();
-        let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
-        for at in FileViewService.of_kinds(
-            file,
-            &[
-                Kind::Node(Node::Identifier),
-                Kind::Node(Node::MemberExpression),
-                Kind::Node(Node::TSQualifiedName),
-            ],
+impl<I> FillItem for ReferenceItem<I>
+where
+    I: Instruments,
+{
+    type Instruments = I;
+    type Relation = ryo_language::Reference;
+    type File<'f> = TypeScriptFile<'f, I>;
+
+    ryo_language::fills! {
+        method ReferenceItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut Self::File<'_>,
+            words: &mut Dictionary<I>,
+            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
         ) {
-            if NameFactsService.referenced(file, at) != NameReference::Use {
-                continue;
+            /// One row of the relation.
+            type Row = <ryo_language::Reference as RelationsItem>::Row;
+            let file = &*file;
+            let mut word_buf = file.model.word_buf.borrow_mut();
+            let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
+            for at in FileViewService.of_kinds(
+                file,
+                &[
+                    Kind::Node(Node::Identifier),
+                    Kind::Node(Node::MemberExpression),
+                    Kind::Node(Node::TSQualifiedName),
+                ],
+            ) {
+                if NameFactsService.referenced(file, at) != NameReference::Use {
+                    continue;
+                }
+                rows.write(Row {
+                    occurrence: FileViewService.node_cell(file, at),
+                    owner: ScopesService.owner(file, at),
+                    target: NameFactsService.target(file, &mut words, at),
+                    file: file.file,
+                    span: FileViewService.span_at(file, at),
+                });
             }
-            rows.write(Row {
-                occurrence: FileViewService.node_cell(file, at),
-                owner: ScopesService.owner(file, at),
-                target: NameFactsService.target(file, &mut words, at),
-                file: file.file,
-                span: FileViewService.span_at(file, at),
-            });
         }
     }
 }

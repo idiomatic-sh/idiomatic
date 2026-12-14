@@ -14,7 +14,7 @@ use ryo_language::{
 };
 
 /// The reader implementing the `expression_shape` relation's rows; a tree the parser could not read completely gives none.
-pub(crate) struct ExpressionShapeItem<I, V, H, E, C, K> {
+pub(super) struct ExpressionShapeItem<I, V, H, E, C, K> {
     /// Recorder selected by the worker.
     instruments: I,
     /// Traversal and dictionary access for this file.
@@ -31,7 +31,7 @@ pub(crate) struct ExpressionShapeItem<I, V, H, E, C, K> {
 
 impl<I, V, H, E, C, K> ExpressionShapeItem<I, V, H, E, C, K> {
     /// Bind the direct inputs for this reader at worker construction.
-    pub(crate) const fn new(
+    pub(super) const fn new(
         instruments: I,
         view: V,
         shapes: H,
@@ -63,58 +63,50 @@ impl<
     type File<'a> = FileParts<'a>;
     type Relation = ExpressionShape;
 
-    fn fill(
-        &self,
-        file: &mut Self::File<'_>,
-        _words: &mut Dictionary<I>,
-        rows: &mut impl Rows<ExpressionShapeRow>,
-    ) {
-        self.instruments.measure_component(
-            ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(ExpressionShapeItem.fill)
-            )),
-            &[],
-            || {
-                let FileParts {
-                    tree,
-                    symbols,
-                    model,
-                } = FileParts::from(file);
-                let root_kind = kind_bits(Kind::Node(Node::SourceFile));
-                for at in self.view.visited(tree.elements, VisitScope::OwnOnly) {
-                    if self.elements.kind_at(tree.elements, at) != root_kind {
-                        continue;
-                    }
-                    match self.shapes.prepare(&tree, model, symbols) {
-                        Some(index) => {
-                            for expression in self.elements.positions(tree.elements) {
-                                if is_token(&tree, expression) != Leaf::Node || expression == at {
-                                    continue;
-                                }
-                                let ShapeClass::Class(shape) =
-                                    self.classes.shape_class_at(&index, expression)
-                                else {
-                                    continue;
-                                };
-                                rows.write(ExpressionShapeRow {
-                                    id: self.cells.node_id(tree.file, expression),
-                                    shape: self.cells.node_id(tree.file, shape),
-                                    file: tree.file,
-                                    span: ByteSpan {
-                                        start: start(&tree, expression),
-                                        end: end(&tree, expression),
-                                    },
-                                });
+    ryo_language::fills! {
+        method ExpressionShapeItem, self, kit = &self.instruments;
+        fn fill(
+            file: &mut Self::File<'_>,
+            _words: &mut Dictionary<I>,
+            rows: &mut impl Rows<ExpressionShapeRow>,
+        ) {
+            let FileParts {
+                tree,
+                symbols,
+                model,
+            } = FileParts::from(file);
+            let root_kind = kind_bits(Kind::Node(Node::SourceFile));
+            for at in self.view.visited(tree.elements, VisitScope::OwnOnly) {
+                if self.elements.kind_at(tree.elements, at) != root_kind {
+                    continue;
+                }
+                match self.shapes.prepare(&tree, model, symbols) {
+                    Some(index) => {
+                        for expression in self.elements.positions(tree.elements) {
+                            if is_token(&tree, expression) != Leaf::Node || expression == at {
+                                continue;
                             }
+                            let ShapeClass::Class(shape) =
+                                self.classes.shape_class_at(&index, expression)
+                            else {
+                                continue;
+                            };
+                            rows.write(ExpressionShapeRow {
+                                id: self.cells.node_id(tree.file, expression),
+                                shape: self.cells.node_id(tree.file, shape),
+                                file: tree.file,
+                                span: ByteSpan {
+                                    start: start(&tree, expression),
+                                    end: end(&tree, expression),
+                                },
+                            });
                         }
-                        None => {
-                            rows.partial(ReportText::from(SHAPES_INCOMPLETE), Missing::Any);
-                        }
+                    }
+                    None => {
+                        rows.partial(ReportText::from(SHAPES_INCOMPLETE), Missing::Any);
                     }
                 }
-            },
-        );
+            }
+        }
     }
 }
