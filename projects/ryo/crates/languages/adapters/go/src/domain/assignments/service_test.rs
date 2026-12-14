@@ -90,10 +90,10 @@ fn check(service: &impl AssignmentsServicePort) {
     let tree = walked(&table, source);
     let node = |kind, index| position(&tree, Kind::Node(kind), index);
     let statement = node(Node::AssignStmt, 0);
-    let operator = Operator {
+    let expected_operator = Some(Operator {
         at: position(&tree, Kind::Token(Token::Define), 0),
         token: Token::Define,
-    };
+    });
     let x = node(Node::Ident, 2);
     let y = node(Node::Ident, 3);
     let number = node(Node::BasicLit, 0);
@@ -116,7 +116,7 @@ fn check(service: &impl AssignmentsServicePort) {
         file: tree.file,
         span: span_of(&tree, end),
     };
-    assert_eq!(service.operator(&tree, statement), Some(operator));
+    assert_eq!(service.operator(&tree, statement), expected_operator);
     assert_eq!(service.left(&tree, statement).collect::<Vec<_>>(), [x, y]);
     assert_eq!(
         service.right(&tree, statement).collect::<Vec<_>>(),
