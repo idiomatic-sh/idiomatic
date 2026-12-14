@@ -24,7 +24,7 @@ impl Default for WriterFamily {
 pub(crate) const UNBOUNDED: VisibleSlots = VisibleSlots(1 << 32);
 
 /// Allocate an empty write-once leaf for this continuation.
-pub(crate) fn new_page(writer: WriterFamily) -> HashPage {
+fn new_page(writer: WriterFamily) -> HashPage {
     HashPage {
         writer,
         words: std::array::from_fn(|_| OnceLock::new()),
@@ -34,7 +34,7 @@ pub(crate) fn new_page(writer: WriterFamily) -> HashPage {
     }
 }
 /// Publish an unbounded edge over a newly owned page.
-pub(crate) fn bound_node(node: PageNode) -> MembershipEdge {
+fn bound_node(node: PageNode) -> MembershipEdge {
     MembershipEdge {
         ceiling: UNBOUNDED,
         node: Some(Arc::new(node)),
@@ -187,7 +187,7 @@ pub(crate) fn add_to_page(
 }
 
 /// Initialize a full-hash collision group from a page's original ordinary insertion order.
-pub(crate) fn collision_node(first: HashedSlot, rest: &[HashedSlot]) -> MembershipEdge {
+fn collision_node(first: HashedSlot, rest: &[HashedSlot]) -> MembershipEdge {
     let first_id = Arc::new(CollisionId {
         id: first.id,
         older: None,
@@ -228,7 +228,7 @@ pub(crate) fn visible_ids(
 
 /// Extend a same-hash chain, or build one radix level around its shared, visible prefix.
 /// The ordinary writer descends this level when adding a different full hash.
-pub(crate) fn extend_collision(
+fn extend_collision(
     hash: SpellingHash,
     head: &Arc<CollisionId>,
     ceiling: VisibleSlots,
@@ -351,7 +351,7 @@ fn publish_history(
 }
 
 /// spelling buffers and shares the older, disjoint ranges with the previous snapshot.
-pub(crate) fn pack_segment_group(
+fn pack_segment_group(
     prior: &FragmentHistory,
     part: &Arc<SymbolSlots>,
     count: PendingCount,
