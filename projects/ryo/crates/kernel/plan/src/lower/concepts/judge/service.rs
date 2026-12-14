@@ -8,7 +8,7 @@ use crate::lower::constants::{
     POINT_PASS_AXES, POINT_PASS_COUNTS, POINT_PASS_SEMIJOINS, POINT_PASS_USES, POINT_TYPING,
     PlanCount, PlanOutcome, PlanPoint,
 };
-use crate::lower::schema::SyntheticQuery;
+use crate::lower::schema::BuiltinRule;
 use crate::lower::types::{
     DeclaredShape, PackPrograms, PackRule, RuleContext, RuleId, RuleRole, WrittenText,
 };
@@ -40,7 +40,7 @@ impl<I: Instruments> QueryPacks<I> {
         self.instruments.measure(
             concat!(module_path!(), stringify!(::build_judge_pack)).into(),
             || {
-                let rule_id = RuleId::from(SyntheticQuery);
+                let rule_id = RuleId::from(BuiltinRule::Query);
                 let mut params = BTreeMap::new();
                 for param in &query.parameters {
                     drop(params.insert(param.name.clone(), placeholder_value(param.kind)));
