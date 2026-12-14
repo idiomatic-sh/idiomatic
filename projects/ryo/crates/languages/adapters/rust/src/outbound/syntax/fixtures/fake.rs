@@ -17,7 +17,7 @@ impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake {
 /// Script and destination for one file.
 pub(crate) struct SyntaxFakeReader<'a, 'tree, I> {
     /// Available scripted inputs.
-    worker: &'a SyntaxFake,
+    worker: Option<&'a SyntaxFake>,
     /// Target supplied by the engine.
     writer: &'a mut FileTreeWriter<'tree, I>,
     /// Token positions for subsequent field classification.
@@ -39,7 +39,7 @@ impl<'a, 'tree, I>
         ),
     ) -> Self {
         Self {
-            worker,
+            worker: Some(worker),
             writer,
             scratch,
         }
@@ -48,9 +48,9 @@ impl<'a, 'tree, I>
 
 impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
+        let worker = self.worker.take().ok_or(WalkError::Unsupported)?;
         let text: &[u8] = request.source.into();
-        let tree = self
-            .worker
+        let tree = worker
             .0
             .iter()
             .find(|piece| text_of(piece).as_bytes() == text)

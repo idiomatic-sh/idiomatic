@@ -293,6 +293,7 @@ fn probe_error_closes_span() -> &'static str {
 fn probe_demand_columns() -> Result<&'static str, WalkError> {
     for point in [
         "rust.walk.syntax",
+        "rust.walk.tree",
         "ryo_rust::domain::fields::service::FieldClassifier.classify",
         "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::adapter::SyntaxRaApSyntaxAdapter.read",
         "ryo_rust::inbound::use_cases::walk::readers::fills::service::function",
@@ -311,6 +312,10 @@ fn probe_demand_columns() -> Result<&'static str, WalkError> {
         )?;
         assert_eq!(kit.enters.load(Ordering::Relaxed), 1, "enter {point}");
         assert_eq!(kit.leaves.load(Ordering::Relaxed), 1, "leave {point}");
+        if point == "rust.walk.tree" {
+            // The function fixture has six nodes and eight tokens.
+            assert_eq!(kit.elements.load(Ordering::Relaxed), 14);
+        }
         assert_eq!(classify_fill(&summary), "asked,4,1");
     }
     Ok("asked,4,1")
@@ -770,7 +775,7 @@ fn verify_rust_declared_columns(
 
 fn check_source_words_declared_columns() {
     use crate::fixtures::contract::QuietKit;
-    use ryo_language::{SourceWords, WordRequest};
+    use ryo_language::{NameText, SourceWords, WordForm, WordRequest};
 
     let linked = crate::fixtures::contracts::linked().expect("link rust");
     let SourceWords::Declared {
@@ -781,6 +786,12 @@ fn check_source_words_declared_columns() {
         panic!("Rust must declare SourceWords::Declared");
     };
     assert!(!columns.is_empty(), "Rust must declare source-word columns");
+    let mut forms = [WordForm::NotIdentifier, WordForm::Identifier];
+    identifier(
+        &[NameText::from("holder"), NameText::from("fn")],
+        &mut forms,
+    );
+    assert_eq!(forms, [WordForm::Identifier, WordForm::NotIdentifier]);
 
     let source = concat!(
         "use std::collections::HashMap as Map;\n",

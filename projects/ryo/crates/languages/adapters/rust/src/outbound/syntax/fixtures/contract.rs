@@ -10,8 +10,18 @@ use crate::fixtures::contract::QuietKit;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 use ryo_language::{
     ByteSlice, Count, FileTree, Instruments, Position, PropertyId, PropertyText, TreeRead as _,
-    TreeText as _, WalkRequest,
+    TreeText as _, WalkError, WalkRequest,
 };
+
+/// One ordinary Rust source request for the parser.
+fn request(source: &[u8]) -> WalkRequest<'_> {
+    WalkRequest {
+        path: ryo_language::SourcePath::from("sample.rs"),
+        file: ryo_language::FileId::from(0_u32),
+        source: ByteSlice::from(source),
+        fields: ryo_language::FieldRequest::Wanted,
+    }
+}
 
 /// Bind the same writer and parser storage as a worker visit.
 pub(crate) fn parsed<I, S>(adapter: &S, kit: I, source: &[u8]) -> (FileTree<I>, ParserScratch)
@@ -23,12 +33,7 @@ where
     let mut scratch = ParserScratch::default();
     {
         let mut writer = ryo_language::writer(&mut tree, Count::from(kinds().count()));
-        let request = WalkRequest {
-            path: ryo_language::SourcePath::from("sample.rs"),
-            file: ryo_language::FileId::from(0_u32),
-            source: ByteSlice::from(source),
-            fields: ryo_language::FieldRequest::Wanted,
-        };
+        let request = request(source);
         let result = S::Reader::from((adapter, &mut writer, &mut scratch)).read(&request);
         assert_eq!(result, Ok(()));
         let built = ryo_language::finished(&mut writer);
@@ -200,7 +205,12 @@ pub(crate) fn made_by(
     source: &str,
 ) -> Vec<Made> {
     let (tree, scratch) = parsed(adapter, QuietKit, source.as_bytes());
-    positions(&tree)
+    observed(&tree, &scratch, source)
+}
+
+/// Decode each written element and check the bitset used by field classification.
+fn observed(tree: &FileTree<QuietKit>, scratch: &ParserScratch, source: &str) -> Vec<Made> {
+    positions(tree)
         .map(|at| {
             let span = tree.span_of(at);
             let start = usize::try_from(u32::from(span.start)).expect("small sample");
@@ -237,6 +247,33 @@ pub(crate) fn made_by(
         .collect()
 }
 
+/// A binding writes exactly one file. Fresh bindings reuse the same worker and buffers.
+fn check_reuse<S>(adapter: &S)
+where
+    S: SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
+{
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut scratch = ParserScratch::default();
+    for case in CASES.iter().rev() {
+        let (text, _) = (case.input)();
+        let Expect::Value(expected) = case.expect else {
+            panic!("expected a successful syntax case")
+        };
+        let mut writer = ryo_language::writer(&mut tree, Count::from(kinds().count()));
+        {
+            let mut bound = S::Reader::from((adapter, &mut writer, &mut scratch));
+            assert_eq!(bound.read(&request(text.as_bytes())), Ok(()));
+            assert_eq!(
+                bound.read(&request(b"fn main() {}")),
+                Err(WalkError::Unsupported)
+            );
+        }
+        let built = ryo_language::finished(&mut writer);
+        assert_eq!(usize::from(scratch.written), expected.len());
+        assert_eq!(observed(built, &scratch, text), expected);
+    }
+}
+
 /// Runs the syntax port contract against an adapter constructed by `make`.
 pub(crate) fn check<A>(make: impl Fn(OpaqueMacros<'static>) -> A)
 where
@@ -252,6 +289,7 @@ where
         let built = made_by(&adapter, source);
         Ok(&*Box::leak(built.into_boxed_slice()))
     });
+    check_reuse(&make(OpaqueMacros(&CALLED)));
 }
 
 #[cfg(test)]

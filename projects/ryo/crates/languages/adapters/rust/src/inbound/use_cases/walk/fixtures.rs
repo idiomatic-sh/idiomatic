@@ -41,6 +41,8 @@ pub(crate) struct CountingKit {
     pub(crate) point: Option<PointName>,
     /// Count of `enter` calls recorded.
     pub(crate) enters: Arc<AtomicUsize>,
+    /// Total number of elements reported at the selected point.
+    pub(crate) elements: Arc<AtomicUsize>,
     /// Count of `leave` calls recorded.
     pub(crate) leaves: Arc<AtomicUsize>,
 }
@@ -55,9 +57,15 @@ impl Instruments for CountingKit {
         point
     }
 
-    fn leave(&self, start: Self::Start, _counts: &[MeasurementCount]) {
+    fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {
         if self.point.is_none_or(|selected| selected == start) {
             let _prev = self.leaves.fetch_add(1, Ordering::Relaxed);
+            for count in counts {
+                if <&str>::from(count.name) == "elements" {
+                    let amount = usize::try_from(u64::from(count.value)).expect("small fixture");
+                    let _prior = self.elements.fetch_add(amount, Ordering::Relaxed);
+                }
+            }
         }
     }
 

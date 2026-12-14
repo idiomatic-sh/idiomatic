@@ -581,6 +581,11 @@ where
             provider.ports.instruments.leave(start, &[]);
             built
         };
+        debug_assert_eq!(
+            finished_tree.element_count(),
+            scratch.parser.written,
+            "the measured Rust element count must include every written node and token"
+        );
         provider.ports.model.clear(&mut scratch.model);
         let mut file = WalkFile {
             ports: &provider.ports,

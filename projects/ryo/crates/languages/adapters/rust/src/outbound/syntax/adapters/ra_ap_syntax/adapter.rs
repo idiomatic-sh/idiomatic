@@ -81,7 +81,7 @@ impl<'a, 'tree, I>
     ) -> Self {
         scratch.token_bits.clear();
         Self {
-            worker,
+            worker: Some(worker),
             writer,
             scratch,
             host: None,
@@ -93,7 +93,8 @@ impl<'a, 'tree, I>
 
 impl<I: Instruments> SyntaxReadServicePort for SyntaxRaApSyntaxReader<'_, '_, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
-        let worker = self.worker;
+        // A second file needs a fresh writer. Reusing this binding would append a second root.
+        let worker = self.worker.take().ok_or(WalkError::Unsupported)?;
         let mark = worker
             .passes
             .instruments
@@ -141,7 +142,7 @@ impl<I: Instruments> SyntaxReadServicePort for SyntaxRaApSyntaxReader<'_, '_, I>
 /// without building an intermediate syntax tape or eager `Elements` table.
 pub(super) struct SyntaxRaApSyntaxReader<'a, 'b, I> {
     /// Parser configured by the composition root.
-    worker: &'a SyntaxRaApSyntaxAdapter<I>,
+    worker: Option<&'a SyntaxRaApSyntaxAdapter<I>>,
     /// Target file tree writer.
     writer: &'a mut FileTreeWriter<'b, I>,
     /// Reusable scratch and token positions for the current file.
