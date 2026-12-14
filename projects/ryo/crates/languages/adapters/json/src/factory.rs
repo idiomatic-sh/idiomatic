@@ -39,16 +39,14 @@ where
 pub(crate) fn build_readers<I>(
     instruments: I,
     view: impl FileViewServicePort<I>,
+    decoded: impl ryo_language::Decoded + Clone + Send + Sync + 'static,
 ) -> impl fills::interface::RelationReadersServicePort<I>
 where
     I: Instruments,
 {
     use crate::domain::relations::collections::relations;
-    let values = crate::domain::walked_values::factory::new(
-        instruments.clone(),
-        view.clone(),
-        ryo_language::DecodedService,
-    );
+    let values =
+        crate::domain::walked_values::factory::new(instruments.clone(), view.clone(), decoded);
     fills::interface::Readers {
         comment: relations::comment::factory::new(
             instruments.clone(),
@@ -85,7 +83,11 @@ where
 {
     let views =
         crate::domain::file_view::factory::new(instruments.clone(), ryo_language::CellsService);
-    let readers = build_readers(instruments.clone(), views.clone());
+    let readers = build_readers(
+        instruments.clone(),
+        views.clone(),
+        ryo_language::DecodedService,
+    );
     let fills = fills::factory::new(instruments.clone(), readers);
     let syntax = build_syntax(instruments.clone(), views.clone());
     let model = crate::domain::model::service::ModelService::new(instruments.clone());

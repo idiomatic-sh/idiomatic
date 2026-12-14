@@ -16,7 +16,7 @@ pub(crate) struct ElementText<'f>(pub(crate) &'f str);
 pub(crate) struct DecodedString<'f>(pub(crate) &'f str);
 
 /// Reusable contiguous UTF-8 buffer storing decoded token strings for one walked file.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct DecodedStringArena(pub(crate) String);
 
 /// Start and end byte offsets identifying a decoded token span.
@@ -40,7 +40,7 @@ pub(crate) struct TextSliceBounds {
 /// What the library decoded of the tokens of the file in hand, by where each token is. It is kept
 /// beside the file tree, which holds every token as it is written, so the text the engine reads of
 /// a token is what the file says and what the library decoded is what a filler asks for.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Decodings {
     /// Where each decoded token's text is in `text`, by the token's first and last byte.
     pub(crate) places: HashMap<ByteBounds, TextSliceBounds>,

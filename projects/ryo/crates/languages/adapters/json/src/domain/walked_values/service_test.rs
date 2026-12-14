@@ -127,18 +127,18 @@ fn subject((token_kind, raw): Input) -> Value {
 /// Ordinal checks for an object and a number inside the same array.
 #[derive(Debug)]
 struct Ordinals {
-    object: Position,
-    number: Position,
+    object: (Position, i64),
+    number: (Position, i64),
 }
-impl PartialEq<Ordinals> for crate::domain::file_view::types::ModelledFile<'_, QuietKit> {
+impl<I> PartialEq<Ordinals> for crate::domain::file_view::types::ModelledFile<'_, I> {
     fn eq(&self, other: &Ordinals) -> bool {
         let place = |at: Position| {
             self.model
                 .places
                 .get(usize::try_from(u32::from(at)).expect("small fixture"))
         };
-        place(other.object) == Some(&ryo_language::Integer::from(1_i64))
-            && place(other.number) == Some(&ryo_language::Integer::from(4_i64))
+        place(other.object.0) == Some(&ryo_language::Integer::from(other.object.1))
+            && place(other.number.0) == Some(&ryo_language::Integer::from(other.number.1))
     }
 }
 
@@ -219,8 +219,8 @@ fn check(service: &impl WalkedValuesServicePort<QuietKit>) {
     assert_eq!(
         service.modelled(&mut file),
         Ordinals {
-            object: nested,
-            number: float
+            object: (nested, 1),
+            number: (float, 4)
         }
     );
     let result = service.modelled(&mut file);
@@ -234,6 +234,7 @@ fn check(service: &impl WalkedValuesServicePort<QuietKit>) {
 
 #[test]
 fn succeeds() {
+    measured_places();
     uses_the_selected_decoder();
     check(&super::factory::new(
         QuietKit,
@@ -289,4 +290,61 @@ fn uses_the_selected_decoder() {
         decoder.clone(),
     ));
     assert_eq!(decoder.0.load(std::sync::atomic::Ordering::Relaxed), 1);
+}
+
+/// The only collaborator using the worker clock is the ordinal service.
+fn measured_places() {
+    use crate::domain::file_view::types::{JsonScratch, Modelled};
+    use crate::domain::syntax::types::Dialect;
+    use crate::outbound::syntax::types::SyntaxSource;
+    use ryo_language::TreeRead as _;
+    let point =
+        ryo_replay::PointProbe::new("ryo_json::domain::walked_values::service::FileViews.places");
+    let view = crate::domain::file_view::factory::new(point.storage(), ryo_language::CellsService);
+    let service = super::factory::new(point.worker(), view.clone(), ryo_language::DecodedService);
+    let parser = crate::factory::build_syntax(point.storage(), view.clone());
+    let mut tree =
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(point.storage()));
+    let mut scratch = JsonScratch::default();
+    for (source, ordinal) in [
+        (b"[1,2]".as_slice(), 1_i64),
+        (b"[true,3,4]".as_slice(), 2_i64),
+    ] {
+        let mut sink = writer(&mut tree, Count::from(19_usize));
+        parser.read(
+            SyntaxSource(source),
+            Dialect::Strict,
+            &mut scratch.decodings,
+            &mut scratch.open,
+            &mut sink,
+        );
+        let request = ryo_language::WalkRequest {
+            source: ByteSlice::from(source),
+            file: FileId::from(1_u32),
+            path: ryo_language::SourcePath::from("array.json"),
+            fields: ryo_language::FieldRequest::Wanted,
+        };
+        let mut file = view.open(&mut sink, &request, &mut scratch);
+        let number = *file
+            .syntax
+            .table
+            .ids_of_kind(kind_bits(Kind::Token(Token::Number)))
+            .last()
+            .expect("last number");
+        assert_eq!(file.modelled, Modelled::Waiting);
+        point
+            .verify_once(|| {
+                let first = service.modelled(&mut file);
+                assert_eq!(
+                    service.place(first.model, number),
+                    ryo_language::Integer::from(ordinal)
+                );
+                let second = service.modelled(&mut file);
+                assert_eq!(
+                    service.place(second.model, number),
+                    ryo_language::Integer::from(ordinal)
+                );
+            })
+            .expect("one ordinal pass per file on the selected worker");
+    }
 }

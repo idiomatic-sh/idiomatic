@@ -5,13 +5,16 @@
 use super::fixtures::projection::{bare, differences, dumped, onto, ours};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{Decodings, OpenConstruct};
+use crate::domain::file_view::types::{
+    DecodedString, Decodings, ElementText, JsonFile, JsonScratch, JsonSyntax, OpenConstruct,
+};
 use crate::domain::syntax::service::{kind_name, kind_of};
 use crate::domain::syntax::types::{Dialect, Kind};
 use crate::fixtures::contracts::syntax;
 use crate::outbound::syntax::fixtures::contract::{check, elements_of};
 use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
+use ryo_language::{ByteSpan, Dictionary, NodeId, Offset, Symbol};
 use ryo_language::{
     Connection as _, ConnectionService, Count, FileId, FileTree, FrozenDictionary, Lookup as _,
     Missing, Position, ReportText, Rows, SourcePath, SyntaxErrorRow, TextId, TreeRead as _,
@@ -368,6 +371,105 @@ fn check_source_reader() {
 #[test]
 fn succeeds() {
     check_source_reader();
+    check_recording_view();
     check(&syntax());
     run(CASES, Word::Succeeds, subject);
+}
+
+/// A worker view that also traces the parser's decoded byte ranges and spellings.
+#[derive(Clone)]
+struct ObservedView<V> {
+    inner: V,
+    records: std::sync::Arc<std::sync::Mutex<Vec<(u32, u32, String)>>>,
+}
+
+impl<I, V> crate::domain::file_view::interface::FileViewServicePort<I> for ObservedView<V>
+where
+    I: ryo_language::Instruments,
+    V: crate::domain::file_view::interface::FileViewServicePort<I>,
+{
+    fn kind(&self, syntax: &JsonSyntax<'_, I>, at: Position) -> Kind {
+        self.inner.kind(syntax, at)
+    }
+    fn children<'f>(&self, syntax: &JsonSyntax<'f, I>, at: Position) -> &'f [Position] {
+        self.inner.children(syntax, at)
+    }
+    fn parent(&self, syntax: &JsonSyntax<'_, I>, at: Position) -> Position {
+        self.inner.parent(syntax, at)
+    }
+    fn between<'f>(
+        &self,
+        syntax: &JsonSyntax<'f, I>,
+        start: Offset,
+        end: Offset,
+    ) -> ElementText<'f> {
+        self.inner.between(syntax, start, end)
+    }
+    fn written<'f>(&self, syntax: &JsonSyntax<'f, I>, at: Position) -> ElementText<'f> {
+        self.inner.written(syntax, at)
+    }
+    fn decoded<'f>(&self, syntax: &JsonSyntax<'f, I>, at: Position) -> Option<DecodedString<'f>> {
+        self.inner.decoded(syntax, at)
+    }
+    fn span_at(&self, syntax: &JsonSyntax<'_, I>, at: Position) -> ByteSpan {
+        self.inner.span_at(syntax, at)
+    }
+    fn node_cell(&self, syntax: &JsonSyntax<'_, I>, at: Position) -> NodeId {
+        self.inner.node_cell(syntax, at)
+    }
+    fn word(&self, words: &mut Dictionary<I>, text: ElementText<'_>) -> Symbol {
+        self.inner.word(words, text)
+    }
+    fn record(
+        &self,
+        decodings: &mut Decodings,
+        start: Offset,
+        end: Offset,
+        text: DecodedString<'_>,
+    ) {
+        self.records.lock().expect("token log").push((
+            u32::from(start),
+            u32::from(end),
+            text.0.to_owned(),
+        ));
+        self.inner.record(decodings, start, end, text);
+    }
+    fn open<'f>(
+        &self,
+        writer: &'f mut ryo_language::FileTreeWriter<'_, I>,
+        request: &ryo_language::WalkRequest<'f>,
+        scratch: &'f mut JsonScratch,
+    ) -> JsonFile<'f, I> {
+        self.inner.open(writer, request, scratch)
+    }
+}
+
+/// Run the same parser with a traceable view, checking decoded input and unmodified output.
+fn check_recording_view() {
+    let kit = crate::fixtures::contract::QuietKit;
+    let source = r#"{"k":"a\nb","n":7}"#;
+    let view = crate::domain::file_view::factory::new(kit, ryo_language::CellsService);
+    let plain = super::factory::new(kit, view.clone(), ryo_language::TreesService);
+    let expected = elements_of(kit, &plain, source, Dialect::Strict);
+    let records = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let observed = super::factory::new(
+        kit,
+        ObservedView {
+            inner: view,
+            records: std::sync::Arc::clone(&records),
+        },
+        ryo_language::TreesService,
+    );
+    assert_eq!(
+        elements_of(kit, &observed, source, Dialect::Strict),
+        expected
+    );
+    assert_eq!(
+        *records.lock().expect("token log"),
+        [
+            (1, 4, "k".to_owned()),
+            (5, 11, "a\nb".to_owned()),
+            (12, 15, "n".to_owned())
+        ]
+    );
 }

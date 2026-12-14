@@ -36,17 +36,15 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-impl PartialEq for Decodings {
-    fn eq(&self, other: &Self) -> bool {
-        self.text.0 == other.text.0 && self.places == other.places
-    }
-}
-
 /// Expected file data immediately after committing a single token.
 #[derive(Debug)]
 struct Opened<'a> {
     source: &'a [u8],
     file: FileId,
+    count: usize,
+    modelled: Modelled,
+    places: &'a [ryo_language::Integer],
+    decodings: &'a Decodings,
 }
 
 impl<I: ryo_language::Instruments> PartialEq<Opened<'_>> for JsonFile<'_, I> {
@@ -54,10 +52,10 @@ impl<I: ryo_language::Instruments> PartialEq<Opened<'_>> for JsonFile<'_, I> {
         use ryo_language::TreeRead as _;
         self.syntax.file == other.file
             && <&[u8]>::from(self.syntax.text) == other.source
-            && usize::from(self.syntax.table.element_count()) == 2
-            && self.modelled == Modelled::Waiting
-            && self.model.places.is_empty()
-            && self.syntax.decodings.text.0 == "a\nb"
+            && usize::from(self.syntax.table.element_count()) == other.count
+            && self.modelled == other.modelled
+            && self.model.places == other.places
+            && self.syntax.decodings == other.decodings
     }
 }
 
@@ -111,7 +109,11 @@ where
         service.open(&mut sink, &request, &mut scratch),
         Opened {
             source: raw.as_bytes(),
-            file: FileId::from(2_u32)
+            file: FileId::from(2_u32),
+            count: 2,
+            modelled: Modelled::Waiting,
+            places: &[],
+            decodings: &expected,
         }
     );
     let syntax = &JsonSyntax {
