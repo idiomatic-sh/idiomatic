@@ -243,6 +243,13 @@ impl ProjectUseCase for NoProject {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
+    fn receipt<'a>(
+        &'a self,
+        observed: &'a crate::ObservedEntries,
+    ) -> &'a [crate::EntryObservation] {
+        observed.as_slice()
+    }
+
     fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {
         PerFileHandle::Unsupported
     }

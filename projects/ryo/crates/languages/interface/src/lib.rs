@@ -42,8 +42,7 @@ pub use author::concepts::names::types::NameStart;
 pub use author::concepts::notes::interface::Notes;
 pub use author::concepts::notes::service::NotesService;
 pub use author::concepts::notes::types::Noted;
-pub use author::concepts::project_context::interface::ProjectContext;
-pub use author::concepts::project_context::service::ProjectContextService;
+pub use author::concepts::project_context::interface::ProjectContextServicePort;
 pub use author::concepts::shapes::interface::Shapes;
 pub use author::concepts::shapes::service::{ShapePreparationService, ShapesService};
 pub use author::concepts::shapes::types::{
@@ -62,9 +61,9 @@ pub use author::errors::FixedNamesError;
 pub use author::types::{
     ByteSlice, Bytes, CheckedNames, DependencyFingerprint, EntryObservation, FilePath, FixedNames,
     FixedWord, GivenProjectInventory, ManifestName, NameNote, ObservedEntries, ObservedEntryState,
-    PrimaryFileRole, ProjectDependency, ProjectDependencyState, ProjectEntries,
-    ProjectInventoryCompleteness, ProjectSearchScope, Repository, RootPath, SourcePath,
-    ToolMessage, Why,
+    PrimaryFileRole, ProjectDependencies, ProjectDependency, ProjectDependencyState,
+    ProjectEntries, ProjectInventoryCompleteness, ProjectSearchScope, Repository, RootPath,
+    SourcePath, ToolMessage, Why,
 };
 
 pub use connection::concepts::declared::types as declared;

@@ -106,6 +106,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
     let registered = LanguageRegistry::new(
         kit.clone(),
         ryo_language::author::concepts::files::factory::new,
+        ryo_language::author::concepts::project_context::factory::new,
     )
     .connect()
     .expect("all nine languages link");

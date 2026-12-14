@@ -6,10 +6,7 @@ use super::interface::LanguagePort;
 use super::types::{
     FileNote, LanguageNumber, ManifestReading, ProjectAnswer, ProjectToRead, RefusedManifest,
 };
-use crate::author::concepts::project_context::interface::ProjectContext as _;
-use crate::author::concepts::project_context::service::{
-    CandidateInventory, ProjectContextService,
-};
+use crate::author::concepts::project_context::CandidateInventory;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     ByteSlice, FilePath, ProjectDependency, ProjectDependencyState, ProjectEntries, ToolMessage,
@@ -151,9 +148,7 @@ fn run_project(
                 });
             }
         };
-        if resolved.observed_entries.as_slice()
-            != ProjectContextService.entries(request.observed_entries)
-        {
+        if resolved.observed_entries.as_slice() != request.observed_entries.as_slice() {
             return Err(LanguageError::Manifest {
                 reason: ToolMessage::from(OBSERVATION_RECEIPT_DIFFERS.to_owned()),
             });
@@ -192,7 +187,7 @@ fn run_project(
         refused,
         unlisted,
         consulted,
-        observed_entries: ProjectContextService.receipt(project.observed_entries),
+        observed_entries: project.observed_entries.as_slice().to_vec(),
     })
 }
 

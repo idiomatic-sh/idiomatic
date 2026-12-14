@@ -108,6 +108,10 @@ impl ProjectUseCase for MockProjectUseCase {
     type Derived = Vec<MemberPair>;
     type PerFile = crate::NoPerFileProject;
 
+    fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [crate::EntryObservation] {
+        observed.as_slice()
+    }
+
     fn per_file(&self) -> crate::PerFileHandle<'_, Self::PerFile> {
         crate::PerFileHandle::Unsupported
     }
@@ -172,6 +176,10 @@ impl ProjectUseCase for MockProjectUseCase {
 impl ProjectUseCase for PerFileMockProjectUseCase {
     type Derived = Vec<MemberPair>;
     type PerFile = Self;
+
+    fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [crate::EntryObservation] {
+        observed.as_slice()
+    }
 
     fn per_file(&self) -> crate::PerFileHandle<'_, Self::PerFile> {
         crate::PerFileHandle::Supported(self)

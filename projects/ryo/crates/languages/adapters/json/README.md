@@ -21,11 +21,14 @@ impl Instruments for Quiet {
 
 fn main() -> Result<(), FixedNamesError> {
     let kit = Quiet;
-    let files = ryo_language::author::concepts::files::factory::new(kit.clone());
+    let dependencies = ryo_language::ProjectDependencies {
+        files: ryo_language::author::concepts::files::factory::new(kit.clone()),
+        context: ryo_language::author::concepts::project_context::factory::new(kit.clone()),
+    };
     let dictionaries = ryo_language::DictionaryFactory::new(kit.clone());
     let provider = ryo_json::factory::new(
         kit,
-        files,
+        dependencies,
         dictionaries,
         &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
     )?;

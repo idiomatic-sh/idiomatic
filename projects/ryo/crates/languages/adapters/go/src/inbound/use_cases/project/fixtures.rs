@@ -13,7 +13,14 @@ pub(super) fn fake_project()
 -> impl ProjectUseCase<Derived = Linked, PerFile = ryo_language::NoPerFileProject> {
     super::factory::new(
         crate::fixtures::contract::QuietKit,
-        ryo_language::author::concepts::files::factory::new(crate::fixtures::contract::QuietKit),
+        ryo_language::ProjectDependencies {
+            files: ryo_language::author::concepts::files::factory::new(
+                crate::fixtures::contract::QuietKit,
+            ),
+            context: ryo_language::author::concepts::project_context::factory::new(
+                crate::fixtures::contract::QuietKit,
+            ),
+        },
         crate::domain::manifests::service::ManifestsService::new(
             crate::fixtures::contract::QuietKit,
         ),

@@ -148,16 +148,18 @@ where
 }
 
 /// Builds the concrete Go project reader wired with its manifest reader and notes codec.
-pub(crate) fn build_project<I>(
+pub(crate) fn build_project<I, F, C>(
     instruments: I,
-    files: impl ryo_language::Files + Send + Sync + 'static,
+    dependencies: ryo_language::ProjectDependencies<F, C>,
 ) -> impl ProjectUseCase<Derived = Linked, PerFile = ryo_language::NoPerFileProject>
 where
     I: Instruments,
+    F: ryo_language::Files + Send + Sync + 'static,
+    C: ryo_language::ProjectContextServicePort + Send + Sync + 'static,
 {
     crate::inbound::use_cases::project::factory::new(
         instruments.clone(),
-        files,
+        dependencies,
         crate::domain::manifests::service::ManifestsService::new(instruments.clone()),
         LinksService.resolver(instruments.clone()),
         ModulesService.assembler(instruments.clone()),
@@ -171,15 +173,16 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if Go's fixed vocabulary contains an empty or duplicate entry.
-pub fn new<I, D, R>(
+pub fn new<I, F, C, R>(
     instruments: I,
-    dependencies: D,
+    dependencies: ryo_language::ProjectDependencies<F, C>,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     registrar: &mut R,
 ) -> Result<R::Registered, ryo_language::FixedNamesError>
 where
     I: Instruments,
-    D: ryo_language::Files + Send + Sync + 'static,
+    F: ryo_language::Files + Send + Sync + 'static,
+    C: ryo_language::ProjectContextServicePort + Send + Sync + 'static,
     R: ryo_language::LanguageRegistration<I>,
 {
     let walk = build_walk(

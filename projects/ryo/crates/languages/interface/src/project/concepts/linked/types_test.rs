@@ -16,6 +16,13 @@ struct EmptyProjectUseCase;
 impl ProjectUseCase for EmptyProjectUseCase {
     type Derived = ();
     type PerFile = NoPerFileProject;
+    fn receipt<'a>(
+        &'a self,
+        observed: &'a crate::ObservedEntries,
+    ) -> &'a [crate::EntryObservation] {
+        observed.as_slice()
+    }
+
     fn per_file(&self) -> crate::PerFileHandle<'_, Self::PerFile> {
         crate::PerFileHandle::Unsupported
     }

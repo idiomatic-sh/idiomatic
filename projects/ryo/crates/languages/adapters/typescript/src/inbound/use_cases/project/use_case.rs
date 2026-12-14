@@ -23,7 +23,7 @@ use crate::types::TypeScriptManifests;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
     AbsenceCause, FilePath, ManifestName, ManifestReader, NoPerFileProject, PrimaryFileRole,
-    ProjectContext, ProjectError, ProjectRequest, Resolved, SourcePath, Support, absent,
+    ProjectContextServicePort, ProjectError, ProjectRequest, Resolved, SourcePath, Support, absent,
     reads_manifests,
 };
 use ryo_language::{ManifestFile, NameText, Refused, ToolMessage};
@@ -110,7 +110,7 @@ where
     P: AssemblePackages + Send + Sync,
     C: ResolveCatalogs + Send + Sync,
     L: ResolveLinks + Send + Sync,
-    X: ProjectContext + Send + Sync,
+    X: ProjectContextServicePort + Send + Sync,
     F: ryo_language::Files + Send + Sync,
 {
     type Derived = Linked;
@@ -142,6 +142,13 @@ where
 
     fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
         ryo_language::ProjectEntrySource::Absent
+    }
+
+    fn receipt<'a>(
+        &'a self,
+        observed: &'a ryo_language::ObservedEntries,
+    ) -> &'a [ryo_language::EntryObservation] {
+        self.ports.context.receipt(observed)
     }
 
     fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<Linked>, ProjectError> {
@@ -215,7 +222,7 @@ where
             }
         };
         Ok(Resolved {
-            observed_entries: self.ports.context.receipt(request.observed_entries),
+            observed_entries: self.receipt(request.observed_entries).to_vec(),
             refused,
             unlisted: Vec::new(),
             consulted: Vec::new(),

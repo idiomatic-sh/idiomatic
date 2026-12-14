@@ -72,6 +72,7 @@ fn every_registered_walk_records_kind_names_inside_the_root_vocabulary_span() {
     let registered = LanguageRegistry::new(
         kit.clone(),
         ryo_language::author::concepts::files::factory::new,
+        ryo_language::author::concepts::project_context::factory::new,
     )
     .connect()
     .expect("link every registered walk");
@@ -103,6 +104,7 @@ fn the_walk_does_not_enter_the_directories_the_linked_languages_declare() {
     let registered = LanguageRegistry::new(
         kit.clone(),
         ryo_language::author::concepts::files::factory::new,
+        ryo_language::author::concepts::project_context::factory::new,
     )
     .connect()
     .expect("all nine languages link");
@@ -182,10 +184,13 @@ fn the_walk_does_not_enter_the_directories_the_linked_languages_declare() {
 /// The linked set declares the directories of the nine languages it links.
 #[test]
 fn the_linked_languages_declare_their_directories() {
-    let registered =
-        LanguageRegistry::new(Off, ryo_language::author::concepts::files::factory::new)
-            .connect()
-            .expect("all nine languages link");
+    let registered = LanguageRegistry::new(
+        Off,
+        ryo_language::author::concepts::files::factory::new,
+        ryo_language::author::concepts::project_context::factory::new,
+    )
+    .connect()
+    .expect("all nine languages link");
     assert_eq!(
         registered.languages.0.len(),
         9_usize,
@@ -234,10 +239,13 @@ fn all_registered_languages_report_complete_fills_on_clean_syntax() {
         WordRequest,
     };
 
-    let registered =
-        LanguageRegistry::new(Off, ryo_language::author::concepts::files::factory::new)
-            .connect()
-            .expect("all registered languages link");
+    let registered = LanguageRegistry::new(
+        Off,
+        ryo_language::author::concepts::files::factory::new,
+        ryo_language::author::concepts::project_context::factory::new,
+    )
+    .connect()
+    .expect("all registered languages link");
 
     for connection in &registered.languages.0 {
         let lang_name: &str = connection.name().as_ref();
@@ -282,10 +290,13 @@ fn source_locations_report_the_html_fragment_file() {
     let directory = tempfile::tempdir().expect("sample directory");
     std::fs::write(directory.path().join("sample.html"), "<p>sample</p>")
         .expect("write HTML sample");
-    let registered =
-        LanguageRegistry::new(Off, ryo_language::author::concepts::files::factory::new)
-            .connect()
-            .expect("registered walks");
+    let registered = LanguageRegistry::new(
+        Off,
+        ryo_language::author::concepts::files::factory::new,
+        ryo_language::author::concepts::project_context::factory::new,
+    )
+    .connect()
+    .expect("registered walks");
     let edge = Edge::new(
         RootPath::from(directory.path().to_string_lossy().into_owned()),
         WorkerCount::from(1_u32),
@@ -330,7 +341,11 @@ fn source_locations_report_the_html_fragment_file() {
 /// the bindings passed to `link!`. Matching metadata alone cannot establish that wiring.
 #[test]
 fn standalone_and_cli_agree_on_provider_order_and_selected_metadata_with_recording_off() {
-    let root = LanguageRegistry::new(Off, ryo_language::author::concepts::files::factory::new);
+    let root = LanguageRegistry::new(
+        Off,
+        ryo_language::author::concepts::files::factory::new,
+        ryo_language::author::concepts::project_context::factory::new,
+    );
     let direct = root.standalone_links().expect("standalone languages");
     let registry = root.connect().expect("CLI language registry");
     assert!(
@@ -385,12 +400,20 @@ impl ryo_language::Files for SelectedManifest {
 fn every_provider_uses_the_classifier_chosen_at_the_edge() {
     use ryo_language::{PrimaryFileRole, SourcePath};
 
-    let ordinary = LanguageRegistry::new(Off, ryo_language::author::concepts::files::factory::new)
-        .connect()
-        .expect("native classifiers");
-    let selected = LanguageRegistry::new(Off, |_| SelectedManifest)
-        .connect()
-        .expect("injected classifiers");
+    let ordinary = LanguageRegistry::new(
+        Off,
+        ryo_language::author::concepts::files::factory::new,
+        ryo_language::author::concepts::project_context::factory::new,
+    )
+    .connect()
+    .expect("native classifiers");
+    let selected = LanguageRegistry::new(
+        Off,
+        |_| SelectedManifest,
+        ryo_language::author::concepts::project_context::factory::new,
+    )
+    .connect()
+    .expect("injected classifiers");
     assert!(!ordinary.languages.0.is_empty());
     assert_eq!(ordinary.languages.0.len(), selected.languages.0.len());
     for (native, custom) in ordinary.languages.0.iter().zip(&selected.languages.0) {
@@ -417,5 +440,121 @@ fn every_provider_uses_the_classifier_chosen_at_the_edge() {
             PrimaryFileRole::Source,
             "{name:?}",
         );
+    }
+}
+
+/// Observe which registered providers consulted the selected policy, even on early returns.
+struct RecordedContext<C> {
+    context: C,
+    receipts: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl<C> ryo_language::ProjectContextServicePort for RecordedContext<C>
+where
+    C: ryo_language::ProjectContextServicePort,
+{
+    fn receipt<'a>(
+        &'a self,
+        entries: &'a ryo_language::ObservedEntries,
+    ) -> &'a [ryo_language::EntryObservation] {
+        let _previous = self
+            .receipts
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.context.receipt(entries)
+    }
+
+    fn state(
+        &self,
+        entries: &ryo_language::ObservedEntries,
+        path: &ryo_language::FilePath,
+    ) -> ryo_language::ObservedEntryState {
+        self.context.state(entries, path)
+    }
+}
+
+#[test]
+fn every_project_uses_the_selected_context_even_when_no_relation_matches() {
+    use ryo_language::{
+        Bytes, EntryObservation, FileId, FilePath, GivenProjectInventory, ObservedEntries,
+        ObservedEntryState, PerFileSupport, ProjectFileRows, ProjectRequest, ProjectSearchScope,
+        Relation, Repository, Symbols,
+    };
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let receipts = Arc::new(AtomicUsize::new(0));
+    let registry = LanguageRegistry::new(
+        Off,
+        ryo_language::author::concepts::files::factory::new,
+        |kit| RecordedContext {
+            context: ryo_language::author::concepts::project_context::factory::new(kit),
+            receipts: Arc::clone(&receipts),
+        },
+    );
+    let standalone = registry.standalone_links().expect("standalone providers");
+    let registered = registry.connect().expect("registered providers");
+    let observed = ObservedEntries::new(vec![
+        EntryObservation {
+            path: FilePath::from("first".to_owned()),
+            state: ObservedEntryState::File,
+        },
+        EntryObservation {
+            path: FilePath::from("second".to_owned()),
+            state: ObservedEntryState::Missing,
+        },
+    ]);
+    let per_file = ObservedEntries::new(vec![EntryObservation {
+        path: FilePath::from("local".to_owned()),
+        state: ObservedEntryState::Directory,
+    }]);
+    assert!(!standalone.is_empty());
+    assert_eq!(standalone.len(), registered.languages.0.len());
+    for language in standalone.iter().chain(&registered.languages.0) {
+        let project = language.project();
+        let mut symbols = Symbols::default();
+        let mut rows = ProjectFileRows::new();
+        for wanted in [&[][..], &[Relation::PackageDependency][..]] {
+            let request = ProjectRequest {
+                root: &RootPath::from("repo".to_owned()),
+                repository: Repository::Given,
+                search_scope: &ProjectSearchScope::default(),
+                given_inventory: &GivenProjectInventory::default(),
+                observed_entries: &observed,
+                manifests: &[],
+                files: &[],
+                notes: &[],
+                wanted,
+            };
+            let before = receipts.load(Ordering::Relaxed);
+            let answer = project
+                .project(&request, &mut symbols, &mut rows)
+                .expect("project read");
+            assert_eq!(answer.observed_entries, observed.as_slice());
+            assert_eq!(
+                receipts.load(Ordering::Relaxed),
+                before + 1,
+                "{:?} {wanted:?}",
+                language.name()
+            );
+            if wanted.is_empty() && project.per_file_support() == PerFileSupport::Supported {
+                let local = project
+                    .file_rows(
+                        &request,
+                        FileId::from(0_u32),
+                        &Bytes::default(),
+                        &per_file,
+                        &mut symbols,
+                        &mut rows,
+                    )
+                    .expect("unmatched per-file read");
+                assert_eq!(local.observed_entries, per_file.as_slice());
+                assert_eq!(
+                    receipts.load(Ordering::Relaxed),
+                    before + 2,
+                    "{:?}",
+                    language.name()
+                );
+            }
+        }
     }
 }

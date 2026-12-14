@@ -8,7 +8,6 @@ use super::concepts::flow::service::FlowService;
 use super::concepts::keys::service::KeysService;
 use super::concepts::names::service::NamesService;
 use super::concepts::notes::service::NotesService;
-use super::concepts::project_context::service::ProjectContextService;
 use super::concepts::shapes::service::ShapesService;
 use super::concepts::symbol_table::service::SymbolTableService;
 use super::concepts::symbol_table::types::SymbolText;
@@ -236,13 +235,6 @@ impl AuthorService {
     #[must_use = "discarding the service drops the Notes handle"]
     pub const fn notes() -> NotesService {
         NotesService
-    }
-
-    /// Returns the stateless `ProjectContextService`.
-    #[inline]
-    #[must_use = "discarding the service drops the ProjectContext handle"]
-    pub const fn project_context() -> ProjectContextService {
-        ProjectContextService
     }
 
     /// Returns the stateless `ShapesService`.

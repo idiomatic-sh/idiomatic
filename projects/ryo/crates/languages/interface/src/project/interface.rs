@@ -2,7 +2,8 @@
 
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
-    Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
+    Bytes, EntryObservation, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries,
+    SourcePath,
 };
 use crate::connection::concepts::manifest::types::{
     ManifestReader, PerFileSupport, ProjectRequest, Resolved, Support,
@@ -99,6 +100,9 @@ pub trait ProjectUseCase: Send + Sync {
     /// Returns this language's per-file project reader when supported, or
     /// [`PerFileHandle::Unsupported`] otherwise.
     fn per_file(&self) -> PerFileHandle<'_, Self::PerFile>;
+
+    /// Borrow the selected observation receipt, including when no requested relation needs resolution.
+    fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation];
 
     /// Manifest basenames recognized by this language.
     fn manifests(&self) -> &'static [ManifestName];

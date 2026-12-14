@@ -13,7 +13,7 @@ use ryo_language::ProjectRequest;
 #[must_use = "constructs a fake-backed project use case for unit tests"]
 pub(crate) fn fake_project(
     reader: ManifestReadingFake,
-    context: impl ryo_language::ProjectContext + Send + Sync + 'static,
+    context: impl ryo_language::ProjectContextServicePort + Send + Sync + 'static,
 ) -> impl ryo_language::project::interface::ProjectUseCase<
     Derived = crate::domain::links::types::Linked,
     PerFile = ryo_language::NoPerFileProject,
@@ -60,7 +60,12 @@ pub(crate) fn fake_resolve_counts(
     reader: ManifestReadingFake,
     request: &ProjectRequest<'_>,
 ) -> Result<(usize, usize), ryo_language::ProjectError> {
-    let contract = fake_project(reader, ryo_language::ProjectContextService);
+    let contract = fake_project(
+        reader,
+        ryo_language::author::concepts::project_context::factory::new(
+            crate::fixtures::contract::QuietKit,
+        ),
+    );
     let resolved = ryo_language::project::interface::ProjectUseCase::resolve(&contract, request)?;
     Ok((
         resolved.derived.packages.entries.len(),

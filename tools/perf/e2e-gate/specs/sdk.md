@@ -170,12 +170,15 @@ let runner = Runner::instrumented(languages.clone(), pool.clone(), MemoryBudget:
 let linter = Linter::instrumented(languages, pool, cache::off(), report::off());
 ```
 
-To read Rust files, register the Rust provider before constructing the entries. The SDK supplies its recorder, dictionary factory and ordinary registrar. The caller selects the manifest classifier.
+To read Rust files, register the Rust provider before constructing the entries. The SDK supplies its recorder, dictionary factory and ordinary registrar. The caller selects the manifest classifier and observation context.
 
 ```rust
 languages.register_provider(|kit, dictionaries, registrar| {
-    let files = ryo_language::author::concepts::files::factory::new(kit.clone());
-    ryo_rust::factory::new(kit, files, dictionaries, registrar)
+    let dependencies = ryo_language::ProjectDependencies {
+        files: ryo_language::author::concepts::files::factory::new(kit.clone()),
+        context: ryo_language::author::concepts::project_context::factory::new(kit.clone()),
+    };
+    ryo_rust::factory::new(kit, dependencies, dictionaries, registrar)
 })?;
 ```
 

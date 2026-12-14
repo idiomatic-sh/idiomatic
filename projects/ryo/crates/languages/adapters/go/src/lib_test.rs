@@ -110,7 +110,12 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
             let mut registrar = CaptureRegistrar;
             let name = crate::factory::new(
                 QuietKit,
-                ryo_language::author::concepts::files::factory::new(QuietKit),
+                ryo_language::ProjectDependencies {
+                    files: ryo_language::author::concepts::files::factory::new(QuietKit),
+                    context: ryo_language::author::concepts::project_context::factory::new(
+                        QuietKit,
+                    ),
+                },
                 ryo_language::DictionaryFactory::new(QuietKit),
                 &mut registrar,
             )?;

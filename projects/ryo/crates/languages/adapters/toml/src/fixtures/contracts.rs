@@ -7,7 +7,10 @@ use crate::fixtures::contract::QuietKit;
 pub(crate) fn linked()
 -> Result<ryo_language::LanguageConnection<QuietKit>, ryo_language::FixedNamesError> {
     let kit = QuietKit;
-    let dependencies = ryo_language::author::concepts::files::factory::new(kit);
+    let dependencies = ryo_language::ProjectDependencies {
+        files: ryo_language::author::concepts::files::factory::new(kit),
+        context: ryo_language::author::concepts::project_context::factory::new(kit),
+    };
     let dictionaries = ryo_language::DictionaryFactory::new(kit);
     crate::factory::new(
         kit,

@@ -2,8 +2,6 @@
 
 use super::interface::{ManifestRoute, ManifestRoutes};
 use super::types::{LinkedProject, ManifestDispatcher, ManifestPlan, RegisteredManifest};
-use crate::author::concepts::project_context::interface::ProjectContext as _;
-use crate::author::concepts::project_context::service::ProjectContextService;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
@@ -238,7 +236,7 @@ where
                 refused: Vec::new(),
                 unlisted: Vec::new(),
                 consulted: Vec::new(),
-                observed_entries: ProjectContextService.receipt(observed),
+                observed_entries: self.project.receipt(observed).to_vec(),
                 derived: (),
             })
         } else {
@@ -291,7 +289,7 @@ where
                 refused: Vec::new(),
                 unlisted: Vec::new(),
                 consulted: Vec::new(),
-                observed_entries: ProjectContextService.receipt(request.observed_entries),
+                observed_entries: self.project.receipt(request.observed_entries).to_vec(),
                 derived: (),
             });
         }

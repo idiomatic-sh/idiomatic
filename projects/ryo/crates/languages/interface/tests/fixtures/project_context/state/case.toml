@@ -1,0 +1,39 @@
+format = 1
+corpus = "Project observation state"
+corpus_revision = "5cb49cef4778a5ce499b782c2aac78790b9c5893"
+engine_revision = "5cb49cef4778a5ce499b782c2aac78790b9c5893"
+workload = "Look up an explicitly missing path between a directory and an existing sibling."
+producer = "Handwritten project observations and an independent answer from the project context contract."
+
+[components]
+"language.project_context.state" = "src/author/concepts/project_context/service.rs"
+
+[entry_clocks]
+"language.project_context.state" = "ryo_language::author::concepts::project_context::service::ProjectContextService.state"
+
+[operations]
+"language.project_context.state" = 1
+
+[expected_outputs]
+"language.project_context.state" = ["entry-state"]
+
+[[points]]
+operation = "language.project_context.state"
+point = "ryo_language::author::concepts::project_context::service::ProjectContextService.state"
+calls = 1
+counts = {}
+
+[[files]]
+path = "entries.txt"
+roles = ["input"]
+sha256 = "1047431ee110b0a3b1ffe8ef43e934c519e616f905cbf874a54236b6b39eb470"
+
+[[files]]
+path = "path.txt"
+roles = ["input"]
+sha256 = "af6c8cefe2b2c55c55bd101ac7b038bca40f753e67ad316c621071349ce18ffa"
+
+[[files]]
+path = "answer.txt"
+roles = ["expected"]
+sha256 = "7b49cef8008ee4378c7cc5deccb5cb77ec738aa29154ae9c5805c9e394ff3752"

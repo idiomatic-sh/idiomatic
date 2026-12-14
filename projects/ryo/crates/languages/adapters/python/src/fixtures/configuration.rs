@@ -57,7 +57,10 @@ where
     I: Instruments,
 {
     let settings = Settings::new(target);
-    let dependencies = ryo_language::author::concepts::files::factory::new(instruments.clone());
+    let dependencies = ryo_language::ProjectDependencies {
+        files: ryo_language::author::concepts::files::factory::new(instruments.clone()),
+        context: ryo_language::author::concepts::project_context::factory::new(instruments.clone()),
+    };
     let dictionaries = ryo_language::DictionaryFactory::new(instruments.clone());
     let language = crate::factory::new(
         instruments,

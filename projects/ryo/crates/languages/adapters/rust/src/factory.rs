@@ -41,7 +41,6 @@ use crate::outbound::repository::factory::native;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::OpaqueMacros;
 use crate::types::RustProjectInputs;
-use ryo_language::ProjectContextService;
 use ryo_language::{Instruments, RootPath};
 
 /// Structural shape readers for one worker.
@@ -394,15 +393,17 @@ where
 }
 
 /// Builds the concrete Rust project reader wired with its outbound adapters and measuring kit.
-pub(crate) fn build_project<I>(
+pub(crate) fn build_project<I, F, C>(
     instruments: I,
-    files: impl ryo_language::Files + Send + Sync + 'static,
+    dependencies: ryo_language::ProjectDependencies<F, C>,
 ) -> impl ryo_language::project::interface::ProjectUseCase<
     Derived = crate::domain::links::types::Linked,
     PerFile = ryo_language::NoPerFileProject,
 >
 where
     I: Instruments,
+    F: ryo_language::Files + Send + Sync + 'static,
+    C: ryo_language::ProjectContextServicePort + Send + Sync + 'static,
 {
     let listing = crate::domain::link_state::service::LinkStateService::new(instruments.clone());
     let repository_kit = instruments.clone();
@@ -414,10 +415,13 @@ where
             paths: PathsService,
             links: LinksService,
             platforms: platform_batch(instruments.clone()),
-            context: ProjectContextService,
+            context: dependencies.context,
             package_reader: package_reader(instruments.clone()),
             merger: link_merger(instruments.clone()),
-            manifest_roles: crate::domain::manifests::factory::new(instruments.clone(), files),
+            manifest_roles: crate::domain::manifests::factory::new(
+                instruments.clone(),
+                dependencies.files,
+            ),
             manifest: toml(instruments.clone()),
             matching: globset(instruments.clone()),
             scheduler: job_scheduler(instruments.clone()),
@@ -434,15 +438,16 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if Rust's fixed vocabulary contains an empty or duplicate entry.
-pub fn new<I, D, R>(
+pub fn new<I, F, C, R>(
     instruments: I,
-    dependencies: D,
+    dependencies: ryo_language::ProjectDependencies<F, C>,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     registrar: &mut R,
 ) -> Result<R::Registered, ryo_language::FixedNamesError>
 where
     I: Instruments,
-    D: ryo_language::Files + Send + Sync + 'static,
+    F: ryo_language::Files + Send + Sync + 'static,
+    C: ryo_language::ProjectContextServicePort + Send + Sync + 'static,
     R: ryo_language::LanguageRegistration<I>,
 {
     let walk = build_walk(instruments.clone(), crate::domain::language::factory::new);

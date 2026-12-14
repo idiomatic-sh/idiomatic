@@ -220,16 +220,19 @@ pub(crate) fn verify_spelled_kind_coverage(
     Ok(())
 }
 
-/// Build the provider with the same instrumentation for files and dictionaries.
+/// Build the provider with the same instrumentation for project dependencies and dictionaries.
 pub(crate) fn provider<I>(kit: I) -> Result<LanguageConnection<I>, ryo_language::FixedNamesError>
 where
     I: Instruments,
 {
-    let files = ryo_language::author::concepts::files::factory::new(kit.clone());
+    let dependencies = ryo_language::ProjectDependencies {
+        files: ryo_language::author::concepts::files::factory::new(kit.clone()),
+        context: ryo_language::author::concepts::project_context::factory::new(kit.clone()),
+    };
     let dictionaries = ryo_language::DictionaryFactory::new(kit.clone());
     ryo_typescript::factory::new(
         kit,
-        files,
+        dependencies,
         dictionaries,
         &mut ryo_language::OrdinaryRegistration(SymbolTableService),
     )

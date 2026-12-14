@@ -9,8 +9,8 @@ use ryo_language::walk::interface::WalkProviderServicePort;
 use ryo_language::{
     AbsenceCause, Coverage, EntryObservation, FilePath, FixedNamesError, GivenProjectInventory,
     Instruments, LanguageBuild, LanguageName, LanguageRegistration, NumberedWalk, ObservedEntries,
-    ObservedEntryState, PointName, ProjectContext as _, ProjectContextService, ProjectEngine,
-    ProjectRequest, ProjectSearchScope, Relation, Repository, RootPath, WalkFactoryServicePort,
+    ObservedEntryState, PointName, ProjectEngine, ProjectRequest, ProjectSearchScope, Relation,
+    Repository, RootPath, WalkFactoryServicePort,
 };
 
 /// Test registrar verifying that `factory::new` passes concrete walk and project implementations.
@@ -111,7 +111,10 @@ const CASES: &[Case<Scenario, &'static str, FixedNamesError>] = &[
 fn check_project_behavior() {
     let contract = crate::inbound::use_cases::project::factory::new(
         QuietKit,
-        ryo_language::author::concepts::files::factory::new(QuietKit),
+        ryo_language::ProjectDependencies {
+            files: ryo_language::author::concepts::files::factory::new(QuietKit),
+            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+        },
     );
     assert!(
         contract.manifests().is_empty(),
@@ -155,7 +158,7 @@ fn check_project_behavior() {
     );
     assert_eq!(
         resolved.observed_entries,
-        ProjectContextService.receipt(&observed),
+        observed.as_slice(),
         "observed entries must be preserved in order"
     );
     let connection = crate::fixtures::contracts::linked()
@@ -197,7 +200,12 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
             let mut registrar = CaptureRegistrar;
             let name = crate::factory::new(
                 QuietKit,
-                ryo_language::author::concepts::files::factory::new(QuietKit),
+                ryo_language::ProjectDependencies {
+                    files: ryo_language::author::concepts::files::factory::new(QuietKit),
+                    context: ryo_language::author::concepts::project_context::factory::new(
+                        QuietKit,
+                    ),
+                },
                 ryo_language::DictionaryFactory::new(QuietKit),
                 &mut registrar,
             )?;

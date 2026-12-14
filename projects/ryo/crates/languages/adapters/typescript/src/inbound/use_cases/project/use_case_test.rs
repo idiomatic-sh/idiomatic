@@ -7,8 +7,8 @@ use crate::fixtures::projects::{WORKSPACE, project, request};
 use crate::outbound::manifest_reading::fixtures::fake::ManifestReadingFake;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::{
-    EntryObservation, FilePath, ObservedEntries, ObservedEntryState, ProjectContext,
-    ProjectContextService, Relation,
+    EntryObservation, FilePath, ObservedEntries, ObservedEntryState, ProjectContextServicePort,
+    Relation,
 };
 
 /// Whether the run asks for a relation of the links between the files.
@@ -87,7 +87,18 @@ fn succeeds() {
     let mixed_counts =
         mixed.with_request(|req| fake_resolve_counts(ManifestReadingFake::default(), req));
     assert_eq!(mixed_counts, Ok((0, 1)));
-    let custom = super::fixtures::fake_project(ManifestReadingFake::default(), SelectedContext);
+    let custom = super::fixtures::fake_project(
+        ManifestReadingFake::default(),
+        SelectedContext {
+            replacement: [EntryObservation {
+                path: FilePath::from("selected".to_owned()),
+                state: ObservedEntryState::Directory,
+            }],
+            context: ryo_language::author::concepts::project_context::factory::new(
+                crate::fixtures::contract::QuietKit,
+            ),
+        },
+    );
     let result = owned
         .with_request(|req| custom.resolve(req))
         .expect("valid project");
@@ -101,18 +112,19 @@ fn succeeds() {
 }
 
 /// Supply a distinct receipt through the project's injected observation policy.
-struct SelectedContext;
-impl ProjectContext for SelectedContext {
-    fn entries<'a>(&self, entries: &'a ObservedEntries) -> &'a [EntryObservation] {
-        ProjectContextService.entries(entries)
+struct SelectedContext<C> {
+    /// The receipt supplied by the test instead of the request.
+    replacement: [EntryObservation; 1],
+    /// Resolve individual paths through the ordinary context.
+    context: C,
+}
+
+impl<C: ProjectContextServicePort> ProjectContextServicePort for SelectedContext<C> {
+    fn receipt<'a>(&'a self, _: &'a ObservedEntries) -> &'a [EntryObservation] {
+        &self.replacement
     }
-    fn receipt(&self, _: &ObservedEntries) -> Vec<EntryObservation> {
-        vec![EntryObservation {
-            path: FilePath::from("selected".to_owned()),
-            state: ObservedEntryState::Directory,
-        }]
-    }
+
     fn state(&self, entries: &ObservedEntries, path: &FilePath) -> ObservedEntryState {
-        ProjectContextService.state(entries, path)
+        self.context.state(entries, path)
     }
 }

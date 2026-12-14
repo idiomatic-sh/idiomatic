@@ -26,7 +26,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 fn subject((): Input) -> Result<Value, Failure> {
     let contract = super::factory::new(
         crate::fixtures::contract::QuietKit,
-        ryo_language::author::concepts::files::factory::new(crate::fixtures::contract::QuietKit),
+        ryo_language::ProjectDependencies {
+            files: ryo_language::author::concepts::files::factory::new(
+                crate::fixtures::contract::QuietKit,
+            ),
+            context: ryo_language::author::concepts::project_context::factory::new(
+                crate::fixtures::contract::QuietKit,
+            ),
+        },
     );
     let observed = vec![
         EntryObservation {

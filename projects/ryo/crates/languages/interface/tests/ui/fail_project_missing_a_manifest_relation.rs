@@ -31,6 +31,8 @@ impl ProjectUseCase for Missing {
 
     type PerFile = ryo_language::NoPerFileProject;
 
+    fn receipt<'a>(&'a self, observed: &'a ryo_language::ObservedEntries) -> &'a [ryo_language::EntryObservation] { observed.as_slice() }
+
     fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
         ryo_language::PerFileHandle::Unsupported
     }

@@ -72,7 +72,7 @@ where
     Paths: crate::domain::paths::interface::Paths + Send + Sync,
     Links: crate::domain::links::interface::Links + Send + Sync,
     Platforms: crate::domain::conditions::interface::Batch + Send + Sync,
-    Context: ryo_language::ProjectContext + Send + Sync,
+    Context: ryo_language::ProjectContextServicePort + Send + Sync,
     Merger: MergeLinks + Send + Sync,
     Roles: ManifestsServicePort + Send + Sync,
     Manifest: ManifestPort,
@@ -140,8 +140,8 @@ where
     fn platforms(&self) -> &Self::Platforms {
         &self.platforms
     }
-    type ProjectContext = Context;
-    fn context(&self) -> &Self::ProjectContext {
+    type Context = Context;
+    fn context(&self) -> &Self::Context {
         &self.context
     }
     fn package_reader(&self) -> &Self::PackageReader {

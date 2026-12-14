@@ -7,11 +7,12 @@ use crate::outbound::notes::interface::NotesPort;
 use ryo_language::project::interface::{PerFileProject, ProjectUseCase};
 
 /// Support grouped and per-file requests with the same injected ports.
-pub(crate) fn new<R, C, N, I, F>(
-    ports: ProjectPorts<R, C, N, I, F>,
+pub(crate) fn new<R, C, N, I, F, P>(
+    ports: ProjectPorts<R, C, N, I, F, P>,
 ) -> impl ProjectUseCase<Derived = Linked> + PerFileProject
 where
     F: ryo_language::Files + Send + Sync,
+    P: ryo_language::ProjectContextServicePort + Send + Sync,
     R: ReaderFactory,
     C: ModuleContextPort,
     N: NotesPort,

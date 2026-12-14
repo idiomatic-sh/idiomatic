@@ -87,7 +87,12 @@ where
 fn ordinary_registration_accepts_default_and_custom_settings() {
     let default_connection = crate::factory::new(
         QuietInstruments,
-        ryo_language::author::concepts::files::factory::new(QuietInstruments),
+        ryo_language::ProjectDependencies {
+            files: ryo_language::author::concepts::files::factory::new(QuietInstruments),
+            context: ryo_language::author::concepts::project_context::factory::new(
+                QuietInstruments,
+            ),
+        },
         ryo_language::DictionaryFactory::new(QuietInstruments),
         &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
         Settings::default(),
@@ -98,7 +103,12 @@ fn ordinary_registration_accepts_default_and_custom_settings() {
     let settings = Settings::new(PythonTargetVersion::Py312);
     let custom_connection = crate::factory::new(
         QuietInstruments,
-        ryo_language::author::concepts::files::factory::new(QuietInstruments),
+        ryo_language::ProjectDependencies {
+            files: ryo_language::author::concepts::files::factory::new(QuietInstruments),
+            context: ryo_language::author::concepts::project_context::factory::new(
+                QuietInstruments,
+            ),
+        },
         ryo_language::DictionaryFactory::new(QuietInstruments),
         &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
         settings,
@@ -112,7 +122,12 @@ fn custom_registrar_receives_project_reads_for_both_settings() {
     let mut registrar = CapturingRegistrar::default();
     let default_name = crate::factory::new(
         QuietInstruments,
-        ryo_language::author::concepts::files::factory::new(QuietInstruments),
+        ryo_language::ProjectDependencies {
+            files: ryo_language::author::concepts::files::factory::new(QuietInstruments),
+            context: ryo_language::author::concepts::project_context::factory::new(
+                QuietInstruments,
+            ),
+        },
         ryo_language::DictionaryFactory::new(QuietInstruments),
         &mut registrar,
         Settings::default(),
@@ -123,7 +138,12 @@ fn custom_registrar_receives_project_reads_for_both_settings() {
     let settings = Settings::new(PythonTargetVersion::Py310);
     let custom_name = crate::factory::new(
         QuietInstruments,
-        ryo_language::author::concepts::files::factory::new(QuietInstruments),
+        ryo_language::ProjectDependencies {
+            files: ryo_language::author::concepts::files::factory::new(QuietInstruments),
+            context: ryo_language::author::concepts::project_context::factory::new(
+                QuietInstruments,
+            ),
+        },
         ryo_language::DictionaryFactory::new(QuietInstruments),
         &mut registrar,
         settings,

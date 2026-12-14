@@ -13,7 +13,7 @@ use super::concepts::keys::types::{KeyWordPush, RetainedKeyIndex, ShapeWord};
 use super::concepts::names::interface::Names as _;
 use super::concepts::notes::interface::Notes as _;
 use super::concepts::notes::types::Noted;
-use super::concepts::project_context::interface::ProjectContext as _;
+use super::concepts::project_context::interface::ProjectContextServicePort as _;
 use super::concepts::shapes::interface::Shapes as _;
 use super::concepts::shapes::types::{PreparedShapes, ShapeExtent, ShapeIndex, ShapeStep};
 use super::concepts::symbol_table::interface::SymbolTable as _;
@@ -124,7 +124,8 @@ fn author_service_composes_all_author_concepts() {
 
     let batch = ObservedEntries::new(Vec::new());
     assert_eq!(
-        AuthorService::project_context().state(&batch, &FilePath::from("a".to_owned())),
+        super::concepts::project_context::factory::new(instrumentation::Off)
+            .state(&batch, &FilePath::from("a".to_owned())),
         ObservedEntryState::Unknown,
         "empty batch reports Unknown"
     );

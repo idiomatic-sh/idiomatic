@@ -103,7 +103,10 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let mut registrar = RecordingRegistrar::default();
     let registered = ryo_typescript::factory::new(
         QuietKit,
-        ryo_language::author::concepts::files::factory::new(QuietKit),
+        ryo_language::ProjectDependencies {
+            files: ryo_language::author::concepts::files::factory::new(QuietKit),
+            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+        },
         ryo_language::DictionaryFactory::new(QuietKit),
         &mut registrar,
     )

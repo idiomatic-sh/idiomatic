@@ -17,11 +17,10 @@ use ryo_language::{
     FileTreeWriter, Fill, FillCompleteness, Fillers, FixedNames, Function, FunctionRow,
     IdentifierTest, Intern as _, KindBits, LanguageBuild, ManifestName, NO_FIELD, NameText,
     ObservedEntries, Offset, OptionalCapability, ParseConfigurationIdentity, Position,
-    PrimaryFileRole, ProjectContext as _, ProjectContextService, ProjectEngine, ProjectEntries,
-    ProjectError, ProjectFileRows, ProjectRequest, ProjectUse, Recognition, Relation, Resolved,
-    Rows, SkippedDirectory, SourcePath, SourceWords, Symbol, SyntaxCompleteness, TextBytes,
-    TextCarriage, TreeRead as _, TreeWrite as _, UnknownName, WalkError, WalkKinds, WalkRequest,
-    WalkVocabulary, WordForm,
+    PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest,
+    ProjectUse, Recognition, Relation, Resolved, Rows, SkippedDirectory, SourcePath, SourceWords,
+    Symbol, SyntaxCompleteness, TextBytes, TextCarriage, TreeRead as _, TreeWrite as _,
+    UnknownName, WalkError, WalkKinds, WalkRequest, WalkVocabulary, WordForm,
 };
 use ryo_query::GlobSchema;
 use ryo_query::outbound::scheduler::types::{JobCount, JobNumber, Spread};
@@ -705,9 +704,7 @@ impl ProjectEngine for ObservingProjectEngine {
         _symbols: &mut ryo_language::Symbols,
         out: &mut dyn RowWriter,
     ) -> Result<Resolved, ProjectError> {
-        let receipt: Vec<EntryObservation> = ProjectContextService
-            .entries(request.observed_entries)
-            .to_vec();
+        let receipt: Vec<EntryObservation> = request.observed_entries.as_slice().to_vec();
         let manifest_present = receipt.iter().any(|obs| {
             obs.path.as_ref() == OBSERVED_MANIFEST_PATH && obs.state == ObservedEntryState::File
         });

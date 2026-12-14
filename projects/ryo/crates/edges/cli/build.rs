@@ -47,23 +47,31 @@ impl<I: Instruments> Registered<I> {
 
 /// Registry binding the process instrumentation kit once to connect every linked language provider.
 #[derive(Clone, Debug)]
-pub(crate) struct LanguageRegistry<I, F> {
+pub(crate) struct LanguageRegistry<I, F, C> {
     /// Constructs each project classifier with the registry's instruments.
     files: F,
+    /// Constructs the observation policy with the same instruments.
+    context: C,
     /// Measuring kit injected into every linked language registration.
     kit: I,
 }
 
-impl<I, F, C> LanguageRegistry<I, F>
+impl<I, F, C, Classifier, Context> LanguageRegistry<I, F, C>
 where
     I: Instruments,
-    F: Fn(I) -> C,
-    C: Files + Send + Sync + 'static,
+    F: Fn(I) -> Classifier,
+    C: Fn(I) -> Context,
+    Classifier: Files + Send + Sync + 'static,
+    Context: ryo_language::ProjectContextServicePort + Send + Sync + 'static,
 {
     /// Select the kit used by both providers and their workers.
     #[must_use = \"call connect() on LanguageRegistry to register the linked languages\"]
-    pub(crate) fn new(kit: I, files: F) -> Self {
-        Self { files, kit }
+    pub(crate) fn new(kit: I, files: F, context: C) -> Self {
+        Self {
+            files,
+            context,
+            kit,
+        }
     }
 
     /// Registers every language provider this build links, in deterministic directory order.
@@ -139,7 +147,10 @@ fn main() -> Result<(), String> {
             text,
             "            ryo_{name}::factory::new(
                 self.kit.clone(),
-                (self.files)(self.kit.clone()),
+                ryo_language::ProjectDependencies {{
+                    files: (self.files)(self.kit.clone()),
+                    context: (self.context)(self.kit.clone()),
+                }},
                 dictionaries.clone(),
                 &mut registrar,{}
             )?,",
@@ -151,11 +162,13 @@ fn main() -> Result<(), String> {
     text.push_str(
         "
 #[cfg(test)]
-impl<I, F, C> LanguageRegistry<I, F>
+impl<I, F, C, Classifier, Context> LanguageRegistry<I, F, C>
 where
     I: Instruments,
-    F: Fn(I) -> C,
-    C: Files + Send + Sync + 'static,
+    F: Fn(I) -> Classifier,
+    C: Fn(I) -> Context,
+    Classifier: Files + Send + Sync + 'static,
+    Context: ryo_language::ProjectContextServicePort + Send + Sync + 'static,
 {
     /// Standalone links from the same provider list as the production registry.
     pub(crate) fn standalone_links(&self) -> Result<Vec<LanguageConnection<I>>, FixedNamesError> {
@@ -167,7 +180,10 @@ where
             text,
             "            ryo_{name}::factory::new(
                 self.kit.clone(),
-                (self.files)(self.kit.clone()),
+                ryo_language::ProjectDependencies {{
+                    files: (self.files)(self.kit.clone()),
+                    context: (self.context)(self.kit.clone()),
+                }},
                 ryo_language::DictionaryFactory::new(self.kit.clone()),
                 &mut OrdinaryRegistration(ryo_language::SymbolTableService),{}
             )?,",

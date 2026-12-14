@@ -414,7 +414,10 @@ where
 /// Choose the worker dependencies and run one workload.
 fn link_provider(workload: Workload<'_, '_>) {
     let kit = QuietKit;
-    let files = ryo_language::author::concepts::files::factory::new(kit);
+    let dependencies = ryo_language::ProjectDependencies {
+        files: ryo_language::author::concepts::files::factory::new(kit),
+        context: ryo_language::author::concepts::project_context::factory::new(kit),
+    };
     let dictionaries = DictionaryFactory::new(kit);
     let mut registrar = BenchRegistration(
         Some(BenchInputs {
@@ -428,7 +431,7 @@ fn link_provider(workload: Workload<'_, '_>) {
     );
     let linked = ryo_python::factory::new(
         kit,
-        files,
+        dependencies,
         dictionaries,
         &mut registrar,
         Settings::default(),

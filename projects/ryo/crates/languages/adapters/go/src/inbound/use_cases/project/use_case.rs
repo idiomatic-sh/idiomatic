@@ -26,14 +26,13 @@ use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
     AbsenceCause, AnalyzedSource, FilePackage, FilePath, ManifestDiagnostic, ManifestName,
     ManifestReader, ModuleIdentity, NoPerFileProject, PackageDependency, PrimaryFileRole,
-    ProjectContext as _, ProjectContextService, ProjectError, ProjectNamespaceMembership,
-    ProjectRequest, Refused, Resolved, SourceDependency, SourcePath, Support, ToolMessage,
-    WorkspaceMember, absent, reads_manifests,
+    ProjectError, ProjectNamespaceMembership, ProjectRequest, Refused, Resolved, SourceDependency,
+    SourcePath, Support, ToolMessage, WorkspaceMember, absent, reads_manifests,
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
 #[derive(Debug)]
-pub(super) struct ProjectUseCaseImpl<D, M, N, I, F> {
+pub(super) struct ProjectUseCaseImpl<D, M, N, I, F, C> {
     /// Source link demand and declared project basenames.
     manifests: D,
     /// Project link resolution over decoded notes.
@@ -48,20 +47,23 @@ pub(super) struct ProjectUseCaseImpl<D, M, N, I, F> {
     notes: N,
     /// Worker-bound manifest classifier.
     files: F,
+    /// Supplies the observation receipt for each resolution.
+    context: C,
 }
 
-impl<D, M, N, I: ryo_language::Instruments, F> ProjectUseCaseImpl<D, M, N, I, F>
+impl<D, M, N, I: ryo_language::Instruments, F, C> ProjectUseCaseImpl<D, M, N, I, F, C>
 where
     D: Manifests + Send + Sync,
     M: ManifestReadingPort,
     N: NotesPort,
     F: ryo_language::Files + Send + Sync,
+    C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     /// Builds `ProjectUseCaseImpl` over the injected ports.
     #[must_use = "returns the constructed Go ProjectUseCaseImpl"]
-    pub(super) const fn new(
+    pub(super) fn new(
         instruments: I,
-        files: F,
+        dependencies: ryo_language::ProjectDependencies<F, C>,
         manifests: D,
         links: LinkResolver<I>,
         assembler: ModuleAssembler<I>,
@@ -75,7 +77,8 @@ where
             instruments,
             manifest,
             notes,
-            files,
+            files: dependencies.files,
+            context: dependencies.context,
         }
     }
 
@@ -122,12 +125,14 @@ where
     }
 }
 
-impl<D, M, N, I: ryo_language::Instruments, F> ProjectUseCase for ProjectUseCaseImpl<D, M, N, I, F>
+impl<D, M, N, I: ryo_language::Instruments, F, C> ProjectUseCase
+    for ProjectUseCaseImpl<D, M, N, I, F, C>
 where
     D: Manifests + Send + Sync,
     M: ManifestReadingPort,
     N: NotesPort,
     F: ryo_language::Files + Send + Sync,
+    C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = Linked;
     type PerFile = NoPerFileProject;
@@ -159,6 +164,13 @@ where
         ryo_language::ProjectEntrySource::Absent
     }
 
+    fn receipt<'a>(
+        &'a self,
+        observed: &'a ryo_language::ObservedEntries,
+    ) -> &'a [ryo_language::EntryObservation] {
+        self.context.receipt(observed)
+    }
+
     fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<Linked>, ProjectError> {
         let modules = self.modules(request);
         let refused = modules
@@ -179,7 +191,7 @@ where
             }
         };
         Ok(Resolved {
-            observed_entries: ProjectContextService.receipt(request.observed_entries),
+            observed_entries: self.receipt(request.observed_entries).to_vec(),
             refused,
             unlisted: Vec::new(),
             consulted: Vec::new(),

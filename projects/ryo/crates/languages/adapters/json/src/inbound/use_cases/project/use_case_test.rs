@@ -54,7 +54,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(scenario: Input) -> Result<Value, Failure> {
     let language = super::factory::new(
         QuietKit,
-        ryo_language::author::concepts::files::factory::new(QuietKit),
+        ryo_language::ProjectDependencies {
+            files: ryo_language::author::concepts::files::factory::new(QuietKit),
+            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+        },
     );
     let search_scope = ProjectSearchScope::default();
     let given_inventory = GivenProjectInventory::default();

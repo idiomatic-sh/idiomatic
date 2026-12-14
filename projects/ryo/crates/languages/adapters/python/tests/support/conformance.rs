@@ -1105,7 +1105,10 @@ fn check_public_api_and_settings() {
     let mut registrar = CapturingRegistrar::default();
     let reg1 = ryo_python::factory::new(
         QuietKit,
-        ryo_language::author::concepts::files::factory::new(QuietKit),
+        ryo_language::ProjectDependencies {
+            files: ryo_language::author::concepts::files::factory::new(QuietKit),
+            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+        },
         ryo_language::DictionaryFactory::new(QuietKit),
         &mut registrar,
         Settings::default(),
@@ -1113,7 +1116,10 @@ fn check_public_api_and_settings() {
     assert!(reg1.is_ok(), "register failed: {:?}", reg1.err());
     let reg2 = ryo_python::factory::new(
         QuietKit,
-        ryo_language::author::concepts::files::factory::new(QuietKit),
+        ryo_language::ProjectDependencies {
+            files: ryo_language::author::concepts::files::factory::new(QuietKit),
+            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+        },
         ryo_language::DictionaryFactory::new(QuietKit),
         &mut registrar,
         Settings::new(PythonTargetVersion::Py312),

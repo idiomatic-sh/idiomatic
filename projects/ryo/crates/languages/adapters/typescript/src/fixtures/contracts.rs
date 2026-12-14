@@ -20,7 +20,10 @@ fn linked_with<I>(
 where
     I: ryo_language::Instruments,
 {
-    let dependencies = ryo_language::author::concepts::files::factory::new(worker.clone());
+    let dependencies = ryo_language::ProjectDependencies {
+        files: ryo_language::author::concepts::files::factory::new(worker.clone()),
+        context: ryo_language::author::concepts::project_context::factory::new(worker.clone()),
+    };
     let dictionaries = ryo_language::DictionaryFactory::new(storage);
     crate::factory::new(
         worker,
@@ -45,7 +48,10 @@ pub(crate) fn walk()
 pub(crate) fn project() -> impl ProjectUseCase<Derived = Linked> {
     crate::factory::build_project(
         QuietKit,
-        ryo_language::author::concepts::files::factory::new(QuietKit),
+        ryo_language::ProjectDependencies {
+            files: ryo_language::author::concepts::files::factory::new(QuietKit),
+            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+        },
     )
 }
 

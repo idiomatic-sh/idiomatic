@@ -167,6 +167,10 @@ impl ProjectUseCase for FixtureProject {
     type Derived = Vec<MemberPair>;
     type PerFile = Self;
 
+    fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
+        observed.as_slice()
+    }
+
     fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
         ryo_language::PerFileHandle::Supported(self)
     }

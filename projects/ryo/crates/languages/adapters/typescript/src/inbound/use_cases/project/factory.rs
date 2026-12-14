@@ -28,7 +28,7 @@ where
     P: AssemblePackages + Send + Sync,
     C: ResolveCatalogs + Send + Sync,
     L: ResolveLinks + Send + Sync,
-    X: ryo_language::ProjectContext + Send + Sync,
+    X: ryo_language::ProjectContextServicePort + Send + Sync,
     F: ryo_language::Files + Send + Sync,
 {
     ProjectUseCaseImpl::new(instruments, ports)

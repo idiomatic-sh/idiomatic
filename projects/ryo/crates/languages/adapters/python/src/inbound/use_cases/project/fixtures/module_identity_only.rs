@@ -72,6 +72,7 @@ pub(crate) fn module_identity_only_preserves_inputs_without_projecting_or_valida
         ),
         merging: crate::domain::merging::service::MergingService::new(QuietKit),
         files: ryo_language::author::concepts::files::factory::new(QuietKit),
+        project_context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
         readers: NoProjectionFactory {
             reads: Arc::clone(&reads),
         },

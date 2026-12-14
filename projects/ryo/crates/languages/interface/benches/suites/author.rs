@@ -10,10 +10,10 @@ use ryo_language::{
     ExpansionId, ExpansionMarks as _, Files as _, Flag, FloatBits, FloatBuffer, Flow as _,
     FlowEdgeKind, FlowStepKind, Keys as _, KindBits, ManifestName, NO_FIELD, NO_SYMBOL, NameNote,
     NameText, Names as _, Noted, Notes as _, ObservedEntries, Offset, PlaceLookup, Position,
-    PreparedShapes, PrimaryFileRole, ProjectContext as _, PropertyId, ReportText, RetainedKeyIndex,
-    ShapeClass, ShapeExtent, ShapeIndex, ShapeStep, ShapeWord, Shapes as _, SourcePath,
-    SymbolTable as _, SymbolText, Symbols, TableBuilder, TargetReach, Targets as _, Trees as _,
-    WrittenTarget,
+    PreparedShapes, PrimaryFileRole, ProjectContextServicePort as _, PropertyId, ReportText,
+    RetainedKeyIndex, ShapeClass, ShapeExtent, ShapeIndex, ShapeStep, ShapeWord, Shapes as _,
+    SourcePath, SymbolTable as _, SymbolText, Symbols, TableBuilder, TargetReach, Targets as _,
+    Trees as _, WrittenTarget,
 };
 use ryo_language::{Dictionaries as _, DictionaryFactory};
 use ryo_relations::{Name, PlaceNumber, TextHash};
@@ -377,7 +377,7 @@ fn build_lossless_scratch(
 }
 
 /// Exercises remaining `AuthorService` contracts (`Builders::node_property_fmt`, `ExpansionMarks`,
-/// `Files`, `Names::{derived_of,places_of,push_span}`, `ProjectContext::receipt`,
+/// `Files`, `Names::{derived_of,places_of,push_span}`, `ProjectContextServicePort::receipt`,
 /// `SymbolTable::{clear_symbols,place_of}`, and `Trees`) on scratch buffers without altering
 /// oracle counts.
 fn exercise_author_contract_coverage(file: &FixtureFile) {
@@ -385,7 +385,8 @@ fn exercise_author_contract_coverage(file: &FixtureFile) {
     let reads = AuthorService::element_reads();
     let files_svc = ryo_language::FilesService::new(instrumentation::Off);
     let name_svc = AuthorService::names();
-    let project_ctx = AuthorService::project_context();
+    let project_ctx =
+        ryo_language::author::concepts::project_context::factory::new(instrumentation::Off);
     let sym_svc = AuthorService::symbol_table();
     let trees_svc = AuthorService::trees();
 

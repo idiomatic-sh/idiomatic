@@ -28,7 +28,7 @@ pub(crate) trait ReaderFactory: Send + Sync {
 }
 
 /// Collaborator ports injected into the Python project use case.
-pub(crate) struct ProjectPorts<R, C, N, I, F> {
+pub(crate) struct ProjectPorts<R, C, N, I, F, P> {
     /// Determines whether the request needs source links.
     pub(crate) manifests: crate::domain::manifests::service::ManifestsService<I>,
     /// Project link resolution over decoded notes.
@@ -39,6 +39,8 @@ pub(crate) struct ProjectPorts<R, C, N, I, F> {
     pub(crate) merging: crate::domain::merging::service::MergingService<I>,
     /// File classification, bound at provider construction.
     pub(crate) files: F,
+    /// Looks up observed paths and supplies the corresponding receipt.
+    pub(crate) project_context: P,
     /// Request-scoped manifest reader factory.
     pub(crate) readers: R,
     /// Module context resolver.
@@ -58,7 +60,7 @@ pub(super) struct ReadPackages {
     pub(super) consulted: Vec<ProjectDependency>,
 }
 
-impl<R, C, N, I, F> ProjectPorts<R, C, N, I, F>
+impl<R, C, N, I, F, P> ProjectPorts<R, C, N, I, F, P>
 where
     F: ryo_language::Files + Send + Sync,
     R: ReaderFactory,

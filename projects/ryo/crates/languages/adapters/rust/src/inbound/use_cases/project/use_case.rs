@@ -43,7 +43,7 @@ use ryo_language::{
     AbsenceCause, AnalyzedSource, CountName, DependencyFingerprint, FilePackage, FilePath,
     Instruments, ManifestDiagnostic, ManifestFile, ManifestName, ManifestReader, MeasurementCount,
     ModuleIdentity, NoPerFileProject, PackageDependency, PointName, PrimaryFileRole,
-    ProjectContext as _, ProjectDependency, ProjectDependencyState, ProjectError,
+    ProjectContextServicePort as _, ProjectDependency, ProjectDependencyState, ProjectError,
     ProjectNamespaceMembership, ProjectRequest, Refused, Repository, Resolved, RootPath,
     SourceDependency, SourcePath, Support, ToolMessage, WorkspaceMember, absent, reads_manifests,
 };
@@ -92,9 +92,9 @@ pub(crate) trait ProjectPorts: Send + Sync {
     /// Cargo platform batches.
     fn platforms(&self) -> &Self::Platforms;
     /// Project receipt construction.
-    type ProjectContext: ryo_language::ProjectContext + Send + Sync;
+    type Context: ryo_language::ProjectContextServicePort + Send + Sync;
     /// Project receipt construction.
-    fn context(&self) -> &Self::ProjectContext;
+    fn context(&self) -> &Self::Context;
 
     /// Cargo manifest parser adapter.
     type Manifest: ManifestPort;
@@ -518,8 +518,15 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectUseCaseImpl<E, L> 
         ryo_language::ProjectEntrySource::Absent
     }
 
+    fn receipt<'a>(
+        &'a self,
+        observed: &'a ryo_language::ObservedEntries,
+    ) -> &'a [ryo_language::EntryObservation] {
+        self.env.context().receipt(observed)
+    }
+
     fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<Linked>, ProjectError> {
-        let receipt = self.env.context().receipt(request.observed_entries);
+        let receipt = self.receipt(request.observed_entries).to_vec();
         if self.env.selector().supply_of(request.manifests) == ManifestSupply::NoManifest {
             return Ok(Resolved {
                 observed_entries: receipt,

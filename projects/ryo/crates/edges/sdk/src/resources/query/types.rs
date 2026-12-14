@@ -72,10 +72,9 @@ impl<K: Instruments> LanguageRegistrations<K> {
     }
 
     /// Register a linked provider using this bundle's instruments and dictionary factory.
-    /// In the callback, build the file classifier with
-    /// [`ryo_language::author::concepts::files::factory::new`] using a clone of the kit.
-    /// Call the provider's `factory::new` with the kit, provider dependencies, dictionaries,
-    /// and registrar. Python takes a pair of parser settings and the classifier.
+    /// Bind the file classifier and observation context in [`ryo_language::ProjectDependencies`]
+    /// with the supplied instruments. Call the provider's `factory::new` with the kit, dependencies,
+    /// dictionaries and registrar. Pass any provider settings last.
     ///
     /// # Errors
     /// Returns [`RegistrationError`] for invalid fixed names, duplicate languages, conflicting

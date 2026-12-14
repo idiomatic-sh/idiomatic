@@ -139,6 +139,15 @@ pub struct EntryObservation {
     pub state: ObservedEntryState,
 }
 
+/// Per-provider inputs selected by the edge before registration.
+#[derive(Debug)]
+pub struct ProjectDependencies<F, C> {
+    /// Classify paths against the provider's declared manifest names.
+    pub files: F,
+    /// Interpret and return the host's ordered observations.
+    pub context: C,
+}
+
 /// Immutable batch of entry observations stably sorted by path, retaining duplicate paths.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ObservedEntries(pub(super) Arc<[EntryObservation]>);

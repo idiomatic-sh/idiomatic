@@ -131,6 +131,7 @@ impl<I: instrumentation::Instruments> CliRunner<I> {
             let registered = match crate::languages::LanguageRegistry::new(
                 kit,
                 ryo_language::author::concepts::files::factory::new,
+                ryo_language::author::concepts::project_context::factory::new,
             )
             .connect()
             {

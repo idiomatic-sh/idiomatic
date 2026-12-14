@@ -26,21 +26,22 @@ use ryo_language::project::interface::{PerFileProject, ProjectUseCase};
 use ryo_language::{
     ByteSlice, Bytes, CountName, FileId, FilePath, Instruments, ManifestName, ManifestReader,
     MeasurementCount, Missing, NameText, ObservedEntries, ObservedEntryState, PointName,
-    PrimaryFileRole, ProjectContext as _, ProjectContextService, ProjectEntries, ProjectError,
-    ProjectInventoryCompleteness, ProjectNamespaceMembershipRow, ProjectRequest,
-    ProjectSearchScope, Refused, Relation, ReportText, Repository, Resolved, RowWriter, Rows,
-    SourcePath, Support, SymbolTable as _, SymbolTableService, Symbols, ToolMessage,
+    PrimaryFileRole, ProjectEntries, ProjectError, ProjectInventoryCompleteness,
+    ProjectNamespaceMembershipRow, ProjectRequest, ProjectSearchScope, Refused, Relation,
+    ReportText, Repository, Resolved, RowWriter, Rows, SourcePath, Support, SymbolTable as _,
+    SymbolTableService, Symbols, ToolMessage,
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(super) struct ProjectUseCaseImpl<R, C, N, I, F> {
+pub(super) struct ProjectUseCaseImpl<R, C, N, I, F, P> {
     /// Injected collaborators for manifest reading, module context, notes, and measurement.
-    ports: ProjectPorts<R, C, N, I, F>,
+    ports: ProjectPorts<R, C, N, I, F, P>,
 }
 
-impl<R, C, N, I, F> ProjectUseCaseImpl<R, C, N, I, F>
+impl<R, C, N, I, F, P> ProjectUseCaseImpl<R, C, N, I, F, P>
 where
     F: ryo_language::Files + Send + Sync,
+    P: ryo_language::ProjectContextServicePort + Send + Sync,
     R: ReaderFactory,
     C: ModuleContextPort,
     N: NotesPort,
@@ -48,8 +49,26 @@ where
 {
     /// Builds `ProjectUseCaseImpl` from its injected ports.
     #[must_use = "returns a value that should be used by the caller"]
-    pub(super) const fn new(ports: ProjectPorts<R, C, N, I, F>) -> Self {
+    pub(super) const fn new(ports: ProjectPorts<R, C, N, I, F, P>) -> Self {
         Self { ports }
+    }
+
+    /// Interprets an observed entry state as an `EntryPresence` for the requested `shape`.
+    fn observed_presence(
+        &self,
+        observed: &ObservedEntries,
+        path: &FilePath,
+        shape: EntryShape,
+    ) -> Option<EntryPresence> {
+        let state = self.ports.project_context.state(observed, path);
+        match state {
+            ObservedEntryState::Unknown => None,
+            ObservedEntryState::File => Some(EntryPresence::from(shape == EntryShape::File)),
+            ObservedEntryState::Directory => {
+                Some(EntryPresence::from(shape == EntryShape::Directory))
+            }
+            ObservedEntryState::Other | ObservedEntryState::Missing => Some(EntryPresence::Absent),
+        }
     }
 
     /// Determines whether `path` is provably an existing or absent directory from observed entries,
@@ -61,7 +80,7 @@ where
         path: &FilePath,
     ) -> Option<EntryPresence> {
         if let Some(observed) =
-            observed_presence(request.observed_entries, path, EntryShape::Directory)
+            self.observed_presence(request.observed_entries, path, EntryShape::Directory)
         {
             return Some(observed);
         }
@@ -136,7 +155,7 @@ where
             search_roots(request.search_scope),
             &roots,
             incomplete_notes,
-            |path, shape| observed_presence(request.observed_entries, path, shape),
+            |path, shape| self.observed_presence(request.observed_entries, path, shape),
         )
     }
 }
@@ -149,24 +168,10 @@ fn search_roots(scope: &ProjectSearchScope) -> Option<&[FilePath]> {
     }
 }
 
-/// Interprets an observed entry state as a `EntryPresence` for the requested `shape`.
-fn observed_presence(
-    observed: &ObservedEntries,
-    path: &FilePath,
-    shape: EntryShape,
-) -> Option<EntryPresence> {
-    let state = ProjectContextService.state(observed, path);
-    match state {
-        ObservedEntryState::Unknown => None,
-        ObservedEntryState::File => Some(EntryPresence::from(shape == EntryShape::File)),
-        ObservedEntryState::Directory => Some(EntryPresence::from(shape == EntryShape::Directory)),
-        ObservedEntryState::Other | ObservedEntryState::Missing => Some(EntryPresence::Absent),
-    }
-}
-
-impl<R, C, N, I, F> PerFileProject for ProjectUseCaseImpl<R, C, N, I, F>
+impl<R, C, N, I, F, P> PerFileProject for ProjectUseCaseImpl<R, C, N, I, F, P>
 where
     F: ryo_language::Files + Send + Sync,
+    P: ryo_language::ProjectContextServicePort + Send + Sync,
     R: ReaderFactory,
     C: ModuleContextPort,
     N: NotesPort,
@@ -224,7 +229,7 @@ where
             search_roots(request.search_scope),
             &roots,
             incomplete,
-            |path, shape| observed_presence(observed, path, shape),
+            |path, shape| self.observed_presence(observed, path, shape),
         );
         let intern = |table: &mut Symbols, text: NameText<'_>| {
             SymbolTableService.intern_derived(table, ByteSlice::from(&[][..]), text)
@@ -279,15 +284,16 @@ where
             refused: Vec::new(),
             unlisted: Vec::new(),
             consulted: Vec::new(),
-            observed_entries: ProjectContextService.receipt(observed),
+            observed_entries: self.receipt(observed).to_vec(),
             derived: (),
         })
     }
 }
 
-impl<R, C, N, I, F> ProjectUseCase for ProjectUseCaseImpl<R, C, N, I, F>
+impl<R, C, N, I, F, P> ProjectUseCase for ProjectUseCaseImpl<R, C, N, I, F, P>
 where
     F: ryo_language::Files + Send + Sync,
+    P: ryo_language::ProjectContextServicePort + Send + Sync,
     R: ReaderFactory,
     C: ModuleContextPort,
     N: NotesPort,
@@ -337,6 +343,13 @@ where
                 |path| project.known_directory(request, path),
             ));
         })
+    }
+
+    fn receipt<'a>(
+        &'a self,
+        observed: &'a ObservedEntries,
+    ) -> &'a [ryo_language::EntryObservation] {
+        self.ports.project_context.receipt(observed)
     }
 
     fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<Linked>, ProjectError> {
@@ -400,7 +413,7 @@ where
             refused,
             unlisted: Vec::new(),
             consulted,
-            observed_entries: ProjectContextService.receipt(request.observed_entries),
+            observed_entries: self.receipt(request.observed_entries).to_vec(),
             derived,
         })
     }

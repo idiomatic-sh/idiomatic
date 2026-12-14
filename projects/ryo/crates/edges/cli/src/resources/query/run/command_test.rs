@@ -371,6 +371,7 @@ where
     let registered = LanguageRegistry::new(
         kit.clone(),
         ryo_language::author::concepts::files::factory::new,
+        ryo_language::author::concepts::project_context::factory::new,
     )
     .connect()
     .expect("all nine languages link");
@@ -953,10 +954,13 @@ impl crate::output::render::interface::Render for CountingRender {
 /// Proves `query run` executes `rows()` before opening the output stream/pager and never opens
 /// the stream/pager when `rows()` refuses or fails.
 fn query_run_opens_output_stream_only_after_rows_succeeds() {
-    let registered =
-        LanguageRegistry::new(Off, ryo_language::author::concepts::files::factory::new)
-            .connect()
-            .expect("linked languages register");
+    let registered = LanguageRegistry::new(
+        Off,
+        ryo_language::author::concepts::files::factory::new,
+        ryo_language::author::concepts::project_context::factory::new,
+    )
+    .connect()
+    .expect("linked languages register");
     let sample_root = RootPath::from(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join(SAMPLE)

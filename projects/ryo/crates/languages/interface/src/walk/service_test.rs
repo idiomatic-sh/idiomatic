@@ -236,6 +236,13 @@ macro_rules! absent_unit_readers {
 impl ProjectUseCase for StubProjectUseCase {
     type Derived = ();
     type PerFile = NoPerFileProject;
+    fn receipt<'a>(
+        &'a self,
+        observed: &'a crate::ObservedEntries,
+    ) -> &'a [crate::EntryObservation] {
+        observed.as_slice()
+    }
+
     compact_methods! {
         fn per_file(&self) -> crate::PerFileHandle<'_, Self::PerFile> { crate::PerFileHandle::Unsupported }
         fn manifests(&self) -> &'static [ManifestName] { &[] }

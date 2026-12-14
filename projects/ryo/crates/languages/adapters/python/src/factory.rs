@@ -337,13 +337,15 @@ where
 }
 
 /// Bind project discovery, manifest readers and note decoding for both entry points.
-pub(crate) fn build_project<I>(
+pub(crate) fn build_project<I, F, C>(
     instruments: I,
-    files: impl ryo_language::Files + Send + Sync + 'static,
+    dependencies: ryo_language::ProjectDependencies<F, C>,
 ) -> impl ProjectUseCase<Derived = crate::domain::links::types::Linked>
 + ryo_language::project::interface::PerFileProject
 where
     I: Instruments,
+    F: ryo_language::Files + Send + Sync + 'static,
+    C: ryo_language::ProjectContextServicePort + Send + Sync + 'static,
 {
     project_factory::new(ProjectPorts {
         manifests: crate::domain::manifests::service::ManifestsService::new(instruments.clone()),
@@ -352,7 +354,8 @@ where
             instruments.clone(),
         ),
         merging: crate::domain::merging::service::MergingService::new(instruments.clone()),
-        files,
+        files: dependencies.files,
+        project_context: dependencies.context,
         readers: PythonReaderFactory {
             instruments: instruments.clone(),
         },
@@ -474,16 +477,17 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if Python's fixed vocabulary contains an empty or duplicate entry.
-pub fn new<I, D, R>(
+pub fn new<I, F, C, R>(
     instruments: I,
-    dependencies: D,
+    dependencies: ryo_language::ProjectDependencies<F, C>,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     registrar: &mut R,
     settings: crate::settings::Settings,
 ) -> Result<R::Registered, ryo_language::FixedNamesError>
 where
     I: Instruments,
-    D: ryo_language::Files + Send + Sync + 'static,
+    F: ryo_language::Files + Send + Sync + 'static,
+    C: ryo_language::ProjectContextServicePort + Send + Sync + 'static,
     R: ryo_language::LanguageRegistration<I>,
 {
     let walk = build_walk(

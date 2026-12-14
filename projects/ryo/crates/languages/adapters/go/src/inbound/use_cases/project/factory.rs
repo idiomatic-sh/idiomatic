@@ -9,9 +9,9 @@ use crate::outbound::notes::interface::NotesPort;
 use ryo_language::project::interface::ProjectUseCase;
 
 /// Construct the project reader with its manifest parser and notes codec.
-pub(crate) fn new<I>(
+pub(crate) fn new<I, F, C>(
     instruments: I,
-    files: impl ryo_language::Files + Send + Sync,
+    dependencies: ryo_language::ProjectDependencies<F, C>,
     manifests: impl Manifests + Send + Sync,
     links: LinkResolver<I>,
     assembler: ModuleAssembler<I>,
@@ -20,10 +20,12 @@ pub(crate) fn new<I>(
 ) -> impl ProjectUseCase<Derived = Linked, PerFile = ryo_language::NoPerFileProject>
 where
     I: ryo_language::Instruments,
+    F: ryo_language::Files + Send + Sync,
+    C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     ProjectUseCaseImpl::new(
         instruments,
-        files,
+        dependencies,
         manifests,
         links,
         assembler,

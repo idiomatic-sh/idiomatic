@@ -153,6 +153,13 @@ impl ProjectUseCase for BenchProject {
     type Derived = DerivedProject;
     type PerFile = Self;
 
+    fn receipt<'a>(
+        &'a self,
+        observed: &'a ObservedEntries,
+    ) -> &'a [ryo_language::EntryObservation] {
+        observed.as_slice()
+    }
+
     fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
         ryo_language::PerFileHandle::Supported(self)
     }

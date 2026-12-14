@@ -166,15 +166,17 @@ where
 }
 
 /// Builds the concrete TypeScript project reader wired with its manifest readers and notes codec.
-pub(crate) fn build_project<I>(
+pub(crate) fn build_project<I, F, C>(
     instruments: I,
-    files: impl ryo_language::Files + Send + Sync + 'static,
+    dependencies: ryo_language::ProjectDependencies<F, C>,
 ) -> impl ryo_language::project::interface::ProjectUseCase<
     Derived = crate::domain::links::types::Linked,
     PerFile = ryo_language::NoPerFileProject,
 >
 where
     I: Instruments,
+    F: ryo_language::Files + Send + Sync + 'static,
+    C: ryo_language::ProjectContextServicePort + Send + Sync + 'static,
 {
     let requirements = RequirementReader {
         packages: PackagesService,
@@ -196,15 +198,14 @@ where
     project::factory::new(
         instruments.clone(),
         ProjectPorts {
-            files,
+            files: dependencies.files,
             manifests: crate::domain::manifests::service::ManifestsService::new(
                 instruments.clone(),
             ),
             packages,
             catalogs,
             links,
-            context: ryo_language::ProjectContextService,
-
+            context: dependencies.context,
             npm: npm(
                 instruments.clone(),
                 PackagesService,
@@ -224,15 +225,16 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if TypeScript's fixed vocabulary contains an empty or duplicate entry.
-pub fn new<I, D, R>(
+pub fn new<I, F, C, R>(
     instruments: I,
-    dependencies: D,
+    dependencies: ryo_language::ProjectDependencies<F, C>,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     registrar: &mut R,
 ) -> Result<R::Registered, ryo_language::FixedNamesError>
 where
     I: Instruments,
-    D: ryo_language::Files + Send + Sync + 'static,
+    F: ryo_language::Files + Send + Sync + 'static,
+    C: ryo_language::ProjectContextServicePort + Send + Sync + 'static,
     R: ryo_language::LanguageRegistration<I>,
 {
     let walk = build_walk(

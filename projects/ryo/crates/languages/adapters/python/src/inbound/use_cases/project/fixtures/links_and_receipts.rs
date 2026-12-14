@@ -2,6 +2,7 @@
 
 use super::support::{empty_contract, fake_contract};
 use crate::domain::project_namespace::types::{EntryKind, MembershipState};
+use crate::fixtures::contract::QuietKit;
 use crate::fixtures::projects::notes_of;
 use ryo_language::project::interface::{PerFileProject as _, ProjectUseCase as _};
 use ryo_language::{
@@ -9,6 +10,8 @@ use ryo_language::{
     ManifestText, ObservedEntries, ObservedEntryState, ProjectEntries, ProjectRequest,
     ProjectSearchScope, Relation, Repository, RootPath,
 };
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Captures `ProjectNamespaceMembershipRow` records from `file_rows`.
 #[derive(Default)]
@@ -182,7 +185,7 @@ pub(in super::super) fn batch_observations_match_receipt() -> String {
         wanted: &wanted,
     };
     let mut entries = ProjectEntries::default();
-    ryo_language::ProjectEntryService::new(&crate::fixtures::contract::QuietKit).collect(
+    ryo_language::ProjectEntryService::new(&QuietKit).collect(
         &contract.entry_source(),
         &request,
         &mut entries,
@@ -213,9 +216,84 @@ fn ordered_imports() -> (Vec<FilePath>, Vec<ryo_language::Bytes>) {
         .unzip()
 }
 
+/// Render the grouped rows for comparison with a single file's response.
+fn grouped_rows(
+    all: &[crate::domain::project_namespace::types::NamespaceMembership],
+    file_id: FileId,
+) -> Vec<String> {
+    let mut wanted: Vec<String> = all
+        .iter()
+        .filter(|row| row.file == file_id)
+        .map(|row| {
+            format!(
+                "{} {} {} {}",
+                row.root.0,
+                row.path.0,
+                match row.state {
+                    MembershipState::Present => "present",
+                    MembershipState::Absent => "absent",
+                    MembershipState::Unknown => "unknown",
+                },
+                match row.kind {
+                    EntryKind::Module => "module",
+                    EntryKind::Package => "package",
+                    EntryKind::Namespace => "namespace",
+                    EntryKind::Absent => "absent",
+                    EntryKind::Unknown => "unknown",
+                }
+            )
+        })
+        .collect();
+    wanted.sort();
+    wanted
+}
+
+/// Observe each resolution mode independently of candidate collection.
+#[derive(Default)]
+struct ContextCalls {
+    /// Lookups against populated batches.
+    lookups: AtomicUsize,
+    /// Borrowed observation receipts.
+    receipts: AtomicUsize,
+}
+
+/// Record each call while preserving the selected observation policy.
+struct RecordingContext<C> {
+    /// Lookup and receipt policy.
+    inner: C,
+    /// Counters shared with the caller.
+    calls: Arc<ContextCalls>,
+}
+
+impl<C: ryo_language::ProjectContextServicePort> ryo_language::ProjectContextServicePort
+    for RecordingContext<C>
+{
+    fn receipt<'a>(&'a self, entries: &'a ObservedEntries) -> &'a [EntryObservation] {
+        let _previous = self.calls.receipts.fetch_add(1_usize, Ordering::Relaxed);
+        self.inner.receipt(entries)
+    }
+
+    fn state(&self, entries: &ObservedEntries, path: &FilePath) -> ObservedEntryState {
+        if !entries.as_slice().is_empty() {
+            let _previous = self.calls.lookups.fetch_add(1_usize, Ordering::Relaxed);
+        }
+        self.inner.state(entries, path)
+    }
+}
+
 /// Verifies reading each file alone yields the exact rows it yields in the whole request.
 pub(in super::super) fn file_read_alone_matches_whole() -> String {
-    let contract = empty_contract();
+    let calls = Arc::new(ContextCalls::default());
+    let contract = crate::factory::build_project(
+        QuietKit,
+        ryo_language::ProjectDependencies {
+            files: ryo_language::author::concepts::files::factory::new(QuietKit),
+            context: RecordingContext {
+                inner: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+                calls: Arc::clone(&calls),
+            },
+        },
+    );
     let (files, notes) = ordered_imports();
     if files.len() <= 5_usize {
         return "too-few-files".to_owned();
@@ -250,7 +328,7 @@ pub(in super::super) fn file_read_alone_matches_whole() -> String {
             ..skeleton
         };
         let mut candidates = ProjectEntries::default();
-        ryo_language::ProjectEntryService::new(&crate::fixtures::contract::QuietKit).collect(
+        ryo_language::ProjectEntryService::new(&QuietKit).collect(
             &contract.entry_source(),
             &whole,
             &mut candidates,
@@ -261,6 +339,11 @@ pub(in super::super) fn file_read_alone_matches_whole() -> String {
             Ok(resolved) => resolved,
             Err(error) => return format!("whole-err:{error:?}"),
         };
+        if calls.lookups.swap(0_usize, Ordering::Relaxed) == 0_usize
+            || calls.receipts.swap(0_usize, Ordering::Relaxed) != 1_usize
+        {
+            return "grouped-context-bypassed".to_owned();
+        }
         let all = resolved.derived.namespace_memberships.rows.clone();
         if all.is_empty() {
             return "empty-whole".to_owned();
@@ -280,33 +363,15 @@ pub(in super::super) fn file_read_alone_matches_whole() -> String {
             if alone.observed_entries != own.as_slice().to_vec() {
                 return format!("receipt-mismatch:{at}");
             }
-            let mut wanted: Vec<String> = all
-                .iter()
-                .filter(|row| row.file == file_id)
-                .map(|row| {
-                    format!(
-                        "{} {} {} {}",
-                        row.root.0,
-                        row.path.0,
-                        match row.state {
-                            MembershipState::Present => "present",
-                            MembershipState::Absent => "absent",
-                            MembershipState::Unknown => "unknown",
-                        },
-                        match row.kind {
-                            EntryKind::Module => "module",
-                            EntryKind::Package => "package",
-                            EntryKind::Namespace => "namespace",
-                            EntryKind::Absent => "absent",
-                            EntryKind::Unknown => "unknown",
-                        }
-                    )
-                })
-                .collect();
-            wanted.sort();
+            let wanted = grouped_rows(&all, file_id);
             if shown_namespace_rows(&symbols, &out.rows) != wanted {
                 return format!("rows-mismatch:{at}");
             }
+        }
+        if calls.lookups.swap(0_usize, Ordering::Relaxed) == 0_usize
+            || calls.receipts.swap(0_usize, Ordering::Relaxed) != files.len()
+        {
+            return "per-file-context-bypassed".to_owned();
         }
     }
     "matched".to_owned()
@@ -356,7 +421,7 @@ pub(in super::super) fn project_entries_prunes_absent_parent_children() -> Strin
         wanted: &wanted,
     };
     let mut project_entries = ProjectEntries::default();
-    ryo_language::ProjectEntryService::new(&crate::fixtures::contract::QuietKit).collect(
+    ryo_language::ProjectEntryService::new(&QuietKit).collect(
         &contract.entry_source(),
         &given_req,
         &mut project_entries,

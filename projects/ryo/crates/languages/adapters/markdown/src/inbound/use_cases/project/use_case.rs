@@ -7,30 +7,39 @@ use crate::domain::language::constants::MANIFESTS;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
     AbsenceCause, AnalyzedSource, FilePackage, ManifestDiagnostic, ManifestName, ManifestReader,
-    ModuleIdentity, NoPerFileProject, PackageDependency, PrimaryFileRole, ProjectContext as _,
-    ProjectContextService, ProjectError, ProjectNamespaceMembership, ProjectRequest, Resolved,
-    SourceDependency, SourcePath, Support, WorkspaceMember, absent,
+    ModuleIdentity, NoPerFileProject, PackageDependency, PrimaryFileRole, ProjectError,
+    ProjectNamespaceMembership, ProjectRequest, Resolved, SourceDependency, SourcePath, Support,
+    WorkspaceMember, absent,
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct ProjectUseCaseImpl<I, F> {
+pub(super) struct ProjectUseCaseImpl<I, F, C> {
     /// The instrument kit supplied by the language composition root.
     instruments: I,
     /// Worker-bound manifest classifier.
     files: F,
+    /// Supplies the observation receipt for each resolution.
+    context: C,
 }
 
-impl<I, F> ProjectUseCaseImpl<I, F> {
-    /// Builds the Markdown project use case, which calls no port.
+impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
+    /// Bind the classifier, project context and instruments once.
     #[must_use = "returns the Markdown ProjectUseCase implementation"]
-    pub(super) const fn new(instruments: I, files: F) -> Self {
-        Self { instruments, files }
+    pub(super) const fn new(instruments: I, files: F, context: C) -> Self {
+        Self {
+            instruments,
+            files,
+            context,
+        }
     }
 }
 
-impl<I: ryo_language::Instruments, F: ryo_language::Files + Send + Sync> ProjectUseCase
-    for ProjectUseCaseImpl<I, F>
+impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+where
+    I: ryo_language::Instruments,
+    F: ryo_language::Files + Send + Sync,
+    C: ryo_language::ProjectContextServicePort + Send + Sync,
 {
     type Derived = ();
     type PerFile = NoPerFileProject;
@@ -62,10 +71,16 @@ impl<I: ryo_language::Instruments, F: ryo_language::Files + Send + Sync> Project
         ryo_language::ProjectEntrySource::Absent
     }
 
+    fn receipt<'a>(
+        &'a self,
+        observed: &'a ryo_language::ObservedEntries,
+    ) -> &'a [ryo_language::EntryObservation] {
+        self.context.receipt(observed)
+    }
+
     fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<()>, ProjectError> {
-        let receipt = ProjectContextService.receipt(request.observed_entries);
         Ok(Resolved {
-            observed_entries: receipt,
+            observed_entries: self.receipt(request.observed_entries).to_vec(),
             refused: Vec::new(),
             unlisted: Vec::new(),
             consulted: Vec::new(),
