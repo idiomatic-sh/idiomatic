@@ -145,6 +145,20 @@ fn subject(files: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
+    let workspace: super::WorkspaceSchema = toml::from_str("members = ['packages/*', 'tools/**']")
+        .expect("uv workspace exclusions are optional");
+    assert_eq!(
+        workspace
+            .members
+            .into_iter()
+            .map(crate::domain::patterns::types::Pattern::from)
+            .collect::<Vec<_>>(),
+        vec![
+            crate::domain::patterns::types::Pattern("packages/*".into()),
+            crate::domain::patterns::types::Pattern("tools/**".into())
+        ]
+    );
+    assert_eq!(workspace.exclude, Vec::<super::UvTextSchema>::new());
     run(CASES, Word::Succeeds, subject);
 }
 

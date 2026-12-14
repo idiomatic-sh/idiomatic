@@ -82,6 +82,16 @@ fn subject(files: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
+    let package: super::PackageTableSchema =
+        toml::from_str("git = 'https://example.org/demo.git'\nref = 'v2'\nversion = '==2.*'")
+            .expect("a Pipfile table can select a git ref and constrain its version");
+    assert_eq!(package.revision, Some(super::PipenvTextSchema("v2".into())));
+    assert_eq!(
+        package
+            .version
+            .map(crate::domain::packages::types::Specifier::from),
+        Some(crate::domain::packages::types::Specifier("==2.*".into()))
+    );
     run(CASES, Word::Succeeds, subject);
 }
 
