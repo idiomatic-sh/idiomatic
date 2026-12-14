@@ -78,7 +78,7 @@ impl LowerEnv for CaptureEnv {
     type Operators = OperatorCatalogService<Off>;
     type Expand = <crate::fixtures::Environment<Off> as LowerEnv>::Expand;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Typing = <super::kind_check::Environment<Off> as LowerEnv>::Typing;
+    type Typing = <crate::fixtures::Environment<Off> as LowerEnv>::Typing;
     type Passes = CapturePasses;
     type Partition = CapturePartition;
     type Instruments = Off;
