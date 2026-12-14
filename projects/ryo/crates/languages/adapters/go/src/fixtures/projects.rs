@@ -6,7 +6,7 @@ use crate::domain::links::types::Linked;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::{project, walk};
 use ryo_language::project::interface::ProjectUseCase as _;
-use ryo_language::walk::interface::{WalkProviderServicePort as _, WalkUseCase as _};
+use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
     AnalyzedSourceRow, ByteSlice, Bytes, Connection as _, FactSource as _, FieldRequest, FileId,
     FilePackageRow, FilePath, Flag, GivenProjectInventory, ManifestDiagnosticRow, ManifestFile,
@@ -203,21 +203,21 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
 /// The notes the language's own walk leaves of the file at `path` whose text is `text`; none for a file it does not read.
 #[must_use = "returns the per-file notes bytes captured from walking the file"]
 pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
-    let walker = walk();
+    notes_with(&walk(), path, text)
+}
+
+/// Capture the same project note using a caller-selected worker.
+pub(crate) fn notes_with<W>(walker: &W, path: &str, text: &str) -> Bytes
+where
+    W: WalkProviderServicePort<Instruments = QuietKit>,
+{
     if walker.recognizes(SourcePath::from(path)) != ryo_language::Recognition::Reads {
         return Bytes::default();
     }
-    let mut scratch = crate::inbound::use_cases::walk::use_case::GoScratch::default();
+    let mut scratch = W::Scratch::default();
     let mut file_tree =
         ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-    let mut tree = ryo_language::writer(
-        &mut file_tree,
-        ryo_language::count_from_le_bytes(
-            crate::domain::syntax::service::kinds()
-                .count()
-                .to_le_bytes(),
-        ),
-    );
+    let mut tree = ryo_language::writer(&mut file_tree, W::KIND_COUNT);
     let mut capture = NoteCapture {
         notes: Bytes::default(),
     };
@@ -227,7 +227,7 @@ pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
         source: ByteSlice::from(text.as_bytes()),
         fields: FieldRequest::Unwanted,
     };
-    let result = ryo_language::walk::factory::new(&walker, &mut tree, &mut scratch, &mut capture)
+    let result = ryo_language::walk::factory::new(walker, &mut tree, &mut scratch, &mut capture)
         .walk(request);
     match result {
         Ok(()) => capture.notes,

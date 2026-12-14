@@ -32,16 +32,16 @@ use strum::EnumCount as _;
 
 /// Collaborators lent together when a walk is asked for project notes.
 #[derive(Debug)]
-pub(crate) struct WalkNotes<N, I> {
+pub(crate) struct WalkNotes<N, F> {
     /// Extract the imports from the file view.
-    pub(crate) facts: crate::domain::fact_notes::service::FactNotesService<I>,
+    pub(crate) facts: F,
     /// Serialize those facts into the project note.
     pub(crate) codec: N,
 }
 
 /// Collaborators injected into the Go walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, N, I, L>
+pub(crate) struct WalkPorts<S, N, I, L, F>
 where
     I: Instruments,
 {
@@ -56,7 +56,7 @@ where
     /// Syntax parser adapter.
     pub(crate) syntax: S,
     /// Per-file project note collaborators, composed once at link time.
-    pub(crate) notes: WalkNotes<N, I>,
+    pub(crate) notes: WalkNotes<N, F>,
     /// Measuring kit injected at link time.
     pub(crate) instruments: I,
 }
@@ -97,11 +97,12 @@ impl<S: WalkScratch> WalkScratch for GoScratch<S> {
     }
 }
 
-impl<S, N, I, L> WalkProviderServicePort for GoWalk<WalkPorts<S, N, I, L>>
+impl<S, N, I, L, F> WalkProviderServicePort for GoWalk<WalkPorts<S, N, I, L, F>>
 where
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort + 'static,
     N: NotesPort + 'static,
+    F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
 {
     type Scratch = GoScratch<S::Scratch>;
@@ -190,13 +191,14 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, N, I, L, V> WalkUseCase for WalkUseCaseImpl<'_, '_, GoWalk<WalkPorts<S, N, I, L>>, V>
+impl<S, N, I, L, F, V> WalkUseCase for WalkUseCaseImpl<'_, '_, GoWalk<WalkPorts<S, N, I, L, F>>, V>
 where
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort + 'static,
     N: NotesPort + 'static,
+    F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
-    V: ParsedVisitServicePort<GoWalk<WalkPorts<S, N, I, L>>>,
+    V: ParsedVisitServicePort<GoWalk<WalkPorts<S, N, I, L, F>>>,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;

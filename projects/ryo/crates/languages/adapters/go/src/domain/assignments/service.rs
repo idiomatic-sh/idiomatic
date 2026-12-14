@@ -89,7 +89,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteStatements
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::AssignsRow>,
     ) {
-        use crate::domain::go_names::interface::GoNames as _;
+        use crate::domain::go_names::interface::StringTokenServicePort as _;
         use crate::domain::go_names::service::GoNamesService;
         use crate::domain::scopes::interface::Scopes as _;
         use crate::domain::scopes::service::ScopesService;

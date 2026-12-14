@@ -2,10 +2,10 @@
 
 use crate::domain::pieces::interface::Pieces as _;
 
-use crate::domain::fact_notes::service::FactNotesService;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::GoWalk;
+use crate::domain::go_names::interface::StringTokenServicePort;
 use crate::domain::links::{interface::Links as _, service::LinksService};
 use crate::domain::modules::{interface::Modules as _, service::ModulesService};
 use crate::domain::roles::{interface::Roles as _, service::RolesService};
@@ -16,7 +16,6 @@ use crate::outbound::manifest_reading::factory::gomod;
 use crate::outbound::manifest_reading::interface::ManifestReadingPort;
 use crate::outbound::notes::factory::postcard;
 use crate::outbound::notes::interface::NotesPort;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::Instruments;
 
 /// Production project environment wiring Go's manifest reader and notes codec.
@@ -46,31 +45,27 @@ where
 }
 
 /// Bind the selected inputs once and construct a walk for each reader.
-fn build_walk<I, L>(
+pub(crate) fn build_walk<I, L, G>(
     instruments: I,
     language: impl Fn(I) -> L + Send + Sync + 'static,
+    names: impl Fn() -> G + Send + Sync + 'static,
 ) -> impl ryo_language::WalkFactoryServicePort<
     Worker: ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>,
 >
 where
     I: Instruments,
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+    G: StringTokenServicePort + Send + Sync + 'static,
 {
-    move || build_worker(instruments.clone(), language(instruments.clone()))
+    move || build_worker(instruments.clone(), language(instruments.clone()), names())
 }
 
 /// Builds the concrete Go walk wired with its parser, notes codec, and measuring kit.
-pub(crate) fn build_worker<I>(
+fn build_worker<I>(
     instruments: I,
     language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-) -> GoWalk<
-    WalkPorts<
-        impl SyntaxOutboundPort,
-        impl NotesPort,
-        I,
-        impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    >,
->
+    names: impl StringTokenServicePort + Send + Sync + 'static,
+) -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>
 where
     I: Instruments,
 {
@@ -87,7 +82,7 @@ where
                 crate::domain::pieces::service::PiecesService.arranger(instruments.clone()),
             ),
             notes: WalkNotes {
-                facts: FactNotesService::new(instruments.clone()),
+                facts: crate::domain::fact_notes::factory::new(names, instruments.clone()),
                 codec: postcard(instruments.clone()),
             },
             instruments,
@@ -132,7 +127,11 @@ where
     D: ryo_language::Files + Send + Sync + 'static,
     R: ryo_language::LanguageRegistration<I>,
 {
-    let walk = build_walk(instruments.clone(), crate::domain::language::factory::new);
+    let walk = build_walk(
+        instruments.clone(),
+        crate::domain::language::factory::new,
+        || crate::domain::go_names::service::GoNamesService,
+    );
     let project = build_project(instruments.clone(), dependencies);
     ryo_language::link!(
         crate::domain::language::constants::NAME,

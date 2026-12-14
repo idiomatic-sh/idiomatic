@@ -12,7 +12,7 @@ use super::types::{
 use crate::domain::assignments::interface::{Assignments as _, WriteStatements as _};
 use crate::domain::assignments::service::AssignmentsService;
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
-use crate::domain::go_names::interface::GoNames as _;
+use crate::domain::go_names::interface::{GoNames as _, StringTokenServicePort as _};
 use crate::domain::go_names::service::GoNamesService;
 use crate::domain::go_names::types::Blankness;
 use crate::domain::nodes::types::Node;

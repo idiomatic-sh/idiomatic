@@ -1,7 +1,7 @@
 //! Implementation of `Names`.
 
 use super::constants::{BLANK, DOT};
-use super::interface::GoNames;
+use super::interface::{GoNames, StringTokenServicePort};
 use super::types::NameWriter;
 use super::types::{Blankness, Callee, Dottedness, NameAdjacency, Placement, Unresolved};
 use crate::domain::extras::types::Extra;
@@ -134,6 +134,16 @@ fn adjacency(
     }
 }
 
+impl StringTokenServicePort for GoNamesService {
+    fn string_token(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Option<Position> {
+        child(tree, at, Kind::Token(Token::String))
+    }
+}
+
 impl GoNames for GoNamesService {
     type Writer<'i, I: ryo_language::Instruments + 'i> = NameWriter<'i, I>;
     fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
@@ -199,14 +209,6 @@ impl GoNames for GoNamesService {
         name.0.clear();
         push_dotted(tree, &mut name, at);
         Some(word(symbols, NameText::from(name.0.as_str())))
-    }
-
-    fn string_token(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Option<Position> {
-        child(tree, at, Kind::Token(Token::String))
     }
 
     fn string_or_unknown(

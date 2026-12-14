@@ -1,11 +1,9 @@
 //! The contracts of the language over its own ports, for this crate's unit tests.
 
-use crate::domain::file_view::types::GoWalk;
+use crate::domain::go_names::service::GoNamesService;
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
-use crate::inbound::use_cases::walk::use_case::WalkPorts;
-use crate::outbound::notes::interface::NotesPort;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
+use ryo_language::WalkFactoryServicePort as _;
 
 /// Use the production factory with quiet instruments for policy and reader checks.
 pub(crate) fn linked()
@@ -23,15 +21,12 @@ pub(crate) fn linked()
 
 /// The `walk` use case over the language's real syntax and notes adapters.
 #[must_use = "builds the concrete Go walk for crate unit tests"]
-pub(crate) fn walk() -> GoWalk<
-    WalkPorts<
-        impl SyntaxOutboundPort,
-        impl NotesPort,
-        QuietKit,
-        impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    >,
-> {
-    crate::factory::build_worker(QuietKit, crate::domain::language::factory::new(QuietKit))
+pub(crate) fn walk()
+-> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = QuietKit> {
+    crate::factory::build_walk(QuietKit, crate::domain::language::factory::new, || {
+        GoNamesService
+    })
+    .worker()
 }
 
 /// The `project` use case over the language's real outbound adapters.
@@ -60,5 +55,5 @@ impl ryo_language::walk::interface::LanguageServicePort for SelectedFile {
 /// Keep the production walk's parser, file views and instruments while replacing recognition.
 pub(crate) fn selected_walk()
 -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = QuietKit> {
-    crate::factory::build_worker(QuietKit, SelectedFile)
+    crate::factory::build_walk(QuietKit, |_| SelectedFile, || GoNamesService).worker()
 }

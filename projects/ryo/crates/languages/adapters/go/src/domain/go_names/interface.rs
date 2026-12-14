@@ -4,8 +4,18 @@ use super::types::{Blankness, Callee, Dottedness, Unresolved};
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
 use ryo_language::{Flag, NameText, Position, Symbol, Symbols};
 
+/// Locate the string literal token without interning a name.
+pub(crate) trait StringTokenServicePort {
+    /// Returns the `Token::String` child of a `BasicLit`, if present.
+    fn string_token(
+        &self,
+        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Option<Position>;
+}
+
 /// Operations for deriving interned names, comments, directives, and unresolved symbols in Go.
-pub(crate) trait GoNames {
+pub(crate) trait GoNames: StringTokenServicePort {
     /// The file writer associated with these syntax readers.
     type Writer<'i, I: ryo_language::Instruments + 'i>: WriteNames;
     /// Borrow the kit from the enclosing worker for a requested batch.
@@ -30,12 +40,6 @@ pub(crate) trait GoNames {
         symbols: &WalkWords<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Option<Symbol>;
-    /// Returns the `Token::String` child of a `BasicLit`, if present.
-    fn string_token(
-        &self,
-        tree: &WalkedTree<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Option<Position>;
     /// Interns a string literal, or returns `Unresolved::NotText`.
     fn string_or_unknown(
         &self,

@@ -4,7 +4,6 @@
 
 use super::use_case::{WalkNotes, WalkPorts};
 use crate::domain::extras::types::Extra;
-use crate::domain::fact_notes::interface::FactNotes as _;
 use crate::domain::file_view::types::{GoFile, GoWalk, GoWalkFile};
 use crate::domain::language::types::GoFileKind;
 use crate::domain::relations::collections::relations::{
@@ -353,16 +352,17 @@ impl<I: ryo_language::Instruments> Fillers for GoWalk<I> {
     }
 }
 
-impl<S, N, I, L> Fillers for GoWalk<WalkPorts<S, N, I, L>>
+impl<S, N, I, L, F> Fillers for GoWalk<WalkPorts<S, N, I, L, F>>
 where
     L: Send + Sync + 'static,
     S: Send + Sync + 'static,
     N: NotesPort + 'static,
+    F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: ryo_language::Instruments,
 {
     type Instruments = I;
     type File<'f>
-        = GoWalkFile<'f, WalkNotes<N, I>, I>
+        = GoWalkFile<'f, WalkNotes<N, F>, I>
     where
         Self: 'f;
 
