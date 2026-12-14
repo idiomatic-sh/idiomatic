@@ -24,6 +24,13 @@ pub trait WalkScratch: Default + Send + 'static {
     fn reset_after_file(&mut self);
 }
 
+/// Classifies native source paths before the walk opens a file.
+pub trait LanguageServicePort {
+    /// Reports whether the provider reads this path directly.
+    #[must_use = "returns whether the language recognizes this path"]
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition;
+}
+
 /// Per-file walk contract implemented by a language and linked through `link!`.
 pub trait WalkUseCase: Fillers {
     /// Per-worker scratch buffers created once per worker and reused across files.
