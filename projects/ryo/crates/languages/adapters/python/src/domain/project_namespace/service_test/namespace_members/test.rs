@@ -206,10 +206,9 @@ fn check(service: &impl super::super::super::interface::ProjectNamespaceServiceP
     );
     assert_eq!(service.imported_roots(&[None, Some(note)]), roots);
     let search = [super::fixtures::path("src")];
-    let candidates = ["src/pkg", "src/pkg.py", "src/pkg.pyi"].map(super::fixtures::path);
     assert_eq!(
         service.candidates(Some(&search), &roots, |_| Some(EntryPresence::Absent)),
-        candidates
+        ["src/pkg", "src/pkg.py", "src/pkg.pyi"].map(super::fixtures::path)
     );
     let expected = NamespaceMemberships {
         rows: vec![NamespaceMembership {

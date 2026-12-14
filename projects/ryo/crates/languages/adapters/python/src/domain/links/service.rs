@@ -289,19 +289,20 @@ impl<I: ryo_language::Instruments> LinksServicePort for LinksService<I> {
     }
 }
 
-/// Observe the single-import decision before aggregation coalesces outside and namespace imports.
 #[cfg(test)]
-pub(super) fn import_outcome(
-    files: &[FilePath],
-    packages: &[PackageLocation],
-    path: FilePlace<'_>,
-    import: &ImportNote,
-) -> ImportOutcome {
-    let directories = python_directories(files);
-    let listing = Listing {
-        files,
-        directories: &directories,
-    };
-    let roots = roots_for(listing, packages, path);
-    outcome(listing, &roots, path, import)
+impl super::service_test::ImportObservation for ImportNote {
+    fn import_outcome(
+        &self,
+        files: &[FilePath],
+        packages: &[PackageLocation],
+        path: FilePlace<'_>,
+    ) -> ImportOutcome {
+        let directories = python_directories(files);
+        let listing = Listing {
+            files,
+            directories: &directories,
+        };
+        let roots = roots_for(listing, packages, path);
+        outcome(listing, &roots, path, self)
+    }
 }

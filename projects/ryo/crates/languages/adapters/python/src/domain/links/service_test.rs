@@ -10,6 +10,17 @@ use crate::domain::fact_notes::types::{
 use crate::domain::packages::types::{PackageLocation, PackageSet};
 use ryo_language::{FileId, FilePath, Offset};
 
+/// Observe the single-import decision before aggregation coalesces outside and namespace imports.
+pub(super) trait ImportObservation {
+    /// Resolve the written import in the same listing and search order as project linking.
+    fn import_outcome(
+        &self,
+        files: &[FilePath],
+        packages: &[PackageLocation],
+        path: FilePlace<'_>,
+    ) -> ImportOutcome;
+}
+
 /// The files of the repository the cases import in, in the order of their paths, and the directories of its packages.
 const FILES: &[&str] = &[
     "a/__init__.py",
@@ -124,19 +135,15 @@ fn subject((path, form, level, dotted): Input) -> Value {
         .iter()
         .map(|each| PackageLocation((*each).into()))
         .collect();
-    super::service::import_outcome(
-        &files,
-        &packages,
-        FilePlace(path),
-        &ImportNote {
-            form,
-            level: Level(level),
-            path: DottedPath(dotted.into()),
-            start: Offset::from(0),
-            end: Offset::from(1),
-            text: ImportSpelling(dotted.into()),
-        },
-    )
+    ImportNote {
+        form,
+        level: Level(level),
+        path: DottedPath(dotted.into()),
+        start: Offset::from(0),
+        end: Offset::from(1),
+        text: ImportSpelling(dotted.into()),
+    }
+    .import_outcome(&files, &packages, FilePlace(path))
 }
 
 #[test]
