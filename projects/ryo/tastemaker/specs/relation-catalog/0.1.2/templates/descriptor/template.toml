@@ -10,13 +10,12 @@ impl crate::catalog::collections::relations::interface::RelationDeclaration for 
     type Item = crate::catalog::types::{{ entry | pascal }};
 }
 
-compile_error!("TM: define the {{ entry }} metadata, keys and typed columns in the descriptor");
-
 /// Pass this relation's schema to the catalog generator.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! {{ entry }} {
     (@marker) => {
+        compile_error!("TM: define the {{ entry }} metadata, keys and typed columns in the descriptor");
         /// The `{{ entry }}` relation.
         #[derive(Clone, Copy, Debug)]
         pub struct {{ entry | pascal }};

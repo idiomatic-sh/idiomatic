@@ -33,7 +33,16 @@ let descriptors = select l.file as file from markers as l join passing as r on l
 let forbidden = select id from tree where glob_any(text,"{fn,impl,trait,mod,unsafe,static,const}");
 let active = axis(from=contents,relation="syntax-child",direction=descendant,domain=forbidden);
 let behavior = select file from active;
-let invocations = select id from tree where text="!";
+let slots = select id from tree where kind="string" and matches(text,"^\x22TM:");
+let arguments = select l.parent as id from edges as l join slots as r on l.id=r.id;
+let slot-parents = select l.parent as id from edges as l join arguments as r on l.id=r.id;
+let direct-tokens = select l.parent as parent,l.id as id,l.ord as ord,l.text as text from edges as l join slot-parents as r on l.parent=r.id where l.kind!="whitespace" and l.kind!="comment";
+let adjacent = ordered-match(left=direct-tokens,right=direct-tokens,left-on=[parent],right-on=[parent],left-order="ord",right-order="ord",output={before: [left,id], after: [right,id], word: [left,text]});
+let errors = select after as id from adjacent where word="compile_error";
+let labels = select l.before as id from adjacent as l join arguments as r on l.after=r.id where l.word="!";
+let blanks = select l.id as id from errors as l join labels as r on l.id=r.id;
+let bangs = select id from tree where text="!";
+let invocations = antijoin(left=bangs,right=blanks,left-on=["id"],right-on=["id"]);
 let uses = axis(from=contents,relation="syntax-child",direction=descendant,domain=invocations);
 let counts = group-count(from=uses,keys=["file"],count="uses",distinct="related");
 let extra = select file from counts where uses>1;

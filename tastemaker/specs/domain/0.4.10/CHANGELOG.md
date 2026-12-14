@@ -1,6 +1,6 @@
 ## 0.4.10
 
-Compose collection placement at the crate level so each collection has a single owner. Keep structural checks on all collection paths.
+Share concept and service checks through domain-structure. Keep automatic member construction and proof checks for all standalone domain collections.
 
 ## 0.4.9
 
