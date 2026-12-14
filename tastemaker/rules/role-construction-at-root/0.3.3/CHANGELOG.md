@@ -1,3 +1,7 @@
+## 0.3.3
+
+Keep scoped type parameters and declared enum variants distinct from concrete roles with the same name.
+
 ## 0.3.2
 
 Distinguish trait bounds from same-named concrete roles while checking their arguments and associated type bindings.

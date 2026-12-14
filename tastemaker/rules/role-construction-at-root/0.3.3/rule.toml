@@ -1,5 +1,5 @@
 description = "Only the owning component’s factory constructs a concrete collaborator. Consumers use contracts."
-why = "A crate-visible factory::new may bind a type declared and implemented in a sibling file when its opaque return names the same contract. Use super::module::Type directly or through an import. An implementation can have any name. Discover it from the trait it implements, including implementations declared in composition modules. When an adapter or use case module has no explicitly marked role, infer its owner from behavior implementations. This avoids promoting helper types in modules with an explicit role. Compare written type names and direct import aliases across the placement. Check explicit local types, casts, generic arguments and qualified calls. The head of a trait bound names a contract. Check the types supplied to that contract separately. Treat unresolved associated selections as concrete dependencies. For declared methods, identify receiverless constructors returning Self or the owner directly or inside standard owning wrappers. Custom wrappers and aliases beyond direct imports require compiler evidence. Unknown forwarding wrappers and secondary traits in unmarked modules can be mistaken for owners. This syntax check cannot distinguish unrelated types with identical leaf names or resolve inferred types and macro expansions."
+why = "A crate-visible factory::new may bind a type declared and implemented in a sibling file when its opaque return names the same contract. Use super::module::Type directly or through an import. An implementation can have any name. Discover it from the trait it implements, including implementations declared in composition modules. When an adapter or use case module has no explicitly marked role, infer its owner from behavior implementations. This avoids promoting helper types in modules with an explicit role. Compare written type names and direct import aliases across the placement. Check explicit local types, casts, generic arguments and qualified calls. A type parameter belongs to its declaring item and its associated items. A variant belongs to the enum declaring it in this file or at a directly resolved crate path. The head of a trait bound names a contract. Check the types supplied to that contract separately. Treat unresolved associated selections as concrete dependencies. For declared methods, identify receiverless constructors returning Self or the owner directly or inside standard owning wrappers. Custom wrappers and aliases beyond direct imports require compiler evidence. Unknown forwarding wrappers and secondary traits in unmarked modules can be mistaken for owners. This syntax check cannot distinguish unrelated types with identical leaf names or resolve inferred types and macro expansions."
 
 query = '''
 param roles: set<string>;
@@ -54,6 +54,16 @@ let variables = select l.impl as impl, r.text as leaf from words as l join "synt
 let implementations = antijoin(left=links, right=variables, left-on=["impl","leaf"], right-on=["impl","leaf"]);
 let selected = select leaf from implementations;
 
+let generic-lists = select id from nodes where kind = "generic-param-list";
+let declaring-items = select l.id as list, r.parent as item from generic-lists as l join "syntax-child" as r on l.id = r.child;
+let parameters-of = select l.item as item, r.child as param from declaring-items as l join "syntax-child" as r on l.list = r.parent;
+let type-parameters = select l.item as item, l.param as param, r.name as name from parameters-of as l join "defines" as r on l.param = r.id where r.refinement = "type-parameter";
+let associated-lists = select r.parent as item, l.id as list from nodes as l join "syntax-child" as r on l.id = r.child where l.kind = "assoc-item-list";
+let associated-items = select l.item as item, r.child as member from associated-lists as l join "syntax-child" as r on l.list = r.parent;
+let inherited = select r.member as item, l.param as param, l.name as name from type-parameters as l join associated-items as r on l.item = r.item;
+let scoped = union(left=type-parameters, right=inherited);
+let generic-types = select l.occurrence as id from "resolves" as l join scoped as r on l.owner = r.item and l.definition = r.param;
+
 let expressions = select id from nodes where glob_any(kind, "{path-expr,record-expr}");
 let uses = select l.child as id from "syntax-child" as l join expressions as r on l.parent = r.id;
 let refs = select l.occurrence as id, l.file as file, l.span as span, l.target as target from "reference" as l join uses as r on l.occurrence = r.id;
@@ -102,8 +112,50 @@ let impl-methods = select l.id as id, r.leaf as leaf from methods as l join role
 let declared-methods = select l.leaf as leaf, r.name as method from impl-methods as l join "defines" as r on l.id = r.id where glob_any(r.kind, "{function,method}");
 let operations = antijoin(left=declared-methods, right=factory-names, left-on=["leaf","method"], right-on=["leaf","method"]);
 let selections = antijoin(left=named-owners, right=operations, left-on=["leaf","method"], right-on=["leaf","method"]);
-let calls = select id, file, span, target from selections;
-let values = union(left=refs, right=calls);
+let items = select id from nodes where glob_any(kind, "{fn,impl,trait,struct,enum,union,type-alias,const,static,module}");
+let source-files = select id from nodes where kind = "source-file";
+let local-imports = antijoin(left="static-import", right=source-files, left-on=["owner"], right-on=["id"]);
+let uncertain = select l.id as id from assoc as l join local-imports as r on l.file = r.file and l.owner = r.binding;
+let possible-variants = select l.id as id, l.file as file, l.target as target, l.method as variant, l.leaf as name from named-owners as l join selected as r on l.method = r.leaf;
+let variant-owners = select id from possible-variants;
+let selected-owners = select l.id as id from selections as l join selected as r on l.leaf = r.leaf;
+let relevant-owners = union(left=selected-owners, right=variant-owners);
+let generic-candidates = select l.id as id, l.owner as name from assoc as l join relevant-owners as r on l.id = r.id;
+let scopes = axis(from=generic-candidates, relation="syntax-child", direction=nearest-ancestor, domain=items);
+let declared-owners = select l.id as id from scopes as l join scoped as r on l.related = r.item and l.name = r.name;
+let generic-owners = antijoin(left=declared-owners, right=uncertain, left-on=["id"], right-on=["id"]);
+let concrete-owners = antijoin(left=selections, right=generic-owners, left-on=["id"], right-on=["id"]);
+let calls = select id, file, span, target from concrete-owners;
+let root-items = select r.child as id from source-files as l join "syntax-child" as r on l.id = r.parent;
+let top-enums = select l.id as id, l.file as file, l.name as name from "defines" as l join root-items as r on l.id = r.id where l.kind = "enum";
+let gates = select declaration as id from "decorates" where glob_any(target, "{cfg,cfg_attr}");
+let enums = antijoin(left=top-enums, right=gates, left-on=["id"], right-on=["id"]);
+let members-by-name = select id, name as leaf from "defines" where kind = "enum-member";
+let variants = antijoin(left=members-by-name, right=gates, left-on=["id"], right-on=["id"]);
+let role-variants = select l.id as id, l.leaf as leaf from variants as l join selected as r on l.leaf = r.leaf;
+let variant-lists = select l.leaf as leaf, r.parent as list from role-variants as l join "syntax-child" as r on l.id = r.child;
+let members-of = select l.leaf as leaf, r.parent as related from variant-lists as l join "syntax-child" as r on l.list = r.child;
+let declared-variants = select r.file as file, r.name as name, l.leaf as leaf from members-of as l join enums as r on l.related = r.id;
+let enum-roots = replace(from=declared-variants, text="file", pattern="(^|/)src/.*$", replacement="", output="package");
+let enum-stems = replace(from=enum-roots, text="file", pattern="^(.*/)?src/|[.]rs$", replacement="", output="stem");
+let enum-modules = replace(from=enum-stems, text="stem", pattern="^lib$|^main$|/mod$", replacement="", output="module");
+let enum-scopes = replace(from=enum-modules, text="module", pattern="/", replacement="::", output="scope");
+let ambiguous = union(left=uncertain, right=declared-owners);
+let stable-variants = antijoin(left=possible-variants, right=ambiguous, left-on=["id"], right-on=["id"]);
+let sites = replace(from=stable-variants, text="file", pattern="(^|/)src/.*$", replacement="", output="package");
+let matches-by-name = select l.id as id, l.file as site, l.target as target, r.file as file, r.scope as scope, r.name as name from sites as l join enum-scopes as r on l.package = r.package and l.name = r.name and l.variant = r.leaf;
+let origins = replace(from=matches-by-name, text="site", pattern="^(.*/)?src/|[.]rs$", replacement="", output="stem");
+let modules = replace(from=origins, text="stem", pattern="^lib$|^main$|/mod$", replacement="", output="module");
+let namespaces = replace(from=modules, text="module", pattern="/", replacement="::", output="namespace");
+let parents = replace(from=namespaces, text="namespace", pattern="(^|::)[^:]+$", replacement="", output="parent");
+let relatives = replace(from=parents, text="target", pattern="^super::", replacement="", output="sibling");
+let local-variants = select id from relatives where site = file and (target = name or target = concat("self::",name));
+let absolute-variants = select id from relatives where target = concat("crate::",scope,"::",name) or (scope = "" and target = concat("crate::",name));
+let sibling-variants = select id from relatives where starts_with(target,"super::") and (concat(parent,"::",sibling) = concat(scope,"::",name) or (parent = "" and sibling = concat(scope,"::",name)));
+let qualified-variants = union(left=absolute-variants, right=sibling-variants);
+let proven-variants = union(left=local-variants, right=qualified-variants);
+let value-paths = antijoin(left=refs, right=proven-variants, left-on=["id"], right-on=["id"]);
+let values = union(left=value-paths, right=calls);
 let aliases = select l.id as id, l.file as file, l.span as span, r.target as target from values as l join imports as r on l.file = r.file and l.target = r.binding;
 let original = antijoin(left=values, right=aliases, left-on=["id"], right-on=["id"]);
 let concrete = union(left=original, right=aliases);
@@ -112,7 +164,8 @@ let constructed = select l.id as id, l.file as file, l.span as span, l.leaf as l
 let type-refs = select occurrence as id, file, span, target from "reference";
 let trait-bounds = select id from nodes where kind = "type-bound";
 let trait-heads = select r.child as id from trait-bounds as l join "syntax-child" as r on l.id = r.parent;
-let nominal-types = antijoin(left=path-types, right=trait-heads, left-on=["id"], right-on=["id"]);
+let non-generic = antijoin(left=path-types, right=generic-types, left-on=["id"], right-on=["id"]);
+let nominal-types = antijoin(left=non-generic, right=trait-heads, left-on=["id"], right-on=["id"]);
 let type-paths = select l.child as id from "syntax-child" as l join nominal-types as r on l.parent = r.id;
 let written-types = select l.id as id, r.file as file, r.span as span, r.target as target from type-paths as l join type-refs as r on l.id = r.id;
 let imported-types = select l.id as id, l.file as file, l.span as span, r.target as target from written-types as l join imports as r on l.file = r.file and l.target = r.binding;
@@ -145,9 +198,7 @@ let operating = select l.id as id from qualified-names as l join operations as r
 let typed = antijoin(left=annotated, right=operating, left-on=["id"], right-on=["id"]);
 let role-pairs = select l.impl as impl, l.file as file, l.leaf as leaf, l.trait as trait from pairs as l join implementations as r on l.impl = r.impl;
 let factory-functions = select id, file, name from "defines" where kind = "function";
-let factory-roots = select id from nodes where kind = "source-file";
-let top-level = select r.child as id from factory-roots as l join "syntax-child" as r on l.id = r.parent;
-let top-items = antijoin(left=top-level, right=tests, left-on=["id"], right-on=["id"]);
+let top-items = antijoin(left=root-items, right=tests, left-on=["id"], right-on=["id"]);
 let exported = select l.id as id from top-items as l join "visibility" as r on l.id = r.declaration where r.text = "pub(crate)";
 let builders = select l.id as id, l.file as file from factory-functions as l join exported as r on l.id = r.id where l.name = "new" and not glob_any(l.file, "{src/factory.rs,**/src/factory.rs}");
 let factories = capture(from=builders, path="file", pattern="{*scope}/factory.rs", captures=["scope"]);
@@ -555,7 +606,6 @@ then.findings = [
   { path = "crates/client/src/service.rs", line = 17 },
 ]
 
-
 [[scenarios]]
 id = "outbound-binding"
 scenario = "Port-level factory names confer no construction authority."
@@ -578,7 +628,6 @@ then.findings = [
   { path = "crates/io/src/outbound/reader/factory.rs", line = 5 },
   { path = "crates/io/src/outbound/reader/factory.rs", line = 7 },
 ]
-
 
 [[scenarios]]
 id = "unrelated-operation"
@@ -703,4 +752,115 @@ then.findings = [
   { path = "crates/consumer/src/service.rs", line = 3 },
   { path = "crates/consumer/src/service.rs", line = 4 },
   { path = "crates/consumer/src/service.rs", line = 5 },
+]
+
+[[scenarios]]
+id = "generic-parameters"
+scenario = "The consumer's own parameters shadow concrete role names in types, method bodies and associated items."
+given.files.'crates/provider/src/service.rs' = 'impl ReadPort for Stream {}'
+given.files.'crates/client/src/service.rs' = '''
+use provider::Stream;
+struct Input<Stream> { data: Option<Stream> }
+fn collect<Stream: Default>(input: &[Stream]) -> Stream { Stream::default() }
+impl<Stream> Input<Stream> {
+    fn read(&self) -> &Option<Stream> { &self.data }
+}
+trait Source<Stream> { fn read(&self) -> Stream; }
+type Pair<Stream> = (Stream, Stream);
+'''
+
+[[scenarios]]
+id = "generic-boundary"
+scenario = "Qualified roles, defaults, nested items and sibling signatures still bind the concrete implementation."
+given.files.'crates/provider/src/service.rs' = 'impl ReadPort for Stream {}'
+given.files.'crates/client/src/service.rs' = '''
+use provider::Stream;
+struct Input<Stream = provider::Stream> { data: Stream }
+fn generic<Stream>(input: Stream, fixed: provider::Stream) {
+    let _ = provider::Stream::new();
+    fn nested(input: &Stream) {}
+}
+fn concrete(input: &Stream) {}
+'''
+then.findings = [
+  { path = "crates/client/src/service.rs", line = 2 },
+  { path = "crates/client/src/service.rs", line = 3 },
+  { path = "crates/client/src/service.rs", line = 4 },
+  { path = "crates/client/src/service.rs", line = 5 },
+  { path = "crates/client/src/service.rs", line = 7 },
+]
+
+[[scenarios]]
+id = "enum-variants"
+scenario = "A declared enum variant can share the name of a role in another crate, locally and through qualified imports."
+given.files.'crates/provider/src/service.rs' = 'impl ReadPort for Stream {}'
+given.files.'crates/client/src/dispatch/types.rs' = 'pub enum Choice { Stream(u32) }'
+given.files.'crates/client/src/dispatch/service.rs' = '''
+use super::types::Choice as Input;
+use crate::dispatch::types::Choice;
+enum Status { Stream }
+enum Packet { Stream { size: usize } }
+fn process() {
+    let _ = Status::Stream;
+    let _ = Packet::Stream { size: 3 };
+    let _ = Input::Stream(2);
+    let _ = Choice::Stream(2);
+    let _ = crate::dispatch::types::Choice::Stream(1);
+}
+'''
+
+[[scenarios]]
+id = "enum-ownership"
+scenario = "Only the exact declared variant is data. Other modules, unresolved selections and concrete enum owners remain visible."
+given.files.'crates/provider/src/service.rs' = 'impl ReadPort for Stream {}'
+given.files.'crates/other/src/types.rs' = 'pub enum Foreign { Stream }'
+given.files.'crates/client/src/types.rs' = 'pub enum Choice { Stream }'
+given.files.'crates/client/src/service.rs' = '''
+use crate::types::Choice;
+enum Mode { Local }
+enum Worker { Stream }
+impl WorkerPort for Worker {}
+fn run() {
+    let _ = Choice::Stream;
+    let _ = other::Choice::Stream;
+    let _ = crate::different::Choice::Stream;
+    let _ = crate::types::Foreign::Stream;
+    let _ = Mode::Stream;
+    let _ = Worker::Stream;
+    let _ = Stream::new();
+}
+'''
+then.findings = [
+  { path = "crates/client/src/service.rs", line = 7 },
+  { path = "crates/client/src/service.rs", line = 8 },
+  { path = "crates/client/src/service.rs", line = 9 },
+  { path = "crates/client/src/service.rs", line = 10 },
+  { path = "crates/client/src/service.rs", line = 11 },
+  { path = "crates/client/src/service.rs", line = 12 },
+]
+
+[[scenarios]]
+id = "unproven-owners"
+scenario = "Conditional enum declarations and imports local to another function cannot discharge a role selection."
+given.files.'crates/provider/src/service.rs' = 'impl ReadPort for Stream {}'
+given.files.'crates/client/src/types.rs' = 'pub enum Choice { Stream }'
+given.files.'crates/client/src/service.rs' = '''
+#[cfg(test)] enum Fake { Stream }
+enum Mode { #[cfg(feature = "extra")] Stream }
+fn helper() { use crate::types::Choice; }
+fn run() {
+    let _ = Fake::Stream;
+    let _ = Mode::Stream;
+    let _ = Choice::Stream;
+}
+enum Status { Stream }
+fn associated<Status: HasStream>() {
+    let _ = Status::Stream;
+}
+'''
+then.findings = [
+  { path = "crates/client/src/service.rs", line = 5 },
+  { path = "crates/client/src/service.rs", line = 6 },
+  { path = "crates/client/src/service.rs", line = 7 },
+  { path = "crates/client/src/service.rs", line = 11 },
 ]

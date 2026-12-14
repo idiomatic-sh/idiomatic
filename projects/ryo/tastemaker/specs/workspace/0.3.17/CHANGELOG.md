@@ -1,3 +1,7 @@
+## 0.3.17
+
+Distinguish generic parameters and enum variants from operator items in the workspace role check.
+
 ## 0.3.16
 
 Recognize the required typed reader factory through its placement in the walk contract.
