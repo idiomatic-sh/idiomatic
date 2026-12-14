@@ -1,3 +1,7 @@
+## 0.1.2
+
+Own each private schema descriptor, column spelling and encoded-row proof without generating an executable factory or a second public contract.
+
 ## 0.1.1
 
 Check independent encoded rows on each member without duplicating the structural templates.

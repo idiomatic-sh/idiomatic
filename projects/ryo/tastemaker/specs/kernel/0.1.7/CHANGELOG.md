@@ -1,3 +1,7 @@
+## 0.1.7
+
+Discover typed relation declarations independently of executable domain members.
+
 ## 0.1.6
 
 Follow an immutable local from a component factory to its borrowed service checker.

@@ -1,18 +1,19 @@
 description = "A Ryo domain crate publishes the contracts, types and errors each consumer needs."
 why = "Composition returns an implementation of a public port. Keeping services and nested concepts private lets callers choose a constructor without naming the implementation."
+variables.catalog = ["src/catalog/collections/relations"]
 specs = [
-  { spec = "idiomatic.ryo/collection-contracts@0.3.1", include = ["src/*/collections/{collection}"], exclude = ["src/catalog/collections/relations", "src/terms/collections/vocabularies"], count = { min = 0 }, params = { shape = "function", checker = "crate::cases::check_{stem}", entry = "{stem}_contract" }, description = "Require a named operation checker on every collection except the relation schema and vocabulary declarations." },
-  { spec = "idiomatic.ryo/relation-catalog@0.1.1", include = ["src/catalog/collections/relations"], count = { min = 0 }, description = "Check independent encoded-row expectations for every relation alongside the shared collection structure." },
+  { spec = "idiomatic.arch/domain-collection@0.1.5", include = ["src/{concept}/collections/{collection}"], exclude = [{ variable = "catalog" }], count = { min = 0 }, description = "Place ordinary domain collections and their member proofs." },
+  { spec = "idiomatic.ryo/collection-contracts@0.3.1", include = ["src/*/collections/{collection}"], exclude = [{ variable = "catalog" }, "src/terms/collections/vocabularies"], count = { min = 0 }, params = { shape = "function", checker = "crate::cases::check_{stem}", entry = "{stem}_contract" }, description = "Require a named operation checker on every collection except the relation schema and vocabulary declarations." },
+  { spec = "idiomatic.ryo/relation-catalog@0.1.2", include = [{ variable = "catalog" }], count = { min = 0 }, description = "Place every typed schema declaration and require an independent encoded-row proof." },
   { spec = "idiomatic.ryo/injected-components@0.2.12", include = ["."], params = { declarations = ["catalog/collections/relations/*/item.rs"], proofs = [] }, description = "Apply dependency inversion (DIP) through service traits and dependency injection (DI) through constructors. The composition root chooses implementations." },
   { spec = "idiomatic.arch/rust-crate@0.2.4", include = ["."], params = { case-layout = "flat_domain_unit" }, description = "Zero-mirror Cargo manifest, README, lib root, UI tests, and flat domain unit layout." },
-  { spec = "idiomatic.arch/domain@0.4.9", include = ["."], params = { adapter-packages = [] }, description = "Domain concepts, public contract boundaries, service injection and adapter exclusion." },
+  { spec = "idiomatic.arch/domain-structure@0.1.0", include = ["."], params = { adapter-packages = [] }, description = "Domain concepts, public contract boundaries, service injection and adapter exclusion." },
   { spec = "idiomatic.ryo/domain-benchmarks@0.3.4", include = ["."], description = "Domain contract tests, allocation suites, and service replay coverage." },
 ]
 templates = [
   { alias = "license", template = "idiomatic.arch/unchecked@0.1.0", file = "LICENSE", count = { min = 0, max = 1 }, description = "The crate license or its link to the repository license." },
 ]
 rules = [
-  { rule = "idiomatic.arch/declarative-collection-item@0.1.0", include = ["src/catalog/collections/relations/*/item.rs"], params = { callbacks = ["row_types"] }, description = "This collection places data declarations. Its items cannot contain an executable service or fill." },
   { rule = "idiomatic.ryo/native-module-declarations@0.1.0", include = ["benches/suites.rs", "tests/suites/contracts.rs", "tests/suites/allocations.rs", "tests/suites/*/contracts_suite.rs", "tests/suites/*/allocations_suite.rs", "tests/support.rs", "tests/support/*.rs", "src/*/collections/*.rs"], description = "Native suite, support, and collection index files contain only external module declarations." },
 ]
 
@@ -255,8 +256,8 @@ then.findings = [{ rule = "idiomatic.ryo/relation-catalog/encoded-row-proof", pa
 id = "unowned-catalog-role"
 scenario = "The shared domain layout rejects a per-relation helper with no catalog role."
 given.files.'alpha/src/catalog/collections/relations/parcel/helpers.rs' = 'fn repair() {}'
-then.only = ["idiomatic.arch/domain/role-filenames"]
-then.findings = [{ rule = "idiomatic.arch/domain/role-filenames", path = "alpha/src/catalog/collections/relations/parcel/helpers.rs" }]
+then.only = ["idiomatic.arch/domain-structure/role-filenames"]
+then.findings = [{ rule = "idiomatic.arch/domain-structure/role-filenames", path = "alpha/src/catalog/collections/relations/parcel/helpers.rs" }]
 
 [[scenarios]]
 id = "named-collection-contract"
@@ -331,3 +332,93 @@ then.findings = [
   { rule = "idiomatic.ryo/native-module-declarations", path = "alpha/benches/suites.rs", line = 2 },
   { rule = "idiomatic.ryo/native-module-declarations", path = "alpha/benches/suites.rs", line = 3 },
 ]
+
+[[scenarios]]
+id = "distinct-catalog-placement"
+scenario = "Only the schema collection owns declarative members. A same-named collection under another concept still needs a factory for each executable item."
+given.files.'alpha/src/catalog/collections/relations/parcel/factory.rs' = 'fn new() {}'
+given.files.'alpha/src/shipping/collections/relations/parcel.rs' = 'mod item; #[cfg(test)] mod item_test;'
+given.files.'alpha/src/shipping/collections/relations/parcel/item.rs' = 'impl ParcelItem { fn run() {} }'
+given.files.'alpha/src/terms/collections/vocabularies/axis.rs' = 'mod item; #[cfg(test)] mod item_test;'
+given.files.'alpha/src/terms/collections/vocabularies/axis/item.rs' = 'vocabulary_ordinals! { Axis, Horizontal = 0 }'
+then.only = ["idiomatic.ryo/relation-catalog#closed", "idiomatic.arch/domain-collection/member-construction", "idiomatic.arch/collection-contract-test"]
+then.findings = [
+  { rule = "idiomatic.ryo/relation-catalog#closed", path = "alpha/src/catalog/collections/relations/parcel/factory.rs" },
+  { rule = "idiomatic.arch/domain-collection/member-construction", path = "alpha/src/shipping/collections/relations/parcel/item.rs", line = 1 },
+  { rule = "idiomatic.arch/collection-contract-test", path = "alpha/src/shipping/collections/relations/parcel/item.rs" },
+  { rule = "idiomatic.arch/domain-collection/member-construction", path = "alpha/src/terms/collections/vocabularies/axis/item.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "catalog-siblings"
+scenario = "Each new descriptor supplies a typed marker and invokes only its callback. The structural collection rule accepts both entries without a factory or a second RelationsItem."
+given.files.'alpha/src/catalog/collections/relations/call.rs' = '''
+pub(crate) mod constants; mod item; #[cfg(test)] mod item_test;
+'''
+given.files.'alpha/src/catalog/collections/relations/call/item.rs' = '''
+pub(crate) struct Declaration;
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::Call;
+}
+#[macro_export]
+macro_rules! call {
+    (@marker) => { pub struct Call; };
+    ($callback:path $(, $($extra:tt)*)?) => { $callback! { $( $($extra)* )? item Call, row { CallRow }, column { CallColumn }, expected { CallExpectedRow }, class Code, scope File, notes Unneeded, form Filled(Many(Id)), size PerElement, keys [], columns { id Id: NodeId => Node; } } };
+}
+'''
+given.files.'alpha/src/catalog/collections/relations/call/item_test.rs' = '''
+use super::item::Declaration; use crate::catalog::collections::relations::interface::RelationDeclaration; #[test] fn row_order() { let actual = <Declaration as RelationDeclaration>::Item::words(row()); crate::cases::words(&actual, &[1, 2]); }
+'''
+given.files.'alpha/src/catalog/collections/relations/call/constants.rs' = '''
+pub(crate) const NAME: &str = "call";
+'''
+given.files.'alpha/src/catalog/collections/relations/shipment.rs' = '''
+pub(crate) mod constants; mod item; #[cfg(test)] mod item_test;
+'''
+given.files.'alpha/src/catalog/collections/relations/shipment/item.rs' = '''
+pub(crate) struct Declaration;
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::Shipment;
+}
+#[macro_export]
+macro_rules! shipment {
+    (@marker) => { pub struct Shipment; };
+    ($callback:path $(, $($extra:tt)*)?) => { $callback! { $( $($extra)* )? item Shipment, row { ShipmentRow }, column { ShipmentColumn }, expected { ShipmentExpectedRow }, class Code, scope File, notes Unneeded, form Filled(Many(Id)), size PerElement, keys [], columns { id Id: NodeId => Node; } } };
+}
+'''
+given.files.'alpha/src/catalog/collections/relations/shipment/item_test.rs' = '''
+use super::item::Declaration; use crate::catalog::collections::relations::interface::RelationDeclaration; #[test] fn row_order() { let actual = <Declaration as RelationDeclaration>::Item::words(row()); crate::cases::words(&actual, &[1, 2]); }
+'''
+given.files.'alpha/src/catalog/collections/relations/shipment/constants.rs' = '''
+pub(crate) const NAME: &str = "shipment";
+'''
+given.files.'alpha/src/catalog/collections/relations/interface.rs' = 'use crate::catalog::interface::RelationsItem; pub(crate) trait RelationDeclaration { type Item: ErasedColumns; } pub(crate) trait ErasedColumns: RelationsItem { const ID: Relation; }'
+then.only = ["idiomatic.arch/domain-structure/collection-entry", "idiomatic.arch/declarative-collection-item", "idiomatic.ryo/relation-catalog/descriptor-shape", "idiomatic.ryo/relation-catalog/column-interface", "idiomatic.ryo/relation-catalog/entry-layout", "idiomatic.ryo/relation-catalog/encoded-row-proof"]
+
+[[scenarios]]
+id = "catalog-wrong-callback"
+scenario = "A valid first member cannot cover a sibling that chooses a different macro."
+given.files.'alpha/src/catalog/collections/relations/call/item.rs' = '''
+pub(crate) struct Declaration;
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::Call;
+}
+#[macro_export]
+macro_rules! call {
+    (@marker) => { pub struct Call; };
+    ($callback:path $(, $($extra:tt)*)?) => { $callback! { $( $($extra)* )? item Call, row { CallRow }, column { CallColumn }, expected { CallExpectedRow }, class Code, scope File, notes Unneeded, form Filled(Many(Id)), size PerElement, keys [], columns { id Id: NodeId => Node; } } };
+}
+'''
+given.files.'alpha/src/catalog/collections/relations/shipment/item.rs' = '''
+pub(crate) struct Declaration;
+impl crate::catalog::collections::relations::interface::RelationDeclaration for Declaration {
+    type Item = crate::catalog::types::Shipment;
+}
+#[macro_export]
+macro_rules! shipment {
+    (@marker) => { pub struct Shipment; };
+    ($callback:path $(, $($extra:tt)*)?) => { alternate! { $( $($extra)* )? item Shipment, row { ShipmentRow }, column { ShipmentColumn }, expected { ShipmentExpectedRow }, class Code, scope File, notes Unneeded, form Filled(Many(Id)), size PerElement, keys [], columns { id Id: NodeId => Node; } } };
+}
+'''
+then.only = ["idiomatic.ryo/relation-catalog/descriptor-shape", "idiomatic.arch/declarative-collection-item"]
+then.findings = [{ rule = "idiomatic.ryo/relation-catalog/descriptor-shape", path = "alpha/src/catalog/collections/relations/shipment/item.rs" }]

@@ -1,3 +1,7 @@
+## 0.4.10
+
+Share concept and service checks through domain-structure. Keep automatic member construction and proof checks for all standalone domain collections.
+
 ## 0.4.9
 
 Use the service test scaffold that shows how to verify commands returning unit.
