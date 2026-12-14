@@ -21,6 +21,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(4),
     },
     Case {
+        name: CaseName("a_single_function_has_the_declared_name_and_span"),
+        word: Word::Succeeds,
+        input: || Source::Function,
+        expect: Expect::Value(1),
+    },
+    Case {
         name: CaseName("comment_only_file_has_no_function_rows"),
         word: Word::Succeeds,
         input: || Source::Sample("// no declarations"),
@@ -42,11 +48,5 @@ fn subject(source: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    let rows = crate::fixtures::reading::reading::<Function>(
-        "item.rs",
-        "fn f() {}",
-        "ryo_rust::domain::relations::collections::relations::function::item::FunctionItem.fill",
-    );
-    assert_eq!(rows.len(), 1);
     run(CASES, Word::Succeeds, |source| Ok(subject(source)));
 }

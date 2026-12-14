@@ -146,69 +146,87 @@ pub(crate) struct Reading {
     pub(crate) rows: Vec<Vec<Cell>>,
 }
 
-/// Request every column of the catalog relation through the production worker.
-pub(crate) fn reading<Item>(shown: &str, source: &str) -> Reading
-where
-    Item: RelationsItem,
-    CatalogMembership: From<[Item; 0]>,
-{
-    let language = crate::fixtures::contracts::linked()
-        .unwrap_or_else(|error| panic!("failed to link Python: {error}"));
-    let walk = language.walk();
-    let relation = Item::relation();
-    assert_eq!(walk.coverage(relation), ryo_language::Coverage::Answers);
-    let mut reader = walk.open();
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-    let mut symbols = ryo_language::Symbols::default();
-    let width = Item::columns().len();
-    let cols: Box<[ryo_language::ColumnNumber]> = (0..width)
-        .map(|idx| ryo_language::ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
-        .collect();
-    let demand = ryo_language::Demand::Columns(ryo_language::ColumnSet(cols));
-    let request = ryo_language::VisitRequest {
-        request: ryo_language::WalkRequest {
-            path: SourcePath::from(shown),
-            file: ryo_language::FileId::from(0_u32),
-            source: ByteSlice::from(source.as_bytes()),
-            fields: ryo_language::FieldRequest::Wanted,
-        },
-        naming: ryo_language::LanguageNaming::Detected,
-        notes: ryo_language::NoteRequest::Unwanted,
-        words: ryo_language::WordRequest::Wanted,
-    };
-    let mut result = None;
-    reader
-        .visit(request, &mut tree, &mut symbols, &mut |file, _symbols| {
-            let mut sink = ColumnSink::default();
-            let answer = file
-                .facts
-                .fill(relation, &demand, file.fact_words, &mut sink);
-            assert_eq!(sink.columns.len(), width);
-            let decoded = decode_columns(
-                &sink.columns,
-                Item::kinds(),
-                &ryo_language::share(file.fact_words),
-                source.as_bytes(),
-                shown,
-                walk.unknown_reasons(),
-            );
-            // Annotation evaluation uses table positions. Other fixtures use DFS numbering.
-            let rows = if relation == Relation::AnnotationEvaluation {
-                decoded
-            } else {
-                remap_nodes(decoded, &dfs_order_map(file.tree))
-            };
-            assert!(
-                result
-                    .replace(Reading {
-                        relation,
-                        answer,
-                        rows
-                    })
-                    .is_none(),
-                "duplicate visit for {shown}"
-            );
-        })
-        .unwrap_or_else(|error| panic!("failed to walk {shown}: {error:?}"));
-    result.unwrap_or_else(|| panic!("no visit for {shown}"))
+/// Run a relation on an already linked worker with separately instrumented tree storage.
+pub(crate) struct RelationProbe<I> {
+    /// The worker chosen at the test edge.
+    language: LanguageConnection<I>,
+    /// Tree construction with its own recorder.
+    trees: ryo_language::FileTreeFactory<I>,
+}
+
+impl<I: Instruments> RelationProbe<I> {
+    /// Bind worker and storage before selecting any input.
+    pub(crate) fn new(
+        language: LanguageConnection<I>,
+        trees: ryo_language::FileTreeFactory<I>,
+    ) -> Self {
+        Self { language, trees }
+    }
+
+    /// Request every column of the catalog relation through the production worker.
+    pub(crate) fn reading<Item>(&self, shown: &str, source: &str) -> Reading
+    where
+        Item: RelationsItem,
+        CatalogMembership: From<[Item; 0]>,
+    {
+        let walk = self.language.walk();
+        let relation = Item::relation();
+        assert_eq!(walk.coverage(relation), ryo_language::Coverage::Answers);
+        let mut reader = walk.open();
+        let mut tree = ryo_language::FileTrees::empty(&self.trees);
+        let mut symbols = ryo_language::Symbols::default();
+        let kinds = ryo_language::Catalog::kinds(&ryo_language::CatalogService, relation);
+        assert_eq!(kinds, Item::kinds());
+        let width = kinds.len();
+        let cols: Box<[ryo_language::ColumnNumber]> = (0..width)
+            .map(|idx| ryo_language::ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
+            .collect();
+        let demand = ryo_language::Demand::Columns(ryo_language::ColumnSet(cols));
+        let request = ryo_language::VisitRequest {
+            request: ryo_language::WalkRequest {
+                path: SourcePath::from(shown),
+                file: ryo_language::FileId::from(0_u32),
+                source: ByteSlice::from(source.as_bytes()),
+                fields: ryo_language::FieldRequest::Wanted,
+            },
+            naming: ryo_language::LanguageNaming::Detected,
+            notes: ryo_language::NoteRequest::Unwanted,
+            words: ryo_language::WordRequest::Wanted,
+        };
+        let mut result = None;
+        reader
+            .visit(request, &mut tree, &mut symbols, &mut |file, _symbols| {
+                let mut sink = ColumnSink::default();
+                let answer = file
+                    .facts
+                    .fill(relation, &demand, file.fact_words, &mut sink);
+                assert_eq!(sink.columns.len(), width);
+                let decoded = decode_columns(
+                    &sink.columns,
+                    kinds,
+                    &ryo_language::share(file.fact_words),
+                    source.as_bytes(),
+                    shown,
+                    walk.unknown_reasons(),
+                );
+                // Annotation evaluation uses table positions. Other fixtures use DFS numbering.
+                let rows = if relation == Relation::AnnotationEvaluation {
+                    decoded
+                } else {
+                    remap_nodes(decoded, &dfs_order_map(file.tree))
+                };
+                assert!(
+                    result
+                        .replace(Reading {
+                            relation,
+                            answer,
+                            rows
+                        })
+                        .is_none(),
+                    "duplicate visit for {shown}"
+                );
+            })
+            .unwrap_or_else(|error| panic!("failed to walk {shown}: {error:?}"));
+        result.unwrap_or_else(|| panic!("no visit for {shown}"))
+    }
 }

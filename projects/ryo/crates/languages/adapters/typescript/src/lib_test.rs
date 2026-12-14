@@ -217,12 +217,12 @@ fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() {
     let slice = crate::fixtures::contract::bytes_of(sample);
     assert_eq!(<&[u8]>::from(slice).len(), sample.len());
     assert_ne!(crate::cases::Word::Fails, crate::cases::Word::Rejects);
-    let read = crate::fixtures::contract::reading::<ryo_language::Function, _>(
-        crate::fixtures::contract::QuietKit,
-        ryo_language::SourcePath::from("item.ts"),
-        crate::fixtures::contract::SampleText(sample),
-    )
-    .expect("read function");
+    let read = crate::fixtures::contracts::probe()
+        .reading::<ryo_language::Function>(
+            ryo_language::SourcePath::from("item.ts"),
+            crate::fixtures::contract::SampleText(sample),
+        )
+        .expect("read function");
     assert_eq!(read.rows.len(), 1_usize);
     assert!(read.columns > 0_usize);
     let walked = crate::outbound::syntax::fixtures::library::walk()(sample);
@@ -265,18 +265,33 @@ fn an_invalid_host_stays_claimed_but_yields_no_partial_script() {
 
 #[test]
 fn function_reader_uses_the_workers_recorder() {
-    use crate::fixtures::contract::{QuietKit, SampleText, reading};
+    use crate::fixtures::contract::{RelationProbe, SampleText};
     use ryo_language::Function;
 
     let sample = "function sample(): number { return 1; }\n";
     let trace = WorkerTrace::default();
     let path = ryo_language::SourcePath::from("item.ts");
-    let quiet = reading::<Function, _>(QuietKit, path, SampleText(sample)).expect("read function");
+    let quiet = crate::fixtures::contracts::probe()
+        .reading::<Function>(path, SampleText(sample))
+        .expect("read function");
     assert_eq!(quiet.rows.len(), 1);
-    assert!(trace.0.lock().expect("trace lock").is_empty());
-    let recorded = reading::<Function, _>(trace.clone(), path, SampleText(sample))
+    let storage = WorkerTrace::default();
+    let reader = RelationProbe::new(
+        crate::fixtures::contracts::linked_with(trace.clone()).expect("link TypeScript"),
+        ryo_language::FileTreeFactory::new(storage.clone()),
+    );
+    let recorded = reader
+        .reading::<Function>(path, SampleText(sample))
         .expect("read recorded function");
     assert_eq!(recorded, quiet);
+    assert!(
+        storage
+            .0
+            .lock()
+            .expect("storage trace")
+            .iter()
+            .all(|(name, _)| *name != "FunctionItem.fill")
+    );
     let calls: Vec<_> = trace
         .0
         .lock()

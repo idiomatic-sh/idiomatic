@@ -2,7 +2,7 @@
 
 use super::super::fixtures::contract::{Source, check};
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::contract::reading;
+use crate::fixtures::contracts::probe;
 use ryo_language::ConstantKey;
 
 include!("../../../../../../tests/fixtures/relations/constant_key/expected.rs");
@@ -38,7 +38,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Read and compare every case through the selected catalog relation.
 fn subject(source: Input) -> Value {
-    check(reading::<ConstantKey>, source)
+    let reader = probe();
+    check(
+        |path, text| reader.reading::<ConstantKey>(path, text),
+        source,
+    )
 }
 
 #[test]

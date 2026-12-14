@@ -2,7 +2,7 @@
 
 use super::super::fixtures::contract::{Source, check};
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::contract::reading;
+use crate::fixtures::contracts::probe;
 use ryo_language::{CallArgument, FactAnswer, FillExtent};
 
 include!("../../../../../../tests/fixtures/relations/call_argument/expected.rs");
@@ -39,7 +39,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Read this relation through the worker and verify its expected rows and coverage.
 fn subject(source: &Input) -> Value {
-    check(source, reading::<CallArgument, _>)
+    let reader = probe();
+    check(source, |path, text| {
+        reader.reading::<CallArgument>(path, text)
+    })
 }
 
 #[test]

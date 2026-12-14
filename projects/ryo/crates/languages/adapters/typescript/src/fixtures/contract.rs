@@ -117,72 +117,89 @@ pub(crate) struct Reading {
     pub(crate) columns: usize,
 }
 
-/// Walks `source` as `path` through `language` and fills relation `R` into a column sink.
-///
-/// # Errors
-///
-/// Returns `WalkError` if walking `source` fails.
-pub(crate) fn reading<R, I>(
-    kit: I,
-    path: SourcePath<'_>,
-    source: SampleText,
-) -> Result<Reading, WalkError>
-where
-    R: RelationsItem,
-    I: Instruments,
-    ryo_language::CatalogMembership: From<[R; 0]>,
-{
-    let language = super::contracts::linked_with(kit.clone()).expect("link TypeScript");
-    let walk = language.walk();
-    assert_eq!(
-        walk.coverage(R::relation()),
-        ryo_language::Coverage::Answers
-    );
-    let mut reader = walk.open();
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(kit));
-    let mut symbols = Symbols::default();
-    let relation = R::relation();
-    let kinds = CatalogService.kinds(relation);
-    let width = kinds.len();
-    let cols: Box<[ColumnNumber]> = (0..width)
-        .map(|idx| ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
-        .collect();
-    let demand = Demand::Columns(ColumnSet(cols));
-    let request = VisitRequest {
-        request: WalkRequest {
-            path,
-            file: FileId::from(0_u32),
-            source: ByteSlice::from(source.0.as_bytes()),
-            fields: FieldRequest::Wanted,
-        },
-        naming: LanguageNaming::Detected,
-        notes: NoteRequest::Unwanted,
-        words: WordRequest::Wanted,
-    };
-    let mut summary = None;
-    reader.visit(request, &mut tree, &mut symbols, &mut |file, _symbols| {
-        let mut sink = ColumnSink::default();
-        let words: &mut Dictionary<I> = file.fact_words;
-        let answer = file.facts.fill(relation, &demand, words, &mut sink);
-        assert_eq!(width, R::columns().len());
-        assert_eq!(sink.columns.len(), width);
-        let count = sink.columns.first().map_or(0, Vec::len);
-        assert!(sink.columns.iter().all(|column| column.len() == count));
-        let lookup = ryo_language::share(words);
-        let decoded = decode_columns(
-            &sink.columns,
-            kinds,
-            &lookup,
-            source.0.as_bytes(),
-            path.as_ref(),
-            walk.unknown_reasons(),
+/// Run a relation on an already linked worker with separately instrumented tree storage.
+pub(crate) struct RelationProbe<I> {
+    /// The worker chosen at the test edge.
+    language: ryo_language::LanguageConnection<I>,
+    /// Tree construction with its own recorder.
+    trees: ryo_language::FileTreeFactory<I>,
+}
+
+impl<I: Instruments> RelationProbe<I> {
+    /// Bind worker and storage before selecting any input.
+    pub(crate) fn new(
+        language: ryo_language::LanguageConnection<I>,
+        trees: ryo_language::FileTreeFactory<I>,
+    ) -> Self {
+        Self { language, trees }
+    }
+
+    /// Walks `source` as `path` through `language` and fills relation `R` into a column sink.
+    ///
+    /// # Errors
+    ///
+    /// Returns `WalkError` if walking `source` fails.
+    pub(crate) fn reading<R>(
+        &self,
+        path: SourcePath<'_>,
+        source: SampleText,
+    ) -> Result<Reading, WalkError>
+    where
+        R: RelationsItem,
+        ryo_language::CatalogMembership: From<[R; 0]>,
+    {
+        let walk = self.language.walk();
+        assert_eq!(
+            walk.coverage(R::relation()),
+            ryo_language::Coverage::Answers
         );
-        assert!(summary.is_none(), "duplicate visit for {path:?}");
-        summary = Some(Reading {
-            answer,
-            columns: sink.columns.len(),
-            rows: remap_nodes(decoded, &dfs_order_map(file.tree)),
-        });
-    })?;
-    Ok(summary.expect("the walk must visit the file"))
+        let mut reader = walk.open();
+        let mut tree = ryo_language::FileTrees::empty(&self.trees);
+        let mut symbols = Symbols::default();
+        let relation = R::relation();
+        let kinds = CatalogService.kinds(relation);
+        let width = kinds.len();
+        let cols: Box<[ColumnNumber]> = (0..width)
+            .map(|idx| ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
+            .collect();
+        let demand = Demand::Columns(ColumnSet(cols));
+        let request = VisitRequest {
+            request: WalkRequest {
+                path,
+                file: FileId::from(0_u32),
+                source: ByteSlice::from(source.0.as_bytes()),
+                fields: FieldRequest::Wanted,
+            },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
+            words: WordRequest::Wanted,
+        };
+        let mut summary = None;
+        reader.visit(request, &mut tree, &mut symbols, &mut |file, _symbols| {
+            let mut sink = ColumnSink::default();
+            let words: &mut Dictionary<I> = file.fact_words;
+            let answer = file.facts.fill(relation, &demand, words, &mut sink);
+            assert_eq!(width, R::columns().len());
+            assert_eq!(sink.columns.len(), width);
+            let count = sink.columns.first().map_or(0, Vec::len);
+            assert!(sink.columns.iter().all(|column| column.len() == count));
+            let lookup = ryo_language::share(words);
+            let decoded = decode_columns(
+                &sink.columns,
+                kinds,
+                &lookup,
+                source.0.as_bytes(),
+                path.as_ref(),
+                walk.unknown_reasons(),
+            );
+            assert!(summary.is_none(), "duplicate visit for {path:?}");
+            assert!(summary.is_none(), "one visit per file");
+            summary = Some(Reading {
+                answer,
+                columns: sink.columns.len(),
+                rows: remap_nodes(decoded, &dfs_order_map(file.tree)),
+            });
+        })?;
+        Ok(summary.expect("the walk must visit the file"))
+    }
 }

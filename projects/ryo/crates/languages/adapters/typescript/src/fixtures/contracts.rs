@@ -66,3 +66,11 @@ pub(crate) fn selected_walk()
 -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = QuietKit> {
     crate::factory::build_walk(QuietKit, |_| SelectedFile, || SyntaxReadingService).worker()
 }
+
+/// Bind a quiet relation probe using the production registration.
+pub(crate) fn probe() -> super::contract::RelationProbe<QuietKit> {
+    super::contract::RelationProbe::new(
+        linked().expect("link typescript"),
+        ryo_language::FileTreeFactory::new(QuietKit),
+    )
+}

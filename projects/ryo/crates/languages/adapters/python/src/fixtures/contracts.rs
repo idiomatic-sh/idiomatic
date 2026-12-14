@@ -81,3 +81,11 @@ pub(crate) fn project() -> impl ProjectUseCase<Derived = crate::domain::links::t
         ryo_language::author::concepts::files::factory::new(QuietKit),
     )
 }
+
+/// Bind a quiet relation probe using the production registration.
+pub(crate) fn probe() -> super::contract::RelationProbe<QuietKit> {
+    super::contract::RelationProbe::new(
+        linked().expect("link python"),
+        ryo_language::FileTreeFactory::new(QuietKit),
+    )
+}

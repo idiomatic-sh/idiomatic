@@ -1,6 +1,8 @@
 //! Unit assertions for items read through the Rust walk.
 
-use crate::fixtures::contract::{ScopeExpectedRow, expected_rows, file, node, span};
+use crate::fixtures::contract::{
+    FunctionExpectedRow, ScopeExpectedRow, expected_rows, file, name, node, span,
+};
 use crate::fixtures::decode::Cell;
 use crate::fixtures::reading::SHOWN;
 
@@ -13,6 +15,8 @@ pub(crate) enum Source {
     Sample(&'static str),
     /// A comment-only file whose module covers its entire source.
     Module,
+    /// A single top-level function with no parameters.
+    Function,
 }
 
 /// Require the worker to produce every expected cell at its own measurement point.
@@ -30,6 +34,17 @@ pub(crate) fn check(
             (format!("{folder}/input.rs"), source, reference.rows)
         }
         Source::Sample(source) => (SHOWN.to_owned(), source, Vec::new()),
+        Source::Function => (
+            SHOWN.to_owned(),
+            "fn f() {}",
+            expected_rows(&[FunctionExpectedRow {
+                id: node(1),
+                name: name("f"),
+                file: file(SHOWN),
+                span: span((1, 1), (1, 10)),
+            }])
+            .rows,
+        ),
         Source::Module => (
             SHOWN.to_owned(),
             "// no declarations",
