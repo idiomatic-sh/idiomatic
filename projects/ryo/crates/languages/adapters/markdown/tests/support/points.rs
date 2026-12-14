@@ -7,12 +7,15 @@ use ryo_language::{
 };
 use std::sync::{Arc, Mutex};
 
+/// File views must open inside the worker's publication span.
+const VIEW_OPEN: &str = "ryo_markdown::domain::file_view::service::FileViewService.open";
+
 /// Walk and source-reader points expected once per accepted file.
 const MARKDOWN_POINTS: [&str; 4] = [
     "markdown.walk.syntax",
     "language.source.prefix",
     "markdown.walk.finished",
-    "ryo_markdown::domain::file_view::service::FileViewService.open",
+    VIEW_OPEN,
 ];
 
 /// One recorded enter or leave event.
@@ -67,7 +70,16 @@ fn assert_lifo_and_paired(events: &[Event], expected_files: usize) {
     let mut stack: Vec<&'static str> = Vec::new();
     for ev in events {
         match *ev {
-            Event::Enter(name) => stack.push(name),
+            Event::Enter(name) => {
+                if name == VIEW_OPEN {
+                    assert_eq!(
+                        stack.last(),
+                        Some(&"markdown.walk.finished"),
+                        "view opened outside the publication span"
+                    );
+                }
+                stack.push(name);
+            }
             Event::Leave(name, _counts) => {
                 let popped = stack.pop();
                 assert_eq!(

@@ -100,14 +100,12 @@ where
         request: &ryo_language::WalkRequest<'f>,
         scratch: &'f mut TomlScratch,
     ) -> TomlFile<'f, I> {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(FileViewService.open)
-            )));
-        let view = TomlFile {
+        let _open = self.instruments.span(ryo_language::PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(FileViewService.open)
+        )));
+        TomlFile {
             syntax: TomlSyntax {
                 table,
                 text: request.source,
@@ -117,9 +115,7 @@ where
             model: &mut scratch.model,
             line_starts: &mut scratch.line_starts,
             modelled: Modelled::Waiting,
-        };
-        self.instruments.leave(start, &[]);
-        view
+        }
     }
 
     fn record(

@@ -70,7 +70,9 @@ fn subject(heading: Input) -> Value {
 #[test]
 fn succeeds() {
     assert_eq!(
-        crate::fixtures::reading::measured::<ryo_language::Scope>(
+        crate::domain::relations::collections::relations::fixtures::contract::measured::<
+            ryo_language::Scope,
+        >(
             concat!(
                 env!("CARGO_CRATE_NAME"),
                 "::domain::model::service::ModelService.visit_scopes"

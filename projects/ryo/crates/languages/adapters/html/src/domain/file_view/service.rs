@@ -38,22 +38,18 @@ impl<I: ryo_language::Instruments, C: Fn(FileId, Position) -> NodeId> FileViewSe
         request: &ryo_language::WalkRequest<'f>,
         scratch: &'f mut HtmlScratch,
     ) -> HtmlFile<'f, I> {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(FileViewService.open)
-            )));
-        let view = HtmlFile {
+        let _open = self.instruments.span(ryo_language::PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(FileViewService.open)
+        )));
+        HtmlFile {
             tree,
             source: request.source,
             file: request.file,
             line_starts: &mut scratch.line_starts,
             text_scratch: &mut scratch.text_scratch,
-        };
-        self.instruments.leave(start, &[]);
-        view
+        }
     }
     fn kind(&self, tree: &FileTree<I>, at: Position) -> Kind {
         kind_of(tree.kind_of(at))

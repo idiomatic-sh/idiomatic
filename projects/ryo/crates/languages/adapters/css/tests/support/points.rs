@@ -7,12 +7,11 @@ use ryo_language::{
 };
 use std::sync::{Arc, Mutex};
 
+/// File views must open inside the worker's publication span.
+const VIEW_OPEN: &str = "ryo_css::domain::file_view::service::FileViewService.open";
+
 /// Expected CSS measurement point names.
-const EXPECTED_POINTS: &[&str] = &[
-    "css.walk.syntax",
-    "css.walk.finished",
-    "ryo_css::domain::file_view::service::FileViewService.open",
-];
+const EXPECTED_POINTS: &[&str] = &["css.walk.syntax", "css.walk.finished", VIEW_OPEN];
 
 /// One recorded enter or leave event.
 #[derive(Clone, Debug)]
@@ -66,7 +65,16 @@ fn assert_lifo_and_points_paired(events: &[Event], min_expected: usize) {
     let mut stack: Vec<&'static str> = Vec::new();
     for event in events {
         match *event {
-            Event::Enter(name) => stack.push(name),
+            Event::Enter(name) => {
+                if name == VIEW_OPEN {
+                    assert_eq!(
+                        stack.last(),
+                        Some(&"css.walk.finished"),
+                        "view opened outside the publication span"
+                    );
+                }
+                stack.push(name);
+            }
             Event::Leave(name, count) => {
                 assert!(count < usize::MAX, "leave count must be bounded");
                 let top = stack.pop();

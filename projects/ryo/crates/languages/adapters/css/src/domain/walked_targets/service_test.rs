@@ -231,6 +231,9 @@ fn subject(service: &impl WalkedTargetsServicePort<QuietKit>, input: Input) -> V
 
 #[test]
 fn succeeds() {
+    measured_owned_string_rows();
+    measured_url_rows();
+    measured_reference_rows();
     let probe = Probe::default();
     let view = crate::domain::file_view::factory::new(probe.clone(), |file, at| {
         assert_eq!(file, FileId::from(0_u32));
@@ -253,7 +256,7 @@ fn succeeds() {
     assert_eq!(probe.classifications(), 1 + CASES.len());
 }
 
-#[test]
+/// Check the operation against its worker clock and expected row count.
 fn measured_reference_rows() {
     let point = ryo_replay::PointProbe::new(
         "ryo_css::domain::walked_targets::service::TargetWriter.reference_rows",
@@ -267,7 +270,7 @@ fn measured_reference_rows() {
     assert_eq!(summary.row_count, 1);
 }
 
-#[test]
+/// Check the operation against its worker clock and expected row count.
 fn measured_url_rows() {
     let point = ryo_replay::PointProbe::new("ryo_css::domain::tokens::service::emit_url_rows");
     let reader = crate::fixtures::reading::new(point.worker(), point.storage());
@@ -282,7 +285,7 @@ fn measured_url_rows() {
     assert_eq!(summary.row_count, 2);
 }
 
-#[test]
+/// Check the operation against its worker clock and expected row count.
 fn measured_owned_string_rows() {
     let point =
         ryo_replay::PointProbe::new("ryo_css::domain::nodes::service::emit_owned_string_rows");

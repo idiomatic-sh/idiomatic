@@ -178,8 +178,12 @@ fn subject(scenario: Input) -> Value {
 
 #[test]
 fn succeeds() {
+    the_parser_model_and_inline_reader_use_the_same_view();
+    worker_uses_the_selected_view_throughout_the_walk();
     assert_eq!(
-        crate::fixtures::reading::measured::<ryo_language::Comment>(
+        crate::domain::relations::collections::relations::fixtures::contract::measured::<
+            ryo_language::Comment,
+        >(
             "markdown.walk.finished",
             "comment/input.md",
             include_bytes!("../../../tests/fixtures/relations/comment/input.md")
@@ -502,7 +506,7 @@ where
     calls
 }
 
-#[test]
+/// Exercise every reader with an alternate node encoder.
 fn worker_uses_the_selected_view_throughout_the_walk() {
     macro_rules! read {
         ($item:ident,$path:literal,$rows:literal) => {
@@ -539,7 +543,6 @@ fn worker_uses_the_selected_view_throughout_the_walk() {
 
 /// One heading has one decoded marker and three nodes including the root and section.
 /// Both the word check and the prose writer traverse it and read its text.
-#[test]
 fn the_parser_model_and_inline_reader_use_the_same_view() {
     use crate::fixtures::contract::{ProseExpectedRow, expected_rows, file, name, node, span};
     let fixture = Source::sample(

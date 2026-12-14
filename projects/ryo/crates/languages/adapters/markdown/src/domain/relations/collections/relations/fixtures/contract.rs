@@ -153,3 +153,22 @@ pub(crate) fn check_with(
     assert_eq!(rows, source.rows, "{}", source.path);
     rows.len()
 }
+
+/// Compare measured production rows with the complete typed relation fixture.
+pub(crate) fn measured<Item>(name: &'static str, path: &'static str, source: &'static [u8]) -> usize
+where
+    Item: RelationsItem,
+    CatalogMembership: From<[Item; 0]>,
+{
+    let point = ryo_replay::PointProbe::new(name);
+    let reader = crate::fixtures::reading::new(point.worker(), point.storage());
+    check_with(
+        Source::fixture(Item::relation(), path, source),
+        Item::kinds(),
+        |shown, bytes| {
+            point
+                .verify_once(|| reader.read_at::<Item>(shown, bytes))
+                .expect("one service measurement on the worker")
+        },
+    )
+}

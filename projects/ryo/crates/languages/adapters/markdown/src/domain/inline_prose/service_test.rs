@@ -58,7 +58,9 @@ fn subject(kind: Input) -> Value {
 #[test]
 fn succeeds() {
     assert_eq!(
-        crate::fixtures::reading::measured::<ryo_language::Prose>(
+        crate::domain::relations::collections::relations::fixtures::contract::measured::<
+            ryo_language::Prose,
+        >(
             concat!(
                 env!("CARGO_CRATE_NAME"),
                 "::domain::inline_prose::service::InlineProseService.visit_runs"

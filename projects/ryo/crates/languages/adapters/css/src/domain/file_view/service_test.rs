@@ -15,7 +15,7 @@ use ryo_language::{
 
 /// Byte offsets within a comment, including an unreadable range.
 type Input = (u32, u32);
-type Value = &'static str;
+type Value = std::borrow::Cow<'static, str>;
 type Failure = ();
 
 const CASES: &[Case<Input, Value, Failure>] = &[
@@ -23,19 +23,19 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("whole_comment"),
         word: Word::Succeeds,
         input: || (0, 8),
-        expect: Expect::Value("/* hi */"),
+        expect: Expect::Value(std::borrow::Cow::Borrowed("/* hi */")),
     },
     Case {
         name: CaseName("inside_comment"),
         word: Word::Succeeds,
         input: || (2, 6),
-        expect: Expect::Value(" hi "),
+        expect: Expect::Value(std::borrow::Cow::Borrowed(" hi ")),
     },
     Case {
         name: CaseName("past_end"),
         word: Word::Succeeds,
         input: || (6, 9),
-        expect: Expect::Value(""),
+        expect: Expect::Value(std::borrow::Cow::Borrowed("")),
     },
 ];
 
@@ -135,17 +135,27 @@ fn check(view: &impl FileViewServicePort<QuietKit>) {
     let frozen = ryo_language::share(&words);
     let bytes: &[u8] = frozen.text(TextId::from(0_u32)).into();
     assert_eq!(bytes, b"hello");
-    run(CASES, Word::Succeeds, |(start, end)| {
-        Ok(<&str>::from(view.between(
-            &syntax,
-            Offset::from(start),
-            Offset::from(end),
-        )))
-    });
+}
+
+/// Read the requested byte range from the comment.
+fn subject(view: &impl FileViewServicePort<QuietKit>, (start, end): Input) -> Value {
+    let tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let syntax = super::types::Syntax {
+        table: &tree,
+        text: ByteSlice::from(b"/* hi */".as_slice()),
+        file: FileId::from(0_u32),
+        decodings: &Decodings::default(),
+    };
+    std::borrow::Cow::Owned(
+        <&str>::from(view.between(&syntax, Offset::from(start), Offset::from(end))).to_owned(),
+    )
 }
 
 #[test]
 fn succeeds() {
+    measured_completion();
+    let view = crate::factory::build_view(QuietKit);
+    run(CASES, Word::Succeeds, |input| Ok(subject(&view, input)));
     let answer = crate::fixtures::reading::reading::<ryo_language::Comment>("/* hi */");
     crate::domain::relations::collections::relations::fixtures::contract::check::<
         ryo_language::Comment,
@@ -157,7 +167,7 @@ fn succeeds() {
     }));
 }
 
-#[test]
+/// The worker measures completion once per file.
 fn measured_completion() {
     let point = ryo_replay::PointProbe::new("css.walk.finished");
     let reader = crate::fixtures::reading::new(point.worker(), point.storage());

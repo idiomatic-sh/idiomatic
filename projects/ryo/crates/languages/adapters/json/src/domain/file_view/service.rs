@@ -107,14 +107,12 @@ where
         request: &ryo_language::WalkRequest<'f>,
         scratch: &'f mut JsonScratch,
     ) -> JsonFile<'f, I> {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(FileViewService.open)
-            )));
-        let view = JsonFile {
+        let _open = self.instruments.span(ryo_language::PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(FileViewService.open)
+        )));
+        JsonFile {
             syntax: JsonSyntax {
                 table,
                 text: request.source,
@@ -123,8 +121,6 @@ where
             },
             model: &mut scratch.model,
             modelled: Modelled::Waiting,
-        };
-        self.instruments.leave(start, &[]);
-        view
+        }
     }
 }

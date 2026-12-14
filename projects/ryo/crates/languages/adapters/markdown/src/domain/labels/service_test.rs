@@ -52,7 +52,9 @@ fn subject(html: Input) -> Value {
 #[test]
 fn succeeds() {
     assert_eq!(
-        crate::fixtures::reading::measured::<ryo_language::Defines>(
+        crate::domain::relations::collections::relations::fixtures::contract::measured::<
+            ryo_language::Defines,
+        >(
             concat!(
                 env!("CARGO_CRATE_NAME"),
                 "::domain::labels::service::LabelsService.visit_anchors"

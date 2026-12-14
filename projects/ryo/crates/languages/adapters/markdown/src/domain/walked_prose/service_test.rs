@@ -123,7 +123,9 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
 #[test]
 fn succeeds() {
     assert_eq!(
-        crate::fixtures::reading::measured::<ryo_language::StringLiteral>(
+        crate::domain::relations::collections::relations::fixtures::contract::measured::<
+            ryo_language::StringLiteral,
+        >(
             concat!(
                 env!("CARGO_CRATE_NAME"),
                 "::domain::walked_prose::service::WalkedProseService.string_literal_rows"
@@ -134,7 +136,9 @@ fn succeeds() {
         3
     );
     assert_eq!(
-        crate::fixtures::reading::measured::<ryo_language::Prose>(
+        crate::domain::relations::collections::relations::fixtures::contract::measured::<
+            ryo_language::Prose,
+        >(
             concat!(
                 env!("CARGO_CRATE_NAME"),
                 "::domain::walked_prose::service::WalkedProseService.prose_rows"
@@ -145,7 +149,9 @@ fn succeeds() {
         11
     );
     assert_eq!(
-        crate::fixtures::reading::measured::<ryo_language::Defines>(
+        crate::domain::relations::collections::relations::fixtures::contract::measured::<
+            ryo_language::Defines,
+        >(
             concat!(
                 env!("CARGO_CRATE_NAME"),
                 "::domain::walked_prose::service::WalkedProseService.defines_rows"

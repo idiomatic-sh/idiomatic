@@ -81,7 +81,10 @@ pub(super) fn target<'a>(
             Ok::<_, ParseError<()>>(())
         });
         parser.reset(&state);
-        found.ok()?;
+        // A malformed URL has no resolved import target.
+        if found.is_err() {
+            return None;
+        }
     } else if let Token::AtKeyword(name) = token
         && name.eq_ignore_ascii_case(IMPORT)
     {
@@ -89,7 +92,10 @@ pub(super) fn target<'a>(
         let found = parser.expect_url_or_string();
         parser.reset(&state);
         text.0.clear();
-        text.0.push_str(found.ok()?.as_ref());
+        let Ok(target) = found else {
+            return None;
+        };
+        text.0.push_str(target.as_ref());
     } else {
         return None;
     }

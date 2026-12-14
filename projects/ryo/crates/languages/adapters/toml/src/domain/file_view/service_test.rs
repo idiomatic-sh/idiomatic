@@ -198,7 +198,8 @@ fn succeeds() {
         &super::factory::new(QuietKit, ryo_language::CellsService),
         QuietKit,
     );
-    let point = ryo_replay::PointProbe::new("toml.walk.finished");
+    let point =
+        ryo_replay::PointProbe::new("ryo_toml::domain::file_view::service::FileViewService.open");
     point
         .verify_once(|| {
             check(
@@ -206,6 +207,6 @@ fn succeeds() {
                 point.storage(),
             );
         })
-        .expect("the selected view finishes one file");
+        .expect("the selected view opens one file");
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

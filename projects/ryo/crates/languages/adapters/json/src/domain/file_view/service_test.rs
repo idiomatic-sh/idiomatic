@@ -195,9 +195,10 @@ fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
-/// Check completion is measured exactly once by the selected view.
+/// Check opening is measured exactly once by the selected view.
 fn measured_open() {
-    let point = ryo_replay::PointProbe::new("json.walk.finished");
+    let point =
+        ryo_replay::PointProbe::new("ryo_json::domain::file_view::service::FileViewService.open");
     point
         .verify_once(|| {
             check(
@@ -205,5 +206,5 @@ fn measured_open() {
                 point.storage(),
             );
         })
-        .expect("the selected view completes one file");
+        .expect("the selected view opens one file");
 }

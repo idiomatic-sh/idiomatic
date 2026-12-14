@@ -8,12 +8,11 @@ use ryo_language::{
 };
 use std::sync::{Arc, Mutex};
 
+/// File views must open inside the worker's publication span.
+const VIEW_OPEN: &str = "ryo_json::domain::file_view::service::FileViewService.open";
+
 /// Expected JSON measurement point names.
-const EXPECTED_POINTS: &[&str] = &[
-    "json.walk.syntax",
-    "json.walk.finished",
-    "ryo_json::domain::file_view::service::FileViewService.open",
-];
+const EXPECTED_POINTS: &[&str] = &["json.walk.syntax", "json.walk.finished", VIEW_OPEN];
 
 /// One recorded enter or leave event.
 #[derive(Clone, Debug)]
@@ -66,7 +65,16 @@ fn assert_all_points_lifo_balanced(events: &[Event]) {
     let mut stack: Vec<&'static str> = Vec::new();
     for event in events {
         match *event {
-            Event::Enter(name) => stack.push(name),
+            Event::Enter(name) => {
+                if name == VIEW_OPEN {
+                    assert_eq!(
+                        stack.last(),
+                        Some(&"json.walk.finished"),
+                        "view opened outside the publication span"
+                    );
+                }
+                stack.push(name);
+            }
             Event::Leave(name, count) => {
                 assert!(count < usize::MAX, "leave count overflowed for {name}");
                 let top = stack.pop();

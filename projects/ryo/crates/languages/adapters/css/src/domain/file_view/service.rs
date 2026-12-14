@@ -95,14 +95,12 @@ impl<I: ryo_language::Instruments, C: Fn(FileId, Position) -> NodeId + Send + Sy
         request: &ryo_language::WalkRequest<'f>,
         scratch: &'f mut CssScratch,
     ) -> CssFile<'f, I> {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(FileViewService.open)
-            )));
-        let view = CssFile {
+        let _open = self.instruments.span(ryo_language::PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(FileViewService.open)
+        )));
+        CssFile {
             syntax: Syntax {
                 table,
                 text: request.source,
@@ -110,8 +108,6 @@ impl<I: ryo_language::Instruments, C: Fn(FileId, Position) -> NodeId + Send + Sy
                 decodings: &scratch.decodings,
             },
             line_starts: &mut scratch.line_starts,
-        };
-        self.instruments.leave(start, &[]);
-        view
+        }
     }
 }

@@ -214,14 +214,12 @@ impl<
         request: &ryo_language::WalkRequest<'f>,
         scratch: &'f mut MarkdownScratch,
     ) -> MarkdownFile<'f, I> {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(FileViewService.open)
-            )));
-        let view = MarkdownFile {
+        let _open = self.instruments.span(ryo_language::PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(FileViewService.open)
+        )));
+        MarkdownFile {
             syntax: MarkdownSyntax {
                 table,
                 text: request.source,
@@ -235,8 +233,6 @@ impl<
             target_parts: &mut scratch.target_parts,
             line_starts: &mut scratch.line_starts,
             modelled: Modelled::Waiting,
-        };
-        self.instruments.leave(start, &[]);
-        view
+        }
     }
 }
