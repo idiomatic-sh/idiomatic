@@ -74,7 +74,12 @@ pub fn place_at(
     let files = working.placement.scopes.len();
     // Every directory is a candidate, one holding only directories too: an instance there applies to its subtree.
     let mut candidates = crate::domain::paths::service::directories(&workspace.files);
-    candidates.extend(requested.iter().cloned());
+    // A new child can be the first instance under an empty group. Its enclosing selectors need
+    // the same ancestor directories that a file inside the child would contribute.
+    for directory in requested {
+        candidates.extend(crate::domain::paths::service::ancestors(directory));
+        candidates.push(directory.clone());
+    }
     candidates.sort();
     candidates.dedup();
     let mut parent = 0;

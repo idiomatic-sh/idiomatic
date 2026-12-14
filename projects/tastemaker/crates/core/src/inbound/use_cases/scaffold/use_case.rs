@@ -12,9 +12,9 @@ use super::types::{RenderedDrafts, ScaffoldReport, ScaffoldRequest, Workspace};
 use crate::domain::loading::service::{begin, definition_loaded, finish, next};
 use crate::domain::loading::types::{Loading, WorkspaceLoad};
 use crate::domain::scaffolding::service::{
-    condition_reads, declaring, fewest, first_render, first_writing, given, literal_values,
-    local_split, named_by_directory, naming, optionality, placed_name, spec_reads, template_reads,
-    unfilled, waited, waiting,
+    condition_reads, declaring, first_render, first_writing, given, literal_values, local_split,
+    named_by_directory, naming, optionality, placed_name, remaining_selections, selected_capture,
+    spec_reads, template_reads, unfilled, waited, waiting,
 };
 use crate::domain::scaffolding::types::{
     Declaring, Draft, FirstWriting, LocalSplit, MissingParam, Naming, Optionality, Placing, Reads,
@@ -47,13 +47,14 @@ use tastemaker_values::domain::entries::service::{
     identity, reference, spec_release, template_release,
 };
 use tastemaker_values::domain::entries::types::{
-    Amount, Composition, Count, SpecEntry, TemplateEntry,
+    Amount, Composition, Count, EntryHeader, SpecEntry, TemplateEntry,
 };
 use tastemaker_values::domain::files::types::FileText;
 use tastemaker_values::domain::files::types::MachinePath;
 use tastemaker_values::domain::packages::constants::PACKAGE_FILE;
 use tastemaker_values::domain::packages::types::{
-    DefinitionKind, PackageName, PackageRoot, Reach, Release, ResolvedPackage, SourcePath,
+    DefinitionKind, DefinitionName, PackageName, PackageRoot, Reach, Release, ResolvedPackage,
+    SourcePath,
 };
 use tastemaker_values::domain::paths::service::join;
 use tastemaker_values::domain::paths::types::{PathText, RepoPath};
@@ -62,7 +63,7 @@ use tastemaker_values::domain::scopes::service::composition_of;
 use tastemaker_values::domain::scopes::types::{ConditionAt, Origin, ScopeIndex};
 use tastemaker_values::domain::selectors::service::{covers_any, first_match, resolve};
 use tastemaker_values::domain::selectors::types::{
-    Coverage, PathTest, PatternFailure, SelectionContext, Spelling,
+    Coverage, PathTest, PatternFailure, SelectionContext, Selector, Spelling,
 };
 use tastemaker_values::domain::template_placing::constants::WORKSPACE_TABLE;
 use tastemaker_values::domain::variables::service::apply as apply_variables;
@@ -171,6 +172,21 @@ impl ScaffoldUseCaseImpl {
         base: &RepoPath,
         at: &RepoPath,
     ) -> Result<Captures, ScaffoldError> {
+        self.matching_captures(&entry.header, &entry.spec, base, at)?
+            .ok_or_else(|| ScaffoldError::OutsideTarget {
+                at: at.0.to_string(),
+                entry: reference(&entry.header, &entry.spec).0.to_string(),
+            })
+    }
+
+    /// Resolve a candidate against the same selectors as a directly requested instance.
+    fn matching_captures(
+        &self,
+        header: &EntryHeader,
+        name: &DefinitionName,
+        base: &RepoPath,
+        at: &RepoPath,
+    ) -> Result<Option<Captures>, ScaffoldError> {
         let compile = self.compile();
         let none = Interpolations::default();
         let context = SelectionContext {
@@ -183,20 +199,22 @@ impl ScaffoldUseCaseImpl {
         let selector = |source| {
             ScaffoldError::Placement(
                 tastemaker_values::domain::placement::errors::PlacementError::Selector {
-                    entry: WORKSPACE_TABLE.to_owned(),
+                    entry: reference(header, name).0.to_string(),
                     source,
                 },
             )
         };
-        let include = resolve(&entry.header.include, &context).map_err(selector)?;
-        let exclude = resolve(&entry.header.exclude, &context).map_err(selector)?;
-        match first_match(&include, at) {
-            Some(found) if covers_any(&exclude, at) == Coverage::Uncovered => Ok(found.captures),
-            _ => Err(ScaffoldError::OutsideTarget {
-                at: at.0.to_string(),
-                entry: reference(&entry.header, &entry.spec).0.to_string(),
-            }),
+        let exclude = resolve(&header.exclude, &context).map_err(selector)?;
+        if covers_any(&exclude, at) == Coverage::Covered {
+            return Ok(None);
         }
+        // A template places its file directly. Its file grammar includes directory
+        // captures which are not legal in an include selector.
+        if header.include.0.is_empty() {
+            return Ok(Some(Captures::default()));
+        }
+        let include = resolve(&header.include, &context).map_err(selector)?;
+        Ok(first_match(&include, at).map(|found| found.captures))
     }
 
     /// The files the workspace governs, every file beneath its directory but a nested workspace's, and its local
@@ -453,6 +471,14 @@ impl ScaffoldUseCaseImpl {
                 path: file.0.to_string(),
             });
         };
+        if optionality(&entry.count) == Optionality::Optional
+            && !entry.header.exclude.0.is_empty()
+            && self
+                .matching_captures(&entry.header, &entry.template, placing.directory, &path)?
+                .is_none()
+        {
+            return Ok(());
+        }
         if repository.exists(&path) == Presence::Present {
             if staged.kept.insert(path.clone()) {
                 report.kept.push(path);
@@ -965,7 +991,9 @@ impl ScaffoldUseCaseImpl {
         for scope in placement.scopes.iter().filter(|scope| scope.dir == at) {
             // What is set wins over what the instance's params and captures give.
             let mut values = given(&request.set);
+            let mut selected = values.clone();
             for (name, value) in scope.values.0.iter().chain(&scope.captures.0) {
+                drop(selected.0.remove(name));
                 let _: &mut CaptureValue = values
                     .0
                     .entry(name.clone())
@@ -1010,7 +1038,14 @@ impl ScaffoldUseCaseImpl {
             if let Some(spec) = workspace.loaded.specs.get(&spec_release(placer)) {
                 self.spec_unread(workspace, placer, spec, request)?;
             }
-            self.instance(workspace, &placing, composition, &mut report, &mut staged)?;
+            self.instance(
+                workspace,
+                &selected,
+                &placing,
+                composition,
+                &mut report,
+                &mut staged,
+            )?;
             // The enclosing instance's file that declares this one, as `module_file` writes it for the workspace's own.
             for sibling in outer
                 .templates
@@ -1065,6 +1100,7 @@ impl ScaffoldUseCaseImpl {
     fn instance(
         &self,
         workspace: &Workspace,
+        selected: &Captures,
         placing: &Placing<'_>,
         composition: &Composition,
         report: &mut ScaffoldReport,
@@ -1075,9 +1111,10 @@ impl ScaffoldUseCaseImpl {
         let waits = waited(&composition.templates);
         for entry in &composition.templates {
             let optional = optionality(&entry.count);
-            // An optional file is written only when its template says what a first writing starts it with.
+            // A named optional file can accompany its selected child without a scaffold flag.
             if optional == Optionality::Optional
                 && !matches!(entry.count, Count::When { .. })
+                && selected_capture(&entry.file, &entry.count, selected).is_none()
                 && first_writing(workspace.loaded.templates.get(&template_release(entry)))
                     == FirstWriting::Unsaid
             {
@@ -1104,15 +1141,20 @@ impl ScaffoldUseCaseImpl {
                 continue;
             };
             for selector in &entry.header.include.0 {
-                let tastemaker_values::domain::selectors::types::Selector::Glob(pattern) = selector
-                else {
+                let Selector::Glob(pattern) = selector else {
                     continue;
                 };
                 let placed = placed_name(pattern, placing.values);
-                if naming(&placed) == Naming::Pattern || fewest(&entry.count) == Amount(0) {
+                let optional = optionality(&entry.count) == Optionality::Optional;
+                if naming(&placed) == Naming::Pattern
+                    || (optional && selected_capture(pattern, &entry.count, selected).is_none())
+                {
                     continue;
                 }
                 if let Some(capture) = unfilled(&placed) {
+                    if optional {
+                        continue;
+                    }
                     return Err(ScaffoldError::Capture {
                         file: pattern.0.to_string(),
                         capture: capture.0,
@@ -1126,15 +1168,23 @@ impl ScaffoldUseCaseImpl {
                         path: placed.0.to_string(),
                     });
                 };
+                if optional
+                    && self
+                        .matching_captures(&entry.header, &entry.spec, placing.directory, &inner)?
+                        .is_none()
+                {
+                    continue;
+                }
                 let mut nested = placing.values.clone();
-                nested.0.extend(
-                    named_by_directory(&spec.params, &inner, &workspace.loaded.section.name).0,
-                );
-                nested
-                    .0
-                    .extend(literal_values(&entry.header.params, &nested, &*self.manifest).0);
+                let named =
+                    named_by_directory(&spec.params, &inner, &workspace.loaded.section.name);
+                nested.0.extend(named.0.clone());
+                let literals = literal_values(&entry.header.params, &nested, &*self.manifest);
+                let remaining = remaining_selections(selected, pattern, &named, &literals);
+                nested.0.extend(literals.0);
                 self.instance(
                     workspace,
+                    &remaining,
                     &Placing {
                         directory: &inner,
                         values: &nested,
@@ -1201,11 +1251,16 @@ impl ScaffoldUseCase for ScaffoldUseCaseImpl {
                 let at = service::instance_at(&workspace, &request)?;
                 // What is set wins over what the directory, the `include` and the entry's literals give.
                 let named = named_by_directory(&spec.params, &at, &workspace.loaded.section.name);
+                let mut selected = values.clone();
+                selected.0.retain(|name, _| !named.0.contains_key(name));
                 service::unset(&mut values, named);
                 let captured = self.captures(entry, &directory, &at)?;
                 self.spec_unread(&workspace, entry, spec, &request)?;
                 service::unset(&mut values, captured.clone());
                 let literals = literal_values(&entry.header.params, &values, &*self.manifest);
+                selected.0.retain(|name, _| {
+                    !captured.0.contains_key(name) && !literals.0.contains_key(name)
+                });
                 service::unset(&mut values, literals);
                 let placing = Placing {
                     directory: &at,
@@ -1213,6 +1268,7 @@ impl ScaffoldUseCase for ScaffoldUseCaseImpl {
                 };
                 self.instance(
                     &workspace,
+                    &selected,
                     &placing,
                     &spec.composition,
                     &mut report,
