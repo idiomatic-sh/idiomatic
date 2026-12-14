@@ -32,8 +32,7 @@ pub enum RegistrationError {
         /// Newly registered language with an incompatible column schema.
         conflicting_language: LanguageName,
     },
-    /// The registration count exceeded `u32::MAX`.
-    // ignore: idiomatic.arch/error-variants-reached - requires registering more than u32::MAX languages in memory
+    /// The next zero-based language ordinal exceeds `u32::MAX`.
     #[error("language registration capacity exceeded")]
     CapacityExceeded,
 }

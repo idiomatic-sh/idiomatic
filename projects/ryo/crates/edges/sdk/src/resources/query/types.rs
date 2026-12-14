@@ -29,6 +29,13 @@ fn relation_columns(relation: &ryo_language::FileRelation) -> Vec<ShapeColumn> {
         .collect()
 }
 
+/// Resolve the next zero-based ordinal before appending a language connection.
+pub(super) fn registration_number(count: usize) -> Result<LanguageNumber, RegistrationError> {
+    u32::try_from(count)
+        .map(LanguageNumber::from)
+        .map_err(|_overflow| RegistrationError::CapacityExceeded)
+}
+
 /// Collects the walk and project engine returned by a provider's registration function.
 #[derive(Clone, Copy, Debug)]
 pub struct ProviderRegistrar;
@@ -126,9 +133,7 @@ impl<K: Instruments> LanguageRegistrations<K> {
                 }
             }
         }
-        let raw = u32::try_from(self.connections.len())
-            .map_err(|_overflow| RegistrationError::CapacityExceeded)?;
-        let ordinal = LanguageNumber::from(raw);
+        let ordinal = registration_number(self.connections.len())?;
         self.connections.push(connection);
         Ok(ordinal)
     }

@@ -1560,8 +1560,23 @@ fn check_memory_probe_case(fail_budget: bool) -> Result<RunVerdict, RunCaseError
     }
 }
 
+/// A narrower host cannot represent a connection count beyond the final ordinal.
+#[cfg(target_pointer_width = "64")]
+fn check_registration_capacity() {
+    use super::super::types::registration_number;
+
+    let last = usize::try_from(u32::MAX).expect("a 64-bit host can represent every ordinal");
+    assert_eq!(registration_number(last).map(u32::from), Ok(u32::MAX));
+    assert_eq!(
+        registration_number(last + 1),
+        Err(RegistrationError::CapacityExceeded)
+    );
+}
+
 /// Checks duplicate language and conflicting named-relation rejection in `LanguageRegistrations`.
 fn check_registration_rejections() -> Result<RunVerdict, RunCaseError> {
+    #[cfg(target_pointer_width = "64")]
+    check_registration_capacity();
     let mut bundle = LanguageRegistrations::<InstrumentsOff>::default();
     let invalid = ryo_language::FixedNamesError::Empty {
         place: ryo_language::FixedWord::from(0_u32),
