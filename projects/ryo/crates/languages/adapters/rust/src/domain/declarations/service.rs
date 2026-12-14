@@ -1,6 +1,6 @@
 //! Read Rust declarations and stream their rows in syntax order.
 
-use super::constants::{NAME_LIKE_CONSTANT, VARIABLE};
+use super::constants::NAME_LIKE_CONSTANT;
 use super::interface::Declarations;
 use crate::domain::bindings::interface::Bindings as _;
 use crate::domain::bindings::service::BindingsService;
@@ -535,7 +535,9 @@ impl<
                     {
                         rows.partial(
                             ReportText::from(NAME_LIKE_CONSTANT),
-                            Missing::Kind(VARIABLE.into()),
+                            Missing::Kind(
+                                <&str>::from(ryo_language::DeclarationKind::Variable).into(),
+                            ),
                         );
                     }
                 }
