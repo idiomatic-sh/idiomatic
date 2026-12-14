@@ -5,8 +5,7 @@
 use super::constants::WHITE_SPACE;
 use super::types::Passed;
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{Decodings, PendingCarry, WalkBuffers};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{field_between, field_bits, kind_bits};
@@ -15,7 +14,9 @@ use crate::domain::tokens::types::Token;
 use ryo_language::{ByteSlice, FieldCode, FileTreeWriter, NameText, Offset, TreeWrite as _};
 
 /// Writes a lossless Markdown syntax tree into `FileTreeWriter` using reused scratch buffers.
-pub(super) struct NumberedWriter<'b, 'w, 'd, 's, I> {
+pub(super) struct NumberedWriter<'b, 'w, 'd, 's, I, V> {
+    /// Selected operations for recording decoded tokens.
+    view: &'d V,
     /// Target file tree writer.
     pub(super) builder: &'b mut FileTreeWriter<'w, I>,
     /// Source file bytes for gap whitespace/markup classification.
@@ -30,9 +31,12 @@ pub(super) struct NumberedWriter<'b, 'w, 'd, 's, I> {
     end: Offset,
 }
 
-impl<'b, 'w, 'd, 's, I: ryo_language::Instruments> NumberedWriter<'b, 'w, 'd, 's, I> {
+impl<'b, 'w, 'd, 's, I: ryo_language::Instruments, V: FileViewServicePort<I>>
+    NumberedWriter<'b, 'w, 'd, 's, I, V>
+{
     /// Opens a numbered writer whose document root node is already entered on `builder`.
     pub(super) fn new(
+        view: &'d V,
         builder: &'b mut FileTreeWriter<'w, I>,
         source: ByteSlice<'s>,
         decodings: &'d mut Decodings,
@@ -41,6 +45,7 @@ impl<'b, 'w, 'd, 's, I: ryo_language::Instruments> NumberedWriter<'b, 'w, 'd, 's
         walk.numbered_open.clear();
         walk.numbered_open.push(Kind::Node(Node::Root));
         Self {
+            view,
             builder,
             source,
             decodings,
@@ -70,7 +75,7 @@ impl<'b, 'w, 'd, 's, I: ryo_language::Instruments> NumberedWriter<'b, 'w, 'd, 's
     fn emit_decoded(&mut self, kind: Kind, from: Offset, to: Offset, text: NameText<'_>) {
         let field = self.field(kind);
         self.builder.token(kind_bits(kind), field, from, to);
-        FileViewService.record(self.decodings, from, to, text);
+        self.view.record(self.decodings, from, to, text);
     }
 
     /// Emits a plain gap slice as whitespace or markup (attaching any pending carried text to the
@@ -90,7 +95,7 @@ impl<'b, 'w, 'd, 's, I: ryo_language::Instruments> NumberedWriter<'b, 'w, 'd, 's
             let field = self.field(Kind::Extra(Extra::Markup));
             self.builder
                 .token(kind_bits(Kind::Extra(Extra::Markup)), field, from, to);
-            FileViewService.record(
+            self.view.record(
                 self.decodings,
                 from,
                 to,
@@ -125,7 +130,8 @@ impl<'b, 'w, 'd, 's, I: ryo_language::Instruments> NumberedWriter<'b, 'w, 'd, 's
                     .0
                     .get(usize::from(record.label.start)..usize::from(record.label.end))
                     .unwrap_or_default();
-                FileViewService.record(self.decodings, cursor, stop, NameText::from(label));
+                self.view
+                    .record(self.decodings, cursor, stop, NameText::from(label));
                 cursor = stop;
             } else if let Some(start) = next.map(|record| record.start).filter(|&start| start < to)
             {

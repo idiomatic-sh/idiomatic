@@ -34,8 +34,9 @@ where
     I: Instruments,
 {
     let language = crate::domain::language::factory::new(worker.clone());
+    let view = crate::factory::build_view(worker.clone());
     Reader {
-        walk: crate::factory::build_worker(worker, language),
+        walk: crate::factory::build_worker(worker, language, view),
         storage,
     }
 }
@@ -67,4 +68,26 @@ impl<W: WalkProviderServicePort<Instruments = I>, I: Instruments> Reader<W, I> {
             Err(error) => panic!("reading sample failed: {error:?}"),
         }
     }
+}
+
+/// Compare measured production rows with the complete typed relation fixture.
+pub(crate) fn measured<Item>(name: &'static str, path: &'static str, source: &'static [u8]) -> usize
+where
+    Item: RelationsItem,
+    CatalogMembership: From<[Item; 0]>,
+{
+    use crate::domain::relations::collections::relations::fixtures::contract::{
+        Source, check_with,
+    };
+    let point = ryo_replay::PointProbe::new(name);
+    let reader = new(point.worker(), point.storage());
+    check_with(
+        Source::fixture(Item::relation(), path, source),
+        Item::kinds(),
+        |shown, bytes| {
+            point
+                .verify_once(|| reader.read_at::<Item>(shown, bytes))
+                .expect("one service measurement on the worker")
+        },
+    )
 }

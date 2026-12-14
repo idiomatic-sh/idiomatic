@@ -1,7 +1,7 @@
 //! The `syntax_error` relation of the language: every diagnostic of the reading, kept beside the tree. `CommonMark` reads every text
 //! as a document, so the one error is bytes that are not UTF-8 text.
 
-use crate::domain::file_view::types::{FileViews, MarkdownFile};
+use crate::domain::file_view::types::MarkdownFile;
 use ryo_language::{DiagnosticRows as _, DiagnosticRowsService, SyntaxError};
 use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
@@ -24,7 +24,7 @@ where
 {
     type Instruments = I;
     type Relation = SyntaxError;
-    type File<'a> = MarkdownFile<'a, FileViews<I>, I>;
+    type File<'a> = MarkdownFile<'a, I>;
 
     ryo_language::fills! {
         method SyntaxErrorItem, self, kit = &self.instruments;

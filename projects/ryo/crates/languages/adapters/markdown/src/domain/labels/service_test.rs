@@ -1,9 +1,9 @@
 //! The `labels` service's cases: HTML `id` and `<a name=...>` anchor extraction.
 
-use super::interface::Labels as _;
-use super::service::LabelsService;
+use super::interface::LabelsServicePort;
 use super::types::{HtmlSpan, HtmlText};
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::QuietKit;
 use std::borrow::Cow;
 
 /// Raw HTML input.
@@ -38,17 +38,46 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Runs anchor extraction over raw HTML.
 fn subject(html: Input) -> Value {
     let mut found = Vec::new();
-    LabelsService::new(&crate::fixtures::contract::QuietKit).visit_anchors(
+    super::factory::new(QuietKit).visit_anchors(
         std::iter::once(HtmlSpan {
             id: ryo_language::Position::from(0_u32),
             html: HtmlText(html),
         }),
-        |_, anchor| found.push(anchor.0),
+        &mut found,
+        |found, _, anchor| found.push(anchor.0),
     );
     Cow::Owned(found.join(","))
 }
 
 #[test]
 fn succeeds() {
+    assert_eq!(
+        crate::fixtures::reading::measured::<ryo_language::Defines>(
+            concat!(
+                env!("CARGO_CRATE_NAME"),
+                "::domain::labels::service::LabelsService.visit_anchors"
+            ),
+            "defines/input.md",
+            include_bytes!("../../../tests/fixtures/relations/defines/input.md")
+        ),
+        8
+    );
+    check(&super::factory::new(QuietKit));
     run(CASES, Word::Succeeds, |html| Ok(subject(html)));
+}
+
+/// The selected visitor sees the anchor name and its actual source position.
+fn check(service: &impl LabelsServicePort) {
+    let id = ryo_language::Position::from(5_u32);
+    let input = HtmlSpan {
+        id,
+        html: HtmlText("<a name='top' id='next'>"),
+    };
+    let mut found = Vec::new();
+    let expected = [(id, "top"), (id, "next")];
+    assert_ne!(found, expected);
+    service.visit_anchors(std::iter::once(input), &mut found, |rows, at, anchor| {
+        rows.push((at, anchor.0));
+    });
+    assert_eq!(found, expected);
 }

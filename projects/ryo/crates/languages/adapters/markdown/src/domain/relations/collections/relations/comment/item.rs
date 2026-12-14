@@ -1,9 +1,8 @@
 //! The `comment` relation of the language: every HTML comment, a block of its own or in a line of text, with its text between
 //! `<!--` and `-->`.
 
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{FileViews, MarkdownFile};
+use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::types::MarkdownFile;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{COMMENT_CLOSE, COMMENT_OPEN};
 use crate::domain::syntax::service::kind_bits;
@@ -12,25 +11,28 @@ use ryo_language::{Comment, CommentRow, Flag, NameText, TreeRead as _};
 use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// The item the engine's fill of the relation is registered on.
-pub(super) struct CommentItem<I> {
+pub(super) struct CommentItem<I, V> {
     /// Measuring kit bound once for this worker.
     instruments: I,
+    /// Worker-bound view operations.
+    view: V,
 }
 
-impl<I> CommentItem<I> {
+impl<I, V> CommentItem<I, V> {
     /// Bind the measuring kit selected by the provider.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) const fn new(instruments: I, view: V) -> Self {
+        Self { instruments, view }
     }
 }
 
-impl<I> FillItem for CommentItem<I>
+impl<I, V> FillItem for CommentItem<I, V>
 where
     I: Instruments,
+    V: FileViewServicePort<I>,
 {
     type Instruments = I;
     type Relation = Comment;
-    type File<'a> = MarkdownFile<'a, FileViews<I>, I>;
+    type File<'a> = MarkdownFile<'a, I>;
 
     ryo_language::fills! {
         method CommentItem, self, kit = &self.instruments;
@@ -41,17 +43,17 @@ where
         ) {
             let syntax = file.syntax;
             for &id in syntax.table.ids_of_kind(kind_bits(Kind::Node(Node::Html))) {
-                let text = <&str>::from(FileViewService.written(&syntax, id)).trim_start();
+                let text = <&str>::from(self.view.written(&syntax, id)).trim_start();
                 if !text.starts_with(COMMENT_OPEN) {
                     continue;
                 }
                 let inner = text.get(COMMENT_OPEN.len()..).unwrap_or_default();
                 let inner = inner.split(COMMENT_CLOSE).next().unwrap_or_default();
                 rows.write(CommentRow {
-                    id: FileViewService.node_cell(&syntax, id),
-                    text: FileViewService.word(words, NameText::from(inner)),
+                    id: self.view.node_cell(&syntax, id),
+                    text: self.view.word(words, NameText::from(inner)),
                     file: syntax.file,
-                    span: FileViewService.span_at(&syntax, id),
+                    span: self.view.span_at(&syntax, id),
                     doc: Flag::Lowered,
                 });
             }

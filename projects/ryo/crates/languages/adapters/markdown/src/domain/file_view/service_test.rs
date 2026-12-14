@@ -1,18 +1,26 @@
 //! The `file_view` service's cases: decoded text storage, slice extraction, target resolution, and heading level reads.
 
-use super::super::interface::FileView as _;
-use super::super::types::{Decodings, JoinedTarget, MarkdownSyntax, RowText};
-use super::FileViewService;
+use super::interface::FileViewServicePort;
+use super::types::{
+    Decodings, JoinedTarget, MarkdownFile, MarkdownScratch, MarkdownSyntax, RowText, TextSlice,
+};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{field_bits, kind_bits};
+use crate::domain::syntax::types::Level;
 use crate::domain::syntax::types::{Field, Kind};
+use crate::fixtures::contract::QuietKit;
 use ryo_language::{
     ByteSlice, Count, FileId, FileTree, NameText, Offset, Position, SourcePath, TreeWrite as _,
     finished, writer,
 };
+use ryo_language::{ByteSpan, Dictionary, NodeId, Symbol};
 use std::borrow::Cow;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 /// Scenario exercising `FileViewService`.
 #[derive(Clone, Copy, Debug)]
@@ -56,10 +64,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Builds a synthetic heading tree and reads its written text and heading level.
 fn check_heading_level() -> Value {
+    let view = crate::factory::build_view(QuietKit);
     let source = b"## hi\n";
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-        crate::fixtures::contract::QuietKit,
-    ));
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut decodings = Decodings::default();
     {
         let mut builder = writer(&mut tree, Count::from(64_usize));
@@ -79,7 +86,7 @@ fn check_heading_level() -> Value {
             Offset::from(0_u32),
             Offset::from(3_u32),
         );
-        FileViewService.record(
+        view.record(
             &mut decodings,
             Offset::from(0_u32),
             Offset::from(3_u32),
@@ -93,7 +100,7 @@ fn check_heading_level() -> Value {
         );
         builder.leave_node(Offset::from(6_u32));
         builder.leave_node(Offset::from(6_u32));
-        let _: &FileTree<crate::fixtures::contract::QuietKit> = finished(&mut builder);
+        let _: &FileTree<QuietKit> = finished(&mut builder);
     }
     let syntax = MarkdownSyntax {
         table: &tree,
@@ -103,18 +110,15 @@ fn check_heading_level() -> Value {
         decodings: &decodings,
     };
     let heading = Position::from(1_u32);
-    let text = <&str>::from(FileViewService.written(&syntax, heading));
-    let level = FileViewService
-        .level_of(&syntax, heading)
-        .map_or(0, |lvl| lvl.0);
+    let text = <&str>::from(view.written(&syntax, heading));
+    let level = view.level_of(&syntax, heading).map_or(0, |lvl| lvl.0);
     Cow::Owned(format!("{text}|{level}"))
 }
 
 /// Builds a synthetic inline-code tree and reads its recorded decoded text.
 fn check_decoded_span() -> Value {
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-        crate::fixtures::contract::QuietKit,
-    ));
+    let view = crate::factory::build_view(QuietKit);
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut decodings = Decodings::default();
     {
         let mut builder = writer(&mut tree, Count::from(64_usize));
@@ -129,14 +133,14 @@ fn check_decoded_span() -> Value {
             Offset::from(0_u32),
             Offset::from(5_u32),
         );
-        FileViewService.record(
+        view.record(
             &mut decodings,
             Offset::from(0_u32),
             Offset::from(5_u32),
             NameText::from("decoded-code"),
         );
         builder.leave_node(Offset::from(5_u32));
-        let _: &FileTree<crate::fixtures::contract::QuietKit> = finished(&mut builder);
+        let _: &FileTree<QuietKit> = finished(&mut builder);
     }
     let syntax = MarkdownSyntax {
         table: &tree,
@@ -146,9 +150,7 @@ fn check_decoded_span() -> Value {
         decodings: &decodings,
     };
     let code = Position::from(1_u32);
-    let value = FileViewService
-        .decoded(&syntax, code)
-        .map_or("", <&str>::from);
+    let value = view.decoded(&syntax, code).map_or("", <&str>::from);
     Cow::Owned(value.to_owned())
 }
 
@@ -161,7 +163,7 @@ fn subject(scenario: Input) -> Value {
             let mut out = RowText::default();
             let mut joined = JoinedTarget::default();
             let mut parts = Vec::new();
-            FileViewService.resolve_target(
+            crate::factory::build_view(QuietKit).resolve_target(
                 SourcePath::from("docs/a.md"),
                 NameText::from("../guide.md#setup"),
                 &mut out,
@@ -175,5 +177,284 @@ fn subject(scenario: Input) -> Value {
 
 #[test]
 fn succeeds() {
+    assert_eq!(
+        crate::fixtures::reading::measured::<ryo_language::Comment>(
+            "markdown.walk.finished",
+            "comment/input.md",
+            include_bytes!("../../../tests/fixtures/relations/comment/input.md")
+        ),
+        3
+    );
+    check(&super::factory::new(
+        QuietKit,
+        ryo_language::CellsService,
+        ryo_language::TargetsService,
+    ));
+    let targets = ObservedTargets::default();
+    check(&super::factory::new(
+        QuietKit,
+        ryo_language::CellsService,
+        targets.clone(),
+    ));
+    assert_eq!(targets.0.load(Ordering::Relaxed), 1);
     run(CASES, Word::Succeeds, |scenario| Ok(subject(scenario)));
+}
+
+/// Observe the selected target classifier independently of the row buffer.
+#[derive(Clone, Default)]
+struct ObservedTargets(Arc<AtomicUsize>);
+
+impl ryo_language::Targets for ObservedTargets {
+    fn reach_of(&self, written: ryo_language::WrittenTarget<'_>) -> ryo_language::TargetReach {
+        let _prior = self.0.fetch_add(1, Ordering::Relaxed);
+        ryo_language::TargetsService.reach_of(written)
+    }
+    fn resolve_target(
+        &self,
+        located: SourcePath<'_>,
+        written: ryo_language::WrittenTarget<'_>,
+    ) -> ryo_language::ResolvedTarget {
+        ryo_language::TargetsService.resolve_target(located, written)
+    }
+}
+
+/// Compare the view with a two-level tree and a literal decoded marker.
+fn check(service: &impl FileViewServicePort<QuietKit>) {
+    use super::types::{DecodedTokenTexts, Modelled, TokenSpan};
+    let start = Offset::from(0_u32);
+    let end = Offset::from(2_u32);
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut sink = writer(&mut tree, Count::from(16_usize));
+    sink.enter_node(
+        kind_bits(Kind::Node(Node::Root)),
+        field_bits(Field::None),
+        start,
+    );
+    sink.enter_node(
+        kind_bits(Kind::Node(Node::Heading)),
+        field_bits(Field::Children),
+        start,
+    );
+    sink.token(
+        kind_bits(Kind::Extra(Extra::Markup)),
+        field_bits(Field::None),
+        start,
+        end,
+    );
+    sink.leave_node(end);
+    sink.leave_node(end);
+    let mut scratch = MarkdownScratch::default();
+    let mut decoded = Decodings::default();
+    let expected = Decodings {
+        places: std::collections::HashMap::from([(
+            TokenSpan { start, end },
+            TextSlice {
+                start: Count::from(0_usize),
+                end: Count::from(1_usize),
+            },
+        )]),
+        text: DecodedTokenTexts("2".to_owned()),
+    };
+    assert_ne!(decoded, expected);
+    service.record(&mut decoded, start, end, NameText::from("2"));
+    assert_eq!(decoded, expected);
+    scratch.decodings = decoded;
+    let request = ryo_language::WalkRequest {
+        source: ByteSlice::from(&b"##"[..]),
+        file: FileId::from(4_u32),
+        path: SourcePath::from("doc/a.md"),
+        fields: ryo_language::FieldRequest::Wanted,
+    };
+    assert_eq!(
+        service.open(&mut sink, &request, &mut scratch).modelled,
+        Modelled::Waiting
+    );
+    let syntax = &MarkdownSyntax {
+        table: &tree,
+        text: request.source,
+        file: request.file,
+        path: request.path,
+        decodings: &scratch.decodings,
+    };
+    let heading = Position::from(1_u32);
+    let marker = Position::from(2_u32);
+    assert_eq!(service.kind(syntax, heading), Kind::Node(Node::Heading));
+    assert_eq!(
+        service.children(syntax, heading).collect::<Vec<_>>(),
+        [marker]
+    );
+    assert_eq!(service.parent(syntax, marker), heading);
+    assert_eq!(service.between(syntax, start, end), NameText::from("##"));
+    assert_eq!(service.written(syntax, heading), NameText::from("##"));
+    assert_eq!(service.decoded(syntax, marker), Some(NameText::from("2")));
+    assert_eq!(service.named_by(syntax, heading), Some(NameText::from("2")));
+    assert_eq!(service.level_of(syntax, heading), Some(Level(2)));
+    assert_eq!(service.span_at(syntax, heading), ByteSpan { start, end });
+    assert_eq!(
+        service.node_cell(syntax, heading),
+        NodeId::from(0x4_0000_0001_u64)
+    );
+    let mut words = ryo_language::Dictionaries::layer(
+        &ryo_language::DictionaryFactory::new(QuietKit),
+        &ryo_language::FrozenDictionary::default(),
+    );
+    assert_eq!(
+        service.word(&mut words, NameText::from("##")),
+        Symbol::from(0_u32)
+    );
+    let mut out = RowText::default();
+    let target = RowText("doc/b.md".to_owned());
+    assert_ne!(out, target);
+    service.resolve_target(
+        request.path,
+        NameText::from("b.md"),
+        &mut out,
+        &mut JoinedTarget::default(),
+        &mut Vec::new(),
+    );
+    assert_eq!(out, target);
+}
+
+/// Calls that distinguish opening, parsing, section discovery and prose extraction.
+#[derive(Default)]
+struct Calls {
+    opens: AtomicUsize,
+    recordings: AtomicUsize,
+    levels: AtomicUsize,
+    traversals: AtomicUsize,
+    words: AtomicUsize,
+}
+
+/// Delegate the entire contract while observing which worker consumers use this view.
+#[derive(Clone)]
+struct ObservedView<V> {
+    inner: V,
+    calls: Arc<Calls>,
+}
+
+impl<V: FileViewServicePort<QuietKit>> FileViewServicePort<QuietKit> for ObservedView<V> {
+    fn kind(&self, syntax: &MarkdownSyntax<'_, QuietKit>, at: Position) -> Kind {
+        self.inner.kind(syntax, at)
+    }
+    fn children<'f>(
+        &self,
+        syntax: &MarkdownSyntax<'f, QuietKit>,
+        at: Position,
+    ) -> impl Iterator<Item = Position> + use<'f, V> {
+        let _prior = self.calls.traversals.fetch_add(1, Ordering::Relaxed);
+        self.inner.children(syntax, at)
+    }
+    fn parent(&self, syntax: &MarkdownSyntax<'_, QuietKit>, at: Position) -> Position {
+        self.inner.parent(syntax, at)
+    }
+    fn between<'f>(
+        &self,
+        syntax: &MarkdownSyntax<'f, QuietKit>,
+        start: Offset,
+        end: Offset,
+    ) -> NameText<'f> {
+        self.inner.between(syntax, start, end)
+    }
+    fn written<'f>(&self, syntax: &MarkdownSyntax<'f, QuietKit>, at: Position) -> NameText<'f> {
+        self.inner.written(syntax, at)
+    }
+    fn decoded<'f>(
+        &self,
+        syntax: &MarkdownSyntax<'f, QuietKit>,
+        at: Position,
+    ) -> Option<NameText<'f>> {
+        self.inner.decoded(syntax, at)
+    }
+    fn named_by<'f>(
+        &self,
+        syntax: &MarkdownSyntax<'f, QuietKit>,
+        at: Position,
+    ) -> Option<NameText<'f>> {
+        self.inner.named_by(syntax, at)
+    }
+    fn level_of(&self, syntax: &MarkdownSyntax<'_, QuietKit>, at: Position) -> Option<Level> {
+        let _prior = self.calls.levels.fetch_add(1, Ordering::Relaxed);
+        self.inner.level_of(syntax, at)
+    }
+    fn span_at(&self, syntax: &MarkdownSyntax<'_, QuietKit>, at: Position) -> ByteSpan {
+        self.inner.span_at(syntax, at)
+    }
+    fn node_cell(&self, syntax: &MarkdownSyntax<'_, QuietKit>, at: Position) -> NodeId {
+        self.inner.node_cell(syntax, at)
+    }
+    fn word(&self, words: &mut Dictionary<QuietKit>, text: NameText<'_>) -> Symbol {
+        let _prior = self.calls.words.fetch_add(1, Ordering::Relaxed);
+        self.inner.word(words, text)
+    }
+    fn record(&self, decodings: &mut Decodings, start: Offset, end: Offset, text: NameText<'_>) {
+        let _prior = self.calls.recordings.fetch_add(1, Ordering::Relaxed);
+        self.inner.record(decodings, start, end, text);
+    }
+    fn resolve_target(
+        &self,
+        located: SourcePath<'_>,
+        written: NameText<'_>,
+        out: &mut RowText,
+        joined: &mut JoinedTarget,
+        parts: &mut Vec<TextSlice>,
+    ) {
+        self.inner
+            .resolve_target(located, written, out, joined, parts);
+    }
+    fn open<'f>(
+        &self,
+        writer: &'f mut ryo_language::FileTreeWriter<'_, QuietKit>,
+        request: &ryo_language::WalkRequest<'f>,
+        scratch: &'f mut MarkdownScratch,
+    ) -> MarkdownFile<'f, QuietKit> {
+        let _prior = self.calls.opens.fetch_add(1, Ordering::Relaxed);
+        self.inner.open(writer, request, scratch)
+    }
+}
+
+/// Exercise either selected view through the same production worker and row oracle.
+fn check_worker(view: impl FileViewServicePort<QuietKit>) {
+    use crate::domain::relations::collections::relations::fixtures::contract::{
+        Source, check_with,
+    };
+    use crate::inbound::use_cases::walk::fixtures::{FillProbe, all_columns};
+    use crate::outbound::syntax::types::SyntaxSource;
+    use ryo_language::{Prose, RelationsItem as _};
+    let worker = crate::factory::build_worker(
+        QuietKit,
+        crate::domain::language::factory::new(QuietKit),
+        view,
+    );
+    let fixture = Source::fixture(
+        Prose::relation(),
+        "prose/input.md",
+        include_bytes!("../../../tests/fixtures/relations/prose/input.md"),
+    );
+    let count = check_with(fixture, Prose::kinds(), |path, bytes| {
+        FillProbe::new(&worker, QuietKit)
+            .fill(
+                SourcePath::from(path),
+                SyntaxSource(bytes),
+                Prose::relation(),
+                &all_columns(Count::from(Prose::columns().len())),
+            )
+            .expect("complete prose")
+    });
+    assert_eq!(count, 11);
+}
+
+#[test]
+fn worker_uses_the_selected_view_throughout_the_walk() {
+    check_worker(crate::factory::build_view(QuietKit));
+    let calls = Arc::new(Calls::default());
+    let view = ObservedView {
+        inner: crate::factory::build_view(QuietKit),
+        calls: Arc::clone(&calls),
+    };
+    check_worker(view);
+    assert_eq!(calls.opens.load(Ordering::Relaxed), 1);
+    assert!(calls.recordings.load(Ordering::Relaxed) > 0);
+    assert!(calls.levels.load(Ordering::Relaxed) > 0);
+    assert!(calls.traversals.load(Ordering::Relaxed) > 0);
+    assert_eq!(calls.words.load(Ordering::Relaxed), 11);
 }

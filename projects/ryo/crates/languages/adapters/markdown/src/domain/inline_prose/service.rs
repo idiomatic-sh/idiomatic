@@ -1,44 +1,43 @@
 //! The `inline_prose` service: classifies how inline Markdown elements contribute to a prose run,
-//! with no IO and no ports.
+//! using the worker's file view.
 
 use super::constants::{CODE_FENCE, WORD_SPACE};
-use super::interface::InlineProse;
+use super::interface::InlineProseServicePort;
 use super::types::{Code, Inline, Spoken, WordGap, Wording};
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::{
-    interface::FileView as _,
-    service::FileViewService,
-    types::{MarkdownSyntax, RowText},
-};
+use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::types::{MarkdownSyntax, RowText};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{Instruments, PointName, Position, TreeRead as _};
+use ryo_language::{PointName, Position, TreeRead as _};
 
-/// Inline reader borrowing the requesting worker's kit.
-#[derive(Debug)]
-pub(crate) struct InlineProseService<'i, I> {
-    /// The provider's instrumentation kit.
-    instruments: &'i I,
+/// Inline prose operations for the current worker.
+#[derive(Clone, Debug)]
+pub(super) struct InlineProseService<I, V> {
+    /// Worker instrumentation.
+    instruments: I,
+    /// Worker-bound view operations.
+    view: V,
 }
 
-impl<'i, I: Instruments> InlineProseService<'i, I> {
-    /// Borrow the kit for one file request.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+impl<I: ryo_language::Instruments, V: FileViewServicePort<I>> InlineProseService<I, V> {
+    /// Retain the selected inputs across files.
+    pub(super) const fn new(instruments: I, view: V) -> Self {
+        Self { instruments, view }
     }
     /// Appends the words of the run at `at` to `out`, one space apart.
     fn gather(
         &self,
-        syntax: &MarkdownSyntax<'_, impl Instruments>,
+        syntax: &MarkdownSyntax<'_, I>,
         at: Position,
         spoken: &mut Spoken,
         code: Code,
         out: &mut RowText,
     ) {
-        for child in FileViewService.children(syntax, at) {
-            let of = FileViewService.kind(syntax, child);
+        for child in self.view.children(syntax, at) {
+            let of = self.view.kind(syntax, child);
             let inline = if code == Code::Read && of == Kind::Node(Node::InlineCode) {
                 Inline::Words
             } else {
@@ -46,7 +45,7 @@ impl<'i, I: Instruments> InlineProseService<'i, I> {
             };
             match inline {
                 Inline::Words => {
-                    let text = <&str>::from(FileViewService.written(syntax, child));
+                    let text = <&str>::from(self.view.written(syntax, child));
                     // The code a code span holds: its text inside its backtick strings, one space of padding on each side
                     // left out when both are there and the code is not all spaces (CommonMark 6.1).
                     let text = if of == Kind::Node(Node::InlineCode) {
@@ -84,7 +83,9 @@ impl<'i, I: Instruments> InlineProseService<'i, I> {
         }
     }
 }
-impl<I: Instruments> InlineProse for InlineProseService<'_, I> {
+impl<I: ryo_language::Instruments, V: FileViewServicePort<I>> InlineProseServicePort<I>
+    for InlineProseService<I, V>
+{
     fn inline_of(&self, of: Kind) -> Inline {
         if of == Kind::Node(Node::Text) {
             Inline::Words
@@ -112,10 +113,10 @@ impl<I: Instruments> InlineProse for InlineProseService<'_, I> {
             Inline::Nothing
         }
     }
-    fn has_words(&self, syntax: &MarkdownSyntax<'_, impl Instruments>, at: Position) -> Wording {
-        let spoken = FileViewService.children(syntax, at).any(|child| {
-            match self.inline_of(FileViewService.kind(syntax, child)) {
-                Inline::Words => !<&str>::from(FileViewService.written(syntax, child))
+    fn has_words(&self, syntax: &MarkdownSyntax<'_, I>, at: Position) -> Wording {
+        let spoken = self.view.children(syntax, at).any(|child| {
+            match self.inline_of(self.view.kind(syntax, child)) {
+                Inline::Words => !<&str>::from(self.view.written(syntax, child))
                     .trim()
                     .is_empty(),
                 Inline::Holds => self.has_words(syntax, child) == Wording::Words,
@@ -129,12 +130,7 @@ impl<I: Instruments> InlineProse for InlineProseService<'_, I> {
         }
     }
 
-    fn run_text(
-        &self,
-        syntax: &MarkdownSyntax<'_, impl Instruments>,
-        at: Position,
-        out: &mut RowText,
-    ) {
+    fn run_text(&self, syntax: &MarkdownSyntax<'_, I>, at: Position, out: &mut RowText) {
         out.0.clear();
         let mut spoken = Spoken {
             any: Wording::Silent,
@@ -143,12 +139,7 @@ impl<I: Instruments> InlineProse for InlineProseService<'_, I> {
         self.gather(syntax, at, &mut spoken, Code::Masked, out);
     }
 
-    fn section_text(
-        &self,
-        syntax: &MarkdownSyntax<'_, impl Instruments>,
-        at: Position,
-        out: &mut RowText,
-    ) {
+    fn section_text(&self, syntax: &MarkdownSyntax<'_, I>, at: Position, out: &mut RowText) {
         out.0.clear();
         let mut spoken = Spoken {
             any: Wording::Silent,
@@ -159,7 +150,7 @@ impl<I: Instruments> InlineProse for InlineProseService<'_, I> {
 
     fn visit_runs(
         &self,
-        syntax: &MarkdownSyntax<'_, impl Instruments>,
+        syntax: &MarkdownSyntax<'_, I>,
         text: &mut RowText,
         mut visit: impl FnMut(Position, &RowText),
     ) {
@@ -185,7 +176,3 @@ impl<I: Instruments> InlineProse for InlineProseService<'_, I> {
         self.instruments.leave(start, &[]);
     }
 }
-
-#[cfg(test)]
-#[path = "service_test.rs"]
-mod tests;

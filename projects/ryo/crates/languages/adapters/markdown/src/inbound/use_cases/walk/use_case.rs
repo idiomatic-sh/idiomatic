@@ -3,8 +3,9 @@
 
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::interface::OpenFile as _;
-use crate::domain::file_view::types::{FileViews, MarkdownFile, MarkdownScratch, PendingCarry};
+
+use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::types::{MarkdownFile, MarkdownScratch, PendingCarry};
 use crate::domain::language::constants::SKIPS;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
@@ -31,7 +32,7 @@ use strum::EnumCount as _;
 
 /// Collaborators injected into the Markdown walk use case.
 #[derive(Debug)]
-pub(super) struct WalkPorts<S, I, L, R>
+pub(super) struct WalkPorts<S, I, L, F, R>
 where
     I: Instruments,
 {
@@ -42,7 +43,7 @@ where
     /// Measuring kit injected at link time.
     pub(super) instruments: I,
     /// File views selected by the provider.
-    pub(super) views: FileViews<I>,
+    pub(super) views: F,
     /// Coverage and dispatch for the worker's typed relation readers.
     pub(super) fills: R,
 }
@@ -119,8 +120,9 @@ impl WalkScratch for MarkdownScratch {
     }
 }
 
-impl<S, I, L, R> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, R>>
+impl<S, I, L, F, R> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, F, R>>
 where
+    F: FileViewServicePort<I>,
     R: FillsServicePort<I>,
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,
@@ -291,14 +293,15 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, I, L, R, V> WalkUseCase
-    for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, I, L, R>>, V>
+impl<S, I, L, F, R, V> WalkUseCase
+    for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, I, L, F, R>>, V>
 where
+    F: FileViewServicePort<I>,
     R: FillsServicePort<I>,
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,
     I: Instruments,
-    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, R>>>,
+    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, F, R>>>,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;
@@ -365,11 +368,12 @@ macro_rules! absent {
     };
 }
 
-impl<S, I, L, R> Fillers for WalkProviderService<WalkPorts<S, I, L, R>>
+impl<S, I, L, F, R> Fillers for WalkProviderService<WalkPorts<S, I, L, F, R>>
 where
     I: Instruments,
     S: SyntaxOutboundPort<I> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
+    F: FileViewServicePort<I>,
     R: FillsServicePort<I>,
 {
     type Instruments = I;
@@ -377,7 +381,7 @@ where
         &self.ports.instruments
     }
     type File<'f>
-        = MarkdownFile<'f, FileViews<I>, I>
+        = MarkdownFile<'f, I>
     where
         Self: 'f;
 

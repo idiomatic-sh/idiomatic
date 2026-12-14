@@ -6,11 +6,7 @@ pub(crate) fn new<I>(
 ) -> impl for<'f> ryo_language::FillItem<
     Instruments = I,
     Relation = ryo_language::SyntaxError,
-    File<'f> = crate::domain::file_view::types::MarkdownFile<
-        'f,
-        crate::domain::file_view::types::FileViews<I>,
-        I,
-    >,
+    File<'f> = crate::domain::file_view::types::MarkdownFile<'f, I>,
 > + Send
 + Sync
 + 'static

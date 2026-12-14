@@ -6,36 +6,24 @@ use crate::domain::syntax::types::Kind;
 use ryo_language::Position;
 
 /// Operations classifying Markdown syntax kinds for prose runs.
-pub(crate) trait InlineProse {
+pub(crate) trait InlineProseServicePort<I: ryo_language::Instruments>:
+    Clone + Send + Sync + 'static
+{
     /// Classifies how an inline element of kind `of` contributes to a prose run.
     fn inline_of(&self, of: Kind) -> Inline;
     /// Whether the run at `at` holds at least one word.
-    fn has_words(
-        &self,
-        syntax: &MarkdownSyntax<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Wording;
+    fn has_words(&self, syntax: &MarkdownSyntax<'_, I>, at: Position) -> Wording;
 
     /// Writes the words of the run at `at`, code masked, into `out`.
-    fn run_text(
-        &self,
-        syntax: &MarkdownSyntax<'_, impl ryo_language::Instruments>,
-        at: Position,
-        out: &mut RowText,
-    );
+    fn run_text(&self, syntax: &MarkdownSyntax<'_, I>, at: Position, out: &mut RowText);
 
     /// Writes the words of the heading at `at`, inline code read, into `out`.
-    fn section_text(
-        &self,
-        syntax: &MarkdownSyntax<'_, impl ryo_language::Instruments>,
-        at: Position,
-        out: &mut RowText,
-    );
+    fn section_text(&self, syntax: &MarkdownSyntax<'_, I>, at: Position, out: &mut RowText);
 
     /// Read each nonempty prose run, reusing a single scratch string.
     fn visit_runs(
         &self,
-        syntax: &MarkdownSyntax<'_, impl ryo_language::Instruments>,
+        syntax: &MarkdownSyntax<'_, I>,
         text: &mut RowText,
         visit: impl FnMut(Position, &RowText),
     );

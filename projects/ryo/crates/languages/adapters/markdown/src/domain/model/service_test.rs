@@ -1,10 +1,10 @@
 //! The `model` service's cases: binary-search lookup of settled sections by heading position.
 
-use super::super::interface::Model as _;
-use super::super::types::{Scoped, Section, Sections, Up};
-use super::ModelService;
+use super::interface::ModelServicePort;
+use super::types::{Scoped, Section, Sections, Up};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::types::Level;
+use crate::fixtures::contract::QuietKit;
 use ryo_language::{Offset, Position};
 
 /// Query heading position.
@@ -49,11 +49,12 @@ fn subject(heading: Input) -> Value {
         },
     ]);
     let mut result = Vec::new();
-    ModelService::new(&crate::fixtures::contract::QuietKit).visit_scopes(
+    super::factory::new(QuietKit).visit_scopes(
         &sections,
         &[],
         &[heading],
-        |id, scope| {
+        &mut result,
+        |result, id, scope| {
             assert_eq!(id, heading);
             result.push(match scope {
                 Scoped::Section(section) => Some(u32::from(section.end)),
@@ -68,5 +69,47 @@ fn subject(heading: Input) -> Value {
 
 #[test]
 fn succeeds() {
+    assert_eq!(
+        crate::fixtures::reading::measured::<ryo_language::Scope>(
+            concat!(
+                env!("CARGO_CRATE_NAME"),
+                "::domain::model::service::ModelService.visit_scopes"
+            ),
+            "scope/input.md",
+            include_bytes!("../../../tests/fixtures/relations/scope/input.md")
+        ),
+        6
+    );
+    check(&super::factory::new(QuietKit));
     run(CASES, Word::Succeeds, |heading| Ok(subject(heading)));
+}
+
+/// Resolve a root, a heading and a missing heading in request order.
+fn check(service: &impl ModelServicePort) {
+    let root = Position::from(0_u32);
+    let heading = Position::from(2_u32);
+    let other = Position::from(4_u32);
+    let section = Section {
+        heading,
+        parent: root,
+        end: Offset::from(12_u32),
+        level: Level(1),
+        up: Up::Document,
+    };
+    let sections = Sections(vec![section]);
+    let mut scopes = Vec::new();
+    let expected = [
+        (root, Scoped::Document),
+        (heading, Scoped::Section(section)),
+        (other, Scoped::Nothing),
+    ];
+    assert_ne!(scopes, expected);
+    service.visit_scopes(
+        &sections,
+        &[root],
+        &[heading, other],
+        &mut scopes,
+        |out, id, scope| out.push((id, scope)),
+    );
+    assert_eq!(scopes, expected);
 }

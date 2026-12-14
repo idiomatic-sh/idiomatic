@@ -1,17 +1,18 @@
 //! The `walked_prose` service's cases: prose run normalization, heading titles, and decoded code.
 
-use super::super::interface::WalkedProse as _;
-use super::WalkedProseService;
+use super::interface::WalkedProseServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::file_view::types::{Decodings, MarkdownSyntax, RowText, WalkBuffers};
-use crate::domain::inline_prose::{interface::InlineProse as _, service::InlineProseService};
+use crate::domain::file_view::types::{MarkdownScratch, MarkdownSyntax, RowText, SectionedFile};
+use crate::domain::inline_prose::interface::InlineProseServicePort as _;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
-use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
-use crate::outbound::syntax::types::SyntaxSource;
+use crate::factory::build_view;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::contracts::parse;
 use ryo_language::{
-    ByteSlice, Count, FileId, FileTree, SourcePath, TreeRead as _, finished, writer,
+    ByteSlice, ByteSpan, FileId, Lookup as _, Missing, NodeId, Offset, Position, ReportText, Rows,
+    SourcePath, Symbol, TextId, TreeRead as _,
 };
 use std::borrow::Cow;
 
@@ -55,35 +56,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-/// Walks `source` into a `FileTree` and `Decodings` pair.
-fn parse(source: &[u8]) -> (FileTree<crate::fixtures::contract::QuietKit>, Decodings) {
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-        crate::fixtures::contract::QuietKit,
-    ));
-    let mut decodings = Decodings::default();
-    let mut walk = WalkBuffers::default();
-    {
-        let mut builder = writer(&mut tree, Count::from(64_usize));
-        crate::factory::build_syntax(crate::fixtures::contract::QuietKit).read(
-            SyntaxSource(source),
-            &mut decodings,
-            &mut walk,
-            &mut builder,
-        );
-        let _: &FileTree<crate::fixtures::contract::QuietKit> = finished(&mut builder);
-    }
-    (tree, decodings)
-}
-
 /// Runs one `WalkedProseService` scenario.
 fn subject(scenario: Input) -> Result<Value, Failure> {
-    let prose = WalkedProseService::new(&crate::fixtures::contract::QuietKit);
-    let inline = InlineProseService::new(&crate::fixtures::contract::QuietKit);
+    let view = build_view(QuietKit);
+    let inline = crate::domain::inline_prose::factory::new(QuietKit, view.clone());
+    let model = crate::domain::walked_model::factory::new(QuietKit, view.clone());
+    let labels = crate::domain::labels::factory::new(QuietKit);
+    let prose = super::factory::new(QuietKit, view, model, inline.clone(), labels);
     let mut out = RowText::default();
     match scenario {
         Scenario::ParagraphRun => {
             let source = b"Hello *world* `code` here\n";
-            let (tree, decodings) = parse(source);
+            let (tree, decodings) = parse(QuietKit, source);
             let syntax = MarkdownSyntax {
                 table: &tree,
                 text: ByteSlice::from(&source[..]),
@@ -99,7 +83,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
         }
         Scenario::HeadingTitle => {
             let source = b"# Using `ryo_markdown`\n";
-            let (tree, decodings) = parse(source);
+            let (tree, decodings) = parse(QuietKit, source);
             let syntax = MarkdownSyntax {
                 table: &tree,
                 text: ByteSlice::from(&source[..]),
@@ -115,7 +99,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
         }
         Scenario::FencedCode => {
             let source = b"```rust\nlet x = 1;\n```\n";
-            let (tree, decodings) = parse(source);
+            let (tree, decodings) = parse(QuietKit, source);
             let syntax = MarkdownSyntax {
                 table: &tree,
                 text: ByteSlice::from(&source[..]),
@@ -135,5 +119,148 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
+    assert_eq!(
+        crate::fixtures::reading::measured::<ryo_language::StringLiteral>(
+            concat!(
+                env!("CARGO_CRATE_NAME"),
+                "::domain::walked_prose::service::WalkedProseService.string_literal_rows"
+            ),
+            "string_literal/input.md",
+            include_bytes!("../../../tests/fixtures/relations/string_literal/input.md")
+        ),
+        3
+    );
+    assert_eq!(
+        crate::fixtures::reading::measured::<ryo_language::Prose>(
+            concat!(
+                env!("CARGO_CRATE_NAME"),
+                "::domain::walked_prose::service::WalkedProseService.prose_rows"
+            ),
+            "prose/input.md",
+            include_bytes!("../../../tests/fixtures/relations/prose/input.md")
+        ),
+        11
+    );
+    assert_eq!(
+        crate::fixtures::reading::measured::<ryo_language::Defines>(
+            concat!(
+                env!("CARGO_CRATE_NAME"),
+                "::domain::walked_prose::service::WalkedProseService.defines_rows"
+            ),
+            "defines/input.md",
+            include_bytes!("../../../tests/fixtures/relations/defines/input.md")
+        ),
+        8
+    );
+    let view = build_view(QuietKit);
+    let inline = crate::domain::inline_prose::factory::new(QuietKit, view.clone());
+    let model = crate::domain::walked_model::factory::new(QuietKit, view.clone());
+    let labels = crate::domain::labels::factory::new(QuietKit);
+    check(&super::factory::new(QuietKit, view, model, inline, labels));
     run(CASES, Word::Succeeds, subject);
+}
+
+/// Record every emitted row in order.
+#[derive(Debug, PartialEq)]
+struct Captured<R>(Vec<R>);
+
+impl<R> Rows<R> for Captured<R> {
+    fn write(&mut self, row: R) {
+        self.0.push(row);
+    }
+
+    fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
+        panic!("unexpected partial rows: {report:?} {missing:?}");
+    }
+
+    fn partial_at(&mut self, file: FileId, report: ReportText<'_>, missing: Missing) {
+        panic!("unexpected partial rows at {file:?}: {report:?} {missing:?}");
+    }
+}
+
+/// The same title supplies a definition, masked prose and a decoded literal.
+fn check(service: &impl WalkedProseServicePort<QuietKit>) {
+    let source = b"# A `x`\n";
+    let (tree, decodings) = parse(QuietKit, source);
+    let file = FileId::from(0_u32);
+    let syntax = MarkdownSyntax {
+        table: &tree,
+        text: ByteSlice::from(source.as_slice()),
+        file,
+        path: SourcePath::from("a.md"),
+        decodings: &decodings,
+    };
+    let mut scratch = MarkdownScratch::default();
+    let mut words = ryo_language::Dictionaries::layer(
+        &ryo_language::DictionaryFactory::new(QuietKit),
+        &ryo_language::FrozenDictionary::default(),
+    );
+    let id = NodeId::from(2_u64);
+    let owner = NodeId::from(0_u64);
+    let span = ByteSpan {
+        start: Offset::from(0_u32),
+        end: Offset::from(8_u32),
+    };
+    let mut definitions = Captured(Vec::new());
+    let expected_definitions = Captured(vec![ryo_language::DefinesRow {
+        id,
+        owner,
+        span,
+        file,
+        kind: ryo_language::DeclarationKind::Section,
+        refinement: Symbol::from(0_u32),
+        name: Symbol::from(1_u32),
+    }]);
+    let document = SectionedFile {
+        sections: &scratch.sections,
+        syntax,
+        text: &mut scratch.text,
+        target_joined: &mut scratch.target_joined,
+        target_parts: &mut scratch.target_parts,
+    };
+    assert_ne!(definitions, expected_definitions);
+    service.defines_rows(document, &mut words, &mut definitions);
+    assert_eq!(definitions, expected_definitions);
+    let mut runs = Captured(Vec::new());
+    let expected_runs = Captured(vec![ryo_language::ProseRow {
+        id,
+        owner,
+        span,
+        file,
+        text: Symbol::from(2_u32),
+    }]);
+    let prose_document = SectionedFile {
+        sections: &scratch.sections,
+        syntax,
+        text: &mut scratch.text,
+        target_joined: &mut scratch.target_joined,
+        target_parts: &mut scratch.target_parts,
+    };
+    assert_ne!(runs, expected_runs);
+    service.prose_rows(prose_document, &mut words, &mut runs);
+    assert_eq!(runs, expected_runs);
+    let mut literals = Captured(Vec::new());
+    let expected_literals = Captured(vec![ryo_language::StringLiteralRow {
+        occurrence: NodeId::from(5_u64),
+        owner: id,
+        span: ByteSpan {
+            start: Offset::from(4_u32),
+            end: Offset::from(7_u32),
+        },
+        file,
+        value: Symbol::from(3_u32),
+        import: ryo_language::Flag::Lowered,
+    }]);
+    let mut out = RowText::default();
+    let expected_code = RowText("x".to_owned());
+    assert_ne!(out, expected_code);
+    service.code_text(&syntax, Position::from(5_u32), &mut out);
+    assert_eq!(out, expected_code);
+    assert_ne!(literals, expected_literals);
+    service.string_literal_rows(syntax, &mut out, &mut words, &mut literals);
+    assert_eq!(literals, expected_literals);
+    let dictionary = ryo_language::share(&words);
+    assert_eq!(<&[u8]>::from(dictionary.text(TextId::from(1_u32))), b"A x");
+    assert_eq!(<&[u8]>::from(dictionary.text(TextId::from(2_u32))), b"A");
+    assert_eq!(<&[u8]>::from(dictionary.text(TextId::from(3_u32))), b"x");
 }

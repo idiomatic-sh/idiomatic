@@ -1,4 +1,4 @@
-//! The `labels` service: finds the anchors in raw HTML, with no IO and no ports. An anchor is the value
+//! The `labels` service: finds the anchors in raw HTML, without allocating. An anchor is the value
 //! of an `id` attribute of any tag, or of the `name` attribute of an `a`. They are found one at a time, so that a reader of a file
 //! allocates nothing for them.
 
@@ -6,21 +6,21 @@ use super::constants::{
     ANCHOR_TAG, EQUALS, ID, NAME, NAME_END, NO_VALUE, NOT_AN_OPENING_TAG, QUOTES, SLASH, TAG_CLOSE,
     TAG_OPEN,
 };
-use super::interface::Labels;
+use super::interface::LabelsServicePort;
 use super::types::{AnchorText, Attribute, AttributeName, AttributeValue, HtmlSpan, HtmlText, Tag};
 
-use ryo_language::{Instruments, PointName, Position};
+use ryo_language::{PointName, Position};
 
-/// HTML label reader bound to the requesting worker.
-#[derive(Debug)]
-pub(crate) struct LabelsService<'i, I> {
-    /// The provider's instrumentation kit.
-    instruments: &'i I,
+/// Labels operations for the current worker.
+#[derive(Clone, Debug)]
+pub(super) struct LabelsService<I> {
+    /// Worker instrumentation.
+    instruments: I,
 }
 
-impl<'i, I> LabelsService<'i, I> {
-    /// Borrow the kit for one document.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
+impl<I: ryo_language::Instruments> LabelsService<I> {
+    /// Retain the selected inputs across files.
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
@@ -118,11 +118,12 @@ fn anchors_in(html: HtmlText<'_>) -> impl Iterator<Item = AnchorText<'_>> {
         })
 }
 
-impl<I: Instruments> Labels for LabelsService<'_, I> {
-    fn visit_anchors<'a>(
+impl<I: ryo_language::Instruments> LabelsServicePort for LabelsService<I> {
+    fn visit_anchors<'a, Output>(
         &self,
         spans: impl Iterator<Item = HtmlSpan<'a>>,
-        mut visit: impl FnMut(Position, AnchorText<'a>),
+        output: &mut Output,
+        mut visit: impl FnMut(&mut Output, Position, AnchorText<'a>),
     ) {
         let start = self.instruments.enter(PointName::from(concat!(
             module_path!(),
@@ -131,7 +132,7 @@ impl<I: Instruments> Labels for LabelsService<'_, I> {
         )));
         for HtmlSpan { id, html } in spans {
             for anchor in anchors_in(html) {
-                visit(id, anchor);
+                visit(output, id, anchor);
             }
         }
         self.instruments.leave(start, &[]);

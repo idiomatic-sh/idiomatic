@@ -203,7 +203,10 @@ fn subject(given: Input) -> Result<Value, Failure> {
     match given {
         Given::Tree(text) => {
             let shown = elements_of(
-                &crate::factory::build_syntax(crate::fixtures::contract::QuietKit),
+                &crate::factory::build_syntax(
+                    crate::fixtures::contract::QuietKit,
+                    crate::factory::build_view(crate::fixtures::contract::QuietKit),
+                ),
                 text,
             )
             .iter()
@@ -308,7 +311,11 @@ fn parse_with(reader: impl ryo_language::Trees + Send + Sync) -> ryo_language::F
     use ryo_language::{Count, FileTreeFactory, FileTrees as _, finished, writer};
 
     let parser = PrefixLog::default();
-    let adapter = super::factory::new(parser.clone(), reader);
+    let adapter = super::factory::new(
+        parser.clone(),
+        crate::factory::build_view(parser.clone()),
+        reader,
+    );
     let mut tree = FileTreeFactory::new(parser.clone()).empty();
     let mut sink = writer(&mut tree, Count::from(64_usize));
     adapter.read(
@@ -327,10 +334,12 @@ fn succeeds() {
     check_source_reader();
     check(&super::factory::new(
         crate::fixtures::contract::QuietKit,
+        crate::factory::build_view(crate::fixtures::contract::QuietKit),
         ryo_language::TreesService,
     ));
     check(&crate::factory::build_syntax(
         crate::fixtures::contract::QuietKit,
+        crate::factory::build_view(crate::fixtures::contract::QuietKit),
     ));
     run(CASES, Word::Succeeds, subject);
 }

@@ -27,7 +27,11 @@ pub(crate) fn walk() -> impl ryo_language::walk::interface::WalkProviderServiceP
     Instruments = QuietKit,
     Scratch = MarkdownScratch,
 > {
-    crate::factory::build_worker(QuietKit, crate::domain::language::factory::new(QuietKit))
+    crate::factory::build_worker(
+        QuietKit,
+        crate::domain::language::factory::new(QuietKit),
+        crate::factory::build_view(QuietKit),
+    )
 }
 
 /// The `project` use case for crate unit tests.
@@ -57,5 +61,30 @@ impl ryo_language::walk::interface::LanguageServicePort for SelectedFile {
 
 /// Keep the production walk's parser, file views and instruments while replacing recognition.
 pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkProviderServicePort {
-    crate::factory::build_worker(QuietKit, SelectedFile)
+    crate::factory::build_worker(QuietKit, SelectedFile, crate::factory::build_view(QuietKit))
+}
+
+/// Parse a complete Markdown file using the provider's syntax adapter and token store.
+pub(crate) fn parse<I>(
+    kit: I,
+    source: &[u8],
+) -> (
+    ryo_language::FileTree<I>,
+    crate::domain::file_view::types::Decodings,
+)
+where
+    I: ryo_language::Instruments,
+{
+    use crate::outbound::syntax::{interface::SyntaxOutboundPort as _, types::SyntaxSource};
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(kit.clone()));
+    let mut scratch = MarkdownScratch::default();
+    let mut sink = ryo_language::writer(&mut tree, ryo_language::Count::from(64_usize));
+    crate::factory::build_syntax(kit.clone(), crate::factory::build_view(kit)).read(
+        SyntaxSource(source),
+        &mut scratch.decodings,
+        &mut scratch.walk,
+        &mut sink,
+    );
+    let _table = ryo_language::finished(&mut sink);
+    (tree, scratch.decodings)
 }

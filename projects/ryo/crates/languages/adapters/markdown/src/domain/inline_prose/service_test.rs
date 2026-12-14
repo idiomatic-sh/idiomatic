@@ -1,13 +1,13 @@
 //! The `prose` service's cases: classifying inline Markdown kinds.
 
-use super::super::interface::InlineProse as _;
-use super::super::types::Inline;
-use super::InlineProseService;
+use super::interface::InlineProseServicePort;
+use super::types::Inline;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
+use crate::fixtures::contract::QuietKit;
 
 /// Syntax kind to classify.
 type Input = Kind;
@@ -52,10 +52,61 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Classifies one Markdown syntax kind.
 fn subject(kind: Input) -> Value {
-    InlineProseService::new(&crate::fixtures::contract::QuietKit).inline_of(kind)
+    super::factory::new(QuietKit, crate::factory::build_view(QuietKit)).inline_of(kind)
 }
 
 #[test]
 fn succeeds() {
+    assert_eq!(
+        crate::fixtures::reading::measured::<ryo_language::Prose>(
+            concat!(
+                env!("CARGO_CRATE_NAME"),
+                "::domain::inline_prose::service::InlineProseService.visit_runs"
+            ),
+            "prose/input.md",
+            include_bytes!("../../../tests/fixtures/relations/prose/input.md")
+        ),
+        11
+    );
+    check(&super::factory::new(
+        QuietKit,
+        crate::factory::build_view(QuietKit),
+    ));
     run(CASES, Word::Succeeds, |kind| Ok(subject(kind)));
+}
+
+/// The title retains inline code while its prose run masks the same bytes.
+fn check(service: &impl InlineProseServicePort<QuietKit>) {
+    use super::types::Wording;
+    use crate::domain::file_view::types::{MarkdownSyntax, RowText};
+    use ryo_language::{ByteSlice, FileId, Position, SourcePath};
+    let source = b"# Hello `world`\n";
+    let (tree, decodings) = crate::fixtures::contracts::parse(QuietKit, source);
+    let syntax = MarkdownSyntax {
+        table: &tree,
+        text: ByteSlice::from(source.as_slice()),
+        file: FileId::from(0_u32),
+        path: SourcePath::from("a.md"),
+        decodings: &decodings,
+    };
+    let at = Position::from(2_u32);
+    assert_eq!(
+        service.inline_of(Kind::Node(Node::InlineCode)),
+        Inline::Mask
+    );
+    assert_eq!(service.has_words(&syntax, at), Wording::Words);
+    let mut out = RowText::default();
+    let masked = RowText("Hello".to_owned());
+    let title = RowText("Hello world".to_owned());
+    assert_ne!(out, masked);
+    service.run_text(&syntax, at, &mut out);
+    assert_eq!(out, masked);
+    assert_ne!(out, title);
+    service.section_text(&syntax, at, &mut out);
+    assert_eq!(out, title);
+    let mut runs = Vec::new();
+    assert_ne!(out, masked);
+    service.visit_runs(&syntax, &mut out, |id, text| runs.push((id, text.clone())));
+    assert_eq!(out, masked);
+    assert_eq!(runs, [(at, masked)]);
 }

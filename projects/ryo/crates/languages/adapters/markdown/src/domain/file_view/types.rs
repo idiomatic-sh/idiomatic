@@ -98,9 +98,7 @@ impl<I> Clone for MarkdownSyntax<'_, I> {
 /// One walked file as the fillers read it: its syntax in place, its sections worked out on demand,
 /// and reusable per-worker row, target-resolution, and line-start buffers.
 #[derive(Debug)]
-pub(crate) struct MarkdownFile<'f, V, I> {
-    /// Borrowed file operations for computing the model on first demand.
-    pub(crate) views: &'f V,
+pub(crate) struct MarkdownFile<'f, I> {
     /// The file tree and the text.
     pub(crate) syntax: MarkdownSyntax<'f, I>,
     /// The sections, lent from the worker's buffers.
@@ -167,7 +165,7 @@ pub(crate) struct MarkdownScratch {
 /// What the library decoded of the tokens of the file in hand, by where each token is. It is kept beside the file tree, which holds
 /// every token as it is written, so the text the engine reads of a token is what the file says and what the library decoded is
 /// what a filler asks for.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Decodings {
     /// Where each decoded token's text is in `text`, by the token's first and last byte.
     pub(crate) places: HashMap<TokenSpan, TextSlice>,
@@ -188,11 +186,4 @@ pub(crate) struct SectionedFile<'a, I> {
     pub(crate) target_joined: &'a mut JoinedTarget,
     /// Reusable segment range buffer for relative target normalization.
     pub(crate) target_parts: &'a mut Vec<TextSlice>,
-}
-
-/// Bound file-opening handle, created once for a linked provider.
-#[derive(Debug)]
-pub(crate) struct FileViews<I> {
-    /// Instruments supplied by the composition root.
-    pub(crate) instruments: I,
 }

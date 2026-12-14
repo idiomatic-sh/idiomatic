@@ -1,19 +1,18 @@
 //! The `walked_model` service's cases: section nesting, scopes, and definitions over walked files.
 
-use super::super::interface::WalkedModel as _;
-use super::WalkedModelService;
+use super::interface::WalkedModelServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::file_view::types::{Decodings, MarkdownSyntax, WalkBuffers};
-use crate::domain::file_view::{
-    interface::FileView as _,
-    service::FileViewService,
-    types::{MarkdownFile, Modelled},
+use crate::domain::file_view::types::{MarkdownFile, MarkdownScratch, MarkdownSyntax, Modelled};
+use crate::domain::labels::types::Defined;
+use crate::domain::model::{
+    interface::ModelServicePort as _,
+    types::{Holding, Scoped, Section, Sections, Up},
 };
-use crate::domain::model::types::{Scoped, Sections};
-use crate::domain::model::{interface::Model as _, service::ModelService};
-use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
-use crate::outbound::syntax::types::SyntaxSource;
-use ryo_language::{ByteSlice, Count, FileId, FileTree, Position, SourcePath, finished, writer};
+use crate::domain::syntax::types::Level;
+use crate::factory::build_view;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::contracts::parse;
+use ryo_language::{ByteSlice, FileId, NodeId, Offset, Position, SourcePath};
 use std::borrow::Cow;
 
 /// Markdown input text.
@@ -41,21 +40,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Walks `text` and summarizes its root scope and settled sections.
 fn subject(text: Input) -> Value {
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-        crate::fixtures::contract::QuietKit,
+    let point = ryo_replay::PointProbe::new(concat!(
+        env!("CARGO_CRATE_NAME"),
+        "::domain::walked_model::service::FileViews.settle"
     ));
-    let mut decodings = Decodings::default();
-    let mut walk = WalkBuffers::default();
-    {
-        let mut builder = writer(&mut tree, Count::from(64_usize));
-        crate::factory::build_syntax(crate::fixtures::contract::QuietKit).read(
-            SyntaxSource(text.as_bytes()),
-            &mut decodings,
-            &mut walk,
-            &mut builder,
-        );
-        let _: &FileTree<crate::fixtures::contract::QuietKit> = finished(&mut builder);
-    }
+    let service = super::factory::new(point.worker(), build_view(point.worker()));
+    let (tree, decodings) = parse(point.storage(), text.as_bytes());
     let syntax = MarkdownSyntax {
         table: &tree,
         text: ByteSlice::from(text.as_bytes()),
@@ -64,12 +54,7 @@ fn subject(text: Input) -> Value {
         decodings: &decodings,
     };
     let mut sections = Sections::default();
-    let views = CountedReader {
-        reader: FileViewService.opener(crate::fixtures::contract::QuietKit),
-        calls: std::cell::Cell::new(0),
-    };
     let mut file = MarkdownFile {
-        views: &views,
         syntax,
         modelled: Modelled::Waiting,
         line_starts: &mut Vec::new(),
@@ -78,18 +63,22 @@ fn subject(text: Input) -> Value {
         target_joined: &mut crate::domain::file_view::types::JoinedTarget::default(),
         target_parts: &mut Vec::new(),
     };
-    assert_eq!(views.calls.get(), 0);
-    let _first = WalkedModelService.sectioned(&mut file);
-    assert_eq!(views.calls.get(), 1);
-    let _again = WalkedModelService.sectioned(&mut file);
-    assert_eq!(views.calls.get(), 1);
+    assert_eq!(file.modelled, Modelled::Waiting);
+    point
+        .verify_once(|| {
+            let _first = service.sectioned(&mut file);
+            assert_eq!(file.modelled, Modelled::Done);
+            let _again = service.sectioned(&mut file);
+        })
+        .expect("repeated reads settle sections once on the worker");
     let mut root_scope = "absent";
-    ModelService::new(&crate::fixtures::contract::QuietKit).visit_scopes(
+    crate::domain::model::factory::new(QuietKit).visit_scopes(
         &sections,
         &[Position::from(0_u32)],
         &[],
-        |_, scope| {
-            root_scope = match scope {
+        &mut root_scope,
+        |out, _, scope| {
+            *out = match scope {
                 Scoped::Document => "doc",
                 Scoped::Section(_) => "sec",
                 Scoped::Nothing => "none",
@@ -106,24 +95,64 @@ fn subject(text: Input) -> Value {
 
 #[test]
 fn succeeds() {
+    assert_eq!(
+        crate::fixtures::reading::measured::<ryo_language::Scope>(
+            concat!(
+                env!("CARGO_CRATE_NAME"),
+                "::domain::walked_model::service::FileViews.settle"
+            ),
+            "scope/input.md",
+            include_bytes!("../../../tests/fixtures/relations/scope/input.md")
+        ),
+        6
+    );
+    check(&super::factory::new(QuietKit, build_view(QuietKit)));
     run(CASES, Word::Succeeds, |text| Ok(subject(text)));
 }
 
-/// Delegates to the production reader and observes whether repeat fills use the cache.
-struct CountedReader<R> {
-    reader: R,
-    calls: std::cell::Cell<usize>,
-}
-
-impl<R: crate::domain::walked_model::interface::SettleSections>
-    crate::domain::walked_model::interface::SettleSections for CountedReader<R>
-{
-    fn settle(
-        &self,
-        syntax: &MarkdownSyntax<'_, impl ryo_language::Instruments>,
-        sections: &mut Sections,
-    ) {
-        self.calls.set(self.calls.get() + 1);
-        self.reader.settle(syntax, sections);
-    }
+/// Check the heading owns the paragraph while the document owns the heading.
+fn check(service: &impl WalkedModelServicePort<QuietKit>) {
+    let source = b"# A\nbody\n";
+    let (tree, decodings) = parse(QuietKit, source);
+    let syntax = MarkdownSyntax {
+        table: &tree,
+        text: ByteSlice::from(source.as_slice()),
+        file: FileId::from(1_u32),
+        path: SourcePath::from("a.md"),
+        decodings: &decodings,
+    };
+    let mut scratch = MarkdownScratch::default();
+    let mut file = MarkdownFile {
+        syntax,
+        sections: &mut scratch.sections,
+        modelled: Modelled::Waiting,
+        text: &mut scratch.text,
+        target_parts: &mut scratch.target_parts,
+        target_joined: &mut scratch.target_joined,
+        line_starts: &mut scratch.line_starts,
+    };
+    let heading = Position::from(2_u32);
+    let section = Section {
+        heading,
+        parent: Position::from(0_u32),
+        level: Level(1),
+        end: Offset::from(9_u32),
+        up: Up::Document,
+    };
+    let expected = Sections(vec![section]);
+    assert_eq!(service.sectioned(&mut file).sections, &expected);
+    let paragraph = Position::from(3_u32);
+    assert_eq!(
+        service.holding(&syntax, &expected, paragraph),
+        Holding::Section(section)
+    );
+    assert_eq!(
+        service.owner(&syntax, &expected, paragraph),
+        NodeId::from(0x1_0000_0002_u64)
+    );
+    assert_eq!(
+        service.owner(&syntax, &expected, heading),
+        NodeId::from(0x1_0000_0000_u64)
+    );
+    assert_eq!(service.defined(&syntax, heading), Defined::Section);
 }
