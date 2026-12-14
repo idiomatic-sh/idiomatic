@@ -8,6 +8,9 @@ use ruff_python_ast::visitor::source_order::{SourceOrderVisitor, TraversalSignal
 use ruff_python_ast::{AnyNodeRef, HasNodeIndex as _, InterpolatedStringElement, NodeIndex};
 use ryo_language::{FileId, FileTree, NameText, Position, SyntaxCompleteness, TreeRead as _};
 
+/// The shared literal used to check worker row projections.
+pub(crate) const PERCENT_LITERAL: &str = "'%s'\n";
+
 /// The visitor that numbers the nodes as the walk does: in the order it opens them, a format spec entered as the node it is.
 struct Numbering<'n, 't>(&'n mut Vec<AnyNodeRef<'t>>);
 

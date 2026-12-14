@@ -1,8 +1,8 @@
 //! The `format_syntax` service's cases: flag characters fed in order until one is no flag, and the spelling of the flags kept.
 
 use super::interface::FormatSyntaxServicePort;
-use super::service::{flag_text, insert_flag};
-use super::types::{FlagRecognition, FormatCharacter, FormatFlags};
+
+use super::types::{FlagSpelling, FormatCharacter, FormatFlag, FormatFlags};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contracts::Projected;
 
@@ -43,15 +43,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Feeds the input's characters to the flag grammar until one is no flag, then spells the flags kept.
 fn subject(input: Input) -> (usize, &'static str) {
-    let mut flags = FormatFlags::default();
     let mut consumed = 0;
-    for character in input.chars() {
-        if insert_flag(&mut flags, FormatCharacter(character)) == FlagRecognition::Other {
-            break;
-        }
-        consumed += 1;
-    }
-    (consumed, flag_text(flags).0)
+    let flags: FormatFlags = input
+        .chars()
+        .map_while(|character| FormatFlag::try_from(FormatCharacter(character)).ok())
+        .inspect(|_| consumed += 1)
+        .collect();
+    (consumed, FlagSpelling::from(flags).0)
 }
 
 /// A module and expression statement precede the string, then its token follows.
@@ -107,7 +105,7 @@ fn expected_projection() -> (
 fn check(service: &impl FormatSyntaxServicePort) {
     use crate::fixtures::syntax_files::{SyntaxFixture, literal_id};
     let (expected_parse, expected) = expected_projection();
-    let source = "'%s'\n";
+    let source = crate::fixtures::syntax_files::PERCENT_LITERAL;
     let parsed = ruff_python_parser::parse_unchecked(
         source,
         ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),

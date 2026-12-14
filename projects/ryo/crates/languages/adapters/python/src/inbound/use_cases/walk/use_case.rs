@@ -44,9 +44,7 @@ use crate::inbound::use_cases::walk::readers::brace_format::composition::BraceFo
 use crate::inbound::use_cases::walk::readers::format::composition::FormatReader;
 use crate::inbound::use_cases::walk::readers::format_specification::composition::FormatSpecificationReader;
 use crate::inbound::use_cases::walk::readers::literal_expression::composition::LiteralExpressionReader;
-use crate::inbound::use_cases::walk::readers::raw_format::composition::{
-    RawFieldReader, RawFormatReader,
-};
+use crate::inbound::use_cases::walk::readers::raw_format::composition::RawFormatReader;
 use crate::outbound::brace_format::interface::BraceFormatPort;
 use crate::outbound::format_syntax::interface::FormatSyntaxPort;
 use crate::outbound::literal_expression::interface::LiteralExpressionPort;
@@ -1425,6 +1423,7 @@ where
     ) -> Fill {
         let port = file.format_syntax;
         RawFormatReader {
+            writer: &self.ports.raw_fields,
             port,
             nodes: &self.direct().nodes,
             literals: &self.direct().literals,
@@ -1440,7 +1439,7 @@ where
         rows: &mut impl Rows<<ryo_language::RawFormatField as RelationsItem>::Row>,
     ) -> Fill {
         let port = file.format_syntax;
-        RawFieldReader {
+        RawFormatReader {
             nodes: &self.direct().nodes,
             literals: &self.direct().literals,
             port,

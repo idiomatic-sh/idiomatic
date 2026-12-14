@@ -1,7 +1,7 @@
 //! The `literal_expression_parsing` service's cases: the name of each outcome.
 
 use super::interface::LiteralExpressionParsingServicePort;
-use super::service::outcome_name;
+
 use super::types::LiteralParseOutcome;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contracts::Projected;
@@ -22,14 +22,44 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 
 fn subject((): Input) -> &'static str {
-    let names: Vec<&str> = [
-        LiteralParseOutcome::Parsed,
-        LiteralParseOutcome::Malformed,
-        LiteralParseOutcome::Unavailable,
-    ]
-    .into_iter()
-    .map(|each| <&str>::from(outcome_name(each)))
-    .collect();
+    use ryo_language::Lookup as _;
+    let service = super::factory::new(
+        crate::domain::node::factory::new(),
+        crate::fixtures::contract::QuietKit,
+    );
+    let mut words = crate::fixtures::contracts::projection_words();
+    let mut rows = Projected::default();
+    crate::fixtures::syntax_files::with_file(
+        crate::fixtures::syntax_files::PERCENT_LITERAL,
+        &mut |file| {
+            let id = crate::fixtures::syntax_files::literal_id(file);
+            let answers = [
+                LiteralParseOutcome::Parsed,
+                LiteralParseOutcome::Malformed,
+                LiteralParseOutcome::Unavailable,
+            ]
+            .into_iter()
+            .map(|outcome| super::types::LiteralAnswer { id, outcome });
+            service.parse_rows(
+                file,
+                answers,
+                &mut words,
+                &mut crate::domain::model_names::types::FixedWords::default(),
+                &mut rows,
+            );
+        },
+    );
+    assert_eq!(rows.partial, 1);
+    let names = rows
+        .rows
+        .iter()
+        .map(|row| {
+            let bytes: &[u8] = words
+                .text(ryo_language::TextId::from(u32::from(row.outcome)))
+                .into();
+            std::str::from_utf8(bytes).expect("literal outcome label")
+        })
+        .collect::<Vec<_>>();
     Box::leak(names.join("|").into_boxed_str())
 }
 
@@ -60,7 +90,7 @@ fn expected_projection() -> Projected<ryo_language::LiteralExpressionParseRow> {
 fn check(service: &impl LiteralExpressionParsingServicePort) {
     use crate::fixtures::syntax_files::{SyntaxFixture, literal_id};
     let expected = expected_projection();
-    let source = "'%s'\n";
+    let source = crate::fixtures::syntax_files::PERCENT_LITERAL;
     let parsed = ruff_python_parser::parse_unchecked(
         source,
         ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),

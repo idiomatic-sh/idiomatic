@@ -151,11 +151,15 @@ pub(crate) struct BraceSpecText(pub String);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct BraceFieldCount(pub usize);
 
-/// Scratch storage reused for every raw string in the file.
+/// One source token from a literal with complete grammar answers.
 #[derive(Debug)]
-pub(crate) struct RawSegments<'a> {
-    /// String tokens in source order.
-    pub(crate) tokens: &'a mut Vec<ryo_language::Position>,
-    /// One answer per token, absent when its spelling was unavailable.
-    pub(crate) parses: &'a mut Vec<Option<crate::domain::format_syntax::types::FormatParseResult>>,
+pub(crate) struct RawSegment {
+    /// Constant owning this token.
+    pub(crate) id: ryo_language::Position,
+    /// String token in the source file.
+    pub(crate) token: ryo_language::Position,
+    /// Token position within its literal, starting at zero.
+    pub(crate) ordinal: usize,
+    /// Grammar answer for the original token spelling.
+    pub(crate) result: crate::domain::format_syntax::types::FormatParseResult,
 }

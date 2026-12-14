@@ -1,10 +1,10 @@
 //! Unit tests for the `expression_types` service.
 
 use super::interface::ExpressionTypesServicePort;
-use super::service::{binary, union};
 use super::types::{BasicType, Resolution};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::nodes::types::Node;
+use crate::domain::type_facts::interface::TypeFacts as _;
 use crate::fixtures::contracts::Projected;
 
 /// Query for union or binary operator type inference.
@@ -71,11 +71,15 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-/// Runs union or binary type inference through `ExpressionTypesService`.
+/// Exercise the same type algebra the file pass applies to branches and operators.
 fn subject(ask: Input) -> Value {
+    let types = crate::domain::type_facts::service::TypeFactsService::new(
+        crate::domain::node::factory::new(),
+        crate::fixtures::contract::QuietKit,
+    );
     match ask {
-        Ask::Union(left, right) => union(left, right),
-        Ask::Binary(op, left, right) => binary(op, &left, &right),
+        Ask::Union(left, right) => types.union(left, right),
+        Ask::Binary(op, left, right) => types.binary(op, &left, &right),
     }
 }
 
@@ -106,7 +110,7 @@ fn expected_projection() -> Projected<ryo_language::ExpressionTypeRow> {
 fn check(service: &impl ExpressionTypesServicePort) {
     use crate::fixtures::syntax_files::{SyntaxFixture, literal_id};
     let expected = expected_projection();
-    let source = "'%s'\n";
+    let source = crate::fixtures::syntax_files::PERCENT_LITERAL;
     let parsed = ruff_python_parser::parse_unchecked(
         source,
         ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),

@@ -1,7 +1,7 @@
 //! Unit tests for the `expression_shapes` service.
 
 use super::interface::ExpressionShapesServicePort;
-use super::service::significant;
+use super::types::ShapeToken;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contracts::Projected;
@@ -34,7 +34,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Classifies whether `token` contributes to structural expression shape.
 fn subject(token: Input) -> Value {
-    significant(token)
+    ShapeToken::try_from(token)
+        .ok()
+        .map(|significant| significant.0)
 }
 
 /// A module and expression statement precede the string, then its token follows.
@@ -63,7 +65,7 @@ fn expected_projection() -> Projected<ryo_language::ExpressionShapeRow> {
 fn check(service: &impl ExpressionShapesServicePort) {
     use crate::fixtures::syntax_files::{SyntaxFixture, literal_id};
     let expected = expected_projection();
-    let source = "'%s'\n";
+    let source = crate::fixtures::syntax_files::PERCENT_LITERAL;
     let parsed = ruff_python_parser::parse_unchecked(
         source,
         ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),

@@ -9,7 +9,7 @@ use crate::domain::literal_facts::interface::WriteLiteralFacts;
 
 use crate::domain::node::interface::NodeServicePort;
 
-use crate::domain::raw_format::service::body;
+use crate::domain::raw_format::types::RawFormatBody;
 use crate::domain::relations::types::PythonFile;
 
 use crate::domain::model::types::TextBuffer;
@@ -71,7 +71,7 @@ where
                     ryo_language::TokenText::Decoded(text) => text,
                     ryo_language::TokenText::AsWritten => self.nodes.written(file, *token),
                 };
-                body(RawFormatToken(<&str>::from(spelling))).is_none()
+                RawFormatBody::try_from(RawFormatToken(<&str>::from(spelling))).is_err()
             })
         {
             return LiteralParseOutcome::Unavailable;

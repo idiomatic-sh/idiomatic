@@ -1,11 +1,10 @@
 //! The cformat grammar: reading conversion specifications from a decoded string.
 
 use super::types::{Character, Cursor, Failure, ParsedField};
-use crate::domain::format_syntax::service::insert_flag;
 
 use crate::domain::format_syntax::types::{
-    FlagRecognition, FormatArgument, FormatCharacter, FormatErrorKind, FormatFieldOrdinal,
-    FormatFieldValue, FormatFlags, FormatInput, FormatMappingKey, FormatParseError, FormatProperty,
+    FormatArgument, FormatCharacter, FormatErrorKind, FormatFieldOrdinal, FormatFieldValue,
+    FormatFlag, FormatFlags, FormatInput, FormatMappingKey, FormatParseError, FormatProperty,
     FormatQuantityMode, FormatScalarIndex, FormatSummary, ParsedFormat,
 };
 
@@ -124,12 +123,12 @@ fn parse_field(
 ) -> Result<ParsedField, Failure> {
     let key = mapping_key(cursor)?;
 
-    let mut flags = FormatFlags::default();
-    while peek(cursor).is_some_and(|character| {
-        insert_flag(&mut flags, character.value) == FlagRecognition::Consumed
-    }) {
+    let flags: FormatFlags = std::iter::from_fn(|| {
+        let flag = FormatFlag::try_from(peek(cursor)?.value).ok()?;
         let _flag = advance(cursor);
-    }
+        Some(flag)
+    })
+    .collect();
 
     let width = quantity(cursor)?;
     let precision = if peek(cursor).is_some_and(|character| character.value.0 == '.') {

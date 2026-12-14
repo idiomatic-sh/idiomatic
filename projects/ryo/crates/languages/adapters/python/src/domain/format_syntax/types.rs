@@ -143,14 +143,30 @@ impl From<FormatProperty> for usize {
         usize::from(bool::from(value))
     }
 }
-/// Recognition tells the grammar cursor whether to consume a flag character.
+/// A recognized flag character in a percent conversion.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum FlagRecognition {
-    /// The character was recognized as a percent-format flag and consumed.
-    Consumed,
-    /// The character is not a percent-format flag.
-    Other,
+pub(crate) enum FormatFlag {
+    /// Prefix a blank.
+    Space,
+    /// Use alternate numeric output.
+    Alternate,
+    /// Show the sign.
+    Sign,
+    /// Align to the left.
+    Left,
+    /// Pad with zeroes.
+    Zero,
 }
+
+/// The two columns describing where a conversion obtains its input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ArgumentSelection<'a> {
+    /// Vocabulary label for the selection mode.
+    pub(crate) kind: ryo_language::NameText<'static>,
+    /// Empty when positional.
+    pub(crate) key: ryo_language::NameText<'a>,
+}
+
 /// One decoded Unicode scalar supplied to percent grammar operations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct FormatCharacter(pub char);

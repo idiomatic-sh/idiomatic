@@ -14,7 +14,7 @@ use ryo_language::NameText;
 pub(crate) const INCOMPLETE: &str = constants::INCOMPLETE;
 
 /// Translate an application-owned outcome into the stable relation vocabulary.
-pub(crate) fn outcome_name(outcome: LiteralParseOutcome) -> NameText<'static> {
+fn outcome_name(outcome: LiteralParseOutcome) -> NameText<'static> {
     match outcome {
         LiteralParseOutcome::Parsed => NameText::from(constants::PARSED),
         LiteralParseOutcome::Malformed => NameText::from(constants::MALFORMED),

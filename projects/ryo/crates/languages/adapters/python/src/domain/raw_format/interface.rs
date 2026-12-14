@@ -1,6 +1,8 @@
 //! The `raw_format` concept's interface.
 
-use super::types::RawSegments;
+use super::types::RawSegment;
+use crate::domain::format_syntax::types::FormatParseResult;
+use ryo_language::SyntaxCompleteness;
 
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::types::SyntaxFile;
@@ -11,11 +13,20 @@ pub(crate) trait RawFormatServicePort {
     /// Node coordinates shared with the traversing reader.
     type Nodes: crate::domain::node::interface::NodeServicePort;
 
+    /// Whether every token of one literal produced a grammar answer.
+    fn segments_whole(&self, parses: &[Option<FormatParseResult>]) -> SyntaxCompleteness;
+
+    /// Combine parser and lexer completeness for the source.
+    fn source_whole(
+        &self,
+        completeness: crate::domain::node::types::Wholeness,
+    ) -> SyntaxCompleteness;
+
+    /// Missing segments mark a literal whose grammar answers were incomplete.
     /// Group fields by literal and preserve segment order and ordinal.
     fn field_rows(
         &self,
-        segments: RawSegments<'_>,
-        next: impl FnMut(&mut RawSegments<'_>) -> Option<ryo_language::Position>,
+        segments: impl Iterator<Item = Option<RawSegment>>,
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         memo: &mut FixedWords,

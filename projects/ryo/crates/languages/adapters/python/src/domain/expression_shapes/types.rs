@@ -8,3 +8,7 @@ pub(crate) struct ShapeMember {
     /// Representative for this expression's shape.
     pub(crate) class: ryo_language::Position,
 }
+
+/// An operator or name that contributes to the structural expression key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ShapeToken(pub(crate) crate::domain::tokens::types::Token);

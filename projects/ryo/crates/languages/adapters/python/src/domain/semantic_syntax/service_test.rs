@@ -76,7 +76,7 @@ fn expected_projection() -> Projected<ryo_language::EmbeddedExpressionRow> {
 fn check(service: &impl SemanticSyntaxServicePort) {
     use crate::fixtures::syntax_files::{SyntaxFixture, literal_id};
     let expected = expected_projection();
-    let source = "'%s'\n";
+    let source = crate::fixtures::syntax_files::PERCENT_LITERAL;
     let parsed = ruff_python_parser::parse_unchecked(
         source,
         ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
