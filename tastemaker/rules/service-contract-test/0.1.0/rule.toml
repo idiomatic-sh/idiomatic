@@ -66,7 +66,9 @@ let marked = select declaration as id from "decorates" where target="test";
 let tests = select f.id as id,f.file as file from functions as f join marked as m on f.id=m.id;
 let checkers = select id,file from functions where name="check";
 let params = select f.id as checker,f.file as file,p.id as id from checkers as f join edges as p on f.id=p.parent where p.kind="param-list";
-let arguments = select p.checker as checker,p.file as file,e.id as id from params as p join edges as e on p.id=e.parent where e.kind="param" and e.pos=1;
+let declared-params = select p.checker as checker,p.file as file,e.id as id,e.pos as pos from params as p join edges as e on p.id=e.parent where e.kind="param";
+let later-params = select p.id as id from declared-params as p join declared-params as earlier on p.checker=earlier.checker where earlier.pos<p.pos;
+let arguments = antijoin(left=declared-params,right=later-params,left-on=["id"],right-on=["id"]);
 let patterns = select a.id as param,e.id as id from arguments as a join edges as e on a.id=e.parent where e.kind="ident-pat";
 let words = select id,text from tree where kind="ident";
 let subjects = axis(from=patterns,relation="syntax-child",direction=descendant,domain=words);
@@ -465,5 +467,46 @@ fn check(subject: &impl ReadServicePort) {
     assert_eq!(subject.read(255), Err(Failure::Overflow));
 }
 #[test] fn shared() { check(&ReadService::new(kit)); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "multiline-first-parameter"
+scenario = "The first parameter still receives the factory result after a line break and a comment."
+given.files.'src/read/service_test.rs' = '''
+fn check(
+    // The reader under test.
+    service: &mut impl ReadServicePort,
+    value: u8,
+) {
+    assert_eq!(service.read(value), Ok(4));
+    assert_eq!(service.read(255), Err(Failure::Overflow));
+}
+#[test] fn succeeds() { check(&mut super::factory::new(kit), 3); }
+'''
+
+[[scenarios]]
+id = "inline-first-parameter"
+scenario = "An inline first parameter receives the factory result with a second parameter for the input."
+given.files.'src/read/service_test.rs' = '''
+fn check(service: &mut impl ReadServicePort, value: u8) {
+    assert_eq!(service.read(value), Ok(4));
+    assert_eq!(service.read(255), Err(Failure::Overflow));
+}
+#[test] fn succeeds() { check(&mut super::factory::new(kit), 3); }
+'''
+
+[[scenarios]]
+id = "wrong-first-port"
+scenario = "A matching second port cannot cover a factory result passed to the wrong first port."
+given.files.'src/read/service_test.rs' = '''
+fn check(
+    other: &impl OtherServicePort,
+    service: &impl ReadServicePort,
+) {
+    assert_eq!(service.read(3), Ok(4));
+    assert_eq!(service.read(255), Err(Failure::Overflow));
+}
+#[test] fn succeeds() { check(&super::factory::new(kit), &fixture); }
 '''
 then.findings = [{ path = "src/read/service.rs" }]
