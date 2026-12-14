@@ -5,7 +5,7 @@ use crate::domain::file_view::types::TypeScriptWalk;
 use crate::domain::links::types::Linked;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::notes::interface::NotesPort;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::project::interface::ProjectUseCase;
 
 /// Use the production factory with quiet instruments for policy and reader checks.
@@ -26,7 +26,7 @@ pub(crate) fn linked()
 #[must_use = "caller walks TypeScript files through this use case"]
 pub(crate) fn walk() -> TypeScriptWalk<
     WalkPorts<
-        impl SyntaxPort<QuietKit>,
+        impl SyntaxOutboundPort<QuietKit>,
         impl crate::inbound::use_cases::walk::use_case::EmbeddedReaders,
         impl NotesPort,
         QuietKit,

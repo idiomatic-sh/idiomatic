@@ -1,12 +1,13 @@
 //! The `ra_ap_syntax` syntax adapter module.
 
-pub(crate) mod adapter;
+mod adapter;
 mod arguments;
 mod constants;
+pub(crate) mod factory;
 #[cfg(test)]
 pub(crate) mod fixtures;
 mod schemas;
-pub(crate) mod types;
+mod types;
 mod writer;
 
 #[cfg(test)]

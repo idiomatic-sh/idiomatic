@@ -6,7 +6,7 @@ use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{Decodings, ParserScratch, TomlWalk};
 use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
@@ -44,7 +44,7 @@ impl Instruments for CountingKit {
 /// Syntax port double that always fails with `WalkError::Library`.
 pub(crate) struct FailingSyntax;
 
-impl<I: Instruments> SyntaxPort<I> for FailingSyntax {
+impl<I: Instruments> SyntaxOutboundPort<I> for FailingSyntax {
     fn read(
         &self,
         _text: SyntaxSource<'_>,

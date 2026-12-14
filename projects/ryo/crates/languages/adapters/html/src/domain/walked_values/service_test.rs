@@ -9,7 +9,7 @@ use crate::domain::file_view::types::TextBuffer;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{Defined, Kind, Reference, Wording};
 use crate::fixtures::contracts::syntax;
-use crate::outbound::syntax::interface::SyntaxPort as _;
+use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{Count, SourcePath};
 

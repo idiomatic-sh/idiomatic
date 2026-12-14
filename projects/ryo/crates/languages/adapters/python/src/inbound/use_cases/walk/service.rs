@@ -33,7 +33,7 @@ use crate::outbound::brace_format::interface::BraceFormatPort;
 use crate::outbound::format_syntax::interface::FormatSyntaxPort;
 use crate::outbound::literal_expression::interface::LiteralExpressionPort;
 use crate::outbound::notes::interface::NotesPort;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::types::{PythonSemantics, SemanticProvider};
 use ryo_language::{
     AbsenceCause, Connection as _, ConnectionService, Coverage, Demand, Dictionary,
@@ -553,7 +553,7 @@ impl<S, N, I, B, F, L, M, A>
     for PythonWalk<WalkPorts<S, N, I, B, F, L, M, A>>
 where
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxPort<I> + 'static,
+    S: SyntaxOutboundPort<I> + 'static,
     N: NotesPort + 'static,
     I: Instruments,
     B: BraceFormatPort,
@@ -579,7 +579,7 @@ where
 impl<S, N, I, B, F, L, M, A> Fillers for PythonWalk<WalkPorts<S, N, I, B, F, L, M, A>>
 where
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxPort<I> + 'static,
+    S: SyntaxOutboundPort<I> + 'static,
     N: NotesPort + 'static,
     I: Instruments,
     B: BraceFormatPort,

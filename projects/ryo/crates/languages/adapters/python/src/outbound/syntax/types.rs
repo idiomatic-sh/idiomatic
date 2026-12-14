@@ -14,7 +14,7 @@ pub(crate) enum PythonSourceKind {
     Stub,
 }
 
-/// Per-walk options passed to `SyntaxPort::read`.
+/// Per-walk options passed to `SyntaxOutboundPort::read`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct WalkOptions {
     /// Python vs stub source form.

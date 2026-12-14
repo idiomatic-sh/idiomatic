@@ -13,7 +13,7 @@ pub(crate) struct SyntaxSource<'a>(pub &'a [u8]);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SiblingHandle(pub u32);
 
-/// Which control-flow facts a lazy `SyntaxPort::read_flow` invocation materializes.
+/// Which control-flow facts a lazy `SyntaxOutboundPort::read_flow` invocation materializes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum FlowScope {
     /// Only basic blocks and CFG edges (`flow-block`, `flow-edge`): skips second AST projection
@@ -27,7 +27,7 @@ pub(crate) enum FlowScope {
     Full,
 }
 
-/// Borrowed source input, dialect, and requested granularity for `SyntaxPort::read_flow`.
+/// Borrowed source input, dialect, and requested granularity for `SyntaxOutboundPort::read_flow`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct FlowInput<'a> {
     /// Borrowed TypeScript/JavaScript source bytes.

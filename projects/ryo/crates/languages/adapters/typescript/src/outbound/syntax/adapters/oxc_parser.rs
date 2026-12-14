@@ -1,8 +1,9 @@
 //! The syntax port, implemented with `oxc_parser`.
 
-pub(crate) mod adapter;
+mod adapter;
 mod arena;
 mod constants;
+pub(crate) mod factory;
 #[cfg(test)]
 pub(crate) mod fixtures;
 mod flow;
@@ -10,7 +11,7 @@ mod patterns;
 mod projection;
 mod schemas;
 mod semantics;
-pub(crate) mod types;
+mod types;
 mod writer;
 
 #[cfg(test)]

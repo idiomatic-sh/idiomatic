@@ -6,7 +6,7 @@ use crate::fixtures::contract::{Cell, OracleRows, RelationRows};
 use crate::fixtures::contracts::{syntax, walk};
 use crate::outbound::syntax::fixtures::contract::{check, elements_of};
 use crate::outbound::syntax::fixtures::library;
-use crate::outbound::syntax::interface::SyntaxPort as _;
+use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{
     Count, ElementForm, Fillers as _, Integer, Position, Relation, SourcePath, TextCarriage,
@@ -257,14 +257,13 @@ fn every_reference() -> Result<String, String> {
 fn parser_uses_the_selected_source_reader() {
     use crate::domain::bases::{interface::Bases as _, service::BasesService};
     use crate::inbound::use_cases::walk::fixtures::CountingKit;
-    use crate::outbound::syntax::factory::swc_html_parser;
     use std::sync::atomic::Ordering;
 
     let kit = CountingKit {
         selected: Some("language.source.prefix".into()),
         ..CountingKit::default()
     };
-    let plain = swc_html_parser(
+    let plain = super::factory::new(
         kit.clone(),
         BasesService.reader(kit.clone()),
         ryo_language::TreesService,
@@ -274,7 +273,7 @@ fn parser_uses_the_selected_source_reader() {
     assert_eq!(kit.enters.load(Ordering::Relaxed), 0);
     assert_eq!(kit.leaves.load(Ordering::Relaxed), 0);
 
-    let measured = swc_html_parser(
+    let measured = super::factory::new(
         kit.clone(),
         BasesService.reader(kit.clone()),
         ryo_language::SourceTextService::owned(kit.clone()),

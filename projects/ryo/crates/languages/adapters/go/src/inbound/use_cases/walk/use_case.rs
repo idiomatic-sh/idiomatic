@@ -16,7 +16,7 @@ use crate::domain::roles::{interface::ClassifyRoles as _, types::RoleClassifier}
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::tokens::types::Token;
 use crate::outbound::notes::interface::NotesPort;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use crate::types::GoPoint;
 use ryo_language::walk::interface::{
@@ -100,7 +100,7 @@ impl<S: WalkScratch> WalkScratch for GoScratch<S> {
 impl<S, N, I, L> WalkProviderServicePort for GoWalk<WalkPorts<S, N, I, L>>
 where
     L: LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxPort + 'static,
+    S: SyntaxOutboundPort + 'static,
     N: NotesPort + 'static,
     I: Instruments,
 {
@@ -193,7 +193,7 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
 impl<S, N, I, L, V> WalkUseCase for WalkUseCaseImpl<'_, '_, GoWalk<WalkPorts<S, N, I, L>>, V>
 where
     L: LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxPort + 'static,
+    S: SyntaxOutboundPort + 'static,
     N: NotesPort + 'static,
     I: Instruments,
     V: ParsedVisitServicePort<GoWalk<WalkPorts<S, N, I, L>>>,

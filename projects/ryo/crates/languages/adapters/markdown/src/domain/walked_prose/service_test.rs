@@ -8,7 +8,7 @@ use crate::domain::inline_prose::{interface::InlineProse as _, service::InlinePr
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
-use crate::outbound::syntax::interface::SyntaxPort as _;
+use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{
     ByteSlice, Count, FileId, FileTree, SourcePath, TreeRead as _, finished, writer,

@@ -28,8 +28,8 @@ use crate::outbound::pattern_matching::factory::globset;
 use crate::outbound::pattern_matching::interface::PatternMatchingPort;
 use crate::outbound::repository::factory::native;
 use crate::outbound::repository::interface::RepositoryPort;
-use crate::outbound::syntax::factory::ra_ap_syntax;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::adapters::ra_ap_syntax;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::OpaqueMacros;
 use ryo_language::ProjectContextService;
 use ryo_language::{Instruments, RootPath};
@@ -374,7 +374,7 @@ pub(crate) fn build_worker<I>(
     language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
 ) -> RustWalk<
     RustWalkPorts<
-        impl SyntaxPort,
+        impl SyntaxOutboundPort,
         impl NotesPort,
         I,
         impl ryo_language::walk::interface::LanguageServicePort,
@@ -394,7 +394,7 @@ where
             mentions: mentions(instruments.clone()),
             shapes: rust_shapes(instruments.clone()),
             language,
-            syntax: ra_ap_syntax(OpaqueMacros(&OPAQUE_MACROS), instruments.clone()),
+            syntax: ra_ap_syntax::factory::new(OpaqueMacros(&OPAQUE_MACROS), instruments.clone()),
             notes: WalkNotes {
                 facts: note_extractor(instruments.clone()),
                 codec: postcard(instruments.clone()),

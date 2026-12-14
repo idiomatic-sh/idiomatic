@@ -1,13 +1,12 @@
 //! The `ra_ap_syntax` adapter of the syntax port: runs the port's contract and holds the adapter's
 //! trees against every `.rast` dump pinned under `tests/fixtures/standard/`.
 
-use super::adapter::SyntaxRaApSyntaxAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::constants::OPAQUE_MACROS;
 use crate::domain::syntax::service::{kind_name, kind_of};
 use crate::outbound::syntax::fixtures::contract::check;
 use crate::outbound::syntax::interface::Output;
-use crate::outbound::syntax::interface::SyntaxPort as _;
+use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
 use crate::outbound::syntax::types::{OpaqueMacros, SyntaxSource};
 use ryo_language::{
     Builders as _, BuildersService, ByteSlice, ElementReads as _, ElementReadsService, Elements,
@@ -154,7 +153,7 @@ fn own_tree(source: &str) -> Elements {
 /// Feed the real streamed adapter with the kit selected by the test.
 fn recorded_tree(source: &str, kit: impl Instruments) -> Elements {
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
-    let adapter = SyntaxRaApSyntaxAdapter::new(OpaqueMacros(&OPAQUE_MACROS), kit);
+    let adapter = super::factory::new(OpaqueMacros(&OPAQUE_MACROS), kit);
     {
         let mut builder = BuildersService.table_builder(
             &mut elements,
@@ -369,6 +368,6 @@ fn subject(scenario: Scenario) -> &'static str {
 
 #[test]
 fn succeeds() {
-    check(|opaque| SyntaxRaApSyntaxAdapter::new(opaque, crate::fixtures::contract::QuietKit));
+    check(|opaque| super::factory::new(opaque, crate::fixtures::contract::QuietKit));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

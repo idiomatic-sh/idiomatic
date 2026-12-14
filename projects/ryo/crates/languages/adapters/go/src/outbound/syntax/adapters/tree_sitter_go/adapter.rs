@@ -26,7 +26,7 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::domain::tree_shapes::interface::TreeShapes as _;
 use crate::domain::tree_shapes::service::TreeShapesService;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 
 use super::constants::{
@@ -38,15 +38,32 @@ use super::types::{Base, Misreading, Report, Said, TreeSitterScratch, WriteCurso
 
 /// The `tree_sitter_go` syntax adapter.
 #[derive(Debug)]
-pub(crate) struct SyntaxTreeSitterGoAdapter<I, T> {
+pub(super) struct SyntaxTreeSitterGoAdapter<I, T> {
     /// The instrument kit supplied by the language composition root.
-    pub(crate) instruments: I,
+    instruments: I,
     /// Reads the valid UTF-8 prefix of the file.
-    pub(crate) source: T,
+    source: T,
     /// Concrete-to-Go syntax discovery.
-    pub(crate) shapes: TreeShapesService<I>,
+    shapes: TreeShapesService<I>,
     /// Final nesting order of the completed file.
-    pub(crate) order: PieceArranger<I>,
+    order: PieceArranger<I>,
+}
+
+impl<I, T> SyntaxTreeSitterGoAdapter<I, T> {
+    /// Bind the parser inputs selected by the provider.
+    pub(super) const fn new(
+        instruments: I,
+        source: T,
+        shapes: TreeShapesService<I>,
+        order: PieceArranger<I>,
+    ) -> Self {
+        Self {
+            instruments,
+            source,
+            shapes,
+            order,
+        }
+    }
 }
 
 /// The offset of a byte index of the file.
@@ -429,7 +446,7 @@ impl ryo_language::WalkScratch for TreeSitterScratch {
     }
 }
 
-impl<I: ryo_language::Instruments, T: Trees + Send + Sync> SyntaxPort
+impl<I: ryo_language::Instruments, T: Trees + Send + Sync> SyntaxOutboundPort
     for SyntaxTreeSitterGoAdapter<I, T>
 {
     type Scratch = TreeSitterScratch;

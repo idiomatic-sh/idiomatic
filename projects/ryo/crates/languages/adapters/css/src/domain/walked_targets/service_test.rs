@@ -7,7 +7,7 @@ use crate::domain::file_view::types::{CssScratch, Syntax};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
-use crate::outbound::syntax::interface::SyntaxPort as _;
+use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{ByteSlice, Count, FileId, Flag, SourcePath, TreeRead as _, finished, writer};
 

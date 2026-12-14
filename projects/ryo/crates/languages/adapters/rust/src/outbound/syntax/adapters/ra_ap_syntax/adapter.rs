@@ -7,7 +7,7 @@ use super::constants::RUST_SOURCE_WORD_COLUMNS;
 use super::schemas::repaired;
 use super::types::{ArgumentList, Cursor, RustPasses, RustText, Walker};
 use super::writer::service::SourceStream as _;
-use crate::outbound::syntax::interface::{Output, SyntaxPort};
+use crate::outbound::syntax::interface::{Output, SyntaxOutboundPort};
 use crate::outbound::syntax::types::{OpaqueMacros, SyntaxSource};
 use ra_ap_syntax::Edition;
 use ryo_language::{
@@ -31,7 +31,7 @@ impl IdentifierTest for RustIdentifierTest {
 
 /// The `ra_ap_syntax` syntax adapter.
 #[derive(Debug)]
-pub(crate) struct SyntaxRaApSyntaxAdapter<I> {
+pub(super) struct SyntaxRaApSyntaxAdapter<I> {
     /// The instrument kit supplied by the language composition root.
     passes: RustPasses<I>,
     /// The built-in macros whose arguments are never read again.
@@ -40,7 +40,7 @@ pub(crate) struct SyntaxRaApSyntaxAdapter<I> {
 
 impl<I: ryo_language::Instruments> SyntaxRaApSyntaxAdapter<I> {
     /// The adapter, reading again the arguments of every macro call but those of the macros `opaque` names.
-    pub(crate) const fn new(opaque: OpaqueMacros<'static>, instruments: I) -> Self {
+    pub(super) const fn new(opaque: OpaqueMacros<'static>, instruments: I) -> Self {
         Self {
             passes: RustPasses { instruments },
             opaque,
@@ -75,7 +75,7 @@ impl<I: ryo_language::Instruments> SyntaxRaApSyntaxAdapter<I> {
     }
 }
 
-impl<I: ryo_language::Instruments> SyntaxPort for SyntaxRaApSyntaxAdapter<I> {
+impl<I: ryo_language::Instruments> SyntaxOutboundPort for SyntaxRaApSyntaxAdapter<I> {
     fn source_words(&self) -> SourceWords {
         const IDENTIFIER: RustIdentifierTest = RustIdentifierTest;
         SourceWords::Declared {

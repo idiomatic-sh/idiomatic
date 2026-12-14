@@ -28,7 +28,7 @@ use crate::outbound::embedded::interface::EmbeddedPort;
 use crate::outbound::manifest_reading::factory::{bun, npm, pnpm, tsconfig};
 use crate::outbound::manifest_reading::interface::ManifestReadingPort;
 use crate::outbound::notes::factory::postcard;
-use crate::outbound::syntax::factory::oxc_parser;
+use crate::outbound::syntax::adapters::oxc_parser;
 use ryo_language::{
     ByteSlice, FilePath, Instruments, ManifestFile, ManifestName, NameText, Recognition, Refused,
     SourcePath, ToolMessage,
@@ -186,7 +186,7 @@ pub(crate) fn build_worker<I>(
     language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
 ) -> TypeScriptWalk<
     WalkPorts<
-        impl crate::outbound::syntax::interface::SyntaxPort<I>,
+        impl crate::outbound::syntax::interface::SyntaxOutboundPort<I>,
         impl EmbeddedReaders,
         impl crate::outbound::notes::interface::NotesPort,
         I,
@@ -200,7 +200,7 @@ where
         ports: WalkPorts {
             language,
             views: FileViewService.opener(instruments.clone()),
-            syntax: oxc_parser(
+            syntax: oxc_parser::factory::new(
                 instruments.clone(),
                 ryo_language::SourceTextService::owned(instruments.clone()),
                 // Flow reparses the same input without counting it as a new source read.

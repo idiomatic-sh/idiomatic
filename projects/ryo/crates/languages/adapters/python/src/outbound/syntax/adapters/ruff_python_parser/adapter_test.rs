@@ -6,18 +6,18 @@ use crate::domain::node_fields::interface::NodeFields;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use crate::outbound::syntax::interface::SyntaxPort as _;
+use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
 use crate::outbound::syntax::types::{PythonSourceKind, SyntaxSource, WalkOptions};
 use ruff_python_ast::AnyNodeRef;
 use ryo_language::{Count, FieldRequest, FileTreeFactory, FileTrees as _, writer};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use strum::EnumCount as _;
 
-use super::adapter::SyntaxRuffPythonParserAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::service::kind_name;
-use crate::outbound::syntax::fixtures::contract::{check, elements_of};
+use crate::outbound::syntax::fixtures::contract::{check, elements_of, observations};
 use crate::settings::Settings;
+use ryo_language::{Instruments, MeasurementCount, OutcomeName, PointName};
 use std::path::Path;
 
 /// Adapter test question.
@@ -94,9 +94,30 @@ fn diff_root(actual_root: &str, dump: &str) -> Option<String> {
     }
 }
 
+/// Count completed whole-file parses at the production measurement point.
+#[derive(Clone, Default)]
+struct ParseLog(std::sync::Arc<AtomicUsize>);
+
+impl Instruments for ParseLog {
+    type Start = PointName;
+    fn enter(&self, point: PointName) -> Self::Start {
+        point
+    }
+    fn leave(&self, point: Self::Start, _counts: &[MeasurementCount]) {
+        if point
+            == PointName::from(
+                "ryo_python::outbound::syntax::adapters::ruff_python_parser::walk::service::RuffPasses.parse_module",
+            )
+        {
+            let _previous = self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
+}
+
 /// Evaluates one `Ask` case against `SyntaxRuffPythonParserAdapter`.
 fn subject(ask: Input) -> Value {
-    let adapter = SyntaxRuffPythonParserAdapter::new(
+    let adapter = super::factory::new(
         Settings::default(),
         QuietKit,
         crate::factory::node_fields(QuietKit),
@@ -105,36 +126,55 @@ fn subject(ask: Input) -> Value {
     match ask {
         Ask::SelectedProjection => check_selected_projection(),
         Ask::ConfiguredTargets => {
-            use super::options::service::ModuleOptions as _;
+            use super::options::service::options;
             use crate::settings::PythonTargetVersion;
             use ruff_python_ast::PythonVersion;
             for (target, expected, unsupported) in [
                 (PythonTargetVersion::Py37, PythonVersion::PY37, 1),
                 (PythonTargetVersion::Py313, PythonVersion::PY313, 0),
             ] {
-                let configured = SyntaxRuffPythonParserAdapter::new(
+                let configured = super::factory::new(
                     Settings::new(target),
                     QuietKit,
                     crate::factory::node_fields(QuietKit),
                 );
                 for kind in [PythonSourceKind::Python, PythonSourceKind::Stub] {
-                    let selected = configured.passes.module_options(kind);
+                    let selected = options(kind, Settings::new(target));
                     assert_eq!(selected.target_version(), expected);
                     let parsed =
                         ruff_python_parser::parse_unchecked("type Alias = int\n", selected);
                     assert_eq!(parsed.errors().len(), 0);
                     assert_eq!(parsed.unsupported_syntax_errors().len(), unsupported);
+                    let (_, diagnostics) =
+                        observations(&configured, QuietKit, kind, "type Alias = int\n");
+                    assert_eq!(diagnostics, unsupported);
                 }
             }
             String::new()
         }
         Ask::RecoveredModule => {
-            let parsed = elements_of(&adapter, "def good():\n    pass\n");
+            let log = ParseLog::default();
+            let measured = super::factory::new(
+                Settings::default(),
+                log.clone(),
+                crate::factory::node_fields(log.clone()),
+            );
+            let (parsed, _) = observations(
+                &measured,
+                log.clone(),
+                PythonSourceKind::Python,
+                "def good():\n    pass\n",
+            );
             assert!(parsed.iter().any(|(_, text)| text == "good"));
-            assert_eq!(adapter.passes.file_parses.load(Ordering::Relaxed), 1);
-            let recovered = elements_of(&adapter, "x =\ndef kept():\n    pass\n");
+            assert_eq!(log.0.load(Ordering::Relaxed), 1);
+            let (recovered, _) = observations(
+                &measured,
+                log.clone(),
+                PythonSourceKind::Python,
+                "x =\ndef kept():\n    pass\n",
+            );
             assert!(recovered.iter().any(|(_, text)| text == "kept"));
-            assert_eq!(adapter.passes.file_parses.load(Ordering::Relaxed), 2);
+            assert_eq!(log.0.load(Ordering::Relaxed), 2);
             String::new()
         }
         Ask::EmptyRoot => {
@@ -177,7 +217,7 @@ fn subject(ask: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    let adapter = SyntaxRuffPythonParserAdapter::new(
+    let adapter = super::factory::new(
         Settings::default(),
         QuietKit,
         crate::factory::node_fields(QuietKit),
@@ -224,7 +264,7 @@ fn check_selected_projection() -> String {
         modules: AtomicUsize::new(0),
         attributes: AtomicUsize::new(0),
     };
-    let parser = SyntaxRuffPythonParserAdapter::new(Settings::default(), QuietKit, &fields);
+    let parser = super::factory::new(Settings::default(), QuietKit, &fields);
     let mut tree = FileTreeFactory::new(QuietKit).empty();
     let mut builder = writer(
         &mut tree,

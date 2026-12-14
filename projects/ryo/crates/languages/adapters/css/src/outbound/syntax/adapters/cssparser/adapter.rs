@@ -9,7 +9,7 @@ use crate::domain::file_view::types::CssScratch;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind};
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use cssparser::{
     AtRuleParser, BasicParseErrorKind, CowRcStr, DeclarationParser, ParseError, Parser,
@@ -21,9 +21,18 @@ use ryo_language::{
 
 /// The `cssparser` syntax adapter.
 #[derive(Debug)]
-pub(crate) struct SyntaxCssparserAdapter<I, T> {
+pub(super) struct SyntaxCssparserAdapter<I, T> {
     /// The stylesheet writer bound to the provider’s source reader and kit.
-    pub(crate) writer: SheetWriter<I, T>,
+    writer: SheetWriter<I, T>,
+}
+
+impl<I, T> SyntaxCssparserAdapter<I, T> {
+    /// Bind the parser inputs selected by the provider.
+    pub(super) const fn new(instruments: I, trees: T) -> Self {
+        Self {
+            writer: SheetWriter { trees, instruments },
+        }
+    }
 }
 
 impl<'i, O: Out> QualifiedRuleParser<'i> for Writer<'_, '_, O> {
@@ -128,7 +137,7 @@ impl<O: Out> RuleBodyItemParser<'_, (), ()> for Writer<'_, '_, O> {
     }
 }
 
-impl<I: ryo_language::Instruments, T: ryo_language::Trees + Send + Sync> SyntaxPort<I>
+impl<I: ryo_language::Instruments, T: ryo_language::Trees + Send + Sync> SyntaxOutboundPort<I>
     for SyntaxCssparserAdapter<I, T>
 {
     fn read(

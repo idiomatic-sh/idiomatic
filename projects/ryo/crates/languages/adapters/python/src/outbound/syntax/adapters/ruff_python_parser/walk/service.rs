@@ -364,10 +364,6 @@ impl<I: ryo_language::Instruments, N: crate::domain::node_fields::interface::Nod
         source: &super::super::types::DecodedSource<'_>,
         kind: PythonSourceKind,
     ) -> ruff_python_parser::Parsed<Mod> {
-        #[cfg(test)]
-        let _previous = self
-            .file_parses
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mark = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(

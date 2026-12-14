@@ -5,16 +5,16 @@ use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TomlWalk;
 use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
-use crate::outbound::syntax::factory::toml_parser;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::adapters::toml_parser;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::Instruments;
 
 /// Bind the parser and its UTF-8 source reader to the provider's kit.
-pub(crate) fn build_syntax<I>(instruments: I) -> impl SyntaxPort<I>
+pub(crate) fn build_syntax<I>(instruments: I) -> impl SyntaxOutboundPort<I>
 where
     I: Instruments,
 {
-    toml_parser(
+    toml_parser::factory::new(
         instruments.clone(),
         ryo_language::SourceTextService::owned(instruments),
     )
@@ -39,7 +39,11 @@ pub(crate) fn build_worker<I>(
     instruments: I,
     language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
 ) -> TomlWalk<
-    WalkPorts<impl SyntaxPort<I>, I, impl ryo_language::walk::interface::LanguageServicePort>,
+    WalkPorts<
+        impl SyntaxOutboundPort<I>,
+        I,
+        impl ryo_language::walk::interface::LanguageServicePort,
+    >,
     I,
 >
 where

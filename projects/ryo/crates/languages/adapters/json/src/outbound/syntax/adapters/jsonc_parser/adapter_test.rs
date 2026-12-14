@@ -10,7 +10,7 @@ use crate::domain::syntax::service::{kind_name, kind_of};
 use crate::domain::syntax::types::{Dialect, Kind};
 use crate::fixtures::contracts::syntax;
 use crate::outbound::syntax::fixtures::contract::{check, elements_of};
-use crate::outbound::syntax::interface::SyntaxPort as _;
+use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{
     Connection as _, ConnectionService, Count, FileId, FileTree, FrozenDictionary, Lookup as _,
@@ -344,17 +344,16 @@ impl ryo_language::Instruments for PrefixLog {
 
 /// Keep the parser kit fixed and change only the selected source reader.
 fn check_source_reader() {
-    use crate::outbound::syntax::factory::jsonc_parser;
     use std::sync::atomic::Ordering;
 
     let parser = PrefixLog::default();
     let reader = PrefixLog::default();
     let source = r#"{"café":[true,1]}"#;
-    let plain = jsonc_parser(parser.clone(), ryo_language::TreesService);
+    let plain = super::factory::new(parser.clone(), ryo_language::TreesService);
     let expected = elements_of(parser.clone(), &plain, source, Dialect::Strict);
     assert_eq!(parser.0.load(Ordering::Relaxed), 0);
 
-    let measured = jsonc_parser(
+    let measured = super::factory::new(
         parser.clone(),
         ryo_language::SourceTextService::owned(reader.clone()),
     );

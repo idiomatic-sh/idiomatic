@@ -5,8 +5,8 @@ use crate::domain::file_view::types::HtmlWalk;
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
-use crate::outbound::syntax::factory::swc_html_parser;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::adapters::swc_html_parser;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 
 /// Use the production factory with quiet instruments for policy and reader checks.
 pub(crate) fn linked()
@@ -25,7 +25,11 @@ pub(crate) fn linked()
 /// The `walk` use case over the language's real syntax adapter.
 #[must_use = "returns the HTML walk use case wired with the real SWC adapter"]
 pub(crate) fn walk() -> HtmlWalk<
-    WalkPorts<impl SyntaxPort, QuietKit, impl ryo_language::walk::interface::LanguageServicePort>,
+    WalkPorts<
+        impl SyntaxOutboundPort,
+        QuietKit,
+        impl ryo_language::walk::interface::LanguageServicePort,
+    >,
     QuietKit,
 > {
     crate::factory::build_worker(QuietKit, crate::domain::language::factory::new(QuietKit))
@@ -41,8 +45,8 @@ pub(crate) fn project() -> ProjectContract<QuietKit, impl ryo_language::Files + 
 }
 
 /// Real parser with both document and token readers bound to the quiet fixture kit.
-pub(crate) fn syntax() -> impl SyntaxPort {
-    swc_html_parser(
+pub(crate) fn syntax() -> impl SyntaxOutboundPort {
+    swc_html_parser::factory::new(
         QuietKit,
         BasesService.reader(QuietKit),
         ryo_language::SourceTextService::owned(QuietKit),

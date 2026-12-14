@@ -1,6 +1,6 @@
 //! What every `syntax` adapter must pass.
 
-use super::super::interface::SyntaxPort;
+use super::super::interface::SyntaxOutboundPort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::CssScratch;
 use crate::domain::syntax::service::kind_of;
@@ -49,7 +49,7 @@ fn well_formed(table: &FileTree<crate::fixtures::contract::QuietKit>) -> bool {
 /// # Panics
 ///
 /// When the implementation breaks the contract.
-pub(crate) fn check(adapter: &impl SyntaxPort<crate::fixtures::contract::QuietKit>) {
+pub(crate) fn check(adapter: &impl SyntaxOutboundPort<crate::fixtures::contract::QuietKit>) {
     run(CASES, Word::Succeeds, |text| {
         Ok(with_table(
             crate::fixtures::contract::QuietKit,
@@ -64,7 +64,7 @@ pub(crate) fn check(adapter: &impl SyntaxPort<crate::fixtures::contract::QuietKi
 /// What `look` says of the file tree the adapter walks `text` into.
 fn with_table<T, I>(
     kit: I,
-    adapter: &impl SyntaxPort<I>,
+    adapter: &impl SyntaxOutboundPort<I>,
     text: &str,
     look: impl FnOnce(&FileTree<I>) -> T,
 ) -> T
@@ -87,7 +87,7 @@ where
 #[must_use = "discarding the collected elements drops test assertions"]
 pub(crate) fn elements_of<I>(
     kit: I,
-    adapter: &impl SyntaxPort<I>,
+    adapter: &impl SyntaxOutboundPort<I>,
     source: &str,
 ) -> Vec<(Kind, String)>
 where

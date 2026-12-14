@@ -39,7 +39,7 @@ use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
 use crate::outbound::manifest_reading::types::{AvailableManifests, Claim, ManifestRead};
 use crate::outbound::module_context::factory::filesystem;
 use crate::outbound::notes::factory::postcard;
-use crate::outbound::syntax::factory::ruff_python_parser;
+use crate::outbound::syntax::adapters::ruff_python_parser;
 use ryo_language::{Instruments, ManifestFile, ManifestName};
 
 use crate::domain::language::constants::PYTHON_MANIFESTS;
@@ -128,7 +128,7 @@ pub(crate) fn build_worker<I, A>(
     settings: crate::settings::Settings,
 ) -> PythonWalk<
     WalkPorts<
-        impl crate::outbound::syntax::interface::SyntaxPort<I>,
+        impl crate::outbound::syntax::interface::SyntaxOutboundPort<I>,
         impl crate::outbound::notes::interface::NotesPort,
         I,
         impl crate::outbound::brace_format::interface::BraceFormatPort,
@@ -177,7 +177,7 @@ where
             builder,
             language,
             settings,
-            syntax: ruff_python_parser(
+            syntax: ruff_python_parser::factory::new(
                 settings,
                 instruments.clone(),
                 node_fields(instruments.clone()),

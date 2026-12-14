@@ -1,6 +1,6 @@
 //! What every `syntax` adapter must pass.
 
-use super::super::interface::SyntaxPort;
+use super::super::interface::SyntaxOutboundPort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::service::kinds;
 use crate::outbound::syntax::types::SyntaxSource;
@@ -64,7 +64,7 @@ fn well_formed(tree: &FileTree<crate::fixtures::contract::QuietKit>) -> bool {
 /// # Panics
 ///
 /// When the implementation breaks the contract.
-pub(crate) fn check(adapter: &impl SyntaxPort) {
+pub(crate) fn check(adapter: &impl SyntaxOutboundPort) {
     run(CASES, Word::Succeeds, |text| {
         Ok(well_formed(&tree_of(adapter, text)))
     });
@@ -72,7 +72,10 @@ pub(crate) fn check(adapter: &impl SyntaxPort) {
 }
 
 /// The file tree the adapter reads `text` into.
-fn tree_of(adapter: &impl SyntaxPort, text: &str) -> FileTree<crate::fixtures::contract::QuietKit> {
+fn tree_of(
+    adapter: &impl SyntaxOutboundPort,
+    text: &str,
+) -> FileTree<crate::fixtures::contract::QuietKit> {
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
         crate::fixtures::contract::QuietKit,
     ));

@@ -17,18 +17,30 @@ use crate::domain::file_view::types::{Decodings, ParserScratch};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind};
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{Count, FileTreeWriter, Offset, TreeWrite as _, WalkError};
 
 /// The `toml_parser` syntax adapter.
 #[derive(Debug)]
-pub(crate) struct SyntaxTomlParserAdapter<I, S> {
+pub(super) struct SyntaxTomlParserAdapter<I, S> {
     /// Parser passes bound to the provider kit and source reader.
-    pub(crate) passes: TomlPasses<I, S>,
+    passes: TomlPasses<I, S>,
 }
 
-impl<I: ryo_language::Instruments, S: ryo_language::Trees + Send + Sync> SyntaxPort<I>
+impl<I, S> SyntaxTomlParserAdapter<I, S> {
+    /// Bind the parser inputs selected by the provider.
+    pub(super) const fn new(instruments: I, source: S) -> Self {
+        Self {
+            passes: TomlPasses {
+                instruments,
+                source,
+            },
+        }
+    }
+}
+
+impl<I: ryo_language::Instruments, S: ryo_language::Trees + Send + Sync> SyntaxOutboundPort<I>
     for SyntaxTomlParserAdapter<I, S>
 {
     fn read(

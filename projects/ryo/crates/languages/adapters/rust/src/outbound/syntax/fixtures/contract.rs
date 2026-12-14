@@ -1,6 +1,6 @@
 //! What every `syntax` adapter must pass: the elements it makes of a source, compared in full with elements written by hand.
 
-use super::super::interface::SyntaxPort;
+use super::super::interface::SyntaxOutboundPort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::OPAQUE_MACROS;
@@ -245,7 +245,7 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Every element `adapter` writes for `source`, in order, with its origin and decoded value.
 #[must_use = "collects every element produced by a syntax adapter for test comparison"]
-pub(crate) fn made_by(adapter: &impl SyntaxPort, source: &str) -> Vec<Made> {
+pub(crate) fn made_by(adapter: &impl SyntaxOutboundPort, source: &str) -> Vec<Made> {
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
     let bytes = ByteSlice::from(source.as_bytes());
     let origins = {
@@ -296,7 +296,7 @@ pub(crate) fn made_by(adapter: &impl SyntaxPort, source: &str) -> Vec<Made> {
 /// Runs the syntax port contract against an adapter constructed by `make`.
 pub(crate) fn check<A>(make: impl Fn(OpaqueMacros<'static>) -> A)
 where
-    A: SyntaxPort,
+    A: SyntaxOutboundPort,
 {
     run(CASES, Word::Succeeds, |(source, told)| {
         let opaque = match told {

@@ -3,7 +3,7 @@
 use crate::domain::file_view::types::TomlWalk;
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 
 /// Use the production factory with quiet instruments for policy and reader checks.
 pub(crate) fn linked()
@@ -23,7 +23,7 @@ pub(crate) fn linked()
 #[must_use = "builds the concrete TOML walk for crate unit tests"]
 pub(crate) fn walk() -> TomlWalk<
     WalkPorts<
-        impl SyntaxPort<QuietKit>,
+        impl SyntaxOutboundPort<QuietKit>,
         QuietKit,
         impl ryo_language::walk::interface::LanguageServicePort,
     >,

@@ -14,8 +14,8 @@ use crate::domain::syntax::types::{Dialect, Stretch};
 use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::outbound::notes::fixtures::fake::NotesFake;
-use crate::outbound::syntax::factory::oxc_parser;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::adapters::oxc_parser;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::{FlowInput, FlowScope, SyntaxSource, WalkBuffers};
 use ryo_language::walk::interface::{WalkProviderServicePort as _, WalkUseCase as _};
 use ryo_language::{
@@ -434,9 +434,9 @@ struct CountingSyntax<S> {
     patterns: AtomicUsize,
 }
 
-impl<S, I: ryo_language::Instruments> SyntaxPort<I> for CountingSyntax<S>
+impl<S, I: ryo_language::Instruments> SyntaxOutboundPort<I> for CountingSyntax<S>
 where
-    S: SyntaxPort<I>,
+    S: SyntaxOutboundPort<I>,
 {
     type Scratch = S::Scratch;
 
@@ -577,7 +577,7 @@ where
 /// Runs `walk()` on `source` with `CountingSyntax`, fills `relations`, and returns pass counts.
 fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, WalkError> {
     let syntax = CountingSyntax {
-        inner: oxc_parser(
+        inner: oxc_parser::factory::new(
             QuietKit,
             ryo_language::SourceTextService::owned(QuietKit),
             ryo_language::TreesService,

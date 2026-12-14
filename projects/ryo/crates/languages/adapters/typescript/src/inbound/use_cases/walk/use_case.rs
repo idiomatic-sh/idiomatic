@@ -18,7 +18,7 @@ use crate::domain::syntax::types::{PatternNode, ScriptSource, Scripting, Stretch
 use crate::domain::tokens::types::Token;
 use crate::outbound::embedded::types::{BlockLanguage, Markup};
 use crate::outbound::notes::interface::NotesPort;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::{SyntaxSource, WalkBuffers};
 use crate::types::TypescriptPoint;
 use ryo_language::walk::interface::{
@@ -166,7 +166,7 @@ pub(crate) struct TypeScriptScratch<P = ()> {
     pub(crate) model: ReadIndexes,
     /// Per-file syntax-adapter buffers (lazy semantics/flow/patterns, decoded tokens, sibling stacks).
     pub(crate) walk: WalkBuffers,
-    /// Per-file projection scratch owned by the `SyntaxPort` adapter.
+    /// Per-file projection scratch owned by the `SyntaxOutboundPort` adapter.
     pub(crate) syntax: P,
 }
 
@@ -182,7 +182,7 @@ impl<P: WalkScratch> WalkScratch for TypeScriptScratch<P> {
 impl<S, E, N, I, L> WalkProviderServicePort for TypeScriptWalk<WalkPorts<S, E, N, I, L>>
 where
     L: LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxPort<I> + 'static,
+    S: SyntaxOutboundPort<I> + 'static,
     E: EmbeddedReaders,
     N: NotesPort + 'static,
     I: Instruments,
@@ -362,7 +362,7 @@ impl<S, E, N, I, L, V> WalkUseCase
     for WalkUseCaseImpl<'_, '_, TypeScriptWalk<WalkPorts<S, E, N, I, L>>, V>
 where
     L: LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxPort<I> + 'static,
+    S: SyntaxOutboundPort<I> + 'static,
     E: EmbeddedReaders,
     N: NotesPort + 'static,
     I: Instruments,

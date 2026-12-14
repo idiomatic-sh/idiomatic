@@ -21,7 +21,7 @@ use crate::domain::{
     },
     tokens::types::Token,
 };
-use crate::outbound::syntax::{interface::SyntaxPort, types::SyntaxSource};
+use crate::outbound::syntax::{interface::SyntaxOutboundPort, types::SyntaxSource};
 use ryo_language::{
     ByteSlice, ByteSpan, FileTreeWriter, NO_SPAN, NameText, Offset, SourcePath, Trees, WalkError,
     WrittenTarget,
@@ -38,13 +38,24 @@ use swc_html_parser::{
 
 /// The standards-compliant HTML tree builder.
 #[derive(Debug)]
-pub(crate) struct SyntaxSwcHtmlParserAdapter<I, T> {
+pub(super) struct SyntaxSwcHtmlParserAdapter<I, T> {
     /// Reads the valid UTF-8 prefix of the source.
-    pub(crate) source: T,
+    source: T,
     /// The instrument kit supplied by the language composition root.
-    pub(crate) writer: LexicalWriter<I>,
+    writer: LexicalWriter<I>,
     /// Determines the document base before URL resolution.
-    pub(crate) bases: BaseReader<I>,
+    bases: BaseReader<I>,
+}
+
+impl<I, T> SyntaxSwcHtmlParserAdapter<I, T> {
+    /// Bind the parser inputs selected by the provider.
+    pub(super) const fn new(instruments: I, bases: BaseReader<I>, source: T) -> Self {
+        Self {
+            source,
+            writer: LexicalWriter { instruments },
+            bases,
+        }
+    }
 }
 
 impl<I: ParserInput> Iterator for Recording<'_, I> {
@@ -405,7 +416,7 @@ impl<I: ryo_language::Instruments, T: Trees> SyntaxSwcHtmlParserAdapter<I, T> {
         out.leave(offset(SourceLength(text.0.len())));
     }
 }
-impl<I: ryo_language::Instruments, T: Trees + Send + Sync> SyntaxPort
+impl<I: ryo_language::Instruments, T: Trees + Send + Sync> SyntaxOutboundPort
     for SyntaxSwcHtmlParserAdapter<I, T>
 {
     fn read(

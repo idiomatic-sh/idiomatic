@@ -5,8 +5,8 @@ use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::JsonWalk;
 use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
-use crate::outbound::syntax::factory::jsonc_parser;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::adapters::jsonc_parser;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::Instruments;
 
 /// Bind the selected inputs once and construct a walk for each reader.
@@ -29,7 +29,7 @@ pub(crate) fn build_worker<I>(
     language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
 ) -> JsonWalk<
     WalkPorts<
-        impl SyntaxPort<I>,
+        impl SyntaxOutboundPort<I>,
         I,
         impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     >,
@@ -43,7 +43,7 @@ where
         ports: WalkPorts {
             language,
             model: crate::domain::model::service::ModelService::new(instruments.clone()),
-            syntax: jsonc_parser(
+            syntax: jsonc_parser::factory::new(
                 instruments.clone(),
                 ryo_language::SourceTextService::owned(instruments.clone()),
             ),

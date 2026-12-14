@@ -6,7 +6,7 @@ use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::Output;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
@@ -103,7 +103,7 @@ where
 /// Syntax port double that always fails with `WalkError::Library`.
 pub(crate) struct FailingSyntax;
 
-impl SyntaxPort for FailingSyntax {
+impl SyntaxOutboundPort for FailingSyntax {
     fn source_words(&self) -> SourceWords {
         SourceWords::Undeclared
     }

@@ -1,17 +1,15 @@
 //! The `tree_sitter_go` adapter runs the port's contract, and its own cases: the tree it writes for a file is the tree `go/ast` makes of
 //! it, the tokens of the table spell the file, and what the library says of a broken file is reported.
 
-use super::adapter::SyntaxTreeSitterGoAdapter;
 use super::fixtures::walk::{
     Acceptance, acceptance, differs, parsed, pinned, refused_files, walked,
 };
-use super::types::TreeSitterScratch;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::pieces::interface::Pieces as _;
 use crate::domain::syntax::service::{kind_name, kind_of, kinds as syntax_kinds};
 use crate::fixtures::contract::{QuietKit, Walked};
 use crate::outbound::syntax::fixtures::contract::check;
-use crate::outbound::syntax::interface::SyntaxPort as _;
+use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{
     ElementForm, FileTree, Position, TreeRead as _, TreeText as _, count_from_le_bytes, finished,
@@ -78,17 +76,17 @@ enum Seen {
 /// The file tree the adapter reads `bytes` into.
 fn tree_of(bytes: &[u8]) -> FileTree<QuietKit> {
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-    let mut scratch = TreeSitterScratch::default();
+    let mut scratch = Default::default();
     let mut writer = ryo_language::writer(
         &mut tree,
         count_from_le_bytes(syntax_kinds().count().to_le_bytes()),
     );
-    SyntaxTreeSitterGoAdapter {
-        instruments: QuietKit,
-        source: ryo_language::TreesService,
-        shapes: crate::domain::tree_shapes::service::TreeShapesService::new(QuietKit),
-        order: crate::domain::pieces::service::PiecesService.arranger(QuietKit),
-    }
+    super::factory::new(
+        QuietKit,
+        ryo_language::TreesService,
+        crate::domain::tree_shapes::service::TreeShapesService::new(QuietKit),
+        crate::domain::pieces::service::PiecesService.arranger(QuietKit),
+    )
     .read(SyntaxSource(bytes), &mut scratch, &mut writer);
     let _built = finished(&mut writer);
     tree
@@ -446,7 +444,7 @@ impl ryo_language::Instruments for PrefixLog {
 /// Run the same syntax contract with a separately observable source reader.
 fn check_source_reader() {
     let log = PrefixLog::default();
-    let measured = crate::outbound::syntax::factory::tree_sitter_go(
+    let measured = super::factory::new(
         QuietKit,
         ryo_language::SourceTextService::owned(log.clone()),
         crate::domain::tree_shapes::service::TreeShapesService::new(QuietKit),
@@ -462,12 +460,12 @@ fn check_source_reader() {
 #[test]
 fn succeeds() {
     check_source_reader();
-    check(&SyntaxTreeSitterGoAdapter {
-        instruments: QuietKit,
-        source: ryo_language::TreesService,
-        shapes: crate::domain::tree_shapes::service::TreeShapesService::new(QuietKit),
-        order: crate::domain::pieces::service::PiecesService.arranger(QuietKit),
-    });
+    check(&super::factory::new(
+        QuietKit,
+        ryo_language::TreesService,
+        crate::domain::tree_shapes::service::TreeShapesService::new(QuietKit),
+        crate::domain::pieces::service::PiecesService.arranger(QuietKit),
+    ));
     run(CASES, Word::Succeeds, subject);
 
     // The syntax tree must preserve the exact quoted bytes. Project facts decode

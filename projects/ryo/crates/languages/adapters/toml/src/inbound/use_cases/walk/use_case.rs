@@ -9,7 +9,7 @@ use crate::domain::model::interface::Model as _;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use crate::types::TomlPoint;
 use ryo_language::walk::interface::LanguageServicePort;
@@ -100,7 +100,7 @@ impl WalkScratch for TomlScratch {
 impl<S, I, L> WalkProviderServicePort for TomlWalk<WalkPorts<S, I, L>, I>
 where
     L: LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxPort<I> + 'static,
+    S: SyntaxOutboundPort<I> + 'static,
     I: Instruments,
 {
     type Scratch = TomlScratch;
@@ -272,7 +272,7 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
 impl<S, I, L, V> WalkUseCase for WalkUseCaseImpl<'_, '_, TomlWalk<WalkPorts<S, I, L>, I>, V>
 where
     L: LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxPort<I> + 'static,
+    S: SyntaxOutboundPort<I> + 'static,
     I: Instruments,
     V: ParsedVisitServicePort<TomlWalk<WalkPorts<S, I, L>, I>>,
 {

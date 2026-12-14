@@ -1,6 +1,5 @@
 //! The `oxc_parser` adapter of the syntax port: runs the port contract and pinned standard checks.
 
-use super::adapter::SyntaxOxcParserAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{FlowFacts, SemanticFacts};
@@ -9,7 +8,7 @@ use crate::domain::syntax::service::kind_name;
 use crate::domain::syntax::types::{Dialect, PatternNode};
 use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::fixtures::contract::{check, elements_of};
-use crate::outbound::syntax::interface::SyntaxPort as _;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::{FlowInput, FlowScope, SyntaxSource, WalkBuffers};
 use ryo_language::{
     Count, FileTree, Instruments, MeasurementCount, OutcomeName, PointName, TreeText as _,
@@ -100,7 +99,7 @@ fn diff_root(actual_root: &str, dump: &str) -> Option<String> {
 
 /// Evaluates one `Ask` case against `SyntaxOxcParserAdapter`.
 fn subject(ask: Input) -> Value {
-    let adapter = SyntaxOxcParserAdapter::new(
+    let adapter = super::factory::new(
         crate::fixtures::contract::QuietKit,
         ryo_language::TreesService,
         ryo_language::TreesService,
@@ -150,7 +149,7 @@ fn subject(ask: Input) -> Value {
                 Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
             let mut file_writer = writer(&mut tree, kind_count);
             let mut buffers = WalkBuffers::default();
-            let mut scratch = super::types::OxcWalkScratch::default();
+            let mut scratch = Default::default();
             let source = "let dup = 1;\nlet dup = 2;\n";
             let walked = adapter.read(
                 SyntaxSource(source.as_bytes()),
@@ -215,7 +214,7 @@ impl OxcPassLog {
 fn check_piggybacked_semantics() -> String {
     let log = OxcPassLog::default();
     let reader = ryo_language::SourceTextService::owned(log.clone());
-    let adapter = SyntaxOxcParserAdapter::new(log.clone(), reader, ryo_language::TreesService);
+    let adapter = super::factory::new(log.clone(), reader, ryo_language::TreesService);
     let samples = [
         (
             Dialect::TypeScript,
@@ -236,7 +235,7 @@ fn check_piggybacked_semantics() -> String {
             ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
         let mut file_writer = writer(&mut tree, kind_count);
         let mut buffers = WalkBuffers::default();
-        let mut scratch = super::types::OxcWalkScratch::default();
+        let mut scratch = Default::default();
         if let Err(err) = adapter.read(
             SyntaxSource(source.as_bytes()),
             dialect,
@@ -315,16 +314,13 @@ fn check_piggybacked_semantics() -> String {
 }
 
 /// Compare graph-only, full and nodes-only work with the standalone semantic pass.
-fn check_flow_passes(
-    adapter: &impl crate::outbound::syntax::interface::SyntaxPort<
-        OxcPassLog,
-        Scratch = super::types::OxcWalkScratch,
-    >,
+fn check_flow_passes<S: SyntaxOutboundPort<OxcPassLog>>(
+    adapter: &S,
     log: &OxcPassLog,
     dialect: Dialect,
     source: &str,
     finalized: &FileTree<OxcPassLog>,
-    scratch: &mut super::types::OxcWalkScratch,
+    scratch: &mut S::Scratch,
     standalone: &SemanticFacts,
 ) -> Result<(), String> {
     let pass = PointName::from(
@@ -395,14 +391,14 @@ fn check_flow_passes(
 #[test]
 fn succeeds() {
     flow_uses_its_own_source_reader();
-    let adapter = SyntaxOxcParserAdapter::new(
+    let adapter = super::factory::new(
         crate::fixtures::contract::QuietKit,
         ryo_language::TreesService,
         ryo_language::TreesService,
     );
     check(&adapter);
     let log = OxcPassLog::default();
-    let measured = crate::outbound::syntax::factory::oxc_parser(
+    let measured = super::factory::new(
         crate::fixtures::contract::QuietKit,
         ryo_language::SourceTextService::owned(log.clone()),
         ryo_language::TreesService,
@@ -421,7 +417,7 @@ fn flow_uses_its_own_source_reader() {
     use crate::fixtures::contract::QuietKit;
 
     let log = OxcPassLog::default();
-    let adapter = crate::outbound::syntax::factory::oxc_parser(
+    let adapter = super::factory::new(
         QuietKit,
         ryo_language::TreesService,
         ryo_language::SourceTextService::owned(log.clone()),

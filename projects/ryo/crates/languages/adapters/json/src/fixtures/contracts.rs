@@ -4,7 +4,7 @@ use crate::domain::file_view::types::JsonWalk;
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 
 /// Use the production factory with quiet instruments for policy and reader checks.
 pub(crate) fn linked()
@@ -24,7 +24,7 @@ pub(crate) fn linked()
 #[must_use = "builds the concrete JSON walk for crate unit tests"]
 pub(crate) fn walk() -> JsonWalk<
     WalkPorts<
-        impl SyntaxPort<QuietKit>,
+        impl SyntaxOutboundPort<QuietKit>,
         QuietKit,
         impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     >,
@@ -43,7 +43,7 @@ pub(crate) fn project() -> ProjectContract<QuietKit, impl ryo_language::Files + 
 }
 
 /// Real JSON parser with the fixture kit bound to its source reader.
-pub(crate) fn syntax() -> impl SyntaxPort<QuietKit> {
+pub(crate) fn syntax() -> impl SyntaxOutboundPort<QuietKit> {
     walk().ports.syntax
 }
 

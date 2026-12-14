@@ -1,3 +1,3 @@
 //! Syntax port adapters.
 
-pub(super) mod cssparser;
+pub(crate) mod cssparser;

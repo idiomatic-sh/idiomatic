@@ -8,7 +8,7 @@ use crate::domain::language::constants::SKIPS;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use crate::types::HtmlPoint;
 use ryo_language::walk::interface::LanguageServicePort;
@@ -61,7 +61,7 @@ impl WalkScratch for HtmlScratch {
 impl<S, I, L> WalkProviderServicePort for HtmlWalk<WalkPorts<S, I, L>, I>
 where
     L: LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxPort + 'static,
+    S: SyntaxOutboundPort + 'static,
     I: Instruments,
 {
     type Scratch = HtmlScratch;
@@ -232,7 +232,7 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
 impl<S, I, L, V> WalkUseCase for WalkUseCaseImpl<'_, '_, HtmlWalk<WalkPorts<S, I, L>, I>, V>
 where
     L: LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxPort + 'static,
+    S: SyntaxOutboundPort + 'static,
     I: Instruments,
     V: ParsedVisitServicePort<HtmlWalk<WalkPorts<S, I, L>, I>>,
 {

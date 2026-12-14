@@ -10,7 +10,7 @@ use crate::domain::model::service::ModelService;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use crate::types::JsonPoint;
 use ryo_language::walk::interface::{
@@ -84,7 +84,7 @@ impl WalkScratch for JsonScratch {
 impl<S, I, L> WalkProviderServicePort for JsonWalk<WalkPorts<S, I, L>, I>
 where
     L: LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxPort<I> + 'static,
+    S: SyntaxOutboundPort<I> + 'static,
     I: Instruments,
 {
     type Scratch = JsonScratch;
@@ -255,7 +255,7 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
 impl<S, I, L, V> WalkUseCase for WalkUseCaseImpl<'_, '_, JsonWalk<WalkPorts<S, I, L>, I>, V>
 where
     L: LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxPort<I> + 'static,
+    S: SyntaxOutboundPort<I> + 'static,
     I: Instruments,
     V: ParsedVisitServicePort<JsonWalk<WalkPorts<S, I, L>, I>>,
 {

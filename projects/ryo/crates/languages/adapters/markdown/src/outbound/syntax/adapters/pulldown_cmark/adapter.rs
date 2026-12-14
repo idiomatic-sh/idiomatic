@@ -18,7 +18,7 @@ use crate::domain::file_view::types::{
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind, Level};
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use ryo_language::{
@@ -27,11 +27,21 @@ use ryo_language::{
 
 /// The `pulldown_cmark` syntax adapter.
 #[derive(Debug)]
-pub(crate) struct SyntaxPulldownCmarkAdapter<I, S> {
+pub(super) struct SyntaxPulldownCmarkAdapter<I, S> {
     /// The instrument kit supplied by the language composition root.
-    pub(crate) instruments: I,
+    instruments: I,
     /// Reads the valid UTF-8 source prefix.
-    pub(crate) source: S,
+    source: S,
+}
+
+impl<I, S> SyntaxPulldownCmarkAdapter<I, S> {
+    /// Bind the parser inputs selected by the provider.
+    pub(super) const fn new(instruments: I, source: S) -> Self {
+        Self {
+            instruments,
+            source,
+        }
+    }
 }
 
 /// The offset of a byte index of the text.
@@ -195,7 +205,7 @@ fn handle_event(
     }
 }
 
-impl<I: ryo_language::Instruments, S: ryo_language::Trees + Send + Sync> SyntaxPort<I>
+impl<I: ryo_language::Instruments, S: ryo_language::Trees + Send + Sync> SyntaxOutboundPort<I>
     for SyntaxPulldownCmarkAdapter<I, S>
 {
     fn read(

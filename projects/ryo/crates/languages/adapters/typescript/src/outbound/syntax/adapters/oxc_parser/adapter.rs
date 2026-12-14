@@ -31,7 +31,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{LOWERED_FLAG, RAISED_FLAG, TYPESCRIPT_SYNTAX_FLAG};
 use crate::domain::syntax::types::{Dialect, Kind};
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::{
     FlowInput, FlowScope, SiblingHandle, SyntaxSource, WalkBuffers,
 };
@@ -53,7 +53,7 @@ use ryo_language::{
 
 /// The Oxc syntax adapter.
 #[derive(Debug)]
-pub(crate) struct SyntaxOxcParserAdapter<I, T, F> {
+pub(super) struct SyntaxOxcParserAdapter<I, T, F> {
     /// File-level passes sharing the adapter instrument kit.
     passes: OxcPasses<I>,
     /// Reads the valid UTF-8 prefix for the initial parse.
@@ -62,7 +62,7 @@ pub(crate) struct SyntaxOxcParserAdapter<I, T, F> {
     flow_source: F,
 }
 
-/// Unit ECMAScript identifier classifier exposed through `SyntaxPort::source_words`.
+/// Unit ECMAScript identifier classifier exposed through `SyntaxOutboundPort::source_words`.
 struct TypeScriptIdentifierTest;
 
 impl IdentifierTest for TypeScriptIdentifierTest {
@@ -290,8 +290,8 @@ fn collect_decoded_for_node(stack: &mut VisitorStack<'_>, kind: AstKind<'_>) {
     }
 }
 
-impl<I: ryo_language::Instruments, T: Trees + Send + Sync, F: Trees + Send + Sync> SyntaxPort<I>
-    for SyntaxOxcParserAdapter<I, T, F>
+impl<I: ryo_language::Instruments, T: Trees + Send + Sync, F: Trees + Send + Sync>
+    SyntaxOutboundPort<I> for SyntaxOxcParserAdapter<I, T, F>
 {
     type Scratch = OxcWalkScratch;
 
@@ -432,7 +432,7 @@ fn project_flow_root(
 
 impl<I: ryo_language::Instruments, T: Trees, F: Trees> SyntaxOxcParserAdapter<I, T, F> {
     /// Bind all Oxc passes to the kit supplied by the composition root.
-    pub(crate) const fn new(instruments: I, source: T, flow_source: F) -> Self {
+    pub(super) const fn new(instruments: I, source: T, flow_source: F) -> Self {
         Self {
             passes: OxcPasses { instruments },
             source,

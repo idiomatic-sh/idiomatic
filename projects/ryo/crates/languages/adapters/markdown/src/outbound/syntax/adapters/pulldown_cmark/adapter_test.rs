@@ -304,11 +304,11 @@ fn check_source_reader() {
 /// Parse the same nonempty document with a separately observed parser kit.
 fn parse_with(reader: impl ryo_language::Trees + Send + Sync) -> ryo_language::FileTree<PrefixLog> {
     use crate::domain::file_view::types::{Decodings, WalkBuffers};
-    use crate::outbound::syntax::{interface::SyntaxPort as _, types::SyntaxSource};
+    use crate::outbound::syntax::{interface::SyntaxOutboundPort as _, types::SyntaxSource};
     use ryo_language::{Count, FileTreeFactory, FileTrees as _, finished, writer};
 
     let parser = PrefixLog::default();
-    let adapter = crate::outbound::syntax::factory::pulldown_cmark(parser.clone(), reader);
+    let adapter = super::factory::new(parser.clone(), reader);
     let mut tree = FileTreeFactory::new(parser.clone()).empty();
     let mut sink = writer(&mut tree, Count::from(64_usize));
     adapter.read(
@@ -325,10 +325,10 @@ fn parse_with(reader: impl ryo_language::Trees + Send + Sync) -> ryo_language::F
 #[test]
 fn succeeds() {
     check_source_reader();
-    check(&super::adapter::SyntaxPulldownCmarkAdapter {
-        instruments: crate::fixtures::contract::QuietKit,
-        source: ryo_language::TreesService,
-    });
+    check(&super::factory::new(
+        crate::fixtures::contract::QuietKit,
+        ryo_language::TreesService,
+    ));
     check(&crate::factory::build_syntax(
         crate::fixtures::contract::QuietKit,
     ));

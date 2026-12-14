@@ -11,7 +11,7 @@ use crate::domain::file_view::{
 };
 use crate::domain::model::types::{Scoped, Sections};
 use crate::domain::model::{interface::Model as _, service::ModelService};
-use crate::outbound::syntax::interface::SyntaxPort as _;
+use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{ByteSlice, Count, FileId, FileTree, Position, SourcePath, finished, writer};
 use std::borrow::Cow;

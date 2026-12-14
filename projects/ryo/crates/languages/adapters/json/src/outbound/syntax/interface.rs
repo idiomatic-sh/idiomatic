@@ -7,7 +7,7 @@ use crate::domain::syntax::types::Dialect;
 use ryo_language::FileTreeWriter;
 
 /// What every `syntax` adapter implements.
-pub(crate) trait SyntaxPort<I: ryo_language::Instruments>: Send + Sync {
+pub(crate) trait SyntaxOutboundPort<I: ryo_language::Instruments>: Send + Sync {
     /// Reads JSON text into the file tree `builder` builds, reusing `decodings` and `open`.
     fn read(
         &self,

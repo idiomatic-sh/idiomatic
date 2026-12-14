@@ -1,3 +1,3 @@
 //! The syntax port's implementations, one module each.
 
-pub(super) mod tree_sitter_go;
+pub(crate) mod tree_sitter_go;

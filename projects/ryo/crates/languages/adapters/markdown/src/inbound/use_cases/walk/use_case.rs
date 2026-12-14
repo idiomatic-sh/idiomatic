@@ -8,7 +8,7 @@ use crate::domain::language::constants::SKIPS;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use crate::types::MarkdownPoint;
 use ryo_language::walk::interface::LanguageServicePort;
@@ -96,7 +96,7 @@ impl WalkScratch for MarkdownScratch {
 impl<S, I, L> WalkProviderServicePort for MarkdownWalk<WalkPorts<S, I, L>, I>
 where
     L: LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxPort<I> + 'static,
+    S: SyntaxOutboundPort<I> + 'static,
     I: Instruments,
 {
     type Scratch = MarkdownScratch;
@@ -267,7 +267,7 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
 impl<S, I, L, V> WalkUseCase for WalkUseCaseImpl<'_, '_, MarkdownWalk<WalkPorts<S, I, L>, I>, V>
 where
     L: LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxPort<I> + 'static,
+    S: SyntaxOutboundPort<I> + 'static,
     I: Instruments,
     V: ParsedVisitServicePort<MarkdownWalk<WalkPorts<S, I, L>, I>>,
 {

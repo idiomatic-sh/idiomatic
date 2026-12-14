@@ -2,14 +2,14 @@
 
 use super::check;
 use crate::outbound::syntax::interface::Output;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{SourceWords, WalkError};
 
 /// An adapter that makes nothing of any source.
 struct Nothing;
 
-impl SyntaxPort for Nothing {
+impl SyntaxOutboundPort for Nothing {
     fn source_words(&self) -> SourceWords {
         SourceWords::Undeclared
     }

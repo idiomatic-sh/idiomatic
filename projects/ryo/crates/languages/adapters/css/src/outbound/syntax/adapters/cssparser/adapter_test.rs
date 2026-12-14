@@ -261,17 +261,16 @@ impl ryo_language::Instruments for PrefixLog {
 
 /// Keep the parser kit fixed and change only the selected source reader.
 fn check_source_reader() {
-    use crate::outbound::syntax::factory::cssparser;
     use std::sync::atomic::Ordering;
 
     let parser = PrefixLog::default();
     let reader = PrefixLog::default();
     let source = ".café { color: red; }";
-    let plain = cssparser(parser.clone(), ryo_language::TreesService);
+    let plain = super::factory::new(parser.clone(), ryo_language::TreesService);
     let expected = elements_of(parser.clone(), &plain, source);
     assert_eq!(parser.0.load(Ordering::Relaxed), 0);
 
-    let measured = cssparser(
+    let measured = super::factory::new(
         parser.clone(),
         ryo_language::SourceTextService::owned(reader.clone()),
     );

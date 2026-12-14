@@ -16,8 +16,8 @@ use crate::outbound::manifest_reading::factory::gomod;
 use crate::outbound::manifest_reading::interface::ManifestReadingPort;
 use crate::outbound::notes::factory::postcard;
 use crate::outbound::notes::interface::NotesPort;
-use crate::outbound::syntax::factory::tree_sitter_go;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::adapters::tree_sitter_go;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::Instruments;
 
 /// Production project environment wiring Go's manifest reader and notes codec.
@@ -66,7 +66,7 @@ pub(crate) fn build_worker<I>(
     language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
 ) -> GoWalk<
     WalkPorts<
-        impl SyntaxPort,
+        impl SyntaxOutboundPort,
         impl NotesPort,
         I,
         impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
@@ -81,7 +81,7 @@ where
             language,
             modfile: crate::domain::modfile::service::ModfileService::new(instruments.clone()),
             views: FileViewService.opener(instruments.clone()),
-            syntax: tree_sitter_go(
+            syntax: tree_sitter_go::factory::new(
                 instruments.clone(),
                 ryo_language::SourceTextService::owned(instruments.clone()),
                 crate::domain::tree_shapes::service::TreeShapesService::new(instruments.clone()),

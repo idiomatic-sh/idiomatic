@@ -16,7 +16,7 @@ use crate::domain::syntax::service::{kind_bits, kind_names, kind_of};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::outbound::notes::interface::NotesPort;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::{FlowInput, FlowScope, SyntaxSource};
 use ryo_language::{
     AbsenceCause, ByteSlice, Connection as _, ConnectionService, Coverage, Demand, Dictionary,
@@ -131,7 +131,7 @@ fn has_pattern_carriers(
 
 impl<S, N, I: Instruments> TypeScriptWalkFile<'_, S, S::Scratch, N, I>
 where
-    S: SyntaxPort<I>,
+    S: SyntaxOutboundPort<I>,
 {
     /// Lazily populates `self.semantics_buf` via `with_cfg(false)` without building CFG or a second arena.
     fn ensure_semantics(&mut self) {
@@ -700,7 +700,7 @@ impl<I: Instruments> Fillers for TypeScriptWalk<I> {
 impl<S, E, N, I, L> Fillers for TypeScriptWalk<WalkPorts<S, E, N, I, L>>
 where
     L: Send + Sync + 'static,
-    S: SyntaxPort<I> + 'static,
+    S: SyntaxOutboundPort<I> + 'static,
     E: EmbeddedReaders,
     N: NotesPort + 'static,
     I: Instruments,

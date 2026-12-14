@@ -30,7 +30,7 @@ use crate::outbound::brace_format::interface::BraceFormatPort;
 use crate::outbound::format_syntax::interface::FormatSyntaxPort;
 use crate::outbound::literal_expression::interface::LiteralExpressionPort;
 use crate::outbound::notes::interface::NotesPort;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::{PythonSourceKind, SyntaxSource, WalkOptions};
 use crate::settings::Settings;
 use crate::types::PythonPoint;
@@ -269,7 +269,7 @@ impl<S, N, I, B, F, L, M, A> WalkProviderServicePort
     for PythonWalk<WalkPorts<S, N, I, B, F, L, M, A>>
 where
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxPort<I> + 'static,
+    S: SyntaxOutboundPort<I> + 'static,
     N: NotesPort + 'static,
     I: Instruments,
     B: BraceFormatPort,
@@ -450,7 +450,7 @@ impl<S, N, I, B, F, L, M, A, V> WalkUseCase
     for WalkUseCaseImpl<'_, '_, PythonWalk<WalkPorts<S, N, I, B, F, L, M, A>>, V>
 where
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxPort<I> + 'static,
+    S: SyntaxOutboundPort<I> + 'static,
     N: NotesPort + 'static,
     I: Instruments,
     B: BraceFormatPort,
@@ -599,7 +599,7 @@ pub(crate) fn fixed_names() -> FixedNames {
 impl<S, N, I, B, F, L, M, A> PythonWalk<WalkPorts<S, N, I, B, F, L, M, A>>
 where
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxPort<I>,
+    S: SyntaxOutboundPort<I>,
     N: NotesPort,
     I: Instruments,
     B: BraceFormatPort,

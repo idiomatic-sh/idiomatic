@@ -1,6 +1,6 @@
 //! The fake of the `syntax` port: what the language's tests stand in for it with.
 
-use super::super::interface::SyntaxPort;
+use super::super::interface::SyntaxOutboundPort;
 use super::super::types::SyntaxSource;
 use crate::domain::file_view::types::{Decodings, ParserScratch};
 use crate::domain::nodes::types::Node;
@@ -13,7 +13,7 @@ use ryo_language::{FileTreeWriter, Offset, TreeWrite as _, WalkError};
 /// text itself and whose value is an integer written as nothing.
 pub(crate) struct SyntaxFake;
 
-impl<I: ryo_language::Instruments> SyntaxPort<I> for SyntaxFake {
+impl<I: ryo_language::Instruments> SyntaxOutboundPort<I> for SyntaxFake {
     fn read(
         &self,
         text: SyntaxSource<'_>,

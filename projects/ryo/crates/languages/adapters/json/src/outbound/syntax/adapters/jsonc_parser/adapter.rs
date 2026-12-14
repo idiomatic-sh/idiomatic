@@ -20,7 +20,7 @@ use super::writer::{Numbered, Sink};
 use crate::domain::file_view::types::{Decodings, OpenConstruct};
 use crate::domain::syntax::service::{field_bits, kind_bits};
 use crate::domain::syntax::types::{Dialect, Field};
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use jsonc_parser::ast::Value;
 use jsonc_parser::common::Range;
@@ -36,11 +36,21 @@ use ryo_language::{
 
 /// The `jsonc_parser` syntax adapter.
 #[derive(Debug)]
-pub(crate) struct SyntaxJsoncParserAdapter<I, T> {
+pub(super) struct SyntaxJsoncParserAdapter<I, T> {
     /// Reads the valid UTF-8 prefix of the source.
-    pub(crate) source: T,
+    source: T,
     /// The instrument kit supplied by the language composition root.
-    pub(crate) instruments: I,
+    instruments: I,
+}
+
+impl<I, T> SyntaxJsoncParserAdapter<I, T> {
+    /// Bind the parser inputs selected by the provider.
+    pub(super) const fn new(instruments: I, source: T) -> Self {
+        Self {
+            instruments,
+            source,
+        }
+    }
 }
 
 /// The offset of a byte index of the text.
@@ -239,7 +249,7 @@ fn refusal(error: &ParseError, builder: &mut impl Sink) {
     );
 }
 
-impl<I: ryo_language::Instruments, T: Trees + Send + Sync> SyntaxPort<I>
+impl<I: ryo_language::Instruments, T: Trees + Send + Sync> SyntaxOutboundPort<I>
     for SyntaxJsoncParserAdapter<I, T>
 {
     fn read(

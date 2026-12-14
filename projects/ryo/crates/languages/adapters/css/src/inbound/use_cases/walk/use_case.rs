@@ -8,7 +8,7 @@ use crate::domain::language::constants::{SKIPS, UNKNOWN_REASONS};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use crate::types::CssPoint;
 use ryo_language::walk::interface::LanguageServicePort;
@@ -106,7 +106,7 @@ impl WalkScratch for CssScratch {
 impl<S, I, L> WalkProviderServicePort for CssWalk<WalkPorts<S, I, L>, I>
 where
     L: LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxPort<I> + 'static,
+    S: SyntaxOutboundPort<I> + 'static,
     I: Instruments,
 {
     type Scratch = CssScratch;
@@ -276,7 +276,7 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
 impl<S, I, L, V> WalkUseCase for WalkUseCaseImpl<'_, '_, CssWalk<WalkPorts<S, I, L>, I>, V>
 where
     L: LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxPort<I> + 'static,
+    S: SyntaxOutboundPort<I> + 'static,
     I: Instruments,
     V: ParsedVisitServicePort<CssWalk<WalkPorts<S, I, L>, I>>,
 {

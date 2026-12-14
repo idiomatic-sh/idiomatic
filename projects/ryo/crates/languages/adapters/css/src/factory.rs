@@ -5,8 +5,8 @@ use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::CssWalk;
 use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
-use crate::outbound::syntax::factory::cssparser;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::adapters::cssparser;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::Instruments;
 
 /// Bind the selected inputs once and construct a walk for each reader.
@@ -28,7 +28,11 @@ pub(crate) fn build_worker<I>(
     instruments: I,
     language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
 ) -> CssWalk<
-    WalkPorts<impl SyntaxPort<I>, I, impl ryo_language::walk::interface::LanguageServicePort>,
+    WalkPorts<
+        impl SyntaxOutboundPort<I>,
+        I,
+        impl ryo_language::walk::interface::LanguageServicePort,
+    >,
     I,
 >
 where
@@ -38,7 +42,7 @@ where
         views: FileViewService.opener(instruments.clone()),
         ports: WalkPorts {
             language,
-            syntax: cssparser(
+            syntax: cssparser::factory::new(
                 instruments.clone(),
                 ryo_language::SourceTextService::owned(instruments.clone()),
             ),

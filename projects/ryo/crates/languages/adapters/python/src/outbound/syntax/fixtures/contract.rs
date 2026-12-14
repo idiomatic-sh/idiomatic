@@ -1,6 +1,6 @@
-//! Contract rows every `SyntaxPort` implementation (real adapter and fake) must pass.
+//! Contract rows every `SyntaxOutboundPort` implementation (real adapter and fake) must pass.
 
-use super::super::interface::SyntaxPort;
+use super::super::interface::SyntaxOutboundPort;
 use super::super::types::{PythonSourceKind, SyntaxSource, WalkOptions};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
@@ -19,7 +19,7 @@ type Value = bool;
 /// Failure type (infallible for contract rows).
 type Failure = ();
 
-/// Shared contract rows run against every `SyntaxPort` implementation.
+/// Shared contract rows run against every `SyntaxOutboundPort` implementation.
 pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("an_empty_file_writes_at_least_its_root"),
@@ -38,21 +38,37 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 /// Reads `source` through `adapter` and returns the sequence of `(Kind, slice)` elements written.
 #[must_use = "caller asserts on the elements produced by the syntax adapter"]
 pub(crate) fn elements_of(
-    adapter: &impl SyntaxPort<crate::fixtures::contract::QuietKit>,
+    adapter: &impl SyntaxOutboundPort<crate::fixtures::contract::QuietKit>,
     source: &str,
 ) -> Vec<(Kind, String)> {
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+    observations(
+        adapter,
         crate::fixtures::contract::QuietKit,
-    ));
+        PythonSourceKind::Python,
+        source,
+    )
+    .0
+}
+
+/// Collect the written tree and diagnostic count from a configured syntax reader.
+pub(crate) fn observations<I: ryo_language::Instruments>(
+    adapter: &impl SyntaxOutboundPort<I>,
+    kit: I,
+    source_kind: PythonSourceKind,
+    source: &str,
+) -> (Vec<(Kind, String)>, usize) {
+    use ryo_language::TreeText as _;
+    let mut diagnostics = 0;
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(kit));
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT);
     let mut file_writer = writer(&mut tree, kind_count);
     let buffers = WalkBuffers::default();
     let mut collected = Vec::new();
-    let mut consume = |walked: Walked<'_, '_, '_, crate::fixtures::contract::QuietKit>,
-                       hosts: &mut Vec<Position>| match walked {
+    let mut consume = |walked: Walked<'_, '_, '_, I>, hosts: &mut Vec<Position>| match walked {
         Walked::Strings(_) => hosts.clear(),
         Walked::Whole(written, _walked_tree) => {
             let finalized = finished(written);
+            diagnostics = usize::from(finalized.syntax_error_count());
             let total = usize::from(finalized.element_count());
             for index in 0..total {
                 let pos = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
@@ -69,18 +85,18 @@ pub(crate) fn elements_of(
     let _returned = adapter.read(
         SyntaxSource(source.as_bytes()),
         WalkOptions {
-            source_kind: PythonSourceKind::Python,
+            source_kind,
             emit_fields: FieldRequest::Wanted,
         },
         &mut file_writer,
         buffers,
         &mut consume,
     );
-    collected
+    (collected, diagnostics)
 }
 
-/// Runs the shared `SyntaxPort` contract rows on `adapter`.
-pub(crate) fn check(adapter: &impl SyntaxPort<crate::fixtures::contract::QuietKit>) {
+/// Runs the shared `SyntaxOutboundPort` contract rows on `adapter`.
+pub(crate) fn check(adapter: &impl SyntaxOutboundPort<crate::fixtures::contract::QuietKit>) {
     run(CASES, Word::Succeeds, |source| {
         let elements = elements_of(adapter, source);
         let ok = if source.is_empty() {

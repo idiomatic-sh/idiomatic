@@ -1,6 +1,6 @@
-//! Shared contract rows every `SyntaxPort` implementation (real adapter and fake) must pass.
+//! Shared contract rows every `SyntaxOutboundPort` implementation (real adapter and fake) must pass.
 
-use super::super::interface::SyntaxPort;
+use super::super::interface::SyntaxOutboundPort;
 use super::super::types::{FlowInput, FlowScope, SyntaxSource, WalkBuffers};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
@@ -20,7 +20,7 @@ type Value = bool;
 /// Failure type (infallible for contract rows).
 type Failure = ();
 
-/// Shared contract rows run against every `SyntaxPort` implementation.
+/// Shared contract rows run against every `SyntaxOutboundPort` implementation.
 pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("an_empty_file_writes_at_least_its_root"),
@@ -40,7 +40,7 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 #[must_use = "caller asserts on the elements produced by the syntax adapter"]
 pub(crate) fn elements_of<S>(adapter: &S, source: &str) -> Vec<(Kind, String)>
 where
-    S: SyntaxPort<crate::fixtures::contract::QuietKit>,
+    S: SyntaxOutboundPort<crate::fixtures::contract::QuietKit>,
 {
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
         crate::fixtures::contract::QuietKit,
@@ -75,10 +75,10 @@ where
     collected
 }
 
-/// Runs the shared `SyntaxPort` contract rows on `adapter`.
+/// Runs the shared `SyntaxOutboundPort` contract rows on `adapter`.
 pub(crate) fn check<S>(adapter: &S)
 where
-    S: SyntaxPort<crate::fixtures::contract::QuietKit>,
+    S: SyntaxOutboundPort<crate::fixtures::contract::QuietKit>,
 {
     let words = adapter.source_words();
     let SourceWords::Declared { identifier, .. } = words else {

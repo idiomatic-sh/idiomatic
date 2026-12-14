@@ -1,16 +1,16 @@
 //! Parse native source, report frontend diagnostics, and schedule embedded expression writing.
 
 use crate::domain::node::types::WalkBuffers;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::{SyntaxSource, WalkOptions};
 use crate::settings::Settings;
 use ryo_language::{FileTreeWriter, Position};
 
 /// The `ruff_python_parser` syntax adapter.
 #[derive(Debug)]
-pub(crate) struct SyntaxRuffPythonParserAdapter<I, N> {
+pub(super) struct SyntaxRuffPythonParserAdapter<I, N> {
     /// All native passes share one configured measuring kit.
-    pub(super) passes: super::types::RuffPasses<I, N>,
+    passes: super::types::RuffPasses<I, N>,
 }
 
 impl<
@@ -19,14 +19,12 @@ impl<
 > SyntaxRuffPythonParserAdapter<I, N>
 {
     /// Binds the native passes to the provider's settings and measuring kit.
-    pub(crate) const fn new(settings: Settings, instruments: I, node_fields: N) -> Self {
+    pub(super) const fn new(settings: Settings, instruments: I, node_fields: N) -> Self {
         Self {
             passes: super::types::RuffPasses {
                 node_fields,
                 instruments,
                 settings,
-                #[cfg(test)]
-                file_parses: std::sync::atomic::AtomicUsize::new(0),
             },
         }
     }
@@ -35,7 +33,7 @@ impl<
 impl<
     I: ryo_language::Instruments,
     N: crate::domain::node_fields::interface::NodeFields + Send + Sync,
-> SyntaxPort<I> for SyntaxRuffPythonParserAdapter<I, N>
+> SyntaxOutboundPort<I> for SyntaxRuffPythonParserAdapter<I, N>
 {
     fn read(
         &self,
