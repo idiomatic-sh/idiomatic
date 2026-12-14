@@ -6,8 +6,8 @@ use crate::domain::node::types::SyntaxFile;
 use crate::domain::nodes::types::Category;
 use ryo_language::Position;
 
-/// The `semantic_syntax` concept interface.
-pub(crate) trait SemanticSyntax {
+/// Stream the requested facts in syntax order.
+pub(crate) trait SemanticSyntaxServicePort {
     /// The typing form a qualified name names: a generic constructor, one of the forms of `typing` that read some of their
     /// operands as types, or neither.
     #[must_use = "returns a value that should be used by the caller"]
@@ -22,10 +22,7 @@ pub(crate) trait SemanticSyntax {
         form: TypingForm,
         category: impl FnMut(Position) -> Category,
     ) -> TypeContext;
-}
 
-/// Stream the requested facts in syntax order.
-pub(crate) trait SemanticSyntaxServicePort {
     /// Emit the complete result of one file request.
     fn embedded_rows(
         &self,

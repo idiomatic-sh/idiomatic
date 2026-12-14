@@ -1,10 +1,10 @@
 //! The `literal_expression_parsing` service's cases: the name of each outcome.
 
-use super::interface::LiteralExpressionParsing as _;
 use super::interface::LiteralExpressionParsingServicePort;
-use super::service::LiteralExpressionParsingService;
+use super::service::outcome_name;
 use super::types::LiteralParseOutcome;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contracts::Projected;
 
 /// Nothing is given.
 type Input = ();
@@ -28,19 +28,69 @@ fn subject((): Input) -> &'static str {
         LiteralParseOutcome::Unavailable,
     ]
     .into_iter()
-    .map(|each| <&str>::from(LiteralExpressionParsingService.outcome_name(each)))
+    .map(|each| <&str>::from(outcome_name(each)))
     .collect();
     Box::leak(names.join("|").into_boxed_str())
 }
 
+/// A module and expression statement precede the string, then its token follows.
+fn expected_projection() -> Projected<ryo_language::LiteralExpressionParseRow> {
+    use crate::fixtures::contracts::{node, symbol};
+    use ryo_language::{ByteSpan, FileId, Offset};
+    let occurrence = node(2);
+    let span = ByteSpan {
+        start: Offset::from(0),
+        end: Offset::from(4),
+    };
+    let file_id = FileId::from(0);
+    let mut vocabulary = crate::fixtures::contracts::projection_words();
+    Projected {
+        rows: vec![ryo_language::LiteralExpressionParseRow {
+            id: occurrence,
+            dialect: symbol(&mut vocabulary, "python-string-annotation"),
+            outcome: symbol(&mut vocabulary, "malformed"),
+            file: file_id,
+            span,
+        }],
+        partial: 0,
+    }
+}
+
 /// Check the worker projection on a single string expression.
 fn check(service: &impl LiteralExpressionParsingServicePort) {
+    use crate::fixtures::syntax_files::{SyntaxFixture, literal_id};
+    let expected = expected_projection();
+    let source = "'%s'\n";
+    let parsed = ruff_python_parser::parse_unchecked(
+        source,
+        ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
+    );
+    let fixture = SyntaxFixture::new(source, parsed.syntax());
+    let file = fixture.file();
+    let id = literal_id(&file);
+
+    let mut words = crate::fixtures::contracts::projection_words();
+    let mut memo = crate::domain::model_names::types::FixedWords::default();
+
+    let answers = std::iter::once(super::types::LiteralAnswer {
+        id,
+        outcome: LiteralParseOutcome::Malformed,
+    });
+    let mut emitted = Projected::default();
+    assert_ne!(emitted, expected);
+    service.parse_rows(&file, answers, &mut words, &mut memo, &mut emitted);
+    assert_eq!(emitted, expected);
+    check_boundaries(service);
+}
+
+/// Keep the original boundary checks alongside the complete row comparison.
+fn check_boundaries(service: &impl LiteralExpressionParsingServicePort) {
     crate::fixtures::syntax_files::with_file("'value'\n", &mut |file| {
         let mut words = crate::fixtures::contracts::projection_words();
         let mut memo = crate::domain::model_names::types::FixedWords::default();
         let id = crate::fixtures::syntax_files::literal_id(file);
 
-        let mut rows = crate::fixtures::contracts::Projected::default();
+        let mut rows = Projected::default();
         let answers = [super::types::LiteralAnswer {
             id,
             outcome: LiteralParseOutcome::Parsed,

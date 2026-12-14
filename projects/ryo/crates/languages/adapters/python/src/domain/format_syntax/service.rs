@@ -6,7 +6,7 @@ use super::constants::{
     PERCENT_UNAVAILABLE, PERCENT_UNKNOWN_INPUT, POSITIONAL, STAR_QUANTITY,
     UNMATCHED_KEY_PARENTHESES, UNSUPPORTED_FORMAT_CHARACTER, WIDTH_OR_PRECISION_TOO_LARGE,
 };
-use super::interface::FormatSyntax;
+
 use super::types::{
     DynamicInput, ErrorParts, FormatArgument, FormatParseResult, FormatQuantityMode,
     PercentOutcome, Summarized,
@@ -19,107 +19,109 @@ use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::SyntaxFile;
 
-/// The `format_syntax` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct FormatSyntaxService;
+/// Returns the parse summary and its stable outcome label.
+pub(crate) fn summary_of(result: Option<&FormatParseResult>, unknown: DynamicInput) -> Summarized {
+    let summarized = |summary, outcome| Summarized {
+        summary,
+        outcome: ryo_language::NameText::from(outcome),
+    };
+    match result {
+        Some(FormatParseResult::Parsed(parsed)) => summarized(parsed.summary, PERCENT_PARSED),
+        Some(FormatParseResult::Malformed(_)) => {
+            summarized(FormatSummary::default(), PERCENT_MALFORMED)
+        }
+        None if unknown == DynamicInput::Observed => {
+            summarized(FormatSummary::default(), PERCENT_UNKNOWN_INPUT)
+        }
+        Some(FormatParseResult::Unavailable) | None => {
+            summarized(FormatSummary::default(), PERCENT_UNAVAILABLE)
+        }
+    }
+}
 
-impl FormatSyntax for FormatSyntaxService {
-    fn summary_of(&self, result: Option<&FormatParseResult>, unknown: DynamicInput) -> Summarized {
-        let summarized = |summary, outcome| Summarized {
-            summary,
-            outcome: ryo_language::NameText::from(outcome),
+/// Returns the error category, character and scalar index, or empty defaults.
+pub(crate) fn error_parts(result: Option<&FormatParseResult>) -> ErrorParts {
+    let Some(FormatParseResult::Malformed(error)) = result else {
+        return ErrorParts {
+            category: ryo_language::NameText::from(NO_ERROR_CATEGORY),
+            character: None,
+            index: ryo_language::Integer::from(0),
         };
-        match result {
-            Some(FormatParseResult::Parsed(parsed)) => summarized(parsed.summary, PERCENT_PARSED),
-            Some(FormatParseResult::Malformed(_)) => {
-                summarized(FormatSummary::default(), PERCENT_MALFORMED)
-            }
-            None if unknown == DynamicInput::Observed => {
-                summarized(FormatSummary::default(), PERCENT_UNKNOWN_INPUT)
-            }
-            Some(FormatParseResult::Unavailable) | None => {
-                summarized(FormatSummary::default(), PERCENT_UNAVAILABLE)
-            }
-        }
+    };
+    let category = match error.kind {
+        FormatErrorKind::UnmatchedKeyParentheses => UNMATCHED_KEY_PARENTHESES,
+        FormatErrorKind::IncompleteFormat => INCOMPLETE_FORMAT,
+        FormatErrorKind::UnsupportedFormatCharacter => UNSUPPORTED_FORMAT_CHARACTER,
+        FormatErrorKind::WidthOrPrecisionTooLarge => WIDTH_OR_PRECISION_TOO_LARGE,
+    };
+    ErrorParts {
+        category: ryo_language::NameText::from(category),
+        character: error.character,
+        index: ryo_language::Integer::from(i64::try_from(error.index.0).unwrap_or(i64::MAX)),
     }
+}
 
-    fn error_parts(&self, result: Option<&FormatParseResult>) -> ErrorParts {
-        let Some(FormatParseResult::Malformed(error)) = result else {
-            return ErrorParts {
-                category: ryo_language::NameText::from(NO_ERROR_CATEGORY),
-                character: None,
-                index: ryo_language::Integer::from(0),
-            };
-        };
-        let category = match error.kind {
-            FormatErrorKind::UnmatchedKeyParentheses => UNMATCHED_KEY_PARENTHESES,
-            FormatErrorKind::IncompleteFormat => INCOMPLETE_FORMAT,
-            FormatErrorKind::UnsupportedFormatCharacter => UNSUPPORTED_FORMAT_CHARACTER,
-            FormatErrorKind::WidthOrPrecisionTooLarge => WIDTH_OR_PRECISION_TOO_LARGE,
-        };
-        ErrorParts {
-            category: ryo_language::NameText::from(category),
-            character: error.character,
-            index: ryo_language::Integer::from(i64::try_from(error.index.0).unwrap_or(i64::MAX)),
-        }
+/// Converts a format property to the relation's typed flag.
+pub(crate) fn property_flag(property: FormatProperty) -> ryo_language::Flag {
+    if bool::from(property) {
+        ryo_language::Flag::Raised
+    } else {
+        ryo_language::Flag::Lowered
     }
+}
 
-    fn property_flag(&self, property: FormatProperty) -> ryo_language::Flag {
-        if bool::from(property) {
-            ryo_language::Flag::Raised
-        } else {
-            ryo_language::Flag::Lowered
-        }
-    }
+/// Names how a field obtains its width or precision.
+pub(crate) fn quantity_mode(value: FormatQuantityMode) -> ryo_language::NameText<'static> {
+    ryo_language::NameText::from(match value {
+        FormatQuantityMode::None => NO_QUANTITY,
+        FormatQuantityMode::Fixed => FIXED_QUANTITY,
+        FormatQuantityMode::Star => STAR_QUANTITY,
+        FormatQuantityMode::Dot => DOT_QUANTITY,
+    })
+}
 
-    fn quantity_mode(&self, value: FormatQuantityMode) -> ryo_language::NameText<'static> {
-        ryo_language::NameText::from(match value {
-            FormatQuantityMode::None => NO_QUANTITY,
-            FormatQuantityMode::Fixed => FIXED_QUANTITY,
-            FormatQuantityMode::Star => STAR_QUANTITY,
-            FormatQuantityMode::Dot => DOT_QUANTITY,
-        })
-    }
+/// Names how a field selects its argument.
+pub(crate) fn argument_kind(argument: &FormatArgument) -> ryo_language::NameText<'static> {
+    ryo_language::NameText::from(match argument {
+        FormatArgument::Positional => POSITIONAL,
+        FormatArgument::Mapping(_) => MAPPING,
+    })
+}
 
-    fn argument_kind(&self, argument: &FormatArgument) -> ryo_language::NameText<'static> {
-        ryo_language::NameText::from(match argument {
-            FormatArgument::Positional => POSITIONAL,
-            FormatArgument::Mapping(_) => MAPPING,
-        })
-    }
+/// Returns the mapping key a field selects, or none.
+pub(crate) fn mapping_key(argument: &FormatArgument) -> ryo_language::NameText<'_> {
+    ryo_language::NameText::from(match argument {
+        FormatArgument::Positional => NO_KEY,
+        FormatArgument::Mapping(key) => key.0.as_str(),
+    })
+}
 
-    fn mapping_key<'a>(&self, argument: &'a FormatArgument) -> ryo_language::NameText<'a> {
-        ryo_language::NameText::from(match argument {
-            FormatArgument::Positional => NO_KEY,
-            FormatArgument::Mapping(key) => key.0.as_str(),
-        })
+/// Retain one recognized grammar flag; false leaves the cursor at the next grammar component.
+pub(crate) fn insert_flag(flags: &mut FormatFlags, character: FormatCharacter) -> FlagRecognition {
+    match character.0 {
+        ' ' => flags.space_sign = FormatProperty::Present,
+        '#' => flags.alternate_form = FormatProperty::Present,
+        '+' => flags.sign = FormatProperty::Present,
+        '-' => flags.left_adjust = FormatProperty::Present,
+        '0' => flags.zero_pad = FormatProperty::Present,
+        _ => return FlagRecognition::Other,
     }
+    FlagRecognition::Consumed
+}
 
-    fn insert_flag(&self, flags: &mut FormatFlags, character: FormatCharacter) -> FlagRecognition {
-        match character.0 {
-            ' ' => flags.space_sign = FormatProperty::Present,
-            '#' => flags.alternate_form = FormatProperty::Present,
-            '+' => flags.sign = FormatProperty::Present,
-            '-' => flags.left_adjust = FormatProperty::Present,
-            '0' => flags.zero_pad = FormatProperty::Present,
-            _ => return FlagRecognition::Other,
-        }
-        FlagRecognition::Consumed
-    }
-
-    fn flag_text(&self, flags: FormatFlags) -> FlagSpelling {
-        let index = usize::from(flags.space_sign)
-            | (usize::from(flags.alternate_form) << 1_i32)
-            | (usize::from(flags.sign) << 2_i32)
-            | (usize::from(flags.left_adjust) << 3_i32)
-            | (usize::from(flags.zero_pad) << 4_i32);
-        FlagSpelling(
-            super::constants::FLAG_SPELLINGS
-                .get(index)
-                .copied()
-                .unwrap_or_default(),
-        )
-    }
+/// Unique flag characters in ASCII order, with no allocation or semantic simplification.
+pub(crate) fn flag_text(flags: FormatFlags) -> FlagSpelling {
+    let index = usize::from(flags.space_sign)
+        | (usize::from(flags.alternate_form) << 1_i32)
+        | (usize::from(flags.sign) << 2_i32)
+        | (usize::from(flags.left_adjust) << 3_i32)
+        | (usize::from(flags.zero_pad) << 4_i32);
+    FlagSpelling(
+        super::constants::FLAG_SPELLINGS
+            .get(index)
+            .copied()
+            .unwrap_or_default(),
+    )
 }
 
 impl std::ops::AddAssign<usize> for super::types::PositionalConsumption {
@@ -140,15 +142,22 @@ fn read_whole(
 }
 
 /// Write rows with the syntax reader and recorder selected for this worker.
-pub(super) struct PercentWriter<I, N> {
+pub(super) struct FormatSyntaxService<I, N> {
     /// Worker recorder.
-    pub(super) instruments: I,
+    instruments: I,
     /// Syntax reader selected at composition.
-    pub(super) nodes: N,
+    nodes: N,
 }
 
-impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::FormatSyntaxServicePort
-    for PercentWriter<I, N>
+impl<I: ryo_language::Instruments, N: NodeServicePort> FormatSyntaxService<I, N> {
+    /// Bind the node reader and recorder for this worker.
+    pub(super) const fn new(nodes: N, instruments: I) -> Self {
+        Self { instruments, nodes }
+    }
+}
+
+impl<I: ryo_language::Instruments, N: NodeServicePort + Send + Sync + 'static>
+    super::interface::FormatSyntaxServicePort for FormatSyntaxService<I, N>
 {
     type Nodes = N;
 
@@ -170,9 +179,8 @@ impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::FormatS
         let mut whole = read_whole(syntax);
         for PercentOutcome { id, parsed } in outcomes {
             let parsed = parsed.as_ref();
-            let summary =
-                FormatSyntaxService.summary_of(parsed, DynamicInput::from(parsed.is_none()));
-            let error = FormatSyntaxService.error_parts(parsed);
+            let summary = summary_of(parsed, DynamicInput::from(parsed.is_none()));
+            let error = error_parts(parsed);
             let mut buffer = [0_u8; 4];
             let character = match error.character {
                 Some(character) => &*character.0.encode_utf8(&mut buffer),
@@ -202,10 +210,9 @@ impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::FormatS
                 positional_consumption: ryo_language::Integer::from(
                     i64::try_from(summary.summary.positional_consumption.0).unwrap_or(i64::MAX),
                 ),
-                mapping_present: FormatSyntaxService.property_flag(summary.summary.mapping_present),
-                dynamic_width: FormatSyntaxService.property_flag(summary.summary.dynamic_width),
-                dynamic_precision: FormatSyntaxService
-                    .property_flag(summary.summary.dynamic_precision),
+                mapping_present: property_flag(summary.summary.mapping_present),
+                dynamic_width: property_flag(summary.summary.dynamic_width),
+                dynamic_precision: property_flag(summary.summary.dynamic_precision),
                 file: syntax.file,
                 span: self.nodes.span_at(syntax, id),
             });
@@ -253,23 +260,21 @@ impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::FormatS
                     argument_kind: ModelNamesService.fixed_word(
                         words,
                         memo,
-                        FormatSyntaxService.argument_kind(&field.argument),
+                        argument_kind(&field.argument),
                     ),
-                    mapping_key: self
-                        .nodes
-                        .word(words, FormatSyntaxService.mapping_key(&field.argument)),
+                    mapping_key: self.nodes.word(words, mapping_key(&field.argument)),
                     conversion: self
                         .nodes
                         .word(words, ryo_language::NameText::from(conversion)),
                     width_mode: ModelNamesService.fixed_word(
                         words,
                         memo,
-                        FormatSyntaxService.quantity_mode(field.width),
+                        quantity_mode(field.width),
                     ),
                     precision_mode: ModelNamesService.fixed_word(
                         words,
                         memo,
-                        FormatSyntaxService.quantity_mode(field.precision),
+                        quantity_mode(field.precision),
                     ),
                     file: syntax.file,
                     span: self.nodes.span_at(syntax, id),

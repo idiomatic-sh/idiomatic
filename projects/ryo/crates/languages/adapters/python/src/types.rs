@@ -75,9 +75,6 @@ pub(crate) trait SemanticProvider<I: ryo_language::Instruments> {
     type Builder: crate::domain::model_view::interface::BuildModel<Instruments = I>;
 }
 
-/// Syntax coordinates selected for all projections of this worker.
-pub(crate) type WorkerNodes<I> = <PythonSemantics as SemanticProvider<I>>::Nodes;
-
 /// Python provider's linked pass selection.
 pub(crate) struct PythonSemantics;
 

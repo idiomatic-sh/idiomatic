@@ -1,7 +1,6 @@
 //! Static raw-token reader binding; ordinary decoded format demand remains independent.
 
-use crate::domain::format_syntax::interface::FormatSyntax as _;
-use crate::domain::format_syntax::service::FormatSyntaxService;
+use crate::domain::format_syntax::service::{error_parts, property_flag, summary_of};
 use crate::domain::literal_facts::interface::WriteLiteralFacts;
 use crate::domain::raw_format::interface::RawFormatServicePort;
 
@@ -9,8 +8,7 @@ use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::node::interface::NodeServicePort;
 
-use crate::domain::raw_format::interface::{RawFormat as _, SegmentStream};
-use crate::domain::raw_format::service::RawFormatService;
+use crate::domain::raw_format::service::{body, segments_whole, source_whole};
 use crate::domain::raw_format::types::RawSegments;
 use crate::domain::relations::types::PythonFile;
 
@@ -75,12 +73,10 @@ where
                 ryo_language::TokenText::Decoded(text) => text,
                 ryo_language::TokenText::AsWritten => self.nodes.written(file, *token),
             };
-            RawFormatService
-                .body(RawFormatToken(<&str>::from(spelling)))
-                .map(|raw| {
-                    self.port
-                        .parse(FormatInput(raw.0), FormatDialect::PercentString)
-                })
+            body(RawFormatToken(<&str>::from(spelling))).map(|raw| {
+                self.port
+                    .parse(FormatInput(raw.0), FormatDialect::PercentString)
+            })
         }));
     }
 
@@ -98,9 +94,8 @@ where
         }
         self.raw_segments(syntax, node, read.tokens, read.parses);
         for (ordinal, (token, parsed)) in read.tokens.iter().zip(read.parses.iter()).enumerate() {
-            let summary =
-                FormatSyntaxService.summary_of(parsed.as_ref(), DynamicInput::NotObserved);
-            let errors = FormatSyntaxService.error_parts(parsed.as_ref());
+            let summary = summary_of(parsed.as_ref(), DynamicInput::NotObserved);
+            let errors = error_parts(parsed.as_ref());
             let mut buffer = [0_u8; 4];
             let character = match errors.character {
                 Some(character) => &*character.0.encode_utf8(&mut buffer),
@@ -126,15 +121,14 @@ where
                 positional_consumption: ryo_language::Integer::from(
                     i64::try_from(summary.summary.positional_consumption.0).unwrap_or(i64::MAX),
                 ),
-                mapping_present: FormatSyntaxService.property_flag(summary.summary.mapping_present),
-                dynamic_width: FormatSyntaxService.property_flag(summary.summary.dynamic_width),
-                dynamic_precision: FormatSyntaxService
-                    .property_flag(summary.summary.dynamic_precision),
+                mapping_present: property_flag(summary.summary.mapping_present),
+                dynamic_width: property_flag(summary.summary.dynamic_width),
+                dynamic_precision: property_flag(summary.summary.dynamic_precision),
                 file: syntax.file,
                 span: self.nodes.span_at(syntax, *token),
             });
         }
-        RawFormatService.segments_whole(read.parses)
+        segments_whole(read.parses)
     }
 
     /// Fills `raw-format-segment`, supporting keyed fills by `RawFormatSegmentColumn::Id`.
@@ -151,7 +145,7 @@ where
         rows: &mut impl Rows<RawFormatSegmentRow>,
     ) -> Fill {
         let syntax = file.syntax;
-        let mut whole = RawFormatService.source_whole(&syntax);
+        let mut whole = source_whole(&syntax);
         if let Demand::Key { column, key } = demand {
             let key_pos =
                 <ryo_language::RawFormatSegment as ryo_language::RelationsItem>::columns()
@@ -211,40 +205,6 @@ where
     }
 }
 
-/// Each step borrows the buffers until the consumer requests the next literal.
-struct RawStrings<'a, 'f, F, N, I, G, T> {
-    /// Parser chosen when the provider was assembled.
-    reader: RawFormatReader<'a, F, G, T>,
-    /// Walked source whose token spellings the parser receives.
-    syntax: &'a SyntaxFile<'f, I>,
-    /// Unconsumed constants in semantic order.
-    nodes: N,
-    /// Scratch storage for the current literal.
-    tokens: &'a mut Vec<ryo_language::Position>,
-    /// Grammar answers in the same order as the tokens.
-    parses: &'a mut Vec<Option<FormatParseResult>>,
-}
-
-impl<'f, F, N, I: ryo_language::Instruments, G: NodeServicePort, T: WriteLiteralFacts> SegmentStream
-    for RawStrings<'_, 'f, F, N, I, G, T>
-where
-    F: FormatSyntaxPort,
-    N: Iterator<Item = Numbered<'f>>,
-{
-    fn next_segments(&mut self) -> Option<RawSegments<'_>> {
-        let Numbered { id, node } = self
-            .nodes
-            .find(|item| matches!(item.node, AnyNodeRef::ExprStringLiteral(_)))?;
-        self.reader
-            .raw_segments(self.syntax, node, self.tokens, self.parses);
-        Some(RawSegments {
-            id,
-            tokens: self.tokens,
-            parses: self.parses,
-        })
-    }
-}
-
 /// Link the grammar and field projection to the worker that requested raw fields.
 pub(crate) struct RawFieldReader<'p, F, W, G, T> {
     /// Selected syntax reader.
@@ -278,21 +238,25 @@ where
         let syntax = file.syntax;
         file.buffers.positions.clear();
         file.buffers.format_parses.clear();
-        let strings = RawStrings {
-            reader: RawFormatReader {
-                port: self.port,
-                nodes: self.nodes,
-                literals: self.literals,
-            },
-            syntax: &syntax,
-            nodes: self
-                .nodes
-                .semantic_nodes_of_kind(&syntax, Kind::Node(Node::Constant)),
-            tokens: &mut file.buffers.positions,
-            parses: &mut file.buffers.format_parses,
+        let reader = RawFormatReader {
+            port: self.port,
+            nodes: self.nodes,
+            literals: self.literals,
         };
+        let mut nodes = self
+            .nodes
+            .semantic_nodes_of_kind(&syntax, Kind::Node(Node::Constant));
         self.writer.field_rows(
-            strings,
+            RawSegments {
+                tokens: &mut file.buffers.positions,
+                parses: &mut file.buffers.format_parses,
+            },
+            |segments| {
+                let Numbered { id, node } =
+                    nodes.find(|item| matches!(item.node, AnyNodeRef::ExprStringLiteral(_)))?;
+                reader.raw_segments(&syntax, node, segments.tokens, segments.parses);
+                Some(id)
+            },
             &syntax,
             words,
             &mut file.model.words.get_mut().fixed,

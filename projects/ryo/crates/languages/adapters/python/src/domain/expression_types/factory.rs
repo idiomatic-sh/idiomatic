@@ -8,5 +8,5 @@ pub(crate) fn new(
     nodes: impl NodeServicePort + Send + Sync + 'static,
     instruments: impl ryo_language::Instruments,
 ) -> impl ExpressionTypesServicePort + Send + Sync + 'static {
-    super::service::ExpressionTypeWriter { instruments, nodes }
+    super::service::ExpressionTypesService::new(nodes, instruments)
 }

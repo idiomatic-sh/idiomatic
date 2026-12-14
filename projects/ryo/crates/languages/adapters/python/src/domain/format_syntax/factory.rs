@@ -7,9 +7,9 @@ use crate::domain::node::interface::NodeServicePort;
 pub(crate) fn new<N>(
     nodes: N,
     instruments: impl ryo_language::Instruments,
-) -> impl FormatSyntaxServicePort<Nodes = N> + Send + Sync + 'static
+) -> impl FormatSyntaxServicePort<Nodes = N>
 where
     N: NodeServicePort + Send + Sync + 'static,
 {
-    super::service::PercentWriter { instruments, nodes }
+    super::service::FormatSyntaxService::new(nodes, instruments)
 }

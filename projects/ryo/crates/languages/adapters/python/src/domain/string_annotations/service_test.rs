@@ -75,7 +75,10 @@ fn subject(asked: Input) -> &'static str {
             crate::factory::model_builder(crate::fixtures::contract::QuietKit),
             crate::domain::model_lexical::service::ModelLexicalService,
             crate::factory::lexical_facts(NodeService, crate::fixtures::contract::QuietKit),
-            crate::domain::semantic_syntax::service::SemanticSyntaxService,
+            crate::domain::semantic_syntax::factory::new(
+                NodeService,
+                crate::fixtures::contract::QuietKit,
+            ),
             crate::fixtures::contract::QuietKit,
         );
         annotations.form_imports(file.tree, &aliases, &mut imports);
@@ -163,7 +166,7 @@ fn succeeds() {
         crate::factory::model_builder(QuietKit),
         crate::domain::model_lexical::service::ModelLexicalService,
         crate::factory::lexical_facts(NodeService, QuietKit),
-        crate::domain::semantic_syntax::service::SemanticSyntaxService,
+        crate::domain::semantic_syntax::factory::new(NodeService, QuietKit),
         QuietKit,
     ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));

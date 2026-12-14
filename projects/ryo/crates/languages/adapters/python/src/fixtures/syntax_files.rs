@@ -72,45 +72,81 @@ pub(crate) fn with_file<F>(source: &str, read: &mut F)
 where
     F: FnMut(&SyntaxFile<'_, crate::fixtures::contract::QuietKit>),
 {
-    let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-        crate::fixtures::contract::QuietKit,
-    ));
-    let mut scratch = crate::inbound::use_cases::walk::use_case::PythonWalkScratch::default();
-    let walk = super::contracts::walk();
-    let walked = super::walking::walked(
-        &walk,
-        "module.py",
-        source.as_bytes(),
-        &mut table,
-        &mut scratch,
-    );
-    assert!(walked.is_ok(), "the source is walked");
     let parsed = ruff_python_parser::parse_unchecked(
         source,
         ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
     );
-    let mut nodes = Vec::new();
-    let mut numbering = Numbering(&mut nodes);
-    numbering.visit_mod(parsed.syntax());
-    let (parents, ends) = outline(&table);
-    read(&SyntaxFile {
-        table: &table,
-        nodes: &nodes,
-        tree: TypedTree {
-            segments: &[],
-            parents: &parents,
-            ends: &ends,
-            nodes: &nodes,
-            annotations: BindingAnnotationTiming::Immediate,
-            declarations: crate::domain::model::types::AnnotatedDeclarations::Unbound,
-        },
-        text: NameText::from(source),
-        file: FileId::from(0_u32),
-        completeness: Wholeness {
-            syntax: SyntaxCompleteness::Complete,
-            lexical: SyntaxCompleteness::Complete,
-        },
-    });
+    let walked = SyntaxFixture::new(source, parsed.syntax());
+    read(&walked.file());
+}
+
+/// Walked storage that keeps syntax borrowed throughout a contract check.
+pub(crate) struct SyntaxFixture<'a> {
+    source: &'a str,
+    table: FileTree<crate::fixtures::contract::QuietKit>,
+    nodes: Vec<AnyNodeRef<'a>>,
+    parents: Vec<Position>,
+    ends: Vec<Position>,
+}
+
+impl<'a> SyntaxFixture<'a> {
+    /// Number the typed nodes in the same order as the production walk.
+    pub(crate) fn new(source: &'a str, syntax: &'a ruff_python_ast::Mod) -> Self {
+        let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+            crate::fixtures::contract::QuietKit,
+        ));
+        let mut scratch = crate::inbound::use_cases::walk::use_case::PythonWalkScratch::default();
+        let walk = super::contracts::walk();
+        let walked = super::walking::walked(
+            &walk,
+            "module.py",
+            source.as_bytes(),
+            &mut table,
+            &mut scratch,
+        );
+        assert!(walked.is_ok(), "the source is walked");
+        let mut nodes = Vec::new();
+        let mut numbering = Numbering(&mut nodes);
+        numbering.visit_mod(syntax);
+        let (parents, ends) = outline(&table);
+
+        Self {
+            source,
+            table,
+            nodes,
+            parents,
+            ends,
+        }
+    }
+
+    /// Lend the complete tree to a single projection.
+    pub(crate) fn file(&self) -> SyntaxFile<'_, crate::fixtures::contract::QuietKit> {
+        let Self {
+            source,
+            table,
+            nodes,
+            parents,
+            ends,
+        } = self;
+        SyntaxFile {
+            table,
+            nodes,
+            tree: TypedTree {
+                segments: &[],
+                parents,
+                ends,
+                nodes,
+                annotations: BindingAnnotationTiming::Immediate,
+                declarations: crate::domain::model::types::AnnotatedDeclarations::Unbound,
+            },
+            text: NameText::from(*source),
+            file: FileId::from(0_u32),
+            completeness: Wholeness {
+                syntax: SyntaxCompleteness::Complete,
+                lexical: SyntaxCompleteness::Complete,
+            },
+        }
+    }
 }
 
 /// Return the first string literal in the numbered source.

@@ -3,6 +3,7 @@
 use super::contract::QuietKit;
 use crate::domain::format_syntax::interface::FormatSyntaxServicePort;
 use crate::domain::literal_expression_parsing::interface::LiteralExpressionParsingServicePort;
+use crate::domain::node::service::NodeService;
 use crate::domain::raw_format::interface::RawFormatServicePort;
 use crate::inbound::use_cases::walk::use_case::{WalkPorts, WalkProviderService};
 use crate::outbound::brace_format::interface::BraceFormatPort;
@@ -11,7 +12,6 @@ use crate::outbound::literal_expression::interface::LiteralExpressionPort;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::settings::Settings;
-use crate::types::WorkerNodes;
 use ryo_language::ProjectInputsServicePort as _;
 use ryo_language::project::interface::{PerFileProject, ProjectUseCase};
 
@@ -56,14 +56,14 @@ pub(crate) fn walk() -> FixtureWalk<
     + Sync
     + 'static,
     impl crate::inbound::use_cases::walk::readers::fills::interface::FillsServicePort<QuietKit>,
-    impl FormatSyntaxServicePort<Nodes = WorkerNodes<QuietKit>> + Send + Sync + 'static,
-    impl RawFormatServicePort<Nodes = WorkerNodes<QuietKit>> + Send + Sync + 'static,
-    impl LiteralExpressionParsingServicePort<Nodes = WorkerNodes<QuietKit>> + Send + Sync + 'static,
+    impl FormatSyntaxServicePort<Nodes = NodeService>,
+    impl RawFormatServicePort<Nodes = NodeService>,
+    impl LiteralExpressionParsingServicePort<Nodes = NodeService>,
 > {
     WalkProviderService::new(crate::factory::worker_ports(
         QuietKit,
         crate::domain::language::factory::new(QuietKit),
-        crate::domain::node::service::NodeService,
+        NodeService,
         Settings::default(),
     ))
 }
@@ -86,7 +86,7 @@ pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkProvide
     crate::inbound::use_cases::walk::factory::new(crate::factory::worker_ports(
         QuietKit,
         SelectedFile,
-        crate::domain::node::service::NodeService,
+        NodeService,
         Settings::default(),
     ))
 }
@@ -125,7 +125,7 @@ pub(crate) fn lookup()
     crate::domain::lookup_path::factory::new(
         crate::domain::model_lexical::service::ModelLexicalService,
         crate::domain::model_names::service::ModelNamesService,
-        crate::factory::lexical_facts(crate::domain::node::service::NodeService, QuietKit),
+        crate::factory::lexical_facts(NodeService, QuietKit),
         crate::domain::model_declarations::service::ModelDeclarationsService,
         crate::domain::model_definitions::service::ModelDefinitionsService,
         QuietKit,
@@ -187,6 +187,7 @@ observe!(LookupScopeRow, scope);
 observe!(ImplicitSymbolRow, scope);
 
 /// Record a projection's output and whether it reported missing rows.
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Projected<T> {
     /// Rows in emission order.
     pub(crate) rows: Vec<T>,
@@ -250,4 +251,37 @@ pub(crate) fn projection_point<Item>(
             .expect("one nested writer on the worker")
     });
     assert!(count > 0, "{name} must exercise row projection");
+}
+
+/// Encode independently specified vocabulary in the fixture dictionary.
+pub(crate) fn symbol(
+    words: &mut ryo_language::Dictionary<QuietKit>,
+    text: &str,
+) -> ryo_language::Symbol {
+    use ryo_language::Intern as _;
+    ryo_language::Symbol::from(u32::from(
+        words.intern(ryo_language::TextBytes::from(text.as_bytes())),
+    ))
+}
+
+/// The one plain positional conversion in a percent-s fixture.
+pub(crate) fn positional_string() -> crate::domain::format_syntax::types::FormatParseResult {
+    use crate::domain::format_syntax::types::{
+        FormatArgument, FormatCharacter, FormatFieldOrdinal, FormatFieldValue, FormatFlags,
+        FormatParseResult, FormatQuantityMode, FormatSummary, ParsedFormat, PositionalConsumption,
+    };
+    FormatParseResult::Parsed(ParsedFormat {
+        fields: vec![FormatFieldValue {
+            ordinal: FormatFieldOrdinal(0),
+            argument: FormatArgument::Positional,
+            conversion: FormatCharacter('s'),
+            width: FormatQuantityMode::None,
+            precision: FormatQuantityMode::None,
+            flags: FormatFlags::default(),
+        }],
+        summary: FormatSummary {
+            positional_consumption: PositionalConsumption(1),
+            ..FormatSummary::default()
+        },
+    })
 }

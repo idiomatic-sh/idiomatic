@@ -55,7 +55,7 @@ use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::{PythonSourceKind, SyntaxSource, WalkOptions};
 use crate::settings::Settings;
 use crate::types::PythonPoint;
-use crate::types::WorkerNodes;
+
 use crate::types::{IndexedFile, PythonWalk};
 use crate::types::{PythonSemantics, SemanticProvider};
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkScratch, WalkUseCase};
@@ -341,9 +341,9 @@ impl<
     E,
     H: StringAnnotationsServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
-    D: FormatSyntaxServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
-    P: RawFormatServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
-    T: LiteralExpressionParsingServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
+    D: FormatSyntaxServicePort<Nodes = <PythonSemantics as SemanticProvider<I>>::Nodes>,
+    P: RawFormatServicePort<Nodes = <PythonSemantics as SemanticProvider<I>>::Nodes>,
+    T: LiteralExpressionParsingServicePort<Nodes = <PythonSemantics as SemanticProvider<I>>::Nodes>,
 > WalkProviderServicePort for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T>>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
@@ -533,9 +533,9 @@ impl<
     E,
     H: StringAnnotationsServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
-    D: FormatSyntaxServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
-    P: RawFormatServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
-    T: LiteralExpressionParsingServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
+    D: FormatSyntaxServicePort<Nodes = <PythonSemantics as SemanticProvider<I>>::Nodes>,
+    P: RawFormatServicePort<Nodes = <PythonSemantics as SemanticProvider<I>>::Nodes>,
+    T: LiteralExpressionParsingServicePort<Nodes = <PythonSemantics as SemanticProvider<I>>::Nodes>,
     V,
 > WalkUseCase
     for WalkUseCaseImpl<
@@ -702,9 +702,9 @@ impl<
     E,
     H: StringAnnotationsServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
-    D: FormatSyntaxServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
-    P: RawFormatServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
-    T: LiteralExpressionParsingServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
+    D: FormatSyntaxServicePort<Nodes = <PythonSemantics as SemanticProvider<I>>::Nodes>,
+    P: RawFormatServicePort<Nodes = <PythonSemantics as SemanticProvider<I>>::Nodes>,
+    T: LiteralExpressionParsingServicePort<Nodes = <PythonSemantics as SemanticProvider<I>>::Nodes>,
 > WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T>>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
@@ -1047,9 +1047,9 @@ impl<
     E,
     H: StringAnnotationsServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
-    D: FormatSyntaxServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
-    P: RawFormatServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
-    T: LiteralExpressionParsingServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
+    D: FormatSyntaxServicePort<Nodes = <PythonSemantics as SemanticProvider<I>>::Nodes>,
+    P: RawFormatServicePort<Nodes = <PythonSemantics as SemanticProvider<I>>::Nodes>,
+    T: LiteralExpressionParsingServicePort<Nodes = <PythonSemantics as SemanticProvider<I>>::Nodes>,
 > WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T>>
 {
     /// Readers shared by lazy and direct views.
@@ -1178,9 +1178,9 @@ impl<
     E,
     H: StringAnnotationsServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
-    D: FormatSyntaxServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
-    P: RawFormatServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
-    T: LiteralExpressionParsingServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
+    D: FormatSyntaxServicePort<Nodes = <PythonSemantics as SemanticProvider<I>>::Nodes>,
+    P: RawFormatServicePort<Nodes = <PythonSemantics as SemanticProvider<I>>::Nodes>,
+    T: LiteralExpressionParsingServicePort<Nodes = <PythonSemantics as SemanticProvider<I>>::Nodes>,
 >
     ryo_language::SyntaxRenderer<
         WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T>>,
@@ -1227,9 +1227,9 @@ impl<
     E,
     H: StringAnnotationsServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
-    D: FormatSyntaxServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
-    P: RawFormatServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
-    T: LiteralExpressionParsingServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
+    D: FormatSyntaxServicePort<Nodes = <PythonSemantics as SemanticProvider<I>>::Nodes>,
+    P: RawFormatServicePort<Nodes = <PythonSemantics as SemanticProvider<I>>::Nodes>,
+    T: LiteralExpressionParsingServicePort<Nodes = <PythonSemantics as SemanticProvider<I>>::Nodes>,
 > Fillers for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T>>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,

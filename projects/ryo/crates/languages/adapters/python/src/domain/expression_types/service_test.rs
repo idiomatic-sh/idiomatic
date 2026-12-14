@@ -1,11 +1,11 @@
 //! Unit tests for the `expression_types` service.
 
-use super::interface::ExpressionTypes as _;
 use super::interface::ExpressionTypesServicePort;
-use super::service::ExpressionTypesService;
+use super::service::{binary, union};
 use super::types::{BasicType, Resolution};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::nodes::types::Node;
+use crate::fixtures::contracts::Projected;
 
 /// Query for union or binary operator type inference.
 #[derive(Clone, Debug)]
@@ -74,19 +74,86 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Runs union or binary type inference through `ExpressionTypesService`.
 fn subject(ask: Input) -> Value {
     match ask {
-        Ask::Union(left, right) => ExpressionTypesService.union(left, right),
-        Ask::Binary(op, left, right) => ExpressionTypesService.binary(op, &left, &right),
+        Ask::Union(left, right) => union(left, right),
+        Ask::Binary(op, left, right) => binary(op, &left, &right),
+    }
+}
+
+/// A module and expression statement precede the string, then its token follows.
+fn expected_projection() -> Projected<ryo_language::ExpressionTypeRow> {
+    use crate::fixtures::contracts::{node, symbol};
+    use ryo_language::{ByteSpan, FileId, Offset};
+    let occurrence = node(2);
+    let span = ByteSpan {
+        start: Offset::from(0),
+        end: Offset::from(4),
+    };
+    let file_id = FileId::from(0);
+    let mut vocabulary = crate::fixtures::contracts::projection_words();
+    Projected {
+        rows: vec![ryo_language::ExpressionTypeRow {
+            id: occurrence,
+            resolution: symbol(&mut vocabulary, "unknown"),
+            type_: ryo_language::Symbol::from(0),
+            file: file_id,
+            span,
+        }],
+        partial: 0,
     }
 }
 
 /// Check the worker projection on a single string expression.
 fn check(service: &impl ExpressionTypesServicePort) {
+    use crate::fixtures::syntax_files::{SyntaxFixture, literal_id};
+    let expected = expected_projection();
+    let source = "'%s'\n";
+    let parsed = ruff_python_parser::parse_unchecked(
+        source,
+        ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
+    );
+    let fixture = SyntaxFixture::new(source, parsed.syntax());
+    let file = fixture.file();
+    let id = literal_id(&file);
+
+    let mut words = crate::fixtures::contracts::projection_words();
+    let mut memo = crate::domain::model_names::types::FixedWords::default();
+    let key =
+        ryo_language::CellWord::from(u64::from(crate::fixtures::contracts::node(u32::from(id))));
+
+    let types = vec![Resolution::Unknown; file.nodes.len()];
+
+    let mut single = Projected::default();
+    assert_ne!(single, expected);
+    service.type_rows(
+        &file,
+        &mut words,
+        &mut memo,
+        id,
+        &Resolution::Unknown,
+        &mut single,
+    );
+    assert_eq!(single, expected);
+
+    let mut keyed = Projected::default();
+    assert_ne!(keyed, expected);
+    service.keyed_types(&file, key, &types, &mut words, &mut memo, &mut keyed);
+    assert_eq!(keyed, expected);
+
+    let mut emitted = Projected::default();
+    assert_ne!(emitted, expected);
+    service.expression_type_rows(&file, &types, &mut words, &mut memo, &mut emitted);
+    assert_eq!(emitted, expected);
+    check_boundaries(service);
+}
+
+/// Keep the original boundary checks alongside the complete row comparison.
+fn check_boundaries(service: &impl ExpressionTypesServicePort) {
     crate::fixtures::syntax_files::with_file("'value'\n", &mut |file| {
         let mut words = crate::fixtures::contracts::projection_words();
         let mut memo = crate::domain::model_names::types::FixedWords::default();
         let id = crate::fixtures::syntax_files::literal_id(file);
 
-        let mut rows = crate::fixtures::contracts::Projected::default();
+        let mut rows = Projected::default();
         let types = vec![Resolution::Unknown; file.nodes.len()];
         service.expression_type_rows(file, &types, &mut words, &mut memo, &mut rows);
         assert_eq!(rows.rows.len(), 1);

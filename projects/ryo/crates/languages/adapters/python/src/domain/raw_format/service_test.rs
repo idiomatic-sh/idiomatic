@@ -1,10 +1,10 @@
 //! The `raw_format` service's cases: the body of a raw token.
 
-use super::interface::RawFormat as _;
 use super::interface::RawFormatServicePort;
-use super::service::RawFormatService;
+use super::service::body;
 use super::types::RawFormatToken;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contracts::Projected;
 
 /// A raw string token.
 type Input = &'static str;
@@ -30,39 +30,94 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(token: Input) -> &'static str {
-    Box::leak(
-        format!(
-            "{:?}",
-            RawFormatService
-                .body(RawFormatToken(token))
-                .map(|each| each.0)
-        )
-        .into_boxed_str(),
-    )
+    Box::leak(format!("{:?}", body(RawFormatToken(token)).map(|each| each.0)).into_boxed_str())
 }
 
-/// A string whose original token could not be read.
-struct UnavailableSegment(bool);
-
-impl super::interface::SegmentStream for UnavailableSegment {
-    fn next_segments(&mut self) -> Option<super::types::RawSegments<'_>> {
-        std::mem::take(&mut self.0).then(|| super::types::RawSegments {
-            id: ryo_language::Position::from(0),
-            tokens: &[],
-            parses: &[],
-        })
+/// A module and expression statement precede the string, then its token follows.
+fn expected_projection() -> Projected<ryo_language::RawFormatFieldRow> {
+    use crate::fixtures::contracts::{node, symbol};
+    use ryo_language::{ByteSpan, FileId, Offset};
+    let occurrence = node(2);
+    let span = ByteSpan {
+        start: Offset::from(0),
+        end: Offset::from(4),
+    };
+    let file_id = FileId::from(0);
+    let mut vocabulary = crate::fixtures::contracts::projection_words();
+    Projected {
+        rows: vec![ryo_language::RawFormatFieldRow {
+            id: occurrence,
+            ordinal: ryo_language::Integer::from(0),
+            argument_kind: symbol(&mut vocabulary, "positional"),
+            mapping_key: symbol(&mut vocabulary, ""),
+            conversion: symbol(&mut vocabulary, "s"),
+            width_mode: symbol(&mut vocabulary, "none"),
+            precision_mode: symbol(&mut vocabulary, "none"),
+            file: file_id,
+            span,
+            segment: node(3),
+            segment_ordinal: ryo_language::Integer::from(0),
+            segment_field_ordinal: ryo_language::Integer::from(0),
+            flags: ryo_language::Symbol::from(0),
+        }],
+        partial: 0,
     }
 }
 
 /// Check the worker projection on a single string expression.
 fn check(service: &impl RawFormatServicePort) {
+    use crate::fixtures::syntax_files::{SyntaxFixture, literal_id};
+    use ryo_language::TreeRead as _;
+    let expected = expected_projection();
+    let source = "'%s'\n";
+    let parsed = ruff_python_parser::parse_unchecked(
+        source,
+        ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
+    );
+    let fixture = SyntaxFixture::new(source, parsed.syntax());
+    let file = fixture.file();
+    let id = literal_id(&file);
+
+    let mut words = crate::fixtures::contracts::projection_words();
+    let mut memo = crate::domain::model_names::types::FixedWords::default();
+
+    let token = ryo_language::Position::from(
+        u32::try_from(usize::from(file.table.node_count())).expect("first token"),
+    );
+    let segments = super::types::RawSegments {
+        tokens: &mut vec![token],
+        parses: &mut vec![Some(crate::fixtures::contracts::positional_string())],
+    };
+    let mut ids = std::iter::once(id);
+
+    let mut emitted = Projected::default();
+    assert_ne!(emitted, expected);
+    service.field_rows(
+        segments,
+        |_| ids.next(),
+        &file,
+        &mut words,
+        &mut memo,
+        &mut emitted,
+    );
+    assert_eq!(emitted, expected);
+    check_boundaries(service);
+}
+
+/// Keep the original boundary checks alongside the complete row comparison.
+fn check_boundaries(service: &impl RawFormatServicePort) {
     crate::fixtures::syntax_files::with_file("'value'\n", &mut |file| {
         let mut words = crate::fixtures::contracts::projection_words();
         let mut memo = crate::domain::model_names::types::FixedWords::default();
 
-        let mut rows = crate::fixtures::contracts::Projected::default();
+        let mut rows = Projected::default();
+        let mut ids = std::iter::once(ryo_language::Position::from(0));
         service.field_rows(
-            UnavailableSegment(true),
+            super::types::RawSegments {
+                tokens: &mut Vec::new(),
+                parses: &mut Vec::new(),
+            },
+            |_| ids.next(),
             file,
             &mut words,
             &mut memo,

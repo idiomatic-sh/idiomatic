@@ -1,41 +1,21 @@
 //! The `raw_format` concept's interface.
 
 use super::types::RawSegments;
-use super::types::{RawFormatBody, RawFormatToken};
-use crate::domain::format_syntax::types::FormatParseResult;
+
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::types::SyntaxFile;
-use ryo_language::{Dictionary, RawFormatFieldRow, Rows, SyntaxCompleteness};
-
-/// The `raw_format` concept interface.
-pub(crate) trait RawFormat {
-    /// Whether every token of a string was parsed.
-    fn segments_whole(&self, parses: &[Option<FormatParseResult>]) -> SyntaxCompleteness;
-    /// Whether the file was read whole by its parser and lexer.
-    fn source_whole(
-        &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-    ) -> SyntaxCompleteness;
-
-    /// Check the ordinary string-token envelope and borrow its raw body unchanged.
-    fn body<'a>(&self, token: RawFormatToken<'a>) -> Option<RawFormatBody<'a>>;
-}
-
-/// A lending iterator over literals with independently parsed token spellings.
-pub(crate) trait SegmentStream {
-    /// Borrow the next literal and its answers until the next advance.
-    fn next_segments(&mut self) -> Option<RawSegments<'_>>;
-}
+use ryo_language::{Dictionary, RawFormatFieldRow, Rows};
 
 /// Write a complete raw field request.
-pub(crate) trait RawFormatServicePort {
+pub(crate) trait RawFormatServicePort: Send + Sync + 'static {
     /// Node coordinates shared with the traversing reader.
     type Nodes: crate::domain::node::interface::NodeServicePort;
 
     /// Group fields by literal and preserve segment order and ordinal.
     fn field_rows(
         &self,
-        strings: impl SegmentStream,
+        segments: RawSegments<'_>,
+        next: impl FnMut(&mut RawSegments<'_>) -> Option<ryo_language::Position>,
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         memo: &mut FixedWords,

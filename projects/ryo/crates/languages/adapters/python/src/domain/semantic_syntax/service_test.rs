@@ -1,10 +1,10 @@
 //! Unit tests for the `semantic_syntax` service.
 
-use super::interface::SemanticSyntax as _;
 use super::interface::SemanticSyntaxServicePort;
-use super::service::SemanticSyntaxService;
+
 use super::types::TypingForm;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contracts::Projected;
 use ryo_language::NameText;
 
 type Input = &'static str;
@@ -41,16 +41,86 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Classifies `path` via `SemanticSyntaxService::typing_form`.
 fn subject(path: Input) -> Value {
-    SemanticSyntaxService.typing_form(NameText::from(path))
+    super::factory::new(
+        crate::domain::node::factory::new(),
+        crate::fixtures::contract::QuietKit,
+    )
+    .typing_form(NameText::from(path))
+}
+
+/// A module and expression statement precede the string, then its token follows.
+fn expected_projection() -> Projected<ryo_language::EmbeddedExpressionRow> {
+    use crate::fixtures::contracts::{node, symbol};
+    use ryo_language::{ByteSpan, FileId, Offset};
+    let occurrence = node(2);
+    let span = ByteSpan {
+        start: Offset::from(0),
+        end: Offset::from(4),
+    };
+    let file_id = FileId::from(0);
+    let mut vocabulary = crate::fixtures::contracts::projection_words();
+    Projected {
+        rows: vec![ryo_language::EmbeddedExpressionRow {
+            root: occurrence,
+            host: node(1),
+            context: symbol(&mut vocabulary, "deferred-type-expression"),
+            mapping: symbol(&mut vocabulary, "whole-host"),
+            file: file_id,
+            span,
+        }],
+        partial: 0,
+    }
 }
 
 /// Check the worker projection on a single string expression.
 fn check(service: &impl SemanticSyntaxServicePort) {
+    use crate::fixtures::syntax_files::{SyntaxFixture, literal_id};
+    let expected = expected_projection();
+    let source = "'%s'\n";
+    let parsed = ruff_python_parser::parse_unchecked(
+        source,
+        ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python),
+    );
+    let fixture = SyntaxFixture::new(source, parsed.syntax());
+    let file = fixture.file();
+    let id = literal_id(&file);
+
+    let mut words = crate::fixtures::contracts::projection_words();
+    let mut memo = crate::domain::model_names::types::FixedWords::default();
+
+    assert_eq!(
+        service.typing_form(NameText::from("typing.cast")),
+        TypingForm::Cast
+    );
+    assert_eq!(
+        service.operand_place(std::iter::once(id), id, TypingForm::Cast, |_| {
+            crate::domain::nodes::types::Category::Expression
+        }),
+        super::types::TypeContext::Type
+    );
+    let mut view = file;
+    let sites = [crate::domain::model_lexical::types::EmbeddedSite {
+        host: ryo_language::Position::from(1),
+        first: id,
+        root: id,
+        mapping: ryo_language::EmbeddedMapping::WholeHost,
+    }];
+    view.tree.segments = &sites;
+
+    let mut emitted = Projected::default();
+    assert_ne!(emitted, expected);
+    service.embedded_rows(&view, &mut memo, &mut words, &mut emitted);
+    assert_eq!(emitted, expected);
+    check_boundaries(service);
+}
+
+/// Keep the original boundary checks alongside the complete row comparison.
+fn check_boundaries(service: &impl SemanticSyntaxServicePort) {
     crate::fixtures::syntax_files::with_file("'value'\n", &mut |file| {
         let mut words = crate::fixtures::contracts::projection_words();
         let mut memo = crate::domain::model_names::types::FixedWords::default();
 
-        let mut rows = crate::fixtures::contracts::Projected::default();
+        let mut rows = Projected::default();
         service.embedded_rows(file, &mut memo, &mut words, &mut rows);
         assert_eq!(rows.rows.len(), 0);
         assert_eq!(rows.partial, 0);

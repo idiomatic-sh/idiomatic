@@ -1,6 +1,6 @@
 //! Reconstruct preserved logical string carriers and cache only syntactic outcomes.
 use super::constants;
-use super::interface::LiteralExpressionParsing;
+
 use super::types::{LiteralAnswer, LiteralParseOutcome};
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
@@ -13,30 +13,33 @@ use ryo_language::NameText;
 /// Missing logical carriers must remain observable through a partial relation read.
 pub(crate) const INCOMPLETE: &str = constants::INCOMPLETE;
 
-/// The `literal_expression_parsing` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct LiteralExpressionParsingService;
-
-impl LiteralExpressionParsing for LiteralExpressionParsingService {
-    fn outcome_name(&self, outcome: LiteralParseOutcome) -> NameText<'static> {
-        match outcome {
-            LiteralParseOutcome::Parsed => NameText::from(constants::PARSED),
-            LiteralParseOutcome::Malformed => NameText::from(constants::MALFORMED),
-            LiteralParseOutcome::Unavailable => NameText::from(constants::UNAVAILABLE),
-        }
+/// Translate an application-owned outcome into the stable relation vocabulary.
+pub(crate) fn outcome_name(outcome: LiteralParseOutcome) -> NameText<'static> {
+    match outcome {
+        LiteralParseOutcome::Parsed => NameText::from(constants::PARSED),
+        LiteralParseOutcome::Malformed => NameText::from(constants::MALFORMED),
+        LiteralParseOutcome::Unavailable => NameText::from(constants::UNAVAILABLE),
     }
 }
 
 /// Write rows with the syntax reader and recorder selected for this worker.
-pub(super) struct LiteralParseWriter<I, N> {
+pub(super) struct LiteralExpressionParsingService<I, N> {
     /// Worker recorder.
-    pub(super) instruments: I,
+    instruments: I,
     /// Syntax reader selected at composition.
-    pub(super) nodes: N,
+    nodes: N,
 }
 
-impl<I: ryo_language::Instruments, N: NodeServicePort>
-    super::interface::LiteralExpressionParsingServicePort for LiteralParseWriter<I, N>
+impl<I: ryo_language::Instruments, N: NodeServicePort> LiteralExpressionParsingService<I, N> {
+    /// Bind the node reader and recorder for this worker.
+    pub(super) const fn new(nodes: N, instruments: I) -> Self {
+        Self { instruments, nodes }
+    }
+}
+
+impl<I: ryo_language::Instruments, N: NodeServicePort + Send + Sync + 'static>
+    super::interface::LiteralExpressionParsingServicePort
+    for LiteralExpressionParsingService<I, N>
 {
     type Nodes = N;
 
@@ -72,11 +75,7 @@ impl<I: ryo_language::Instruments, N: NodeServicePort>
                     memo,
                     NameText::from(constants::PYTHON_STRING_ANNOTATION),
                 ),
-                outcome: ModelNamesService.fixed_word(
-                    words,
-                    memo,
-                    LiteralExpressionParsingService.outcome_name(outcome),
-                ),
+                outcome: ModelNamesService.fixed_word(words, memo, outcome_name(outcome)),
                 file: syntax.file,
                 span: self.nodes.span_at(syntax, id),
             });

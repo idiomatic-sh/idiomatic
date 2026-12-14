@@ -7,9 +7,9 @@ use crate::domain::node::interface::NodeServicePort;
 pub(crate) fn new<N>(
     nodes: N,
     instruments: impl ryo_language::Instruments,
-) -> impl RawFormatServicePort<Nodes = N> + Send + Sync + 'static
+) -> impl RawFormatServicePort<Nodes = N>
 where
     N: NodeServicePort + Send + Sync + 'static,
 {
-    super::service::RawFieldWriter { instruments, nodes }
+    super::service::RawFormatService::new(nodes, instruments)
 }

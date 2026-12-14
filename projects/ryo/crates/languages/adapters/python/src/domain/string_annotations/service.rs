@@ -10,7 +10,7 @@ use super::types::{FormImports, FormNaming, FormSource, FormUse};
 use crate::domain::lexical_facts::interface::LexicalFactsServicePort;
 use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_view::interface::BuildModel;
-use crate::domain::semantic_syntax::interface::SemanticSyntax;
+use crate::domain::semantic_syntax::interface::SemanticSyntaxServicePort;
 use std::sync::Arc;
 
 use crate::domain::lexical_facts::types::NameProvenance;
@@ -45,7 +45,7 @@ impl<
     M: BuildModel,
     L: ModelLexical,
     P: LexicalFactsServicePort,
-    S: SemanticSyntax,
+    S: SemanticSyntaxServicePort,
 > StringAnnotationsService<I, M, L, P, S>
 {
     /// Bind the selected collaborators and recorder for this worker.
@@ -258,7 +258,7 @@ impl<
     M: BuildModel,
     L: ModelLexical,
     P: LexicalFactsServicePort,
-    S: SemanticSyntax,
+    S: SemanticSyntaxServicePort,
 > StringAnnotationsServicePort for StringAnnotationsService<I, M, L, P, S>
 {
     fn form_imports(

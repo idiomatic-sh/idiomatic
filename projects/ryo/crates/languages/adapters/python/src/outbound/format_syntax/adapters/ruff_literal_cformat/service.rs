@@ -1,8 +1,7 @@
 //! The cformat grammar: reading conversion specifications from a decoded string.
 
 use super::types::{Character, Cursor, Failure, ParsedField};
-use crate::domain::format_syntax::interface::FormatSyntax as _;
-use crate::domain::format_syntax::service::FormatSyntaxService;
+use crate::domain::format_syntax::service::insert_flag;
 
 use crate::domain::format_syntax::types::{
     FlagRecognition, FormatArgument, FormatCharacter, FormatErrorKind, FormatFieldOrdinal,
@@ -127,7 +126,7 @@ fn parse_field(
 
     let mut flags = FormatFlags::default();
     while peek(cursor).is_some_and(|character| {
-        FormatSyntaxService.insert_flag(&mut flags, character.value) == FlagRecognition::Consumed
+        insert_flag(&mut flags, character.value) == FlagRecognition::Consumed
     }) {
         let _flag = advance(cursor);
     }

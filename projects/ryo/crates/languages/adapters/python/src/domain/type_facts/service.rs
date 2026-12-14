@@ -5,8 +5,7 @@
 
 use super::interface::TypeFacts;
 use crate::domain::expression_types::constants::literal_type;
-use crate::domain::expression_types::interface::ExpressionTypes as _;
-use crate::domain::expression_types::service::ExpressionTypesService;
+use crate::domain::expression_types::service::{binary, union};
 use crate::domain::literal_facts::interface::LiteralFacts as _;
 use crate::domain::literal_facts::service::LiteralFactsService;
 use crate::domain::node::interface::NodeServicePort;
@@ -103,18 +102,16 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> TypeFacts for TypeFactsSe
         } else if let AnyNodeRef::ExprNamed(named) = node {
             of(&named.value)
         } else if let AnyNodeRef::ExprIf(conditional) = node {
-            ExpressionTypesService.union(of(&conditional.body), of(&conditional.orelse))
+            union(of(&conditional.body), of(&conditional.orelse))
         } else if let AnyNodeRef::ExprBoolOp(operation) = node {
             let mut values = operation.values.iter().map(of);
-            values.next().map_or(Resolution::Unknown, |first| {
-                values.fold(first, |left, right| {
-                    ExpressionTypesService.union(left, right)
-                })
-            })
+            values
+                .next()
+                .map_or(Resolution::Unknown, |first| values.fold(first, union))
         } else if let AnyNodeRef::ExprUnaryOp(operation) = node {
             unary(operation.op, &of(&operation.operand))
         } else if let AnyNodeRef::ExprBinOp(operation) = node {
-            ExpressionTypesService.binary(
+            binary(
                 operator(operation.op),
                 &of(&operation.left),
                 &of(&operation.right),

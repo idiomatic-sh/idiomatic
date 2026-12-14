@@ -27,7 +27,7 @@ use crate::domain::numeric_literals::service::NumericLiteralWriter;
 use crate::domain::raw_format::interface::RawFormatServicePort;
 use crate::domain::relations::collections::relations;
 use crate::domain::standard_library::service::StandardImportWriter;
-use crate::types::WorkerNodes;
+
 use std::sync::Arc;
 
 use crate::types::{PythonSemantics, SemanticProvider};
@@ -351,9 +351,9 @@ pub(crate) fn worker_ports<I, A>(
     + Sync
     + 'static,
     impl FillsServicePort<I>,
-    impl FormatSyntaxServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
-    impl RawFormatServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
-    impl LiteralExpressionParsingServicePort<Nodes = WorkerNodes<I>> + Send + Sync + 'static,
+    impl FormatSyntaxServicePort<Nodes = crate::domain::node::service::NodeService>,
+    impl RawFormatServicePort<Nodes = crate::domain::node::service::NodeService>,
+    impl LiteralExpressionParsingServicePort<Nodes = crate::domain::node::service::NodeService>,
 >
 where
     I: Instruments,
@@ -409,7 +409,7 @@ where
             builder.clone(),
             ModelLexicalService,
             lexical,
-            crate::domain::semantic_syntax::service::SemanticSyntaxService,
+            crate::domain::semantic_syntax::factory::new(nodes, instruments.clone()),
             instruments.clone(),
         ),
         builder,

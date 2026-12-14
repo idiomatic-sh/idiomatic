@@ -1,14 +1,6 @@
 //! The `expression_shapes` concept's interface.
 
-use crate::domain::tokens::types::Token;
-
 use crate::domain::node::types::SyntaxFile;
-
-/// The `expression_shapes` concept interface.
-pub(crate) trait ExpressionShapes {
-    /// Operators are meaningful; separators, redundant parentheses and lexical trivia are not.
-    fn significant(&self, token: Token) -> Option<Token>;
-}
 
 /// Stream the requested facts in syntax order.
 pub(crate) trait ExpressionShapesServicePort {
@@ -16,8 +8,7 @@ pub(crate) trait ExpressionShapesServicePort {
     fn shape_row(
         &self,
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        id: ryo_language::Position,
-        class: ryo_language::Position,
+        member: super::types::ShapeMember,
     ) -> Option<ryo_language::ExpressionShapeRow>;
 
     /// Resolve the key and emit its projection using one coordinate system.

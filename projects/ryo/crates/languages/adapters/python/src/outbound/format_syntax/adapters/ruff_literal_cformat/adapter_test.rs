@@ -1,7 +1,6 @@
 //! Regression cases for ruff literal cformat bindings.
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::format_syntax::interface::FormatSyntax as _;
-use crate::domain::format_syntax::service::FormatSyntaxService;
+use crate::domain::format_syntax::service::flag_text;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::format_syntax::factory::ruff_literal_cformat;
 use crate::outbound::format_syntax::fixtures::contract::check;
@@ -131,19 +130,16 @@ fn unmatched_mapping_and_overflow_are_diagnostics() {
 
 fn flags_are_preserved_without_reordering_the_grammar_or_applying_precedence() {
     let plain = parsed("%s");
-    assert_eq!(FormatSyntaxService.flag_text(plain.fields[0].flags).0, "");
+    assert_eq!(flag_text(plain.fields[0].flags).0, "");
     let combined = parsed("%0- +#10r");
-    assert_eq!(
-        FormatSyntaxService.flag_text(combined.fields[0].flags).0,
-        " #+-0"
-    );
+    assert_eq!(flag_text(combined.fields[0].flags).0, " #+-0");
     assert_eq!(combined.fields[0].width, FormatQuantityMode::Fixed);
     assert_eq!(combined.fields[0].precision, FormatQuantityMode::None);
     let repeated = parsed("%##00--++  r");
     assert_eq!(repeated.fields[0].flags, combined.fields[0].flags);
     assert_eq!(repeated.fields[0].width, FormatQuantityMode::None);
     let zero = parsed("%0s");
-    assert_eq!(FormatSyntaxService.flag_text(zero.fields[0].flags).0, "0");
+    assert_eq!(flag_text(zero.fields[0].flags).0, "0");
     assert_eq!(zero.fields[0].width, FormatQuantityMode::None);
     assert_eq!(parsed("%%").fields.len(), 0_usize);
 }

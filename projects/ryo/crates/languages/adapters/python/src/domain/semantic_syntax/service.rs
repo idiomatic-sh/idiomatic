@@ -3,7 +3,7 @@ use super::constants::{
     ANNOTATED, CAST, LITERAL, NEW_TYPE, TYPE_ALIAS, TYPE_VAR, TYPING, TYPING_EXTENSIONS,
 };
 use super::constants::{DEFERRED_CONTEXT, EXACT_MAPPING, HOST_MAPPING};
-use super::interface::SemanticSyntax;
+
 use super::types::{TypeContext, TypingForm};
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
@@ -166,11 +166,24 @@ fn generic_subscription_operands(path: ryo_language::NameText<'_>) -> TypeContex
     }
 }
 
-/// The `semantic_syntax` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct SemanticSyntaxService;
+/// Write rows with the syntax reader and recorder selected for this worker.
+pub(super) struct SemanticSyntaxService<I, N> {
+    /// Worker recorder.
+    instruments: I,
+    /// Syntax reader selected at composition.
+    nodes: N,
+}
 
-impl SemanticSyntax for SemanticSyntaxService {
+impl<I: ryo_language::Instruments, N: NodeServicePort> SemanticSyntaxService<I, N> {
+    /// Bind the node reader and recorder for this worker.
+    pub(super) const fn new(nodes: N, instruments: I) -> Self {
+        Self { instruments, nodes }
+    }
+}
+
+impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::SemanticSyntaxServicePort
+    for SemanticSyntaxService<I, N>
+{
     fn typing_form(&self, path: ryo_language::NameText<'_>) -> TypingForm {
         if generic_subscription_operands(path) == TypeContext::Type {
             return TypingForm::Generic;
@@ -215,19 +228,7 @@ impl SemanticSyntax for SemanticSyntaxService {
             TypeContext::Value
         }
     }
-}
 
-/// Write rows with the syntax reader and recorder selected for this worker.
-pub(super) struct EmbeddedExpressionWriter<I, N> {
-    /// Worker recorder.
-    pub(super) instruments: I,
-    /// Syntax reader selected at composition.
-    pub(super) nodes: N,
-}
-
-impl<I: ryo_language::Instruments, N: NodeServicePort> super::interface::SemanticSyntaxServicePort
-    for EmbeddedExpressionWriter<I, N>
-{
     fn embedded_rows(
         &self,
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,

@@ -1,42 +1,12 @@
 //! The `format_syntax` concept's interface.
 
-use super::types::{
-    DynamicInput, ErrorParts, FormatArgument, FormatParseResult, FormatQuantityMode,
-    PercentOutcome, Summarized,
-};
-use super::types::{FlagRecognition, FlagSpelling, FormatCharacter, FormatFlags, FormatProperty};
+use super::types::PercentOutcome;
+
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::types::SyntaxFile;
 
-/// The `format_syntax` concept interface.
-pub(crate) trait FormatSyntax {
-    /// Returns the parse summary and its stable outcome label.
-    fn summary_of(&self, result: Option<&FormatParseResult>, unknown: DynamicInput) -> Summarized;
-
-    /// Returns the error category, character and scalar index, or empty defaults.
-    fn error_parts(&self, result: Option<&FormatParseResult>) -> ErrorParts;
-
-    /// Converts a format property to the relation's typed flag.
-    fn property_flag(&self, property: FormatProperty) -> ryo_language::Flag;
-
-    /// Names how a field obtains its width or precision.
-    fn quantity_mode(&self, value: FormatQuantityMode) -> ryo_language::NameText<'static>;
-
-    /// Names how a field selects its argument.
-    fn argument_kind(&self, argument: &FormatArgument) -> ryo_language::NameText<'static>;
-
-    /// Returns the mapping key a field selects, or none.
-    fn mapping_key<'a>(&self, argument: &'a FormatArgument) -> ryo_language::NameText<'a>;
-
-    /// Retain one recognized grammar flag; false leaves the cursor at the next grammar component.
-    fn insert_flag(&self, flags: &mut FormatFlags, character: FormatCharacter) -> FlagRecognition;
-
-    /// Unique flag characters in ASCII order, with no allocation or semantic simplification.
-    fn flag_text(&self, flags: FormatFlags) -> FlagSpelling;
-}
-
 /// Project the grammar into the requested rows on demand.
-pub(crate) trait FormatSyntaxServicePort {
+pub(crate) trait FormatSyntaxServicePort: Send + Sync + 'static {
     /// Node coordinates shared with the traversing reader.
     type Nodes: crate::domain::node::interface::NodeServicePort;
 

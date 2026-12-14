@@ -6,8 +6,7 @@
 
 use super::interface::ShapeFacts;
 use super::types::{Pending, ShapeBuild, ShapeReading};
-use crate::domain::expression_shapes::interface::ExpressionShapes as _;
-use crate::domain::expression_shapes::service::ExpressionShapesService;
+use crate::domain::expression_shapes::service::significant;
 use crate::domain::model::interface::{Model as _, PrepareKeyTable as _};
 use crate::domain::model::service::ModelService;
 use crate::domain::model::types::KeyTableState;
@@ -340,7 +339,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort> ShapeFactsService<I, G> {
                     );
                 }
             } else if let Kind::Token(token) = kind_of(bits)
-                && ExpressionShapesService.significant(token).is_some()
+                && significant(token).is_some()
             {
                 let spelling = match file.table.decoded_of(*child) {
                     TokenText::Decoded(decoded) => decoded,

@@ -8,5 +8,5 @@ pub(crate) fn new(
     nodes: impl NodeServicePort + Send + Sync + 'static,
     instruments: impl ryo_language::Instruments,
 ) -> impl SemanticSyntaxServicePort + Send + Sync + 'static {
-    super::service::EmbeddedExpressionWriter { instruments, nodes }
+    super::service::SemanticSyntaxService::new(nodes, instruments)
 }

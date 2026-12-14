@@ -1,18 +1,11 @@
 //! The `literal_expression_parsing` concept's interface.
 
-use super::types::{LiteralAnswer, LiteralParseOutcome};
+use super::types::LiteralAnswer;
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::types::SyntaxFile;
-use ryo_language::NameText;
-
-/// The `literal_expression_parsing` concept interface.
-pub(crate) trait LiteralExpressionParsing {
-    /// Translate an application-owned outcome into the stable relation vocabulary.
-    fn outcome_name(&self, outcome: LiteralParseOutcome) -> NameText<'static>;
-}
 
 /// Stream the requested facts in syntax order.
-pub(crate) trait LiteralExpressionParsingServicePort {
+pub(crate) trait LiteralExpressionParsingServicePort: Send + Sync + 'static {
     /// Node coordinates shared with the traversing reader.
     type Nodes: crate::domain::node::interface::NodeServicePort;
 
