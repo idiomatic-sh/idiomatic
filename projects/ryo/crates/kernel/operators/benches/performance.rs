@@ -14,8 +14,10 @@ mod ordered_current;
 /// The same workload and oracle compiled into the archived and current binaries.
 #[path = "archive/sources/ordered-study.rs.in"]
 mod ordered_study;
+/// Construct replay fixtures and verify the independent oracles.
 #[path = "../tests/support/replay/builder.rs"]
-mod replay_inputs;
+mod replay_support;
+/// Isolated benchmark and replay suites per concept.
 mod suites;
 use std::io;
 use suites::{compare, kernels, operator_catalog, prepare, run, stops};

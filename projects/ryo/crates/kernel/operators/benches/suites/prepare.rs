@@ -9,7 +9,7 @@ use std::hint::black_box;
 pub(crate) fn prepare_new(bencher: Bencher<'_, '_>, size: u32) {
     let kernels = crate::builder::kernels(Off);
     bencher.bench_local(|| {
-        crate::replay_inputs::repeat(size, || {
+        crate::replay_support::repeat(size, || {
             ops::PrepareService::new(black_box(kernels.clone()), Off)
         });
     });
@@ -18,7 +18,7 @@ pub(crate) fn prepare_new(bencher: Bencher<'_, '_>, size: u32) {
 pub(crate) fn kernels_new(bencher: Bencher<'_, '_>, size: u32) {
     let compare = ops::CompareService::new(ryo_operators::FunctionItems::all(), Off);
     bencher.bench_local(|| {
-        crate::replay_inputs::repeat(size, || {
+        crate::replay_support::repeat(size, || {
             ops::KernelsService::new(
                 &ryo_operators::OperatorCatalogService::new(
                     ryo_operators::OperatorItems::all(),
@@ -34,7 +34,7 @@ pub(crate) fn kernels_new(bencher: Bencher<'_, '_>, size: u32) {
 pub(crate) fn kernels_with(bencher: Bencher<'_, '_>, size: u32) {
     let kernels = crate::builder::kernels(Off);
     bencher.bench_local(|| {
-        crate::replay_inputs::repeat(size, || {
+        crate::replay_support::repeat(size, || {
             black_box(kernels.clone()).with(ops::OperatorName::Project, kernels.clone())
         });
     });
@@ -46,7 +46,7 @@ pub(crate) fn swapped_with(bencher: Bencher<'_, '_>, size: u32) {
         .clone()
         .with(ops::OperatorName::Project, kernels.clone());
     bencher.bench_local(|| {
-        crate::replay_inputs::repeat(size, || {
+        crate::replay_support::repeat(size, || {
             ops::kernels::service::with(
                 black_box(swapped.clone()),
                 ops::OperatorName::Union,
@@ -79,7 +79,7 @@ pub(crate) fn prepare_program(bencher: Bencher<'_, '_>, size: u32) {
     let mut dictionary =
         DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     bencher.bench_local(|| {
-        crate::replay_inputs::checked(
+        crate::replay_support::checked(
             service.prepare(black_box(&graph), &[], &mut dictionary),
             "registered graph prepares",
         )
@@ -107,13 +107,13 @@ pub(crate) fn kernel_prepare(bencher: Bencher<'_, '_>, size: u32) {
     );
     let mut dictionary =
         DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    let program = crate::replay_inputs::checked(
+    let program = crate::replay_support::checked(
         service.prepare(&graph, &[], &mut dictionary),
         "projection prepares",
     );
     bencher.bench_local(|| {
-        crate::replay_inputs::repeat(size, || {
-            crate::replay_inputs::checked(
+        crate::replay_support::repeat(size, || {
+            crate::replay_support::checked(
                 kernels.prepare(black_box(&program), id, &[&schema], &[], &mut dictionary),
                 "kernel binds",
             )
@@ -134,7 +134,7 @@ impl<I: Instruments> ReplayCase<I> for PrepareReplay {
         Vec<ryo_table::Shape>,
         ryo_symbols::Dictionary<Off>,
     );
-    type Expected = crate::replay_inputs::Oracle;
+    type Expected = crate::replay_support::Oracle;
     type Output<'a>
         = Result<ryo_table::Shape, ops::OperatorFault>
     where
@@ -172,7 +172,7 @@ impl<I: Instruments> ReplayCase<I> for PrepareReplay {
     where
         Self::Prepared: 'a,
     {
-        crate::replay_inputs::verify_shape(expected, actual, checks);
+        crate::replay_support::verify_shape(expected, actual, checks);
     }
 }
 
@@ -182,13 +182,13 @@ fn union_inputs<I>(
     kit: I,
     operation: OperationId,
 ) -> Result<
-    Preparation<<PrepareReplay as ReplayCase<I>>::Prepared, crate::replay_inputs::Oracle>,
+    Preparation<<PrepareReplay as ReplayCase<I>>::Prepared, crate::replay_support::Oracle>,
     ReplayError,
 >
 where
     I: Instruments,
 {
-    let data = crate::replay_inputs::invocation(capture, false, operation)?;
+    let data = crate::replay_support::invocation(capture, false, operation)?;
     let service = ops::PrepareService::new(crate::builder::kernels(kit.clone()), kit);
     let dictionary = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     Ok(Preparation {
@@ -202,7 +202,7 @@ pub(crate) struct DemandReplay;
 impl ReplayCase<ryo_replay::RecordingKit> for DemandReplay {
     const OPERATION: OperationId = OperationId::new("prepare.collect-demands");
     type Prepared = <PrepareReplay as ReplayCase<ryo_replay::ComponentKit>>::Prepared;
-    type Expected = crate::replay_inputs::Oracle;
+    type Expected = crate::replay_support::Oracle;
     type Output<'a> = Result<(ops::PreparedProgram, ops::PlanNodeId), ops::OperatorFault>;
 
     fn prepare(
@@ -246,11 +246,11 @@ impl ReplayCase<ryo_replay::RecordingKit> for DemandReplay {
         let Ok((program, node)) = actual else {
             checks.check(
                 "prepared-union",
-                Err(crate::replay_inputs::err("union preparation failed")),
+                Err(crate::replay_support::err("union preparation failed")),
             );
             return;
         };
-        crate::replay_inputs::verify_shape(
+        crate::replay_support::verify_shape(
             expected,
             Ok(plan::shape(&program, node).clone()),
             checks,
@@ -277,7 +277,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for DemandReplay {
                 if matching {
                     Ok(())
                 } else {
-                    Err(crate::replay_inputs::err(
+                    Err(crate::replay_support::err(
                         "expected all union columns for both relations in order",
                     ))
                 },
@@ -293,14 +293,14 @@ pub(crate) trait BindingTarget {
     /// Entry recorded by the owning planner.
     const POINT: &'static str;
     /// Reconstruct the logical call and its historical table answer.
-    fn invocation(capture: &Capture) -> Result<crate::replay_inputs::Invocation, ReplayError>;
+    fn invocation(capture: &Capture) -> Result<crate::replay_support::Invocation, ReplayError>;
 }
 /// Decode the captured project invocation and its independent row answer.
 fn projection(
     capture: &Capture,
     operation: OperationId,
-) -> Result<crate::replay_inputs::Invocation, ReplayError> {
-    crate::replay_inputs::invocation(capture, true, operation)
+) -> Result<crate::replay_support::Invocation, ReplayError> {
+    crate::replay_support::invocation(capture, true, operation)
 }
 /// Give each preparation entry its own operation, source point and invocation decoder.
 macro_rules! target {
@@ -312,7 +312,7 @@ macro_rules! target {
             const POINT: &'static str = $point;
             fn invocation(
                 capture: &Capture,
-            ) -> Result<crate::replay_inputs::Invocation, ReplayError> {
+            ) -> Result<crate::replay_support::Invocation, ReplayError> {
                 $restore(capture, Self::OPERATION)
             }
         }
@@ -366,7 +366,7 @@ impl<T: BindingTarget> ReplayCase<ryo_replay::RecordingKit> for BindingReplay<T>
         Vec<crate::tables::TestTable>,
         ryo_replay::ComponentKit,
     );
-    type Expected = crate::replay_inputs::Oracle;
+    type Expected = crate::replay_support::Oracle;
     type Output<'a> = Result<ops::NodeTable<crate::tables::TestTable>, ops::OperatorFault>;
     fn prepare(
         capture: &Capture,
@@ -388,7 +388,7 @@ impl<T: BindingTarget> ReplayCase<ryo_replay::RecordingKit> for BindingReplay<T>
     where
         Self::Prepared: 'a,
     {
-        crate::replay_inputs::verify(expected, actual, checks);
+        crate::replay_support::verify(expected, actual, checks);
     }
 }
 
@@ -452,7 +452,7 @@ impl<T: SelectionPlanTarget> ReplayCase<ryo_replay::RecordingKit> for SelectionP
         ryo_replay::ComponentKit,
         PreparedSnapshotGraph<ryo_replay::ComponentKit>,
     );
-    type Expected = crate::replay_inputs::Oracle;
+    type Expected = crate::replay_support::Oracle;
     type Output<'a> = Result<
         (
             ops::PreparedSnapshot,
@@ -483,14 +483,14 @@ impl<T: SelectionPlanTarget> ReplayCase<ryo_replay::RecordingKit> for SelectionP
         use ops::StopDepsSnapshot::{None, One};
         let (snapshot, table) = match actual {
             Ok(answer) => answer,
-            Err(fault) => return crate::replay_inputs::verify(expected, Err(fault), checks),
+            Err(fault) => return crate::replay_support::verify(expected, Err(fault), checks),
         };
         checks.check(
             "partition-entries",
             if snapshot.partition_subgraphs == T::partitions() {
                 Ok(())
             } else {
-                Err(crate::replay_inputs::err(
+                Err(crate::replay_support::err(
                     "unexpected partition target, key or boundary",
                 ))
             },
@@ -501,12 +501,12 @@ impl<T: SelectionPlanTarget> ReplayCase<ryo_replay::RecordingKit> for SelectionP
             if dependencies.eq([None, One(0.into()), None]) {
                 Ok(())
             } else {
-                Err(crate::replay_inputs::err(
+                Err(crate::replay_support::err(
                     "only the join stops on the empty filter",
                 ))
             },
         );
-        crate::replay_inputs::verify(expected, Ok(table), checks);
+        crate::replay_support::verify(expected, Ok(table), checks);
     }
 }
 
@@ -636,8 +636,8 @@ fn prefix_work(
 fn prefix_fixture(
     capture: &Capture,
     operation: OperationId,
-) -> Result<(PrefixInput, crate::replay_inputs::Oracle), ReplayError> {
-    use crate::replay_inputs::err;
+) -> Result<(PrefixInput, crate::replay_support::Oracle), ReplayError> {
+    use crate::replay_support::err;
     if capture.operation_count(operation)? != 1 {
         return Err(err("expected a single prefix program"));
     }
@@ -651,7 +651,7 @@ fn prefix_fixture(
     if (input.kinds.len(), input.tokens.len()) != dimensions {
         return Err(err("captured grammar or token count differs"));
     }
-    let expected = crate::replay_inputs::validate_oracle(
+    let expected = crate::replay_support::validate_oracle(
         serde_json::from_slice(capture.file("expected.capture")?).map_err(err)?,
     )?;
     Ok((input, expected))
@@ -662,7 +662,7 @@ pub(crate) struct PrefixReplay<T>(std::marker::PhantomData<T>);
 impl<T: PrefixTarget> ReplayCase<ryo_replay::RecordingKit> for PrefixReplay<T> {
     const OPERATION: OperationId = T::OPERATION;
     type Prepared = (PrefixInput, ryo_replay::ComponentKit);
-    type Expected = crate::replay_inputs::Oracle;
+    type Expected = crate::replay_support::Oracle;
     type Output<'a> = Result<ops::NodeTable<crate::tables::TestTable>, ops::OperatorFault>;
     fn prepare(
         capture: &Capture,
@@ -681,7 +681,7 @@ impl<T: PrefixTarget> ReplayCase<ryo_replay::RecordingKit> for PrefixReplay<T> {
     where
         Self::Prepared: 'a,
     {
-        crate::replay_inputs::verify(expected, actual, checks);
+        crate::replay_support::verify(expected, actual, checks);
     }
 }
 
@@ -698,7 +698,7 @@ pub(crate) struct HitReplay<T>(std::marker::PhantomData<T>);
 impl<T: PrefixTarget> ReplayCase<ryo_replay::RecordingKit> for HitReplay<T> {
     const OPERATION: OperationId = T::OPERATION;
     type Prepared = crate::builder::Work<ryo_replay::ComponentKit>;
-    type Expected = crate::replay_inputs::Oracle;
+    type Expected = crate::replay_support::Oracle;
     type Output<'a> = Result<ops::NodeTable<crate::tables::TestTable>, ops::OperatorFault>;
     fn prepare(
         capture: &Capture,
@@ -706,7 +706,7 @@ impl<T: PrefixTarget> ReplayCase<ryo_replay::RecordingKit> for HitReplay<T> {
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (input, expected) = prefix_fixture(capture, Self::OPERATION)?;
         let prepared =
-            prefix_work(&input, kit.at_point(T::POINT)).map_err(crate::replay_inputs::err)?;
+            prefix_work(&input, kit.at_point(T::POINT)).map_err(crate::replay_support::err)?;
         Ok(Preparation { prepared, expected })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -716,7 +716,7 @@ impl<T: PrefixTarget> ReplayCase<ryo_replay::RecordingKit> for HitReplay<T> {
     where
         Self::Prepared: 'a,
     {
-        crate::replay_inputs::verify(expected, actual, checks);
+        crate::replay_support::verify(expected, actual, checks);
     }
 }
 
@@ -729,7 +729,7 @@ impl<T: PrefixTarget> ReplayCase<ryo_replay::RecordingKit> for SnapshotReplay<T>
         PreparedSnapshotGraph<ryo_replay::ComponentKit>,
         ops::prefix::PrefixService<ryo_replay::ComponentKit>,
     );
-    type Expected = crate::replay_inputs::Oracle;
+    type Expected = crate::replay_support::Oracle;
     type Output<'a> = Result<
         Result<ops::NodeTable<crate::tables::TestTable>, ops::OperatorFault>,
         ops::PreparedRestoreFault,
@@ -740,7 +740,7 @@ impl<T: PrefixTarget> ReplayCase<ryo_replay::RecordingKit> for SnapshotReplay<T>
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (input, expected) = prefix_fixture(capture, Self::OPERATION)?;
         let observer = kit.at_point(T::POINT);
-        let work = compile_prefix(&input, observer.clone()).map_err(crate::replay_inputs::err)?;
+        let work = compile_prefix(&input, observer.clone()).map_err(crate::replay_support::err)?;
         Ok(Preparation {
             prepared: (
                 work,
@@ -761,10 +761,10 @@ impl<T: PrefixTarget> ReplayCase<ryo_replay::RecordingKit> for SnapshotReplay<T>
         Self::Prepared: 'a,
     {
         match actual {
-            Ok(rows) => crate::replay_inputs::verify(expected, rows, checks),
+            Ok(rows) => crate::replay_support::verify(expected, rows, checks),
             Err(fault) => checks.check(
                 "restore",
-                Err(crate::replay_inputs::err(format!("{fault:?}"))),
+                Err(crate::replay_support::err(format!("{fault:?}"))),
             ),
         }
     }

@@ -11,7 +11,7 @@ pub(crate) struct ProjectReplay;
 impl<I: Instruments> ReplayCase<I> for ProjectReplay {
     const OPERATION: OperationId = OperationId::new("project");
     type Prepared = builder::Work<I>;
-    type Expected = crate::replay_inputs::Oracle;
+    type Expected = crate::replay_support::Oracle;
     type Output<'a>
         = Result<NodeTable<TestTable>, op::OperatorFault>
     where
@@ -20,7 +20,7 @@ impl<I: Instruments> ReplayCase<I> for ProjectReplay {
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        crate::replay_inputs::prepare(capture, kit, true, <Self as ReplayCase<I>>::OPERATION)
+        crate::replay_support::prepare(capture, kit, true, <Self as ReplayCase<I>>::OPERATION)
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         builder::execute(state)
@@ -29,11 +29,11 @@ impl<I: Instruments> ReplayCase<I> for ProjectReplay {
     where
         Self::Prepared: 'a,
     {
-        crate::replay_inputs::verify(expected, actual, checks);
+        crate::replay_support::verify(expected, actual, checks);
     }
 }
 
-use crate::replay_inputs::{and_expr, cmp_expr, col_expr, select_item, whole_expr};
+use crate::replay_support::{and_expr, cmp_expr, col_expr, select_item, whole_expr};
 
 /// Captured inputs for the two-step `Select` replay (1-source filter -> 2-source join + blind dedup).
 #[derive(serde::Deserialize)]
@@ -41,9 +41,9 @@ struct SelectCaptureInput {
     /// Literal kind filter applied in the first 1-source `Select`.
     kind_filter: i64,
     /// Input node table filtered by the first `Select`.
-    nodes: crate::replay_inputs::CapturedTable,
+    nodes: crate::replay_support::CapturedTable,
     /// Input call table joined by the second `Select`.
-    calls: crate::replay_inputs::CapturedTable,
+    calls: crate::replay_support::CapturedTable,
 }
 
 /// Construct the 1-source filter, 2-source witness-dropping join, and blind-dedup antijoin calls.
@@ -121,17 +121,17 @@ impl SelectGraph {
     pub(crate) fn decode(
         capture: &Capture,
         operation: OperationId,
-    ) -> Result<(Self, crate::replay_inputs::Oracle), ReplayError> {
+    ) -> Result<(Self, crate::replay_support::Oracle), ReplayError> {
         if capture.operation_count(operation)? != 1 {
-            return Err(crate::replay_inputs::err(
+            return Err(crate::replay_support::err(
                 "expected one original select invocation",
             ));
         }
         let input: SelectCaptureInput = serde_json::from_slice(capture.file("input.capture")?)
-            .map_err(crate::replay_inputs::err)?;
-        let expected = crate::replay_inputs::validate_oracle(
+            .map_err(crate::replay_support::err)?;
+        let expected = crate::replay_support::validate_oracle(
             serde_json::from_slice(capture.file("expected.capture")?)
-                .map_err(crate::replay_inputs::err)?,
+                .map_err(crate::replay_support::err)?,
         )?;
 
         Ok((
@@ -235,7 +235,7 @@ pub(crate) struct SelectReplay;
 impl<I: Instruments> ReplayCase<I> for SelectReplay {
     const OPERATION: OperationId = OperationId::new("select");
     type Prepared = builder::Work<I>;
-    type Expected = crate::replay_inputs::Oracle;
+    type Expected = crate::replay_support::Oracle;
     type Output<'a>
         = Result<NodeTable<TestTable>, op::OperatorFault>
     where
@@ -247,7 +247,7 @@ impl<I: Instruments> ReplayCase<I> for SelectReplay {
         let (input, expected) = SelectGraph::decode(capture, <Self as ReplayCase<I>>::OPERATION)?;
         let prepared = input
             .bind(kit, op::PlanInput::Supplied(0.into()))
-            .map_err(crate::replay_inputs::err)?;
+            .map_err(crate::replay_support::err)?;
         Ok(Preparation { prepared, expected })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -257,7 +257,7 @@ impl<I: Instruments> ReplayCase<I> for SelectReplay {
     where
         Self::Prepared: 'a,
     {
-        crate::replay_inputs::verify(expected, actual, checks);
+        crate::replay_support::verify(expected, actual, checks);
     }
 }
 
@@ -265,29 +265,29 @@ impl<I: Instruments> ReplayCase<I> for SelectReplay {
 #[derive(serde::Deserialize)]
 struct BandCaptureInput {
     /// Left interval table (`grp`, `scope`, `lo`, `hi`, `tag`).
-    left: crate::replay_inputs::CapturedTable,
+    left: crate::replay_support::CapturedTable,
     /// Right point table (`grp`, `scope`, `pos`, `tag`).
-    right: crate::replay_inputs::CapturedTable,
+    right: crate::replay_support::CapturedTable,
 }
 
 /// Captured inputs for the tree `Axis` traversal replay.
 #[derive(serde::Deserialize)]
 struct AxisCaptureInput {
     /// Start nodes (`id`, `file`).
-    starts: crate::replay_inputs::CapturedTable,
+    starts: crate::replay_support::CapturedTable,
     /// Parent-child edge relation (`parent`, `child`, `file`).
-    edges: crate::replay_inputs::CapturedTable,
+    edges: crate::replay_support::CapturedTable,
     /// Admitted domain nodes (`id`, `file`).
-    domain: crate::replay_inputs::CapturedTable,
+    domain: crate::replay_support::CapturedTable,
 }
 
 /// Captured inputs for the multi-key skewed `Antijoin` replay.
 #[derive(serde::Deserialize)]
 struct AntijoinCaptureInput {
     /// Left input table.
-    left: crate::replay_inputs::CapturedTable,
+    left: crate::replay_support::CapturedTable,
     /// Right input table.
-    right: crate::replay_inputs::CapturedTable,
+    right: crate::replay_support::CapturedTable,
     /// Left join key column names.
     left_on: Vec<String>,
     /// Right join key column names.
@@ -348,17 +348,17 @@ pub(crate) struct CaptureExpected {
 pub(crate) fn band_invocation(
     capture: &Capture,
     operation: OperationId,
-) -> Result<crate::replay_inputs::Invocation, ReplayError> {
+) -> Result<crate::replay_support::Invocation, ReplayError> {
     if capture.operation_count(operation)? != 1 {
-        return Err(crate::replay_inputs::err(
+        return Err(crate::replay_support::err(
             "expected one original band invocation",
         ));
     }
     let input: BandCaptureInput = serde_json::from_slice(capture.file("input.capture")?)
-        .map_err(crate::replay_inputs::err)?;
-    let expected = crate::replay_inputs::validate_oracle(
+        .map_err(crate::replay_support::err)?;
+    let expected = crate::replay_support::validate_oracle(
         serde_json::from_slice(capture.file("expected.capture")?)
-            .map_err(crate::replay_inputs::err)?,
+            .map_err(crate::replay_support::err)?,
     )?;
     let (left_shape, left_table) = input.left.to_table()?;
     let (right_shape, right_table) = input.right.to_table()?;
@@ -425,7 +425,7 @@ pub(crate) fn band_invocation(
         count: op::CountMark::Unmarked,
     });
 
-    Ok(crate::replay_inputs::Invocation {
+    Ok(crate::replay_support::Invocation {
         call,
         shapes: vec![left_shape, right_shape],
         tables: vec![left_table, right_table],
@@ -438,7 +438,7 @@ pub(crate) struct BandReplay;
 impl<I: Instruments> ReplayCase<I> for BandReplay {
     const OPERATION: OperationId = OperationId::new("band");
     type Prepared = builder::Work<I>;
-    type Expected = crate::replay_inputs::Oracle;
+    type Expected = crate::replay_support::Oracle;
     type Output<'a>
         = Result<NodeTable<TestTable>, op::OperatorFault>
     where
@@ -447,7 +447,7 @@ impl<I: Instruments> ReplayCase<I> for BandReplay {
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        crate::replay_inputs::prepare_invocation(
+        crate::replay_support::prepare_invocation(
             band_invocation(capture, <Self as ReplayCase<I>>::OPERATION)?,
             kit,
         )
@@ -459,7 +459,7 @@ impl<I: Instruments> ReplayCase<I> for BandReplay {
     where
         Self::Prepared: 'a,
     {
-        crate::replay_inputs::verify(expected, actual, checks);
+        crate::replay_support::verify(expected, actual, checks);
     }
 }
 
@@ -468,7 +468,7 @@ pub(crate) struct AxisReplay;
 impl<I: Instruments> ReplayCase<I> for AxisReplay {
     const OPERATION: OperationId = OperationId::new("axis");
     type Prepared = builder::Work<I>;
-    type Expected = crate::replay_inputs::Oracle;
+    type Expected = crate::replay_support::Oracle;
     type Output<'a>
         = Result<NodeTable<TestTable>, op::OperatorFault>
     where
@@ -478,15 +478,15 @@ impl<I: Instruments> ReplayCase<I> for AxisReplay {
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         if capture.operation_count(<Self as ReplayCase<I>>::OPERATION)? != 1 {
-            return Err(crate::replay_inputs::err(
+            return Err(crate::replay_support::err(
                 "expected one original axis invocation",
             ));
         }
         let input: AxisCaptureInput = serde_json::from_slice(capture.file("input.capture")?)
-            .map_err(crate::replay_inputs::err)?;
-        let expected = crate::replay_inputs::validate_oracle(
+            .map_err(crate::replay_support::err)?;
+        let expected = crate::replay_support::validate_oracle(
             serde_json::from_slice(capture.file("expected.capture")?)
-                .map_err(crate::replay_inputs::err)?,
+                .map_err(crate::replay_support::err)?,
         )?;
         let (starts_shape, starts_table) = input.starts.to_table()?;
         let (edges_shape, edges_table) = input.edges.to_table()?;
@@ -509,7 +509,7 @@ impl<I: Instruments> ReplayCase<I> for AxisReplay {
             vec![starts_table, edges_table, domain_table],
             kit,
         )
-        .map_err(crate::replay_inputs::err)?;
+        .map_err(crate::replay_support::err)?;
         Ok(Preparation { prepared, expected })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -519,7 +519,7 @@ impl<I: Instruments> ReplayCase<I> for AxisReplay {
     where
         Self::Prepared: 'a,
     {
-        crate::replay_inputs::verify(expected, actual, checks);
+        crate::replay_support::verify(expected, actual, checks);
     }
 }
 
@@ -528,7 +528,7 @@ pub(crate) struct AntijoinReplay;
 impl<I: Instruments> ReplayCase<I> for AntijoinReplay {
     const OPERATION: OperationId = OperationId::new("antijoin");
     type Prepared = builder::Work<I>;
-    type Expected = crate::replay_inputs::Oracle;
+    type Expected = crate::replay_support::Oracle;
     type Output<'a>
         = Result<NodeTable<TestTable>, op::OperatorFault>
     where
@@ -538,15 +538,15 @@ impl<I: Instruments> ReplayCase<I> for AntijoinReplay {
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         if capture.operation_count(<Self as ReplayCase<I>>::OPERATION)? != 1 {
-            return Err(crate::replay_inputs::err(
+            return Err(crate::replay_support::err(
                 "expected one original antijoin invocation",
             ));
         }
         let input: AntijoinCaptureInput = serde_json::from_slice(capture.file("input.capture")?)
-            .map_err(crate::replay_inputs::err)?;
-        let expected = crate::replay_inputs::validate_oracle(
+            .map_err(crate::replay_support::err)?;
+        let expected = crate::replay_support::validate_oracle(
             serde_json::from_slice(capture.file("expected.capture")?)
-                .map_err(crate::replay_inputs::err)?,
+                .map_err(crate::replay_support::err)?,
         )?;
         let (left_shape, left_table) = input.left.to_table()?;
         let (right_shape, right_table) = input.right.to_table()?;
@@ -566,7 +566,7 @@ impl<I: Instruments> ReplayCase<I> for AntijoinReplay {
             vec![left_table, right_table],
             kit,
         )
-        .map_err(crate::replay_inputs::err)?;
+        .map_err(crate::replay_support::err)?;
         Ok(Preparation { prepared, expected })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -576,18 +576,18 @@ impl<I: Instruments> ReplayCase<I> for AntijoinReplay {
     where
         Self::Prepared: 'a,
     {
-        crate::replay_inputs::verify(expected, actual, checks);
+        crate::replay_support::verify(expected, actual, checks);
     }
 }
 
 /// Decode one interned symbol word from `dictionary` into UTF-8 text.
 fn decode_symbol(dictionary: &Dictionary<Off>, word: u64) -> Result<String, ReplayError> {
     use ryo_symbols::Lookup as _;
-    let id = u32::try_from(word).map_err(crate::replay_inputs::err)?;
+    let id = u32::try_from(word).map_err(crate::replay_support::err)?;
     let bytes: &[u8] = dictionary.text(id.into()).into();
     std::str::from_utf8(bytes)
         .map(str::to_owned)
-        .map_err(crate::replay_inputs::err)
+        .map_err(crate::replay_support::err)
 }
 
 /// Decode one expanded capture output row into its comparable string/integer record.
@@ -596,7 +596,9 @@ fn decode_capture_row(
     dictionary: &Dictionary<Off>,
 ) -> Result<CaptureExpectedRow, ReplayError> {
     let &[id, path_word, file, prefix_word, middle_word, leaf_word] = row else {
-        return Err(crate::replay_inputs::err("unexpected capture output width"));
+        return Err(crate::replay_support::err(
+            "unexpected capture output width",
+        ));
     };
     Ok(CaptureExpectedRow {
         id,
@@ -624,14 +626,14 @@ impl<I: Instruments> ReplayCase<I> for CaptureReplay {
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         use ryo_symbols::Intern as _;
         if capture.operation_count(<Self as ReplayCase<I>>::OPERATION)? != 1 {
-            return Err(crate::replay_inputs::err(
+            return Err(crate::replay_support::err(
                 "expected one original capture invocation",
             ));
         }
         let input: CaptureReplayInput = serde_json::from_slice(capture.file("input.capture")?)
-            .map_err(crate::replay_inputs::err)?;
+            .map_err(crate::replay_support::err)?;
         let expected: CaptureExpected = serde_json::from_slice(capture.file("expected.capture")?)
-            .map_err(crate::replay_inputs::err)?;
+            .map_err(crate::replay_support::err)?;
         let mut dictionary = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
         let shape = ryo_table::Shape::from(vec![
             ryo_table::ShapeColumn {
@@ -674,7 +676,7 @@ impl<I: Instruments> ReplayCase<I> for CaptureReplay {
         let sources = [op::PlanInput::Supplied(0.into())];
         let prepared =
             builder::using_dictionary(&[(&call, &sources)], &[shape], vec![table], kit, dictionary)
-                .map_err(crate::replay_inputs::err)?;
+                .map_err(crate::replay_support::err)?;
         Ok(Preparation { prepared, expected })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -689,7 +691,9 @@ impl<I: Instruments> ReplayCase<I> for CaptureReplay {
         let Ok((NodeTable::Materialized(table), dictionary)) = actual else {
             checks.check(
                 "nonempty-output",
-                Err(crate::replay_inputs::err("capture returned nonempty table")),
+                Err(crate::replay_support::err(
+                    "capture returned nonempty table",
+                )),
             );
             return;
         };
@@ -697,7 +701,7 @@ impl<I: Instruments> ReplayCase<I> for CaptureReplay {
             if holds {
                 Ok(())
             } else {
-                Err(crate::replay_inputs::err(label))
+                Err(crate::replay_support::err(label))
             }
         };
         checks.check(
@@ -727,12 +731,12 @@ impl<I: Instruments> ReplayCase<I> for CaptureReplay {
 }
 /// Exercise the operation selected by the catalog through Run with warm file-local storage.
 pub(crate) fn measure(bencher: divan::Bencher<'_, '_>, size: u32, kind: op::OperatorName) {
-    let mut work = crate::replay_inputs::checked(
+    let mut work = crate::replay_support::checked(
         crate::test_operations::workload(kind, size, Off),
         "registered kernel binds",
     );
     let check =
-        crate::replay_inputs::checked(builder::execute(&mut work), "registered kernel executes");
+        crate::replay_support::checked(builder::execute(&mut work), "registered kernel executes");
     assert!(
         !matches!(check, NodeTable::Absent),
         "registered kernel produced no result"
@@ -740,11 +744,11 @@ pub(crate) fn measure(bencher: divan::Bencher<'_, '_>, size: u32, kind: op::Oper
     drop(check);
     op::run::service::ended(&mut work.worker);
     let wrapped = op::RunService::new(
-        crate::replay_inputs::DirectKernel(builder::kernels(Off)),
+        crate::replay_support::DirectKernel(builder::kernels(Off)),
         op::StopsService::new(op::FunctionItems::all(), Off),
         Off,
     );
-    crate::replay_inputs::checked(
+    crate::replay_support::checked(
         op::Run::run(
             &wrapped,
             &work.plan,
@@ -758,7 +762,7 @@ pub(crate) fn measure(bencher: divan::Bencher<'_, '_>, size: u32, kind: op::Oper
     op::run::service::ended(&mut work.worker);
     bencher.bench_local(|| {
         let rows =
-            crate::replay_inputs::checked(builder::execute(&mut work), "checked kernel executes");
+            crate::replay_support::checked(builder::execute(&mut work), "checked kernel executes");
         drop(std::hint::black_box(rows));
         op::run::service::ended(&mut work.worker);
     });

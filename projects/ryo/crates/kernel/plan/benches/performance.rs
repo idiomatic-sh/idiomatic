@@ -2,8 +2,10 @@
 
 #[path = "../tests/support/lower/builder.rs"]
 mod builder;
+/// Construct replay fixtures and verify the independent oracles.
 #[path = "../tests/support/replay/builder.rs"]
-mod replay_inputs;
+mod replay_support;
+/// Isolated benchmark and replay suites per concept.
 mod suites;
 
 use std::io::{self, Write as _};

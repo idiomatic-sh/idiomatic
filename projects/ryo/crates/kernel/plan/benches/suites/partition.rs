@@ -50,7 +50,7 @@ struct UnpackEnv;
 impl LowerEnv for UnpackEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
-    type Expand = crate::replay_inputs::FixtureExpansion<Off>;
+    type Expand = crate::replay_support::FixtureExpansion<Off>;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
     type Typing = ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, Off>;
     type Passes = PassesService<Off>;
@@ -65,7 +65,7 @@ fn unpack_partitions(inputs: &CorpusInputs, results: Vec<PartitionedRule>) -> Pl
     let runner = LowerService::<UnpackEnv>::new(LowerParts {
         catalog: CatalogService,
         operators: operators.clone(),
-        expand: crate::replay_inputs::build_expansion(CatalogService, operators, Off),
+        expand: crate::replay_support::build_expansion(CatalogService, operators, Off),
         kind_check: ryo_plan::KindCheckService::new(CatalogService, compare, Off),
         typing: ryo_plan::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
         passes: PassesService::new(Off),
@@ -108,7 +108,7 @@ pub(crate) struct PartitionExpected {
 
 impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for PartitionExpected {
     fn change(&mut self) -> Result<(), ReplayError> {
-        crate::replay_inputs::change_cut(
+        crate::replay_support::change_cut(
             self.rows
                 .first_mut()
                 .ok_or_else(|| ReplayError::new("no captured rule cut"))?,

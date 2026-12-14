@@ -82,6 +82,15 @@ engine/
             └── contract.rs
 ```
 
+Keep `benches/suites.rs` limited to native module declarations, one per replay suite. The performance target imports `mod suites;` and runs the registered replays. When multiple suites need the same fixture builder or oracle, use the existing `tests/support/{builder}/builder.rs` placement. For example, a shared replay builder can be imported in the performance target with the following declaration. The builder is authored test support. TM checks its placement and preserves it on regeneration.
+
+```rust
+// benches/performance.rs
+#[path = "../tests/support/replay/builder.rs"]
+mod replay_support;
+mod suites;
+```
+
 Bind the replay runner and DHAT as development dependencies. Give Cargo an explicit `[[bench]]` named `performance` at `benches/performance.rs` with `harness = false`. Register both `[[test]]` targets, `contracts` and `allocations`. The allocation target sets the global allocator and provides the `isolated` helper. When extending an authored target, retain its existing code and check that the helper matches the generated cases. Its generated cases run in separate processes so concurrent test threads cannot share a profiler.
 
 For the first subject, fill the performance entry point. When adding a sibling, retain the existing registrations. TM preserves authored indexes. Add any missing module declarations to the benchmark and both test indexes.
