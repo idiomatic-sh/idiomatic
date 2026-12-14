@@ -1,8 +1,7 @@
 //! The `comment` relation of the language: every comment, line or general, with its text without the delimiters, and whether `go/doc`
 //! reads it as documentation.
 
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::FileViewServicePort;
 
 use crate::domain::go_names::interface::GoNames;
 use crate::domain::syntax::service::{kind_bits, node_cell, span_of};
@@ -12,24 +11,30 @@ use ryo_language::FillItem;
 use ryo_language::{Comment, RelationsItem, TreeRead as _};
 
 /// The reader the `parse` contract hands the `comment` relation to, which reads its rows from a file's tree.
-pub(super) struct CommentItem<I, R> {
+pub(super) struct CommentItem<I, V, R> {
     /// Worker recorder.
     instruments: I,
+    /// File access selected by the worker.
+    views: V,
     /// Bound domain reader.
     reader: R,
 }
-impl<I, R> CommentItem<I, R> {
+impl<I, V, R> CommentItem<I, V, R> {
     /// Bind the worker inputs.
-    pub(super) const fn new(instruments: I, reader: R) -> Self {
+    pub(super) const fn new(instruments: I, views: V, reader: R) -> Self {
         Self {
             instruments,
+            views,
             reader,
         }
     }
 }
 
-impl<I: ryo_language::Instruments, R: GoNames + Send + Sync + 'static> FillItem
-    for CommentItem<I, R>
+impl<
+    I: ryo_language::Instruments,
+    V: FileViewServicePort<Instruments = I> + Send + Sync + 'static,
+    R: GoNames + Send + Sync + 'static,
+> FillItem for CommentItem<I, V, R>
 {
     type Instruments = I;
     type File<'a> = crate::domain::file_view::types::GoFile<'a, I>;
@@ -44,7 +49,7 @@ impl<I: ryo_language::Instruments, R: GoNames + Send + Sync + 'static> FillItem
             /// One row of the relation.
             type Row = <Comment as RelationsItem>::Row;
             let tree = file.tree;
-            let words = FileViewService.words(words, file.scratch);
+            let words = self.views.words(words, file.scratch);
             for &at in tree.table.ids_of_kind(kind_bits(Kind::Token(Token::Comment))) {
                 rows.write(Row {
                     id: node_cell(&tree, at),

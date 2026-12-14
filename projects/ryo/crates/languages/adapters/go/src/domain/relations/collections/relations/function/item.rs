@@ -1,31 +1,36 @@
 //! The `function` relation of the language: every `func` declaration at any depth, methods included; a function literal is no function.
 
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::FileViewServicePort;
 
 use crate::domain::signatures::interface::WriteSignatures;
 use ryo_language::FillItem;
 use ryo_language::Function;
 
 /// The reader the `parse` contract hands the `function` relation to, which reads its rows from a file's tree.
-pub(super) struct FunctionItem<I, R> {
+pub(super) struct FunctionItem<I, V, R> {
     /// Worker recorder.
     instruments: I,
+    /// File access selected by the worker.
+    views: V,
     /// Bound domain reader.
     reader: R,
 }
-impl<I, R> FunctionItem<I, R> {
+impl<I, V, R> FunctionItem<I, V, R> {
     /// Bind the worker inputs.
-    pub(super) const fn new(instruments: I, reader: R) -> Self {
+    pub(super) const fn new(instruments: I, views: V, reader: R) -> Self {
         Self {
             instruments,
+            views,
             reader,
         }
     }
 }
 
-impl<I: ryo_language::Instruments, R: WriteSignatures + Send + Sync + 'static> FillItem
-    for FunctionItem<I, R>
+impl<
+    I: ryo_language::Instruments,
+    V: FileViewServicePort<Instruments = I> + Send + Sync + 'static,
+    R: WriteSignatures + Send + Sync + 'static,
+> FillItem for FunctionItem<I, V, R>
 {
     type Instruments = I;
     type File<'a> = crate::domain::file_view::types::GoFile<'a, I>;
@@ -37,7 +42,7 @@ impl<I: ryo_language::Instruments, R: WriteSignatures + Send + Sync + 'static> F
             words: &mut ryo_language::Dictionary<I>,
             rows: &mut impl ryo_language::Rows<ryo_language::FunctionRow>,
         ) {
-            let words = FileViewService.words(words, file.scratch);
+            let words = self.views.words(words, file.scratch);
             self.reader.function_rows(&file.tree, &words, rows);
         }
     }

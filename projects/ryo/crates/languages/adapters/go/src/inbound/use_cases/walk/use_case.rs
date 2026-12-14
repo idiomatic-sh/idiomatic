@@ -4,8 +4,7 @@
 
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::interface::{FileView, OpenFile as _};
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{GoFile, GoFillScratch, GoWalkFile};
 use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS, UNKNOWN_REASONS};
 use crate::domain::language::types::GoFileKind;
@@ -63,7 +62,7 @@ pub(crate) struct WalkNotes<N, F> {
 
 /// Collaborators injected into the Go walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, N, I, L, F, R, K>
+pub(crate) struct WalkPorts<S, N, I, L, F, R, K, B>
 where
     I: Instruments,
 {
@@ -74,7 +73,7 @@ where
     /// Parser for module manifests.
     pub(crate) modfile: ModfileService<I>,
     /// Finish the tree and borrow the per-file buffers.
-    pub(crate) views: <FileViewService as FileView>::Opener<I>,
+    pub(crate) views: B,
     /// Syntax parser adapter.
     pub(crate) syntax: S,
     /// Delegate catalog reads to the service bound at worker construction.
@@ -121,13 +120,14 @@ impl<S: WalkScratch> WalkScratch for GoScratch<S> {
     }
 }
 
-impl<S, N, I, L, F, R, K> WalkProviderServicePort
-    for WalkProviderService<WalkPorts<S, N, I, L, F, R, K>>
+impl<S, N, I, L, F, R, K, B> WalkProviderServicePort
+    for WalkProviderService<WalkPorts<S, N, I, L, F, R, K, B>>
 where
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort + 'static,
     N: NotesPort + 'static,
     R: FillsServicePort<I>,
+    B: FileViewServicePort<Instruments = I> + Send + Sync + 'static,
     K: ClassifyRoles + Send + Sync + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
@@ -218,17 +218,18 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, N, I, L, F, R, K, V> WalkUseCase
-    for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, N, I, L, F, R, K>>, V>
+impl<S, N, I, L, F, R, K, B, V> WalkUseCase
+    for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, N, I, L, F, R, K, B>>, V>
 where
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort + 'static,
     N: NotesPort + 'static,
     R: FillsServicePort<I>,
+    B: FileViewServicePort<Instruments = I> + Send + Sync + 'static,
     K: ClassifyRoles + Send + Sync + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
-    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, N, I, L, F, R, K>>>,
+    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, N, I, L, F, R, K, B>>>,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;
@@ -278,10 +279,20 @@ where
                 }],
             );
         }
-        let view = provider
+        let start = provider
             .ports
-            .views
-            .open(tree, &request, &mut scratch.fill, file_kind);
+            .instruments
+            .enter(PointName::from(GoPoint::Finished));
+        let view = provider.ports.views.open(
+            crate::domain::file_view::types::WalkedTree {
+                table: ryo_language::finished(tree),
+                source: request.source,
+                file: request.file,
+            },
+            &mut scratch.fill,
+            file_kind,
+        );
+        provider.ports.instruments.leave(start, &[]);
         let built = view.tree.table;
         let mut file = GoWalkFile {
             file: view,
@@ -439,12 +450,13 @@ fn go_spells(kind: KindBits) -> TextCarriage {
     }
 }
 
-impl<S, N, I, L, F, R, K> Fillers for WalkProviderService<WalkPorts<S, N, I, L, F, R, K>>
+impl<S, N, I, L, F, R, K, B> Fillers for WalkProviderService<WalkPorts<S, N, I, L, F, R, K, B>>
 where
     L: Send + Sync + 'static,
     S: Send + Sync + 'static,
     N: NotesPort + 'static,
     R: FillsServicePort<I>,
+    B: FileViewServicePort<Instruments = I> + Send + Sync + 'static,
     K: ClassifyRoles + Send + Sync + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,

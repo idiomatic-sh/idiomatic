@@ -5,51 +5,29 @@ use crate::domain::language::types::GoFileKind;
 use ryo_language::Dictionary;
 
 /// Operations over a walked Go file view and its reusable fill buffers.
-pub(crate) trait FileView {
-    /// Location projection for a single worker.
-    type Locations<'i, I: ryo_language::Instruments + 'i>: Locations;
-    /// Borrow the worker instruments for a location stream.
-    fn locations<'i, I>(&self, instruments: &'i I) -> Self::Locations<'i, I>
-    where
-        I: ryo_language::Instruments;
+pub(crate) trait FileViewServicePort {
+    /// Use the same recording type as the worker and its file storage.
+    type Instruments: ryo_language::Instruments;
 
-    /// File completion bound to the provider's measuring kit.
-    type Opener<I: ryo_language::Instruments>: OpenFile<I>;
-
-    /// Bind a handle for opening files throughout the linked provider's lifetime.
-    fn opener<I>(&self, instruments: I) -> Self::Opener<I>
-    where
-        I: ryo_language::Instruments;
-
-    /// Wraps a file dictionary and reusable scratch buffer into a shared `WalkWords` view.
-    fn words<'w, K>(
-        &self,
-        dictionary: &'w mut Dictionary<K>,
-        scratch: &'w mut GoFillScratch,
-    ) -> WalkWords<'w, K>
-    where
-        K: ryo_language::Instruments;
-}
-
-/// Opens a borrowed file view once syntax writing is complete.
-pub(crate) trait OpenFile<I: ryo_language::Instruments> {
-    /// Commit the syntax tree and bind the file's reusable side tables.
+    /// Borrow the completed tree and this file's reusable buffers.
     fn open<'f>(
         &self,
-        writer: &'f mut ryo_language::FileTreeWriter<'_, I>,
-        request: &ryo_language::WalkRequest<'f>,
+        tree: super::types::WalkedTree<'f, Self::Instruments>,
         scratch: &'f mut GoFillScratch,
         file_kind: GoFileKind,
-    ) -> GoFile<'f, I>;
-}
+    ) -> GoFile<'f, Self::Instruments>;
 
-/// Projection of a syntax tree into source coordinates.
-pub(crate) trait Locations {
-    /// Emit all positions, reusing the worker's line buffer.
-    fn source_location_rows(
+    /// Wraps a file dictionary and reusable scratch buffer into a shared `WalkWords` view.
+    fn words<'w>(
         &self,
-        tree: &super::types::WalkedTree<'_, impl ryo_language::Instruments>,
-        starts: &mut Vec<ryo_language::Offset>,
-        rows: &mut impl ryo_language::Rows<ryo_language::SourceLocationRow>,
-    );
+        dictionary: &'w mut Dictionary<Self::Instruments>,
+        scratch: &'w mut GoFillScratch,
+    ) -> WalkWords<'w, Self::Instruments>;
+
+    /// Stream source locations while borrowing the worker's line buffer.
+    fn source_location_rows<'a>(
+        &'a self,
+        tree: &'a super::types::WalkedTree<'_, Self::Instruments>,
+        starts: &'a mut Vec<ryo_language::Offset>,
+    ) -> impl Iterator<Item = ryo_language::SourceLocationRow> + 'a;
 }

@@ -4,7 +4,7 @@ use super::interface::FillsServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::relations::collections::relations::fixtures::contract;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{AbsenceCause, Comment, Coverage, Relation};
+use ryo_language::{AbsenceCause, Cells as _, Comment, Coverage, Relation};
 
 type Input = Relation;
 type Value = Coverage;
@@ -59,6 +59,9 @@ fn succeeds() {
         &QuietKit,
         &|| crate::domain::go_names::service::GoNamesService,
         || crate::domain::go_names::service::GoNamesService,
+        crate::domain::file_view::factory::new(QuietKit, |file, at| {
+            ryo_language::CellsService.node_id(file, at)
+        }),
     );
     check(&super::factory::new(QuietKit, readers));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));

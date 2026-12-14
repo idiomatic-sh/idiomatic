@@ -1,24 +1,27 @@
 //! The `source_location` relation of the language: where every element of a walked file is, by its lines, its columns and its bytes.
 
-use crate::domain::file_view::interface::{FileView as _, Locations as _};
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::FileViewServicePort;
 
 use ryo_language::FillItem;
 use ryo_language::SourceLocation;
 
 /// Fills the `source_location` rows of one Go file from its tree.
-pub(super) struct SourceLocationItem<I> {
+pub(super) struct SourceLocationItem<I, V> {
     /// Worker recorder.
     instruments: I,
+    /// File access selected by the worker.
+    views: V,
 }
-impl<I> SourceLocationItem<I> {
+impl<I, V> SourceLocationItem<I, V> {
     /// Bind the worker inputs.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) const fn new(instruments: I, views: V) -> Self {
+        Self { instruments, views }
     }
 }
 
-impl<I: ryo_language::Instruments> FillItem for SourceLocationItem<I> {
+impl<I: ryo_language::Instruments, V: FileViewServicePort<Instruments = I> + Send + Sync + 'static>
+    FillItem for SourceLocationItem<I, V>
+{
     type Instruments = I;
     type File<'a> = crate::domain::file_view::types::GoFile<'a, I>;
     type Relation = SourceLocation;
@@ -29,7 +32,9 @@ impl<I: ryo_language::Instruments> FillItem for SourceLocationItem<I> {
             _words: &mut ryo_language::Dictionary<I>,
             rows: &mut impl ryo_language::Rows<ryo_language::SourceLocationRow>,
         ) {
-            FileViewService.locations(&self.instruments).source_location_rows(&file.tree, &mut file.scratch.line_starts, rows);
+            for row in self.views.source_location_rows(&file.tree, &mut file.scratch.line_starts) {
+                rows.write(row);
+            }
         }
     }
 }

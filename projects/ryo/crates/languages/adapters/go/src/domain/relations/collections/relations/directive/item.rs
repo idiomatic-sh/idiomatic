@@ -3,25 +3,28 @@
 
 use crate::domain::constraints::interface::{Constraints as _, WriteDirectives as _};
 use crate::domain::constraints::service::ConstraintsService;
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::FileViewServicePort;
 
 use ryo_language::Directive;
 use ryo_language::FillItem;
 
 /// The reader the `parse` contract hands the `directive` relation to, which reads its rows from a file's tree.
-pub(super) struct DirectiveItem<I> {
+pub(super) struct DirectiveItem<I, V> {
     /// Worker recorder.
     instruments: I,
+    /// File access selected by the worker.
+    views: V,
 }
-impl<I> DirectiveItem<I> {
+impl<I, V> DirectiveItem<I, V> {
     /// Bind the worker inputs.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) const fn new(instruments: I, views: V) -> Self {
+        Self { instruments, views }
     }
 }
 
-impl<I: ryo_language::Instruments> FillItem for DirectiveItem<I> {
+impl<I: ryo_language::Instruments, V: FileViewServicePort<Instruments = I> + Send + Sync + 'static>
+    FillItem for DirectiveItem<I, V>
+{
     type Instruments = I;
     type File<'a> = crate::domain::file_view::types::GoFile<'a, I>;
     type Relation = Directive;
@@ -32,7 +35,7 @@ impl<I: ryo_language::Instruments> FillItem for DirectiveItem<I> {
             words: &mut ryo_language::Dictionary<I>,
             rows: &mut impl ryo_language::Rows<ryo_language::DirectiveRow>,
         ) {
-            let words = FileViewService.words(words, file.scratch);
+            let words = self.views.words(words, file.scratch);
             ConstraintsService.writer(&self.instruments).directive_rows(&file.tree, &words, rows);
         }
     }

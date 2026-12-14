@@ -35,6 +35,15 @@ fn succeeds() {
     let reader = reading::new(point.worker(), point.storage());
     let path = "source_location/input.go";
     let input = include_str!("../../../../../../tests/fixtures/relations/source_location/input.go");
+    let finished = ryo_replay::PointProbe::new("go.walk.finished");
+    let measured = reading::new(finished.worker(), finished.storage());
+    let completed = finished
+        .verify_once(|| measured.reading::<SourceLocation>(path, input))
+        .expect("the worker finishes the tree exactly once");
+    check(
+        &reading::reading::<SourceLocation>(&completed, path, input),
+        "source_location",
+    );
     let sample = point
         .verify_once(|| reader.reading::<SourceLocation>(path, input))
         .expect("one worker fill");

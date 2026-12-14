@@ -1,8 +1,7 @@
 //! The `inherits` relation of the language: each type embedded in a struct and each interface embedded in an interface, by the dotted
 //! name it writes, without its pointer and its type arguments. A union or a `~T` in an interface is a constraint, and no base.
 
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::go_names::interface::GoNames;
 use crate::domain::nodes::types::Node;
@@ -17,17 +16,20 @@ use ryo_language::FillItem;
 use ryo_language::{Inherits, Position, RelationsItem, TreeRead as _};
 
 /// The reader the `parse` contract hands the `inherits` relation to, which reads its rows from a file's tree.
-pub(super) struct InheritsItem<I, R> {
+pub(super) struct InheritsItem<I, V, R> {
     /// Worker recorder.
     instruments: I,
+    /// File access selected by the worker.
+    views: V,
     /// Bound domain reader.
     reader: R,
 }
-impl<I, R> InheritsItem<I, R> {
+impl<I, V, R> InheritsItem<I, V, R> {
     /// Bind the worker inputs.
-    pub(super) const fn new(instruments: I, reader: R) -> Self {
+    pub(super) const fn new(instruments: I, views: V, reader: R) -> Self {
         Self {
             instruments,
+            views,
             reader,
         }
     }
@@ -44,8 +46,11 @@ fn walked_declaration(
         .unwrap_or_else(|| parent(tree, list))
 }
 
-impl<I: ryo_language::Instruments, R: GoNames + Send + Sync + 'static> FillItem
-    for InheritsItem<I, R>
+impl<
+    I: ryo_language::Instruments,
+    V: FileViewServicePort<Instruments = I> + Send + Sync + 'static,
+    R: GoNames + Send + Sync + 'static,
+> FillItem for InheritsItem<I, V, R>
 {
     type Instruments = I;
     type File<'a> = crate::domain::file_view::types::GoFile<'a, I>;
@@ -60,7 +65,7 @@ impl<I: ryo_language::Instruments, R: GoNames + Send + Sync + 'static> FillItem
             /// One row of the relation.
             type Row = <Inherits as RelationsItem>::Row;
             let tree = file.tree;
-            let words = FileViewService.words(words, file.scratch);
+            let words = self.views.words(words, file.scratch);
             for &at in tree.table.ids_of_kind(kind_bits(Kind::Node(Node::Field))) {
                 if !matches!(
                     SignaturesService.listing(&tree, parent(&tree, at)),

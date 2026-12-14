@@ -1,10 +1,10 @@
 //! Tests for `FileViewService`.
 
-use super::interface::FileView as _;
-use super::service::FileViewService;
+use super::interface::FileViewServicePort;
 use super::types::GoFillScratch;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use ryo_language::{FrozenDictionary, Intern as _, TextBytes};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::{Cells as _, FrozenDictionary, Intern as _, TextBytes};
 
 /// Scenarios exercising `FileViewService`.
 #[derive(Clone, Copy)]
@@ -29,11 +29,14 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
         Scenario::WordsReuse => {
             let base = FrozenDictionary::default();
             let mut dictionary = ryo_language::Dictionaries::layer(
-                &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+                &ryo_language::DictionaryFactory::new(QuietKit),
                 &base,
             );
             let mut scratch = GoFillScratch::default();
-            let words = FileViewService.words(&mut dictionary, &mut scratch);
+            let words = super::factory::new(QuietKit, |file, at| {
+                ryo_language::CellsService.node_id(file, at)
+            })
+            .words(&mut dictionary, &mut scratch);
             let first = words
                 .dictionary
                 .borrow_mut()
@@ -52,7 +55,92 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
     }
 }
 
+fn check<I>(service: &impl FileViewServicePort<Instruments = I>, storage: I)
+where
+    I: ryo_language::Instruments,
+{
+    use super::types::WalkedTree;
+    use crate::domain::language::types::GoFileKind;
+    use ryo_language::{FileId, FileTrees as _, TreeWrite as _};
+
+    let mut table = ryo_language::FileTreeFactory::new(storage.clone()).empty();
+    let mut writer = ryo_language::writer(&mut table, 3.into());
+    writer.enter_node(1.into(), 0.into(), 0_u32.into());
+    writer.token(2.into(), 0.into(), 3_u32.into(), 5_u32.into());
+    writer.leave_node(5_u32.into());
+    let tree = WalkedTree {
+        table: ryo_language::finished(&mut writer),
+        source: b"a\r\nbc".as_slice().into(),
+        file: FileId::from(7_u32),
+    };
+    let mut scratch = GoFillScratch::default();
+    assert_eq!(
+        service
+            .open(tree, &mut scratch, GoFileKind::Module)
+            .file_kind,
+        GoFileKind::Module
+    );
+    let mut dictionary = ryo_language::Dictionaries::layer(
+        &ryo_language::DictionaryFactory::new(storage),
+        &FrozenDictionary::default(),
+    );
+    scratch.dotted.0.push_str("pkg");
+    let mut expected = super::types::DottedBuffer("pkg".to_owned());
+    assert_eq!(
+        service.words(&mut dictionary, &mut scratch).dotted,
+        std::cell::RefCell::new(&mut expected)
+    );
+    let root = ryo_language::SourceLocationRow {
+        id: ryo_language::NodeId::from(107_u64),
+        file: FileId::from(7_u32),
+        span: ryo_language::ByteSpan {
+            start: 0_u32.into(),
+            end: 5_u32.into(),
+        },
+        start_line: 1_i64.into(),
+        end_line: 2_i64.into(),
+        start_byte: 0_i64.into(),
+        end_byte: 5_i64.into(),
+        start_column: 0_i64.into(),
+        end_column: 2_i64.into(),
+    };
+    let token = ryo_language::SourceLocationRow {
+        id: ryo_language::NodeId::from(108_u64),
+        span: ryo_language::ByteSpan {
+            start: 3_u32.into(),
+            end: 5_u32.into(),
+        },
+        start_line: 2_i64.into(),
+        start_byte: 3_i64.into(),
+        ..root
+    };
+    assert_eq!(
+        service
+            .source_location_rows(&tree, &mut scratch.line_starts)
+            .collect::<Vec<_>>(),
+        [root, token]
+    );
+}
+
+/// Make a bypass of the injected encoder visible in both row identifiers.
+fn numbered(file: ryo_language::FileId, at: ryo_language::Position) -> ryo_language::NodeId {
+    ryo_language::NodeId::from(100 + u64::from(u32::from(file)) + u64::from(u32::from(at)))
+}
+
 #[test]
 fn succeeds() {
+    check(&super::factory::new(QuietKit, numbered), QuietKit);
+    let probe = ryo_replay::PointProbe::new(concat!(
+        env!("CARGO_CRATE_NAME"),
+        "::domain::file_view::service::LocationWriter.source_location_rows"
+    ));
+    probe
+        .verify_once(|| {
+            check(
+                &super::factory::new(probe.worker(), numbered),
+                probe.storage(),
+            );
+        })
+        .expect("the view uses the worker recorder through the last row");
     run(CASES, Word::Succeeds, subject);
 }

@@ -2,32 +2,37 @@
 //! and each of its named results, each in its place in its list. A parameter the declaration does not name has the unknown value of
 //! that for its name.
 
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::FileViewServicePort;
 
 use crate::domain::signatures::interface::WriteSignatures;
 use ryo_language::FillItem;
 use ryo_language::Parameter;
 
 /// The reader the `parse` contract hands the `parameter` relation to, which reads its rows from a file's tree.
-pub(super) struct ParameterItem<I, R> {
+pub(super) struct ParameterItem<I, V, R> {
     /// Worker recorder.
     instruments: I,
+    /// File access selected by the worker.
+    views: V,
     /// Bound domain reader.
     reader: R,
 }
-impl<I, R> ParameterItem<I, R> {
+impl<I, V, R> ParameterItem<I, V, R> {
     /// Bind the worker inputs.
-    pub(super) const fn new(instruments: I, reader: R) -> Self {
+    pub(super) const fn new(instruments: I, views: V, reader: R) -> Self {
         Self {
             instruments,
+            views,
             reader,
         }
     }
 }
 
-impl<I: ryo_language::Instruments, R: WriteSignatures + Send + Sync + 'static> FillItem
-    for ParameterItem<I, R>
+impl<
+    I: ryo_language::Instruments,
+    V: FileViewServicePort<Instruments = I> + Send + Sync + 'static,
+    R: WriteSignatures + Send + Sync + 'static,
+> FillItem for ParameterItem<I, V, R>
 {
     type Instruments = I;
     type File<'a> = crate::domain::file_view::types::GoFile<'a, I>;
@@ -39,7 +44,7 @@ impl<I: ryo_language::Instruments, R: WriteSignatures + Send + Sync + 'static> F
             words: &mut ryo_language::Dictionary<I>,
             rows: &mut impl ryo_language::Rows<ryo_language::ParameterRow>,
         ) {
-            let words = FileViewService.words(words, file.scratch);
+            let words = self.views.words(words, file.scratch);
             self.reader.parameter_rows(&file.tree, &words, rows);
         }
     }

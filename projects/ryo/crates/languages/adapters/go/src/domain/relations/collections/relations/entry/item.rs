@@ -4,8 +4,7 @@
 //! keys and writes no entry.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::FileViewServicePort;
 
 use crate::domain::go_names::interface::GoNames;
 use crate::domain::modules::interface::Modules as _;
@@ -18,24 +17,30 @@ use ryo_language::{
 };
 
 /// The reader the `parse` contract hands the `entry` relation to, which reads its rows from a file's tree.
-pub(super) struct EntryItem<I, R> {
+pub(super) struct EntryItem<I, V, R> {
     /// Worker recorder.
     instruments: I,
+    /// File access selected by the worker.
+    views: V,
     /// Bound domain reader.
     reader: R,
 }
-impl<I, R> EntryItem<I, R> {
+impl<I, V, R> EntryItem<I, V, R> {
     /// Bind the worker inputs.
-    pub(super) const fn new(instruments: I, reader: R) -> Self {
+    pub(super) const fn new(instruments: I, views: V, reader: R) -> Self {
         Self {
             instruments,
+            views,
             reader,
         }
     }
 }
 
-impl<I: ryo_language::Instruments, R: GoNames + Send + Sync + 'static> FillItem
-    for EntryItem<I, R>
+impl<
+    I: ryo_language::Instruments,
+    V: FileViewServicePort<Instruments = I> + Send + Sync + 'static,
+    R: GoNames + Send + Sync + 'static,
+> FillItem for EntryItem<I, V, R>
 {
     type Instruments = I;
     type File<'a> = crate::domain::file_view::types::GoFile<'a, I>;
@@ -50,7 +55,7 @@ impl<I: ryo_language::Instruments, R: GoNames + Send + Sync + 'static> FillItem
             /// One row of the relation.
             type Row = <Entry as RelationsItem>::Row;
             let tree = file.tree;
-            let words = FileViewService.words(words, file.scratch);
+            let words = self.views.words(words, file.scratch);
             for &at in tree.table.ids_of_kind(kind_bits(Kind::Extra(Extra::ModLine))) {
                 let Some(line) = ModulesService.required_at(&tree, at) else { continue };
                 let key = self.reader.named(

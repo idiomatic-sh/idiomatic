@@ -4,8 +4,7 @@ use crate::domain::links::types::Linked;
 use crate::domain::pieces::interface::Pieces as _;
 use ryo_language::project::interface::ProjectUseCase;
 
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::go_names::interface::StringTokenServicePort;
 use crate::domain::links::{interface::Links as _, service::LinksService};
 use crate::domain::modules::{interface::Modules as _, service::ModulesService};
@@ -19,7 +18,7 @@ use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::manifest_reading::factory::gomod;
 use crate::outbound::notes::factory::postcard;
-use ryo_language::Instruments;
+use ryo_language::{Cells as _, Instruments};
 
 /// Bind the parser and the string token reader for each worker.
 pub(crate) fn build_walk<I, L, N, G>(
@@ -58,12 +57,15 @@ where
     G: StringTokenServicePort + Send + Sync + 'static,
     N: crate::domain::go_names::interface::GoNames + Send + Sync + 'static,
 {
-    let readers = relation_readers(&instruments, &tokens, names);
+    let views = crate::domain::file_view::factory::new(instruments.clone(), |file, at| {
+        ryo_language::CellsService.node_id(file, at)
+    });
+    let readers = relation_readers(&instruments, &tokens, names, views.clone());
     walk::factory::new(WalkPorts {
         fields: RolesService.classifier(instruments.clone()),
         language,
         modfile: crate::domain::modfile::service::ModfileService::new(instruments.clone()),
-        views: FileViewService.opener(instruments.clone()),
+        views,
         syntax: crate::outbound::syntax::adapters::tree_sitter_go::factory::new(
             instruments.clone(),
             ryo_language::SourceTextService::owned(instruments.clone()),
@@ -80,14 +82,16 @@ where
 }
 
 /// Select the catalog readers once for this worker.
-pub(crate) fn relation_readers<I, G, N, T, A>(
+pub(crate) fn relation_readers<I, G, N, T, A, V>(
     instruments: &I,
     tokens: &T,
     names: A,
-) -> impl RelationReadersServicePort<I> + use<I, G, N, T, A>
+    views: V,
+) -> impl RelationReadersServicePort<I> + use<I, G, N, T, A, V>
 where
     I: Instruments,
     T: Fn() -> G,
+    V: FileViewServicePort<Instruments = I> + Clone + Send + Sync + 'static,
     A: Fn() -> N,
     G: StringTokenServicePort + Send + Sync + 'static,
     N: crate::domain::go_names::interface::GoNames + Send + Sync + 'static,
@@ -113,36 +117,67 @@ where
         )
     };
     Readers {
-        annotates: relations::annotates::factory::new(instruments.clone(), definitions()),
+        annotates: relations::annotates::factory::new(
+            instruments.clone(),
+            views.clone(),
+            definitions(),
+        ),
         assigns: relations::assigns::factory::new(instruments.clone(), definitions()),
-        call_argument: relations::call_argument::factory::new(instruments.clone(), name_writer()),
-        comment: relations::comment::factory::new(instruments.clone(), names()),
-        defines: relations::defines::factory::new(instruments.clone(), definitions()),
-        directive: relations::directive::factory::new(instruments.clone()),
-        entry: relations::entry::factory::new(instruments.clone(), names()),
+        call_argument: relations::call_argument::factory::new(
+            instruments.clone(),
+            views.clone(),
+            name_writer(),
+        ),
+        comment: relations::comment::factory::new(instruments.clone(), views.clone(), names()),
+        defines: relations::defines::factory::new(
+            instruments.clone(),
+            views.clone(),
+            definitions(),
+        ),
+        directive: relations::directive::factory::new(instruments.clone(), views.clone()),
+        entry: relations::entry::factory::new(instruments.clone(), views.clone(), names()),
         function: relations::function::factory::new(
             instruments.clone(),
+            views.clone(),
             crate::domain::signatures::factory::new(instruments.clone(), names()),
         ),
-        inherits: relations::inherits::factory::new(instruments.clone(), names()),
+        inherits: relations::inherits::factory::new(instruments.clone(), views.clone(), names()),
         mapping: relations::mapping::factory::new(instruments.clone()),
         parameter: relations::parameter::factory::new(
             instruments.clone(),
+            views.clone(),
             crate::domain::signatures::factory::new(instruments.clone(), names()),
         ),
         reference: relations::reference::factory::new(
             instruments.clone(),
+            views.clone(),
             crate::domain::slots::factory::new(instruments.clone(), names()),
         ),
         resolves: relations::resolves::factory::new(
             instruments.clone(),
+            views.clone(),
             crate::domain::specs::factory::new(instruments.clone(), names()),
         ),
         scope: relations::scope::factory::new(instruments.clone()),
-        source_location: relations::source_location::factory::new(instruments.clone()),
-        static_call: relations::static_call::factory::new(instruments.clone(), name_writer()),
-        static_import: relations::static_import::factory::new(instruments.clone(), name_writer()),
-        string_literal: relations::string_literal::factory::new(instruments.clone(), name_writer()),
+        source_location: relations::source_location::factory::new(
+            instruments.clone(),
+            views.clone(),
+        ),
+        static_call: relations::static_call::factory::new(
+            instruments.clone(),
+            views.clone(),
+            name_writer(),
+        ),
+        static_import: relations::static_import::factory::new(
+            instruments.clone(),
+            views.clone(),
+            name_writer(),
+        ),
+        string_literal: relations::string_literal::factory::new(
+            instruments.clone(),
+            views,
+            name_writer(),
+        ),
         syntax_error: relations::syntax_error::factory::new(instruments.clone()),
     }
 }
