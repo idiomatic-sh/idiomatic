@@ -2,7 +2,7 @@
 //! and lends the parsed file to `ParsedVisitServicePort`.
 
 use super::constants::PYTHON_SOURCE_WORD_COLUMNS;
-use super::readers::fills::interface::{FillsServicePort, IndexedView};
+use super::readers::fills::interface::{FillsServicePort, IndexedFileServicePort};
 use crate::domain::extras::types::Extra;
 use crate::domain::indent_region::constants::INDENT_REGION;
 use crate::domain::indent_region::interface::IndentRegion as _;
@@ -16,10 +16,9 @@ use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::model_view::interface::{BuildModel, SemanticsAccess};
 use crate::domain::model_view::types::Built;
 use crate::domain::model_view::types::QualifiedPath;
-use crate::domain::model_view::types::{Analysed, ProviderWalk, PythonScratch, SemanticModel};
+use crate::domain::model_view::types::{Analysed, PythonScratch, SemanticModel};
 use crate::domain::model_view::types::{ModelPart, ModelRead};
 use crate::domain::node::interface::NodeServicePort as _;
-use crate::domain::node::service::NodeService;
 use crate::domain::node::types::{SyntaxFile, Wholeness};
 use crate::domain::node::types::{WalkBuffers, Walked, WalkedTree};
 use crate::domain::nodes::types::Node;
@@ -125,6 +124,19 @@ pub(crate) struct WalkNotes<N, E> {
     pub(crate) facts: E,
     /// Serialize those facts into the project note.
     pub(crate) codec: N,
+}
+
+/// The Python worker keeps the provider's chosen ports for every file in the walk.
+pub(crate) struct WalkProviderService<P> {
+    /// The selected worker ports.
+    pub(crate) ports: P,
+}
+
+impl<P> WalkProviderService<P> {
+    /// Bind the selected ports once for the lifetime of the worker.
+    pub(crate) const fn new(ports: P) -> Self {
+        Self { ports }
+    }
 }
 
 /// The ports the walk calls, which the edge injects.
@@ -320,7 +332,7 @@ impl WalkScratch for PythonWalkScratch {
 }
 
 impl<S, N, I, B, F, L, A, E, R: FillsServicePort<I>> WalkProviderServicePort
-    for ProviderWalk<WalkPorts<S, N, I, B, F, L, A, E, R>>
+    for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R>>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
@@ -499,7 +511,7 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
 }
 
 impl<S, N, I, B, F, L, A, E, R: FillsServicePort<I>, V> WalkUseCase
-    for WalkUseCaseImpl<'_, '_, ProviderWalk<WalkPorts<S, N, I, B, F, L, A, E, R>>, V>
+    for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R>>, V>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
@@ -509,7 +521,7 @@ where
     B: BraceFormatPort,
     F: FormatSyntaxPort,
     L: LiteralExpressionPort,
-    V: ParsedVisitServicePort<ProviderWalk<WalkPorts<S, N, I, B, F, L, A, E, R>>>,
+    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R>>>,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;
@@ -552,6 +564,7 @@ where
                     built: file_built,
                     analysed: Analysed::default(),
                     buffers: &mut scratch.file.buffers,
+                    nodes: &provider.ports.direct.nodes,
                     typed: std::cell::OnceCell::new(),
                     bindings: &provider.ports.bindings,
                     lexical: &provider.ports.lexical,
@@ -648,7 +661,7 @@ pub(crate) fn fixed_names() -> FixedNames {
 }
 
 impl<S, N, I, B, F, L, A, E, R: FillsServicePort<I>>
-    ProviderWalk<WalkPorts<S, N, I, B, F, L, A, E, R>>
+    WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R>>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
@@ -726,13 +739,49 @@ impl<I: Instruments, M: BuildModel<Instruments = I>, G> SemanticsAccess
     }
 }
 
-impl<I: Instruments> IndexedView<I> for IndexedFile<'_, I> {
-    fn with_indexed<T>(&mut self, run: impl FnOnce(&mut IndexedFile<'_, I>) -> T) -> T {
-        run(self)
+impl<'f, I: Instruments> IndexedFileServicePort<I> for IndexedFile<'f, I> {
+    type View<'a>
+        = &'a mut IndexedFile<'f, I>
+    where
+        Self: 'a;
+
+    fn indexed(&mut self) -> Self::View<'_> {
+        self
     }
 }
 
-impl<N, B, F, L, I> IndexedView<I>
+/// Reborrow the walk's model and buffers while a reader uses its indexed file.
+pub(crate) struct IndexedGuard<'a, I: Instruments> {
+    /// Indexed projection for the current request.
+    file: IndexedFile<'a, I>,
+    /// Model stages shared with subsequent reads.
+    built: &'a mut Built,
+    /// Analyses shared with subsequent keyed reads.
+    analysed: &'a mut Analysed,
+}
+
+impl<'a, I: Instruments> std::ops::Deref for IndexedGuard<'a, I> {
+    type Target = IndexedFile<'a, I>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.file
+    }
+}
+
+impl<I: Instruments> std::ops::DerefMut for IndexedGuard<'_, I> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.file
+    }
+}
+
+impl<I: Instruments> Drop for IndexedGuard<'_, I> {
+    fn drop(&mut self) {
+        *self.built = self.file.built;
+        *self.analysed = self.file.analysed;
+    }
+}
+
+impl<N, B, F, L, I> IndexedFileServicePort<I>
     for PythonWalkFile<
         '_,
         N,
@@ -746,65 +795,60 @@ impl<N, B, F, L, I> IndexedView<I>
 where
     I: Instruments,
 {
-    fn with_indexed<T>(&mut self, run: impl FnOnce(&mut IndexedFile<'_, I>) -> T) -> T {
-        with_python_file(self, run)
-    }
-}
+    type View<'a>
+        = IndexedGuard<'a, I>
+    where
+        Self: 'a;
 
-/// Materializes the lazy `TypedIndex` (once per file) and borrows a `PythonFile` view for `run`,
-/// preserving `built` and `analysed` state transitions across filler calls.
-fn with_python_file<N, B, F, L, I, M, G, R>(
-    walk_file: &mut PythonWalkFile<'_, N, B, F, L, I, M, G>,
-    run: impl FnOnce(&mut PythonFile<'_, I, M, G>) -> R,
-) -> R {
-    let index = walk_file
-        .typed
-        .get_or_init(|| NodeService.index_ast(walk_file.ast));
-    let own = walk_file
-        .ast
-        .segments
-        .first()
-        .map_or(index.nodes.len(), |segment| {
-            usize::try_from(u32::from(segment.first)).unwrap_or(usize::MAX)
-        });
-    let mut view = PythonFile {
-        bindings: walk_file.bindings,
-        lexical: walk_file.lexical,
-        keyed: walk_file.keyed,
-        builder: walk_file.builder,
-        evaluations: walk_file.evaluations,
-        terminals: walk_file.terminals,
-        shapes: walk_file.shapes,
-        keys: walk_file.keys,
-        renderer: walk_file.renderer,
-        types: walk_file.types,
-        layout: walk_file.layout,
-        indentation: walk_file.indentation,
-        syntax: SyntaxFile {
-            table: walk_file.table,
-            nodes: index.nodes.get(..own).unwrap_or_default(),
-            tree: TypedTree {
-                segments: &walk_file.ast.segments,
-                parents: &walk_file.ast.parents,
-                ends: &walk_file.ast.ends,
-                nodes: &index.nodes,
-                annotations: walk_file.ast.annotations,
-                declarations: walk_file.ast.declarations,
+    fn indexed(&mut self) -> Self::View<'_> {
+        let index = self.typed.get_or_init(|| self.nodes.index_ast(self.ast));
+        let own = self
+            .ast
+            .segments
+            .first()
+            .map_or(index.nodes.len(), |segment| {
+                usize::try_from(u32::from(segment.first)).unwrap_or(usize::MAX)
+            });
+        let file = PythonFile {
+            bindings: self.bindings,
+            lexical: self.lexical,
+            keyed: self.keyed,
+            builder: self.builder,
+            evaluations: self.evaluations,
+            terminals: self.terminals,
+            shapes: self.shapes,
+            keys: self.keys,
+            renderer: self.renderer,
+            types: self.types,
+            layout: self.layout,
+            indentation: self.indentation,
+            syntax: SyntaxFile {
+                table: self.table,
+                nodes: index.nodes.get(..own).unwrap_or_default(),
+                tree: TypedTree {
+                    segments: &self.ast.segments,
+                    parents: &self.ast.parents,
+                    ends: &self.ast.ends,
+                    nodes: &index.nodes,
+                    annotations: self.ast.annotations,
+                    declarations: self.ast.declarations,
+                },
+                text: self.ast.text,
+                file: self.file_id,
+                completeness: self.ast.completeness,
             },
-            text: walk_file.ast.text,
-            file: walk_file.file_id,
-            completeness: walk_file.ast.completeness,
-        },
-        target: walk_file.target,
-        model: walk_file.model,
-        built: walk_file.built,
-        analysed: walk_file.analysed,
-        buffers: walk_file.buffers,
-    };
-    let result = run(&mut view);
-    walk_file.built = view.built;
-    walk_file.analysed = view.analysed;
-    result
+            target: self.target,
+            model: self.model,
+            built: self.built,
+            analysed: self.analysed,
+            buffers: self.buffers,
+        };
+        IndexedGuard {
+            file,
+            built: &mut self.built,
+            analysed: &mut self.analysed,
+        }
+    }
 }
 
 /// Delegate each relation request to its worker-bound reader.
@@ -880,7 +924,7 @@ macro_rules! each_absent {
 }
 
 /// Shared completeness body.
-pub(super) fn completeness_of(completeness: Wholeness) -> FileCompleteness {
+fn completeness_of(completeness: Wholeness) -> FileCompleteness {
     FileCompleteness {
         syntax: completeness.syntax,
         lexical: completeness.lexical,
@@ -909,7 +953,7 @@ pub(super) fn fills_are_complete_of(
 }
 
 /// Shared token spelling carriage rule.
-pub(super) fn spells_of(kind: KindBits) -> TextCarriage {
+fn spells_of(kind: KindBits) -> TextCarriage {
     match kind_of(kind) {
         Kind::Token(_) | Kind::Extra(Extra::Whitespace) => TextCarriage::Carries,
         Kind::Node(_)
@@ -950,7 +994,7 @@ impl<I: Instruments, R: FillsServicePort<I>> PythonWalk<I, R> {
     }
 }
 impl<S, N, I: Instruments, B, F, L, A, E, R: FillsServicePort<I>>
-    ProviderWalk<WalkPorts<S, N, I, B, F, L, A, E, R>>
+    WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R>>
 {
     /// Readers shared by lazy and direct views.
     const fn direct(&self) -> &PythonWalk<I, R> {
@@ -1068,8 +1112,8 @@ impl<I: Instruments, R: FillsServicePort<I>> Fillers for PythonWalk<I, R> {
 }
 
 impl<S, N, I, B, F, L, A, E, R: FillsServicePort<I>>
-    ryo_language::SyntaxRenderer<ProviderWalk<WalkPorts<S, N, I, B, F, L, A, E, R>>>
-    for ProviderWalk<WalkPorts<S, N, I, B, F, L, A, E, R>>
+    ryo_language::SyntaxRenderer<WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R>>>
+    for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R>>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
@@ -1096,14 +1140,13 @@ where
         request: RenderRequest<'_>,
         words: &mut Dictionary<I>,
     ) -> Result<RenderOutcome, WalkError> {
-        Ok(with_python_file(file, |target| {
-            target.renderer.render_file(&target.syntax, &request, words)
-        }))
+        let target = file.indexed();
+        Ok(target.renderer.render_file(&target.syntax, &request, words))
     }
 }
 
 impl<S, N, I, B, F, L, A, E, R: FillsServicePort<I>> Fillers
-    for ProviderWalk<WalkPorts<S, N, I, B, F, L, A, E, R>>
+    for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R>>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
@@ -1145,13 +1188,11 @@ where
         rows: &mut impl Rows<<ryo_language::BraceFormatParse as RelationsItem>::Row>,
     ) -> Fill {
         let port = file.brace_format;
-        with_python_file(file, |target| {
-            BraceFormatReader {
-                port,
-                nodes: &self.direct().nodes,
-            }
-            .fill_parse(target, words, rows);
-        });
+        BraceFormatReader {
+            port,
+            nodes: &self.direct().nodes,
+        }
+        .fill_parse(&mut file.indexed(), words, rows);
         Fill::Written(FillExtent::Whole)
     }
 
@@ -1163,13 +1204,11 @@ where
         rows: &mut impl Rows<<ryo_language::BraceFormatField as RelationsItem>::Row>,
     ) -> Fill {
         let port = file.brace_format;
-        with_python_file(file, |target| {
-            BraceFormatReader {
-                port,
-                nodes: &self.direct().nodes,
-            }
-            .fill_field(target, words, rows);
-        });
+        BraceFormatReader {
+            port,
+            nodes: &self.direct().nodes,
+        }
+        .fill_field(&mut file.indexed(), words, rows);
         Fill::Written(FillExtent::Whole)
     }
 
@@ -1185,9 +1224,7 @@ where
             &self.ports.instruments,
             &self.direct().nodes,
         );
-        with_python_file(file, |target| {
-            reader.fill_parse(target, words, rows);
-        });
+        reader.fill_parse(&mut file.indexed(), words, rows);
         Fill::Written(FillExtent::Whole)
     }
 
@@ -1203,9 +1240,7 @@ where
             &self.ports.instruments,
             &self.direct().nodes,
         );
-        with_python_file(file, |target| {
-            reader.fill_field(target, words, rows);
-        });
+        reader.fill_field(&mut file.indexed(), words, rows);
         Fill::Written(FillExtent::Whole)
     }
 
@@ -1217,14 +1252,12 @@ where
         rows: &mut impl Rows<<ryo_language::FormatSpecification as RelationsItem>::Row>,
     ) -> Fill {
         let port = file.brace_format;
-        with_python_file(file, |target| {
-            FormatSpecificationReader {
-                nodes: &self.direct().nodes,
-                port,
-                writer: &self.ports.fstrings,
-            }
-            .fill_spec(target, words, rows);
-        });
+        FormatSpecificationReader {
+            nodes: &self.direct().nodes,
+            port,
+            writer: &self.ports.fstrings,
+        }
+        .fill_spec(&mut file.indexed(), words, rows);
         Fill::Written(FillExtent::Whole)
     }
 
@@ -1241,9 +1274,7 @@ where
             &self.direct().nodes,
             &self.direct().literals,
         );
-        with_python_file(file, |target| {
-            reader.fill_parse(target, words, rows);
-        });
+        reader.fill_parse(&mut file.indexed(), words, rows);
         Fill::Written(FillExtent::Whole)
     }
 
@@ -1255,14 +1286,12 @@ where
         rows: &mut impl Rows<<ryo_language::RawFormatSegment as RelationsItem>::Row>,
     ) -> Fill {
         let port = file.format_syntax;
-        with_python_file(file, |target| {
-            RawFormatReader {
-                port,
-                nodes: &self.direct().nodes,
-                literals: &self.direct().literals,
-            }
-            .fill_segment(target, words, demand, rows)
-        })
+        RawFormatReader {
+            port,
+            nodes: &self.direct().nodes,
+            literals: &self.direct().literals,
+        }
+        .fill_segment(&mut file.indexed(), words, demand, rows)
     }
 
     fn raw_format_field(
@@ -1273,15 +1302,13 @@ where
         rows: &mut impl Rows<<ryo_language::RawFormatField as RelationsItem>::Row>,
     ) -> Fill {
         let port = file.format_syntax;
-        with_python_file(file, |target| {
-            RawFieldReader {
-                nodes: &self.direct().nodes,
-                literals: &self.direct().literals,
-                port,
-                instruments: &self.ports.instruments,
-            }
-            .fill_field(target, words, rows);
-        });
+        RawFieldReader {
+            nodes: &self.direct().nodes,
+            literals: &self.direct().literals,
+            port,
+            instruments: &self.ports.instruments,
+        }
+        .fill_field(&mut file.indexed(), words, rows);
         Fill::Written(FillExtent::Whole)
     }
 
@@ -1310,37 +1337,35 @@ where
                     .collect();
             }
             let indentation = file.indentation;
-            with_python_file(file, |target| {
-                let mut results = Vec::with_capacity(request.relations.len());
-                for (idx, relation) in request.relations.iter().enumerate() {
-                    if **relation == INDENT_REGION {
-                        if let Some(sink) = out.get_mut(idx) {
-                            results.push(Ok(indentation.fill(
-                                &target.syntax,
-                                &mut target.buffers.regions,
-                                &mut target.buffers.open_regions,
-                                request.words,
-                                *sink,
-                            )));
-                        } else {
-                            results.push(Err(WalkError::Unsupported));
-                        }
+            let target = &mut *file.indexed();
+            let mut results = Vec::with_capacity(request.relations.len());
+            for (idx, relation) in request.relations.iter().enumerate() {
+                if **relation == INDENT_REGION {
+                    if let Some(sink) = out.get_mut(idx) {
+                        results.push(Ok(indentation.fill(
+                            &target.syntax,
+                            &mut target.buffers.regions,
+                            &mut target.buffers.open_regions,
+                            request.words,
+                            *sink,
+                        )));
                     } else {
                         results.push(Err(WalkError::Unsupported));
                     }
+                } else {
+                    results.push(Err(WalkError::Unsupported));
                 }
-                results
-            })
+            }
+            results
         })
     }
 
     fn notes() -> ryo_language::FileNotes<Self> {
         ryo_language::FileNotes::FromSource(|file, tree, bytes, out| {
             let notes = file.notes;
-            with_python_file(file, |target| {
-                let note = notes.facts.noted_walk(&target.syntax, tree, bytes);
-                notes.codec.write(&note, out);
-            });
+            let target = file.indexed();
+            let note = notes.facts.noted_walk(&target.syntax, tree, bytes);
+            notes.codec.write(&note, out);
         })
     }
 

@@ -112,12 +112,17 @@ macro_rules! bundle {
 each_reader!(bundle);
 
 /// Lend a file view to the selected reader inside the dispatch measurement.
-pub(crate) trait IndexedView<I>
+pub(crate) trait IndexedFileServicePort<I>
 where
     I: Instruments,
 {
     /// Borrow the indexed file for a single operation.
-    fn with_indexed<T>(&mut self, run: impl FnOnce(&mut IndexedFile<'_, I>) -> T) -> T;
+    type View<'a>: std::ops::DerefMut
+    where
+        Self: 'a;
+
+    /// Materialize the typed AST only when a relation needs it.
+    fn indexed(&mut self) -> Self::View<'_>;
 }
 
 /// Declare one operation per relation, preserving its row type.
@@ -125,13 +130,16 @@ macro_rules! declare_fill {
     ($( $method:ident: $relation:ident => $contract:ident; )*) => {
         $(
             /// Fill the requested rows for one open file.
-            fn $method(
+            fn $method<'a, 'f, V>(
                 &self,
-                file: &mut impl IndexedView<I>,
+                file: &'a mut V,
                 words: &mut Dictionary<I>,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
-            ) -> Fill;
+            ) -> Fill
+            where
+                V: IndexedFileServicePort<I>,
+                V::View<'a>: std::ops::DerefMut<Target = IndexedFile<'f, I>>;
         )*
     };
 }

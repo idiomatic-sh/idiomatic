@@ -1126,3 +1126,77 @@ fn check_import_targets(
         ]
     );
 }
+
+/// A direct reborrow and later lazy fills see the same typed index and semantic progress.
+#[test]
+fn indexed_views_share_analysis_and_materialize_once() {
+    use super::readers::fills::interface::IndexedFileServicePort as _;
+    use crate::domain::model_view::types::PartState;
+    use crate::domain::relations::types::PythonWalkFile;
+    use crate::types::{PythonSemantics, SemanticProvider};
+
+    struct ProjectionProbe(usize);
+
+    impl<W, N, B, F, L> ryo_language::ParsedVisitServicePort<W> for ProjectionProbe
+    where
+        W: for<'f> ryo_language::Fillers<
+                Instruments = QuietKit,
+                File<'f> = PythonWalkFile<
+                    'f,
+                    N,
+                    B,
+                    F,
+                    L,
+                    QuietKit,
+                    <PythonSemantics as SemanticProvider<QuietKit>>::Builder,
+                    <PythonSemantics as SemanticProvider<QuietKit>>::Nodes,
+                >,
+            >,
+    {
+        fn visit<'file>(
+            &mut self,
+            file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
+        ) where
+            W: 'file,
+        {
+            self.0 = self.0.saturating_add(1);
+            assert!(file.model.typed.get().is_none());
+            let nodes = {
+                let mut view = file.model.indexed();
+                let direct = view.indexed();
+                assert_eq!(direct.built.flow, PartState::Pending);
+                assert_eq!(direct.analysed.links, PartState::Pending);
+                direct.built.flow = PartState::Ready;
+                direct.analysed.links = PartState::Ready;
+                let root = direct
+                    .syntax
+                    .nodes
+                    .first()
+                    .expect("indexed file has a root node");
+                std::ptr::from_ref(root).addr()
+            };
+            let index = file
+                .model
+                .typed
+                .get()
+                .expect("the first projection indexed the file");
+            assert_eq!(index.nodes.as_ptr().addr(), nodes);
+            let next = file.model.indexed();
+            assert_eq!(next.syntax.nodes.as_ptr().addr(), nodes);
+            assert_eq!(next.built.flow, PartState::Ready);
+            assert_eq!(next.analysed.links, PartState::Ready);
+        }
+    }
+
+    let mut probe = ProjectionProbe(0);
+    walked_with(
+        &python_walk(),
+        "sample.py",
+        b"def f(x):\n    return x + 1\n",
+        &mut ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
+        &mut PythonWalkScratch::default(),
+        &mut probe,
+    )
+    .expect("visit the parsed file");
+    assert_eq!(probe.0, 1);
+}

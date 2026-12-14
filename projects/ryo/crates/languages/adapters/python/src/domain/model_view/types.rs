@@ -119,13 +119,6 @@ use crate::domain::spec_facts::types::OwnedField;
 use crate::domain::token_links::types::Opener;
 use ryo_language::{Position, ShapeWord};
 
-/// The Python language as the engine walks it, over the ports `P` its walk calls. The fillers borrow their file services from the linked walk.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ProviderWalk<P> {
-    /// The ports the walk calls.
-    pub(crate) ports: P,
-}
-
 /// Which analyses of the whole file have been run for the file in hand: each is run once, by the first fill by key that reads
 /// it, and every later fill by key of the file reads what it left in the worker's buffers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -1,8 +1,7 @@
 //! The contracts of the language over its own ports, for this provider's own unit tests.
 
 use super::contract::QuietKit;
-use crate::domain::model_view::types::ProviderWalk;
-use crate::inbound::use_cases::walk::use_case::WalkPorts;
+use crate::inbound::use_cases::walk::use_case::{WalkPorts, WalkProviderService};
 use crate::outbound::brace_format::interface::BraceFormatPort;
 use crate::outbound::format_syntax::interface::FormatSyntaxPort;
 use crate::outbound::literal_expression::interface::LiteralExpressionPort;
@@ -32,7 +31,7 @@ where
 
 /// Builds the concrete `WalkProviderServicePort` over Python's default parser settings and quiet instruments.
 #[must_use = "caller walks Python files through this use case"]
-pub(crate) fn walk() -> ProviderWalk<
+pub(crate) fn walk() -> WalkProviderService<
     WalkPorts<
         impl SyntaxOutboundPort<QuietKit>,
         impl NotesPort,
@@ -45,14 +44,12 @@ pub(crate) fn walk() -> ProviderWalk<
         impl crate::inbound::use_cases::walk::readers::fills::interface::FillsServicePort<QuietKit>,
     >,
 > {
-    ProviderWalk {
-        ports: crate::factory::worker_ports(
-            QuietKit,
-            crate::domain::language::factory::new(QuietKit),
-            crate::domain::node::service::NodeService,
-            Settings::default(),
-        ),
-    }
+    WalkProviderService::new(crate::factory::worker_ports(
+        QuietKit,
+        crate::domain::language::factory::new(QuietKit),
+        crate::domain::node::service::NodeService,
+        Settings::default(),
+    ))
 }
 
 /// Recognize only a caller-selected path.

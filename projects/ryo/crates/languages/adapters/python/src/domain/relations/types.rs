@@ -96,6 +96,8 @@ pub(crate) struct PythonWalkFile<'f, N, B, F, L, I, M, G> {
     pub(crate) analysed: Analysed,
     /// Reusable filler buffers lent from the worker.
     pub(crate) buffers: &'f mut FillBuffers,
+    /// Syntax operations selected for this worker.
+    pub(crate) nodes: &'f G,
     /// Pre-order typed node index materialized lazily on the first filler that reads typed AST.
     pub(crate) typed: std::cell::OnceCell<TypedIndex<'f>>,
     /// Borrowed per-file notes codec from the walk's ports.
