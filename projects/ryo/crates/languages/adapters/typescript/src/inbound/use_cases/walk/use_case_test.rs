@@ -105,6 +105,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(Outcome::Visits(2)),
     },
     Case {
+        name: CaseName("overlapping_script_ranges_fail_the_walk"),
+        word: Word::Refuses,
+        input: || Given::BadRange(1, 3),
+        expect: Expect::Error(WalkError::Library),
+    },
+    Case {
         name: CaseName("inverted_script_range_fails_the_walk"),
         word: Word::Refuses,
         input: || Given::BadRange(3, 2),
@@ -554,7 +560,7 @@ fn mixed_hosts() -> Result<Outcome, WalkError> {
             source: ByteSlice::from(host.as_bytes()),
             fields: FieldRequest::Wanted,
         })?;
-        assert_eq!(scratch.script, masked.as_bytes());
+        assert_eq!(scratch.script.0, masked.as_bytes());
         assert_eq!(
             scratch
                 .blocks
@@ -625,7 +631,7 @@ fn bad_range(start: usize, end: usize) -> Result<Outcome, WalkError> {
     assert_eq!(visits.count, 0);
     scratch.reset_after_file();
     assert_eq!(scratch.blocks, []);
-    assert_eq!(scratch.script, b"");
+    assert_eq!(scratch.script.0, b"");
     result.map(|()| Outcome::Visits(visits.count))
 }
 
@@ -652,18 +658,18 @@ fn warm_host() -> Result<Outcome, WalkError> {
             })
     };
     read(b"<script lang=\"ts\">long;\r\n</script>", &mut scratch)?;
-    assert_eq!(scratch.script, b"                  long;\r\n         ");
+    assert_eq!(scratch.script.0, b"                  long;\r\n         ");
     assert_eq!(scratch.blocks.len(), 1);
     let ranges = scratch.blocks.as_ptr();
-    let bytes = scratch.script.as_ptr();
+    let bytes = scratch.script.0.as_ptr();
     scratch.reset_after_file();
     assert_eq!(scratch.blocks, []);
-    assert_eq!(scratch.script, b"");
+    assert_eq!(scratch.script.0, b"");
     read(b"<script>x;</script>", &mut scratch)?;
-    assert_eq!(scratch.script, b"        x;         ");
+    assert_eq!(scratch.script.0, b"        x;         ");
     assert_eq!(scratch.blocks.len(), 1);
     assert_eq!(scratch.blocks.as_ptr(), ranges);
-    assert_eq!(scratch.script.as_ptr(), bytes);
+    assert_eq!(scratch.script.0.as_ptr(), bytes);
     scratch.reset_after_file();
     assert_eq!(
         read(b"<script>bad</script>\xff", &mut scratch),
@@ -671,13 +677,13 @@ fn warm_host() -> Result<Outcome, WalkError> {
     );
     scratch.reset_after_file();
     assert_eq!(scratch.blocks, []);
-    assert_eq!(scratch.script, b"");
+    assert_eq!(scratch.script.0, b"");
     assert_eq!(scratch.blocks.as_ptr(), ranges);
-    assert_eq!(scratch.script.as_ptr(), bytes);
-    scratch.script.reserve(4 * SOFT_CAP_TEXT_BYTES);
+    assert_eq!(scratch.script.0.as_ptr(), bytes);
+    scratch.script.0.reserve(4 * SOFT_CAP_TEXT_BYTES);
     scratch.blocks.reserve(4 * SOFT_CAP_WALK_ITEMS);
     scratch.reset_after_file();
-    assert!(scratch.script.capacity() <= SOFT_CAP_TEXT_BYTES);
+    assert!(scratch.script.0.capacity() <= SOFT_CAP_TEXT_BYTES);
     assert!(scratch.blocks.capacity() <= SOFT_CAP_WALK_ITEMS);
     Ok(Outcome::Visits(visits.count))
 }

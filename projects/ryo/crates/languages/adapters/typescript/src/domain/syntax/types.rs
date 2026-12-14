@@ -75,6 +75,10 @@ pub(crate) enum Written {
     Tsx,
 }
 
+/// Worker-owned host bytes with the non-script portions masked in place.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct MaskedScript(pub(crate) Vec<u8>);
+
 /// A block that a file of another format carries: its byte range and what it is written in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Stretch {

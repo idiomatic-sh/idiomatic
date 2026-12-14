@@ -13,7 +13,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::syntax::service::{kind_names, kind_of};
 use crate::domain::syntax::types::Kind;
-use crate::domain::syntax::types::{Dialect, PatternNode, ScriptSource, Stretch};
+use crate::domain::syntax::types::{Dialect, MaskedScript, PatternNode, ScriptSource, Stretch};
 use crate::domain::tokens::types::Token;
 use crate::outbound::embedded::interface::EmbeddedOutboundPort;
 use crate::outbound::embedded::types::Markup;
@@ -53,19 +53,25 @@ pub(crate) trait EmbeddedReadersServicePort: Send + Sync + 'static {
 fn script_bytes<'a>(
     source: ScriptSource<'_>,
     bytes: ByteSlice<'a>,
-    script: &'a mut Vec<u8>,
+    script: &'a mut MaskedScript,
 ) -> Result<ByteSlice<'a>, WalkError> {
     let ScriptSource::Embedded(blocks) = source else {
         return Ok(bytes);
     };
     let host = <&[u8]>::from(bytes);
+    let script = &mut script.0;
     script.clear();
     script.extend(host.iter().map(|&byte| match byte {
         b'\r' | b'\n' => byte,
         _ => b' ',
     }));
+    let mut previous_end = 0;
     for block in blocks {
         let range = usize::from(block.start)..usize::from(block.end);
+        if range.start < previous_end {
+            return Err(WalkError::Library);
+        }
+        previous_end = range.end;
         // Invalid adapter offsets must not silently omit part of a component.
         let body = host.get(range.clone()).ok_or(WalkError::Library)?;
         let place = script.get_mut(range).ok_or(WalkError::Library)?;
@@ -180,7 +186,7 @@ pub(crate) struct TypeScriptScratch<P> {
     /// Host ranges hold offsets only, so the worker never retains borrowed file data.
     pub(super) blocks: Vec<Stretch>,
     /// Masked host bytes borrowed by the parser and lazy passes for this walk.
-    pub(super) script: Vec<u8>,
+    pub(super) script: MaskedScript,
     /// Per-file lazy indexes (bindings, expression shapes, line starts, word assembly buffer).
     pub(crate) model: ReadIndexes,
     /// Per-file syntax-adapter buffers (lazy semantics/flow/patterns, decoded tokens, sibling stacks).
@@ -194,8 +200,8 @@ impl<P: WalkScratch> WalkScratch for TypeScriptScratch<P> {
         // The walk releases model indexes while it still has the active worker.
         self.blocks.clear();
         shrink_vec(&mut self.blocks, Count::from(SOFT_CAP_WALK_ITEMS));
-        self.script.clear();
-        shrink_vec(&mut self.script, Count::from(SOFT_CAP_TEXT_BYTES));
+        self.script.0.clear();
+        shrink_vec(&mut self.script.0, Count::from(SOFT_CAP_TEXT_BYTES));
         clear_and_shrink_walk_buffers(&mut self.walk);
         self.syntax.reset_after_file();
     }

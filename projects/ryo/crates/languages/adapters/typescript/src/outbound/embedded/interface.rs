@@ -9,7 +9,7 @@ pub(crate) trait EmbeddedOutboundPort: Send + Sync {
     /// Whether the adapter reads the format of the file at `path`.
     fn claims(&self, path: SourcePath<'_>) -> Recognition;
 
-    /// Replace `out` with the script byte ranges of `text` in file order.
+    /// Replace `out` with non-overlapping script byte ranges of `text` in file order.
     /// Reuse existing storage when the ranges fit the available capacity.
     fn blocks(&self, text: Markup<'_>, out: &mut Vec<Stretch>);
 }
