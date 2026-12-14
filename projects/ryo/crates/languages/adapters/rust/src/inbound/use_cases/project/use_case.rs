@@ -3,13 +3,14 @@
 //! `ProjectPorts`, spreads parallel note analysis on the caller's worker pool, and answers every
 //! manifest relation of ryo's catalog.
 
+use crate::domain::conditions::interface::Batch as _;
 use crate::domain::language::constants::COUNT_JOBS;
 use crate::domain::link_state::interface::LinkState;
 use crate::domain::links::collections::links::{
     analyzed_source::item::AnalyzedSourceItem, file_package::item::FilePackageItem,
     source_dependency::item::SourceDependencyItem,
 };
-use crate::domain::links::interface::MergeLinks;
+use crate::domain::links::interface::{Links as _, MergeLinks};
 use crate::domain::links::types::{LinkRun, Linked};
 use crate::domain::manifests::collections::manifests::{
     manifest_diagnostic::item::ManifestDiagnosticItem,
@@ -23,7 +24,7 @@ use crate::domain::package_index::types::{IndexedProject, ListIndex};
 use crate::domain::packages::constants::{CONFIGURATION, LEGACY_CONFIGURATION};
 use crate::domain::packages::interface::ReadPackages;
 use crate::domain::packages::types::{PackageRefusal, Packages};
-use crate::domain::paths::interface::SelectProject;
+use crate::domain::paths::interface::{Paths as _, SelectProject};
 use crate::domain::paths::types::{
     EntryName, FileText, ManifestSupply, PathLinking, RepoPath, Section, Settlement,
 };
@@ -36,15 +37,15 @@ use crate::outbound::notes::errors::NotesError;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::pattern_matching::interface::PatternMatchingPort;
 use crate::outbound::repository::interface::RepositoryPort;
-use crate::types::{ProjectPorts, RustPoint};
+use crate::types::{ProjectInputs, RustPoint};
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
     AbsenceCause, AnalyzedSource, CountName, DependencyFingerprint, FilePackage, FilePath,
     Instruments, ManifestDiagnostic, ManifestFile, ManifestName, ManifestReader, MeasurementCount,
     ModuleIdentity, NoPerFileProject, PackageDependency, PointName, PrimaryFileRole,
-    ProjectDependency, ProjectDependencyState, ProjectError, ProjectNamespaceMembership,
-    ProjectRequest, Refused, Repository, Resolved, RootPath, SourceDependency, SourcePath, Support,
-    ToolMessage, WorkspaceMember, absent, reads_manifests,
+    ProjectContext as _, ProjectDependency, ProjectDependencyState, ProjectError,
+    ProjectNamespaceMembership, ProjectRequest, Refused, Repository, Resolved, RootPath,
+    SourceDependency, SourcePath, Support, ToolMessage, WorkspaceMember, absent, reads_manifests,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -72,6 +73,215 @@ struct ConsultedRead {
     state: ProjectDependencyState,
 }
 
+/// Collaborator environment injected into `ProjectUseCaseImpl`.
+pub(crate) trait ProjectPorts: Send + Sync {
+    /// Classify manifests using the caller's measuring kit.
+    type ManifestRoles: ManifestsServicePort + Send + Sync;
+    /// Borrow the classifier bound when the project was linked.
+    fn manifest_roles(&self) -> &Self::ManifestRoles;
+    /// Repository path semantics.
+    type Paths: crate::domain::paths::interface::Paths + Send + Sync;
+    /// Repository path semantics.
+    fn paths(&self) -> &Self::Paths;
+    /// Project link analysis.
+    type Links: crate::domain::links::interface::Links + Send + Sync;
+    /// Project link analysis.
+    fn links(&self) -> &Self::Links;
+    /// Cargo platform batches.
+    type Platforms: crate::domain::conditions::interface::Batch + Send + Sync;
+    /// Cargo platform batches.
+    fn platforms(&self) -> &Self::Platforms;
+    /// Project receipt construction.
+    type ProjectContext: ryo_language::ProjectContext + Send + Sync;
+    /// Project receipt construction.
+    fn context(&self) -> &Self::ProjectContext;
+
+    /// Cargo manifest parser adapter.
+    type Manifest: ManifestPort;
+    /// Workspace glob matcher adapter.
+    type Matching: PatternMatchingPort;
+    /// Parallel job scheduler running on the caller's pool.
+    type Scheduler: JobSchedulingPort;
+    /// Platform `cfg(...)` evaluator adapter.
+    type Conditions: ConditionsPort;
+    /// Per-file note codec adapter.
+    type Notes: NotesPort;
+    /// Builds the file and package ownership index before linking.
+    type Indexer: PackageIndex;
+    /// Selects project work from the supplied manifest paths and requested relations.
+    type Selector: SelectProject;
+    /// Reads each round of Cargo package discovery.
+    type PackageReader: ReadPackages;
+    /// Merges per-file examination results into project links.
+    type Merger: MergeLinks + Sync;
+    /// Measuring kit injected at link time.
+    type Kit: Instruments;
+
+    /// Borrows the manifest parser adapter.
+    fn manifest(&self) -> &Self::Manifest;
+
+    /// Opens the repository adapter rooted at `root`.
+    fn open_repository(&self, root: &RootPath) -> impl RepositoryPort;
+
+    /// Borrows the glob matcher adapter.
+    fn matching(&self) -> &Self::Matching;
+
+    /// Borrows the job scheduler adapter.
+    fn scheduler(&self) -> &Self::Scheduler;
+
+    /// Borrows the platform condition evaluator adapter.
+    fn conditions(&self) -> &Self::Conditions;
+
+    /// Borrows the per-file notes codec adapter.
+    fn notes(&self) -> &Self::Notes;
+
+    /// Borrows the package index builder.
+    fn indexer(&self) -> &Self::Indexer;
+    /// Borrows the request selector.
+    fn selector(&self) -> &Self::Selector;
+    /// Borrows the reader for each round of the workspace search.
+    fn package_reader(&self) -> &Self::PackageReader;
+
+    /// Borrows the merger for parallel tree construction and the serial merge.
+    fn merger(&self) -> &Self::Merger;
+
+    /// Borrows the measuring kit.
+    fn instruments(&self) -> &Self::Kit;
+}
+
+impl<
+    Indexer,
+    Selector,
+    Reader,
+    Paths,
+    Links,
+    Platforms,
+    Context,
+    Merger,
+    Roles,
+    Manifest,
+    Matching,
+    Scheduler,
+    Conditions,
+    Notes,
+    Kit,
+    Open,
+    Repo,
+> ProjectPorts
+    for ProjectInputs<
+        Indexer,
+        Selector,
+        Reader,
+        Paths,
+        Links,
+        Platforms,
+        Context,
+        Merger,
+        Roles,
+        Manifest,
+        Matching,
+        Scheduler,
+        Conditions,
+        Notes,
+        Kit,
+        Open,
+    >
+where
+    Indexer: PackageIndex + Send + Sync,
+    Selector: SelectProject + Send + Sync,
+    Reader: ReadPackages + Send + Sync,
+    Paths: crate::domain::paths::interface::Paths + Send + Sync,
+    Links: crate::domain::links::interface::Links + Send + Sync,
+    Platforms: crate::domain::conditions::interface::Batch + Send + Sync,
+    Context: ryo_language::ProjectContext + Send + Sync,
+    Merger: MergeLinks + Send + Sync,
+    Roles: ManifestsServicePort + Send + Sync,
+    Manifest: ManifestPort,
+    Matching: PatternMatchingPort,
+    Scheduler: JobSchedulingPort,
+    Conditions: ConditionsPort,
+    Notes: NotesPort,
+    Kit: Instruments,
+    Open: Fn(&RootPath) -> Repo + Send + Sync,
+    Repo: RepositoryPort,
+{
+    type ManifestRoles = Roles;
+    type Manifest = Manifest;
+    type Matching = Matching;
+    type Scheduler = Scheduler;
+    type Conditions = Conditions;
+    type Notes = Notes;
+    type Indexer = Indexer;
+    type Selector = Selector;
+    type PackageReader = Reader;
+    type Merger = Merger;
+    type Kit = Kit;
+
+    fn manifest(&self) -> &Self::Manifest {
+        &self.manifest
+    }
+
+    fn open_repository(&self, root: &RootPath) -> impl RepositoryPort {
+        (self.open_repository)(root)
+    }
+
+    fn matching(&self) -> &Self::Matching {
+        &self.matching
+    }
+
+    fn scheduler(&self) -> &Self::Scheduler {
+        &self.scheduler
+    }
+
+    fn conditions(&self) -> &Self::Conditions {
+        &self.conditions
+    }
+
+    fn notes(&self) -> &Self::Notes {
+        &self.notes
+    }
+
+    fn selector(&self) -> &Self::Selector {
+        &self.selector
+    }
+
+    fn manifest_roles(&self) -> &Self::ManifestRoles {
+        &self.manifest_roles
+    }
+
+    type Paths = Paths;
+    fn paths(&self) -> &Self::Paths {
+        &self.paths
+    }
+    type Links = Links;
+    fn links(&self) -> &Self::Links {
+        &self.links
+    }
+    type Platforms = Platforms;
+    fn platforms(&self) -> &Self::Platforms {
+        &self.platforms
+    }
+    type ProjectContext = Context;
+    fn context(&self) -> &Self::ProjectContext {
+        &self.context
+    }
+    fn package_reader(&self) -> &Self::PackageReader {
+        &self.package_reader
+    }
+
+    fn indexer(&self) -> &Self::Indexer {
+        &self.indexer
+    }
+
+    fn merger(&self) -> &Self::Merger {
+        &self.merger
+    }
+
+    fn instruments(&self) -> &Self::Kit {
+        &self.instruments
+    }
+}
+
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
 #[derive(Debug)]
 pub(super) struct ProjectUseCaseImpl<E, L> {
@@ -82,36 +292,13 @@ pub(super) struct ProjectUseCaseImpl<E, L> {
     listing: L,
 }
 
-impl<E, L> ProjectUseCaseImpl<E, L> {
+impl<E: ProjectPorts, L: LinkState> ProjectUseCaseImpl<E, L> {
     /// Constructs `project` over its injected environment `env`.
     #[must_use = "discarding the returned value drops computed data"]
     pub(super) const fn new(env: E, listing: L) -> Self {
         Self { env, listing }
     }
-}
 
-impl<A, B, C, D, E, F, G, H, J, M, P, S, K, N, I, O, Repo, L>
-    ProjectUseCaseImpl<ProjectPorts<A, B, C, D, E, F, G, H, J, M, P, S, K, N, I, O>, L>
-where
-    A: PackageIndex + Send + Sync,
-    B: SelectProject + Send + Sync,
-    C: ReadPackages + Send + Sync,
-    D: crate::domain::paths::interface::Paths + Send + Sync,
-    E: crate::domain::links::interface::Links + Send + Sync,
-    F: crate::domain::conditions::interface::Batch + Send + Sync,
-    G: ryo_language::ProjectContext + Send + Sync,
-    H: MergeLinks + Send + Sync,
-    J: ManifestsServicePort + Send + Sync,
-    M: ManifestPort,
-    P: PatternMatchingPort,
-    S: JobSchedulingPort,
-    K: ConditionsPort,
-    N: NotesPort,
-    I: Instruments,
-    O: Fn(&RootPath) -> Repo + Send + Sync,
-    Repo: RepositoryPort,
-    L: LinkState,
-{
     /// Runs `each` over `items` on the scheduler's worker pool, recording `rust.project.spread`.
     fn spread<T, R>(&self, items: &[T], each: &(impl Fn(ListIndex, &T) -> R + Sync)) -> Vec<R>
     where
@@ -120,14 +307,14 @@ where
     {
         let start = self
             .env
-            .instruments
+            .instruments()
             .enter(PointName::from(RustPoint::ProjectSpread));
         let count = u64::try_from(items.len()).unwrap_or(u64::MAX);
         let results = self
             .env
-            .scheduler
+            .scheduler()
             .run(items, &|at, item| each(ListIndex(usize::from(at)), item));
-        self.env.instruments.leave(
+        self.env.instruments().leave(
             start,
             &[MeasurementCount {
                 name: CountName::from(COUNT_JOBS),
@@ -151,12 +338,12 @@ where
                 if <&[u8]>::from(*raw).is_empty() {
                     return Ok(None);
                 }
-                let note = self.env.notes.note_in(*raw)?;
-                Ok(Some(self.env.links.declared_in(&note)))
+                let note = self.env.notes().note_in(*raw)?;
+                Ok(Some(self.env.links().declared_in(&note)))
             })
             .into_iter()
             .collect::<Result<Vec<_>, NotesError>>()?;
-        let merger = &self.env.merger;
+        let merger = self.env.merger();
         let externs = merger.externs_in(packages);
         let names: BTreeSet<ModuleSegment> = declared
             .into_iter()
@@ -174,7 +361,7 @@ where
                 if <&[u8]>::from(*raw).is_empty() {
                     return Ok(None);
                 }
-                let note = self.env.notes.note_in(*raw)?;
+                let note = self.env.notes().note_in(*raw)?;
                 Ok(Some(merger.facts_in(&note, &names)))
             })
             .into_iter()
@@ -193,7 +380,7 @@ where
         let examined = self.spread(request.files, &|place, file| {
             merger.examine(run, owners, &trees, &externs, place, file)
         });
-        let gaps = self.env.links.gaps_in(&trees);
+        let gaps = self.env.links().gaps_in(&trees);
         drop(trees);
         drop(externs);
         Ok(merger.merged(run, gaps, examined))
@@ -207,8 +394,8 @@ where
         supplied: &[ManifestFile],
         consulted: &mut Vec<ConsultedRead>,
     ) -> Packages {
-        let repository = (self.env.open_repository)(root);
-        let paths = self.env.package_reader.candidates(supplied);
+        let repository = self.env.open_repository(root);
+        let paths = self.env.package_reader().candidates(supplied);
         let mut looking = Looking::default();
         looking
             .manifests
@@ -220,14 +407,14 @@ where
                 )
             }));
         let mut configurations = CargoConfigurations {
-            paths: &self.env.paths,
+            paths: self.env.paths(),
             repository: &repository,
-            parser: &self.env.manifest,
+            parser: self.env.manifest(),
             refused: Vec::new(),
         };
         loop {
-            let mut packages = self.env.package_reader.read(&paths, &mut looking);
-            if self.env.package_reader.settled(&looking) == Settlement::Settled {
+            let mut packages = self.env.package_reader().read(&paths, &mut looking);
+            if self.env.package_reader().settled(&looking) == Settlement::Settled {
                 if !configurations.refused.is_empty() {
                     packages.refused.extend(configurations.refused);
                     packages.refused.sort();
@@ -235,7 +422,7 @@ where
                 }
                 return packages;
             }
-            self.env.paths.fulfil(&mut looking.manifests, |path| {
+            self.env.paths().fulfil(&mut looking.manifests, |path| {
                 let text = match given {
                     Section::Present(_) => Section::Absent,
                     Section::Absent => {
@@ -255,30 +442,30 @@ where
                 };
                 let content = self
                     .env
-                    .paths
+                    .paths()
                     .present(text)
                     .ok_or_else(|| Reason(path.0.clone()))?;
                 self.parsed(&content)
             });
             self.env
-                .paths
+                .paths()
                 .fulfil(&mut looking.directories, |directory| match given {
                     Section::Present(files) => {
-                        self.env.paths.entries_among(files, supplied, directory)
+                        self.env.paths().entries_among(files, supplied, directory)
                     }
                     Section::Absent => repository.entries(directory).0,
                 });
             self.fulfil_matches(&mut looking);
             self.env
-                .paths
+                .paths()
                 .fulfil(&mut looking.configurations, |directory| match given {
                     Section::Present(_) => Vec::new(),
                     Section::Absent => configurations.read(directory, consulted),
                 });
             self.env
-                .platforms
+                .platforms()
                 .resolve(&mut looking.platforms, |platform| {
-                    self.env.conditions.show(platform)
+                    self.env.conditions().show(platform)
                 });
         }
     }
@@ -301,14 +488,14 @@ where
             if let [single] = group.as_slice() {
                 let outcome = self
                     .env
-                    .matching
+                    .matching()
                     .matches(&pattern, &single.name)
                     .map_err(|error| Reason(error.to_string().into()));
                 drop(looking.matches.seen.insert(single.clone(), outcome));
                 continue;
             }
             let names: Vec<&EntryName> = group.iter().map(|item| &item.name).collect();
-            match self.env.matching.match_batch(&pattern, &names) {
+            match self.env.matching().match_batch(&pattern, &names) {
                 Ok(outcomes) => {
                     for (item, outcome) in group.into_iter().zip(outcomes) {
                         drop(looking.matches.seen.insert(item, Ok(outcome)));
@@ -327,7 +514,7 @@ where
     /// Parses one manifest's text into `TargetManifest`.
     fn parsed(&self, text: &FileText) -> Result<TargetManifest, Reason> {
         self.env
-            .manifest
+            .manifest()
             .read(text)
             .map_err(|error| Reason(error.to_string().into()))
     }
@@ -436,28 +623,7 @@ fn dedup_consulted(reads: Vec<ConsultedRead>) -> Vec<ProjectDependency> {
         .collect()
 }
 
-impl<A, B, C, D, E, F, G, H, J, M, P, S, K, N, I, O, Repo, L> ProjectUseCase
-    for ProjectUseCaseImpl<ProjectPorts<A, B, C, D, E, F, G, H, J, M, P, S, K, N, I, O>, L>
-where
-    A: PackageIndex + Send + Sync,
-    B: SelectProject + Send + Sync,
-    C: ReadPackages + Send + Sync,
-    D: crate::domain::paths::interface::Paths + Send + Sync,
-    E: crate::domain::links::interface::Links + Send + Sync,
-    F: crate::domain::conditions::interface::Batch + Send + Sync,
-    G: ryo_language::ProjectContext + Send + Sync,
-    H: MergeLinks + Send + Sync,
-    J: ManifestsServicePort + Send + Sync,
-    M: ManifestPort,
-    P: PatternMatchingPort,
-    S: JobSchedulingPort,
-    K: ConditionsPort,
-    N: NotesPort,
-    I: Instruments,
-    O: Fn(&RootPath) -> Repo + Send + Sync,
-    Repo: RepositoryPort,
-    L: LinkState,
-{
+impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectUseCaseImpl<E, L> {
     type Derived = Linked;
     type PerFile = NoPerFileProject;
 
@@ -466,18 +632,18 @@ where
     }
 
     fn manifests(&self) -> &'static [ManifestName] {
-        self.env.manifest_roles.names()
+        self.env.manifest_roles().names()
     }
 
     fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
-        self.env.instruments.measure(
+        self.env.instruments().measure(
             PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 // Preserve the published clock ID across implementation renames.
                 stringify!(ProjectContract.primary_role)
             )),
-            || self.env.manifest_roles.primary_role(path),
+            || self.env.manifest_roles().primary_role(path),
         )
     }
 
@@ -486,8 +652,8 @@ where
     }
 
     fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<Linked>, ProjectError> {
-        let receipt = self.env.context.receipt(request.observed_entries);
-        if self.env.selector.supply_of(request.manifests) == ManifestSupply::NoManifest {
+        let receipt = self.env.context().receipt(request.observed_entries);
+        if self.env.selector().supply_of(request.manifests) == ManifestSupply::NoManifest {
             return Ok(Resolved {
                 observed_entries: receipt,
                 refused: Vec::new(),
@@ -522,7 +688,7 @@ where
             .collect();
         // Each resolved model belongs to this request. The linked project writes only
         // its wanted relations before dropping the model.
-        let link = self.env.selector.linking_of(request.wanted) == PathLinking::Asked;
+        let link = self.env.selector().linking_of(request.wanted) == PathLinking::Asked;
         let place = request
             .wanted
             .contains(&ryo_language::Relation::FilePackage);
@@ -532,19 +698,19 @@ where
         if link || place {
             let index = self
                 .env
-                .indexer
+                .indexer()
                 .build(request.files, &packages.outputs, &packages.roots);
             if link {
                 derived = self.linked(request, &packages, &index)?;
             }
             if place {
-                derived.placement = self.env.merger.packaged_in(request.files, index);
+                derived.placement = self.env.merger().packaged_in(request.files, index);
             }
         }
         // Every resolution needs the unlisted suffix. Gather its names once under project
         // resolution. LinkStateService.located_of measures only numbering and runs once per
         // request that needs IDs, regardless of how many relation readers consume them.
-        let names = self.env.package_reader.named_manifests(&packages);
+        let names = self.env.package_reader().named_manifests(&packages);
         // Keep the suffix in path order, matching the numbers assigned by the listing worker.
         let unlisted = names
             .iter()

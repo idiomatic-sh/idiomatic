@@ -31,7 +31,7 @@ impl From<RustPoint> for PointName {
 
 /// Domain services and outbound adapters supplied to project resolution.
 #[derive(Debug)]
-pub(crate) struct ProjectPorts<
+pub(crate) struct ProjectInputs<
     Indexer,
     Selector,
     Reader,
@@ -46,7 +46,7 @@ pub(crate) struct ProjectPorts<
     Scheduler,
     Conditions,
     Notes,
-    I,
+    Kit,
     Open,
 > {
     /// Indexes retained repository files before linking.
@@ -78,7 +78,7 @@ pub(crate) struct ProjectPorts<
     /// Per-file note codec.
     pub(crate) notes: Notes,
     /// Measuring kit handed in at link time.
-    pub(crate) instruments: I,
+    pub(crate) instruments: Kit,
     /// Open a repository for the requested root.
     pub(crate) open_repository: Open,
 }
