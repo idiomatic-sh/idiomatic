@@ -137,7 +137,7 @@ fn check(service: &impl AnnotationEvaluationServicePort) {
     );
     let fixture = crate::fixtures::syntax_files::SyntaxFixture::new(source, parsed.syntax());
     let file = fixture.file();
-    let target = Target {
+    let eager = Target {
         future: PostponeFuture::Disabled,
         timing: TargetTiming::Immediate,
     };
@@ -150,7 +150,7 @@ fn check(service: &impl AnnotationEvaluationServicePort) {
                 minor: PythonMinor(13)
             }
         ),
-        target
+        eager
     );
     let expected = [3, 7].map(|id| EvaluationRow {
         id: Position::from(id),
@@ -161,7 +161,7 @@ fn check(service: &impl AnnotationEvaluationServicePort) {
     let mut scratch = super::types::AnnotationScratch::default();
     assert_eq!(
         service
-            .rows(file.table, target, [], &mut scratch)
+            .rows(file.table, eager, [], &mut scratch)
             .collect::<Vec<_>>(),
         expected
     );
@@ -173,7 +173,7 @@ fn check(service: &impl AnnotationEvaluationServicePort) {
     );
     let kit = RowKit::default();
     let measured = super::factory::new(crate::domain::node::factory::new(), kit.clone());
-    let mut rows = measured.rows(file.table, target, [expected[1].id], &mut scratch);
+    let mut rows = measured.rows(file.table, eager, [expected[1].id], &mut scratch);
     assert_eq!(rows.next(), Some(expected[0]));
     assert_eq!(kit.0.load(Ordering::SeqCst), 1);
     drop(rows);
@@ -181,7 +181,7 @@ fn check(service: &impl AnnotationEvaluationServicePort) {
     // A partial traversal must leave no exclusions behind on the next use.
     assert_eq!(
         service
-            .rows(file.table, target, [], &mut scratch)
+            .rows(file.table, eager, [], &mut scratch)
             .collect::<Vec<_>>(),
         expected
     );
@@ -241,7 +241,7 @@ impl NodeIndexServicePort for MeasuredIndex<'_> {
 
 /// A variable annotation uses the linked index for detection and for its root.
 fn check_node_index() -> Result<[EvaluationRow; 2], Failure> {
-    let mut actual = Vec::new();
+    let mut actual = None;
     with_file("value: int\n", &mut |file| {
         let fields = RefCell::new(Vec::new());
         let reads = RefCell::new(Vec::new());
@@ -257,9 +257,23 @@ fn check_node_index() -> Result<[EvaluationRow; 2], Failure> {
         assert_eq!(linked.has_annotation(file.table), Flag::Raised);
         assert_eq!(*fields.borrow(), [Field::Annotation, Field::Returns]);
         fields.borrow_mut().clear();
-        let expected = rows(&ordinary, file.table);
-        actual = rows(&linked, file.table);
-        assert_eq!(actual, expected);
+        let eager = Target {
+            future: PostponeFuture::Disabled,
+            timing: TargetTiming::Immediate,
+        };
+        let mut scratch = super::types::AnnotationScratch::default();
+        let mut linked_rows = linked.rows(file.table, eager, [], &mut scratch);
+        let [Some(root), Some(child), None] = std::array::from_fn(|_| linked_rows.next()) else {
+            return;
+        };
+        actual = Some([root, child]);
+        drop(linked_rows);
+        assert!(
+            ordinary
+                .rows(file.table, eager, [], &mut scratch)
+                .eq([root, child]),
+            "the selected node index must preserve every eager annotation row"
+        );
         assert_eq!(kit.0.load(Ordering::SeqCst), 2);
         assert_eq!(
             *fields.borrow(),
@@ -286,25 +300,10 @@ fn check_node_index() -> Result<[EvaluationRow; 2], Failure> {
             QuietKit,
         );
         assert_eq!(redirected.has_annotation(file.table), Flag::Lowered);
-        assert_eq!(rows(&redirected, file.table), Vec::<EvaluationRow>::new());
+        assert_eq!(
+            redirected.rows(file.table, eager, [], &mut scratch).next(),
+            None
+        );
     });
-    actual.try_into().map_err(|_unexpected| ())
-}
-
-/// Both readers should identify the same eager root.
-fn rows(
-    service: &impl AnnotationEvaluationServicePort,
-    table: &ryo_language::FileTree<QuietKit>,
-) -> Vec<EvaluationRow> {
-    service
-        .rows(
-            table,
-            Target {
-                future: PostponeFuture::Disabled,
-                timing: TargetTiming::Immediate,
-            },
-            [],
-            &mut super::types::AnnotationScratch::default(),
-        )
-        .collect()
+    actual.ok_or(())
 }
