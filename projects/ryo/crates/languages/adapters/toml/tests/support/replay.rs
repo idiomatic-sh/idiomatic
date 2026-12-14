@@ -71,6 +71,8 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         Comment at "toml.walk.finished" => ("walk.finished", "comment", "input.toml"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
         Comment at "ryo_toml::domain::file_view::service::FileViewService.open" => ("view.open", "comment", "input.toml"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;

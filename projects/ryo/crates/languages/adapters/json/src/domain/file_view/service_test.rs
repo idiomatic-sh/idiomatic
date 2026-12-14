@@ -11,7 +11,9 @@ use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{ByteSlice, Count, FieldCode, FileId, Offset, Position, TreeWrite as _, writer};
+use ryo_language::{
+    ByteSlice, Count, FieldCode, FileId, Offset, Position, TreeWrite as _, finished, writer,
+};
 
 /// Source spelling of a JSON value.
 type Input = &'static str;

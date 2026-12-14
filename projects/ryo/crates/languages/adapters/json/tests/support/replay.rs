@@ -70,6 +70,8 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         Comment at "json.walk.finished" => ("walk.finished", "comment", "input.jsonc"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
         Comment at "ryo_json::domain::file_view::service::FileViewService.open" => ("view.open", "comment", "input.jsonc"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;

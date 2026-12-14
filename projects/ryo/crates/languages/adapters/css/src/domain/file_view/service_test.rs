@@ -119,10 +119,9 @@ fn check(view: &impl FileViewServicePort<QuietKit>) {
         ..request
     };
     let table = ryo_language::finished(&mut writer);
+    let mut next_scratch = CssScratch::default();
     assert_eq!(
-        view.open(table, &another, &mut CssScratch::default())
-            .syntax
-            .file,
+        view.open(table, &another, &mut next_scratch).syntax.file,
         FileId::from(27_u32)
     );
     let mut words = ryo_language::Dictionaries::layer(
