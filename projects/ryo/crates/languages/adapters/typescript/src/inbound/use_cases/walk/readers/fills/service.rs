@@ -238,9 +238,9 @@ where
     }
 
     /// Ensures `semantics_buf` is populated and borrows a `TypeScriptFile` exposing `semantics`.
-    fn with_semantics<R>(&mut self, run: impl FnOnce(&mut TypeScriptFile<'_, I>) -> R) -> R {
+    fn semantics_view(&mut self) -> TypeScriptFile<'_, I> {
         self.ensure_semantics();
-        let mut view = TypeScriptFile {
+        TypeScriptFile {
             table: self.table,
             source: self.source,
             file: self.file,
@@ -249,26 +249,25 @@ where
             flow: None,
             patterns: None,
             decoded: self.decoded,
-        };
-        run(&mut view)
+        }
     }
 
     /// Ensures CFG blocks and edges are populated and borrows a `TypeScriptFile` exposing `flow`.
-    fn with_flow_graph<R>(&mut self, run: impl FnOnce(&mut TypeScriptFile<'_, I>) -> R) -> R {
+    fn flow_graph_view(&mut self) -> TypeScriptFile<'_, I> {
         self.ensure_flow_graph();
-        with_flow_view(self, run)
+        flow_view(self)
     }
 
     /// Ensures node-positioned CFG steps and memberships are populated and borrows a `TypeScriptFile`.
-    fn with_flow_nodes<R>(&mut self, run: impl FnOnce(&mut TypeScriptFile<'_, I>) -> R) -> R {
+    fn flow_nodes_view(&mut self) -> TypeScriptFile<'_, I> {
         self.ensure_flow_nodes();
-        with_flow_view(self, run)
+        flow_view(self)
     }
 
     /// Ensures `patterns_buf` is populated and borrows a `TypeScriptFile` exposing `patterns`.
-    fn with_patterns<R>(&mut self, run: impl FnOnce(&mut TypeScriptFile<'_, I>) -> R) -> R {
+    fn patterns_view(&mut self) -> TypeScriptFile<'_, I> {
         self.ensure_patterns();
-        let mut view = TypeScriptFile {
+        TypeScriptFile {
             table: self.table,
             source: self.source,
             file: self.file,
@@ -277,12 +276,11 @@ where
             flow: None,
             patterns: Some(&*self.patterns_buf),
             decoded: self.decoded,
-        };
-        run(&mut view)
+        }
     }
 
     /// Ensures `patterns_buf` only when the file carries regexes, then borrows a `TypeScriptFile`.
-    fn with_source_location<R>(&mut self, run: impl FnOnce(&mut TypeScriptFile<'_, I>) -> R) -> R {
+    fn source_location_view(&mut self) -> TypeScriptFile<'_, I> {
         if has_pattern_carriers(self.table, self.script, self.decoded) == CarrierPresence::Present {
             self.ensure_patterns();
         }
@@ -290,7 +288,7 @@ where
             PassState::Loaded => Some(&*self.patterns_buf),
             PassState::Unloaded => None,
         };
-        let mut view = TypeScriptFile {
+        TypeScriptFile {
             table: self.table,
             source: self.source,
             file: self.file,
@@ -299,20 +297,18 @@ where
             flow: None,
             patterns,
             decoded: self.decoded,
-        };
-        run(&mut view)
+        }
     }
 }
 
 /// Borrows a `TypeScriptFile` exposing `file.flow_buf`.
-fn with_flow_view<S, P, N, R, I>(
-    file: &mut TypeScriptWalkFile<'_, S, P, N, I>,
-    run: impl FnOnce(&mut TypeScriptFile<'_, I>) -> R,
-) -> R
+fn flow_view<'v, S, P, N, I>(
+    file: &'v mut TypeScriptWalkFile<'_, S, P, N, I>,
+) -> TypeScriptFile<'v, I>
 where
     I: Instruments,
 {
-    let mut view = TypeScriptFile {
+    TypeScriptFile {
         table: file.table,
         source: file.source,
         file: file.file,
@@ -321,8 +317,7 @@ where
         flow: Some(&*file.flow_buf),
         patterns: None,
         decoded: file.decoded,
-    };
-    run(&mut view)
+    }
 }
 
 /// Read using the selected worker and its recorder.
@@ -339,7 +334,8 @@ macro_rules! dispatch {
                 let start = self.instruments.enter(PointName::from(concat!(
                     module_path!(), stringify!(::), stringify!($method)
                 )));
-                let answer = $with(file, |target| self.readers.$method().filled(target, words, demand, rows));
+                let mut view = $with(file);
+                let answer = self.readers.$method().filled(&mut view, words, demand, rows);
                 self.instruments.leave(start, &[]);
                 answer
             }

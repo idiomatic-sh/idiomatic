@@ -489,26 +489,19 @@ where
     }
 }
 
-impl<S, P, N, I> TypeScriptWalkFile<'_, S, P, N, I>
-where
-    I: Instruments,
-{
-    /// Borrows a pure syntax-only `TypeScriptFile` view without triggering any lazy pass.
-    pub(super) fn with_syntax_only<R>(
-        &mut self,
-        run: impl FnOnce(&mut TypeScriptFile<'_, I>) -> R,
-    ) -> R {
-        let mut view = TypeScriptFile {
-            table: self.table,
-            source: self.source,
-            file: self.file,
-            model: self.model,
+impl<'v, S, P, N, I> From<&'v mut TypeScriptWalkFile<'_, S, P, N, I>> for TypeScriptFile<'v, I> {
+    /// Borrow just the syntax without running any lazy pass.
+    fn from(file: &'v mut TypeScriptWalkFile<'_, S, P, N, I>) -> Self {
+        Self {
+            table: file.table,
+            source: file.source,
+            file: file.file,
+            model: file.model,
             semantics: None,
             flow: None,
             patterns: None,
-            decoded: self.decoded,
-        };
-        run(&mut view)
+            decoded: file.decoded,
+        }
     }
 }
 
@@ -687,10 +680,8 @@ where
     fn notes() -> ryo_language::FileNotes<Self> {
         ryo_language::FileNotes::FromFile(|file, out| {
             let notes = file.notes;
-            file.with_syntax_only(|view| {
-                let note = notes.facts.noted(view);
-                notes.codec.write(&note, out);
-            });
+            let note = notes.facts.noted(&TypeScriptFile::from(file));
+            notes.codec.write(&note, out);
         })
     }
 
