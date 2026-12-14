@@ -3,7 +3,7 @@
 use crate::domain::node::types::WalkBuffers;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::{SyntaxSource, WalkOptions};
-use crate::settings::parser_settings::value::PythonParserSettings;
+use crate::settings::Settings;
 use ryo_language::{FileTreeWriter, Position};
 
 /// The `ruff_python_parser` syntax adapter.
@@ -19,11 +19,7 @@ impl<
 > SyntaxRuffPythonParserAdapter<I, N>
 {
     /// Binds the native passes to the provider's settings and measuring kit.
-    pub(crate) const fn new(
-        settings: PythonParserSettings,
-        instruments: I,
-        node_fields: N,
-    ) -> Self {
+    pub(crate) const fn new(settings: Settings, instruments: I, node_fields: N) -> Self {
         Self {
             passes: super::types::RuffPasses {
                 node_fields,

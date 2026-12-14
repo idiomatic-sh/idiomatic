@@ -5,8 +5,7 @@
 use instrumentation::Instruments;
 #[cfg(test)]
 use ryo_language::LanguageConnection;
-use ryo_language::author::concepts::files;
-use ryo_language::{FixedNamesError, Languages, OrdinaryRegistration};
+use ryo_language::{Files, FixedNamesError, Languages, OrdinaryRegistration};
 
 /// Paired language connections registered once from the nine linked providers.
 #[derive(Clone, Debug)]
@@ -35,16 +34,23 @@ impl<I: Instruments> Registered<I> {
 
 /// Registry binding the process instrumentation kit once to connect every linked language provider.
 #[derive(Clone, Debug)]
-pub(crate) struct LanguageRegistry<I> {
+pub(crate) struct LanguageRegistry<I, F> {
+    /// Constructs each project classifier with the registry's instruments.
+    files: F,
     /// Measuring kit injected into every linked language registration.
     kit: I,
 }
 
-impl<I: Instruments> LanguageRegistry<I> {
+impl<I, F, C> LanguageRegistry<I, F>
+where
+    I: Instruments,
+    F: Fn(I) -> C,
+    C: Files + Send + Sync + 'static,
+{
     /// Select the kit used by both providers and their workers.
     #[must_use = "call connect() on LanguageRegistry to register the linked languages"]
-    pub(crate) fn new(kit: I) -> Self {
-        Self { kit }
+    pub(crate) fn new(kit: I, files: F) -> Self {
+        Self { files, kit }
     }
 
     /// Registers every language provider this build links, in deterministic directory order.
@@ -58,58 +64,56 @@ impl<I: Instruments> LanguageRegistry<I> {
         let connections = Vec::from([
             ryo_css::factory::new(
                 self.kit.clone(),
-                files::factory::new(self.kit.clone()),
+                (self.files)(self.kit.clone()),
                 dictionaries.clone(),
                 &mut registrar,
             )?,
             ryo_go::factory::new(
                 self.kit.clone(),
-                files::factory::new(self.kit.clone()),
+                (self.files)(self.kit.clone()),
                 dictionaries.clone(),
                 &mut registrar,
             )?,
             ryo_html::factory::new(
                 self.kit.clone(),
-                files::factory::new(self.kit.clone()),
+                (self.files)(self.kit.clone()),
                 dictionaries.clone(),
                 &mut registrar,
             )?,
             ryo_json::factory::new(
                 self.kit.clone(),
-                files::factory::new(self.kit.clone()),
+                (self.files)(self.kit.clone()),
                 dictionaries.clone(),
                 &mut registrar,
             )?,
             ryo_markdown::factory::new(
                 self.kit.clone(),
-                files::factory::new(self.kit.clone()),
+                (self.files)(self.kit.clone()),
                 dictionaries.clone(),
                 &mut registrar,
             )?,
             ryo_python::factory::new(
                 self.kit.clone(),
-                (
-                    ryo_python::settings::parser_settings::value::PythonParserSettings::default(),
-                    files::factory::new(self.kit.clone()),
-                ),
+                (self.files)(self.kit.clone()),
                 dictionaries.clone(),
                 &mut registrar,
+                ryo_python::settings::Settings::default(),
             )?,
             ryo_rust::factory::new(
                 self.kit.clone(),
-                files::factory::new(self.kit.clone()),
+                (self.files)(self.kit.clone()),
                 dictionaries.clone(),
                 &mut registrar,
             )?,
             ryo_toml::factory::new(
                 self.kit.clone(),
-                files::factory::new(self.kit.clone()),
+                (self.files)(self.kit.clone()),
                 dictionaries.clone(),
                 &mut registrar,
             )?,
             ryo_typescript::factory::new(
                 self.kit.clone(),
-                files::factory::new(self.kit.clone()),
+                (self.files)(self.kit.clone()),
                 dictionaries.clone(),
                 &mut registrar,
             )?,
@@ -124,64 +128,67 @@ impl<I: Instruments> LanguageRegistry<I> {
 }
 
 #[cfg(test)]
-impl<I: Instruments> LanguageRegistry<I> {
+impl<I, F, C> LanguageRegistry<I, F>
+where
+    I: Instruments,
+    F: Fn(I) -> C,
+    C: Files + Send + Sync + 'static,
+{
     /// Standalone links from the same provider list as the production registry.
     pub(crate) fn standalone_links(&self) -> Result<Vec<LanguageConnection<I>>, FixedNamesError> {
         Ok(vec![
             ryo_css::factory::new(
                 self.kit.clone(),
-                files::factory::new(self.kit.clone()),
+                (self.files)(self.kit.clone()),
                 ryo_language::DictionaryFactory::new(self.kit.clone()),
                 &mut OrdinaryRegistration,
             )?,
             ryo_go::factory::new(
                 self.kit.clone(),
-                files::factory::new(self.kit.clone()),
+                (self.files)(self.kit.clone()),
                 ryo_language::DictionaryFactory::new(self.kit.clone()),
                 &mut OrdinaryRegistration,
             )?,
             ryo_html::factory::new(
                 self.kit.clone(),
-                files::factory::new(self.kit.clone()),
+                (self.files)(self.kit.clone()),
                 ryo_language::DictionaryFactory::new(self.kit.clone()),
                 &mut OrdinaryRegistration,
             )?,
             ryo_json::factory::new(
                 self.kit.clone(),
-                files::factory::new(self.kit.clone()),
+                (self.files)(self.kit.clone()),
                 ryo_language::DictionaryFactory::new(self.kit.clone()),
                 &mut OrdinaryRegistration,
             )?,
             ryo_markdown::factory::new(
                 self.kit.clone(),
-                files::factory::new(self.kit.clone()),
+                (self.files)(self.kit.clone()),
                 ryo_language::DictionaryFactory::new(self.kit.clone()),
                 &mut OrdinaryRegistration,
             )?,
             ryo_python::factory::new(
                 self.kit.clone(),
-                (
-                    ryo_python::settings::parser_settings::value::PythonParserSettings::default(),
-                    files::factory::new(self.kit.clone()),
-                ),
+                (self.files)(self.kit.clone()),
                 ryo_language::DictionaryFactory::new(self.kit.clone()),
                 &mut OrdinaryRegistration,
+                ryo_python::settings::Settings::default(),
             )?,
             ryo_rust::factory::new(
                 self.kit.clone(),
-                files::factory::new(self.kit.clone()),
+                (self.files)(self.kit.clone()),
                 ryo_language::DictionaryFactory::new(self.kit.clone()),
                 &mut OrdinaryRegistration,
             )?,
             ryo_toml::factory::new(
                 self.kit.clone(),
-                files::factory::new(self.kit.clone()),
+                (self.files)(self.kit.clone()),
                 ryo_language::DictionaryFactory::new(self.kit.clone()),
                 &mut OrdinaryRegistration,
             )?,
             ryo_typescript::factory::new(
                 self.kit.clone(),
-                files::factory::new(self.kit.clone()),
+                (self.files)(self.kit.clone()),
                 ryo_language::DictionaryFactory::new(self.kit.clone()),
                 &mut OrdinaryRegistration,
             )?,

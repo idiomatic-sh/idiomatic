@@ -1,8 +1,7 @@
 //! Source-declared targets of the pinned Python parser suite, confined to fixture setup.
 
 use super::contract::{ConfiguredFixture, SelectedFixture};
-use crate::settings::parser_settings::value::PythonParserSettings;
-use crate::settings::types::PythonTargetVersion;
+use crate::settings::{PythonTargetVersion, Settings};
 use ryo_language::Instruments;
 use serde::Deserialize;
 
@@ -57,16 +56,15 @@ fn configured<I>(
 where
     I: Instruments,
 {
-    let dependencies = (
-        PythonParserSettings::new(target),
-        ryo_language::author::concepts::files::factory::new(instruments.clone()),
-    );
+    let settings = Settings::new(target);
+    let dependencies = ryo_language::author::concepts::files::factory::new(instruments.clone());
     let dictionaries = ryo_language::DictionaryFactory::new(instruments.clone());
     let language = crate::factory::new(
         instruments,
         dependencies,
         dictionaries,
         &mut ryo_language::OrdinaryRegistration,
+        settings,
     )
     .map_err(|error| format!("failed to link configured Python target: {error}"))?;
     Ok(ConfiguredFixture { language })

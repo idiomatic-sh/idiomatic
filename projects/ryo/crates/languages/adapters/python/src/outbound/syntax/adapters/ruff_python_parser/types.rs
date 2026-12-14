@@ -241,7 +241,7 @@ pub(super) struct RuffPasses<I, N> {
     /// The instrument kit supplied by the language composition root.
     pub(super) instruments: I,
     /// The settings the factory injects: the target version the parser reads under.
-    pub(super) settings: crate::settings::parser_settings::value::PythonParserSettings,
+    pub(super) settings: crate::settings::Settings,
     /// Actual whole-file parses, observed per adapter only in tests.
     #[cfg(test)]
     pub(super) file_parses: std::sync::atomic::AtomicUsize,

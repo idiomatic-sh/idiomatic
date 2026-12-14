@@ -204,6 +204,19 @@ The single-file example compiled with warnings denied and passed the caller asse
 
 The generic command spec owns the command, its unit cases and its composition test. If the domain needs a connection, its connection test is mandatory too. The [Ryo CLI spec](../../../../projects/ryo/tastemaker/specs/cli-crate) adds a build script, the registry module and a test of the linked providers. Only the build script writes `src/languages.rs`. Cargo packages reuse the generated file.
 
+The current registry discovers each adapter from its Cargo manifest. It binds the selected file classifier to each project reader. A provider that declares `src/settings.rs` also receives its typed default settings in the last factory argument. The registry generator has no list of language names.
+
+```rust
+let registered = LanguageRegistry::new(
+    kit,
+    ryo_language::author::concepts::files::factory::new,
+).connect()?;
+```
+
+The substitution test runs both the native classifier and a classifier that recognizes a single custom manifest through every discovered provider. It checks the custom path and a second path that must remain source.
+
+### Target worker selection
+
 The edge supplies named inputs. The generated code takes care of the generic parameters and calls each discovered provider once. Adding another directory requires an entry in Cargo dependencies and a value for its field at the call site. There is no separate provider list in TM.
 
 ```rust

@@ -248,6 +248,21 @@ where
 
 ### What registration runs today
 
+Every provider exposes one public function, `factory::new`. Supply the instruments, project classifier, dictionary factory and registrar. A provider with caller-selectable settings takes those values last. For example, this caller selects Python 3.7 and asks for an ordinary connection.
+
+```rust
+use ryo_python::settings::{PythonTargetVersion, Settings};
+
+let files = ryo_language::author::concepts::files::factory::new(kit.clone());
+let dictionaries = ryo_language::DictionaryFactory::new(kit.clone());
+let connection = ryo_python::factory::new(
+    kit, files, dictionaries, &mut ryo_language::OrdinaryRegistration,
+    Settings::new(PythonTargetVersion::Py37),
+)?;
+```
+
+The former `linked` calls use `OrdinaryRegistration`. For the former `register` calls, supply the custom registrar instead. Both paths use the same provider code. The worker factory below remains a migration target.
+
 The [link macro](../../../../projects/ryo/crates/languages/interface/src/connection/service.rs) checks the fixed vocabulary first. A failure returns before the registrar can publish anything. On success it passes the checked walk and linked project to the [shared factory](../../../../projects/ryo/crates/languages/interface/src/factory.rs). The [registration contract](../../../../projects/ryo/crates/languages/interface/src/walk/concepts/numbered/interface.rs) lets the caller choose the result. Registration consumes the bound inputs once.
 
 ```rust

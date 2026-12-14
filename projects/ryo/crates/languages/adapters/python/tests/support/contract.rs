@@ -7,7 +7,7 @@ use ryo_language::{
     Offset, Position, Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols,
     Terms as _, TermsService, TextId, TreeRead as _, UnknownName, Value,
 };
-use ryo_python::settings::parser_settings::value::PythonParserSettings;
+use ryo_python::settings::Settings;
 
 /// One-based line and column coordinate matching build-139 `expected.rs` spans.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -402,7 +402,7 @@ pub(crate) fn decode_columns(
 
 /// Maps every `FileTree` position to its DFS pre-order index (matching build-139 `expected.rs` numbering).
 #[must_use = "returns DFS pre-order node id mapping"]
-pub(crate) fn dfs_order_map(tree: &FileTree<impl ryo_language::Instruments>) -> Vec<u32> {
+pub(crate) fn dfs_order_map(tree: &FileTree<impl Instruments>) -> Vec<u32> {
     let total = usize::from(tree.element_count());
     let own = usize::try_from(u32::from(tree.own_end()))
         .unwrap_or(total)
@@ -530,7 +530,7 @@ pub(crate) enum TreeRelation {
 #[must_use = "projects tree relation rows"]
 pub(crate) fn project_tree_relation(
     relation: TreeRelation,
-    view: &TreeView<'_, impl ryo_language::Instruments>,
+    view: &TreeView<'_, impl Instruments>,
 ) -> Vec<Vec<Cell>> {
     let total = usize::from(view.tree.element_count());
     let own = usize::try_from(u32::from(view.tree.own_end()))
@@ -607,24 +607,29 @@ pub(crate) fn project_tree_relation(
 }
 
 /// Build the provider with the same instrumentation for files and dictionaries.
-pub(crate) fn provider<I: Instruments>(
-    kit: I,
-) -> Result<LanguageConnection<I>, ryo_language::FixedNamesError> {
-    configured_provider(kit, PythonParserSettings::default())
+pub(crate) fn provider<I>(kit: I) -> Result<LanguageConnection<I>, ryo_language::FixedNamesError>
+where
+    I: Instruments,
+{
+    configured_provider(kit, Settings::default())
 }
 
 /// Exercise a selected target through the production parser.
-pub(crate) fn configured_provider<I: Instruments>(
+pub(crate) fn configured_provider<I>(
     kit: I,
-    settings: PythonParserSettings,
-) -> Result<LanguageConnection<I>, ryo_language::FixedNamesError> {
+    settings: Settings,
+) -> Result<LanguageConnection<I>, ryo_language::FixedNamesError>
+where
+    I: Instruments,
+{
     let files = ryo_language::author::concepts::files::factory::new(kit.clone());
     let dictionaries = ryo_language::DictionaryFactory::new(kit.clone());
     ryo_python::factory::new(
         kit,
-        (settings, files),
+        files,
         dictionaries,
         &mut ryo_language::OrdinaryRegistration,
+        settings,
     )
 }
 
@@ -634,7 +639,7 @@ ryo_replay::provider_fixture!(provider);
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct QuietKit;
 
-impl ryo_language::Instruments for QuietKit {
+impl Instruments for QuietKit {
     type Start = ();
 
     fn enter(&self, _point: ryo_language::PointName) -> Self::Start {}

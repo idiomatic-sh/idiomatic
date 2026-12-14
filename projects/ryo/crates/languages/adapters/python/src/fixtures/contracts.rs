@@ -8,23 +8,22 @@ use crate::outbound::format_syntax::interface::FormatSyntaxPort;
 use crate::outbound::literal_expression::interface::LiteralExpressionPort;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxPort;
-use crate::settings::parser_settings::value::PythonParserSettings;
+use crate::settings::Settings;
 use ryo_language::project::interface::ProjectUseCase;
 
 /// Use the production factory with quiet instruments for policy and reader checks.
 pub(crate) fn linked()
 -> Result<ryo_language::LanguageConnection<QuietKit>, ryo_language::FixedNamesError> {
     let kit = QuietKit;
-    let dependencies = (
-        PythonParserSettings::default(),
-        ryo_language::author::concepts::files::factory::new(kit),
-    );
+    let settings = Settings::default();
+    let dependencies = ryo_language::author::concepts::files::factory::new(kit);
     let dictionaries = ryo_language::DictionaryFactory::new(kit);
     crate::factory::new(
         kit,
         dependencies,
         dictionaries,
         &mut ryo_language::OrdinaryRegistration,
+        settings,
     )
 }
 
@@ -43,9 +42,9 @@ pub(crate) fn walk() -> PythonWalk<
     >,
 > {
     crate::factory::build_walk(
-        PythonParserSettings::default(),
         QuietKit,
         crate::domain::language::factory::new(QuietKit),
+        Settings::default(),
     )
 }
 
@@ -64,7 +63,7 @@ impl ryo_language::walk::interface::LanguageServicePort for SelectedFile {
 
 /// Keep the production worker graph while substituting its recognition policy.
 pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkUseCase {
-    crate::factory::build_walk(PythonParserSettings::default(), QuietKit, SelectedFile)
+    crate::factory::build_walk(QuietKit, SelectedFile, Settings::default())
 }
 
 /// Builds the concrete `ProjectUseCase` with all five Python manifest adapters.

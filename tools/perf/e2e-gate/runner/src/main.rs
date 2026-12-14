@@ -19,8 +19,7 @@ use ryo::query::{
     WrittenText, cache,
 };
 use ryo_language::author::concepts::files;
-use ryo_python::settings::parser_settings::value::PythonParserSettings;
-use ryo_python::settings::types::PythonTargetVersion;
+use ryo_python::settings::{PythonTargetVersion, Settings};
 use ryo_query::domain::admit::types::HostCell;
 use ryo_query::outbound::corpus::types::PathList;
 use ryo_ryoql::syntax::service::{
@@ -789,8 +788,8 @@ fn build_registrations<K: Instruments>(
     reg!(ryo_markdown, "markdown");
     regs.register_provider(|kit, dictionaries, registrar| {
         let files = files::factory::new(kit.clone());
-        let dependencies = (PythonParserSettings::new(tv), files);
-        ryo_python::factory::new(kit, dependencies, dictionaries, registrar)
+        let settings = Settings::new(tv);
+        ryo_python::factory::new(kit, files, dictionaries, registrar, settings)
     })
     .map_err(|e| format!("python register: {e}"))?;
     reg!(ryo_rust, "rust");
@@ -1027,12 +1026,8 @@ fn run_once<K: Instruments>(
             linter.lint(requests)
         }
         None => {
-            let linter = Linter::instrumented(
-                regs,
-                pool,
-                cache::off_with(kit.clone()),
-                collector.clone(),
-            );
+            let linter =
+                Linter::instrumented(regs, pool, cache::off_with(kit.clone()), collector.clone());
             linter.lint(requests)
         }
     };

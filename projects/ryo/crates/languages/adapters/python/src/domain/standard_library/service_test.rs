@@ -5,7 +5,7 @@ use super::{
     types::{ModulePath, StandardLibraryMembership},
 };
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::settings::types::PythonTargetVersion as Version;
+use crate::settings::PythonTargetVersion as Version;
 
 #[derive(Clone, Copy)]
 struct Given {

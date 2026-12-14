@@ -69,9 +69,12 @@ impl instrumentation::Instruments for VocabularyTrace {
 fn every_registered_walk_records_kind_names_inside_the_root_vocabulary_span() {
     use VocabularyEvent::{Begin, BeginKinds, End, EndKinds};
     let kit = VocabularyTrace::default();
-    let registered = LanguageRegistry::new(kit.clone())
-        .connect()
-        .expect("link every registered walk");
+    let registered = LanguageRegistry::new(
+        kit.clone(),
+        ryo_language::author::concepts::files::factory::new,
+    )
+    .connect()
+    .expect("link every registered walk");
     let languages = &registered.languages.0;
     assert!(!languages.is_empty());
     let events = kit.0.lock().expect("trace lock");
@@ -97,9 +100,12 @@ fn the_walk_does_not_enter_the_directories_the_linked_languages_declare() {
         std::fs::write(path, "fn item() {}\n").expect("write source file");
     }
     let kit = instrumentation::recording::Recorder::default();
-    let registered = LanguageRegistry::new(kit.clone())
-        .connect()
-        .expect("all nine languages link");
+    let registered = LanguageRegistry::new(
+        kit.clone(),
+        ryo_language::author::concepts::files::factory::new,
+    )
+    .connect()
+    .expect("all nine languages link");
     let root = RootPath::from(directory.path().to_string_lossy().into_owned());
     let edge = Edge::new(
         root,
@@ -176,9 +182,10 @@ fn the_walk_does_not_enter_the_directories_the_linked_languages_declare() {
 /// The linked set declares the directories of the nine languages it links.
 #[test]
 fn the_linked_languages_declare_their_directories() {
-    let registered = LanguageRegistry::new(Off)
-        .connect()
-        .expect("all nine languages link");
+    let registered =
+        LanguageRegistry::new(Off, ryo_language::author::concepts::files::factory::new)
+            .connect()
+            .expect("all nine languages link");
     assert_eq!(
         registered.languages.0.len(),
         9_usize,
@@ -227,9 +234,10 @@ fn all_registered_languages_report_complete_fills_on_clean_syntax() {
         WordRequest,
     };
 
-    let registered = LanguageRegistry::new(Off)
-        .connect()
-        .expect("all registered languages link");
+    let registered =
+        LanguageRegistry::new(Off, ryo_language::author::concepts::files::factory::new)
+            .connect()
+            .expect("all registered languages link");
 
     for connection in &registered.languages.0 {
         let lang_name: &str = connection.name().as_ref();
@@ -274,9 +282,10 @@ fn source_locations_report_the_html_fragment_file() {
     let directory = tempfile::tempdir().expect("sample directory");
     std::fs::write(directory.path().join("sample.html"), "<p>sample</p>")
         .expect("write HTML sample");
-    let registered = LanguageRegistry::new(Off)
-        .connect()
-        .expect("registered walks");
+    let registered =
+        LanguageRegistry::new(Off, ryo_language::author::concepts::files::factory::new)
+            .connect()
+            .expect("registered walks");
     let edge = Edge::new(
         RootPath::from(directory.path().to_string_lossy().into_owned()),
         WorkerCount::from(1_u32),
@@ -321,7 +330,7 @@ fn source_locations_report_the_html_fragment_file() {
 /// the bindings passed to `link!`. Matching metadata alone cannot establish that wiring.
 #[test]
 fn standalone_and_cli_agree_on_provider_order_and_selected_metadata_with_recording_off() {
-    let root = LanguageRegistry::new(Off);
+    let root = LanguageRegistry::new(Off, ryo_language::author::concepts::files::factory::new);
     let direct = root.standalone_links().expect("standalone languages");
     let registry = root.connect().expect("CLI language registry");
     assert!(
@@ -351,6 +360,62 @@ fn standalone_and_cli_agree_on_provider_order_and_selected_metadata_with_recordi
             standalone.project().manifest_names(),
             registered.project().manifest_names(),
             "{name:?}"
+        );
+    }
+}
+
+/// Override only the project classifier, leaving every parser and reader unchanged.
+struct SelectedManifest;
+
+impl ryo_language::Files for SelectedManifest {
+    fn primary_role_from_manifests(
+        &self,
+        path: ryo_language::SourcePath<'_>,
+        _names: impl Iterator<Item = ryo_language::ManifestName>,
+    ) -> ryo_language::PrimaryFileRole {
+        if path.as_ref() == "custom.probe" {
+            ryo_language::PrimaryFileRole::Configuration
+        } else {
+            ryo_language::PrimaryFileRole::Source
+        }
+    }
+}
+
+#[test]
+fn every_provider_uses_the_classifier_chosen_at_the_edge() {
+    use ryo_language::{PrimaryFileRole, SourcePath};
+
+    let ordinary = LanguageRegistry::new(Off, ryo_language::author::concepts::files::factory::new)
+        .connect()
+        .expect("native classifiers");
+    let selected = LanguageRegistry::new(Off, |_| SelectedManifest)
+        .connect()
+        .expect("injected classifiers");
+    assert!(!ordinary.languages.0.is_empty());
+    assert_eq!(ordinary.languages.0.len(), selected.languages.0.len());
+    for (native, custom) in ordinary.languages.0.iter().zip(&selected.languages.0) {
+        assert_eq!(native.name(), custom.name());
+        let name = native.name();
+        assert_eq!(
+            native
+                .project()
+                .primary_role(SourcePath::from("custom.probe")),
+            PrimaryFileRole::Source,
+            "{name:?}",
+        );
+        assert_eq!(
+            custom
+                .project()
+                .primary_role(SourcePath::from("custom.probe")),
+            PrimaryFileRole::Configuration,
+            "{name:?}",
+        );
+        assert_eq!(
+            custom
+                .project()
+                .primary_role(SourcePath::from("other.probe")),
+            PrimaryFileRole::Source,
+            "{name:?}",
         );
     }
 }

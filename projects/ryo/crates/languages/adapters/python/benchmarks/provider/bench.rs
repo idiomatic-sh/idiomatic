@@ -8,7 +8,7 @@ use ryo_language::{
     MeasurementCount, NoteRequest, NumberedReader, OutcomeName, PointName, Relation, SourcePath,
     Symbols, TableFill, VisitRequest, WalkRequest, WordRequest,
 };
-use ryo_python::settings::parser_settings::value::PythonParserSettings;
+use ryo_python::settings::Settings;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -41,14 +41,15 @@ impl Instruments for QuietKit {
 
 /// Build the measured provider with quiet instrumentation.
 fn provider() -> Result<LanguageConnection<QuietKit>, ryo_language::FixedNamesError> {
-    let settings = PythonParserSettings::default();
+    let settings = Settings::default();
     let files = ryo_language::author::concepts::files::factory::new(QuietKit);
     let dictionaries = ryo_language::DictionaryFactory::new(QuietKit);
     ryo_python::factory::new(
         QuietKit,
-        (settings, files),
+        files,
         dictionaries,
         &mut ryo_language::OrdinaryRegistration,
+        settings,
     )
 }
 

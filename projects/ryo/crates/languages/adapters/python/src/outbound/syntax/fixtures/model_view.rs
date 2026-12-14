@@ -12,7 +12,7 @@ use crate::domain::model_view::types::{Built, ModelPart, ModelRead, SemanticMode
 use crate::domain::syntax::constants::{
     MODULE_FUTURE_ANNOTATIONS, MODULE_FUTURE_ANNOTATIONS_ENABLED,
 };
-use crate::settings::parser_settings::value::PythonParserSettings;
+use crate::settings::Settings;
 use ryo_language::{Count, FileId, FileTree, PropertyText, TreeText as _};
 
 /// The buffers a test keeps between files: the node table and the model.
@@ -23,7 +23,7 @@ pub(crate) struct ModelFixture {
     /// The model, refilled per file.
     pub(crate) model: SemanticModel,
     /// The settings the files are parsed under.
-    pub(crate) settings: PythonParserSettings,
+    pub(crate) settings: Settings,
 }
 impl ModelFixture {
     /// Open the syntax tree with the same quiet kit as this model fixture.
@@ -33,7 +33,7 @@ impl ModelFixture {
         Self {
             table: trees.empty(),
             model: SemanticModel::default(),
-            settings: PythonParserSettings::default(),
+            settings: Settings::default(),
         }
     }
 }

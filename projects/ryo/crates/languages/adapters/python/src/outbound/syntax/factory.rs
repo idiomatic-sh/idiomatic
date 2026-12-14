@@ -5,7 +5,7 @@
 /// The `ruff_python_parser` syntax adapter: the parser ruff and ty run, reading under the settings the edge injects.
 #[must_use = "returns a value that should be used by the caller"]
 pub(crate) fn ruff_python_parser<I>(
-    settings: crate::settings::parser_settings::value::PythonParserSettings,
+    settings: crate::settings::Settings,
     instruments: I,
     node_fields: impl crate::domain::node_fields::interface::NodeFields + Send + Sync,
 ) -> impl crate::outbound::syntax::interface::SyntaxPort<I>

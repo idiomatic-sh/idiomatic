@@ -40,7 +40,6 @@ use crate::outbound::manifest_reading::types::{AvailableManifests, Claim, Manife
 use crate::outbound::module_context::factory::filesystem;
 use crate::outbound::notes::factory::postcard;
 use crate::outbound::syntax::factory::ruff_python_parser;
-use crate::settings::parser_settings::value::PythonParserSettings;
 use ryo_language::{Instruments, ManifestFile, ManifestName};
 
 use crate::domain::language::constants::PYTHON_MANIFESTS;
@@ -109,9 +108,9 @@ where
 
 /// Bind the syntax worker and its semantic passes for both entry points.
 pub(crate) fn build_walk<I, A>(
-    settings: PythonParserSettings,
     instruments: I,
     language: A,
+    settings: crate::settings::Settings,
 ) -> PythonWalk<
     WalkPorts<
         impl crate::outbound::syntax::interface::SyntaxPort<I>,
@@ -318,19 +317,19 @@ where
 /// Returns `FixedNamesError` if Python's fixed vocabulary contains an empty or duplicate entry.
 pub fn new<I, D, R>(
     instruments: I,
-    dependencies: (PythonParserSettings, D),
+    dependencies: D,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     registrar: &mut R,
+    settings: crate::settings::Settings,
 ) -> Result<R::Registered, ryo_language::FixedNamesError>
 where
     I: Instruments,
     D: ryo_language::Files + Send + Sync + 'static,
     R: ryo_language::LanguageRegistration<I>,
 {
-    let (settings, files) = dependencies;
     let language = crate::domain::language::factory::new(instruments.clone());
-    let walk = build_walk(settings, instruments.clone(), language);
-    let project = build_project(instruments.clone(), files);
+    let walk = build_walk(instruments.clone(), language, settings);
+    let project = build_project(instruments.clone(), dependencies);
     ryo_language::link!(
         crate::domain::language::constants::NAME,
         walk: walk,

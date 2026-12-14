@@ -27,8 +27,7 @@ use ryo_language::{
     Symbols, TableFill, VisitRequest, WalkRequest, WordRequest, WorkspaceMemberRow,
     name_ref_literal,
 };
-use ryo_python::settings::parser_settings::value::PythonParserSettings;
-use ryo_python::settings::types::PythonTargetVersion;
+use ryo_python::settings::{PythonTargetVersion, Settings};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -1103,7 +1102,7 @@ fn check_public_api_and_settings() {
         (PythonTargetVersion::Latest, "python-target=3.15"),
     ];
     for (version, expected_identity) in versions {
-        let settings = PythonParserSettings::new(version);
+        let settings = Settings::new(version);
         let configured = super::contract::configured_provider(QuietKit, settings);
         assert!(
             configured.is_ok(),
@@ -1122,22 +1121,18 @@ fn check_public_api_and_settings() {
     let mut registrar = CapturingRegistrar::default();
     let reg1 = ryo_python::factory::new(
         QuietKit,
-        (
-            PythonParserSettings::default(),
-            ryo_language::author::concepts::files::factory::new(QuietKit),
-        ),
+        ryo_language::author::concepts::files::factory::new(QuietKit),
         ryo_language::DictionaryFactory::new(QuietKit),
         &mut registrar,
+        Settings::default(),
     );
     assert!(reg1.is_ok(), "register failed: {:?}", reg1.err());
     let reg2 = ryo_python::factory::new(
         QuietKit,
-        (
-            PythonParserSettings::new(PythonTargetVersion::Py312),
-            ryo_language::author::concepts::files::factory::new(QuietKit),
-        ),
+        ryo_language::author::concepts::files::factory::new(QuietKit),
         ryo_language::DictionaryFactory::new(QuietKit),
         &mut registrar,
+        Settings::new(PythonTargetVersion::Py312),
     );
     assert!(
         reg2.is_ok(),

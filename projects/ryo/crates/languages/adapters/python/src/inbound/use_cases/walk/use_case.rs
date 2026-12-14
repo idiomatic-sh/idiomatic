@@ -31,7 +31,7 @@ use crate::outbound::literal_expression::interface::LiteralExpressionPort;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::{PythonSourceKind, SyntaxSource, WalkOptions};
-use crate::settings::parser_settings::value::PythonParserSettings;
+use crate::settings::Settings;
 use crate::types::PythonPoint;
 use ryo_language::walk::interface::{WalkScratch, WalkUseCase};
 use ryo_language::{
@@ -133,7 +133,7 @@ pub(crate) struct WalkPorts<S, N, I, B, F, L, M, A> {
     /// Classifies type expressions for each batch of string hosts.
     pub(crate) annotations: StringAnnotationsService<I, M>,
     /// The settings the files are read under.
-    pub(crate) settings: PythonParserSettings,
+    pub(crate) settings: Settings,
     /// The parser adapter.
     pub(crate) syntax: S,
     /// The per-file note collaborators, composed once at link time.

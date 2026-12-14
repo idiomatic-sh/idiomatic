@@ -397,10 +397,8 @@ impl RowProvider for Python37 {
     type Cell = Cell;
 
     fn open(kit: ComponentKit) -> Result<Self::Port, ReplayError> {
-        use ryo_python::settings::{
-            parser_settings::value::PythonParserSettings, types::PythonTargetVersion,
-        };
-        let settings = PythonParserSettings::new(PythonTargetVersion::Py37);
+        use ryo_python::settings::{PythonTargetVersion, Settings};
+        let settings = Settings::new(PythonTargetVersion::Py37);
         crate::support::contract::FixtureLanguage::with(kit, |kit| {
             super::contract::configured_provider(kit, settings)
         })

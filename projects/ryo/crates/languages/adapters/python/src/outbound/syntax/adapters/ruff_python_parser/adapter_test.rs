@@ -17,7 +17,7 @@ use super::adapter::SyntaxRuffPythonParserAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::service::kind_name;
 use crate::outbound::syntax::fixtures::contract::{check, elements_of};
-use crate::settings::parser_settings::value::PythonParserSettings;
+use crate::settings::Settings;
 use std::path::Path;
 
 /// Adapter test question.
@@ -97,7 +97,7 @@ fn diff_root(actual_root: &str, dump: &str) -> Option<String> {
 /// Evaluates one `Ask` case against `SyntaxRuffPythonParserAdapter`.
 fn subject(ask: Input) -> Value {
     let adapter = SyntaxRuffPythonParserAdapter::new(
-        PythonParserSettings::default(),
+        Settings::default(),
         QuietKit,
         crate::factory::node_fields(QuietKit),
     );
@@ -106,14 +106,14 @@ fn subject(ask: Input) -> Value {
         Ask::SelectedProjection => check_selected_projection(),
         Ask::ConfiguredTargets => {
             use super::options::service::ModuleOptions as _;
-            use crate::settings::types::PythonTargetVersion;
+            use crate::settings::PythonTargetVersion;
             use ruff_python_ast::PythonVersion;
             for (target, expected, unsupported) in [
                 (PythonTargetVersion::Py37, PythonVersion::PY37, 1),
                 (PythonTargetVersion::Py313, PythonVersion::PY313, 0),
             ] {
                 let configured = SyntaxRuffPythonParserAdapter::new(
-                    PythonParserSettings::new(target),
+                    Settings::new(target),
                     QuietKit,
                     crate::factory::node_fields(QuietKit),
                 );
@@ -178,7 +178,7 @@ fn subject(ask: Input) -> Value {
 #[test]
 fn succeeds() {
     let adapter = SyntaxRuffPythonParserAdapter::new(
-        PythonParserSettings::default(),
+        Settings::default(),
         QuietKit,
         crate::factory::node_fields(QuietKit),
     );
@@ -186,7 +186,7 @@ fn succeeds() {
     assert_eq!(
         ruff_python_ast::PythonVersion::latest(),
         ruff_python_ast::PythonVersion::PY315,
-        "PythonTargetVersion::Latest cache identity (IDENTITY_LATEST) must match ruff's latest()"
+        "PythonTargetVersion::Latest cache identity must match ruff's latest()"
     );
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
@@ -224,8 +224,7 @@ fn check_selected_projection() -> String {
         modules: AtomicUsize::new(0),
         attributes: AtomicUsize::new(0),
     };
-    let parser =
-        SyntaxRuffPythonParserAdapter::new(PythonParserSettings::default(), QuietKit, &fields);
+    let parser = SyntaxRuffPythonParserAdapter::new(Settings::default(), QuietKit, &fields);
     let mut tree = FileTreeFactory::new(QuietKit).empty();
     let mut builder = writer(
         &mut tree,

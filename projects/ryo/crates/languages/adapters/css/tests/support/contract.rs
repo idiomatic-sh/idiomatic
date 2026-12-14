@@ -524,9 +524,10 @@ pub(crate) fn verify_spelled_kind_coverage(
 }
 
 /// Build the provider with the same instrumentation for files and dictionaries.
-pub(crate) fn provider<I: Instruments>(
-    kit: I,
-) -> Result<LanguageConnection<I>, ryo_language::FixedNamesError> {
+pub(crate) fn provider<I>(kit: I) -> Result<LanguageConnection<I>, ryo_language::FixedNamesError>
+where
+    I: Instruments,
+{
     let files = ryo_language::author::concepts::files::factory::new(kit.clone());
     let dictionaries = ryo_language::DictionaryFactory::new(kit.clone());
     ryo_css::factory::new(

@@ -8,7 +8,6 @@ Ryo’s Python provider reads source files and type stubs so queries can trace n
 use ryo_language::{
     FixedNamesError, Instruments, MeasurementCount, OutcomeName, PointName, Recognition,
 };
-use ryo_python::settings::parser_settings::value::PythonParserSettings;
 
 #[derive(Clone)]
 struct Quiet;
@@ -22,14 +21,15 @@ impl Instruments for Quiet {
 
 fn main() -> Result<(), FixedNamesError> {
     let kit = Quiet;
-    let settings = PythonParserSettings::default();
+    let settings = ryo_python::settings::Settings::default();
     let files = ryo_language::author::concepts::files::factory::new(kit.clone());
     let dictionaries = ryo_language::DictionaryFactory::new(kit.clone());
     let provider = ryo_python::factory::new(
         kit,
-        (settings, files),
+        files,
         dictionaries,
         &mut ryo_language::OrdinaryRegistration,
+        settings,
     )?;
     let path = "api/client.pyi".into();
     assert_eq!(provider.walk().recognizes(path), Recognition::Reads);

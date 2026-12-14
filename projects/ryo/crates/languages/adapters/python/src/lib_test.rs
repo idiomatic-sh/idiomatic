@@ -1,7 +1,6 @@
 //! Unit tests for the public `ryo_python` factory and point vocabulary.
 
-use crate::settings::parser_settings::value::PythonParserSettings;
-use crate::settings::types::PythonTargetVersion;
+use crate::settings::{PythonTargetVersion, Settings};
 use crate::types::PythonPoint;
 use ryo_language::connection::concepts::manifest::interface::ProjectEngine;
 use ryo_language::walk::interface::WalkUseCase;
@@ -83,25 +82,21 @@ where
 fn ordinary_registration_accepts_default_and_custom_settings() {
     let default_connection = crate::factory::new(
         QuietInstruments,
-        (
-            PythonParserSettings::default(),
-            ryo_language::author::concepts::files::factory::new(QuietInstruments),
-        ),
+        ryo_language::author::concepts::files::factory::new(QuietInstruments),
         ryo_language::DictionaryFactory::new(QuietInstruments),
         &mut ryo_language::OrdinaryRegistration,
+        Settings::default(),
     )
     .expect("default factory::new must succeed");
     assert_eq!(default_connection.name().as_ref(), "python");
 
-    let settings = PythonParserSettings::new(PythonTargetVersion::Py312);
+    let settings = Settings::new(PythonTargetVersion::Py312);
     let custom_connection = crate::factory::new(
         QuietInstruments,
-        (
-            settings,
-            ryo_language::author::concepts::files::factory::new(QuietInstruments),
-        ),
+        ryo_language::author::concepts::files::factory::new(QuietInstruments),
         ryo_language::DictionaryFactory::new(QuietInstruments),
         &mut ryo_language::OrdinaryRegistration,
+        settings,
     )
     .expect("factory::new with Py312 must succeed");
     assert_eq!(custom_connection.name().as_ref(), "python");
@@ -112,25 +107,21 @@ fn custom_registrar_receives_project_reads_for_both_settings() {
     let mut registrar = CapturingRegistrar::default();
     let default_name = crate::factory::new(
         QuietInstruments,
-        (
-            PythonParserSettings::default(),
-            ryo_language::author::concepts::files::factory::new(QuietInstruments),
-        ),
+        ryo_language::author::concepts::files::factory::new(QuietInstruments),
         ryo_language::DictionaryFactory::new(QuietInstruments),
         &mut registrar,
+        Settings::default(),
     )
     .expect("factory::new must succeed");
     assert_eq!(default_name.as_ref(), "python");
 
-    let settings = PythonParserSettings::new(PythonTargetVersion::Py310);
+    let settings = Settings::new(PythonTargetVersion::Py310);
     let custom_name = crate::factory::new(
         QuietInstruments,
-        (
-            settings,
-            ryo_language::author::concepts::files::factory::new(QuietInstruments),
-        ),
+        ryo_language::author::concepts::files::factory::new(QuietInstruments),
         ryo_language::DictionaryFactory::new(QuietInstruments),
         &mut registrar,
+        settings,
     )
     .expect("factory::new with Py310 must succeed");
     assert_eq!(custom_name.as_ref(), "python");

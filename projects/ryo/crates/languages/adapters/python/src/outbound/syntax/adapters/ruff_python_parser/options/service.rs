@@ -1,16 +1,12 @@
 //! The parser options a run's settings and a file's kind select.
 
 use crate::outbound::syntax::types::PythonSourceKind;
-use crate::settings::parser_settings::value::PythonParserSettings;
-use crate::settings::types::PythonTargetVersion;
+use crate::settings::{PythonTargetVersion, Settings};
 use ruff_python_ast::{PySourceType, PythonVersion};
 use ruff_python_parser::ParseOptions;
 
 /// The parser options derived from Python-owned settings and the source path's kind.
-pub(crate) fn options(
-    source_kind: PythonSourceKind,
-    settings: PythonParserSettings,
-) -> ParseOptions {
+pub(crate) fn options(source_kind: PythonSourceKind, settings: Settings) -> ParseOptions {
     let source_type = source_type(source_kind);
     let target_version = match settings.target_version() {
         PythonTargetVersion::Py37 => PythonVersion::PY37,

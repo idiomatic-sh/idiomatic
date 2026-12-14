@@ -15,7 +15,7 @@ use crate::outbound::syntax::adapters::ruff_python_parser::options::service::opt
 use crate::outbound::syntax::adapters::ruff_python_parser::schemas::concrete_node_kind;
 use crate::outbound::syntax::adapters::ruff_python_parser::types::Strings;
 use crate::outbound::syntax::types::PythonSourceKind;
-use crate::settings::parser_settings::value::PythonParserSettings;
+use crate::settings::Settings;
 use ruff_python_ast::visitor::source_order::{SourceOrderVisitor, TraversalSignal};
 use ruff_python_ast::{AnyNodeRef, HasNodeIndex as _, Mod, NodeIndex};
 use ruff_python_parser::parse_unchecked;
@@ -75,7 +75,7 @@ type ModelTree = FileTree<crate::fixtures::contract::QuietKit>;
 pub(crate) fn walked(
     table: &mut ModelTree,
     source: &str,
-    settings: PythonParserSettings,
+    settings: Settings,
     visit: &mut dyn FnMut(&ModelTree, &[AnyNodeRef<'_>], TargetVersion),
 ) {
     let parsed = parse_unchecked(source, options(PythonSourceKind::Python, settings));

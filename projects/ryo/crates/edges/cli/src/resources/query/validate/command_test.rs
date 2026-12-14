@@ -103,9 +103,12 @@ fn subject(input: Input) -> Result<Value, Failure> {
         crate::output::render::types::Destination::Console,
         kit.clone(),
     );
-    let registered = LanguageRegistry::new(kit.clone())
-        .connect()
-        .expect("all nine languages link");
+    let registered = LanguageRegistry::new(
+        kit.clone(),
+        ryo_language::author::concepts::files::factory::new,
+    )
+    .connect()
+    .expect("all nine languages link");
     let edge = Edge::new(
         RootPath::from(".".to_owned()),
         WorkerCount::from(1_u32),

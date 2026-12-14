@@ -18,6 +18,7 @@ def test_runner_direct_path_deps_reads_real_manifest() -> None:
     rel_deps = {dep.relative_to(REPO_ROOT).as_posix() for dep in deps}
     assert rel_deps == {
         "projects/ryo/crates/edges/sdk",
+        "projects/ryo/crates/languages/interface",
         "projects/ryo/crates/languages/adapters/css",
         "projects/ryo/crates/languages/adapters/go",
         "projects/ryo/crates/languages/adapters/html",

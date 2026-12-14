@@ -60,9 +60,7 @@ fn missing_secondary_rows_fail() {
 #[test]
 fn parser_target_controls_the_captured_diagnostic() -> Result<(), ryo_replay::ReplayError> {
     use ryo_language::Relation;
-    use ryo_python::settings::{
-        parser_settings::value::PythonParserSettings, types::PythonTargetVersion,
-    };
+    use ryo_python::settings::{PythonTargetVersion, Settings};
     use ryo_replay::rows::RowProvider as _;
     use support::replay::Python37;
 
@@ -76,7 +74,7 @@ fn parser_target_controls_the_captured_diagnostic() -> Result<(), ryo_replay::Re
     ] {
         let linked = support::contract::FixtureLanguage::with(
             ryo_replay::RecordingKit::default().component(),
-            |kit| support::contract::configured_provider(kit, PythonParserSettings::new(target)),
+            |kit| support::contract::configured_provider(kit, Settings::new(target)),
         )
         .map_err(|error| ryo_replay::ReplayError::new(error.to_string()))?;
         assert_eq!(

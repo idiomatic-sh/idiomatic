@@ -128,7 +128,12 @@ impl<I: instrumentation::Instruments> CliRunner<I> {
         );
         let shown = render.progress_shown();
         crate::output::progress::with_progress(shown, || {
-            let registered = match crate::languages::LanguageRegistry::new(kit).connect() {
+            let registered = match crate::languages::LanguageRegistry::new(
+                kit,
+                ryo_language::author::concepts::files::factory::new,
+            )
+            .connect()
+            {
                 Ok(set) => set,
                 Err(error) => {
                     return render.fail(&error, crate::outcome::Outcome::Error);
