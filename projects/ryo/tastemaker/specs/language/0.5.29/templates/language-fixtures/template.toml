@@ -1,20 +1,8 @@
 description = "The root of the typed fixtures of the language: the module that gathers how its kinds are shown and the rows each relation fixture gives, and `expected`, which the conformance test reads."
 why = "The language is complete or says what it lacks: this file is placed at count 1 for every language, so a language added by its directory has it from the first scaffold, in the shape every other language has, and a language that lacks it is a finding at the language. The template asks for the declarations the file makes; the bodies and the language's words are the author's."
 content = '''
-{% if scaffold | default(false) -%}
-pub(crate) mod contract;
-pub(crate) mod contracts;
-pub(crate) mod kinds;
-#[cfg(test)]
-pub(crate) mod reading;
-#[cfg(not(bless))]
-mod relations;
-
-compile_error!("TM: Assemble the provider vocabulary, relation, manifest and semantic expectations");
-compile_error!("TM: Bind the independent tree and row oracles");
-{% else -%}
 //! What the language's conformance is held to besides the files of its fixtures: how each kind of its trees is shown and the typed rows
-//! each fixture must give. The language has no project, so it gives no rows of one.
+//! each fixture must give.
 
 /// Local helpers for testing the production interfaces.
 pub(crate) mod contract;
@@ -26,18 +14,28 @@ pub(crate) mod reading;
 mod relations;
 
 use crate::outbound::syntax::fixtures::library;
+{% if scaffold | default(false) %}
+use crate::fixtures::contract::Fixtures;
+{% else %}
 use crate::fixtures::contract::{Fixtures, Shape};
+{% endif %}
 
 /// The fixtures of the language.
 pub(crate) fn expected() -> Fixtures {
     Fixtures {
         kinds: kinds::shown(),
         relations: stated_relations(),
-        manifests: Vec::new(),
+{% if scaffold | default(false) %}        manifests: compile_error!("TM: supply independent manifest expectations"),
+        semantic: compile_error!("TM: supply independent semantic expectations"),
+        shape: library::walk(),
+        oracle: library::oracle(),
+        unfilled: compile_error!("TM: account for every uncovered fixture"),
+{% else %}        manifests: Vec::new(),
         semantic: Vec::new(),
         shape: Shape::Walk(library::walk()),
         oracle: library::oracle(),
         unfilled: Vec::new(),
+{% endif %}
     }
 }
 
@@ -52,7 +50,6 @@ fn stated_relations() -> Vec<crate::fixtures::contract::Expected> {
 fn stated_relations() -> Vec<crate::fixtures::contract::Expected> {
     Vec::new()
 }
-{% endif -%}
 '''
 
 [given]

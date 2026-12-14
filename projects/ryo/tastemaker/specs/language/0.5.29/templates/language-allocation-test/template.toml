@@ -4,12 +4,8 @@ match = "declarations"
 content = '''
 //! Measure provider and parser allocations in an isolated process.
 
-{% if scaffold | default(false) -%}
-compile_error!("TM: bind the allocation profiler as the global allocator for this test process");
-{% else -%}
 #[global_allocator]
 static ALLOCATOR: dhat::Alloc = dhat::Alloc;
-{% endif -%}
 
 /// Test support owned by this provider.
 mod support;

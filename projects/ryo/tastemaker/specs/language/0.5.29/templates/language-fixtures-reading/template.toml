@@ -1,9 +1,6 @@
 description = "Reading a source with the language's own parse, for the tests of the items of a relation: every row the item writes for it and the causes for which it reads the relation only in part."
 why = "The language is complete or says what it lacks: this file is placed at count 1 for every language, so a language added by its directory has it from the first scaffold, in the shape every other language has, and a language that lacks it is a finding at the language. The template asks for the declarations the file makes; the bodies and the language's words are the author's."
 content = '''
-{% if scaffold | default(false) -%}
-compile_error!("TM: Run the production reader over a source and collect its relation rows");
-{% else -%}
 //! Reading a source with the language's own parse, for the tests of the items of a relation: the rows the language writes of the
 //! item's relation, each in full, and the causes for which it says the relation is read only in part.
 
@@ -11,20 +8,26 @@ use ryo_language::FillItem;
 
 use crate::fixtures::contract::Reading;
 
+{% if scaffold | default(false) %}
+pub(crate) const SHOWN: &str = compile_error!("TM: supply the path used for relation samples");
+{% endif %}
+
 /// What the item writes for `source`, read with the language's own parse.
 ///
 /// # Panics
 ///
 /// When the source cannot be read.
 pub(crate) fn reading<Item: FillItem>(source: &'static str) -> Reading {
-    crate::fixtures::contract::reading::<Item>(
+{% if scaffold | default(false) %}    let language = crate::fixtures::contracts::linked().expect("the provider links");
+    let path = ryo_language::SourcePath::from(SHOWN);
+    compile_error!("TM: read source through language at path and collect every row and cause for Item")
+{% else %}    crate::fixtures::contract::reading::<Item>(
         &crate::fixtures::contracts::linked().expect("the provider links"),
         ryo_language::SourcePath::from(SHOWN),
         ryo_language::SampleText(source),
     )
     .expect("the source is read")
-}
-{% endif -%}
+{% endif %}}
 '''
 
 [given]

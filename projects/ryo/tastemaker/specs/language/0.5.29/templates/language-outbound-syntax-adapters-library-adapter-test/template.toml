@@ -8,26 +8,59 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::syntax::fixtures::contract::check;
 use crate::fixtures::contract::QuietKit;
 
+use ryo_language::walk::interface::SyntaxOutboundPort;
+use ryo_language::{ByteSlice, FieldRequest, FileId, SourcePath, WalkRequest};
+
 enum Input {
     Text(&'static str, &'static str),
     Standard(&'static str),
 }
 
 const STANDARD: &str = "tests/fixtures/standard";
-type Value = compile_error!("TM: specify the expected result type");
-type Failure = compile_error!("TM: specify the refusal type");
+type Value = bool;
+type Failure = ryo_language::WalkError;
 
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
-        name: CaseName(compile_error!("TM: name the successful operation")),
+        name: CaseName("every_pinned_file_has_the_standards_tree"),
         word: Word::Succeeds,
-        input: compile_error!("TM: construct a representative input"),
-        expect: Expect::Value(compile_error!("TM: state the independent expected answer")),
+        input: || Input::Standard(STANDARD),
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("a_changed_tree_is_a_difference"),
+        word: Word::Succeeds,
+        input: || Input::Text(
+            compile_error!("TM: supply the negative control source"),
+            compile_error!("TM: supply its standard dump with a deliberate tree difference"),
+        ),
+        expect: Expect::Value(false),
     },
 ];
 
 fn subject(input: Input) -> Result<Value, Failure> {
-    compile_error!("TM: exercise the real parser through the syntax port contract")
+    let cases: Vec<(String, String)> = match input {
+        Input::Standard(directory) => {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(directory);
+            compile_error!("TM: load every pinned source under path and its independent standard dump")
+        }
+        Input::Text(text, dump) => vec![(text.to_owned(), dump.to_owned())],
+    };
+    assert!(!cases.is_empty(), "the standard must supply cases");
+    let writer = compile_error!("TM: supply the test tree writer configured with QuietKit");
+    let mut adapter = super::factory::new(QuietKit, writer);
+    let mut matches = true;
+    for (text, expected) in cases {
+        let parsed = adapter.read(WalkRequest {
+            path: SourcePath::from("sample.{{ lang }}"),
+            file: FileId::from(0_u32),
+            source: ByteSlice::from(text.as_bytes()),
+            fields: FieldRequest::Wanted,
+        })?;
+        let actual: String = compile_error!("TM: serialize the complete ordered parsed.tree for comparison");
+        matches &= actual == expected;
+    }
+    Ok(matches)
 }
 
 #[test]

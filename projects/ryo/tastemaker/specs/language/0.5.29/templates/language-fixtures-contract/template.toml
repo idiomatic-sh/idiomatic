@@ -1,10 +1,6 @@
 description = "The language provider's shared test kit."
 why = "The walk and project cases use the same instrumentation contract as the language root."
 content = '''
-{% if scaffold | default(false) -%}
-compile_error!("TM: Define the fixture data and comparison contracts");
-compile_error!("TM: bind the fixture instruments as QuietKit for the parser and test writer");
-{% else -%}
 //! Shared measurement support for adapter tests.
 
 use ryo_language::{Instruments, MeasurementCount, OutcomeName, PointName};
@@ -21,6 +17,49 @@ impl Instruments for QuietKit {
     fn leave(&self, (): Self::Start, _counts: &[MeasurementCount]) {}
 
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
+}
+{% if scaffold | default(false) -%}
+
+#[derive(Debug)]
+pub(crate) struct KindName(pub(crate) Box<str>);
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SampleText(pub(crate) &'static str);
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Sample {
+    Node(SampleText),
+    Token(SampleText),
+    Unread(&'static str),
+}
+
+#[derive(Debug)]
+pub(crate) struct KindSample {
+    pub(crate) kind: KindName,
+    pub(crate) bits: ryo_language::KindBits,
+    pub(crate) sample: Sample,
+}
+
+pub(crate) type Expected = compile_error!("TM: define the independently expected relation rows and causes");
+pub(crate) type Reading = compile_error!("TM: define the collected rows and causes for one item");
+pub(crate) type Walked = compile_error!("TM: record the complete ordered parser tree with kinds and spans");
+pub(crate) type OracleRows = compile_error!("TM: define decoded provider rows for comparison with the independent oracle");
+pub(crate) type LibraryWalk = fn(&str) -> Walked;
+pub(crate) type Oracle = fn(&str, &OracleRows) -> Vec<String>;
+
+pub(crate) struct Fixtures {
+    pub(crate) kinds: Vec<KindSample>,
+    pub(crate) relations: Vec<Expected>,
+    pub(crate) manifests: compile_error!("TM: define the expected manifest fixtures"),
+    pub(crate) semantic: compile_error!("TM: define the expected semantic fixtures"),
+    pub(crate) shape: LibraryWalk,
+    pub(crate) oracle: Oracle,
+    pub(crate) unfilled: compile_error!("TM: define the justified gaps in fixture coverage"),
+}
+
+pub(crate) fn check_item<Item: ryo_language::FillItem>() {
+    let fixtures = super::expected();
+    compile_error!("TM: compare each fixture with reading::reading::<Item> and require coverage")
 }
 {% endif -%}
 '''

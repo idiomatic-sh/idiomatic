@@ -6,23 +6,32 @@ content = '''
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::{WalkError, WalkRequest};
+use ryo_language::{ByteSlice, FieldRequest, FileId, SourcePath, WalkError, WalkRequest};
 
 type Input = WalkRequest<'static>;
 type Value = compile_error!("TM: specify the syntax observations to compare");
 type Failure = WalkError;
 
+fn request(text: &str) -> WalkRequest<'_> {
+    WalkRequest {
+        path: SourcePath::from("sample.{{ lang }}"),
+        file: FileId::from(0_u32),
+        source: ByteSlice::from(text.as_bytes()),
+        fields: FieldRequest::Wanted,
+    }
+}
+
 pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName(compile_error!("TM: name a representative parse")),
         word: Word::Succeeds,
-        input: compile_error!("TM: provide a request for valid source"),
+        input: || request(compile_error!("TM: provide valid source")),
         expect: Expect::Value(compile_error!("TM: specify the exact tree and spans independently")),
     },
     Case {
         name: CaseName(compile_error!("TM: name a recovery case")),
         word: Word::Succeeds,
-        input: compile_error!("TM: provide a request for incomplete source"),
+        input: || request(compile_error!("TM: provide incomplete source")),
         expect: Expect::Value(compile_error!("TM: specify the recovered tree and diagnostics independently")),
     },
 ];

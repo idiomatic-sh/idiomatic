@@ -5,45 +5,42 @@ content = '''
 //! Check syntax reads with an injected cell encoder.
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::walk::interface::SyntaxServicePort;
+use ryo_language::{ByteSlice, FileId, NameText, NodeId, Position, TreeView};
 
-type Input = compile_error!("TM: specify the fixture input type");
-type Value = compile_error!("TM: specify the expected result type");
-type Failure = compile_error!("TM: specify the refusal type");
+type Input = (FileId, Position);
+type Value = NodeId;
+type Failure = ();
 
-const CASES: &[Case<Input, Value, Failure>] = &[
-    Case {
-        name: CaseName(compile_error!("TM: name the successful operation")),
-        word: Word::Succeeds,
-        input: compile_error!("TM: construct a representative input"),
-        expect: Expect::Value(compile_error!("TM: state the independent expected answer")),
-    },
-];
+const CASES: &[Case<Input, Value, Failure>] = &[Case {
+    name: CaseName("the_node_identity_preserves_file_and_position"),
+    word: Word::Succeeds,
+    input: || (FileId::from(3_u32), Position::from(7_u32)),
+    expect: Expect::Value(compile_error!("TM: specify the independent node identity for file 3 position 7")),
+}];
 
-fn subject(input: Input) -> Result<Value, Failure> {
-    compile_error!("TM: exercise syntax reads with an injected cell encoder")
+fn check(service: &impl SyntaxServicePort) {
+    let table: &TreeView<'_> = compile_error!("TM: borrow a fixture tree with a root and a token");
+    let source: ByteSlice<'_> = compile_error!("TM: supply the fixture source bytes");
+    let root: Position = compile_error!("TM: supply the root position");
+    let token: Position = compile_error!("TM: supply the token position");
+    let identity: NodeId = compile_error!("TM: supply the independent root identity for file 1");
+    let root_name: NameText<'static> = compile_error!("TM: supply the root name from the standard");
+    let spelling: ByteSlice<'_> = compile_error!("TM: supply the independent token spelling");
+    assert_eq!(service.node(FileId::from(1_u32), root), identity);
+    assert_eq!(service.kind(table, root), root_name);
+    assert_eq!(service.token_text(table, source, token), spelling);
 }
 
-use ryo_language::walk::interface::SyntaxServicePort;
+fn subject((file, at): Input) -> Result<Value, Failure> {
+    let service = super::factory::new(QuietKit, compile_error!("TM: inject the cell encoder"));
+    Ok(service.node(file, at))
+}
 
 #[test]
 fn succeeds() {
-    let service = super::factory::new(
-        compile_error!("TM: inject test instruments"),
-        compile_error!("TM: inject the cell encoder"),
-    );
-    let table: &ryo_language::TreeView<'_> = compile_error!("TM: borrow the parsed syntax columns");
-    assert_eq!(
-        service.node(compile_error!("TM: choose the source file"), compile_error!("TM: choose a node position")),
-        compile_error!("TM: supply the expected node identity"),
-    );
-    assert_eq!(
-        service.kind(table, compile_error!("TM: choose a kind position")),
-        compile_error!("TM: supply the expected node kind"),
-    );
-    assert_eq!(
-        service.token_text(table, compile_error!("TM: provide source bytes"), compile_error!("TM: choose a token position")),
-        compile_error!("TM: supply the expected token bytes"),
-    );
+    check(&super::factory::new(QuietKit, compile_error!("TM: inject the cell encoder")));
     run(CASES, Word::Succeeds, subject);
 }
 {% else -%}
