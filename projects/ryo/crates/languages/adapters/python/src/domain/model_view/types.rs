@@ -138,9 +138,9 @@ pub(crate) struct Analysed {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct FormImports {
     /// The aliases of `typing` and `typing_extensions`.
-    pub typing: Vec<ryo_language::Position>,
+    pub typing: Vec<Position>,
     /// The aliases of the other modules with generic classes.
-    pub generic: Vec<ryo_language::Position>,
+    pub generic: Vec<Position>,
 }
 
 /// Reusable parser state shared by the module walk and embedded annotation rounds.
