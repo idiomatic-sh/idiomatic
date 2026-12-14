@@ -27,6 +27,18 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Request-only walk across nine providers · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Published | [Production and test changes](https://github.com/idiomatic-sh/idiomatic/commit/a90fcfd15) and [scaffolds](https://github.com/idiomatic-sh/idiomatic/commit/769b79016) above [#873](https://github.com/idiomatic-sh/idiomatic/pull/873). See [the operation and construction](specs/language.md#what-a-provider-implements-today). |
+| Enforcement | All nine providers implement `WalkUseCase::walk(&mut self, request)`. A provider’s metadata and associated operation type live on `WalkProviderServicePort`. The shared constructor borrows the reader’s provider and scratch and the current tree writer and visitor. Rust rejects a method taking an extra writer with E0050 and missing capability declarations with E0046. The file handoff requires a concrete fact source and drops one dynamic default and its suppression. |
+| Local | All 1,086 unit tests in 14 packages, 45 provider suites, 71 contract and allocation tests and 27 UI examples passed. Workspace checking passed with all targets and features. All-target Clippy passed for the 14 packages with warnings denied. Asymptote reported no new findings for formatting, doctests or gate checks. All 12 allocation limits held. All 997 audited replays accepted their expected results and rejected altered answers. |
+| Scaffolds and review | Release TM 0.1.6 validated 390 versions, including 386 cached proofs. A fresh language produced 106 files. The rendered operation compiled in isolation with a stand-in parser and fill contracts. The filled benchmark ran on the actual JSON provider with five pinned files and both generated sizes. Opus called out silent workload loss. Removing an expected relation or omitting the intentional empty input declaration now fails. The typed reader resets scratch and dictionaries. Its writer resets tree columns. This workload requests no token words and leaves the symbol arena untouched. |
+| Workspace | Full scan of 24 crates at 769b79016 found **14,843 findings, 50 suppressions**. Rule and path counts fell by 158 and rose by 30. Of the decreases, 117 reflect changed benchmark template matching. Twenty operation parameter findings and nine each for role and contract implementation cleared. A separate Rust token-writing callback remains flagged. All 18 worker builder findings remain. |
+| Gaps | Twenty-seven new findings identify concrete types in the nine providers’ associated type, implementation and fact source construction. Three concern the shared factory’s visibility, placement and caller. Resolve the construction rules without suppressions. The outer typed reader still takes a tree, symbols and consumer. The syntax adapters and shared selector contracts still need migration. The filled benchmark proof does not establish that every generated module compiles. |
+| Remote | At 05:22 UTC #870–873 were each running the Ryo PR group in Asymptote. The new revision needs its own hosted verdict. No performance comparison has been made. |
+
 ### Per-reader language workers · 2026-12-14
 
 | Evidence | Result |
