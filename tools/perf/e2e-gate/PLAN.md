@@ -27,6 +27,18 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Reject invalid walk delivery · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Published | [Reader and engine fixes](https://github.com/idiomatic-sh/idiomatic/commit/d08bde7a8) above [#876](https://github.com/idiomatic-sh/idiomatic/pull/876). The [provider contract](specs/language.md#what-a-provider-implements-today) requires exactly one visit for a successful walk. |
+| Reproduced | An injected provider delivered twice. With debug assertions enabled, the reader panicked. With assertions disabled, the same test returned success because the consumer saw the first model only. An injected reader that delivered one model and then returned a library error left that file's appended results in the engine's findings vector. Both regressions failed before the fixes. |
+| Protected | Check the provider's visit count in addition to the consumer's delivery count. Zero and duplicate visits after a successful return produce `WalkError::Unsupported`. An explicit error takes precedence. The engine preserves prior results and accumulated counters, removes the rejected file's findings and can reuse the same worker. The tests check instrumentation, scratch reset, delivery count and reuse. |
+| Local | 1,088 unit tests across 14 packages, 45 provider suites, 71 integration and allocation tests, 27 UI examples, all-target workspace compilation and 14-package Clippy passed. Asymptote passed port and collection contracts, formatting, docs, gate and allocation checks. All 12 allocation measurements held. The duplicate regression passed with debug assertions enabled and disabled, including after TM required the contract rejection name. |
+| Replays | Exercised all **1,791** local audit entries across 24 packages with the all-feature development binaries. The 640 language, 357 engine, query and edge, and 794 remaining entries returned zero audit errors. These are saved cases. Large-repository parity, release timing and whole-program attribution require separate evidence. |
+| Workspace | The [test name correction](https://github.com/idiomatic-sh/idiomatic/commit/a4596bfa6) cleared the new case vocabulary finding. The final TM 0.1.6 scan counted **14,834 findings, 50 suppressions** with no additions or removals by rule and path against #876. |
+| Review and follow-up | Opus reviewed the two regressions and the combined error handling. The query workflow still consumes scan counters while ignoring the returned error. An isolated scan returning rows and a library error produced a successful report. Reject that request before cross-file evaluation, decoding or cache publication. [#876](https://github.com/idiomatic-sh/idiomatic/actions/runs/49222977700/job/151428777119) was pending at 06:01 UTC. |
+
 ### One provider visit port · 2026-12-14
 
 | Evidence | Result |
