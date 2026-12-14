@@ -173,11 +173,18 @@ fn check(service: &impl AnnotationEvaluationServicePort) {
     );
     let kit = RowKit::default();
     let measured = super::factory::new(crate::domain::node::factory::new(), kit.clone());
-    let mut rows = measured.rows(file.table, target, [], &mut scratch);
+    let mut rows = measured.rows(file.table, target, [expected[1].id], &mut scratch);
     assert_eq!(rows.next(), Some(expected[0]));
     assert_eq!(kit.0.load(Ordering::SeqCst), 1);
     drop(rows);
     assert_eq!(kit.0.load(Ordering::SeqCst), 2);
+    // A partial traversal must leave no exclusions behind on the next use.
+    assert_eq!(
+        service
+            .rows(file.table, target, [], &mut scratch)
+            .collect::<Vec<_>>(),
+        expected
+    );
 }
 
 /// Observe entry and exit on the caller's kit.

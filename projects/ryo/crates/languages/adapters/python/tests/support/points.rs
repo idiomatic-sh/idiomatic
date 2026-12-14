@@ -721,7 +721,8 @@ pub(crate) fn run() {
     exercise_string_rounds(&language, &log);
     exercise_semantic_passes(&language, &log);
     exercise_writers(&language, &log);
-    exercise_expression_passes(&language, &log);
+    exercise_expression_passes(&language, &log, "1\n", 0);
+    exercise_expression_passes(&language, &log, "1.5\n", 1);
     exercise_keyed_writers(&language, &log);
     exercise_file_writers(&language, &log);
     exercise_string_readers(&language, &log);
@@ -966,7 +967,18 @@ fn exercise_writers(
             evaluations > 0,
             "annotation rows for {source}"
         );
-        assert_eq!(log.scope_count("ryo_python::domain::annotation_evaluation::service::AnnotationEvaluationService.rows"),evaluations,"annotation batches for {source}");
+        let rows =
+            "ryo_python::domain::annotation_evaluation::service::AnnotationEvaluationService.rows";
+        assert_eq!(
+            log.scope_count(rows),
+            evaluations,
+            "annotation batches for {source}"
+        );
+        assert_eq!(
+            log.entered_inside(rows, "ryo_python::domain::relations::collections::relations::annotation_evaluation::item::AnnotationEvaluationItem.fill"),
+            evaluations > 0,
+            "annotation traversal belongs to the worker's relation reader"
+        );
         assert_eq!(
             log.scope_count(
                 "ryo_python::domain::terminal_facts::service::TerminalFactsService.rows"
@@ -983,6 +995,8 @@ fn exercise_writers(
 fn exercise_expression_passes(
     language: &crate::support::contract::FixtureLanguage<PointLog>,
     log: &PointLog,
+    source: &str,
+    normalizations: usize,
 ) {
     let mut reader = language.walk().open();
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
@@ -991,7 +1005,7 @@ fn exercise_expression_passes(
         request: WalkRequest {
             path: SourcePath::from("literal.py"),
             file: FileId::from(0_u32),
-            source: ByteSlice::from(b"1\n".as_slice()),
+            source: ByteSlice::from(source.as_bytes()),
             fields: FieldRequest::Wanted,
         },
         naming: LanguageNaming::Detected,
@@ -1068,6 +1082,19 @@ fn exercise_expression_passes(
     });
     assert_eq!(walked, Ok(()), "expression walk");
     assert_eq!(visits, 1, "one expression file");
+    let keys = "ryo_python::domain::key_facts::service::KeyFactsService.keyed";
+    let numbers = "ryo_python::domain::constant_numbers::service::ConstantNumbersService.float_key";
+    assert!(log.entered_inside(keys, "ryo_python::domain::relations::collections::relations::constant_key::item::ConstantKeyItem.fill"), "the key pass belongs to the worker's constant reader");
+    assert_eq!(
+        log.scope_count(numbers),
+        normalizations,
+        "shared numeric pass for {source}"
+    );
+    assert_eq!(
+        log.entered_inside(numbers, keys),
+        normalizations > 0,
+        "numeric normalization belongs to the key pass"
+    );
     log.assert_balanced_and_reset("expression facts");
 }
 

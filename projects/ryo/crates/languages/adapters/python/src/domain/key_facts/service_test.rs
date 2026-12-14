@@ -7,7 +7,7 @@ use crate::domain::constant_numbers::interface::ConstantNumbersServicePort;
 use crate::domain::constant_numbers::types::{
     Binary64, ExactInteger, NumberKey, NumericState, RealKey,
 };
-use crate::domain::model::types::TextBuffer;
+use crate::domain::model::types::{KeyTableState, TextBuffer};
 use crate::domain::node::interface::NodeServicePort as _;
 use crate::domain::node::service::NodeService;
 use crate::fixtures::contract::QuietKit;
@@ -26,7 +26,7 @@ type Input = Scenario;
 /// For each expression statement of the source, the text of the constant its class is named by, or `-` for one with no key;
 /// joined by `|`.
 type Value = &'static str;
-type Failure = crate::domain::model::types::KeyTableState;
+type Failure = KeyTableState;
 
 /// The rows of this part's cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
@@ -67,64 +67,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
         return Err(preflight());
     }
     let Input::Source(source) = input else {
-        let mut index = crate::domain::model::types::KeyTable::default();
-        index.reservations.refuse_after = Some(1);
-        let probe =
-            crate::fixtures::key_storage::KeyObservation::new(ryo_language::PointName::from(
-                "ryo_python::domain::key_facts::service::KeyFactsService.keyed",
-            ));
-        with_file("1\n2\n3\n", &mut |file| {
-            let mut words = ryo_language::Dictionaries::layer(
-                &ryo_language::DictionaryFactory::new(QuietKit),
-                &ryo_language::FrozenDictionary::default(),
-            );
-            let mut text = TextBuffer::default();
-            let state = super::factory::new(
-                NodeService,
-                crate::domain::constant_numbers::factory::new(probe.clone()),
-                probe.clone(),
-            )
-            .keyed(
-                file,
-                &mut KeyBuild {
-                    index: &mut index,
-                    words: &mut words,
-                    text: &mut text,
-                },
-            );
-            assert_eq!(state, Failure::Partial);
-        });
-        probe.check();
-        // Only the last literal may reach interning. Two names keep all node positions unchanged.
-        let mut one = crate::domain::model::types::KeyTable::default();
-        with_file("x\ny\n3\n", &mut |file| {
-            let mut words = ryo_language::Dictionaries::layer(
-                &ryo_language::DictionaryFactory::new(QuietKit),
-                &ryo_language::FrozenDictionary::default(),
-            );
-            let mut text = TextBuffer::default();
-            let state = super::factory::new(
-                NodeService,
-                crate::domain::constant_numbers::factory::new(QuietKit),
-                QuietKit,
-            )
-            .keyed(
-                file,
-                &mut KeyBuild {
-                    index: &mut one,
-                    words: &mut words,
-                    text: &mut text,
-                },
-            );
-            assert_eq!(state, Failure::Whole);
-        });
-        assert_eq!(one.classes.iter().flatten().count(), 1);
-        assert_eq!(index.index, one.index);
-
-        assert_eq!(index.reservations.committed, [0, 1]);
-        assert_eq!(index.pending.len(), 0);
-        assert_eq!(index.classes.len(), 0);
-        return Err(index.state);
+        return Err(refused_pending());
     };
     let mut shown: Vec<String> = Vec::new();
     with_file(source, &mut |file| {
@@ -147,7 +90,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
                 text: &mut text,
             },
         );
-        assert_eq!(state, Failure::Whole);
+        assert_eq!(state, KeyTableState::Whole);
         for numbered in NodeService.typed_nodes(file) {
             if let AnyNodeRef::StmtExpr(statement) = numbered.node {
                 let class = NodeService.id_of(&*statement.value).and_then(|id| {
@@ -167,6 +110,67 @@ fn subject(input: Input) -> Result<Value, Failure> {
         }
     });
     Ok(Box::leak(shown.join("|").into_boxed_str()))
+}
+
+/// A refused pending word must invalidate the entire class table.
+fn refused_pending() -> Failure {
+    let mut index = crate::domain::model::types::KeyTable::default();
+    index.reservations.refuse_after = Some(1);
+    let probe = crate::fixtures::key_storage::KeyObservation::new(ryo_language::PointName::from(
+        "ryo_python::domain::key_facts::service::KeyFactsService.keyed",
+    ));
+    with_file("1\n2\n3\n", &mut |file| {
+        let mut words = ryo_language::Dictionaries::layer(
+            &ryo_language::DictionaryFactory::new(QuietKit),
+            &ryo_language::FrozenDictionary::default(),
+        );
+        let mut text = TextBuffer::default();
+        let state = super::factory::new(
+            NodeService,
+            crate::domain::constant_numbers::factory::new(probe.clone()),
+            probe.clone(),
+        )
+        .keyed(
+            file,
+            &mut KeyBuild {
+                index: &mut index,
+                words: &mut words,
+                text: &mut text,
+            },
+        );
+        assert_eq!(state, KeyTableState::Partial);
+    });
+    probe.check();
+    // Only the last literal may reach interning. Two names keep all node positions unchanged.
+    let mut one = crate::domain::model::types::KeyTable::default();
+    with_file("x\ny\n3\n", &mut |file| {
+        let mut words = ryo_language::Dictionaries::layer(
+            &ryo_language::DictionaryFactory::new(QuietKit),
+            &ryo_language::FrozenDictionary::default(),
+        );
+        let mut text = TextBuffer::default();
+        let state = super::factory::new(
+            NodeService,
+            crate::domain::constant_numbers::factory::new(QuietKit),
+            QuietKit,
+        )
+        .keyed(
+            file,
+            &mut KeyBuild {
+                index: &mut one,
+                words: &mut words,
+                text: &mut text,
+            },
+        );
+        assert_eq!(state, KeyTableState::Whole);
+    });
+    assert_eq!(one.classes.iter().flatten().count(), 1);
+    assert_eq!(index.index, one.index);
+
+    assert_eq!(index.reservations.committed, [0, 1]);
+    assert_eq!(index.pending.len(), 0);
+    assert_eq!(index.classes.len(), 0);
+    index.state
 }
 
 /// Count the literal normalizations requested by the selected key pass.
@@ -192,7 +196,7 @@ impl<N: ConstantNumbersServicePort> ConstantNumbersServicePort for ObservedNumbe
 
 /// The integer and float have one class represented by the last expression.
 fn check(service: &impl KeyFactsServicePort) {
-    use crate::domain::model::types::{KeyClass, KeyTable, KeyTableState};
+    use crate::domain::model::types::{KeyClass, KeyTable};
     let source = "1\n1.0\n";
     let parsed = ruff_python_parser::parse_unchecked(
         source,
@@ -276,7 +280,7 @@ fn preflight() -> Failure {
                 text: &mut text,
             },
         );
-        assert_eq!(state, Failure::Partial);
+        assert_eq!(state, KeyTableState::Partial);
     });
     probe.check();
     assert_eq!(index.classes.len(), 0);

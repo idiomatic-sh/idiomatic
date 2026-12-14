@@ -346,6 +346,8 @@ impl<I: ryo_language::Instruments, G: NodeIndexServicePort> AnnotationEvaluation
             return Count::from(0_usize);
         }
 
+        // A previous consumer may have stopped mid-iteration. Reset every
+        // traversal cache before yielding any positions for the new file.
         scratch.excluded.clear();
         scratch.excluded.resize(total, Flag::Lowered);
         for &body in &scratch.bodies {
