@@ -179,7 +179,7 @@ fn build_incomplete_reads_matches_exact_catalog_relation_and_syntax_tree() {
     assert_eq!(built[0].scope, IncompleteScope::File(file));
 }
 
-fn prepare_antijoin_plan() -> (PreparedProgram, PlanNodeId) {
+fn prepare_antijoin_plan(right_input: PlanInput<'_>) -> (PreparedProgram, PlanNodeId) {
     let shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("file".to_owned()),
         kind: CellKind::File,
@@ -190,11 +190,19 @@ fn prepare_antijoin_plan() -> (PreparedProgram, PlanNodeId) {
         PlanInput::Relation(0_u32.into()),
         shape.clone(),
     );
-    ryo_operators::prepare::service::input(&mut logical, PlanInput::Relation(1_u32.into()), shape);
+    let right_shape = if let PlanInput::Catalog { relation, .. } = right_input {
+        CatalogSnapshot::capture(&CatalogService)
+            .shape(relation)
+            .expect("catalog source shape")
+            .clone()
+    } else {
+        shape
+    };
+    ryo_operators::prepare::service::input(&mut logical, right_input, right_shape);
     let left_call = OperatorCall::Base(RelationInput::from(0_u32));
     let right_call = OperatorCall::Base(RelationInput::from(1_u32));
     let left_in = [PlanInput::Relation(0_u32.into())];
-    let right_in = [PlanInput::Relation(1_u32.into())];
+    let right_in = [right_input];
     let left = ryo_operators::prepare::service::node(
         &mut logical,
         LogicalNode {
@@ -236,27 +244,11 @@ fn prepare_antijoin_plan() -> (PreparedProgram, PlanNodeId) {
     (plan, anti)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "Regression test verifies complete Antijoin output, restricted withholding on partial right read, and typed ProviderFault preservation."
-)]
-#[test]
-fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
-    let snapshot = CatalogSnapshot::capture(&CatalogService);
-    let walk = LanguageWalkSnapshot::default();
-    let (plan, anti_node) = prepare_antijoin_plan();
-    let left_name = RelationName::from("left_rel".to_owned());
-    let right_name = RelationName::from("right_rel".to_owned());
-    let bound = ryo_programs::bound_programs(
-        plan,
-        ryo_plan::lower::service::step_nodes(BTreeMap::new()),
-        vec![
-            InputSource::Named(left_name.clone()),
-            InputSource::Named(right_name.clone()),
-        ],
-        Vec::new(),
-    );
-    let group = PreparedGroup {
+fn antijoin_group(
+    bound: ryo_programs::BoundPrograms,
+    walk: &LanguageWalkSnapshot,
+) -> PreparedGroup {
+    PreparedGroup {
         bound,
         screens: Screens::empty(),
         dictionary: FrozenDictionary::default(),
@@ -275,7 +267,31 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
         release_schedule: crate::scan::concepts::file_visit::types::ReleaseSchedule::default(),
         requirement_bindings: Count::from(0_usize),
         requirement_programs: Count::from(0_usize),
-    };
+    }
+}
+
+fn with_antijoin(
+    right_input: PlanInput<'_>,
+    right_source: InputSource,
+    language: crate::scan::types::FileLanguage,
+    check: impl FnOnce(
+        NodeEvalContext<'_, TestStore, Off>,
+        &mut GroupWorkerState<TestStore, Off>,
+        PlanNodeId,
+    ),
+) {
+    let snapshot = CatalogSnapshot::capture(&CatalogService);
+    let walk = LanguageWalkSnapshot::default();
+    let (plan, anti_node) = prepare_antijoin_plan(right_input);
+    let left_name = RelationName::from("left_rel".to_owned());
+    let right_name = RelationName::from("right_rel".to_owned());
+    let bound = ryo_programs::bound_programs(
+        plan,
+        ryo_plan::lower::service::step_nodes(BTreeMap::new()),
+        vec![InputSource::Named(left_name.clone()), right_source],
+        Vec::new(),
+    );
+    let group = antijoin_group(bound, &walk);
     let factory = Store::default();
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
     let mut worker_group = GroupWorkerState::<TestStore, Off> {
@@ -317,7 +333,7 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
             value: left_tbl,
         },
         NamedEntry {
-            relation: right_name.clone(),
+            relation: right_name,
             value: right_tbl,
         },
     ];
@@ -347,93 +363,136 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
         project_tables: &[],
         syntax_rejected: Presence::Absent,
         paths: &paths,
-        file_language: crate::scan::types::FileLanguage::Unclaimed,
+        file_language: language,
     };
-    let kernels = crate::scan::service_test::test_kernels();
-    let runner = RunService::new(
-        kernels,
-        StopsService::new(ryo_operators::FunctionItems::all(), Off),
-        Off,
+
+    check(eval_ctx, &mut worker_group, anti_node);
+}
+
+#[test]
+fn missing_claimed_provider_discovers_partial_during_antijoin_and_discards_complete_memo() {
+    let relation = ryo_relations::Relation::Function;
+    with_antijoin(
+        PlanInput::Catalog {
+            input: RelationInput::from(1_u32),
+            relation,
+            slot: CatalogService.number_of(relation),
+        },
+        InputSource::Filled(relation),
+        crate::scan::types::FileLanguage::Claimed(ryo_language::LanguageNumber::from(0_u32)),
+        |ctx, worker, node| {
+            let runner = RunService::new(
+                crate::scan::service_test::test_kernels(),
+                StopsService::new(ryo_operators::FunctionItems::all(), Off),
+                Off,
+            );
+            let eval = RuleEvalService::new(runner, crate::scan::service_test::test_catalog(), Off);
+            let mut lent: Option<LentFile<'_, NoFactSource, Off>> = None;
+            let mut locator = LocateService::new(Off);
+            let mut locate =
+                |span, source: FileBytes<'_>| locate_test_span(&mut locator, source.into(), span);
+            let mut partials = Vec::new();
+            assert_eq!(worker.fact_cache.partials_len(), Count::from(0_usize));
+            let rows = super::factory::new(&eval, &ctx, worker, &mut lent, &mut locate)
+                .evaluate_cut_step(node, &mut partials)
+                .expect("retry under restriction")
+                .map_or(0_usize, |cut| usize::from(cut.rows));
+            assert_eq!(
+                rows, 0,
+                "an unavailable right input cannot prove the left row is unmatched"
+            );
+            assert_eq!(partials.len(), 1);
+            assert_eq!(partials[0].catalog_relation(), Some(relation));
+            assert!(matches!(
+                ryo_operators::run::service::table(&worker.buffers, node),
+                ryo_operators::NodeTable::Absent
+            ));
+        },
     );
-    let eval_svc = RuleEvalService::new(runner, crate::scan::service_test::test_catalog(), Off);
-    let mut lent: Option<LentFile<'_, NoFactSource, Off>> = None;
+}
 
-    // 1) Complete right input: Antijoin produces 1 row.
-    let mut no_partials = Vec::new();
-    let mut locator = LocateService::new(Off);
-    let mut locate =
-        |span, source: FileBytes<'_>| locate_test_span(&mut locator, source.into(), span);
-    let complete_rows = super::factory::new(
-        &eval_svc,
-        &eval_ctx,
-        &mut worker_group,
-        &mut lent,
-        &mut locate,
-    )
-    .evaluate_cut_step(anti_node, &mut no_partials)
-    .expect("complete antijoin ok")
-    .expect("complete antijoin materialized");
-    assert_eq!(usize::from(complete_rows.rows), 1_usize);
-    assert_eq!(no_partials, []);
+#[test]
+fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
+    with_antijoin(
+        PlanInput::Relation(1_u32.into()),
+        InputSource::Named(RelationName::from("right_rel".to_owned())),
+        crate::scan::types::FileLanguage::Unclaimed,
+        |eval_ctx, worker_group, anti_node| {
+            let right_name = RelationName::from("right_rel".to_owned());
+            let lang = eval_ctx.language_name;
+            let kernels = crate::scan::service_test::test_kernels();
+            let runner = RunService::new(
+                kernels,
+                StopsService::new(ryo_operators::FunctionItems::all(), Off),
+                Off,
+            );
+            let eval_svc =
+                RuleEvalService::new(runner, crate::scan::service_test::test_catalog(), Off);
+            let mut lent: Option<LentFile<'_, NoFactSource, Off>> = None;
 
-    // 2) Partial right input: restrict_uncertain runs in restricted frame and withholds the row!
-    let mut with_partial = vec![PartialRead::named(
-        right_name,
-        PartialCause::from("right partial".to_owned()),
-        Missing::Any,
-    )];
-    let restricted_rows = super::factory::new(
-        &eval_svc,
-        &eval_ctx,
-        &mut worker_group,
-        &mut lent,
-        &mut locate,
-    )
-    .evaluate_cut_step(anti_node, &mut with_partial)
-    .expect("restricted antijoin ok")
-    .map_or(0_usize, |cut| usize::from(cut.rows));
-    assert_eq!(
-        restricted_rows, 0_usize,
-        "restrict_uncertain must withhold uncertain Antijoin rows over a partial right input"
+            // 1) Complete right input: Antijoin produces 1 row.
+            let mut no_partials = Vec::new();
+            let mut locator = LocateService::new(Off);
+            let mut locate =
+                |span, source: FileBytes<'_>| locate_test_span(&mut locator, source.into(), span);
+            let complete_rows =
+                super::factory::new(&eval_svc, &eval_ctx, worker_group, &mut lent, &mut locate)
+                    .evaluate_cut_step(anti_node, &mut no_partials)
+                    .expect("complete antijoin ok")
+                    .expect("complete antijoin materialized");
+            assert_eq!(usize::from(complete_rows.rows), 1_usize);
+            assert_eq!(no_partials, []);
+
+            // 2) Partial right input: restrict_uncertain runs in restricted frame and withholds the row!
+            let mut with_partial = vec![PartialRead::named(
+                right_name,
+                PartialCause::from("right partial".to_owned()),
+                Missing::Any,
+            )];
+            let restricted_rows =
+                super::factory::new(&eval_svc, &eval_ctx, worker_group, &mut lent, &mut locate)
+                    .evaluate_cut_step(anti_node, &mut with_partial)
+                    .expect("restricted antijoin ok")
+                    .map_or(0_usize, |cut| usize::from(cut.rows));
+            assert_eq!(
+                restricted_rows, 0_usize,
+                "restrict_uncertain must withhold uncertain Antijoin rows over a partial right input"
+            );
+
+            // The restricted result must never overwrite the complete memoized answer.
+            let restored = ryo_operators::run::service::table(&worker_group.buffers, anti_node);
+            let ryo_operators::NodeTable::Materialized(original) = restored else {
+                panic!("complete antijoin table lost when leaving the restricted frame");
+            };
+            assert_eq!(
+                ryo_operators::run::service::read(&mut worker_group.buffers, &original).rows(),
+                RowCount::from(1_usize)
+            );
+
+            // 3) Typed ProviderFault refusal is preserved across OperatorFault (not flattened to string).
+            let bad_rel = RelationName::from("left_rel".to_owned());
+            let expected = FileRefusal::Provider {
+                language: lang.clone(),
+                relation: bad_rel.clone(),
+                fault: ProviderFault::FileNotVisited,
+            };
+            let provider_errors = vec![NamedEntry {
+                relation: bad_rel,
+                value: expected.clone(),
+            }];
+            let err_ctx = NodeEvalContext {
+                named_errors: &provider_errors,
+                ..eval_ctx
+            };
+            ryo_operators::run::service::ended(&mut worker_group.buffers);
+            let err =
+                super::factory::new(&eval_svc, &err_ctx, worker_group, &mut lent, &mut locate)
+                    .evaluate_cut_step(anti_node, &mut Vec::new())
+                    .map(|_| ())
+                    .expect_err("expected typed provider refusal");
+            assert_eq!(err, expected);
+        },
     );
-
-    // The restricted result must never overwrite the complete memoized answer.
-    let restored = ryo_operators::run::service::table(&worker_group.buffers, anti_node);
-    let ryo_operators::NodeTable::Materialized(original) = restored else {
-        panic!("complete antijoin table lost when leaving the restricted frame");
-    };
-    assert_eq!(
-        ryo_operators::run::service::read(&mut worker_group.buffers, &original).rows(),
-        RowCount::from(1_usize)
-    );
-
-    // 3) Typed ProviderFault refusal is preserved across OperatorFault (not flattened to string).
-    let bad_rel = RelationName::from("left_rel".to_owned());
-    let expected = FileRefusal::Provider {
-        language: lang.clone(),
-        relation: bad_rel.clone(),
-        fault: ProviderFault::FileNotVisited,
-    };
-    let provider_errors = vec![NamedEntry {
-        relation: bad_rel,
-        value: expected.clone(),
-    }];
-    let err_ctx = NodeEvalContext {
-        named_errors: &provider_errors,
-        ..eval_ctx
-    };
-    ryo_operators::run::service::ended(&mut worker_group.buffers);
-    let err = super::factory::new(
-        &eval_svc,
-        &err_ctx,
-        &mut worker_group,
-        &mut lent,
-        &mut locate,
-    )
-    .evaluate_cut_step(anti_node, &mut Vec::new())
-    .map(|_| ())
-    .expect_err("expected typed provider refusal");
-    assert_eq!(err, expected);
 }
 
 #[test]
