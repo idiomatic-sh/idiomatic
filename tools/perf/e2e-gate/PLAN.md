@@ -27,6 +27,18 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### CSS, HTML, JSON, Markdown and TOML worker views · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [7fe8f739f](https://github.com/idiomatic-sh/idiomatic/commit/7fe8f739f) on [#914](https://github.com/idiomatic-sh/idiomatic/pull/914). The five workers now own tree publication and bind file views, row readers and lazy model services through 16 component factories. Each view takes the finished tree by reference. The provider’s existing completion clock still includes tree publication. A new nested clock and independently selectable replay measure each view opening. |
+| Regression | The first combined run exposed JSON and TOML tests expecting the worker finish point after calling just the view. Check the view point directly and require it inside the finish span on the worker in all five providers. The clocks close on scope exit. Preserve separate worker and storage recorders. |
+| Review | Opus reviewed each provider and the combined publication change. Strengthened alternate encoder and parser proofs, derived Markdown owners through the same encoder as row IDs, selected TOML key slots at worker creation and removed the second document graph from the value reader. The CSS port’s factory already requires a cloneable binding. Its concrete implementation compiled and passed the alternate encoder checks. |
+| Local | Strict Clippy and 149 package tests passed. Consolidated assertion helpers into the existing case runners. All 112 selected component operations passed 1,127 checks, and all 112 rejected wrong answers. The five added operations reuse independently authored comment rows. On the preceding revision, 884 library tests, 45 provider suite invocations and 22 SDK tests passed. Asymptote passed formatting, Clippy, component replays, replay audit, port contracts, collection contracts and allocation checks with 12 baselines held. The gate runner needed its ignored lockfile from the prior worktree. After matching the manifest and restoring that file, the locked offline build passed on the final revision. |
+| Workspace | TM found 11,700 violations (586 net cleared since #914, 3,551 since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 664 findings and added 78. All 50 suppressions remain. Of the added findings, 46 appeared in unchanged providers. Twenty-four concern `Output`, 15 concern `ModelService` and seven concern `LabelsService`. Keep these in the raw result until declaration identity and local wiring are checked. |
+| Remote | [Go](https://github.com/idiomatic-sh/idiomatic/actions/runs/49317183929) passed root and started Ryo. [#908](https://github.com/idiomatic-sh/idiomatic/actions/runs/49303847906) failed six timing comparisons. The signature gate found 14 factory violations and 4,529 references outside contracts. Both consumer modes stopped parsing the numbered walk factory before inventory completed. Follow up with a regression test and a complete inventory. Verify this PR separately. |
+| Next | Keep the findings visible. Address CSS writer contracts, the HTML and TOML test runners and the outstanding per-call collaborators. Provide an owning factory for shared cell encoding, finish the remaining provider service boundaries and verify cross-package identity in TM. TypeScript still needs a worker view migration. Whole-program profiling and optimization remain gated. |
+
 ### Go worker file view · 2026-12-14
 
 | Evidence | Result |
