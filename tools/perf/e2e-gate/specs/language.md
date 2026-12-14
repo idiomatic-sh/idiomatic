@@ -137,6 +137,17 @@ check(&mut item);
 run(CASES, Word::Succeeds, |source| Ok(reading(&mut item, source)));
 ```
 
+The factory exposes the capabilities of its reader. An ordinary reader returns `impl FillItem`. A reader with a declared key returns `impl KeyedFillItem` from the same `factory::new` so the worker can request keyed dispatch. The [keyed example](../../../../projects/ryo/crates/languages/interface/tests/ui/pass_fills_by_key.rs) selects one of three links by source. Both variants get their column order from the catalog declaration.
+
+The test table borrows independent, literal expectations. The observed `Reading` owns the decoded rows and every report of incomplete coverage. This example uses a five-cell row for the token link from file 1, position 0 to position 1 with link kind 7 and span 0..1.
+
+```rust
+Expect::Value(Reading {
+    rows: std::borrow::Cow::Borrowed(&[[4_294_967_296, 4_294_967_297, 7, 1, 1]]),
+    causes: std::borrow::Cow::Borrowed(&[]),
+})
+```
+
 The source and integration modules both load `tests/fixtures/relations/paths/expected.rs`. The central runner calls `check_item_contracts` with the registered fixtures and the production row provider. A fixture can also describe a fact the engine computes. It needs an oracle, but its presence alone cannot require another provider implementation. The collection rule requires the sibling module as soon as the item exists.
 
 The local proof exercises the collection contract and checks the member's expected rows. The production replay and its independent oracle remain separate obligations. An unknown sibling, a missing local proof and a constructor returning the concrete item fail separate checks.
@@ -585,10 +596,10 @@ let mut facts = crate::connection::factory::new(self.provider, model);
 let answer = facts.fill(relation, demand, words, out);
 
 // Inside the worker's catalog method, a reader retained at construction streams rows.
-self.ports.readers.assigns().fill(&mut file.file, words, rows);
+self.ports.readers.assigns().filled(&mut file.file, words, demand, rows);
 ```
 
-The [Go worker](../../../../projects/ryo/crates/languages/adapters/go/src/inbound/use_cases/walk/service.rs) uses this path for all 19 relations. The [Python worker](../../../../projects/ryo/crates/languages/adapters/python/src/inbound/use_cases/walk/service.rs) selects 15 projections and five grammar readers. The [Rust worker](../../../../projects/ryo/crates/languages/adapters/rust/src/inbound/use_cases/walk/service.rs) holds 21 relation readers. A selected reader must own its collaborators. The older static `FillItem::fill` path and providers that still borrow ports through file data need migration, including Rust hydration and notes. Keep those patterns out of new providers.
+The [Go worker](../../../../projects/ryo/crates/languages/adapters/go/src/inbound/use_cases/walk/service.rs) uses this path for all 19 relations. The [Python worker](../../../../projects/ryo/crates/languages/adapters/python/src/inbound/use_cases/walk/service.rs) selects 15 projections and five grammar readers. The [Rust worker](../../../../projects/ryo/crates/languages/adapters/rust/src/inbound/use_cases/walk/service.rs) holds 21 relation readers. All nine providers now use the same instance contract. The reader owns its collaborators. The shared dispatch returns `Asked` for a whole request or a matched key and `Whole` when it must scan the relation for an unsupported key. Remaining work includes member factories, sibling proofs and removing collaborators from file data in Rust hydration and notes.
 
 Verify each selected reader through the production constructor. Swap a collaborator on the same input, compare exact rows and assert that both whole and keyed measurement points belong to the worker recorder. Keep a distinct recorder on storage to detect incorrect attribution. The [dispatch tests](../../../../projects/ryo/crates/languages/interface/src/connection/service_test.rs) exercise a keyed read and a whole-table fallback.
 

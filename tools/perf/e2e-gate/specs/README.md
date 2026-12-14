@@ -31,6 +31,12 @@ The six candidate examples generated 274 files in total. Selecting a new capture
 
 After the extra workflow commands, both trees had the same paths. Only whitespace differed in two module declarations. These are file counts. For example, the [language design](language.md) leaves two inputs and four frozen reference files to the author.
 
+### What remains after scaffolding
+
+* **Choose the instances.** Supply the operations, adapters, relations and capture paths the domain needs. The spec owns their layout and discovers the resulting directories. The workflow commands above are still required on TM 0.1.6.
+* **Fill the marked dependencies and behavior.** A generated item includes its constructor, contract implementation and local cases. The generated Ryo CLI [build script](cli.md#ryo-provider-registration) produces `src/languages.rs` from the linked provider crates during the build. In a disposable workspace, the script refused a missing Cargo dependency, generated the registry after the dependency was supplied, reproduced the same bytes and refused to overwrite an authored file.
+* **Supply independent evidence.** The six draft replay manifests produced six missing-output findings and 90 unfilled capture fields. Fill in the input, expected output and measured path. An empty or generated answer cannot establish correctness. The [language example](language.md) checks a nonempty result as well as a boundary case.
+
 ## What each spec must prove
 
 The spec owns the behavior, its boundary and the evidence for both. Discover the implementation once. Every new sibling must inherit the same checks. The [testing skill](../../../../.agents/skills/testing-contracts/SKILL.md) describes the checks and the [tooling skill](../../../../.agents/skills/enforce-with-tools/SKILL.md) describes how to prove the spec rejects omissions.
