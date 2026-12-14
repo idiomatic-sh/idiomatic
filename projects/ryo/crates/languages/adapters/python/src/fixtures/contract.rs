@@ -42,12 +42,12 @@ pub(crate) fn dependencies()
 }
 
 /// Use one package policy for requirement decoding and dependency resolution.
-pub(crate) fn requirement_ports() -> crate::outbound::manifest_reading::types::RequirementPorts<
+pub(crate) fn requirement_ports() -> crate::outbound::manifest_reading::interface::RequirementPorts<
     impl crate::domain::packages::interface::PackagesServicePort + Clone + Send + Sync,
     impl crate::domain::dependencies::interface::DependenciesServicePort + Clone + Send + Sync,
 > {
     let packages = packages();
-    crate::outbound::manifest_reading::types::RequirementPorts {
+    crate::outbound::manifest_reading::interface::RequirementPorts {
         dependencies: crate::domain::dependencies::factory::new(
             packages.clone(),
             unnamed_requirement(),

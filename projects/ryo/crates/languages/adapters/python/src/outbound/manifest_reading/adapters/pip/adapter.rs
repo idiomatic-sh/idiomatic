@@ -4,14 +4,13 @@
 
 use crate::domain::dependencies::interface::DependenciesServicePort;
 use crate::domain::packages::interface::PackagesServicePort;
-use crate::outbound::manifest_reading::types::RequirementPorts;
 use ryo_language::{FilePath, ManifestFile, ManifestName};
 
 use super::constants::{DIRECTORY, NAMES, PREFIX, SUFFIX};
 use crate::domain::packages::types::ManifestPath;
 use crate::domain::packages::types::MetadataDemand;
 use crate::domain::patterns::constants::SEPARATOR;
-use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
+use crate::outbound::manifest_reading::interface::{ManifestReadingOutboundPort, RequirementPorts};
 use crate::outbound::manifest_reading::types::Claim;
 use crate::outbound::manifest_reading::types::ManifestRead;
 

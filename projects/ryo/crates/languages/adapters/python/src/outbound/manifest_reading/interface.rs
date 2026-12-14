@@ -22,3 +22,12 @@ pub(crate) trait ManifestReadingOutboundPort: Send + Sync {
     /// `Unreadable` when the text is not a manifest the tool can read.
     fn read(&self, manifest: &ManifestFile, demand: MetadataDemand) -> ManifestRead;
 }
+
+/// Requirement readers must use the same package and dependency policies as project resolution.
+#[derive(Clone, Debug)]
+pub(crate) struct RequirementPorts<P, D> {
+    /// Interpret project-relative locations and package names.
+    pub(crate) packages: P,
+    /// Classify pins and checkout references.
+    pub(crate) dependencies: D,
+}

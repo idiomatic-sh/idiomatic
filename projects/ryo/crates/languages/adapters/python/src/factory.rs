@@ -27,7 +27,7 @@ use crate::domain::numeric_literals::service::NumericLiteralWriter;
 use crate::domain::raw_format::interface::RawFormatServicePort;
 use crate::domain::relations::collections::relations;
 use crate::domain::standard_library::service::StandardImportWriter;
-use crate::domain::unresolved_names::interface::UnresolvedNames as _;
+use crate::domain::unresolved_names::interface::UnresolvedNames;
 use crate::domain::unresolved_names::service::UnresolvedNamesService;
 use crate::domain::unresolved_names::types::Unresolved;
 
@@ -45,10 +45,8 @@ use crate::outbound::brace_format::factory::ruff_literal_braceformat;
 use crate::outbound::format_syntax::factory::ruff_literal_cformat;
 use crate::outbound::literal_expression::factory::ruff_string_annotation;
 use crate::outbound::manifest_reading::adapters::{pep621, pip, pipenv, poetry, uv};
-use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
-use crate::outbound::manifest_reading::types::{
-    AvailableManifests, Claim, ManifestRead, RequirementPorts,
-};
+use crate::outbound::manifest_reading::interface::{ManifestReadingOutboundPort, RequirementPorts};
+use crate::outbound::manifest_reading::types::{AvailableManifests, Claim, ManifestRead};
 use crate::outbound::module_context::factory::filesystem;
 use crate::outbound::notes::factory::postcard;
 use fills::interface::{FillsServicePort, Readers, RelationReadersServicePort};
@@ -151,6 +149,11 @@ where
     }
 }
 
+/// Select one vocabulary for the walk's qualified origins and the project's unnamed requirements.
+const fn unresolved_names() -> impl UnresolvedNames + Send + Sync + 'static {
+    UnresolvedNamesService
+}
+
 /// Select the same wire format for lexical facts and named columns.
 const fn cells() -> impl ryo_language::Cells + Send + Sync + 'static {
     ryo_language::CellsService
@@ -216,7 +219,7 @@ where
         crate::domain::lexical_facts::interface::LexicalVocabulary {
             batch: crate::domain::model_names::factory::new(model.names, instruments.clone()),
             origins: crate::domain::unresolved_names::factory::new(
-                UnresolvedNamesService,
+                unresolved_names(),
                 instruments.clone(),
             ),
             builtins: crate::domain::qualification::factory::new(
@@ -511,7 +514,7 @@ where
     let packages = crate::domain::packages::factory::new(patterns, instruments.clone());
     let requirements = crate::domain::dependencies::factory::new(
         packages.clone(),
-        UnresolvedNamesService.unknown(Unresolved::UnnamedRequirement),
+        unresolved_names().unknown(Unresolved::UnnamedRequirement),
         instruments.clone(),
     );
     let reader_ports = RequirementPorts {

@@ -2,7 +2,7 @@
 
 use crate::domain::dependencies::interface::DependenciesServicePort;
 use crate::domain::packages::interface::PackagesServicePort;
-use crate::outbound::manifest_reading::types::RequirementPorts;
+use crate::outbound::manifest_reading::interface::RequirementPorts;
 
 /// Construct the pip adapter behind the manifest reading contract.
 pub(crate) fn new<I, P, D>(
