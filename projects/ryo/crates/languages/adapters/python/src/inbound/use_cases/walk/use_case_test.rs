@@ -750,7 +750,7 @@ fn verify_python_declared_columns(
     file: &mut ryo_language::NumberedFile<'_, QuietKit>,
     syms: &ryo_language::Symbols,
     src_bytes: ByteSlice<'_>,
-    identifier: &dyn ryo_language::IdentifierTest,
+    identifier: ryo_language::IdentifierClassifier,
     columns: &[ryo_language::DeclaredColumn],
 ) -> usize {
     use ryo_language::{
@@ -812,7 +812,7 @@ fn verify_python_declared_columns(
                 Spelling::LastSegment(sep) => raw.rsplit(char::from(sep)).next().unwrap_or(raw),
             };
             let mut form = [WordForm::NotIdentifier];
-            identifier.classify(&[NameText::from(spelling)], &mut form);
+            identifier(&[NameText::from(spelling)], &mut form);
             if form[0] == WordForm::Identifier {
                 checked_rows += 1;
                 assert!(

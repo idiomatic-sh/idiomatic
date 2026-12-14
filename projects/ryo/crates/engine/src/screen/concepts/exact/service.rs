@@ -364,7 +364,7 @@ where
                 .map(|word| NameText::from(word.0.as_ref()))
                 .collect();
             let mut forms = vec![WordForm::NotIdentifier; candidates.len()];
-            identifier.classify(&candidates, &mut forms);
+            identifier(&candidates, &mut forms);
             let allowed: FxHashSet<ClauseSpelling> = all_spellings
                 .into_iter()
                 .zip(forms)

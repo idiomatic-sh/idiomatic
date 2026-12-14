@@ -363,7 +363,7 @@ impl<I: ryo_language::Instruments, T: Trees + Send + Sync, F: Trees + Send + Syn
 
     fn source_words(&self) -> SourceWords {
         SourceWords::Declared {
-            identifier: &TypeScriptIdentifierTest,
+            identifier: |texts, out| TypeScriptIdentifierTest.classify(texts, out),
             columns: TYPESCRIPT_SOURCE_WORD_COLUMNS,
         }
     }

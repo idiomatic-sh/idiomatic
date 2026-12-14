@@ -85,7 +85,7 @@ where
         panic!("syntax adapter must declare source_words identifier test");
     };
     let mut forms = [WordForm::NotIdentifier; 2];
-    identifier.classify(&[NameText::from("foo"), NameText::from("123")], &mut forms);
+    identifier(&[NameText::from("foo"), NameText::from("123")], &mut forms);
     assert_eq!(forms[0], WordForm::Identifier);
     run(CASES, Word::Succeeds, |source| {
         let elements = elements_of(adapter, source);

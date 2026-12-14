@@ -132,7 +132,7 @@ impl<I: ryo_language::Instruments> SyntaxPort<I> for SyntaxFake {
 
     fn source_words(&self) -> SourceWords {
         SourceWords::Declared {
-            identifier: &FakeIdentifierTest,
+            identifier: |texts, out| FakeIdentifierTest.classify(texts, out),
             columns: &[],
         }
     }

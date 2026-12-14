@@ -989,7 +989,7 @@ fn prepare_claimed_screens(
         kinds: &kind_names,
         fields: &[],
         words: SourceWords::Declared {
-            identifier: &PARITY_IDENTIFIERS,
+            identifier: |texts, out| PARITY_IDENTIFIERS.classify(texts, out),
             columns: &[],
         },
         relations: &offers,
@@ -1830,7 +1830,7 @@ fn prepare_c3a_screens(
         kinds: &kind_names,
         fields: &field_names,
         words: SourceWords::Declared {
-            identifier: &PARITY_IDENTIFIERS,
+            identifier: |texts, out| PARITY_IDENTIFIERS.classify(texts, out),
             columns: &[],
         },
         relations: &offers,

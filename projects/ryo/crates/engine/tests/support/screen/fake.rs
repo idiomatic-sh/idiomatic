@@ -109,7 +109,7 @@ pub(crate) fn screen_language<'a>(
         kinds,
         fields,
         words: SourceWords::Declared {
-            identifier: &DEMO_IDENTIFIERS,
+            identifier: |texts, out| DEMO_IDENTIFIERS.classify(texts, out),
             columns: &[],
         },
         relations,

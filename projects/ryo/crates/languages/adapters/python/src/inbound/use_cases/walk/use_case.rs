@@ -391,7 +391,7 @@ where
 
     fn source_words(&self) -> SourceWords {
         SourceWords::Declared {
-            identifier: &PythonIdentifierTest,
+            identifier: |texts, out| PythonIdentifierTest.classify(texts, out),
             columns: PYTHON_SOURCE_WORD_COLUMNS,
         }
     }

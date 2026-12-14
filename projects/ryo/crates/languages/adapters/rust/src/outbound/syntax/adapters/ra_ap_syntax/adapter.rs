@@ -79,7 +79,7 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxRaApSyntaxAdapter<I> {
     fn source_words(&self) -> SourceWords {
         const IDENTIFIER: RustIdentifierTest = RustIdentifierTest;
         SourceWords::Declared {
-            identifier: &IDENTIFIER,
+            identifier: |texts, out| IDENTIFIER.classify(texts, out),
             columns: RUST_SOURCE_WORD_COLUMNS,
         }
     }

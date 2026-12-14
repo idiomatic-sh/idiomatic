@@ -1,6 +1,6 @@
 //! Source-word screening guarantee declared by a language.
 
-use super::interface::IdentifierTest;
+use super::interface::IdentifierClassifier;
 use crate::connection::concepts::vocabulary::types::DeclaredColumn;
 use core::fmt;
 
@@ -10,8 +10,7 @@ pub enum SourceWords {
     /// Language declares an identifier classifier and screened columns.
     Declared {
         /// Classifier distinguishing identifiers from other words.
-        // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
-        identifier: &'static dyn IdentifierTest,
+        identifier: IdentifierClassifier,
         /// Columns whose cells carry source words.
         columns: &'static [DeclaredColumn],
     },

@@ -263,7 +263,7 @@ pub(crate) fn bench_screen_language<'a>(
     fields: &'a [NameText<'static>],
 ) -> ScreenLanguage<'a> {
     let words = SourceWords::Declared {
-        identifier: &ALL_IDENTIFIERS,
+        identifier: |texts, out| ALL_IDENTIFIERS.classify(texts, out),
         columns: &[],
     };
     ScreenLanguage {

@@ -266,7 +266,7 @@ impl<K: Instruments> WalkUseCase for DemoWalk<K> {
 
     fn source_words(&self) -> SourceWords {
         SourceWords::Declared {
-            identifier: &DEMO_IDENTIFIERS,
+            identifier: |texts, out| DEMO_IDENTIFIERS.classify(texts, out),
             columns: &[],
         }
     }

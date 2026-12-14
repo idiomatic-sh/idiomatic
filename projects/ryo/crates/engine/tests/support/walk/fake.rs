@@ -7,13 +7,14 @@ use ryo_language::{
     AbsenceCause, Bytes, Cells as _, CellsService, Connection as _, ConnectionService, Coverage,
     Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileFacts, FilePath,
     FileProject, FileRelation, FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness,
-    Fillers, FixedNames, Function, FunctionRow, Intern as _, KindBits, LanguageBuild,
-    LanguageConnection, ManifestName, Missing, NO_FIELD, NameText, NumberedWalk, ObservedEntries,
-    ObservedEntryState, Offset, OptionalCapability, ParseConfigurationIdentity, Position,
-    PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest,
-    ProjectSearchScope, ProjectUse, Recognition, Relation, ReportText, Resolved, Rows,
-    SkippedDirectory, SourcePath, SourceWords, Symbol, SyntaxCompleteness, TextBytes, TextCarriage,
-    TreeRead as _, TreeWrite as _, UnknownName, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
+    Fillers, FixedNames, Function, FunctionRow, IdentifierTest as _, Intern as _, KindBits,
+    LanguageBuild, LanguageConnection, ManifestName, Missing, NO_FIELD, NameText, NumberedWalk,
+    ObservedEntries, ObservedEntryState, Offset, OptionalCapability, ParseConfigurationIdentity,
+    Position, PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows,
+    ProjectRequest, ProjectSearchScope, ProjectUse, Recognition, Relation, ReportText, Resolved,
+    Rows, SkippedDirectory, SourcePath, SourceWords, Symbol, SyntaxCompleteness, TextBytes,
+    TextCarriage, TreeRead as _, TreeWrite as _, UnknownName, WalkError, WalkKinds, WalkRequest,
+    WalkVocabulary,
 };
 use ryo_relations::{
     Description as _, DescriptionService, FileId, LanguageName, Provenance, RowWriter,
@@ -218,7 +219,7 @@ impl<I: Instruments> WalkUseCase for DemoWalk<I> {
     }
     fn source_words(&self) -> SourceWords {
         SourceWords::Declared {
-            identifier: &DEMO_IDENTIFIERS,
+            identifier: |texts, out| DEMO_IDENTIFIERS.classify(texts, out),
             columns: &[],
         }
     }

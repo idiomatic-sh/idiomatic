@@ -32,7 +32,7 @@ fn source_words_formats_and_classifies() {
     }];
 
     let declared = SourceWords::Declared {
-        identifier: &TESTER,
+        identifier: |texts, out| TESTER.classify(texts, out),
         columns: COLUMNS,
     };
     let undeclared = SourceWords::Undeclared;
@@ -54,7 +54,7 @@ fn source_words_formats_and_classifies() {
     {
         assert_eq!(columns.len(), 1_usize, "preserves declared columns");
         let mut forms = [WordForm::NotIdentifier; 2];
-        identifier.classify(
+        identifier(
             &[NameText::from("alpha"), NameText::from("123")],
             &mut forms,
         );

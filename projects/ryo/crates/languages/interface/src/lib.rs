@@ -85,7 +85,7 @@ pub use connection::concepts::manifest::types::{
     ProjectRequest, Refused, Resolved, Support,
 };
 pub use connection::concepts::project_rows::types::ProjectFileRows;
-pub use connection::concepts::source_words::interface::IdentifierTest;
+pub use connection::concepts::source_words::interface::{IdentifierClassifier, IdentifierTest};
 pub use connection::concepts::source_words::types::SourceWords;
 pub use connection::concepts::typed_reader::interface::{NumberedConsumer, TypedReader};
 pub use connection::concepts::typed_reader::types::NumberedFile;
