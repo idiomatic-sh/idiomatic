@@ -4,7 +4,6 @@ use crate::domain::bases::{interface::Bases as _, service::BasesService};
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::HtmlScratch;
-use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::inbound::use_cases::walk::{self, readers::fills};
 use ryo_language::Instruments;
 
@@ -65,11 +64,11 @@ where
 pub(crate) fn build_project<I>(
     instruments: I,
     files: impl ryo_language::Files + Send + Sync + 'static,
-) -> ProjectContract<I, impl ryo_language::Files + Send + Sync>
+) -> impl ryo_language::project::interface::ProjectUseCase
 where
     I: Instruments,
 {
-    ProjectContract::new(instruments, files)
+    crate::inbound::use_cases::project::factory::new(instruments, files)
 }
 
 /// Registers HTML's concrete walk and project reader with `registrar`.

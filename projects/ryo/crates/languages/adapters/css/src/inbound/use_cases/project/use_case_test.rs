@@ -1,6 +1,5 @@
 //! What the `project` use case promises: no manifest is the language's, so a repository gives no rows, nothing is refused, and every manifest relation is absent with `NoManifests`.
 
-use super::use_case::ProjectContract;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::project::interface::ProjectUseCase as _;
@@ -27,7 +26,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 /// Verifies empty project resolution and `AbsenceCause::NoManifests` across all 8 manifest relations.
 fn subject((): Input) -> Result<Value, Failure> {
-    let contract = ProjectContract::new(
+    let contract = super::factory::new(
         QuietKit,
         ryo_language::author::concepts::files::factory::new(QuietKit),
     );

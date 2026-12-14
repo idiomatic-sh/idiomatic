@@ -13,23 +13,23 @@ use ryo_language::{
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct ProjectContract<I, F> {
+pub(super) struct ProjectUseCaseImpl<I, F> {
     /// The instrument kit supplied by the language composition root.
     instruments: I,
     /// Worker-bound manifest classifier.
     files: F,
 }
 
-impl<I, F> ProjectContract<I, F> {
+impl<I, F> ProjectUseCaseImpl<I, F> {
     /// Bind the manifest classifier and instruments to the project worker.
     #[must_use = "discarding the constructed project contract drops the reader"]
-    pub(crate) const fn new(instruments: I, files: F) -> Self {
+    pub(super) const fn new(instruments: I, files: F) -> Self {
         Self { instruments, files }
     }
 }
 
 impl<I: ryo_language::Instruments, F: ryo_language::Files + Send + Sync> ProjectUseCase
-    for ProjectContract<I, F>
+    for ProjectUseCaseImpl<I, F>
 {
     type Derived = ();
     type PerFile = NoPerFileProject;
@@ -47,6 +47,7 @@ impl<I: ryo_language::Instruments, F: ryo_language::Files + Send + Sync> Project
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
+                // Preserve the published clock ID across implementation renames.
                 stringify!(ProjectContract.primary_role)
             )),
             || {

@@ -3,7 +3,6 @@
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
-use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::types::MarkdownPoint;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::walk::interface::WalkProviderServicePort;
@@ -108,9 +107,9 @@ const CASES: &[Case<Scenario, &'static str, FixedNamesError>] = &[
     },
 ];
 
-/// Verifies `ProjectContract` empty-request resolution, preserved observed entries, and exact manifest absence reasons.
+/// Verifies `ProjectUseCase` empty-request resolution, preserved observed entries, and exact manifest absence reasons.
 fn check_project_behavior() {
-    let contract = ProjectContract::new(
+    let contract = crate::inbound::use_cases::project::factory::new(
         QuietKit,
         ryo_language::author::concepts::files::factory::new(QuietKit),
     );

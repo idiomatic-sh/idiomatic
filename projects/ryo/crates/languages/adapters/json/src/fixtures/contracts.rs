@@ -2,7 +2,6 @@
 
 use crate::domain::file_view::types::JsonScratch;
 use crate::fixtures::contract::QuietKit;
-use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 
 /// Use the production factory with quiet instruments for policy and reader checks.
@@ -30,7 +29,7 @@ pub(crate) fn walk() -> impl ryo_language::walk::interface::WalkProviderServiceP
 
 /// The `project` use case for JSON.
 #[must_use = "builds the concrete JSON project reader for crate unit tests"]
-pub(crate) fn project() -> ProjectContract<QuietKit, impl ryo_language::Files + Send + Sync> {
+pub(crate) fn project() -> impl ryo_language::project::interface::ProjectUseCase {
     crate::factory::build_project(
         QuietKit,
         ryo_language::author::concepts::files::factory::new(QuietKit),

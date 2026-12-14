@@ -3,7 +3,6 @@
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::JsonScratch;
-use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::inbound::use_cases::walk::{self, readers::fills};
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::Instruments;
@@ -72,11 +71,11 @@ where
 pub(crate) fn build_project<I>(
     instruments: I,
     files: impl ryo_language::Files + Send + Sync + 'static,
-) -> ProjectContract<I, impl ryo_language::Files + Send + Sync>
+) -> impl ryo_language::project::interface::ProjectUseCase
 where
     I: Instruments,
 {
-    ProjectContract::new(instruments, files)
+    crate::inbound::use_cases::project::factory::new(instruments, files)
 }
 
 /// Registers JSON's concrete walk and project reader with `registrar`.

@@ -1,7 +1,6 @@
 //! The `project` use case's cases: it names no manifest, preserves observed entries, refuses none,
 //! and answers `NoManifests` for every manifest relation.
 
-use super::use_case::ProjectContract;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::project::interface::ProjectUseCase as _;
@@ -26,9 +25,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
     expect: Expect::Value(0),
 }];
 
-/// Exercises `ProjectContract` on an empty and observed-entry request, and verifies all 8 manifest relations report `NoManifests`.
+/// Exercises `ProjectUseCase` on an empty and observed-entry request, and verifies all 8 manifest relations report `NoManifests`.
 fn subject((): Input) -> Result<Value, Failure> {
-    let language = ProjectContract::new(
+    let language = super::factory::new(
         QuietKit,
         ryo_language::author::concepts::files::factory::new(QuietKit),
     );

@@ -3,7 +3,6 @@
 use crate::domain::bases::{interface::Bases as _, service::BasesService};
 use crate::domain::file_view::types::HtmlScratch;
 use crate::fixtures::contract::QuietKit;
-use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::outbound::syntax::adapters::swc_html_parser;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 
@@ -32,7 +31,7 @@ pub(crate) fn walk() -> impl ryo_language::walk::interface::WalkProviderServiceP
 
 /// The `project` use case for HTML.
 #[must_use = "returns the HTML project contract instance"]
-pub(crate) fn project() -> ProjectContract<QuietKit, impl ryo_language::Files + Send + Sync> {
+pub(crate) fn project() -> impl ryo_language::project::interface::ProjectUseCase {
     crate::factory::build_project(
         QuietKit,
         ryo_language::author::concepts::files::factory::new(QuietKit),

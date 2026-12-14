@@ -1,7 +1,6 @@
 //! Cases for the JSON `project` use case: verifies zero manifests, empty resolution, primary role
 //! classification, exact absence causes for all 8 manifest relations, and `file_rows` refusal.
 
-use super::use_case::ProjectContract;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::project::interface::ProjectUseCase as _;
@@ -11,7 +10,7 @@ use ryo_language::{
     ProjectSearchScope, Relation, Repository, RootPath, SourcePath,
 };
 
-/// Scenarios exercised against `ProjectContract`.
+/// Scenarios exercised against `ProjectUseCase`.
 #[derive(Clone, Copy)]
 enum Scenario {
     /// Resolving an empty repository names no manifests and refuses none.
@@ -51,9 +50,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-/// Runs one `ProjectContract` test scenario.
+/// Runs one `ProjectUseCase` test scenario.
 fn subject(scenario: Input) -> Result<Value, Failure> {
-    let language = ProjectContract::new(
+    let language = super::factory::new(
         QuietKit,
         ryo_language::author::concepts::files::factory::new(QuietKit),
     );

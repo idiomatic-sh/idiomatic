@@ -1,7 +1,6 @@
 //! What the `project` use case promises: no manifest is the language's, so a repository gives no
 //! rows, nothing is refused, and per-file project rows report unsupported.
 
-use super::use_case::ProjectContract;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::project::interface::ProjectUseCase as _;
@@ -11,7 +10,7 @@ use ryo_language::{
     ProjectRequest, ProjectSearchScope, Repository, RootPath, SourcePath, Symbols,
 };
 
-/// Scenarios exercising `ProjectContract`.
+/// Scenarios exercising `ProjectUseCase`.
 #[derive(Clone, Copy, Debug)]
 enum Scenario {
     /// Empty project resolution returns 0 manifests and 0 refusals.
@@ -51,9 +50,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-/// Runs one `ProjectContract` scenario.
+/// Runs one `ProjectUseCase` scenario.
 fn subject(scenario: Input) -> Result<Value, Failure> {
-    let contract = ProjectContract::new(
+    let contract = super::factory::new(
         QuietKit,
         ryo_language::author::concepts::files::factory::new(QuietKit),
     );
