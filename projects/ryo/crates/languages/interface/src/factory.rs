@@ -1,5 +1,6 @@
 //! Bind one checked walk and project to the caller's registration policy.
 
+use crate::author::concepts::symbol_table::interface::SymbolTable;
 use crate::author::concepts::symbol_table::interface::TokenWordWorkers;
 use crate::author::concepts::symbol_table::service::TokenWordsService;
 use crate::walk::interface::WalkProviderServicePort;
@@ -26,7 +27,7 @@ where
     crate::walk::concepts::numbered::factory::new(registrar, name, build, walk, project)
 }
 
-impl<W, I, D, S: crate::SymbolTable> TokenWordWorkers for NumberedWalk<W, I, D, S>
+impl<W, I, D, S: SymbolTable> TokenWordWorkers for NumberedWalk<W, I, D, S>
 where
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     I: Instruments,

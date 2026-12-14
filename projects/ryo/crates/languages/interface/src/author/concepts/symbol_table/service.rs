@@ -1,6 +1,6 @@
 //! Stateless service implementing per-file symbol interning and place lookup.
 
-use super::interface::{OpenWordsServicePort, SymbolTable, TokenWordsServicePort};
+use super::interface::{SymbolTable, TokenWordsServicePort};
 use super::types::{PlaceLookup, SymbolStorage, SymbolText, Symbols, SymbolsEngine};
 use crate::author::types::ByteSlice;
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
@@ -345,24 +345,16 @@ pub(crate) struct TokenWordsService<'i, S, I> {
     instruments: &'i I,
 }
 
-impl<'i, S, I: Instruments> From<(&'i S, &'i I)> for TokenWordsService<'i, S, I> {
-    fn from((table, instruments): (&'i S, &'i I)) -> Self {
+impl<'i, S, I: Instruments> TokenWordsService<'i, S, I> {
+    /// Bind this worker's policy and recorder for all of its visits.
+    pub(super) const fn new(table: &'i S, instruments: &'i I) -> Self {
         Self { table, instruments }
     }
 }
 
-/// Single-use worker construction retaining the supplied policy and recorder.
-pub(super) struct OpenWordsService<F>(pub(super) F);
-
-impl<F, T> OpenWordsServicePort for OpenWordsService<F>
-where
-    F: FnOnce() -> T,
-    T: TokenWordsServicePort,
-{
-    type Collector = T;
-
-    fn open(self) -> T {
-        (self.0)()
+impl<'i, S, I: Instruments> From<(&'i S, &'i I)> for TokenWordsService<'i, S, I> {
+    fn from((table, instruments): (&'i S, &'i I)) -> Self {
+        Self::new(table, instruments)
     }
 }
 

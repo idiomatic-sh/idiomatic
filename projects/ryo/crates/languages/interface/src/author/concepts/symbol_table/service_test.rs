@@ -8,7 +8,6 @@ use super::service::{
 use super::types::{PlaceLookup, SymbolStorage, SymbolText, Symbols, SymbolsEngine};
 use crate::author::concepts::names::interface::Names as _;
 use crate::author::concepts::names::service::{NamesService, name_of};
-use crate::author::concepts::symbol_table::interface::OpenWordsServicePort as _;
 use crate::author::concepts::symbol_table::service::TokenWordsService;
 use crate::author::types::{ByteSlice, Bytes};
 use ryo_relations::{
@@ -426,10 +425,10 @@ fn ordered_words_keep_empty_slots_and_reuse_existing_symbols_and_storage() {
 }
 
 fn check_table(table: impl SymbolTable) {
-    check(
-        &super::factory::new::<_, _, TokenWordsService<'_, _, _>>(&table, &instrumentation::Off)
-            .open(),
-    );
+    check(&super::factory::new::<_, _, TokenWordsService<'_, _, _>>(
+        &table,
+        &instrumentation::Off,
+    ));
 }
 
 fn check(worker: &impl TokenWordsServicePort) {

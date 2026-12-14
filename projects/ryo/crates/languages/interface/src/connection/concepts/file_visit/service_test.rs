@@ -2,7 +2,6 @@
 
 use super::interface::ParsedVisitServicePort;
 use super::types::{NumberedVisitState, ParsedFile};
-use crate::author::concepts::symbol_table::interface::OpenWordsServicePort as _;
 use crate::author::concepts::symbol_table::interface::TokenWordsServicePort;
 use crate::author::concepts::symbol_table::service::TokenWordsService;
 use crate::walk::concepts::numbered::service_test::SpelledWalk;
@@ -99,7 +98,6 @@ fn collector() -> impl TokenWordsServicePort {
         &SymbolTableService,
         &Off,
     )
-    .open()
 }
 
 #[test]

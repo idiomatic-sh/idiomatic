@@ -1,8 +1,7 @@
 //! Bind one checked walk and project to the caller's registration policy.
 
-use crate::author::concepts::symbol_table::interface::{
-    OpenWordsServicePort as _, TokenWordWorkers,
-};
+use crate::author::concepts::symbol_table::interface::SymbolTable;
+use crate::author::concepts::symbol_table::interface::TokenWordWorkers;
 use crate::walk::interface::WalkProviderServicePort;
 use crate::{
     Dictionaries, Instruments, LanguageBuild, LanguageName, LanguageRegistration, NumberedWalk,
@@ -27,13 +26,13 @@ where
     R::Pending::from((registrar, name, build, walk, project))
 }
 
-impl<W, I, D, S: crate::SymbolTable> NumberedWalk<W, I, D, S>
+impl<W, I, D, S: SymbolTable> NumberedWalk<W, I, D, S>
 where
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     I: Instruments,
 {
     /// Bind a fresh collector to this registration's original recorder.
     pub(super) fn token_words(&self) -> <Self as TokenWordWorkers>::Collector<'_> {
-        crate::author::concepts::symbol_table::factory::new(&self.table, &self.instruments).open()
+        crate::author::concepts::symbol_table::factory::new(&self.table, &self.instruments)
     }
 }

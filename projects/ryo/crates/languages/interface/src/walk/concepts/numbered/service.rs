@@ -5,6 +5,7 @@ use super::constants::{
 };
 use super::interface::{LanguageRegistration, RegistrationServicePort};
 use super::types::{ClosureConsumer, NumberedWalk, OrdinaryRegistration, TypedWalkReader};
+use crate::author::concepts::symbol_table::interface::SymbolTable;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::errors::FixedNamesError;
 use crate::author::service::FixedVocabulary;
@@ -77,7 +78,7 @@ where
 
 impl<I: Instruments, S> LanguageRegistration<I> for OrdinaryRegistration<S>
 where
-    S: crate::SymbolTable + Clone + Send + Sync + 'static,
+    S: SymbolTable + Clone + Send + Sync + 'static,
 {
     type Table = S;
 
@@ -125,7 +126,7 @@ where
     }
 }
 
-impl<W, I, D, P, S: crate::SymbolTable + Send + Sync + 'static> RegistrationServicePort
+impl<W, I, D, P, S: SymbolTable + Send + Sync + 'static> RegistrationServicePort
     for RegistrationService<W, I, D, P, S>
 where
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
@@ -145,7 +146,7 @@ where
     }
 }
 
-impl<W, I, D, S: crate::SymbolTable + Send + Sync + 'static> NumberedWalk<W, I, D, S>
+impl<W, I, D, S: SymbolTable + Send + Sync + 'static> NumberedWalk<W, I, D, S>
 where
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: ryo_symbols::Dictionaries<Instruments = I>,
@@ -228,7 +229,7 @@ where
     }
 }
 
-impl<W, I, D, S: crate::SymbolTable + Send + Sync + 'static> WalkEngine for NumberedWalk<W, I, D, S>
+impl<W, I, D, S: SymbolTable + Send + Sync + 'static> WalkEngine for NumberedWalk<W, I, D, S>
 where
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: ryo_symbols::Dictionaries<Instruments = I>,
@@ -301,7 +302,7 @@ where
     }
 }
 
-impl<W, I, D, S: crate::SymbolTable + Send + Sync + 'static> TypedReader
+impl<W, I, D, S: SymbolTable + Send + Sync + 'static> TypedReader
     for TypedWalkReader<'_, W, I, D, S>
 where
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
@@ -439,7 +440,7 @@ impl<I: Instruments> NumberedConsumer for ClosureConsumer<'_, I> {
     }
 }
 
-impl<W, I, D, S: crate::SymbolTable + Send + Sync + 'static> NumberedReader
+impl<W, I, D, S: SymbolTable + Send + Sync + 'static> NumberedReader
     for TypedWalkReader<'_, W, I, D, S>
 where
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,

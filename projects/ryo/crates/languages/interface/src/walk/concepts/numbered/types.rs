@@ -1,5 +1,6 @@
 //! Storage types for `NumberedWalk`, its per-worker reader, and internal visit bridges.
 
+use crate::author::concepts::symbol_table::interface::SymbolTable;
 use crate::author::concepts::symbol_table::interface::TokenWordWorkers;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::Bytes;
@@ -53,7 +54,7 @@ where
 }
 
 /// Per-worker reader opened from `NumberedWalk`, reusing scratch and per-file dictionaries.
-pub struct TypedWalkReader<'a, W, I, D, S: crate::SymbolTable>
+pub struct TypedWalkReader<'a, W, I, D, S: SymbolTable>
 where
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     I: Instruments,
@@ -76,7 +77,7 @@ where
     pub(super) notes: Bytes,
 }
 
-impl<W, I, D, S: crate::SymbolTable> fmt::Debug for TypedWalkReader<'_, W, I, D, S>
+impl<W, I, D, S: SymbolTable> fmt::Debug for TypedWalkReader<'_, W, I, D, S>
 where
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     I: Instruments,

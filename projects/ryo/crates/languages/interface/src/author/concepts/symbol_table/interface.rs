@@ -52,15 +52,6 @@ pub(crate) trait TokenWordsServicePort {
     ) -> &'out [Symbol];
 }
 
-/// Constructs the selected spelling worker from its bound inputs.
-pub(crate) trait OpenWordsServicePort {
-    /// The worker retained by the reader for all its visits.
-    type Collector: TokenWordsServicePort;
-
-    /// Consume the binding and initialize the worker.
-    fn open(self) -> Self::Collector;
-}
-
 /// Spelling workers associated with the registration, indexed by the recorder lifetime.
 pub(crate) trait TokenWordWorkers {
     /// The collector may borrow the worker's instruments for its whole lifetime.

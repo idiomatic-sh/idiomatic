@@ -1,6 +1,7 @@
 //! Registration contract invoked by `link!` before walk erasure.
 
 use super::types::NumberedWalk;
+use crate::author::concepts::symbol_table::interface::SymbolTable;
 use crate::connection::concepts::manifest::interface::ProjectEngine;
 use crate::connection::concepts::vocabulary::types::LanguageBuild;
 use crate::walk::interface::{WalkFactoryServicePort, WalkProviderServicePort};
@@ -20,7 +21,7 @@ pub trait RegistrationServicePort {
 /// Selects how to register each checked walk and its paired project engine.
 pub trait LanguageRegistration<I: Instruments>: Sized {
     /// Policy shared by the registered walk and its readers.
-    type Table: crate::SymbolTable + Send + Sync + 'static;
+    type Table: SymbolTable + Send + Sync + 'static;
 
     /// Select the symbol table for the next language.
     fn symbol_table(&self) -> Self::Table;
