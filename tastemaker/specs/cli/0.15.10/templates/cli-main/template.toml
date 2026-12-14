@@ -5,7 +5,7 @@ content = '''
 
 {% if scaffold | default(false) -%}
 compile_error!("TM: configure the target-specific global allocators");
-{% else -%}
+{% endif -%}
 /// The allocator on Windows: mimalloc, as ruff and uv ship it.
 #[cfg(target_os = "windows")]
 #[global_allocator]
@@ -26,7 +26,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 ))]
 #[global_allocator]
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
-{% endif %}
+
 fn main() -> std::process::ExitCode {
 {% if scaffold | default(false) %}    let start = match std::env::current_dir() {
         Ok(start) => start,

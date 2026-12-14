@@ -6,17 +6,23 @@ content = '''
 {%- if present["output-dry-run"] | default(false) %}
 pub mod dry_run;
 {%- endif %}
+{%- if present["output-render"] | default(false) %}
+pub(crate) mod pager;
+pub(crate) mod progress;
+pub(crate) mod render;
+{%- else %}
 mod pager;
 pub mod progress;
-{%- if present["output-render"] | default(false) %}
-pub(crate) mod render;
+{%- endif %}
+{%- if present.schemas | default(false) %}
+pub(crate) mod schemas;
 {%- endif %}
 
 #[cfg(test)]
 #[path = "output_test.rs"]
 mod tests;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
 pub enum Format {
     #[default]
     Terminal,
@@ -27,9 +33,13 @@ pub enum Format {
     Quiet,
 }
 
-#[derive(Clone, Copy, Debug)]
+{% if present["output-render"] | default(false) -%}
+#[derive(clap::Args)]
+pub(crate) struct FormatSwitch {
+{% else -%}
+#[derive(Clone, Copy, Debug, clap::Args)]
 pub struct FormatSwitch {
-    format: Format,
+{% endif %}    format: Format,
     json: bool,
     quiet: bool,
 }

@@ -15,15 +15,45 @@ pub struct BuildIdentity(pub &'static str);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommandLine(pub Vec<std::ffi::OsString>);
 
+#[derive(clap::Parser)]
+{%- if present["output-render"] | default(false) %}
+#[command(name = "{{ product }}", version, about)]
+{%- endif %}
+#[command(propagate_version = true, after_help = SUPPORT, arg = no_color())]
 struct Cli {
     arguments: compile_error!("TM: declare global options and resource arguments"),
 }
 
+{% if present["output-render"] | default(false) -%}
+pub struct CliRunner<I> {
+    kit: I,
+    dispatch: compile_error!("TM: bind the caller inputs and dispatch the parsed command in CliRunner::run"),
+}
+
+#[must_use = "inspect or run the constructed CLI command tree"]
+{% else -%}
 #[must_use]
-pub fn command() -> compile_error!("TM: supply the parser command type") {
+{% endif -%}
+pub fn command() -> clap::Command {
     compile_error!("TM: expose the command tree with global flags, version and support")
 }
 
+const SUPPORT: &str = compile_error!("TM: supply the support link for {{ product }}");
+
+{% if present["output-render"] | default(false) -%}
+#[must_use = "attach the --no-color argument to the CLI command"]
+{% else -%}
+#[must_use]
+{% endif -%}
+fn no_color() -> clap::Arg {
+    compile_error!("TM: configure the global no-color flag")
+}
+
+fn report_panics() {
+    compile_error!("TM: set the command panic hook")
+}
+
+#[derive(clap::Subcommand)]
 pub(crate) enum Resource {
 {%- for resource in resources %}
     {{ resource | pascal }}({{ resource }}::{{ resource | pascal }}Command),

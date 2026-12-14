@@ -1,44 +1,6 @@
 description = "The command line's contract test over its built binary: what the Command Line Interface Guidelines (clig.dev) ask of every command line, checked by running it."
 why = "Holds every command line to clig.dev without anyone reading it again: help and `-h` on every command, help on a bare command, `--version` everywhere, usage errors on stderr with exit 2, suggestions and no abbreviations, the support line, and styles that follow the terminal, `NO_COLOR` and `--no-color`. The file is generated whole and closed, so a product can neither omit, add nor switch off a case (an assertion weakened in place is not yet seen: the check compares declarations, not bodies); `command-tree-contract` holds the tree."
 content = '''
-{% if scaffold | default(false) -%}
-//! Test the CLI command line contract.
-
-#[test]
-fn the_top_level_help_says_where_to_report_a_problem() {
-    compile_error!("TM: prove the top level help says where to report a problem");
-}
-
-#[test]
-fn every_command_answers_help() {
-    compile_error!("TM: prove every command answers help");
-}
-
-#[test]
-fn a_command_line_that_names_no_command_prints_help_and_fails() {
-    compile_error!("TM: prove a command line that names no command prints help and fails");
-}
-
-#[test]
-fn every_command_answers_its_version() {
-    compile_error!("TM: prove every command answers its version");
-}
-
-#[test]
-fn an_unknown_flag_is_a_usage_error_on_stderr() {
-    compile_error!("TM: prove an unknown flag is a usage error on stderr");
-}
-
-#[test]
-fn a_mistyped_or_abbreviated_resource_is_refused_and_named() {
-    compile_error!("TM: prove a mistyped or abbreviated resource is refused and named");
-}
-
-#[test]
-fn help_is_styled_unless_colour_is_turned_off() {
-    compile_error!("TM: prove help is styled unless colour is turned off");
-}
-{% else -%}
 //! The command line of {{ product }}, held to what the Command Line Interface
 //! Guidelines (clig.dev) ask of every command line, checked over its built binary. The
 //! `cli` spec's `command-line-contract` template writes this file whole; a product writes no
@@ -108,6 +70,42 @@ fn text(stream: &[u8]) -> String {
     String::from_utf8_lossy(stream).into_owned()
 }
 
+{% if scaffold | default(false) -%}
+#[test]
+fn the_top_level_help_says_where_to_report_a_problem() {
+    compile_error!("TM: prove the top level help says where to report a problem");
+}
+
+#[test]
+fn every_command_answers_help() {
+    compile_error!("TM: prove every command answers help");
+}
+
+#[test]
+fn a_command_line_that_names_no_command_prints_help_and_fails() {
+    compile_error!("TM: prove a command line that names no command prints help and fails");
+}
+
+#[test]
+fn every_command_answers_its_version() {
+    compile_error!("TM: prove every command answers its version");
+}
+
+#[test]
+fn an_unknown_flag_is_a_usage_error_on_stderr() {
+    compile_error!("TM: prove an unknown flag is a usage error on stderr");
+}
+
+#[test]
+fn a_mistyped_or_abbreviated_resource_is_refused_and_named() {
+    compile_error!("TM: prove a mistyped or abbreviated resource is refused and named");
+}
+
+#[test]
+fn help_is_styled_unless_colour_is_turned_off() {
+    compile_error!("TM: prove help is styled unless colour is turned off");
+}
+{% else -%}
 /// clig.dev, "Help": "Provide a support path for feedback and issues. A website or GitHub
 /// link in the top-level help text is common."
 #[test]

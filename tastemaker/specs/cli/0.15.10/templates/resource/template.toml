@@ -1,7 +1,6 @@
 description = "A resource's module: its commands, and the dispatch to them."
 why = "Declares a resource's commands and dispatches to them, so a command resolves the same way for every resource, typed flat or under its resource. The commands are the command parts the product places beneath the resource, so a command that exists is declared and dispatched, and none that does not."
 content = '''
-{% if present["output-render"] | default(false) -%}
 //! `{{ resource }}`: one module per command.
 {% for part in instances.command | default([]) %}
 {%- if part.resource == resource %}
@@ -10,30 +9,9 @@ pub(crate) mod {{ part.name }};
 {%- endfor %}
 
 {% if scaffold | default(false) -%}
-compile_error!("TM: derive the command parser for {{ resource }}");
-{% else -%}
-#[derive(clap::Subcommand)]
+compile_error!("TM: bind the command arguments for {{ resource }}");
 {% endif -%}
-pub(crate) enum {{ resource | pascal }}Command {
-{%- for part in instances.command | default([]) %}
-{%- if part.resource == resource %}
-    {{ part.name | pascal }}({{ part.name }}::interface::{{ part.name | pascal }}Arguments),
-{%- endif %}
-{%- endfor %}
-}
-{% else -%}
-//! `{{ resource }}`: one module per command.
-{% for part in instances.command | default([]) %}
-{%- if part.resource == resource %}
-pub(crate) mod {{ part.name }};
-{%- endif %}
-{%- endfor %}
-
-{% if scaffold | default(false) -%}
-compile_error!("TM: derive the command parser for {{ resource }}");
-{% else -%}
 #[derive(clap::Subcommand)]
-{% endif -%}
 /// The `{{ resource }}` commands.
 pub(crate) enum {{ resource | pascal }}Command {
 {%- for part in instances.command | default([]) %}
@@ -50,7 +28,7 @@ pub(crate) fn run(
 ) -> Result<{{ resource | pascal }}Command, crate::outcome::Outcome> {
     compile_error!("TM: apply runtime flags from edge to the selected {{ resource }} arguments and report refusals")
 }
-{% else -%}
+{% elif not (present["output-render"] | default(false)) -%}
 pub(crate) fn run(command: {{ resource | pascal }}Command, edge: &crate::edge::Edge) -> crate::outcome::Outcome {
     match command {
 {%- for part in instances.command | default([]) %}
@@ -60,7 +38,6 @@ pub(crate) fn run(command: {{ resource | pascal }}Command, edge: &crate::edge::E
 {%- endfor %}
     }
 }
-{% endif %}
 {% endif -%}
 '''
 

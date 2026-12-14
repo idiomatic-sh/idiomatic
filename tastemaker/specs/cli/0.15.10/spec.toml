@@ -1,6 +1,6 @@
 description = "A command line crate, applied beside its `crate` entry: main on the allocator ruff and uv ship (jemalloc, mimalloc on Windows), the command tree (the root that lists the resources, a module file per resource and one per command), the `Outcome` every command returns, the `Edge` every command takes, the one `output` module that prints every answer in the format `--format` chooses, each of the outcome's and output's files with its test beside it, the one `languages` module of the language providers it links, when it links any, and the benches of its commands. Each command is placed by the `command` spec at `src/resources/{resource}/{command}`, so the product's `tastemaker.toml` names only the crate and this spec: its command, its connections, its composition, its schemas and its test are that spec's. Every file is one primitive of the alphabet every crate shares (a body, its test, its types, its errors, an interface where something else implements it, and the module file beside each directory); every template writes exactly one primitive, and a file that matches none is a finding under the closed placement."
 why = "Keeps a command line crate a thin shell over its crates: one command per resource and verb, typed flat (`<command>`) or under its resource (`<resource> <command>`) while the code stays grouped by resource, each opening its own stores and composing its own service at the edge, checking what it is given in its schemas, and every answer printed by one small module, so logic and presentation live with the crates' values and a command never knows the format. The command is placed by the `command` spec, apart from the SDK's entry; this spec holds what lists the commands and what they share (the root, the resource and command module files, the outcome, the output, the timings, the contract tests and the benches), so every command is reachable from one root and nothing composes at the crate's top."
-conditions = { render = { description = "A dedicated render module owns presentation for a caller-driven CLI.", rule = { rule = "render-module", include = ["src/output/render.rs"] } } }
+conditions = { render = { description = "A dedicated render module owns presentation for a caller-driven CLI.", rule = { rule = "render-module", include = ["src/output/render.rs"] } }, output-schemas = { description = "The dedicated renderer and shared output rows each require a schema module and its proof.", rule = { rule = "render-module", include = ["src/output/render.rs", "src/output/schemas.rs", "src/output/schemas_test.rs"] } } }
 specs = [
   { spec = "idiomatic.arch/crate-factory@0.1.3", include = ["."], description = "Expose construction through src/factory.rs with dependencies chosen by the edge." },
   { spec = "idiomatic.arch/command@0.3.8", include = ["src/resources/{resource}/{command}"], description = "The command line's commands, one part each." },
@@ -39,8 +39,8 @@ templates = [
   { template = "render-adapter-module", file = "src/output/render/adapters/{renderer:dir}.rs", count = { min = 0 }, description = "Declare one format alongside its implementation and proof directory." },
   { alias = "render-adapter", template = "render-body", file = "src/output/render/adapters/{renderer}/adapter.rs", count = { min = 0 }, params = { task = "Implement the selected renderer" }, description = "The implementation of one format." },
   { alias = "render-adapter-test", template = "render-body", file = "src/output/render/adapters/{renderer}/adapter_test.rs", count = { min = 0 }, params = { task = "Exercise this renderer through the shared contract" }, description = "The proof for this format." },
-  { template = "idiomatic.arch/schemas@0.1.0", file = "src/output/schemas.rs", params = { kind = "output" }, count = { min = 0 }, description = "The rows every command prints the same way: one wire shape per concept, which each command's schemas fill, so two commands never print one concept in two shapes. Present when the commands share a row." },
-  { template = "idiomatic.arch/schemas-test@0.1.0", file = "src/output/schemas_test.rs", params = { kind = "output" }, count = { min = 0 }, description = "The proof of each shared row, beside the output's schemas.rs, which declares it." },
+  { template = "idiomatic.arch/schemas@0.1.0", file = "src/output/schemas.rs", params = { kind = "output" }, count = { when = { condition = "output-schemas" }, then = 1, else = 0 }, description = "The rows every command prints the same way: one wire shape per concept, which each command's schemas fill, so two commands never print one concept in two shapes. The dedicated renderer owns these rows. Inline commands may also share a row." },
+  { template = "idiomatic.arch/schemas-test@0.1.0", file = "src/output/schemas_test.rs", params = { kind = "output" }, count = { when = { condition = "output-schemas" }, then = 1, else = 0 }, description = "The proof of each shared row, beside the output's schemas.rs, which declares it." },
   # What the user does next about each error a command can end with.
   { template = "outcome-remedy", file = "src/outcome/remedy.rs", description = "`Next` and `RemedyServicePort`: what the user does next about each error a command can end with, matched with no wildcard." },
   # Every placed logic file has its test beside it, declared by the file it proves.
@@ -92315,3 +92315,21 @@ specs = [
 given.files."apps/beacon/tests/replay/normalize.rs" = "pub fn normalize(line: &str) -> String { line.trim().to_owned() }"
 then.only = ["idiomatic.arch/cli#closed"]
 then.findings = [{ rule = "idiomatic.arch/cli#closed", path = "apps/beacon/tests/replay/normalize.rs" }]
+
+[[scenarios]]
+id = "render-requires-output-schemas"
+scenario = "A dedicated renderer needs shared output rows and their proof. An inline CLI may omit both."
+given.files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
+closed = false
+specs = [
+  { spec = "idiomatic.arch/cli", include = ["apps/{app}"], params = { probe = "light", languages = "none", library = "beacon", markdown = "absent", product = "beacon", writes = [] } },
+]
+'''
+given.files.'apps/inline/src/output.rs' = 'mod pager;'
+given.files.'apps/caller/src/output/render.rs' = 'pub(crate) mod interface;'
+then.only = ['idiomatic.arch/schemas#count', 'idiomatic.arch/schemas-test#count']
+then.findings = [
+  { rule = 'idiomatic.arch/schemas#count', path = 'apps/caller' },
+  { rule = 'idiomatic.arch/schemas-test#count', path = 'apps/caller' },
+]

@@ -1,64 +1,6 @@
 description = "The command line's command-tree contract test: what the Command Line Interface Guidelines (clig.dev) ask of every command line's tree, checked in process."
 why = "Holds every command line to clig.dev without anyone reading it again: commands typed flat (`<command>`) or under a resource (`<resource> <command>`), never both, help text on every command and flag, no alias, catch-all or prefix sibling, a long name for every flag and only the standard one-letter ones, one required positional at most, every root flag global, `--json`, `-q` and `--no-color` on every command, examples in every command's help, `-n/--dry-run` on every command that writes, and the command surface equal to the checked-in `tests/command_tree/surface.txt`, so a change to the surface is a visible change (clig.dev, Future-proofing). The file is generated whole and closed, so a product can neither omit, add nor switch off a case (an assertion weakened in place is not yet seen: the check compares declarations, not bodies); `command-line-contract` holds the built binary."
 content = '''
-{% if scaffold | default(false) -%}
-//! Test the CLI command tree contract.
-
-#[test]
-fn the_tree_passes_claps_checks_and_documents_itself() {
-    compile_error!("TM: prove the tree passes claps checks and documents itself");
-}
-
-#[test]
-fn the_binary_is_named_after_the_product() {
-    compile_error!("TM: prove the binary is named after the product");
-}
-
-#[test]
-fn every_command_is_a_verb_with_no_subcommand() {
-    compile_error!("TM: prove every command is a verb with no subcommand");
-}
-
-#[test]
-fn no_command_is_ambiguous_aliased_or_a_catch_all() {
-    compile_error!("TM: prove no command is ambiguous aliased or a catch all");
-}
-
-#[test]
-fn every_flag_has_a_long_and_only_a_standard_short() {
-    compile_error!("TM: prove every flag has a long and only a standard short");
-}
-
-#[test]
-fn every_command_takes_at_most_one_required_positional() {
-    compile_error!("TM: prove every command takes at most one required positional");
-}
-
-#[test]
-fn every_root_flag_is_global() {
-    compile_error!("TM: prove every root flag is global");
-}
-
-#[test]
-fn every_command_takes_the_format_switch_json_quiet_and_no_color() {
-    compile_error!("TM: prove every command takes the format switch json quiet and no color");
-}
-
-#[test]
-fn every_command_leads_with_an_example() {
-    compile_error!("TM: prove every command leads with an example");
-}
-
-#[test]
-fn every_command_that_writes_takes_dry_run() {
-    compile_error!("TM: prove every command that writes takes dry run");
-}
-
-#[test]
-fn the_command_surface_is_the_one_checked_in() {
-    compile_error!("TM: prove the command surface is the one checked in");
-}
-{% else -%}
 //! The command tree of {{ product }}, held to what the Command Line Interface
 //! Guidelines (clig.dev) ask of every command line, checked over its command tree, in
 //! process. The `cli` spec's `command-tree-contract` template writes this file whole; a
@@ -124,6 +66,62 @@ fn leaves(tree: &clap::Command) -> Vec<(Vec<String>, &clap::Command)> {
         .collect()
 }
 
+{% if scaffold | default(false) -%}
+#[test]
+fn the_tree_passes_claps_checks_and_documents_itself() {
+    compile_error!("TM: prove the tree passes claps checks and documents itself");
+}
+
+#[test]
+fn the_binary_is_named_after_the_product() {
+    compile_error!("TM: prove the binary is named after the product");
+}
+
+#[test]
+fn every_command_is_a_verb_with_no_subcommand() {
+    compile_error!("TM: prove every command is a verb with no subcommand");
+}
+
+#[test]
+fn no_command_is_ambiguous_aliased_or_a_catch_all() {
+    compile_error!("TM: prove no command is ambiguous aliased or a catch all");
+}
+
+#[test]
+fn every_flag_has_a_long_and_only_a_standard_short() {
+    compile_error!("TM: prove every flag has a long and only a standard short");
+}
+
+#[test]
+fn every_command_takes_at_most_one_required_positional() {
+    compile_error!("TM: prove every command takes at most one required positional");
+}
+
+#[test]
+fn every_root_flag_is_global() {
+    compile_error!("TM: prove every root flag is global");
+}
+
+#[test]
+fn every_command_takes_the_format_switch_json_quiet_and_no_color() {
+    compile_error!("TM: prove every command takes the format switch json quiet and no color");
+}
+
+#[test]
+fn every_command_leads_with_an_example() {
+    compile_error!("TM: prove every command leads with an example");
+}
+
+#[test]
+fn every_command_that_writes_takes_dry_run() {
+    compile_error!("TM: prove every command that writes takes dry run");
+}
+
+#[test]
+fn the_command_surface_is_the_one_checked_in() {
+    compile_error!("TM: prove the command surface is the one checked in");
+}
+{% else -%}
 /// clig.dev, "Help" and "Documentation": clap's own checks over the tree, and every
 /// command and every flag says what it is in its help.
 #[test]
@@ -370,6 +368,7 @@ fn the_command_surface_is_the_one_checked_in() {
     snapbox::assert_data_eq!(surface(&tree()), snapbox::file!["command_tree/surface.txt"]);
 }
 
+{% endif -%}
 /// The surface of `tree`: each command's path, then each of its arguments under it,
 /// `--long -s <VALUE>` or `<POSITIONAL>`, help and version left out.
 fn surface(tree: &clap::Command) -> String {
@@ -415,7 +414,6 @@ fn surface(tree: &clap::Command) -> String {
     }
     lines.join("\n") + "\n"
 }
-{% endif -%}
 '''
 match = "declarations"
 
