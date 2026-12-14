@@ -36,6 +36,7 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 | Review | Opus flagged ambiguity in messages and casing. String literal words remain checked, as they were for Ryo before this change. This can report an English message containing a standalone ambiguous word. The shared feedback log records this limitation. |
 | Local | All 319 root definitions and 393 Ryo definitions passed TM validation. Both locks are current and the root check found no errors or suppressions. |
 | Workspace | TM found 9,681 violations (1 net cleared since #932, 5,570 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 1 findings and added 0. Suppressions moved from 40 to 40. The scan cleared the engine buffer-lifetime comment finding without adding any findings. |
+| CI correction | [The initial root check](https://github.com/idiomatic-sh/idiomatic/actions/runs/49354558594/job/151884745296) failed Taplo formatting in the new workspace spec. Reproduced with taplo fmt --check and formatted only that spec. Parsed TOML is identical, the lock is current and the repository Asymptote groups passed locally. Recheck the replacement head. |
 | Remote | [#932](https://github.com/idiomatic-sh/idiomatic/actions/runs/49354141120) started CI. Verify this head separately. The full language matrix, native reference parity, system profiling and performance hypotheses remain gated by enforcement. |
 
 ### Make statement typing a caller-selected session · 2026-12-14

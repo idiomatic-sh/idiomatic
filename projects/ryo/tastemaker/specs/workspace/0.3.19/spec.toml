@@ -7,11 +7,22 @@ variables.construction-roots = ["crates/edges/*/src/resources/*/*/composition.rs
 variables.internal-packages = ["idiomatic-sh-*", "idiomatic-instrumentation", "ryo-lint-images", "tm-project-session"]
 # Treat the verb as ordinary prose. Keep the written language, code markers and literal words.
 variables.language-spellings = [
-  "go", "Go", "Go[!a-z0-9]*", "*[!A-Z0-9]Go", "*[!A-Z0-9]Go[!a-z0-9]*",
-  "GO", "GO[!A-Za-z0-9]*", "*[!A-Za-z0-9]GO[!A-Za-z0-9]*", "*[!A-Za-z0-9]GO",
-  "*[`'\"=./_-]go[!A-Za-z0-9]*", "*[`'\"=./_-]go",
-  "go{[A-Z_/-]*,.mod*,.sum*}", "*[!A-Za-z0-9]go{[A-Z_/-]*,.mod*,.sum*}",
-  "*[gG][oO][lL][aA][nN][gG]*", "*JavaScript*", "*TypeScript*",
+  "go",
+  "Go",
+  "Go[!a-z0-9]*",
+  "*[!A-Z0-9]Go",
+  "*[!A-Z0-9]Go[!a-z0-9]*",
+  "GO",
+  "GO[!A-Za-z0-9]*",
+  "*[!A-Za-z0-9]GO[!A-Za-z0-9]*",
+  "*[!A-Za-z0-9]GO",
+  "*[`'\"=./_-]go[!A-Za-z0-9]*",
+  "*[`'\"=./_-]go",
+  "go{[A-Z_/-]*,.mod*,.sum*}",
+  "*[!A-Za-z0-9]go{[A-Z_/-]*,.mod*,.sum*}",
+  "*[gG][oO][lL][aA][nN][gG]*",
+  "*JavaScript*",
+  "*TypeScript*",
 ]
 specs = [
   { spec = "idiomatic.arch/distribution@0.5.0", include = ["distribution"], params = { command = "ryo", product = "ryo", organization = "idiomatic_sh", languages = "linked", cli = "crates/edges/cli" }, description = "Validate the packages and launchers shipped with the product." },
