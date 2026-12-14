@@ -1,15 +1,14 @@
 //! Edge-side language registration methods attaching `WalkUseCase` providers to
 //! [`LanguageRegistrations`].
 
-use super::InstrumentsOff;
+use super::{InstrumentsOff, ProviderRegistrar};
 use crate::domain::language::errors::RegistrationError;
 use crate::domain::language::types::WorkerFactories;
 use core::fmt;
 use instrumentation::Instruments;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    LanguageBuild, LanguageConnection, LanguageName, LanguageNumber, LanguageRegistration,
-    NumberedWalk, ProjectEngine,
+    LanguageBuild, LanguageConnection, LanguageName, LanguageNumber, NumberedWalk, ProjectEngine,
 };
 use ryo_relations::RelationName;
 use ryo_ryoql::{
@@ -56,10 +55,6 @@ pub(super) fn registration_number(count: usize) -> Result<LanguageNumber, Regist
         .map(LanguageNumber::from)
         .map_err(|_overflow| RegistrationError::CapacityExceeded)
 }
-
-/// Collects the walk and project engine returned by a provider's registration function.
-#[derive(Clone, Copy, Debug)]
-pub struct ProviderRegistrar;
 
 impl<K: Instruments> LanguageRegistrations<K> {
     /// Select the recorder for provider registration, validation, and all query workers.
@@ -157,25 +152,6 @@ impl<K: Instruments> LanguageRegistrations<K> {
         let ordinal = registration_number(self.connections.len())?;
         self.connections.push(connection);
         Ok(ordinal)
-    }
-}
-
-impl<K: Instruments> LanguageRegistration<K> for ProviderRegistrar {
-    type Registered = LanguageConnection<K>;
-
-    fn register<W, P, D>(
-        &mut self,
-        name: LanguageName,
-        build: LanguageBuild,
-        walk: NumberedWalk<W, K, D>,
-        project: P,
-    ) -> Self::Registered
-    where
-        W: WalkUseCase<Instruments = K>,
-        D: ryo_language::Dictionaries<Instruments = K>,
-        P: ProjectEngine + 'static,
-    {
-        walk.into_connection(name, build, project)
     }
 }
 

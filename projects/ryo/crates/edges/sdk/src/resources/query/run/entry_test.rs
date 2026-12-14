@@ -1444,12 +1444,14 @@ where
                 dictionaries,
                 worker,
             )?;
-            Ok(ryo_language::LanguageRegistration::register(
-                registrar,
-                LanguageName::from(String::from("mini")),
-                LanguageBuild::from(String::from("mini-test")),
-                numbered,
-                MiniProjectEngine,
+            Ok(ryo_language::RegistrationServicePort::register(
+                ryo_language::factory::new(
+                    registrar,
+                    LanguageName::from(String::from("mini")),
+                    LanguageBuild::from(String::from("mini-test")),
+                    numbered,
+                    MiniProjectEngine,
+                ),
             ))
         })
         .expect("unique registration");

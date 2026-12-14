@@ -16,11 +16,9 @@ const HEAD: &str = "// this file is the command line's one registry of languages
 //! registration, which discovery finds, and is named nowhere else.
 
 use instrumentation::Instruments;
-use ryo_language::walk::interface::WalkUseCase;
-use ryo_language::{
-    FixedNamesError, LanguageBuild, LanguageConnection, LanguageName, LanguageRegistration,
-    Languages, NumberedWalk, ProjectEngine,
-};
+#[cfg(test)]
+use ryo_language::LanguageConnection;
+use ryo_language::{FixedNamesError, Languages, OrdinaryRegistration};
 
 /// Paired language connections registered once from the nine linked providers.
 #[derive(Clone, Debug)]
@@ -47,33 +45,6 @@ impl<I: Instruments> Registered<I> {
     }
 }
 
-/// Collector implementing [`LanguageRegistration`] to erase each provider's checked walk and
-/// project engine into a [`LanguageConnection`] in registration order.
-struct CliRegistration<I> {
-    /// Accumulated language connections.
-    connections: Vec<LanguageConnection<I>>,
-}
-
-impl<I: Instruments> LanguageRegistration<I> for CliRegistration<I> {
-    type Registered = ();
-
-    fn register<W, P, D>(
-        &mut self,
-        name: LanguageName,
-        build: LanguageBuild,
-        walk: NumberedWalk<W, I, D>,
-        project: P,
-    ) -> Self::Registered
-    where
-        W: WalkUseCase<Instruments = I>,
-        D: ryo_language::Dictionaries<Instruments = I>,
-        P: ProjectEngine + 'static,
-    {
-        self.connections
-            .push(walk.into_connection(name, build, project));
-    }
-}
-
 /// Registry binding the process instrumentation kit once to connect every linked language provider.
 #[derive(Clone, Debug)]
 pub(crate) struct LanguageRegistry<I> {
@@ -95,14 +66,14 @@ impl<I: Instruments> LanguageRegistry<I> {
     /// Returns [`FixedNamesError`] if any linked language declares invalid fixed vocabulary names.
     pub(crate) fn connect(self) -> Result<Registered<I>, FixedNamesError> {
         let dictionaries = ryo_language::DictionaryFactory::new(self.kit.clone());
-        let mut registrar = CliRegistration {
-            connections: Vec::new(),
-        };
+        let mut registrar = OrdinaryRegistration;
+        let connections = Vec::from([
 ";
 
 /// The end of the generated file.
-const TAIL: &str = "        Ok(Registered {
-            languages: Languages(registrar.connections),
+const TAIL: &str = "        ]);
+        Ok(Registered {
+            languages: Languages(connections),
             dictionaries,
             trees: ryo_tree::FileTreeFactory::new(self.kit.clone()),
             kit: self.kit,
@@ -149,7 +120,7 @@ fn main() -> Result<(), String> {
         }
         writeln!(
             text,
-            "        ryo_{name}::register(self.kit.clone(), dictionaries.clone(), &mut registrar)?;"
+            "            ryo_{name}::register(self.kit.clone(), dictionaries.clone(), &mut registrar)?,"
         )
         .map_err(|error| error.to_string())?;
     }

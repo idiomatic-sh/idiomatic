@@ -12,8 +12,7 @@ pub use run::connections::{DefaultScheduler, InstrumentsOff, SequentialScheduler
 pub use run::interface::{LintEntryServicePort, RunEntryServicePort};
 pub use run::types::{Linter, Runner, WorkerPool};
 pub use types::{
-    LanguageRegistrations, ProviderRegistrar, query_module_catalog_try_new,
-    query_module_source_try_new, with_modules,
+    LanguageRegistrations, query_module_catalog_try_new, query_module_source_try_new, with_modules,
 };
 pub use validate::entry::operator_word;
 pub use validate::interface::ValidateEntryServicePort;
@@ -26,6 +25,7 @@ pub use ryo_language::FixedNamesError;
 pub use ryo_language::GivenProjectInventory;
 pub use ryo_language::LanguageConnection;
 pub use ryo_language::ObservedEntryState;
+pub use ryo_language::OrdinaryRegistration as ProviderRegistrar;
 pub use ryo_language::PrimaryFileRole;
 pub use ryo_language::ProjectInventoryCompleteness;
 pub use ryo_language::ProjectSearchScope;
