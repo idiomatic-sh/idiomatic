@@ -1218,20 +1218,8 @@ impl CheckUseCase for CheckUseCaseImpl {
             .into_iter()
             .filter(|path| !links.contains(path))
             .collect::<Vec<_>>();
-        let linting = tracing::info_span!("lint").entered();
-        let report = self.lint(
-            plan,
-            LintInputs {
-                root: &root,
-                files: &corpus,
-            },
-            &mut findings,
-            &mut refused,
-        )?;
-        let counted = self.counted(plan, &root, &report, &refused)?;
-        findings.extend(counted);
-        drop(linting);
-        // A file whose stamp did not move since the last check keeps the digest it had: only the files that moved are read again.
+        // Fingerprint the files before lint reads them. An edit during analysis must never
+        // associate the earlier findings with the edited file's digest and stamp.
         let read = prepared
             .read
             .iter()
@@ -1245,12 +1233,32 @@ impl CheckUseCase for CheckUseCaseImpl {
         } else {
             Vec::new()
         };
+        let linting = tracing::info_span!("lint").entered();
+        let report = self.lint(
+            plan,
+            LintInputs {
+                root: &root,
+                files: &corpus,
+            },
+            &mut findings,
+            &mut refused,
+        )?;
+        let counted = self.counted(plan, &root, &report, &refused)?;
+        findings.extend(counted);
+        drop(linting);
         let known = self.known_digest(plan);
         let reuse = reusable(&kept, &current, &known);
         let judging = tracing::info_span!("judge").entered();
         let judged = self.judge(repository, &inputs, plan, report, findings, &reuse)?;
         drop(judging);
-        if whole {
+        // Judging also reads sources. Publish only if the inputs stayed stable through both
+        // stages, retaining the pre-lint fingerprints even if an edit races the store write.
+        if whole
+            && self
+                .files(repository, &inputs, &read, &current)
+                .inspect_err(|error| tracing::warn!(message = %error))
+                .is_ok_and(|after| after == current)
+        {
             let checked = checked_of(&judged, current, known);
             // A store that cannot be written costs the next run its answer, never this run its answer: the failure is
             // said on stderr.

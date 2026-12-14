@@ -1,7 +1,15 @@
 // ignore: idiomatic.arch/file-length - the check case matrix and its subject jointly specify complete reports, refusal context, and cache effects for one public workflow.
 //! What the `check` use case promises, against the fakes of the ports it calls.
 
+use crate::outbound::analysis::errors::AnalysisError;
+use crate::outbound::analysis::interface::AnalysisPort;
+use crate::outbound::analysis::types::{AnalysisReport, AnalysisRequest, QueryVerdict};
+use crate::outbound::repository::interface::Repository as _;
 use std::sync::Arc;
+use tastemaker_values::domain::catalog::types::{
+    CatalogEntries, CatalogName, Grammar, OperatorAnswer, RelationAnswer,
+};
+use tastemaker_values::domain::definitions::types::QueryText;
 
 use super::errors::CheckError;
 use super::fixtures::StoreFake;
@@ -81,6 +89,8 @@ enum Scenario {
     OneEdit,
     /// Checked again after a file's text changed, by an engine that fails: the store keeps the answer it held.
     FailedKeeps,
+    /// Analysis has read a file when an edit replaces it.
+    EditedDuringLint,
     /// A part applies the marker rule at two versions, each over its own file.
     TwoVersionsApart,
     /// A part applies the marker rule at two versions, both over one file.
@@ -161,11 +171,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Scenario::Rescoped,
         expect: Expect::Refusal(|actual| {
             if actual
-                == &(CheckError::Analysis(
-                    crate::outbound::analysis::errors::AnalysisError::Engine {
-                        reason: "the fake fails".into(),
-                    },
-                ))
+                == &(CheckError::Analysis(AnalysisError::Engine {
+                    reason: "the fake fails".into(),
+                }))
             {
                 crate::cases::Selection::Matches
             } else {
@@ -211,11 +219,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Scenario::EngineFails,
         expect: Expect::Refusal(|actual| {
             if actual
-                == &(CheckError::Analysis(
-                    crate::outbound::analysis::errors::AnalysisError::Engine {
-                        reason: "the fake fails".into(),
-                    },
-                ))
+                == &(CheckError::Analysis(AnalysisError::Engine {
+                    reason: "the fake fails".into(),
+                }))
             {
                 crate::cases::Selection::Matches
             } else {
@@ -268,6 +274,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(String::new()),
     },
     Case {
+        name: CaseName("an_edit_during_lint_cannot_cache_old_findings_for_the_new_source"),
+        word: Word::Succeeds,
+        input: || Scenario::EditedDuringLint,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
         name: CaseName("a_failed_check_keeps_the_answer_the_store_held"),
         word: Word::Succeeds,
         input: || Scenario::FailedKeeps,
@@ -291,6 +303,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn lifecycle(scenario: Scenario) -> Option<Result<Value, Failure>> {
     use crate::outbound::check_store::interface::CheckStorePort as _;
     match scenario {
+        Scenario::EditedDuringLint => return Some(edited_during_lint()),
         Scenario::ReadsNothing | Scenario::OneEdit | Scenario::FailedKeeps => {}
         Scenario::Placed
         | Scenario::Twice
@@ -707,6 +720,7 @@ fn edited_workspace(scenario: Scenario, files: &RepositoryFake) -> Option<String
         | Scenario::ReadsNothing
         | Scenario::OneEdit
         | Scenario::FailedKeeps
+        | Scenario::EditedDuringLint
         | Scenario::TwoVersionsApart
         | Scenario::TwoVersionsTogether => None,
     }
@@ -757,6 +771,7 @@ fn expected_rules(scenario: Scenario) -> String {
         | Scenario::ReadsNothing
         | Scenario::OneEdit
         | Scenario::FailedKeeps
+        | Scenario::EditedDuringLint
         | Scenario::TwoVersionsApart
         | Scenario::TwoVersionsTogether => FOUND.to_owned(),
     }
@@ -775,4 +790,85 @@ fn refuses() {
 #[test]
 fn fails() {
     run(CASES, Word::Fails, subject);
+}
+
+/// Edit the marker file just after the engine produces its findings.
+struct EditingAnalysis {
+    engine: AnalysisFake,
+    files: RepositoryFake,
+}
+
+impl AnalysisPort for EditingAnalysis {
+    fn lint(&self, request: AnalysisRequest) -> Result<AnalysisReport, AnalysisError> {
+        use tastemaker_values::domain::files::types::FileText;
+        use tastemaker_values::domain::paths::types::RepoPath;
+        let report = self.engine.lint(request)?;
+        self.files
+            .write(
+                &RepoPath("src/a/errors.txt".into()),
+                &FileText("errors\n".into()),
+            )
+            .map_err(|error| AnalysisError::Engine {
+                reason: error.to_string(),
+            })?;
+        Ok(report)
+    }
+
+    fn validate(&self, query: &QueryText) -> Result<QueryVerdict, AnalysisError> {
+        self.engine.validate(query)
+    }
+
+    fn relations(&self) -> Result<CatalogEntries, AnalysisError> {
+        self.engine.relations()
+    }
+
+    fn relation(&self, name: &CatalogName) -> Result<RelationAnswer, AnalysisError> {
+        self.engine.relation(name)
+    }
+
+    fn operators(&self) -> Result<CatalogEntries, AnalysisError> {
+        self.engine.operators()
+    }
+
+    fn operator(&self, name: &CatalogName) -> Result<OperatorAnswer, AnalysisError> {
+        self.engine.operator(name)
+    }
+
+    fn grammar(&self) -> Result<Grammar, AnalysisError> {
+        self.engine.grammar()
+    }
+}
+
+/// The interrupted run must leave no answer, and only the stable replacement is reusable.
+fn edited_during_lint() -> Result<Value, Failure> {
+    use tastemaker_values::domain::findings::service::printed;
+    use tastemaker_values::domain::paths::types::RepoPath;
+    let files = repository();
+    let store = StoreFake::default();
+    let source = [RepoPath("src/a/errors.txt".into())];
+    let before = files.stamps(&source)?;
+    let editing = EditingAnalysis {
+        engine: analysis(),
+        files: files.clone(),
+    };
+    let first = use_case(files.clone(), editing, &store)?.check(request(Fixing::Fix))?;
+    let marker = |finding: &tastemaker_values::domain::findings::types::Finding| {
+        &*printed(&finding.rule).0 == "p/marker"
+    };
+    assert!(first.report.findings.iter().any(marker));
+    assert_ne!(files.stamps(&source)?, before);
+    assert_eq!(kept(&store), 0);
+    let second =
+        use_case(files.clone(), AnalysisFake::default(), &store)?.check(request(Fixing::Report))?;
+    assert!(!second.report.findings.iter().any(marker));
+    assert_eq!(kept(&store), 1);
+
+    // The next unchanged check must still reuse the stable result.
+    let failing = AnalysisFake {
+        fails: true,
+        ..AnalysisFake::default()
+    };
+    let third = use_case(files, failing, &store)?.check(request(Fixing::Report))?;
+    assert_eq!(third.report, second.report);
+    Ok(String::new())
 }
