@@ -1,8 +1,7 @@
 //! CSS node categories and ownership across nested component values.
 
-use super::types::StringBatch;
 use super::types::{Category, Node};
-use ryo_language::{Instruments, NameText, PointName, Position};
+use ryo_language::{Instruments, PointName, Rows, StringLiteralRow};
 
 /// The standard's category of `node`: a rule, a declaration, a component value, or the stylesheet.
 #[must_use = "discarding the returned value drops computed data"]
@@ -15,46 +14,37 @@ pub(crate) const fn category(node: Node) -> Category {
     }
 }
 
-/// Nearest enclosing rule, declaration, or stylesheet.
-#[must_use = "the resolved owner belongs to the selected occurrence"]
-pub(crate) fn owner(
-    at: Position,
-    parent: impl Fn(Position) -> Position,
-    node_at: impl Fn(Position) -> Option<Node>,
-) -> Position {
-    let mut place = parent(at);
-    while node_at(place).is_some_and(|node| category(node) == Category::ComponentValue) {
-        let next = parent(place);
-        if next == place {
-            break;
-        }
-        place = next;
-    }
-    place
+/// Executes one streamed batch with the enclosing worker's recorder.
+pub(crate) struct StringBatch<'a, I, C, R> {
+    /// Worker recorder for this batch.
+    instruments: &'a I,
+    /// Decoded candidates in syntax order.
+    candidates: C,
+    /// Destination for complete rows.
+    rows: &'a mut R,
 }
 
-/// Emit decoded strings with their enclosing owners in one file batch.
-/// The measurement includes the emission callback for every decoded candidate.
-pub(crate) fn emit_owned_string_rows<'a>(
-    batch: &StringBatch<'_, impl Instruments>,
-    decoded: impl Fn(Position) -> Option<NameText<'a>>,
-    parent: impl Fn(Position) -> Position,
-    node_at: impl Fn(Position) -> Option<Node>,
-    mut emit: impl FnMut(Position, Position, NameText<'a>),
-) {
-    let StringBatch {
-        instruments,
-        selected,
-    } = *batch;
-    let mark = instruments.enter(PointName::from(concat!(
-        module_path!(),
-        stringify!(::),
-        stringify!(emit_owned_string_rows)
-    )));
-    for &id in selected {
-        if let Some(payload) = decoded(id) {
-            emit(id, owner(id, &parent, &node_at), payload);
+impl<'a, I: Instruments, C: Iterator<Item = Option<StringLiteralRow>>, R: Rows<StringLiteralRow>>
+    StringBatch<'a, I, C, R>
+{
+    /// Bind the row stream to the selected recorder and output.
+    pub(crate) const fn new(instruments: &'a I, candidates: C, rows: &'a mut R) -> Self {
+        Self {
+            instruments,
+            candidates,
+            rows,
         }
     }
-    instruments.leave(mark, &[]);
+
+    /// Measure traversal and emission together, skipping undecodable candidates.
+    pub(crate) fn emit_owned_string_rows(self) {
+        let mark = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            "::emit_owned_string_rows"
+        )));
+        for row in self.candidates.flatten() {
+            self.rows.write(row);
+        }
+        self.instruments.leave(mark, &[]);
+    }
 }

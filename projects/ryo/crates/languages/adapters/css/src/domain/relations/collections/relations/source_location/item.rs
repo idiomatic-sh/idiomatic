@@ -1,7 +1,6 @@
 //! The `source_location` relation of the language: where every element of a walked file is, by its lines, its columns and its bytes.
 
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::CssFile;
 use ryo_language::{
     ByteSlice, Integer, Offset, Position, SourceLocation, SourceLocationRow, TreeRead as _,
@@ -9,15 +8,17 @@ use ryo_language::{
 use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// Fills the `source_location` rows of one CSS file from its file tree using a reused line-starts buffer.
-pub(super) struct SourceLocationItem<I> {
+pub(super) struct SourceLocationItem<I, R> {
     /// Measuring kit bound once for this worker.
     instruments: I,
+    /// Reader selected when the worker was built.
+    view: R,
 }
 
-impl<I> SourceLocationItem<I> {
+impl<I, R> SourceLocationItem<I, R> {
     /// Bind the measuring kit selected by the provider.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) const fn new(instruments: I, view: R) -> Self {
+        Self { instruments, view }
     }
 }
 
@@ -56,9 +57,10 @@ fn place(starts: &[Offset], offset: Offset) -> LineColumn {
     }
 }
 
-impl<I> FillItem for SourceLocationItem<I>
+impl<I, R> FillItem for SourceLocationItem<I, R>
 where
     I: Instruments,
+    R: FileViewServicePort<I>,
 {
     type Instruments = I;
     type Relation = SourceLocation;
@@ -76,11 +78,11 @@ where
             let starts = file.line_starts.as_slice();
             let count = u32::try_from(usize::from(syntax.table.element_count())).unwrap_or(u32::MAX);
             for id in (0_u32..count).map(Position::from) {
-                let span = FileViewService.span_at(&syntax, id);
+                let span = self.view.span_at(&syntax, id);
                 let start = place(starts, span.start);
                 let end = place(starts, span.end);
                 rows.write(SourceLocationRow {
-                    id: FileViewService.node_cell(&syntax, id),
+                    id: self.view.node_cell(&syntax, id),
                     file: syntax.file,
                     span,
                     start_line: start.line,

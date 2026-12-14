@@ -6,8 +6,7 @@ use super::constants::EMPTY;
 use super::types::HoldState;
 use super::writer::Out;
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{
     DeclPart, Decodings, HeldOp, OpIndex, TextBuffer, TextIndex, TextRange,
 };
@@ -34,7 +33,9 @@ pub(super) struct HeldBuffers<'a> {
 }
 
 /// The tree written into the builder of a file's tree.
-pub(super) struct Numbered<'b, 'w, 't, 'd, I> {
+pub(super) struct Numbered<'b, 'w, 't, 'd, I, V> {
+    /// Worker-bound decoder for direct and buffered tokens.
+    view: &'d V,
     /// What the tree is written through.
     pub(super) builder: &'b mut FileTreeWriter<'w, I>,
     /// The bytes of the file, which a token's text is read from.
@@ -74,13 +75,16 @@ fn word_of<'a>(source: ByteSlice<'a>, held_text: &'a TextBuffer, part: DeclPart)
     }
 }
 
-impl<'b, 'w, 't, 'd, I: ryo_language::Instruments> Numbered<'b, 'w, 't, 'd, I> {
+impl<'b, 'w, 't, 'd, I: ryo_language::Instruments, V: FileViewServicePort<I>>
+    Numbered<'b, 'w, 't, 'd, I, V>
+{
     /// A tree written through `builder`, whose stylesheet node is open, over the bytes `text` of the file.
     pub(super) fn new(
         builder: &'b mut FileTreeWriter<'w, I>,
         text: ByteSlice<'t>,
         decodings: &'d mut Decodings,
         held: HeldBuffers<'d>,
+        view: &'d V,
     ) -> Self {
         held.ops.clear();
         held.text.0.clear();
@@ -88,6 +92,7 @@ impl<'b, 'w, 't, 'd, I: ryo_language::Instruments> Numbered<'b, 'w, 't, 'd, I> {
         held.roles.clear();
         Self {
             builder,
+            view,
             text,
             said: Count::from(0_usize),
             holding: HoldState::Direct,
@@ -194,7 +199,8 @@ impl<'b, 'w, 't, 'd, I: ryo_language::Instruments> Numbered<'b, 'w, 't, 'd, I> {
                 HeldOp::Token(kind, from, to, Some(range)) => {
                     self.builder.token(kind_bits(kind), field, from, to);
                     if let Some(decoded) = self.held.text.0.get(range.start.0..range.end.0) {
-                        FileViewService.record(self.decodings, from, to, NameText::from(decoded));
+                        self.view
+                            .record(self.decodings, from, to, NameText::from(decoded));
                     }
                 }
             }
@@ -205,7 +211,11 @@ impl<'b, 'w, 't, 'd, I: ryo_language::Instruments> Numbered<'b, 'w, 't, 'd, I> {
     }
 }
 
-impl<I: ryo_language::Instruments> Out for Numbered<'_, '_, '_, '_, I> {
+impl<I: ryo_language::Instruments, V: FileViewServicePort<I>> Out
+    for Numbered<'_, '_, '_, '_, I, V>
+{
+    type Kit = I;
+
     fn enter(&mut self, kind: Kind, at: Offset) {
         if self.holding == HoldState::Buffering {
             self.held.ops.push(HeldOp::Enter(kind, at));
@@ -253,7 +263,7 @@ impl<I: ryo_language::Instruments> Out for Numbered<'_, '_, '_, '_, I> {
         let field = field_bits(Field::None);
         self.builder.token(kind_bits(kind), field, from, to);
         if let Some(text) = decoded {
-            FileViewService.record(self.decodings, from, to, text);
+            self.view.record(self.decodings, from, to, text);
         }
     }
 

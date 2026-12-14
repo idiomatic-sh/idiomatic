@@ -51,5 +51,7 @@ pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkProvide
 
 /// The same parser used by the production worker.
 pub(crate) fn syntax() -> impl SyntaxOutboundPort<QuietKit> {
-    crate::factory::build_syntax(QuietKit)
+    let view = crate::factory::build_view(QuietKit);
+    let targets = crate::factory::build_targets(QuietKit, view.clone());
+    crate::factory::build_syntax(QuietKit, view, targets)
 }

@@ -5,10 +5,12 @@ use super::types::{Body, ByteIndex, Contents, SheetWriter, TargetScratch, Writer
 use super::walk::{HeldBuffers, Numbered};
 use super::writer::service::Writer;
 use super::writer::{Out, body_of, contents, place};
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::CssScratch;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind};
+use crate::domain::walked_targets::interface::WalkedTargetsServicePort;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use cssparser::{
@@ -21,21 +23,32 @@ use ryo_language::{
 
 /// The `cssparser` syntax adapter.
 #[derive(Debug)]
-pub(super) struct SyntaxCssparserAdapter<I, T> {
-    /// The stylesheet writer bound to the provider’s source reader and kit.
-    writer: SheetWriter<I, T>,
+pub(super) struct SyntaxCssparserAdapter<I, T, V, W> {
+    /// The worker's measuring kit.
+    instruments: I,
+    /// Source prefix reader.
+    trees: T,
+    /// Resolves URLs against the stylesheet path.
+    targets: W,
+    /// Records decoded text in the walked file.
+    view: V,
 }
 
-impl<I, T> SyntaxCssparserAdapter<I, T> {
+impl<I, T, V, W> SyntaxCssparserAdapter<I, T, V, W> {
     /// Bind the parser inputs selected by the provider.
-    pub(super) const fn new(instruments: I, trees: T) -> Self {
+    pub(super) const fn new(instruments: I, trees: T, view: V, targets: W) -> Self {
         Self {
-            writer: SheetWriter { trees, instruments },
+            instruments,
+            trees,
+            targets,
+            view,
         }
     }
 }
 
-impl<'i, O: Out> QualifiedRuleParser<'i> for Writer<'_, '_, O> {
+impl<'i, O: Out, W: WalkedTargetsServicePort<O::Kit>> QualifiedRuleParser<'i>
+    for Writer<'_, '_, O, W>
+{
     type Prelude = ();
     type QualifiedRule = ();
     type Error = ();
@@ -60,7 +73,7 @@ impl<'i, O: Out> QualifiedRuleParser<'i> for Writer<'_, '_, O> {
     }
 }
 
-impl<'i, O: Out> AtRuleParser<'i> for Writer<'_, '_, O> {
+impl<'i, O: Out, W: WalkedTargetsServicePort<O::Kit>> AtRuleParser<'i> for Writer<'_, '_, O, W> {
     type Prelude = Body;
     type AtRule = ();
     type Error = ();
@@ -102,7 +115,9 @@ impl<'i, O: Out> AtRuleParser<'i> for Writer<'_, '_, O> {
     }
 }
 
-impl<'i, O: Out> DeclarationParser<'i> for Writer<'_, '_, O> {
+impl<'i, O: Out, W: WalkedTargetsServicePort<O::Kit>> DeclarationParser<'i>
+    for Writer<'_, '_, O, W>
+{
     type Declaration = ();
     type Error = ();
 
@@ -127,7 +142,9 @@ impl<'i, O: Out> DeclarationParser<'i> for Writer<'_, '_, O> {
     }
 }
 
-impl<O: Out> RuleBodyItemParser<'_, (), ()> for Writer<'_, '_, O> {
+impl<O: Out, W: WalkedTargetsServicePort<O::Kit>> RuleBodyItemParser<'_, (), ()>
+    for Writer<'_, '_, O, W>
+{
     fn parse_declarations(&self) -> bool {
         true
     }
@@ -137,8 +154,12 @@ impl<O: Out> RuleBodyItemParser<'_, (), ()> for Writer<'_, '_, O> {
     }
 }
 
-impl<I: ryo_language::Instruments, T: ryo_language::Trees + Send + Sync> SyntaxOutboundPort<I>
-    for SyntaxCssparserAdapter<I, T>
+impl<
+    I: ryo_language::Instruments,
+    T: ryo_language::Trees + Send + Sync,
+    V: FileViewServicePort<I>,
+    W: WalkedTargetsServicePort<I>,
+> SyntaxOutboundPort<I> for SyntaxCssparserAdapter<I, T, V, W>
 {
     fn read(
         &self,
@@ -148,7 +169,6 @@ impl<I: ryo_language::Instruments, T: ryo_language::Trees + Send + Sync> SyntaxO
         builder: &mut FileTreeWriter<'_, I>,
     ) {
         let mark = self
-            .writer
             .instruments
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
@@ -176,23 +196,25 @@ impl<I: ryo_language::Instruments, T: ryo_language::Trees + Send + Sync> SyntaxO
                 path_parts: &mut scratch.buffers.path_parts,
             },
         };
-        let out = self.writer.sheet_into(
-            Numbered::new(
+        let sheet = SheetWriter {
+            instruments: &self.instruments,
+            trees: &self.trees,
+            targets: &self.targets,
+            out: Numbered::new(
                 builder,
                 ByteSlice::from(text.0),
                 &mut scratch.decodings,
                 held,
+                &self.view,
             ),
-            text,
-            at,
-            writer_buffers,
-        );
+        };
+        let out = sheet.sheet_into(text, at, writer_buffers);
         let said = usize::from(out.said);
         out.builder.set_syntax_acceptance(if said == 0 {
             SyntaxAcceptance::Accepted
         } else {
             SyntaxAcceptance::Rejected
         });
-        self.writer.instruments.leave(mark, &[]);
+        self.instruments.leave(mark, &[]);
     }
 }

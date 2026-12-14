@@ -45,15 +45,6 @@ pub(crate) enum Pieces {
     TwoDelims,
 }
 
-/// Whether a token names a resolved URL or `@import` target.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum TargetMatch {
-    /// The token names a target, written into `resolved_text`.
-    Found,
-    /// The token names no target.
-    None,
-}
-
 /// Whether the numbered tree writer is streaming directly or buffering a declaration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum HoldState {
@@ -106,11 +97,15 @@ pub(super) struct CssText<'a>(pub &'a str);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Recovered<'a>(pub &'a str);
 
-/// Whole-file stylesheet writer bound to the provider kit.
+/// One stylesheet writer bound to the worker and its open output.
 #[derive(Debug)]
-pub(crate) struct SheetWriter<I, T> {
-    /// Source prefix reader chosen at provider composition.
-    pub(crate) trees: T,
+pub(super) struct SheetWriter<'a, I, T, W, O> {
     /// Measuring kit supplied by the language composition root.
-    pub(crate) instruments: I,
+    pub(super) instruments: &'a I,
+    /// Source prefix reader chosen at provider composition.
+    pub(super) trees: &'a T,
+    /// Resolves URLs against the path of each stylesheet.
+    pub(super) targets: &'a W,
+    /// Open numbered tree for this file.
+    pub(super) out: O,
 }

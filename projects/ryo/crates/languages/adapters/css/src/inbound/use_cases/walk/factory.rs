@@ -2,16 +2,16 @@
 
 use super::readers::fills::interface::FillsServicePort;
 use super::use_case::{WalkPorts, WalkProviderService};
-use crate::domain::file_view::types::{CssScratch, FileViews};
+use crate::domain::file_view::{interface::FileViewServicePort, types::CssScratch};
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::walk::interface::{LanguageServicePort, WalkProviderServicePort};
 
 /// Each reader keeps a single worker across all of its files.
-pub(crate) fn new<I, S, L, R>(
+pub(crate) fn new<I, S, L, R, F>(
     instruments: I,
     syntax: S,
     language: L,
-    views: FileViews<I>,
+    views: F,
     fills: R,
 ) -> impl WalkProviderServicePort<Instruments = I, Scratch = CssScratch>
 where
@@ -19,6 +19,7 @@ where
     S: SyntaxOutboundPort<I> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
+    F: FileViewServicePort<I>,
 {
     WalkProviderService::new(WalkPorts {
         language,

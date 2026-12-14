@@ -1,8 +1,7 @@
 //! CSS token pairing and decoding of plain and functional URL tokens.
 
 use super::types::Token;
-use super::types::UrlBatch;
-use ryo_language::{Instruments, NameText, PointName, Position};
+use ryo_language::{Instruments, PointName, ReferenceRow, Rows};
 
 /// The mirror of an opening token (§5.3): the `)-token` of a `(-token` or a `function-token`, the `]-token` of a `[-token`, the
 /// `}-token` of a `{-token`; nothing for any other token.
@@ -36,35 +35,36 @@ pub(crate) const fn mirror(token: Token) -> Option<Token> {
     }
 }
 
-/// Emit decoded URL rows for both token forms in one file batch.
-/// The measurement includes the emission callback for every decoded candidate.
-pub(crate) fn emit_url_rows<'a>(
-    batch: &UrlBatch<'_, impl Instruments>,
-    child: impl Fn(Position, Token) -> Option<Position>,
-    decoded: impl Fn(Position) -> Option<NameText<'a>>,
-    mut emit: impl FnMut(Position, NameText<'a>),
-) {
-    let UrlBatch {
-        instruments,
-        plain,
-        functions,
-    } = *batch;
-    let mark = instruments.enter(PointName::from(concat!(
-        module_path!(),
-        stringify!(::),
-        stringify!(emit_url_rows)
-    )));
-    for &at in plain {
-        if let Some(target) = decoded(at) {
-            emit(at, target);
+/// Executes one streamed batch with the enclosing worker's recorder.
+pub(crate) struct UrlBatch<'a, I, C, R> {
+    /// Worker recorder for this batch.
+    instruments: &'a I,
+    /// Decoded candidates in syntax order.
+    candidates: C,
+    /// Destination for complete rows.
+    rows: &'a mut R,
+}
+
+impl<'a, I: Instruments, C: Iterator<Item = Option<ReferenceRow>>, R: Rows<ReferenceRow>>
+    UrlBatch<'a, I, C, R>
+{
+    /// Bind the row stream to the selected recorder and output.
+    pub(crate) const fn new(instruments: &'a I, candidates: C, rows: &'a mut R) -> Self {
+        Self {
+            instruments,
+            candidates,
+            rows,
         }
     }
-    for &at in functions {
-        if let Some(token) = child(at, Token::Function)
-            && let Some(target) = decoded(token)
-        {
-            emit(at, target);
+
+    /// Measure traversal and emission together, skipping undecodable candidates.
+    pub(crate) fn emit_url_rows(self) {
+        let mark = self
+            .instruments
+            .enter(PointName::from(concat!(module_path!(), "::emit_url_rows")));
+        for row in self.candidates.flatten() {
+            self.rows.write(row);
         }
+        self.instruments.leave(mark, &[]);
     }
-    instruments.leave(mark, &[]);
 }

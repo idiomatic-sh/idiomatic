@@ -1,74 +1,55 @@
-//! Implementation of `FileView` over a walked CSS file's `FileTree` and `Decodings`.
+//! Implementation of `FileViewServicePort` over a walked CSS file's `FileTree` and `Decodings`.
 
-use super::interface::{FileView, OpenFile};
-use super::types::{CssFile, CssScratch, Decodings, FileViews, Syntax, TextIndex, TextRange};
+use super::interface::FileViewServicePort;
+use super::types::{CssFile, CssScratch, Decodings, Syntax, TextIndex, TextRange};
 use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::Kind;
 use ryo_language::{
-    ByteSpan, Cells as _, CellsService, Dictionary, Intern as _, NameText, NodeId, Offset,
-    Position, Symbol, TextBytes, TreeRead as _,
+    ByteSpan, Cells, Dictionary, Intern as _, NameText, NodeId, Offset, Position, Symbol,
+    TextBytes, TreeRead as _,
 };
 
-/// Stateless service implementing `FileView`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct FileViewService;
+/// Read walked files using the worker's node codec and measuring kit.
+#[derive(Clone, Debug)]
+pub(super) struct FileViewService<I, C> {
+    /// Measures file completion.
+    instruments: I,
+    /// Encodes file-local positions as node identifiers.
+    cells: C,
+}
 
-impl FileView for FileViewService {
-    type Opener<I: ryo_language::Instruments> = FileViews<I>;
-
-    fn opener<I>(&self, instruments: I) -> Self::Opener<I>
-    where
-        I: ryo_language::Instruments,
-    {
-        FileViews { instruments }
+impl<I: ryo_language::Instruments, C> FileViewService<I, C> {
+    /// Keep the selected dependencies across files.
+    pub(super) const fn new(instruments: I, cells: C) -> Self {
+        Self { instruments, cells }
     }
+}
 
-    fn kind(&self, syntax: &Syntax<'_, impl ryo_language::Instruments>, at: Position) -> Kind {
+impl<I: ryo_language::Instruments, C: Cells + Send + Sync + 'static> FileViewServicePort<I>
+    for FileViewService<I, C>
+{
+    fn kind(&self, syntax: &Syntax<'_, I>, at: Position) -> Kind {
         kind_of(syntax.table.kind_of(at))
     }
 
-    fn children<'f, K>(
-        &self,
-        syntax: &Syntax<'f, K>,
-        at: Position,
-    ) -> impl Iterator<Item = Position> + use<'f, K>
-    where
-        K: ryo_language::Instruments,
-    {
-        syntax.table.children_of(at).iter().copied()
+    fn children<'f>(&self, syntax: &Syntax<'f, I>, at: Position) -> &'f [Position] {
+        syntax.table.children_of(at)
     }
 
-    fn parent(
-        &self,
-        syntax: &Syntax<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Position {
+    fn parent(&self, syntax: &Syntax<'_, I>, at: Position) -> Position {
         syntax.table.parent_of(at)
     }
 
-    fn between<'f>(
-        &self,
-        syntax: &Syntax<'f, impl ryo_language::Instruments>,
-        start: Offset,
-        end: Offset,
-    ) -> NameText<'f> {
+    fn between<'f>(&self, syntax: &Syntax<'f, I>, start: Offset, end: Offset) -> NameText<'f> {
         syntax.text.row_text(start, end)
     }
 
-    fn written<'f>(
-        &self,
-        syntax: &Syntax<'f, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> NameText<'f> {
+    fn written<'f>(&self, syntax: &Syntax<'f, I>, at: Position) -> NameText<'f> {
         let span = syntax.table.span_of(at);
         self.between(syntax, span.start, span.end)
     }
 
-    fn decoded<'f>(
-        &self,
-        syntax: &Syntax<'f, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Option<NameText<'f>> {
+    fn decoded<'f>(&self, syntax: &Syntax<'f, I>, at: Position) -> Option<NameText<'f>> {
         let span = syntax.table.span_of(at);
         let range = *syntax.decodings.places.get(&span)?;
         syntax
@@ -79,27 +60,15 @@ impl FileView for FileViewService {
             .map(NameText::from)
     }
 
-    fn span_at(
-        &self,
-        syntax: &Syntax<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> ByteSpan {
+    fn span_at(&self, syntax: &Syntax<'_, I>, at: Position) -> ByteSpan {
         syntax.table.span_of(at)
     }
 
-    fn node_cell(
-        &self,
-        syntax: &Syntax<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> NodeId {
-        CellsService.node_id(syntax.file, at)
+    fn node_cell(&self, syntax: &Syntax<'_, I>, at: Position) -> NodeId {
+        self.cells.node_id(syntax.file, at)
     }
 
-    fn word(
-        &self,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
-        text: NameText<'_>,
-    ) -> Symbol {
+    fn word(&self, words: &mut Dictionary<I>, text: NameText<'_>) -> Symbol {
         let raw: &str = text.into();
         Symbol::from(u32::from(words.intern(TextBytes::from(raw.as_bytes()))))
     }
@@ -116,9 +85,7 @@ impl FileView for FileViewService {
             },
         );
     }
-}
 
-impl<I: ryo_language::Instruments> OpenFile<I> for FileViews<I> {
     fn open<'f>(
         &self,
         writer: &'f mut ryo_language::FileTreeWriter<'_, I>,

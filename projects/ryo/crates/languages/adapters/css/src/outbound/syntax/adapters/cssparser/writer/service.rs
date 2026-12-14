@@ -3,7 +3,7 @@
 use super::super::constants::{BYTE_ORDER_MARK, NOT_UTF8};
 use super::super::schemas::{decoded_text, error_message, met, pieces, token_kind};
 use super::super::types::{
-    ByteIndex, CssText, Met, Pieces, Recovered, RecoveryList, TargetMatch, TargetScratch,
+    ByteIndex, CssText, Met, Pieces, Recovered, RecoveryList, TargetScratch,
 };
 use super::super::types::{SheetWriter, WriterBuffers};
 use super::{Out, closer, place, recovered_start, target};
@@ -11,13 +11,16 @@ use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{OpenClosing, OpenFrame, TextBuffer};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
+use crate::domain::walked_targets::interface::WalkedTargetsServicePort;
 use crate::outbound::syntax::types::SyntaxSource;
 use cssparser::{ParseError, Parser, RuleBodyParser, StyleSheetParser};
 use ryo_language::{ByteSlice, Trees};
 use ryo_language::{Count, NameText, Offset, ReportText, SourcePath};
 
 /// The writer of the tree: the library's callbacks, and the tokens between them.
-pub(in super::super) struct Writer<'t, 's, O: Out> {
+pub(in super::super) struct Writer<'t, 's, O: Out, W> {
+    /// Resolves decoded target tokens for the current file.
+    resolver: &'s W,
     /// The tree, which every node and token is written through.
     pub(in super::super) out: O,
     /// The text the parser reads: the file after its byte order mark, up to its first byte that is not UTF-8.
@@ -38,7 +41,7 @@ pub(in super::super) struct Writer<'t, 's, O: Out> {
     pub(in super::super) targets: TargetScratch<'s>,
 }
 
-impl<O: Out> Writer<'_, '_, O> {
+impl<O: Out, W: WalkedTargetsServicePort<O::Kit>> Writer<'_, '_, O, W> {
     /// The offset in the file of a place of `text`.
     pub(in super::super) fn offset(&self, at: ByteIndex) -> Offset {
         Offset::from(u32::try_from(self.base.0 + at.0).unwrap_or(u32::MAX))
@@ -75,14 +78,21 @@ impl<O: Out> Writer<'_, '_, O> {
             };
             let end = ByteIndex(shift.0 + place(parser).0);
             let kind = token_kind(&token);
-            let pointed = target(parser, &token, self.location, &mut self.targets);
+            let pointed = target(parser, &token, self.targets.url_text);
             match (pieces(&token), pointed) {
                 (Pieces::TwoDelims, _) => {
                     let middle = ByteIndex(start.0 + 1);
                     self.put(kind, start, middle, None);
                     self.put(kind, middle, end, None);
                 }
-                (Pieces::Whole, TargetMatch::Found) => {
+                (Pieces::Whole, Some(written)) => {
+                    self.resolver.resolve_target_into(
+                        self.location,
+                        written,
+                        self.targets.resolved_text,
+                        self.targets.joined_text,
+                        self.targets.path_parts,
+                    );
                     let (from, to) = (self.offset(start), self.offset(end));
                     self.out.token(
                         kind,
@@ -91,7 +101,7 @@ impl<O: Out> Writer<'_, '_, O> {
                         Some(NameText::from(self.targets.resolved_text.0.as_str())),
                     );
                 }
-                (Pieces::Whole, TargetMatch::None) => {
+                (Pieces::Whole, None) => {
                     self.put(kind, start, end, decoded_text(&token));
                 }
             }
@@ -297,18 +307,16 @@ impl<O: Out> Writer<'_, '_, O> {
     }
 }
 
-impl<I: ryo_language::Instruments, T: Trees> SheetWriter<I, T> {
+impl<I: ryo_language::Instruments, T: Trees, W: WalkedTargetsServicePort<I>, O: Out<Kit = I>>
+    SheetWriter<'_, I, T, W, O>
+{
     /// Reads `text` into `out`, which holds the stylesheet node open, and closes the stylesheet.
-    pub(in super::super) fn sheet_into<O>(
-        &self,
-        out: O,
+    pub(in super::super) fn sheet_into(
+        self,
         text: SyntaxSource<'_>,
         at: SourcePath<'_>,
         buffers: WriterBuffers<'_>,
-    ) -> O
-    where
-        O: Out,
-    {
+    ) -> O {
         let mark = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -333,7 +341,8 @@ impl<I: ryo_language::Instruments, T: Trees> SheetWriter<I, T> {
         buffers.targets.joined_text.0.clear();
         buffers.targets.path_parts.clear();
         let mut writer = Writer {
-            out,
+            resolver: self.targets,
+            out: self.out,
             text: CssText(sheet),
             location: at,
             base: ByteIndex(base),

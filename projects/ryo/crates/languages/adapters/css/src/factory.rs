@@ -1,20 +1,50 @@
 //! Link or register this provider with caller-supplied dependencies.
 
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::CssScratch;
+use crate::domain::file_view::{self, interface::FileViewServicePort};
+use crate::domain::walked_targets::{self, interface::WalkedTargetsServicePort};
 use crate::inbound::use_cases::walk::{self, readers::fills};
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::Instruments;
 
+/// Select the worker's file view.
+pub(crate) fn build_view<I>(instruments: I) -> impl FileViewServicePort<I> + Clone
+where
+    I: Instruments,
+{
+    file_view::factory::new(instruments, ryo_language::CellsService)
+}
+
+/// Share the selected view between the parser and target readers.
+pub(crate) fn build_targets<I>(
+    instruments: I,
+    view: impl FileViewServicePort<I> + Clone,
+) -> impl WalkedTargetsServicePort<I> + Clone
+where
+    I: Instruments,
+{
+    walked_targets::factory::new(
+        instruments,
+        view,
+        ryo_language::TargetsService,
+        ryo_language::TermsService,
+    )
+}
+
 /// Bind the parser and its UTF-8 source reader to the provider's kit.
-pub(crate) fn build_syntax<I>(instruments: I) -> impl SyntaxOutboundPort<I>
+pub(crate) fn build_syntax<I>(
+    instruments: I,
+    view: impl FileViewServicePort<I>,
+    targets: impl WalkedTargetsServicePort<I>,
+) -> impl SyntaxOutboundPort<I>
 where
     I: Instruments,
 {
     crate::outbound::syntax::adapters::cssparser::factory::new(
         instruments.clone(),
         ryo_language::SourceTextService::owned(instruments),
+        view,
+        targets,
     )
 }
 
@@ -35,17 +65,19 @@ where
 /// Bind every reader to the worker's measuring kit.
 pub(crate) fn build_readers<I>(
     instruments: I,
+    view: impl FileViewServicePort<I> + Clone,
+    targets: impl WalkedTargetsServicePort<I> + Clone,
 ) -> impl fills::interface::RelationReadersServicePort<I>
 where
     I: Instruments,
 {
     use crate::domain::relations::collections::relations;
     fills::interface::Readers {
-        comment: relations::comment::factory::new(instruments.clone()),
-        reference: relations::reference::factory::new(instruments.clone()),
-        source_location: relations::source_location::factory::new(instruments.clone()),
-        static_import: relations::static_import::factory::new(instruments.clone()),
-        string_literal: relations::string_literal::factory::new(instruments.clone()),
+        comment: relations::comment::factory::new(instruments.clone(), view.clone()),
+        reference: relations::reference::factory::new(instruments.clone(), targets.clone()),
+        source_location: relations::source_location::factory::new(instruments.clone(), view),
+        static_import: relations::static_import::factory::new(instruments.clone(), targets.clone()),
+        string_literal: relations::string_literal::factory::new(instruments.clone(), targets),
         syntax_error: relations::syntax_error::factory::new(instruments),
     }
 }
@@ -58,10 +90,11 @@ pub(crate) fn build_worker<I>(
 where
     I: Instruments,
 {
-    let readers = build_readers(instruments.clone());
+    let views = build_view(instruments.clone());
+    let targets = build_targets(instruments.clone(), views.clone());
+    let readers = build_readers(instruments.clone(), views.clone(), targets.clone());
     let fills = fills::factory::new(instruments.clone(), readers);
-    let syntax = build_syntax(instruments.clone());
-    let views = FileViewService.opener(instruments.clone());
+    let syntax = build_syntax(instruments.clone(), views.clone(), targets);
     walk::factory::new(instruments, syntax, language, views, fills)
 }
 

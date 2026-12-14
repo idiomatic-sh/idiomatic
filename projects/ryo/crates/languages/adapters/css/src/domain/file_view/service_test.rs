@@ -1,118 +1,164 @@
 //! Unit tests for `FileViewService`.
 
-use super::interface::FileView as _;
-use super::service::FileViewService;
-use super::types::{Decodings, Syntax};
+use super::interface::FileViewServicePort;
+use super::types::{CssScratch, Decodings, TextBuffer, TextIndex, TextRange};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
-use crate::domain::relations::collections::relations::fixtures::contract::check;
 use crate::domain::syntax::service::{field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind};
-use crate::fixtures::reading::reading;
+use crate::fixtures::contract::QuietKit;
 use ryo_language::{
-    ByteSlice, Count, FileId, FrozenDictionary, Lookup as _, NameText, Offset, Position, TextId,
-    TreeWrite as _, finished, writer,
+    ByteSlice, Count, FieldRequest, FileId, FrozenDictionary, Lookup as _, NameText, Offset,
+    Position, SourcePath, TextId, TreeWrite as _, WalkRequest, writer,
 };
 
-/// Scenarios exercising `FileViewService`.
-#[derive(Clone, Copy)]
-enum Scenario {
-    /// Records and reads back decoded token text, written slice, and node structure.
-    ReadTreeAndDecodings,
-    /// Interns a word into the per-file dictionary and verifies lookup matches.
-    InternWord,
-}
-
-/// Case input type.
-type Input = Scenario;
-/// Case value type.
+/// Byte offsets within a comment, including an unreadable range.
+type Input = (u32, u32);
 type Value = &'static str;
-/// Infallible unit test.
 type Failure = ();
 
-/// Unit test cases for `file_view`.
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
-        name: CaseName("reads_tree_and_recorded_decodings"),
+        name: CaseName("whole_comment"),
         word: Word::Succeeds,
-        input: || Scenario::ReadTreeAndDecodings,
-        expect: Expect::Value("ok"),
+        input: || (0, 8),
+        expect: Expect::Value("/* hi */"),
     },
     Case {
-        name: CaseName("interns_word_into_file_dictionary"),
+        name: CaseName("inside_comment"),
         word: Word::Succeeds,
-        input: || Scenario::InternWord,
-        expect: Expect::Value("hello"),
+        input: || (2, 6),
+        expect: Expect::Value(" hi "),
+    },
+    Case {
+        name: CaseName("past_end"),
+        word: Word::Succeeds,
+        input: || (6, 9),
+        expect: Expect::Value(""),
     },
 ];
 
-/// Runs one `file_view` scenario.
-fn subject(scenario: Input) -> Value {
-    match scenario {
-        Scenario::ReadTreeAndDecodings => {
-            let text = b"/* hi */";
-            let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-                crate::fixtures::contract::QuietKit,
-            ));
-            let mut decodings = Decodings::default();
-            let mut sink = writer(&mut tree, Count::from(64_usize));
-            let none = field_bits(Field::None);
-            sink.enter_node(
-                kind_bits(Kind::Node(Node::Stylesheet)),
-                none,
-                Offset::from(0_u32),
-            );
-            sink.token(
-                kind_bits(Kind::Extra(Extra::Comment)),
-                none,
-                Offset::from(0_u32),
-                Offset::from(8_u32),
-            );
-            sink.leave_node(Offset::from(8_u32));
-            FileViewService.record(
-                &mut decodings,
-                Offset::from(0_u32),
-                Offset::from(8_u32),
-                NameText::from(" hi "),
-            );
-            let built = finished(&mut sink);
-            let syntax = Syntax {
-                table: built,
-                text: ByteSlice::from(text.as_slice()),
-                file: FileId::from(0_u32),
-                decodings: &decodings,
-            };
-            let root = Position::from(0_u32);
-            let child = Position::from(1_u32);
-            let ok = FileViewService.kind(&syntax, root) == Kind::Node(Node::Stylesheet)
-                && FileViewService.children(&syntax, root).collect::<Vec<_>>() == vec![child]
-                && FileViewService.parent(&syntax, child) == root
-                && FileViewService.written(&syntax, child) == NameText::from("/* hi */")
-                && FileViewService.decoded(&syntax, child) == Some(NameText::from(" hi "))
-                && FileViewService.span_at(&syntax, child).end == Offset::from(8_u32);
-            let answer = reading::<ryo_language::Comment>("/* hi */");
-            check::<ryo_language::Comment>(&answer);
-            if ok { "ok" } else { "mismatch" }
-        }
-        Scenario::InternWord => {
-            let mut words = ryo_language::Dictionaries::layer(
-                &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
-                &FrozenDictionary::default(),
-            );
-            let sym = FileViewService.word(&mut words, NameText::from("hello"));
-            let frozen = ryo_language::share(&words);
-            let bytes: &[u8] = frozen.text(TextId::from(u32::from(sym))).into();
-            if bytes == b"hello" {
-                "hello"
-            } else {
-                "mismatch"
-            }
-        }
-    }
+/// Check the same decoded span and tree positions against a handwritten stylesheet.
+fn check(view: &impl FileViewServicePort<QuietKit>) {
+    let text = b"/* hi */";
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut scratch = CssScratch::default();
+    let mut sink = writer(&mut tree, Count::from(64_usize));
+    let none = field_bits(Field::None);
+    sink.enter_node(
+        kind_bits(Kind::Node(Node::Stylesheet)),
+        none,
+        Offset::from(0_u32),
+    );
+    sink.token(
+        kind_bits(Kind::Extra(Extra::Comment)),
+        none,
+        Offset::from(0_u32),
+        Offset::from(8_u32),
+    );
+    sink.leave_node(Offset::from(8_u32));
+    let span = ryo_language::ByteSpan {
+        start: Offset::from(0_u32),
+        end: Offset::from(8_u32),
+    };
+    let expected = Decodings {
+        places: std::collections::HashMap::from([(
+            span,
+            TextRange {
+                start: TextIndex(0),
+                end: TextIndex(4),
+            },
+        )]),
+        text: TextBuffer(" hi ".to_owned()),
+    };
+    let mut decoded = Decodings::default();
+    assert_ne!(decoded, expected);
+    view.record(
+        &mut decoded,
+        Offset::from(0_u32),
+        Offset::from(8_u32),
+        NameText::from(" hi "),
+    );
+    assert_eq!(decoded, expected);
+    scratch.decodings = decoded;
+    let request = WalkRequest {
+        path: SourcePath::from("style.css"),
+        fields: FieldRequest::Wanted,
+        source: ByteSlice::from(text.as_slice()),
+        file: FileId::from(0_u32),
+    };
+    let file = view.open(&mut sink, &request, &mut scratch);
+    let syntax = file.syntax;
+    assert_eq!(syntax.file, FileId::from(0_u32));
+    assert_eq!(<&[u8]>::from(syntax.text), text);
+    assert_eq!(file.line_starts.as_slice(), []);
+    let root = Position::from(0_u32);
+    let child = Position::from(1_u32);
+    assert_eq!(
+        view.node_cell(&syntax, child),
+        ryo_language::NodeId::from(1_u64)
+    );
+    assert_eq!(
+        view.between(&syntax, span.start, span.end),
+        NameText::from("/* hi */")
+    );
+    assert_eq!(view.kind(&syntax, root), Kind::Node(Node::Stylesheet));
+    assert_eq!(view.children(&syntax, root), &[child]);
+    assert_eq!(view.parent(&syntax, child), root);
+    assert_eq!(view.written(&syntax, child), NameText::from("/* hi */"));
+    assert_eq!(view.decoded(&syntax, child), Some(NameText::from(" hi ")));
+    assert_eq!(view.span_at(&syntax, child), span);
+    // Opening the next file must take its identity from that request.
+    let mut next = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut writer = writer(&mut next, Count::from(64_usize));
+    writer.enter_node(kind_bits(Kind::Node(Node::Stylesheet)), none, span.start);
+    writer.leave_node(span.end);
+    let another = WalkRequest {
+        file: FileId::from(27_u32),
+        ..request
+    };
+    assert_eq!(
+        view.open(&mut writer, &another, &mut CssScratch::default())
+            .syntax
+            .file,
+        FileId::from(27_u32)
+    );
+    let mut words = ryo_language::Dictionaries::layer(
+        &ryo_language::DictionaryFactory::new(QuietKit),
+        &FrozenDictionary::default(),
+    );
+    assert_eq!(
+        view.word(&mut words, NameText::from("hello")),
+        ryo_language::Symbol::from(0_u32)
+    );
+    let frozen = ryo_language::share(&words);
+    let bytes: &[u8] = frozen.text(TextId::from(0_u32)).into();
+    assert_eq!(bytes, b"hello");
+    run(CASES, Word::Succeeds, |(start, end)| {
+        Ok(<&str>::from(view.between(
+            &syntax,
+            Offset::from(start),
+            Offset::from(end),
+        )))
+    });
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let answer = crate::fixtures::reading::reading::<ryo_language::Comment>("/* hi */");
+    crate::domain::relations::collections::relations::fixtures::contract::check::<
+        ryo_language::Comment,
+    >(&answer);
+    check(&super::factory::new(QuietKit, ryo_language::CellsService));
+}
+
+#[test]
+fn measured_completion() {
+    let point = ryo_replay::PointProbe::new("css.walk.finished");
+    let reader = crate::fixtures::reading::new(point.worker(), point.storage());
+    let summary = point
+        .verify_once(|| reader.read_at::<ryo_language::Comment>("site.css", b"/* hi */"))
+        .expect("one file completion");
+    assert_eq!(summary.row_count, 1);
 }

@@ -5,5 +5,9 @@ use super::SyntaxFake;
 
 #[test]
 fn succeeds() {
-    check(&SyntaxFake);
+    let view = crate::domain::file_view::factory::new(
+        crate::fixtures::contract::QuietKit,
+        ryo_language::CellsService,
+    );
+    check(&SyntaxFake(view));
 }

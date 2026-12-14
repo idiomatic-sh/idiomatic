@@ -1,115 +1,254 @@
 //! Unit tests for `WalkedTargetsService`.
 
-use super::interface::{WalkedTargets as _, WriteTargets as _};
-use super::service::WalkedTargetsService;
+use super::interface::WalkedTargetsServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::file_view::types::{CssScratch, Syntax};
-use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind_bits;
-use crate::domain::syntax::types::Kind;
+use crate::domain::file_view::types::{CssScratch, Syntax, TextBuffer};
+use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
-use ryo_language::{ByteSlice, Count, FileId, Flag, SourcePath, TreeRead as _, finished, writer};
+use ryo_language::{
+    ByteSlice, Count, FileId, Flag, Lookup as _, Missing, NameText, ReportText, Rows, SourcePath,
+    TargetReach, TextId, WrittenTarget, finished, writer,
+};
 
-/// Scenarios exercising `WalkedTargetsService`.
-#[derive(Clone, Copy)]
-enum Scenario {
-    /// `@import "a.css";` yields one import token and marks its string as an import specifier.
-    ImportSpecifier,
-    /// `url()` inside `@namespace` is excluded from references, while a declaration `url()` is kept.
-    NamespaceVsReference,
-}
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// Case input type.
-type Input = Scenario;
-/// Case value type.
+/// Paths relative to src/styles/main.css.
+type Input = (&'static str, &'static str);
 type Value = bool;
-/// Infallible unit test.
 type Failure = ();
 
-/// Unit test cases for `walked_targets`.
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
-        name: CaseName("import_marks_first_string_as_specifier"),
+        name: CaseName("relative_path_with_query"),
         word: Word::Succeeds,
-        input: || Scenario::ImportSpecifier,
+        input: || ("../logo.png?v=1", "src/logo.png?v=1"),
         expect: Expect::Value(true),
     },
     Case {
-        name: CaseName("namespace_url_is_excluded_and_property_url_is_reference"),
+        name: CaseName("external_path"),
         word: Word::Succeeds,
-        input: || Scenario::NamespaceVsReference,
+        input: || {
+            (
+                "https://example.com/style.css",
+                "https://example.com/style.css",
+            )
+        },
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("fragment"),
+        word: Word::Succeeds,
+        input: || ("#badge", "src/styles/main.css#badge"),
         expect: Expect::Value(true),
     },
 ];
 
-/// Runs one `walked_targets` scenario through the cssparser adapter.
-fn subject(scenario: Input) -> Value {
-    let adapter = crate::fixtures::contracts::syntax();
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-        crate::fixtures::contract::QuietKit,
-    ));
-    let mut scratch = CssScratch::default();
-    match scenario {
-        Scenario::ImportSpecifier => {
-            let source = b"@import \"a.css\";";
-            let mut sink = writer(&mut tree, Count::from(64_usize));
-            adapter.read(
-                SyntaxSource(source),
-                SourcePath::from("site.css"),
-                &mut scratch,
-                &mut sink,
-            );
-            let built = finished(&mut sink);
-            let syntax = Syntax {
-                table: built,
-                text: ByteSlice::from(source.as_slice()),
-                file: FileId::from(0_u32),
-                decodings: &scratch.decodings,
-            };
-            let has_import = built
-                .ids_of_kind(kind_bits(Kind::Node(Node::AtRule)))
-                .iter()
-                .any(|&at| WalkedTargetsService.import_token(&syntax, at).is_some());
-            let mut has_specifier = false;
-            WalkedTargetsService
-                .writer(&crate::fixtures::contract::QuietKit)
-                .string_owners(&syntax, |at, rule, _| {
-                    has_specifier |=
-                        WalkedTargetsService.specifier(&syntax, at, rule) == Flag::Raised;
-                });
-            has_import && has_specifier
-        }
-        Scenario::NamespaceVsReference => {
-            let source = b"@namespace url(http://example.com);\na { background: url(bg.png), url(\"overlay.png\"); }";
-            let mut sink = writer(&mut tree, Count::from(64_usize));
-            adapter.read(
-                SyntaxSource(source),
-                SourcePath::from("site.css"),
-                &mut scratch,
-                &mut sink,
-            );
-            let built = finished(&mut sink);
-            let syntax = Syntax {
-                table: built,
-                text: ByteSlice::from(source.as_slice()),
-                file: FileId::from(0_u32),
-                decodings: &scratch.decodings,
-            };
-            let mut refs = Vec::new();
-            WalkedTargetsService
-                .writer(&crate::fixtures::contract::QuietKit)
-                .urls(&syntax, |at, target| {
-                    if WalkedTargetsService.reference(&syntax, at).is_some() {
-                        refs.push(<&str>::from(target));
-                    }
-                });
-            refs == ["bg.png", "overlay.png"]
+/// Collect complete rows, rejecting partial answers.
+struct Captured<R>(Vec<R>);
+
+impl<R> Rows<R> for Captured<R> {
+    fn write(&mut self, row: R) {
+        self.0.push(row);
+    }
+    fn partial(&mut self, report: ReportText<'_>, _missing: Missing) {
+        panic!("unexpected partial result: {report:?}")
+    }
+    fn partial_at(&mut self, file: FileId, report: ReportText<'_>, _missing: Missing) {
+        panic!("unexpected partial result for {file:?}: {report:?}")
+    }
+}
+
+/// Independent counters expose both classifier calls and completed batch measurements.
+#[derive(Default)]
+struct Calls {
+    classified: AtomicUsize,
+    imports: AtomicUsize,
+    strings: AtomicUsize,
+    references: AtomicUsize,
+}
+
+#[derive(Clone, Default)]
+struct Probe(Arc<Calls>);
+
+impl Probe {
+    fn classifications(&self) -> usize {
+        self.0.classified.load(Ordering::Relaxed)
+    }
+    fn imports(&self) -> usize {
+        self.0.imports.load(Ordering::Relaxed)
+    }
+    fn strings(&self) -> usize {
+        self.0.strings.load(Ordering::Relaxed)
+    }
+    fn references(&self) -> usize {
+        self.0.references.load(Ordering::Relaxed)
+    }
+}
+
+impl ryo_language::Instruments for Probe {
+    type Start = ryo_language::PointName;
+    fn enter(&self, point: Self::Start) -> Self::Start {
+        point
+    }
+    fn leave(&self, start: Self::Start, _counts: &[ryo_language::MeasurementCount]) {
+        for (name, count) in [
+            (
+                "ryo_css::domain::walked_targets::service::TargetWriter.static_import_rows",
+                &self.0.imports,
+            ),
+            (
+                "ryo_css::domain::walked_targets::service::TargetWriter.string_literal_rows",
+                &self.0.strings,
+            ),
+            (
+                "ryo_css::domain::walked_targets::service::TargetWriter.reference_rows",
+                &self.0.references,
+            ),
+        ] {
+            if start == ryo_language::PointName::from(name) {
+                let _previous = count.fetch_add(1, Ordering::Relaxed);
+            }
         }
     }
+    fn outcome(&self, _point: Self::Start, _outcome: ryo_language::OutcomeName) {}
+}
+
+impl ryo_language::Targets for Probe {
+    fn reach_of(&self, written: WrittenTarget<'_>) -> TargetReach {
+        let _previous = self.0.classified.fetch_add(1, Ordering::Relaxed);
+        ryo_language::TargetsService.reach_of(written)
+    }
+    fn resolve_target(
+        &self,
+        located: SourcePath<'_>,
+        written: WrittenTarget<'_>,
+    ) -> ryo_language::ResolvedTarget {
+        ryo_language::TargetsService.resolve_target(located, written)
+    }
+}
+
+/// Check classification and real typed rows independently of the parser's own instruments.
+fn check(service: &impl WalkedTargetsServicePort<Probe>, probe: &Probe) {
+    let mut out = TextBuffer::default();
+    assert_ne!(probe.classifications(), 1);
+    service.resolve_target_into(
+        SourcePath::from("src/styles/main.css"),
+        NameText::from("../logo.png?v=1"),
+        &mut out,
+        &mut TextBuffer::default(),
+        &mut Vec::new(),
+    );
+    assert_eq!(probe.classifications(), 1);
+    assert_eq!(out.0, "src/logo.png?v=1");
+
+    let storage = Probe::default();
+    let view = crate::factory::build_view(storage.clone());
+    let targets = crate::factory::build_targets(storage.clone(), view.clone());
+    let adapter = crate::factory::build_syntax(storage.clone(), view, targets);
+    let mut tree =
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(storage.clone()));
+    let mut scratch = CssScratch::default();
+    let source = br#"@import "a.css"; @namespace url(http://example.com);
+        a { background: url(bg.png), url("overlay.png"); }"#;
+    let mut sink = writer(&mut tree, Count::from(64_usize));
+    adapter.read(
+        SyntaxSource(source),
+        SourcePath::from("site.css"),
+        &mut scratch,
+        &mut sink,
+    );
+    let syntax = Syntax {
+        table: finished(&mut sink),
+        text: ByteSlice::from(source.as_slice()),
+        file: FileId::from(0_u32),
+        decodings: &scratch.decodings,
+    };
+    let mut words = ryo_language::Dictionaries::layer(
+        &ryo_language::DictionaryFactory::new(storage),
+        &ryo_language::FrozenDictionary::default(),
+    );
+    let mut imports = Captured(Vec::new());
+    let mut strings = Captured(Vec::new());
+    let mut refs = Captured(Vec::new());
+    assert_ne!(probe.imports(), 1);
+    service.static_import_rows(syntax, &mut words, &mut imports);
+    assert_eq!(probe.imports(), 1);
+    assert_ne!(probe.strings(), 1);
+    service.string_literal_rows(syntax, &mut words, &mut strings);
+    assert_eq!(probe.strings(), 1);
+    assert_ne!(probe.references(), 1);
+    service.reference_rows(syntax, &mut words, &mut refs);
+    assert_eq!(probe.references(), 1);
+
+    let lookup = ryo_language::share(&words);
+    let name =
+        |symbol: ryo_language::Symbol| <&[u8]>::from(lookup.text(TextId::from(u32::from(symbol))));
+    let [import] = imports.0.as_slice() else {
+        panic!("expected one import")
+    };
+    assert_eq!(name(import.target), b"a.css");
+    let [specifier, overlay] = strings.0.as_slice() else {
+        panic!("expected two string literals")
+    };
+    assert_eq!(specifier.import, Flag::Raised);
+    assert_eq!(specifier.owner, import.occurrence);
+    assert_eq!(name(specifier.value), b"a.css");
+    assert_eq!(overlay.import, Flag::Lowered);
+    assert_eq!(name(overlay.value), b"overlay.png");
+    let names: Vec<_> = refs.0.iter().map(|row| name(row.target)).collect();
+    assert_eq!(names, [b"bg.png".as_slice(), b"overlay.png".as_slice()]);
+}
+
+fn subject(service: &impl WalkedTargetsServicePort<QuietKit>, input: Input) -> Value {
+    let mut out = TextBuffer::default();
+    service.resolve_target_into(
+        SourcePath::from("src/styles/main.css"),
+        NameText::from(input.0),
+        &mut out,
+        &mut TextBuffer::default(),
+        &mut Vec::new(),
+    );
+    out.0 == input.1
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let probe = Probe::default();
+    let view = crate::domain::file_view::factory::new(probe.clone(), ryo_language::CellsService);
+    check(
+        &super::factory::new(
+            Probe::clone(&probe),
+            view,
+            probe.clone(),
+            ryo_language::TermsService,
+        ),
+        &probe,
+    );
+    let plain_view = crate::factory::build_view(QuietKit);
+    let standard = crate::factory::build_targets(QuietKit, plain_view.clone());
+    let observed = super::factory::new(
+        QuietKit,
+        plain_view,
+        probe.clone(),
+        ryo_language::TermsService,
+    );
+    run(CASES, Word::Succeeds, |input| Ok(subject(&standard, input)));
+    run(CASES, Word::Succeeds, |input| Ok(subject(&observed, input)));
+    assert_eq!(probe.classifications(), 1 + CASES.len());
+}
+
+#[test]
+fn measured_reference_rows() {
+    let point = ryo_replay::PointProbe::new(
+        "ryo_css::domain::walked_targets::service::TargetWriter.reference_rows",
+    );
+    let reader = crate::fixtures::reading::new(point.worker(), point.storage());
+    let summary = point
+        .verify_once(|| {
+            reader.read_at::<ryo_language::Reference>("site.css", b"a{background:url(bg.png)}")
+        })
+        .expect("one reference batch");
+    assert_eq!(summary.row_count, 1);
 }

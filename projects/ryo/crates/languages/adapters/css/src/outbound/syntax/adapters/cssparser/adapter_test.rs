@@ -266,13 +266,22 @@ fn check_source_reader() {
     let parser = PrefixLog::default();
     let reader = PrefixLog::default();
     let source = ".café { color: red; }";
-    let plain = super::factory::new(parser.clone(), ryo_language::TreesService);
+    let view = crate::factory::build_view(parser.clone());
+    let targets = crate::factory::build_targets(parser.clone(), view.clone());
+    let plain = super::factory::new(
+        parser.clone(),
+        ryo_language::TreesService,
+        view.clone(),
+        targets.clone(),
+    );
     let expected = elements_of(parser.clone(), &plain, source);
     assert_eq!(parser.0.load(Ordering::Relaxed), 0);
 
     let measured = super::factory::new(
         parser.clone(),
         ryo_language::SourceTextService::owned(reader.clone()),
+        view,
+        targets,
     );
     let actual = elements_of(parser.clone(), &measured, source);
     assert_eq!(actual, expected);

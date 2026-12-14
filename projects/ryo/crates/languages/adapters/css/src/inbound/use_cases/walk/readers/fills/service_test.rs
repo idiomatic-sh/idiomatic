@@ -57,7 +57,9 @@ fn subject(input: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    let readers = crate::factory::build_readers(QuietKit);
+    let view = crate::factory::build_view(QuietKit);
+    let targets = crate::factory::build_targets(QuietKit, view.clone());
+    let readers = crate::factory::build_readers(QuietKit, view, targets);
     check(&super::factory::new(QuietKit, readers));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
