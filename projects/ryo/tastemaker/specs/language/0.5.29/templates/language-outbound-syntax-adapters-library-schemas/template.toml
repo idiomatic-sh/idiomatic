@@ -5,14 +5,16 @@ content = '''
 //! Map parser vocabulary to provider vocabulary.
 
 use super::types::Piece;
+use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 
 pub(super) struct PieceSchema(pub Piece);
 
 impl From<PieceSchema> for Kind {
     fn from(schema: PieceSchema) -> Self {
+        compile_error!("TM: complete the mapping for each parser event, including recovery events");
         match schema.0 {
-            _ => compile_error!("TM: map each parser event to its provider kind, including recovery events"),
+            Piece::File => Self::Node(Node::SourceFile),
         }
     }
 }
