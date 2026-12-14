@@ -5,7 +5,7 @@ use crate::domain::grammar::types::{Concrete, Index};
 use crate::domain::pieces::types::AstPieces;
 
 /// Operations for extracting `go/ast` declaration shapes from a concrete Go tree.
-pub(crate) trait Declarations {
+pub(crate) trait DeclarationsServicePort {
     /// Records the `FuncDecl`, `FuncType`, and results for a function or method declaration.
     fn function(&self, tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index);
     /// Records the `FuncLit`, `FuncType`, and results for a function literal.

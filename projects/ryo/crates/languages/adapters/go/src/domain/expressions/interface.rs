@@ -5,7 +5,7 @@ use crate::domain::grammar::types::{Concrete, Index};
 use crate::domain::pieces::types::AstPieces;
 
 /// Operations for extracting `go/ast` expression and type shapes from a concrete Go tree.
-pub(crate) trait Expressions {
+pub(crate) trait ExpressionsServicePort {
     /// Records union/tilde type terms.
     fn union(&self, tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index);
     /// Records generic type instantiation (`IndexExpr` / `IndexListExpr`).

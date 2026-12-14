@@ -1,11 +1,9 @@
 //! The `shapes` service's cases: the nodes of `go/ast` the library's nodes are, whole, with the nodes the other services of the domain find. Each row finds the nodes of a source's tree, in order.
 
-use super::interface::TreeShapes as _;
-use super::service::TreeShapesService;
+use super::interface::TreeShapesServicePort as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::pieces::interface::ArrangePieces as _;
-use crate::domain::pieces::interface::Pieces as _;
-use crate::domain::pieces::service::PiecesService;
+use crate::domain::pieces::interface::PieceOrderingServicePort as _;
+use crate::fixtures::contract::QuietKit;
 use crate::fixtures::found::found_by;
 
 /// A source.
@@ -307,10 +305,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(source: Input) -> Value {
     Box::leak(
         found_by(source, |tree, pieces| {
-            TreeShapesService::new(crate::fixtures::contract::QuietKit).find(tree, pieces);
-            PiecesService
-                .arranger(crate::fixtures::contract::QuietKit)
-                .arrange(pieces);
+            let grammar = crate::domain::grammar::factory::new(QuietKit);
+            let writer = crate::domain::pieces::factory::new(QuietKit, grammar.clone());
+            crate::factory::tree_shapes(QuietKit, grammar, writer.clone()).find_into(
+                tree,
+                pieces,
+                &mut Vec::new(),
+            );
+            writer.arrange(pieces);
         })
         .into_boxed_str(),
     )

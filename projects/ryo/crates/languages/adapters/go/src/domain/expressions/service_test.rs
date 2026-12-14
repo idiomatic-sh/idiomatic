@@ -1,12 +1,11 @@
 //! The `expressions` service's cases: the nodes `go/ast` makes of a union, an instantiation, a call, a conversion, a unary expression, an interface, a field and a composite literal. Each row runs the service over the nodes of a source's tree and says the nodes it finds, in order.
 
-use super::interface::Expressions as _;
-use super::service::ExpressionsService;
+use super::interface::ExpressionsServicePort as _;
 use super::types::Conversion;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::grammar::interface::Grammar as _;
-use crate::domain::grammar::service::GrammarService;
+use crate::domain::grammar::interface::GrammarServicePort as _;
 use crate::domain::grammar::types::{GrammarForm, Index};
+use crate::fixtures::contract::QuietKit;
 use crate::fixtures::found::found_by;
 
 /// A source.
@@ -89,9 +88,20 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(source: Input) -> Value {
     Box::leak(
         found_by(source, |tree, pieces| {
-            let expressions = ExpressionsService::new(&crate::fixtures::contract::QuietKit);
+            let grammar = crate::domain::grammar::factory::new(QuietKit);
+            let writer = crate::domain::pieces::factory::new(QuietKit, grammar.clone());
+            let expressions = super::factory::new(
+                QuietKit,
+                grammar.clone(),
+                writer.clone(),
+                crate::domain::declarations::factory::new(
+                    QuietKit,
+                    grammar.clone(),
+                    writer.clone(),
+                ),
+            );
             for at in (0..tree.nodes.len()).map(|n| Index(u32::try_from(n).unwrap_or(u32::MAX))) {
-                let kind = GrammarService.form(tree, at);
+                let kind = grammar.form(tree, at);
                 if kind == GrammarForm::Union {
                     expressions.union(tree, pieces, at);
                 } else if kind == GrammarForm::GenericType {

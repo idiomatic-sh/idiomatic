@@ -1,13 +1,15 @@
 //! The `grammar` service's cases: moving about the library's tree held as plain data, and where `go/ast` ends a node.
 
-use super::interface::Grammar as _;
-use super::service::GrammarService;
+use super::interface::GrammarAssemblyServicePort as _;
+use super::interface::GrammarServicePort as _;
+use super::interface::GrammarSpanServicePort as _;
 use super::types::{
     ByteIndex, Concrete, GoText, GrammarForm, Index, Naming, NodeLink, NodePresence, Raw, Role,
 };
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
+use crate::fixtures::contract::QuietKit;
 
 /// What a row asks of the small tree below.
 #[derive(Clone, Copy, Debug)]
@@ -212,6 +214,7 @@ fn tree() -> Concrete<'static> {
 
 fn answer(question: Input) -> String {
     let tree = tree();
+    let grammar = super::factory::new(QuietKit);
     let places = |found: Vec<Index>| {
         found
             .into_iter()
@@ -221,52 +224,51 @@ fn answer(question: Input) -> String {
     };
     match question {
         Question::Assemble => {
-            use super::interface::AssembleGrammar as _;
             let mut scratch = tree.nodes.clone();
-            let assembler = GrammarService.assembler(&crate::fixtures::contract::QuietKit);
-            let rebuilt = assembler.assemble(tree.text, &mut scratch, |index| {
-                let raw = *tree.nodes.get(usize::try_from(index.0).ok()?)?;
-                Some(Raw {
+            let rebuilt = grammar.assemble(
+                tree.text,
+                &mut scratch,
+                tree.nodes.iter().copied().map(|raw| Raw {
                     first: None,
                     last: None,
                     previous: None,
                     next: None,
                     ..raw
-                })
-            });
+                }),
+            );
             assert_eq!(rebuilt, tree);
             rebuilt.nodes.len().to_string()
         }
         Question::Children => format!(
             "{} | {}",
-            places(GrammarService.children(&tree, Index(1)).collect()),
-            places(GrammarService.children_back(&tree, Index(1)).collect())
+            places(grammar.children(&tree, Index(1)).collect()),
+            places(grammar.children_back(&tree, Index(1)).collect())
         ),
         Question::Counts => format!(
             "{} children, {} named children, {} without comments",
-            usize::from(GrammarService.child_count(&tree, Index(1))),
-            usize::from(GrammarService.named_count(&tree, Index(1))),
-            GrammarService.named(&tree, Index(1)).count()
+            usize::from(grammar.child_count(&tree, Index(1))),
+            usize::from(grammar.named_count(&tree, Index(1))),
+            grammar.named(&tree, Index(1)).count()
         ),
         Question::Parts => format!(
             "type at {}, lbrace at {}",
-            GrammarService
+            grammar
                 .field(&tree, Index(1), Role::Type)
                 .map_or(0, |each| each.0),
-            GrammarService
+            grammar
                 .spelled(&tree, Index(1), Token::Lbrace)
                 .map_or(0, |each| each.0)
         ),
-        Question::Parent => format!("{:?}", GrammarService.parent_form(&tree, Index(2))),
-        Question::Ending(at) => GrammarService
+        Question::Parent => format!("{:?}", grammar.parent_form(&tree, Index(2))),
+        Question::Ending(at) => grammar
             .ending(&tree, Index(u32::try_from(at).unwrap_or(u32::MAX)))
             .0
             .to_string(),
-        Question::NextToken(at) => GrammarService
+        Question::NextToken(at) => grammar
             .next_token(&tree, Index(u32::try_from(at).unwrap_or(u32::MAX)))
             .0
             .to_string(),
-        Question::Label(at) => GrammarService
+        Question::Label(at) => grammar
             .empty_label(&tree, Index(u32::try_from(at).unwrap_or(u32::MAX)))
             .map_or_else(|| "none".to_owned(), |each| each.0.to_string()),
     }

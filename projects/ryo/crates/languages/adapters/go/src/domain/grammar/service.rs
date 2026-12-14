@@ -1,16 +1,28 @@
-//! Implementation of `Grammar`: navigation over the parser library's concrete Go tree.
+//! Implementation of `GrammarServicePort`: navigation over the parser library's concrete Go tree.
 
 use ryo_language::Count;
 
-use super::interface::Grammar;
+use super::interface::GrammarServicePort;
+use super::interface::GrammarSpanServicePort;
 use super::types::{
     ByteIndex, Concrete, GoText, GrammarForm, Index, Naming, NodeLink, NodePresence, Raw, Role,
 };
 use crate::domain::tokens::types::Token;
+use ryo_language::Instruments;
 
-/// Stateless service implementing `Grammar`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct GrammarService;
+/// Navigate and assemble concrete Go trees.
+#[derive(Clone, Debug)]
+pub(super) struct GrammarService<I> {
+    /// Worker measurement handle.
+    instruments: I,
+}
+
+impl<I: Instruments> GrammarService<I> {
+    /// Retain the worker's collaborators and measurement handle.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
 /// Fallback empty node returned if an out-of-range index is ever queried.
 const EMPTY: Raw = Raw {
@@ -32,15 +44,7 @@ const fn index_of(link: NodeLink) -> Index {
     Index(link.0.get() - 1_u32)
 }
 
-impl Grammar for GrammarService {
-    type Assembler<'i, I: ryo_language::Instruments + 'i> = super::types::GrammarAssembler<'i, I>;
-    fn assembler<'i, I>(&self, instruments: &'i I) -> Self::Assembler<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::GrammarAssembler { instruments }
-    }
-
+impl<I: Instruments> GrammarServicePort for GrammarService<I> {
     fn raw(&self, tree: &Concrete<'_>, at: Index) -> Raw {
         let place = usize::try_from(at.0).unwrap_or(usize::MAX);
         tree.nodes
@@ -53,10 +57,6 @@ impl Grammar for GrammarService {
         self.raw(tree, at).form
     }
 
-    fn start(&self, tree: &Concrete<'_>, at: Index) -> ByteIndex {
-        self.raw(tree, at).start
-    }
-
     fn stop(&self, tree: &Concrete<'_>, at: Index) -> ByteIndex {
         self.raw(tree, at).end
     }
@@ -67,24 +67,28 @@ impl Grammar for GrammarService {
             .map(|each| self.form(tree, index_of(each)))
     }
 
-    fn children<'a>(&self, tree: &'a Concrete<'_>, at: Index) -> impl Iterator<Item = Index> + 'a {
+    fn children<'a>(
+        &'a self,
+        tree: &'a Concrete<'_>,
+        at: Index,
+    ) -> impl Iterator<Item = Index> + 'a {
         let mut next = self.raw(tree, at).first.map(index_of);
         std::iter::from_fn(move || {
             let current = next?;
-            next = GrammarService.raw(tree, current).next.map(index_of);
+            next = self.raw(tree, current).next.map(index_of);
             Some(current)
         })
     }
 
     fn children_back<'a>(
-        &self,
+        &'a self,
         tree: &'a Concrete<'_>,
         at: Index,
     ) -> impl Iterator<Item = Index> + 'a {
         let mut next = self.raw(tree, at).last.map(index_of);
         std::iter::from_fn(move || {
             let current = next?;
-            next = GrammarService.raw(tree, current).previous.map(index_of);
+            next = self.raw(tree, current).previous.map(index_of);
             Some(current)
         })
     }
@@ -101,9 +105,9 @@ impl Grammar for GrammarService {
         )
     }
 
-    fn named<'a>(&self, tree: &'a Concrete<'_>, at: Index) -> impl Iterator<Item = Index> + 'a {
+    fn named<'a>(&'a self, tree: &'a Concrete<'_>, at: Index) -> impl Iterator<Item = Index> + 'a {
         self.children(tree, at).filter(move |each| {
-            let node = GrammarService.raw(tree, *each);
+            let node = self.raw(tree, *each);
             node.naming == Naming::Named && node.form != GrammarForm::Comment
         })
     }
@@ -143,25 +147,6 @@ impl Grammar for GrammarService {
             .then(|| self.next_token(tree, at))
     }
 
-    fn ending(&self, tree: &Concrete<'_>, at: Index) -> ByteIndex {
-        if let Some(label) = self.empty_label(tree, at) {
-            return label;
-        }
-        let listing = self.form(tree, at) == GrammarForm::StatementList;
-        for child in self.children_back(tree, at) {
-            let inner = self.form(tree, child);
-            if inner == GrammarForm::Comment {
-                continue;
-            }
-            return if listing || inner == GrammarForm::StatementList {
-                self.ending(tree, child)
-            } else {
-                self.stop(tree, at)
-            };
-        }
-        self.stop(tree, at)
-    }
-
     fn written<'a>(&self, tree: &Concrete<'a>, at: Index) -> GoText<'a> {
         let from = usize::try_from(self.start(tree, at).0).unwrap_or(usize::MAX);
         let to = usize::try_from(self.stop(tree, at).0).unwrap_or(usize::MAX);
@@ -174,15 +159,14 @@ fn linked_node(nodes: &mut [Raw], link: NodeLink) -> Option<&mut Raw> {
     nodes.get_mut(usize::try_from(index_of(link).0).unwrap_or(usize::MAX))
 }
 
-impl<I: ryo_language::Instruments> super::interface::AssembleGrammar
-    for super::types::GrammarAssembler<'_, I>
-{
+impl<I: Instruments> super::interface::GrammarAssemblyServicePort for GrammarService<I> {
     fn assemble<'t>(
         &self,
         text: GoText<'t>,
         nodes: &mut Vec<Raw>,
-        mut next: impl FnMut(Index) -> Option<Raw>,
+        records: impl Iterator<Item = Raw>,
     ) -> Concrete<'t> {
+        // Preserve the published replay point for this file-wide pass.
         let mark = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -191,11 +175,8 @@ impl<I: ryo_language::Instruments> super::interface::AssembleGrammar
                 stringify!(GrammarAssembler.assemble)
             )));
         nodes.clear();
-        loop {
+        for mut raw in records {
             let at = Index(u32::try_from(nodes.len()).unwrap_or(u32::MAX));
-            let Some(mut raw) = next(at) else {
-                break;
-            };
             let link = std::num::NonZeroU32::new(at.0.saturating_add(1_u32)).map(NodeLink);
             if let Some(parent) = raw.parent.and_then(|each| linked_node(nodes, each)) {
                 raw.previous = parent.last;
@@ -215,5 +196,30 @@ impl<I: ryo_language::Instruments> super::interface::AssembleGrammar
         };
         self.instruments.leave(mark, &[]);
         tree
+    }
+}
+
+impl<I: Instruments> GrammarSpanServicePort for GrammarService<I> {
+    fn start(&self, tree: &Concrete<'_>, at: Index) -> ByteIndex {
+        self.raw(tree, at).start
+    }
+
+    fn ending(&self, tree: &Concrete<'_>, at: Index) -> ByteIndex {
+        if let Some(label) = self.empty_label(tree, at) {
+            return label;
+        }
+        let listing = self.form(tree, at) == GrammarForm::StatementList;
+        for child in self.children_back(tree, at) {
+            let inner = self.form(tree, child);
+            if inner == GrammarForm::Comment {
+                continue;
+            }
+            return if listing || inner == GrammarForm::StatementList {
+                self.ending(tree, child)
+            } else {
+                self.stop(tree, at)
+            };
+        }
+        self.stop(tree, at)
     }
 }

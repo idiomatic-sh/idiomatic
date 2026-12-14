@@ -11,19 +11,18 @@ use ryo_language::{ByteSlice, Count, FileTreeWriter, NameText, Offset, Trees};
 use tree_sitter::{Node as Library, Parser};
 
 use crate::domain::extras::types::Extra;
-use crate::domain::grammar::interface::{AssembleGrammar as _, Grammar as _};
-use crate::domain::grammar::service::GrammarService;
+use crate::domain::grammar::interface::GrammarAssemblyServicePort;
 use crate::domain::grammar::types::{
     ByteIndex, GoText, GrammarForm, Index, Naming, NodeLink, NodePresence, Raw,
 };
 use crate::domain::modfile::types::GoTreeWriter;
 use crate::domain::nodes::types::Node;
-use crate::domain::pieces::interface::ArrangePieces;
+use crate::domain::pieces::interface::PieceOrderingServicePort;
 use crate::domain::pieces::types::AstPieces;
 use crate::domain::syntax::interface::Output;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use crate::domain::tree_shapes::interface::TreeShapes;
+use crate::domain::tree_shapes::interface::TreeShapesServicePort;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 
@@ -36,23 +35,26 @@ use super::types::{Base, Misreading, Report, Said, TreeSitterScratch, WriteCurso
 
 /// The `tree_sitter_go` syntax adapter.
 #[derive(Debug)]
-pub(super) struct SyntaxTreeSitterGoAdapter<I, T, S, A> {
+pub(super) struct SyntaxTreeSitterGoAdapter<I, T, G, S, A> {
     /// The instrument kit supplied by the language composition root.
     instruments: I,
     /// Reads the valid UTF-8 prefix of the file.
     source: T,
+    /// Links the parser records in source order.
+    grammar: G,
     /// Concrete-to-Go syntax discovery.
     shapes: S,
     /// Final nesting order of the completed file.
     order: A,
 }
 
-impl<I, T, S, A> SyntaxTreeSitterGoAdapter<I, T, S, A> {
+impl<I, T, G, S, A> SyntaxTreeSitterGoAdapter<I, T, G, S, A> {
     /// Bind the parser inputs selected by the provider.
-    pub(super) const fn new(instruments: I, source: T, shapes: S, order: A) -> Self {
+    pub(super) const fn new(instruments: I, source: T, grammar: G, shapes: S, order: A) -> Self {
         Self {
             instruments,
             source,
+            grammar,
             shapes,
             order,
         }
@@ -123,11 +125,12 @@ fn records<'a>(
     tree: &'a tree_sitter::Tree,
     open: &'a mut Vec<Index>,
     reports: &'a mut Vec<Report>,
-) -> impl FnMut(Index) -> Option<Raw> + 'a {
+) -> impl Iterator<Item = Raw> + 'a {
     open.clear();
     let mut cursor = tree.walk();
     let mut complete = false;
-    move |at| {
+    let mut at = Index(0);
+    std::iter::from_fn(move || {
         if complete {
             return None;
         }
@@ -166,8 +169,9 @@ fn records<'a>(
                 }
             }
         }
+        at = Index(at.0.saturating_add(1));
         Some(record)
-    }
+    })
 }
 
 /// The library's tree of a file as plain data in the words of Go, and what the library says of it, in the order it meets the nodes.
@@ -179,9 +183,11 @@ pub(super) fn concrete<'t>(
 ) -> crate::domain::grammar::types::Concrete<'t> {
     let mut nodes = Vec::new();
     let mut open = Vec::new();
-    GrammarService
-        .assembler(&crate::fixtures::contract::QuietKit)
-        .assemble(text, &mut nodes, records(tree, &mut open, reports))
+    crate::domain::grammar::factory::new(crate::fixtures::contract::QuietKit).assemble(
+        text,
+        &mut nodes,
+        records(tree, &mut open, reports),
+    )
 }
 
 /// Writes the text between two tokens: white space, or text the library could not read, as the tokens it is made of.
@@ -439,12 +445,13 @@ impl ryo_language::WalkScratch for TreeSitterScratch {
     }
 }
 
-impl<I, T, S, A> SyntaxOutboundPort for SyntaxTreeSitterGoAdapter<I, T, S, A>
+impl<I, T, G, S, A> SyntaxOutboundPort for SyntaxTreeSitterGoAdapter<I, T, G, S, A>
 where
     I: ryo_language::Instruments,
     T: Trees + Send + Sync,
-    S: TreeShapes + Send + Sync,
-    A: ArrangePieces + Send + Sync,
+    G: GrammarAssemblyServicePort + Send + Sync,
+    S: TreeShapesServicePort + Send + Sync,
+    A: PieceOrderingServicePort + Send + Sync,
 {
     type Scratch = TreeSitterScratch;
 
@@ -480,7 +487,7 @@ where
         if let Some(go_parser) = scratch.parser.as_mut()
             && let Some(tree) = go_parser.parse(content, None)
         {
-            let concrete = GrammarService.assembler(&self.instruments).assemble(
+            let concrete = self.grammar.assemble(
                 GoText(content),
                 &mut scratch.nodes,
                 records(&tree, &mut scratch.open_concrete, &mut scratch.reports),

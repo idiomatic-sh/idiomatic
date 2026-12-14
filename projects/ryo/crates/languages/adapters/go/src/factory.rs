@@ -1,7 +1,9 @@
 //! Link or register this provider with caller-supplied dependencies.
 
+use crate::domain::grammar::interface::GrammarServicePort;
 use crate::domain::links::types::Linked;
-use crate::domain::pieces::interface::Pieces as _;
+use crate::domain::pieces::interface::PiecesServicePort;
+use crate::domain::tree_shapes::interface::TreeShapesServicePort;
 use ryo_language::project::interface::ProjectUseCase;
 
 use crate::domain::file_view::interface::FileViewServicePort;
@@ -61,6 +63,9 @@ where
         ryo_language::CellsService.node_id(file, at)
     });
     let readers = relation_readers(&instruments, &tokens, names, views.clone());
+    let grammar = crate::domain::grammar::factory::new(instruments.clone());
+    let pieces = crate::domain::pieces::factory::new(instruments.clone(), grammar.clone());
+    let shapes = tree_shapes(instruments.clone(), grammar.clone(), pieces.clone());
     walk::factory::new(WalkPorts {
         fields: RolesService.classifier(instruments.clone()),
         language,
@@ -69,8 +74,9 @@ where
         syntax: crate::outbound::syntax::adapters::tree_sitter_go::factory::new(
             instruments.clone(),
             ryo_language::SourceTextService::owned(instruments.clone()),
-            crate::domain::tree_shapes::service::TreeShapesService::new(instruments.clone()),
-            crate::domain::pieces::service::PiecesService.arranger(instruments.clone()),
+            grammar,
+            shapes,
+            pieces,
         ),
         fills: fills::factory::new(instruments.clone(), readers),
         notes: WalkNotes {
@@ -79,6 +85,32 @@ where
         },
         instruments,
     })
+}
+
+/// Share the worker's grammar and piece writer across all syntax projections.
+pub(crate) fn tree_shapes(
+    instruments: impl Instruments,
+    grammar: impl GrammarServicePort + Clone + Send + Sync,
+    pieces: impl PiecesServicePort + Clone + Send + Sync,
+) -> impl TreeShapesServicePort + Send + Sync {
+    use crate::domain::{declarations, expressions, statements, tree_shapes};
+    let declarations =
+        declarations::factory::new(instruments.clone(), grammar.clone(), pieces.clone());
+    let expressions = expressions::factory::new(
+        instruments.clone(),
+        grammar.clone(),
+        pieces.clone(),
+        declarations.clone(),
+    );
+    let statements = statements::factory::new(instruments.clone(), grammar.clone(), pieces.clone());
+    tree_shapes::factory::new(
+        instruments,
+        grammar,
+        pieces,
+        declarations,
+        expressions,
+        statements,
+    )
 }
 
 /// Select the catalog readers once for this worker.

@@ -1,11 +1,10 @@
 //! The `declarations` service's cases: the nodes `go/ast` makes of a function, a function type, a list of parameters and a declaration. Each row runs the service over the nodes of a source's tree and says the nodes it finds, in order.
 
-use super::interface::Declarations as _;
-use super::service::DeclarationsService;
+use super::interface::DeclarationsServicePort as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::grammar::interface::Grammar as _;
-use crate::domain::grammar::service::GrammarService;
+use crate::domain::grammar::interface::GrammarServicePort as _;
 use crate::domain::grammar::types::{GrammarForm, Index};
+use crate::fixtures::contract::QuietKit;
 use crate::fixtures::found::found_by;
 
 /// A source.
@@ -88,9 +87,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(source: Input) -> Value {
     Box::leak(
         found_by(source, |tree, pieces| {
-            let declarations = DeclarationsService::new(&crate::fixtures::contract::QuietKit);
+            let grammar = crate::domain::grammar::factory::new(QuietKit);
+            let writer = crate::domain::pieces::factory::new(QuietKit, grammar.clone());
+            let declarations = super::factory::new(QuietKit, grammar.clone(), writer);
             for at in (0..tree.nodes.len()).map(|n| Index(u32::try_from(n).unwrap_or(u32::MAX))) {
-                let kind = GrammarService.form(tree, at);
+                let kind = grammar.form(tree, at);
                 if matches!(kind, GrammarForm::Function | GrammarForm::Method) {
                     declarations.function(tree, pieces, at);
                 } else if kind == GrammarForm::Closure {

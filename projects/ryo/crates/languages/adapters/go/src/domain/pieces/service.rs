@@ -1,18 +1,33 @@
-//! Implementation of `Pieces`: recording and arranging `go/ast` nodes and `go/token` lexemes.
+//! Implementation of `PiecesServicePort`: recording and arranging `go/ast` nodes and `go/token` lexemes.
 
-use super::interface::Pieces;
+use super::interface::PiecesServicePort;
 use super::types::{AstPieces, Lexeme, PieceOrder, Placed};
-use crate::domain::grammar::interface::Grammar as _;
-use crate::domain::grammar::service::GrammarService;
+use crate::domain::grammar::interface::GrammarSpanServicePort;
 use crate::domain::grammar::types::{ByteIndex, Concrete, Index};
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
+use ryo_language::Instruments;
 
-/// Stateless service implementing `Pieces`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct PiecesService;
+/// Record syntax pieces and order each finished file.
+#[derive(Clone, Debug)]
+pub(super) struct PiecesService<I, G> {
+    /// Worker measurement handle.
+    instruments: I,
+    /// Source positions and syntax from the concrete Go tree.
+    grammar: G,
+}
 
-impl Pieces for PiecesService {
+impl<I: Instruments, G: GrammarSpanServicePort> PiecesService<I, G> {
+    /// Retain the worker's collaborators and measurement handle.
+    pub(super) const fn new(instruments: I, grammar: G) -> Self {
+        Self {
+            instruments,
+            grammar,
+        }
+    }
+}
+
+impl<I: Instruments, G: GrammarSpanServicePort> PiecesServicePort for PiecesService<I, G> {
     fn node(&self, pieces: &mut AstPieces, kind: Node, from: ByteIndex, to: ByteIndex) {
         let order = PieceOrder(u32::try_from(pieces.nodes.len()).unwrap_or(u32::MAX));
         pieces.nodes.push(Placed {
@@ -27,8 +42,8 @@ impl Pieces for PiecesService {
         self.node(
             pieces,
             kind,
-            GrammarService.start(tree, at),
-            GrammarService.ending(tree, at),
+            self.grammar.start(tree, at),
+            self.grammar.ending(tree, at),
         );
     }
 
@@ -38,19 +53,13 @@ impl Pieces for PiecesService {
             span: from..to,
         });
     }
-
-    type Arranger<I: ryo_language::Instruments> = super::types::PieceArranger<I>;
-    fn arranger<I>(&self, instruments: I) -> Self::Arranger<I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::PieceArranger { instruments }
-    }
 }
-impl<I: ryo_language::Instruments> super::interface::ArrangePieces
-    for super::types::PieceArranger<I>
+
+impl<I: Instruments, G: GrammarSpanServicePort> super::interface::PieceOrderingServicePort
+    for PiecesService<I, G>
 {
     fn arrange(&self, pieces: &mut AstPieces) {
+        // Preserve the published replay point for this file-wide pass.
         let mark = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(

@@ -5,7 +5,6 @@ use super::fixtures::walk::{
     Acceptance, acceptance, differs, parsed, pinned, refused_files, walked,
 };
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::pieces::interface::Pieces as _;
 use crate::domain::syntax::service::{kind_name, kind_of, kinds as syntax_kinds};
 use crate::fixtures::contract::{QuietKit, Walked};
 use crate::outbound::syntax::fixtures::contract::check;
@@ -73,6 +72,16 @@ enum Seen {
     Refused(&'static [&'static str]),
 }
 
+/// Bind the parser and the same projections as the provider worker.
+fn parser_with(
+    source: impl ryo_language::Trees + Send + Sync,
+) -> impl crate::outbound::syntax::interface::SyntaxOutboundPort {
+    let grammar = crate::domain::grammar::factory::new(QuietKit);
+    let pieces = crate::domain::pieces::factory::new(QuietKit, grammar.clone());
+    let shapes = crate::factory::tree_shapes(QuietKit, grammar.clone(), pieces.clone());
+    super::factory::new(QuietKit, source, grammar, shapes, pieces)
+}
+
 /// The file tree the adapter reads `bytes` into.
 fn tree_of(bytes: &[u8]) -> FileTree<QuietKit> {
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
@@ -81,13 +90,7 @@ fn tree_of(bytes: &[u8]) -> FileTree<QuietKit> {
         &mut tree,
         count_from_le_bytes(syntax_kinds().count().to_le_bytes()),
     );
-    super::factory::new(
-        QuietKit,
-        ryo_language::TreesService,
-        crate::domain::tree_shapes::service::TreeShapesService::new(QuietKit),
-        crate::domain::pieces::service::PiecesService.arranger(QuietKit),
-    )
-    .read(SyntaxSource(bytes), &mut scratch, &mut writer);
+    parser_with(ryo_language::TreesService).read(SyntaxSource(bytes), &mut scratch, &mut writer);
     let _built = finished(&mut writer);
     tree
 }
@@ -444,12 +447,7 @@ impl ryo_language::Instruments for PrefixLog {
 /// Run the same syntax contract with a separately observable source reader.
 fn check_source_reader() {
     let log = PrefixLog::default();
-    let measured = super::factory::new(
-        QuietKit,
-        ryo_language::SourceTextService::owned(log.clone()),
-        crate::domain::tree_shapes::service::TreeShapesService::new(QuietKit),
-        crate::domain::pieces::service::PiecesService.arranger(QuietKit),
-    );
+    let measured = parser_with(ryo_language::SourceTextService::owned(log.clone()));
     check(&measured);
     assert_eq!(
         log.0.load(Ordering::Relaxed),
@@ -460,12 +458,7 @@ fn check_source_reader() {
 #[test]
 fn succeeds() {
     check_source_reader();
-    check(&super::factory::new(
-        QuietKit,
-        ryo_language::TreesService,
-        crate::domain::tree_shapes::service::TreeShapesService::new(QuietKit),
-        crate::domain::pieces::service::PiecesService.arranger(QuietKit),
-    ));
+    check(&parser_with(ryo_language::TreesService));
     run(CASES, Word::Succeeds, subject);
 
     // The syntax tree must preserve the exact quoted bytes. Project facts decode
