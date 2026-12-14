@@ -262,7 +262,10 @@ impl<I: ryo_language::Instruments> LinksServicePort for LinksService<I> {
             found.analyzed.push(source);
             let roots = roots_for(listing, &directories_of_packages, FilePlace(file.as_ref()));
             for import in &note.imports {
-                match outcome(listing, &roots, FilePlace(file.as_ref()), import) {
+                let decision = outcome(listing, &roots, FilePlace(file.as_ref()), import);
+                #[cfg(test)]
+                found.outcomes.push(decision);
+                match decision {
                     ImportOutcome::File(target) if target != source => {
                         found.dependencies.push(Link {
                             source,
@@ -286,23 +289,5 @@ impl<I: ryo_language::Instruments> LinksServicePort for LinksService<I> {
         found.packages = packages;
         self.instruments.leave(start, &[]);
         found
-    }
-}
-
-#[cfg(test)]
-impl super::service_test::ImportObservation for ImportNote {
-    fn import_outcome(
-        &self,
-        files: &[FilePath],
-        packages: &[PackageLocation],
-        path: FilePlace<'_>,
-    ) -> ImportOutcome {
-        let directories = python_directories(files);
-        let listing = Listing {
-            files,
-            directories: &directories,
-        };
-        let roots = roots_for(listing, packages, path);
-        outcome(listing, &roots, path, self)
     }
 }

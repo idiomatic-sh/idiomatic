@@ -2,24 +2,15 @@
 //! directories before the others', and a namespace package or a module outside the repository is no file and no doubt.
 
 use super::interface::LinksServicePort;
-use super::types::{FilePlace, ImportOutcome};
+use super::types::ImportOutcome;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::fact_notes::types::{
     DottedPath, ImportForm, ImportNote, ImportSpelling, Level, Note,
 };
-use crate::domain::packages::types::{PackageLocation, PackageSet};
+use crate::domain::packages::types::{
+    Declared, ManifestPath, Naming, Package, PackageName, PackageSet,
+};
 use ryo_language::{FileId, FilePath, Offset};
-
-/// Observe the single-import decision before aggregation coalesces outside and namespace imports.
-pub(super) trait ImportObservation {
-    /// Resolve the written import in the same listing and search order as project linking.
-    fn import_outcome(
-        &self,
-        files: &[FilePath],
-        packages: &[PackageLocation],
-        path: FilePlace<'_>,
-    ) -> ImportOutcome;
-}
 
 /// The files of the repository the cases import in, in the order of their paths, and the directories of its packages.
 const FILES: &[&str] = &[
@@ -29,13 +20,26 @@ const FILES: &[&str] = &[
     "lib/pyproject.toml",
     "lib/src/m/__init__.py",
     "lib/src/m/n.py",
+    "lib/src/x.py",
     "ns/p.py",
     "pyproject.toml",
     "x.py",
 ];
 
-/// The directories of the packages: the root's and `lib`'s.
-const PACKAGES: &[&str] = &["", "lib"];
+/// A named package with no redirects or constraints.
+fn package(path: &str, name: &str) -> Package {
+    Package {
+        manifest: ManifestPath(path.into()),
+        declared: Declared {
+            name: Naming::Named(PackageName(name.into())),
+            members: Vec::new(),
+            excludes: Vec::new(),
+            requirements: Vec::new(),
+            sources: Vec::new(),
+            overrides: Vec::new(),
+        },
+    }
+}
 
 /// An import written in a file: the file, the form, the dots and the path.
 type Input = (&'static str, ImportForm, u32, &'static str);
@@ -85,6 +89,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         ))),
     },
     Case {
+        name: CaseName("the_importing_packages_src_precedes_another_packages_root"),
+        word: Word::Succeeds,
+        input: || ("lib/src/m/n.py", ImportForm::Module, 0, "x"),
+        expect: Expect::Value(ImportOutcome::File(ryo_language::file_id_from_le_bytes(
+            (6_u32).to_le_bytes(),
+        ))),
+    },
+    Case {
         name: CaseName("a_relative_import_starts_from_the_file_s_package"),
         word: Word::Succeeds,
         input: || ("lib/src/m/n.py", ImportForm::Name, 1, "thing"),
@@ -109,7 +121,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || ("x.py", ImportForm::Everything, 0, "ns.p"),
         expect: Expect::Value(ImportOutcome::File(ryo_language::file_id_from_le_bytes(
-            (6_u32).to_le_bytes(),
+            (7_u32).to_le_bytes(),
         ))),
     },
     Case {
@@ -131,19 +143,33 @@ fn subject((path, form, level, dotted): Input) -> Value {
         .iter()
         .map(|each| FilePath::from((*each).to_owned()))
         .collect();
-    let packages: Vec<PackageLocation> = PACKAGES
-        .iter()
-        .map(|each| PackageLocation((*each).into()))
-        .collect();
-    ImportNote {
-        form,
-        level: Level(level),
-        path: DottedPath(dotted.into()),
-        start: Offset::from(0),
-        end: Offset::from(1),
-        text: ImportSpelling(dotted.into()),
-    }
-    .import_outcome(&files, &packages, FilePlace(path))
+    let packages = PackageSet {
+        packages: vec![
+            package("lib/pyproject.toml", "lib"),
+            package("pyproject.toml", "app"),
+        ],
+        refused: Vec::new(),
+    };
+    let source = FILES
+        .binary_search(&path)
+        .expect("fixture lists the importing file");
+    let mut notes = vec![None; files.len()];
+    notes[source] = Some(Note {
+        imports: vec![ImportNote {
+            form,
+            level: Level(level),
+            path: DottedPath(dotted.into()),
+            start: Offset::from(0),
+            end: Offset::from(1),
+            text: ImportSpelling(dotted.into()),
+        }],
+    });
+    let service = super::factory::new(crate::fixtures::contract::QuietKit);
+    let linked = service.linked(&files, &notes, packages);
+    let [decision] = linked.outcomes.as_slice() else {
+        panic!("expected one decision for the single import");
+    };
+    *decision
 }
 
 #[test]
@@ -195,6 +221,10 @@ fn check(service: &impl LinksServicePort) {
         None,
     ];
     let expected = Linked {
+        outcomes: vec![
+            ImportOutcome::File(FileId::from(1)),
+            ImportOutcome::Unresolved,
+        ],
         analyzed: vec![FileId::from(0)],
         dependencies: vec![Link {
             source: FileId::from(0),

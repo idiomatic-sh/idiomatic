@@ -37,6 +37,9 @@ pub(crate) struct UnlinkedImport {
 /// What linking the files of a repository came to, with the packages the manifests declared.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Linked {
+    /// Decisions before aggregation, including namespace and external imports that emit no row.
+    #[cfg(test)]
+    pub outcomes: Vec<ImportOutcome>,
     /// Host-scoped imported-root membership, independent of successful dependency linking.
     pub namespace_memberships: crate::domain::project_namespace::types::NamespaceMemberships,
     /// Requested metadata diagnostics, independent of dependency projection.

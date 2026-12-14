@@ -204,6 +204,14 @@ pub(in super::super) fn python_files_examined_for_links() -> String {
         },
     );
     let ordinary = check_links(&contract, &request);
+    let packages_only = ProjectRequest {
+        wanted: &[Relation::FilePackage],
+        ..request
+    };
+    let skipped = observed
+        .resolve(&packages_only)
+        .expect("file placement should succeed");
+    assert_eq!(skipped.derived.analyzed, []);
     assert_eq!(calls.load(Ordering::Relaxed), 0);
     assert_eq!(check_links(&observed, &request), "2|1");
     assert_eq!(calls.load(Ordering::Relaxed), 1);
