@@ -1,3 +1,7 @@
+## 0.4.10
+
+Compose collection placement at the crate level so each collection has a single owner. Keep structural checks on all collection paths.
+
 ## 0.4.9
 
 Use the service test scaffold that shows how to verify commands returning unit.

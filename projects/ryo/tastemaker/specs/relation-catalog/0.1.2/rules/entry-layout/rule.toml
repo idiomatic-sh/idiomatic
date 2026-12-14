@@ -1,0 +1,47 @@
+description = "Each schema has one private descriptor, one set of column spellings and a private test."
+why = "The templates require the three files for each entry. The module must compile the descriptor and names in production and keep its private proof behind cfg(test)."
+query = '''
+let entries = select path as file from "filesystem.file";
+let nodes = select id,file,kind from "syntax-tree" where text="";
+let roots = select id,file from nodes where kind="source-file";
+let children = select l.parent as parent,r.id as id,r.kind as kind from "syntax-child" as l join nodes as r on l.child=r.id;
+let direct = select l.file as file,r.id as id from roots as l join children as r on l.id=r.parent where r.kind="module";
+let bodies = select parent as id from children where kind="item-list";
+let external = antijoin(left=direct,right=bodies,left-on=["id"],right-on=["id"]);
+let modules = select l.file as file,l.id as id,r.name as name from external as l join "defines" as r on l.id=r.id;
+let guards = select declaration as id from "decorates" where glob_any(target,"{cfg,cfg_attr,path}");
+let ordinary = antijoin(left=modules,right=guards,left-on=["id"],right-on=["id"]);
+let visible = select parent as id from children where kind="visibility";
+let hidden = antijoin(left=ordinary,right=visible,left-on=["id"],right-on=["id"]);
+let descriptors = select file from hidden where name="item";
+let spellings = select l.file as file from ordinary as l join "visibility" as r on l.id=r.declaration where l.name="constants" and r.text="pub(crate)";
+let private = antijoin(left=modules,right=visible,left-on=["id"],right-on=["id"]);
+let redirected = select declaration as id from "decorates" where glob_any(target,"{cfg_attr,path}") or (target="cfg" and arguments!="test");
+let local = antijoin(left=private,right=redirected,left-on=["id"],right-on=["id"]);
+let tests = select l.file as file from local as l join "decorates" as r on l.id=r.declaration where l.name="item_test" and r.target="cfg" and r.arguments="test";
+let invalid = select file from modules where not glob_any(name,"{item,constants,item_test}");
+let declared = select l.file as file from descriptors as l join spellings as r on l.file=r.file;
+let complete = select l.file as file from declared as l join tests as r on l.file=r.file;
+let clean = antijoin(left=complete,right=invalid,left-on=["file"],right-on=["file"]);
+let bad = antijoin(left=entries,right=clean,left-on=["file"],right-on=["file"]);
+emit bad subject file key(file);
+'''
+[diagnostic]
+primary = "file"
+message = "A catalog entry requires its own private descriptor, column names and test."
+help = "Declare pub(crate) mod constants, mod item and #[cfg(test)] mod item_test. Keep the three corresponding files beside each other and omit factories."
+
+[given]
+include = ["catalog/*.rs"]
+
+[[scenarios]]
+id = "private"
+scenario = "The entry declares its own private item and test."
+given.files.'catalog/record.rs' = 'pub(crate) mod constants; mod item; #[cfg(test)] mod item_test;'
+
+[[scenarios]]
+id = "misplaced-gate"
+scenario = "A test-only declaration and an unconditional proof each violate their own role."
+given.files.'catalog/record.rs' = 'pub(crate) mod constants; #[cfg(test)] mod item; #[cfg(test)] mod item_test;'
+given.files.'catalog/event.rs' = 'pub(crate) mod constants; mod item; mod item_test;'
+then.findings = [{ path = "catalog/record.rs" }, { path = "catalog/event.rs" }]

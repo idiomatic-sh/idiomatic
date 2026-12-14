@@ -1,8 +1,7 @@
 description = "A pure domain crate organizes behavior and data by concept. Consumers depend on contracts. The crate factory wires contracts through private component factories."
-why = "Each directory under src names a domain concept. The file name identifies its role in every crate. A concept takes only the roles it owns. A declaration can stand alone, and written behavior has an adjacent proof. Collections under `src/<concept>/collections/<collection>/`, sibling `schema.rs` type-generating macros, and constructor-injected services in `service.rs` are verified structurally without mirroring them in `tastemaker.toml`."
+why = "Each directory under src names a domain concept. The file name identifies its role in every crate. A concept takes only the roles it owns. A declaration can stand alone, and written behavior has an adjacent proof. The enclosing crate spec places each collection. Collections under `src/<concept>/collections/<collection>/`, sibling `schema.rs` type-generating macros, and constructor-injected services in `service.rs` are verified structurally without mirroring them in `tastemaker.toml`."
 specs = [
   { spec = "idiomatic.arch/crate-factory@0.1.3", include = ["."], description = "Expose construction through src/factory.rs with dependencies chosen by the edge." },
-  { spec = "idiomatic.arch/domain-collection@0.1.5", include = ["src/{concept}/collections/{collection}"], count = { min = 0 }, description = "Each collection owns its interface, entry modules and item proofs." },
   { spec = "idiomatic.arch/concept@0.3.11", include = ["src/{concept}"], description = "Each concept contributes its own named responsibilities." },
 ]
 templates = [
@@ -41,7 +40,10 @@ adapter-packages = { type = "set<string>", description = "Exact internal package
 files.'tastemaker.toml' = '''
 workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
 closed = false
-specs = [{ spec = "idiomatic.arch/domain", include = ["engine"], params = { adapter-packages = ["store-adapter"] } }]
+specs = [
+  { spec = "idiomatic.arch/domain", include = ["engine"], params = { adapter-packages = ["store-adapter"] } },
+  { spec = "idiomatic.arch/domain-collection", include = ["engine/src/{concept}/collections/{collection}"], count = { min = 0 } },
+]
 templates = [
   { template = "idiomatic.arch/unchecked", file = "engine/Cargo.toml" },
   { template = "idiomatic.arch/unchecked", file = "engine/src/lib.rs" },
@@ -191,7 +193,7 @@ then.findings = [{ rule = "idiomatic.arch/unfilled-scaffold", path = "engine/src
 
 [[scenarios]]
 id = "collection-through-concept"
-scenario = "A domain discovers each nested collection role without a separate workspace registration."
+scenario = "The composed domain discovers nested collection roles without registering individual members."
 given.files.'engine/src/table.rs' = 'pub mod schema; pub(crate) mod collections;'
 given.files.'engine/src/table/collections.rs' = 'pub(crate) mod fees;'
 given.files.'engine/src/table/collections/fees.rs' = 'pub(crate) mod interface; pub(crate) mod flat;'

@@ -1,3 +1,7 @@
+## 0.4.19
+
+Use the catalog declaration spec at the schema boundary and the domain collection spec everywhere else.
+
 ## 0.4.18
 
 Follow an immutable local from a component factory to its borrowed service checker.
