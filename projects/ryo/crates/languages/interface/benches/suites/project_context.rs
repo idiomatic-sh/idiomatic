@@ -1,0 +1,154 @@
+//! Replay the selected project context against independent observation receipts and path states.
+
+use crate::language_capture::check_operation_count;
+use ryo_language::author::concepts::project_context::factory;
+use ryo_language::{
+    EntryObservation, FilePath, ObservedEntries, ObservedEntryState, ProjectContextServicePort as _,
+};
+use ryo_replay::{
+    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError,
+};
+
+/// Read a handwritten request or its independent answer before timing the service.
+fn text<'a>(capture: &'a Capture, file: &str) -> Result<&'a str, ReplayError> {
+    str::from_utf8(capture.file(file)?).map_err(|error| ReplayError::new(error.to_string()))
+}
+
+/// Preserve input order until the host constructs its immutable batch.
+fn observations(capture: &Capture) -> Result<ObservedEntries, ReplayError> {
+    let mut entries = Vec::new();
+    for line in text(capture, "entries.txt")?.lines() {
+        let (path, state) = line
+            .rsplit_once(' ')
+            .filter(|(path, _)| !path.is_empty())
+            .ok_or_else(|| ReplayError::new("expected a path and state"))?;
+        let state = match state {
+            "file" => ObservedEntryState::File,
+            "directory" => ObservedEntryState::Directory,
+            "other" => ObservedEntryState::Other,
+            "missing" => ObservedEntryState::Missing,
+            "unknown" => ObservedEntryState::Unknown,
+            _ => return Err(ReplayError::new("invalid observation state")),
+        };
+        entries.push(EntryObservation {
+            path: FilePath::from(path.to_owned()),
+            state,
+        });
+    }
+    Ok(ObservedEntries::new(entries))
+}
+
+/// Stable labels written in the independent answer files.
+fn state_name(state: ObservedEntryState) -> &'static str {
+    match state {
+        ObservedEntryState::File => "File",
+        ObservedEntryState::Directory => "Directory",
+        ObservedEntryState::Other => "Other",
+        ObservedEntryState::Missing => "Missing",
+        ObservedEntryState::Unknown => "Unknown",
+    }
+}
+
+/// The receipt must borrow the entire original slice, including equal paths in stable order.
+pub(crate) struct ReceiptReplay;
+
+impl ReplayCase<RecordingKit> for ReceiptReplay {
+    const OPERATION: OperationId = OperationId::new("language.project_context.receipt");
+    type Prepared = (ObservedEntries, ComponentKit);
+    type Expected = String;
+    type Output<'a> = Option<&'a [EntryObservation]>;
+
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        check_operation_count(capture, Self::OPERATION, 1)?;
+        let kit = kit.at_point("ryo_language::author::concepts::project_context::service::ProjectContextService.receipt");
+        Ok(Preparation {
+            prepared: (observations(capture)?, kit),
+            expected: text(capture, "answer.txt")?.to_owned(),
+        })
+    }
+
+    fn run((entries, kit): &mut Self::Prepared) -> Self::Output<'_> {
+        let context = factory::new(kit.clone());
+        let receipt = context.receipt(entries);
+        // Only the batch outlives the local service. Require identical address and length.
+        let batch = entries.as_slice();
+        std::ptr::eq(receipt, batch).then_some(batch)
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "ordered-receipt",
+            actual
+                .ok_or_else(|| ReplayError::new("receipt did not borrow the whole batch"))
+                .and_then(|entries| {
+                    let mut answer = String::new();
+                    for entry in entries {
+                        use std::fmt::Write as _;
+                        writeln!(
+                            answer,
+                            "{} {}",
+                            entry.path.as_ref(),
+                            state_name(entry.state)
+                        )
+                        .map_err(|error| ReplayError::new(error.to_string()))?;
+                    }
+                    (answer == *expected)
+                        .then_some(())
+                        .ok_or_else(|| ReplayError::new(format!("unexpected receipt {answer}")))
+                }),
+        );
+    }
+}
+
+/// Look up one exact path in a batch with both unique and conflicting observations.
+pub(crate) struct StateReplay;
+
+impl ReplayCase<RecordingKit> for StateReplay {
+    const OPERATION: OperationId = OperationId::new("language.project_context.state");
+    type Prepared = (ObservedEntries, FilePath, ComponentKit);
+    type Expected = String;
+    type Output<'a> = ObservedEntryState;
+
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        check_operation_count(capture, Self::OPERATION, 1)?;
+        let path = text(capture, "path.txt")?
+            .strip_suffix('\n')
+            .filter(|path| !path.is_empty() && !path.contains('\n'))
+            .ok_or_else(|| ReplayError::new("expected one observation path"))?;
+        let kit = kit.at_point(
+            "ryo_language::author::concepts::project_context::service::ProjectContextService.state",
+        );
+        Ok(Preparation {
+            prepared: (observations(capture)?, FilePath::from(path.to_owned()), kit),
+            expected: text(capture, "answer.txt")?.to_owned(),
+        })
+    }
+
+    fn run((entries, path, kit): &mut Self::Prepared) -> Self::Output<'_> {
+        factory::new(kit.clone()).state(entries, path)
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "entry-state",
+            (expected.strip_suffix('\n') == Some(state_name(actual)))
+                .then_some(())
+                .ok_or_else(|| {
+                    ReplayError::new(format!("unexpected path state {}", state_name(actual)))
+                }),
+        );
+    }
+}

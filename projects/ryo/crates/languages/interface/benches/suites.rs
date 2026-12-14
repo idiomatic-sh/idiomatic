@@ -3,4 +3,5 @@
 pub(crate) mod author;
 pub(crate) mod connection;
 pub(crate) mod project;
+pub(crate) mod project_context;
 pub(crate) mod walk;

@@ -41,7 +41,7 @@ use divan::Bencher;
 use ryo_replay::{ReplayError, Suite};
 use std::io::{self, Write as _};
 use std::process::{Command, Stdio};
-use suites::{author, connection, project, walk};
+use suites::{author, connection, project, project_context, walk};
 
 /// The measurement operations present in a complete growth run.
 const OPERATIONS: [&str; 4] = [
@@ -65,7 +65,7 @@ struct StackPad<const BYTES: usize>([u8; BYTES]);
 fn replay_project_context(suite: &mut Suite) -> Result<(), ReplayError> {
     let context =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/project_context");
-    suite.run::<project::ReceiptReplay>(context.join("receipt/case.toml"))?;
+    suite.run::<project_context::ReceiptReplay>(context.join("receipt/case.toml"))?;
     // Each lookup has its own production clock and independent answer.
     for case in [
         "state",
@@ -73,7 +73,7 @@ fn replay_project_context(suite: &mut Suite) -> Result<(), ReplayError> {
         "state_duplicate",
         "state_absent",
     ] {
-        suite.run::<project::StateReplay>(context.join(case).join("case.toml"))?;
+        suite.run::<project_context::StateReplay>(context.join(case).join("case.toml"))?;
     }
     Ok(())
 }
