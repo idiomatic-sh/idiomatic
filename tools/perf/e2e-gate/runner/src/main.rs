@@ -18,6 +18,7 @@ use ryo::query::{
     RepositorySource, RuleId, RyoQlQuery, Slot, SourceLanguage, SourceText, WorkerPool, Workers,
     WrittenText, cache,
 };
+use ryo_language::author::concepts::files;
 use ryo_python::settings::parser_settings::value::PythonParserSettings;
 use ryo_python::settings::types::PythonTargetVersion;
 use ryo_query::domain::admit::types::HostCell;
@@ -774,8 +775,11 @@ fn build_registrations<K: Instruments>(
     };
     macro_rules! reg {
         ($crate_ident:ident, $name:literal) => {
-            regs.register_provider($crate_ident::register)
-                .map_err(|e| format!("{} register: {e}", $name))?;
+            regs.register_provider(|kit, dictionaries, registrar| {
+                let files = files::factory::new(kit.clone());
+                $crate_ident::factory::new(kit, files, dictionaries, registrar)
+            })
+            .map_err(|e| format!("{} register: {e}", $name))?;
         };
     }
     reg!(ryo_css, "css");
@@ -784,12 +788,9 @@ fn build_registrations<K: Instruments>(
     reg!(ryo_json, "json");
     reg!(ryo_markdown, "markdown");
     regs.register_provider(|kit, dictionaries, registrar| {
-        ryo_python::register_with_settings(
-            PythonParserSettings::new(tv),
-            kit,
-            dictionaries,
-            registrar,
-        )
+        let files = files::factory::new(kit.clone());
+        let dependencies = (PythonParserSettings::new(tv), files);
+        ryo_python::factory::new(kit, dependencies, dictionaries, registrar)
     })
     .map_err(|e| format!("python register: {e}"))?;
     reg!(ryo_rust, "rust");

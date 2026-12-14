@@ -18,6 +18,7 @@ const HEAD: &str = "// this file is the command line's one registry of languages
 use instrumentation::Instruments;
 #[cfg(test)]
 use ryo_language::LanguageConnection;
+use ryo_language::author::concepts::files;
 use ryo_language::{FixedNamesError, Languages, OrdinaryRegistration};
 
 /// Paired language connections registered once from the nine linked providers.
@@ -82,6 +83,18 @@ const TAIL: &str = "        ]);
 }
 ";
 
+/// The CLI selects default Python syntax settings and binds each provider's classifier.
+fn dependencies(name: &str) -> &'static str {
+    if name == "python" {
+        "(
+                    ryo_python::settings::parser_settings::value::PythonParserSettings::default(),
+                    files::factory::new(self.kit.clone()),
+                )"
+    } else {
+        "files::factory::new(self.kit.clone())"
+    }
+}
+
 /// Discovers every language adapter crate and regenerates `src/languages.rs` when needed.
 fn main() -> Result<(), String> {
     let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -120,7 +133,13 @@ fn main() -> Result<(), String> {
         }
         writeln!(
             text,
-            "            ryo_{name}::register(self.kit.clone(), dictionaries.clone(), &mut registrar)?,"
+            "            ryo_{name}::factory::new(
+                self.kit.clone(),
+                {},
+                dictionaries.clone(),
+                &mut registrar,
+            )?,",
+            dependencies(name),
         )
         .map_err(|error| error.to_string())?;
     }
@@ -135,8 +154,17 @@ impl<I: Instruments> LanguageRegistry<I> {
 ",
     );
     for name in &names {
-        writeln!(text, "            ryo_{name}::linked(self.kit.clone())?,")
-            .map_err(|error| error.to_string())?;
+        writeln!(
+            text,
+            "            ryo_{name}::factory::new(
+                self.kit.clone(),
+                {},
+                ryo_language::DictionaryFactory::new(self.kit.clone()),
+                &mut OrdinaryRegistration,
+            )?,",
+            dependencies(name),
+        )
+        .map_err(|error| error.to_string())?;
     }
     text.push_str("        ])\n    }\n}\n");
     let file = crate_dir.join("src/languages.rs");
