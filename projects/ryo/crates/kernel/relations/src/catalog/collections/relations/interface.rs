@@ -38,6 +38,8 @@ where
     const NOTES: RelationNotes;
     /// How rows come about; carries the extent or the size.
     const FORM: FactForm;
+    /// The same column order as the typed item, tagged with the relation.
+    const COLUMNS: &'static [Column];
     /// The columns a fill by key is promised on (not uniqueness).
     const KEYS: &'static [Column];
     /// Which columns map to which tree node column, for node tables.
@@ -59,8 +61,6 @@ pub(crate) trait ErasedColumns: RelationsItem
 where
     CatalogMembership: From<[Self; 0]>,
 {
-    /// The same column order as the typed item, tagged with the relation.
-    const COLUMNS: &'static [Column];
     /// One-based position of the column whose values are unique under the declared form.
     const UNIQUE_ORDINAL: Option<core::num::NonZeroU32>;
     /// The column’s zero-based position in its declared schema.

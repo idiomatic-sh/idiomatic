@@ -828,10 +828,22 @@ counts = {}
 
 [[points]]
 operation = "engine.scan.visit_and_publish"
+point = "performance::walk::FunctionFill.fill"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
 point = "language.fill.function"
 calls = 10
 counts = { rows = 186 }
 outcomes = { written = 10 }
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "performance::walk::TokenLinkFill.fill"
+calls = 10
+counts = {}
 
 [[points]]
 operation = "engine.scan.visit_and_publish"
@@ -1151,6 +1163,12 @@ counts = { elements = 264 }
 [[points]]
 operation = "engine.cross_file.receive_and_evaluate"
 point = "language.consume"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "performance::walk::TokenLinkFill.fill"
 calls = 10
 counts = {}
 

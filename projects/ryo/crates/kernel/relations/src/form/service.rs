@@ -50,7 +50,6 @@ macro_rules! relation_row {
             fn ordinal(column: Self::Column) -> ryo_table::ColumnNumber {
                 ryo_table::ColumnNumber::from(relation_row!(@ordinal column, $module $column; 0; []; $( $variant, )*))
             }
-            const COLUMNS: &'static [Column] = &[$(Column::$item($crate::$module::$column::$variant)),*];
         }
         impl RelationsItem for $crate::$module::$item {
             type Row = $crate::$module::$row;
@@ -61,6 +60,7 @@ macro_rules! relation_row {
             const NOTES: $crate::RelationNotes = $crate::RelationNotes::$notes;
             const FORM: $crate::FactForm = $( $form )*;
             const NODE_COLUMNS: &'static [$crate::TreeColumn<Self::Column>] = &[ $( $nodes )* ];
+            const COLUMNS: &'static [Column] = &[$(Column::$item($crate::$module::$column::$variant)),*];
             const KEYS: &'static [$crate::Column] = &[ $( $keys )* ];
 
             fn relation() -> $crate::Relation {

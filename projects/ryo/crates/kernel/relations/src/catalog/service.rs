@@ -49,7 +49,7 @@ macro_rules! catalog {
                     .map_or(RelationLookup::NotARelation, RelationLookup::Found)
             }
             fn columns(&self, relation: Relation) -> &'static [Column] {
-                match relation { $($(Relation::$item => <crate::$module::$item as ErasedColumns>::COLUMNS,)*)* }
+                match relation { $($(Relation::$item => crate::$module::$item::COLUMNS,)*)* }
             }
             fn column_name(&self, column: Column) -> NameRef<'static> {
                 match column { $($(Column::$item(column) => relations::$module::constants::column_name(column),)*)* }

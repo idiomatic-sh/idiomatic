@@ -107,7 +107,14 @@ impl Rows<TokenLinkRow> for Kept {
     fn partial_at(&mut self, _: FileId, _: ReportText<'_>, _: Missing) {}
 }
 
+fn new<I: ryo_language::Instruments>(instruments: I)
+    -> impl for<'f> KeyedFillItem<Instruments=I, Relation=TokenLink, File<'f>=KeyedFile>
+{
+    Links { instruments }
+}
+
 fn main() {
+    let reader = new(instrumentation::Off);
     assert_eq!(
         <Links<instrumentation::Off> as KeyedFillItem>::KEYS,
         [
@@ -123,7 +130,9 @@ fn main() {
     let mut words = DictionaryFactory::new(instrumentation::Off).layer(&base);
 
     let mut whole = Kept::default();
-    let fill = ryo_language::KeyedFillDispatch::filled_keyed(&Links { instruments: instrumentation::Off }, &mut file,
+    let fill = ryo_language::KeyedFillDispatch::filled_keyed(
+        &reader,
+        &mut file,
         &mut words,
         &Demand::Exists,
         &mut whole,
@@ -135,7 +144,9 @@ fn main() {
     let key = CellWord::from(u64::from(
         CellsService.node_id(FileId::from(1_u32), Position::from(1_u32)),
     ));
-    let fill = ryo_language::KeyedFillDispatch::filled_keyed(&Links { instruments: instrumentation::Off }, &mut file,
+    let fill = ryo_language::KeyedFillDispatch::filled_keyed(
+        &reader,
+        &mut file,
         &mut words,
         &Demand::Key {
             column: ColumnNumber::from(0_u32),

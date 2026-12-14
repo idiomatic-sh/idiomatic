@@ -250,6 +250,12 @@ counts = {}
 
 [[points]]
 operation = "language.walk.visit_batch"
+point = "performance::numbered_fake::BatchTokenLinkFill.fill"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "language.walk.visit_batch"
 point = "language.fill.token_link"
 calls = 12
 counts = { rows = 50 }

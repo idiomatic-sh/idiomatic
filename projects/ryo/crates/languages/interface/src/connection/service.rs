@@ -18,10 +18,7 @@ use instrumentation::{
 };
 use ryo_operators::{Demand, RenderOutcome, RenderReason, RenderRequest};
 use ryo_relations::syntax_error::SyntaxErrorRow;
-use ryo_relations::{
-    AbsenceCause, Catalog as _, CatalogMembership, CatalogService, FileId, Relation, RelationsItem,
-    Rows,
-};
+use ryo_relations::{AbsenceCause, CatalogMembership, FileId, Relation, RelationsItem, Rows};
 use ryo_symbols::{Dictionary, TextId};
 use ryo_table::TableFill;
 use ryo_tree::FileTree;
@@ -322,7 +319,7 @@ where
     ) -> Fill {
         match demand {
             Demand::Key { column, key } => {
-                let relation_columns = CatalogService.columns(Self::Relation::relation());
+                let relation_columns = Self::Relation::COLUMNS;
                 let matched = match usize::try_from(u32::from(*column)) {
                     Ok(ordinal) => relation_columns
                         .get(ordinal)
