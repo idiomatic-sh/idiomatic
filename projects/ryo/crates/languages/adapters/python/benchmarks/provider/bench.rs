@@ -476,10 +476,8 @@ fn fillers_whole_and_by_key(bencher: divan::Bencher<'_, '_>, functions: usize) {
 fn pinned_inputs() -> std::io::Result<Vec<(String, String)>> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/allocation");
     let path = "bindings.py";
-    Ok(vec![(
-        path.to_owned(),
-        std::fs::read_to_string(root.join(path))?,
-    )])
+    let contents = std::fs::read_to_string(root.join(path))?;
+    Ok(vec![(path.to_owned(), contents)])
 }
 
 /// Read every pinned sample with one worker.
