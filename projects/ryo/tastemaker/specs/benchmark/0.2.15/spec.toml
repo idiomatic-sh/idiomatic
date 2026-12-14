@@ -9,7 +9,7 @@ rules = [
 ]
 templates = [
   { template = "language-bench-provider", file = "provider/bench.rs", params = { lang = { param = "lang" } }, description = "Each provider binds a visit session before timing the generated all-relations workload, growth check and corpus replay." },
-  { template = "provider-support", file = "provider/performance/{*support}", count = { min = 0 }, description = "Optional provider workload modules remain below the provider runner." },
+  { template = "provider-support", file = "provider/performance/{workload}/bench.rs", count = { min = 0 }, description = "Each split workload has one benchmark entry below the provider runner." },
   { template = "manifest", file = "benchmark.toml", count = { min = 0 }, description = "The language's shared pinned workloads." },
   { template = "manifest", file = "growth.toml", count = { min = 0 }, description = "The language's growth table: the rules, sizes, frames and operations its bench grows, read by the shared harness." },
   { template = "patch", file = "patches/{project}.patch", count = { min = 0, max = 3 }, description = "Shared deterministic project edits." },
@@ -72,4 +72,19 @@ then.only = ["idiomatic.arch/unfilled-scaffold"]
 then.findings = [
   { rule = "idiomatic.arch/unfilled-scaffold", path = "provider/bench.rs", line = 1 },
   { rule = "idiomatic.arch/unfilled-scaffold", path = "provider/bench.rs", line = 3 },
+]
+
+[[scenarios]]
+id = "provider-workload-roles"
+scenario = "A split provider workload owns one benchmark module."
+given.files.'provider/bench.rs' = '#[path = "performance/embedded/bench.rs"] mod embedded;'
+given.files.'provider/performance/embedded/bench.rs' = 'pub fn run() {}'
+given.files.'provider/performance/helper.rs' = 'fn helper() {}'
+given.files.'provider/performance/embedded/helper.rs' = 'fn helper() {}'
+given.files.'provider/performance/embedded/nested/bench.rs' = 'fn extra() {}'
+then.only = ["idiomatic.ryo/benchmark#closed"]
+then.findings = [
+  { rule = "#closed", path = "provider/performance/helper.rs" },
+  { rule = "#closed", path = "provider/performance/embedded/helper.rs" },
+  { rule = "#closed", path = "provider/performance/embedded/nested/bench.rs" },
 ]

@@ -7,6 +7,12 @@ specs = [
   { spec = "idiomatic.arch/nu-hex@0.7.8", include = ["."], params = { adapter-packages = [], domain-libraries = [] }, description = "Hexagonal inbound/application/domain/outbound architecture." },
   { spec = "idiomatic.ryo/hex-replays@0.1.0", include = ["."], description = "Component replay coverage for concrete services and adapters." },
 ]
+templates = [
+  { alias = "proof-builder", template = "idiomatic.arch/local-test-support@0.1.0", file = "tests/support/{group}/builder.rs", count = { min = 0 }, description = "Build the inputs or backing state of this group’s proofs." },
+  { alias = "proof-fake", template = "idiomatic.arch/local-test-support@0.1.0", file = "tests/support/{group}/fake.rs", count = { min = 0 }, description = "Implement one group’s test double for an injected contract." },
+  { alias = "proof-recorder", template = "idiomatic.arch/local-test-support@0.1.0", file = "tests/support/{group}/recorder.rs", count = { min = 0 }, description = "Record a contract’s externally visible interactions." },
+  { alias = "proof-contract", template = "idiomatic.arch/local-test-support@0.1.0", file = "tests/support/{group}/contract.rs", count = { min = 0 }, description = "Share the group’s behavioral checks across contract tests and replays." },
+]
 rules = [
   { rule = "idiomatic.arch/crate-public-surface@0.1.2", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/fixtures/**", "**/fixtures.rs"], params = { role = "workflow" }, description = "Expose inbound use cases, their data and errors, and construction. Keep implementation layers private." },
   { rule = "idiomatic.arch/port-layout@0.1.2", params = { external = [] }, include = ["src/outbound/**/*.rs"], description = "Require complete outbound ports and adapter members from their modules and sources." },
@@ -812,3 +818,28 @@ sha256 = "73475cb40a568e8da8a045ced110137e159f890ac4da883b6b17dc651b3a8049"
 given.files."flow/tests/fixtures/adjust/small/answer.txt" = '42'
 then.only = ["idiomatic.arch/component-replay", "idiomatic.arch/replay-expected-outputs"]
 then.findings = [{ rule = "idiomatic.arch/replay-expected-outputs", path = "flow/tests/fixtures/adjust/small/case.toml" }]
+
+[[scenarios]]
+id = "grouped-support-roles"
+scenario = "A proof group can share a fixture, builder, fake, recorder and contract."
+given.files.'flow/tests/support/storage/fixtures.rs' = 'pub struct Example;'
+given.files.'flow/tests/support/storage/builder.rs' = 'pub struct Builder;'
+given.files.'flow/tests/support/storage/fake.rs' = 'pub struct Fake;'
+given.files.'flow/tests/support/storage/recorder.rs' = 'pub struct Recorder;'
+given.files.'flow/tests/support/storage/contract.rs' = 'pub fn check(actual: usize) { assert_eq!(actual, 1); }'
+then.only = ["idiomatic.ryo/workflow-crate#closed", "idiomatic.arch/rust-crate#closed"]
+
+[[scenarios]]
+id = "unowned-proof-helpers"
+scenario = "A proof group cannot accept arbitrary helpers or a nested executable directory."
+given.files.'flow/tests/support/helper.rs' = 'fn hidden() {}'
+given.files.'flow/tests/support/storage/helper.rs' = 'fn hidden() {}'
+given.files.'flow/tests/support/storage/extra/fake.rs' = 'struct Fake;'
+given.files.'flow/tests/support/storage/test.rs' = 'fn hidden() {}'
+then.only = ["idiomatic.ryo/workflow-crate#closed", "idiomatic.arch/rust-crate#closed"]
+then.findings = [
+  { rule = "idiomatic.arch/rust-crate#closed", path = "flow/tests/support/helper.rs" },
+  { rule = "idiomatic.arch/rust-crate#closed", path = "flow/tests/support/storage/helper.rs" },
+  { rule = "idiomatic.arch/rust-crate#closed", path = "flow/tests/support/storage/extra/fake.rs" },
+  { rule = "idiomatic.arch/rust-crate#closed", path = "flow/tests/support/storage/test.rs" },
+]

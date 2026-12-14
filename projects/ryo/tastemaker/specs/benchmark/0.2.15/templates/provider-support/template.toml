@@ -5,13 +5,13 @@ content = ''
 [[scenarios]]
 id = 'provider-support-module'
 scenario = 'A provider workload helper is placed beneath the provider runner.'
-given.file = 'provider/performance/{*support}'
+given.file = 'provider/performance/{workload}/bench.rs'
 given.count = { min = 0 }
 given.files.'provider/performance/manifest_reading/bench.rs' = 'fn workload() {}'
 
 [[scenarios]]
 id = 'required-provider-helper-missing'
 scenario = 'A required helper would be reported missing.'
-given.file = 'provider/performance/{*support}'
+given.file = 'provider/performance/{workload}/bench.rs'
 given.count = { min = 1 }
 then.findings = [{ rule = 'provider-support#count', path = '.' }]

@@ -1,5 +1,5 @@
 description = "Common package rules, test targets and benches for a language provider."
-why = "Language places its manifest, README, crate root and case harness. The other crate roles and rules still apply; the spec stays open (`closed = false`) so it composes cleanly beside `idiomatic.ryo/language` without rejecting language-owned domain/outbound/test files, and leaves `collection-members` to the workspace manifest where each collection's external `item-trait` is declared."
+why = "The enclosing provider spec owns the language, its supported test targets and its fixture contracts. This package contributes shared roles and checks while leaving unrelated source files to their owner."
 closed = false
 params = { product = { type = "identifier", from = "workspace-name", description = "The product the crate belongs to: the workspace's name." }, folder = { type = "identifier", from = "workspace-name", description = "The folder under the product's crates/ that groups the crate, captured from its path; the workspace's name for a crate in no folder." }, crate = { type = "identifier", from = "directory-name", description = "The crate, its directory's name." } }
 # A crate has a runner when it holds a feature file (`src/inbound/use_cases/<use_case>/acceptance.feature`), and keeps the test support when it is a core, an SDK or a command line.
@@ -7,18 +7,15 @@ conditions = { features = { description = "The crate holds a feature file: `src/
 templates = [
   # The crate's behaviour: one feature per use case, its steps in a module of its own, one runner; a crate with no use case has none.
   { template = "bdd-runner", file = "tests/bdd.rs", count = { when = { condition = "features" }, then = 1, else = 0 }, description = "The cucumber runner of the crate's features, present exactly when the crate has one: it declares each feature's steps and fails on a skipped or failed step." },
-  # The test support the unit tests of the one shape call.
-  # Another workspace's files, which the crate's tests run their code over.
-  { alias = "test-root", template = "integration-test", file = "tests/{target}/main.rs", exclude = ["tests/fixtures/**"], count = { min = 0 }, description = "The root of one target of the crate's grouped integration tests, `tests/<target>/main.rs`: Cargo builds the directory as one test target, and the root declares its groups." },
-  { alias = "test-group-module", template = "idiomatic.arch/test-group-module@0.2.0", file = "tests/{target}/{group:dir}.rs", exclude = ["tests/fixtures/**"], count = { min = 0 }, description = "The module file of one group of a test target, `tests/<target>/<group>.rs` beside the group's directory." },
-  { alias = "nested-test-group-module", template = "idiomatic.arch/test-group-module@0.2.0", file = "tests/{target}/{*outer}/{group:dir}.rs", exclude = ["tests/fixtures/**"], count = { min = 0 }, description = "The module file of one group nested in a group of a test target." },
-  { alias = "test-group-test", template = "integration-test", file = "tests/{target}/{*group}/test.rs", exclude = ["tests/fixtures/**"], count = { min = 0 }, description = "One group of a test target's integration tests." },
-  { alias = "test-group-fixtures", template = "integration-test", file = "tests/{target}/{*group}/fixtures.rs", exclude = ["tests/fixtures/**"], count = { min = 0 }, description = "The test support of one group of a test target." },
-  { alias = "test-group-fixture-files", template = "integration-test", file = "tests/{target}/{*group}/fixtures/{*fixture}", exclude = ["tests/fixtures/**"], count = { min = 0 }, description = "A file of one group's test support beneath its `fixtures/`." },
-  { alias = "test-target-fixtures", template = "integration-test", file = "tests/{target}/fixtures.rs", exclude = ["tests/fixtures/**"], count = { min = 0 }, description = "The test support of one test target, beside its `main.rs`." },
-  { alias = "test-target-fixture-files", template = "integration-test", file = "tests/{target}/fixtures/{*fixture}", exclude = ["tests/fixtures/**"], count = { min = 0 }, description = "A file of one test target's support beneath its `fixtures/`." },
+  # Grouped integration targets keep a test and optional fixture module beside each group.
+  { alias = "test-root", template = "integration-test", file = "tests/{target}/main.rs", exclude = ["tests/fixtures/**", "tests/support/**", "tests/suites/**", "tests/*/fixtures/**", "tests/*/**/fixtures/**"], count = { min = 0 }, description = "The root of one target of the crate's grouped integration tests, `tests/<target>/main.rs`: Cargo builds the directory as one test target, and the root declares its groups." },
+  { alias = "test-group-module", template = "idiomatic.arch/test-group-module@0.2.0", file = "tests/{target}/{group:dir}.rs", exclude = ["tests/fixtures/**", "tests/support/**", "tests/suites/**", "tests/*/fixtures/**", "tests/*/**/fixtures/**"], count = { min = 0 }, description = "The module file of one group of a test target, `tests/<target>/<group>.rs` beside the group's directory." },
+  { alias = "nested-test-group-module", template = "idiomatic.arch/test-group-module@0.2.0", file = "tests/{target}/{*outer}/{group:dir}.rs", exclude = ["tests/fixtures/**", "tests/support/**", "tests/suites/**", "tests/*/fixtures/**", "tests/*/**/fixtures/**"], count = { min = 0 }, description = "The module file of one group nested in a group of a test target." },
+  { alias = "test-group-test", template = "integration-test", file = "tests/{target}/{*group}/test.rs", exclude = ["tests/fixtures/**", "tests/support/**", "tests/suites/**", "tests/*/fixtures/**", "tests/*/**/fixtures/**"], count = { min = 0 }, description = "One group of a test target's integration tests." },
+  { alias = "test-group-fixtures", template = "integration-test", file = "tests/{target}/{*group}/fixtures.rs", exclude = ["tests/fixtures/**", "tests/support/**", "tests/suites/**", "tests/*/fixtures/**", "tests/*/**/fixtures/**"], count = { min = 0 }, description = "The test support of one group of a test target." },
+  { alias = "test-target-fixtures", template = "integration-test", file = "tests/{target}/fixtures.rs", exclude = ["tests/fixtures/**", "tests/support/**", "tests/suites/**", "tests/*/fixtures/**", "tests/*/**/fixtures/**"], count = { min = 0 }, description = "The test support of one test target, beside its `main.rs`." },
   { alias = "cases-test", template = "idiomatic.arch/unit-test@0.1.0", file = "src/cases_test.rs", count = { min = 0 }, params = { kind = "concept", part = "cases" }, description = "The proof of the crate's `src/cases.rs`: the case runner runs every row of a word." },
-  { alias = "license", template = "idiomatic.arch/unchecked@0.1.0", file = "LICENSE*", count = { min = 0 }, description = "The license text the crate ships, or a link to the repository's. The pattern writes out no file name, so a spec that places the crate's license with a template of its own (a command line's MIT text) places it, and so does a product's own entry." },
+  { alias = "license", template = "idiomatic.arch/unchecked@0.1.0", file = "LICENSE", count = { min = 0, max = 1 }, description = "The crate license or its link to the repository license." },
   { template = "fixture-tree", file = "tests/fixtures/{*path}", exclude = ["tests/fixtures/suite/**", "tests/fixtures/standard/**", "tests/fixtures/corpus/**", "tests/fixtures/relations/**"], count = { min = 0 }, description = "One file of a fixture tree: another workspace's file, of any kind, that the crate's tests read as input. A pinned suite, standard and corpus, and the inputs and rows of the relations, are not: the language spec places them." },
   { template = "crate-bench", file = "benches/performance.rs", count = { min = 0 }, description = "The bench target, present exactly when the crate has a workload to measure: a `harness = false` target that declares each workload once they are split out; what a product measures is printed as Bencher Metric Format by its command line's `commands` bench, and no budget is kept beside it. A crate with no workload has neither the file nor the manifest's bench target." },
   { template = "bench-workload", file = "benches/performance/{workload}/bench.rs", count = { min = 0 }, description = "One workload's benches, split out of the bench target when it grows too long." },
@@ -132,3 +129,30 @@ pub mod item;
 given.files.'app/src/domain/relations/collections/relations/comment/item.rs' = '''
 pub struct CommentItem;
 '''
+
+[[scenarios]]
+id = "does-not-reopen-support"
+scenario = "The package contributes grouped tests without reopening a companion spec's reserved directories."
+given.files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
+closed = false
+specs = [
+  { spec = "idiomatic.arch/provider-package", include = ["app"] },
+  { spec = "idiomatic.arch/rust-crate", include = ["app"] },
+]
+'''
+given.files.'app/tests/samples/main.rs' = 'mod lookup;'
+given.files.'app/tests/samples/lookup.rs' = 'mod test;'
+given.files.'app/tests/samples/lookup/test.rs' = '#[test] fn checks() { assert_eq!(first(), 1); }'
+given.files.'app/tests/fixtures/source/sample.rs' = 'invalid input'
+given.files.'app/tests/support/main.rs' = 'fn main() {}'
+given.files.'app/tests/suites/main.rs' = 'fn main() {}'
+given.files.'app/tests/support/lookup/test.rs' = 'fn hidden() {}'
+given.files.'app/tests/samples/lookup/fixtures/loose.rs' = 'fn hidden() {}'
+then.only = ["idiomatic.arch/rust-crate#closed"]
+then.findings = [
+  { rule = "idiomatic.arch/rust-crate#closed", path = "app/tests/support/main.rs" },
+  { rule = "idiomatic.arch/rust-crate#closed", path = "app/tests/suites/main.rs" },
+  { rule = "idiomatic.arch/rust-crate#closed", path = "app/tests/support/lookup/test.rs" },
+  { rule = "idiomatic.arch/rust-crate#closed", path = "app/tests/samples/lookup/fixtures/loose.rs" },
+]
