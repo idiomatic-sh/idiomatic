@@ -561,3 +561,16 @@ given.files.'adapters/demo/src/outbound/cache/adapters/disk/adapter.rs' = ''
 given.files.'adapters/demo/src/outbound/cache/adapters/disk/factory.rs' = ''
 then.only = ["idiomatic.arch/port-layout"]
 then.findings = [{ rule = "idiomatic.arch/port-layout", path = 'adapters/demo/src/outbound/cache/adapters/memory.rs' }]
+
+[[scenarios]]
+id = "constructors-preserve-neighboring-checks"
+scenario = "Placing the adapter factory must leave both the registry and schema test requirements active."
+given.files.'adapters/demo/src/outbound/embedded/adapters.rs' = 'pub(crate) mod other;'
+given.files.'adapters/demo/src/outbound/embedded/adapters/local.rs' = 'mod adapter; pub(crate) mod factory; mod schemas; #[cfg(test)] mod adapter_test;'
+given.files.'adapters/demo/src/outbound/embedded/adapters/local/factory.rs' = 'pub(crate) fn new(kit: Kit) -> impl EmbeddedOutboundPort { super::adapter::EmbeddedLocalAdapter::new(kit) }'
+given.files.'adapters/demo/src/outbound/embedded/adapters/local/schemas.rs' = 'pub(crate) struct Record;'
+then.only = ["idiomatic.ryo/provider-port/registry#template", "idiomatic.arch/schemas(adapter-schemas)#template"]
+then.findings = [
+  { rule = "idiomatic.ryo/provider-port/registry#template", path = "adapters/demo/src/outbound/embedded/adapters.rs" },
+  { rule = "idiomatic.arch/schemas(adapter-schemas)#template", path = "adapters/demo/src/outbound/embedded/adapters/local/schemas.rs" },
+]

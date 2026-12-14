@@ -256,6 +256,9 @@ Each directory has `factory.rs`, `item.rs` and `item_test.rs`. These names illus
 
 Across nine providers, 26 outbound ports have 34 adapter implementations. Each implementation needs a local constructor. The shared syntax contract lives in the language interface. Each additional port declares its own interface. An adapter and its fake both run that port's shared cases.
 
+The [port](../../../../projects/ryo/tastemaker/specs/provider-port/0.1.1/spec.toml) discovers each adapter module and checks its registry. The [ordinary implementation](../../../../projects/ryo/tastemaker/specs/provider-implementation/0.1.1/spec.toml) owns its factory, adapter and contract test. The [manifest](../../../../projects/ryo/tastemaker/specs/provider-manifest-port/0.1.0/spec.toml) and [embedded](../../../../projects/ryo/tastemaker/specs/provider-embedded-port/0.1.0/spec.toml) templates contribute the same files at port scope so their format-specific code and schema tests stay visible. The [layout rule](../../../../tastemaker/rules/port-layout/0.1.2/rule.toml) checks every implementation independently. Moving a factory up to the port or keeping only a sibling's constructor fails.
+
+
 ```text
 src/outbound/{port}/
 ├── interface.rs
