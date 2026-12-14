@@ -84,8 +84,9 @@ fn succeeds() {
     let counts = owned.with_request(|req| fake_resolve_counts(ManifestReadingFake::default(), req));
     assert_eq!(counts, Ok((1, 0)));
     let mixed = request(BASENAMES, vec![Relation::PackageDependency]);
-    let counts = mixed.with_request(|req| fake_resolve_counts(ManifestReadingFake::default(), req));
-    assert_eq!(counts, Ok((0, 1)));
+    let mixed_counts =
+        mixed.with_request(|req| fake_resolve_counts(ManifestReadingFake::default(), req));
+    assert_eq!(mixed_counts, Ok((0, 1)));
     let custom = super::fixtures::fake_project(ManifestReadingFake::default(), SelectedContext);
     let result = owned
         .with_request(|req| custom.resolve(req))
