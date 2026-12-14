@@ -7,7 +7,6 @@ use super::types::{
 };
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
@@ -73,12 +72,12 @@ where
     let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
     let mut sink = writer(&mut tree, Count::from(19_usize));
     sink.enter_node(
-        kind_bits(Kind::Node(Node::JsonText)),
+        ryo_language::KindBits::from(Kind::Node(Node::JsonText)),
         FieldCode::from(0_u16),
         Offset::from(0_u32),
     );
     sink.token(
-        kind_bits(Kind::Token(Token::String)),
+        ryo_language::KindBits::from(Kind::Token(Token::String)),
         FieldCode::from(0_u16),
         Offset::from(0_u32),
         end,
@@ -165,20 +164,18 @@ fn subject(raw: Input) -> Value {
     let source = raw.as_bytes();
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut sink = writer(&mut tree, Count::from(19_usize));
-    crate::outbound::syntax::interface::SyntaxOutboundPort::read(
-        &crate::factory::build_syntax(QuietKit, service.clone()),
-        crate::outbound::syntax::types::SyntaxSource(source),
-        crate::domain::syntax::types::Dialect::Strict,
-        &mut scratch.decodings,
-        &mut scratch.open,
-        &mut sink,
-    );
     let request = ryo_language::WalkRequest {
         source: ByteSlice::from(source),
         file: FileId::from(0_u32),
         path: ryo_language::SourcePath::from("a.json"),
         fields: ryo_language::FieldRequest::Wanted,
     };
+    crate::outbound::syntax::fixtures::contract::read(
+        &crate::factory::build_syntax(QuietKit, service.clone()),
+        &mut sink,
+        &request,
+        &mut scratch,
+    );
     let file = service.open(finished(&mut sink), &request, &mut scratch);
     service
         .decoded(&file.syntax, Position::from(1_u32))

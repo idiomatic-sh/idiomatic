@@ -6,20 +6,17 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::JsonScratch;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{
-    field_bits, field_name, fields, kind_bits, kind_name, kind_of, kinds,
-};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::{selected_walk, walk};
-use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
     AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldRequest, FileId,
     FileRelation, FillExtent, Fillers, Flag, LanguageNaming, NoteRequest, Recognition, Relation,
     SourcePath, Symbols, TextCarriage, VisitRequest, WalkError, WalkRequest, WordRequest,
 };
+use strum::IntoEnumIterator as _;
 
 /// Scenarios exercised against JSON's `WalkUseCase` and `Fillers`.
 #[derive(Clone, Copy)]
@@ -216,7 +213,7 @@ where
 {
     match given {
         Given::KindCount => {
-            if kind_count_of(instance) == 19 && kinds().count() == 19 {
+            if kind_count_of(instance) == 19 && crate::fixtures::kinds::all().count() == 19 {
                 "19"
             } else {
                 "mismatch"
@@ -224,17 +221,20 @@ where
         }
         Given::Vocabulary => {
             let names = vocabulary_of(instance);
-            let kinds_ok = kinds().all(|kind| {
-                kind_of(kind_bits(kind)) == kind
-                    && names.kinds.0.get(usize::from(u16::from(kind_bits(kind))))
-                        == Some(&kind_name(kind))
+            let kinds_ok = crate::fixtures::kinds::all().all(|kind| {
+                Kind::from(ryo_language::KindBits::from(kind)) == kind
+                    && names
+                        .kinds
+                        .0
+                        .get(usize::from(u16::from(ryo_language::KindBits::from(kind))))
+                        == Some(&ryo_language::NameText::from(kind))
             });
-            let fields_ok = fields().all(|field| {
+            let fields_ok = crate::domain::syntax::types::Field::iter().all(|field| {
                 names
                     .fields
                     .0
-                    .get(usize::from(u16::from(field_bits(field))))
-                    == Some(&field_name(field))
+                    .get(usize::from(u16::from(ryo_language::FieldCode::from(field))))
+                    == Some(&ryo_language::NameText::from(field))
             });
             if kinds_ok && fields_ok {
                 "aligned"
@@ -243,9 +243,18 @@ where
             }
         }
         Given::Spells => match (
-            spells_of(instance, kind_bits(Kind::Token(Token::String))),
-            spells_of(instance, kind_bits(Kind::Extra(Extra::LineComment))),
-            spells_of(instance, kind_bits(Kind::Node(Node::Object))),
+            spells_of(
+                instance,
+                ryo_language::KindBits::from(Kind::Token(Token::String)),
+            ),
+            spells_of(
+                instance,
+                ryo_language::KindBits::from(Kind::Extra(Extra::LineComment)),
+            ),
+            spells_of(
+                instance,
+                ryo_language::KindBits::from(Kind::Node(Node::Object)),
+            ),
         ) {
             (TextCarriage::Carries, TextCarriage::Carries, TextCarriage::Omitted) => {
                 "carries,carries,omitted"
@@ -304,7 +313,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             }
             let summary = FillProbe::new(&selected, QuietKit).fill(
                 path,
-                SyntaxSource(br#"{"a": 1}"#),
+                ByteSlice::from(br#"{"a": 1}"#.as_slice()),
                 Relation::Entry,
                 &Demand::Exists,
             )?;
@@ -320,7 +329,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             let demand = all_columns(Count::from(14_usize));
             let summary = FillProbe::new(&instance, QuietKit).fill(
                 SourcePath::from("sample.json"),
-                SyntaxSource(b"{\"a\": 1}"),
+                ByteSlice::from(b"{\"a\": 1}".as_slice()),
                 Relation::Entry,
                 &demand,
             )?;
@@ -329,7 +338,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         Given::DemandExists => {
             let summary = FillProbe::new(&instance, QuietKit).fill(
                 SourcePath::from("sample.json"),
-                SyntaxSource(b"{\"a\": 1}"),
+                ByteSlice::from(b"{\"a\": 1}".as_slice()),
                 Relation::Entry,
                 &Demand::Exists,
             )?;

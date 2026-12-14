@@ -6,7 +6,6 @@ use super::piece_kind;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{kind_bits, kind_of};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 
@@ -143,7 +142,7 @@ fn accounted(piece: Piece) -> bool {
         !reason.is_empty()
     } else {
         let kind = piece_kind(piece);
-        kind_of(kind_bits(kind)) == kind
+        Kind::from(ryo_language::KindBits::from(kind)) == kind
     }
 }
 

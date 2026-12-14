@@ -1,7 +1,6 @@
 //! Cases for `ModelService`: clearing empties both vectors while keeping their capacity.
 
-use super::interface::Model as _;
-use super::service::ModelService;
+use super::interface::ModelServicePort as _;
 use super::types::JsonModel;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use ryo_language::{Integer, Offset};
@@ -34,14 +33,35 @@ fn subject(count: Input) -> Value {
     }
     let cap_places = model.places.capacity();
     let cap_lines = model.line_starts.capacity();
-    ModelService::new(crate::fixtures::contract::QuietKit).clear(&mut model);
+    super::factory::new(crate::fixtures::contract::QuietKit).clear(&mut model);
     model.places.is_empty()
         && model.line_starts.is_empty()
         && model.places.capacity() >= cap_places
         && model.line_starts.capacity() >= cap_lines
 }
 
+/// Each implementation clears both indexes, including a nonzero first entry.
+fn check(service: &impl super::interface::ModelServicePort) {
+    let mut model = JsonModel {
+        places: vec![Integer::from(2_i64), Integer::from(3_i64)],
+        line_starts: vec![Offset::from(7_u32)],
+    };
+    let expected = JsonModel {
+        places: Vec::new(),
+        line_starts: Vec::new(),
+    };
+    assert_ne!(model, expected);
+    service.clear(&mut model);
+    assert_eq!(model, expected);
+}
+
 #[test]
 fn succeeds() {
+    check(&super::factory::new(crate::fixtures::contract::QuietKit));
+    let point = ryo_replay::PointProbe::new("ryo_json::domain::model::service::ModelService.clear");
+    point
+        .verify_once(|| check(&super::factory::new(point.worker())))
+        .expect("one model reset");
+
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

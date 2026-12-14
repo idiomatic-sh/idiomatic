@@ -3,7 +3,6 @@
 use super::constants::STANDARD;
 use super::types::Node;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::syntax::service::kind_name;
 use crate::domain::syntax::types::Kind;
 use strum::EnumCount as _;
 
@@ -52,7 +51,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Answers one node vocabulary question.
 fn subject(question: Input) -> Value {
     let answer = match question {
-        Question::Name(each) => <&str>::from(kind_name(Kind::Node(each))).to_owned(),
+        Question::Name(each) => {
+            <&str>::from(ryo_language::NameText::from(Kind::Node(each))).to_owned()
+        }
         Question::Count => Node::COUNT.to_string(),
         Question::Standard => STANDARD.to_owned(),
     };

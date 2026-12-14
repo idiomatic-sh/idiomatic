@@ -9,7 +9,6 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{
     BLOCK_COMMENT_CLOSE, BLOCK_COMMENT_OPEN, DECIMAL, LINE_COMMENT_OPEN,
 };
-use crate::domain::syntax::service::is_value;
 use crate::domain::syntax::types::{Keyness, Kind, Valueness};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
@@ -101,7 +100,7 @@ where
             .children(syntax, member)
             .iter()
             .copied()
-            .rfind(|child| is_value(self.view.kind(syntax, *child)) == Valueness::Value)
+            .rfind(|child| Valueness::from(self.view.kind(syntax, *child)) == Valueness::Value)
     }
 
     fn holder(&self, syntax: &JsonSyntax<'_, I>, container: Position) -> Position {
@@ -289,7 +288,9 @@ where
             for &child in self.view.children(syntax, container) {
                 let counts = match counting {
                     Counted::Members => self.view.kind(syntax, child) == Kind::Node(Node::Member),
-                    Counted::Values => is_value(self.view.kind(syntax, child)) == Valueness::Value,
+                    Counted::Values => {
+                        Valueness::from(self.view.kind(syntax, child)) == Valueness::Value
+                    }
                 };
                 if counts
                     && let Some(slot) = model

@@ -1,26 +1,26 @@
 //! Clear the per-file buffers through the instruments bound to the provider.
 
 use super::constants::{HAD_LINES, HAD_PLACES, REMAINING_LINES, REMAINING_PLACES};
-use super::interface::Model;
+use super::interface::ModelServicePort;
 use super::types::JsonModel;
 use ryo_language::{CountName, Instruments, MeasurementCount, PointName};
 
 /// Resets the model without releasing reusable capacity.
 #[derive(Debug)]
-pub(crate) struct ModelService<I> {
+pub(super) struct ModelService<I> {
     /// Instruments selected when linking this provider.
     instruments: I,
 }
 
-impl<I> ModelService<I> {
+impl<I: Instruments> ModelService<I> {
     /// Bind the provider's instruments once for all files.
     #[must_use = "inject this service into the walk"]
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: Instruments> Model for ModelService<I> {
+impl<I: Instruments> ModelServicePort for ModelService<I> {
     fn clear(&self, model: &mut JsonModel) {
         let had_places = !model.places.is_empty();
         let had_lines = !model.line_starts.is_empty();

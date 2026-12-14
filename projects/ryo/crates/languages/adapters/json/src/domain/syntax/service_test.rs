@@ -1,9 +1,9 @@
 //! The `syntax` service's cases.
 
-use super::service::{field_bits, field_name, fields, kind_bits, kind_name, kind_of, kinds};
 use super::types::Kind;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
+use strum::IntoEnumIterator as _;
 
 /// What a row asks of the service.
 #[derive(Clone, Copy, Debug)]
@@ -57,22 +57,25 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(question: Input) -> Value {
     let answer = match question {
         Question::Every => {
-            let round = kinds().all(|kind| {
-                kind_of(kind_bits(kind)) == kind && !<&str>::from(kind_name(kind)).is_empty()
+            let round = crate::fixtures::kinds::all().all(|kind| {
+                Kind::from(ryo_language::KindBits::from(kind)) == kind
+                    && !<&str>::from(ryo_language::NameText::from(kind)).is_empty()
             });
-            format!("{round} {}", kinds().count())
+            format!("{round} {}", crate::fixtures::kinds::all().count())
         }
-        Question::Extra(extra) => <&str>::from(kind_name(Kind::Extra(extra))).to_owned(),
-        Question::Extras => kinds()
+        Question::Extra(extra) => {
+            <&str>::from(ryo_language::NameText::from(Kind::Extra(extra))).to_owned()
+        }
+        Question::Extras => crate::fixtures::kinds::all()
             .filter(|kind| matches!(kind, Kind::Extra(_)))
             .count()
             .to_string(),
-        Question::Roles => fields()
+        Question::Roles => crate::domain::syntax::types::Field::iter()
             .map(|field| {
                 format!(
                     "{}:{}",
-                    u16::from(field_bits(field)),
-                    <&str>::from(field_name(field))
+                    u16::from(ryo_language::FieldCode::from(field)),
+                    <&str>::from(ryo_language::NameText::from(field))
                 )
             })
             .collect::<Vec<_>>()
@@ -87,7 +90,23 @@ fn subject(question: Input) -> Value {
     }
 }
 
+/// Compare the complete ordered vocabulary with the independent replay answer.
+fn check(service: &impl super::SyntaxServicePort) {
+    let expected = include_str!("../../../tests/fixtures/vocabulary/expected.txt")
+        .lines()
+        .map(ryo_language::NameText::from)
+        .collect::<Vec<_>>();
+    assert_eq!(service.vocabulary().kinds.0, expected);
+    let names = service.vocabulary();
+    assert_eq!(
+        names.fields.0,
+        ["none", "name", "value"].map(ryo_language::NameText::from)
+    );
+    assert!(names.fixed.0.is_empty());
+}
+
 #[test]
 fn succeeds() {
+    check(&super::factory::new(crate::fixtures::contract::QuietKit));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

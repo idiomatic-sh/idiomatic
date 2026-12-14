@@ -5,22 +5,22 @@ use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{JsonFile, JsonScratch};
 use crate::domain::language::constants::SKIPS;
-use crate::domain::model::interface::Model;
+use crate::domain::model::interface::ModelServicePort;
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::SyntaxServicePort;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
-use crate::domain::syntax::service::{field_name, fields, kind_names, kind_of};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use crate::outbound::syntax::types::SyntaxSource;
+use crate::outbound::syntax::{SyntaxFactoryServicePort, SyntaxOutboundPort};
+
 use crate::types::JsonPoint;
 use ryo_language::walk::interface::{
     LanguageServicePort, WalkProviderServicePort, WalkScratch, WalkUseCase,
 };
 use ryo_language::{
-    AbsenceCause, Coverage, Demand, Dictionary, FieldNames, FileCompleteness, Fill,
-    FillCompleteness, Fillers, FixedNames, KindBits, NameText, NoSyntaxRenderer, RelationsItem,
-    Rows, SyntaxCompleteness, TextCarriage, TreeText as _, WalkVocabulary,
+    AbsenceCause, Coverage, Demand, Dictionary, FileCompleteness, Fill, FillCompleteness, Fillers,
+    KindBits, NoSyntaxRenderer, RelationsItem, Rows, SyntaxCompleteness, TextCarriage,
+    TreeText as _, WalkVocabulary,
 };
 use ryo_language::{
     Count, Expansions, FileRelation, FileTreeWriter, Instruments, OptionalCapability,
@@ -32,12 +32,14 @@ use strum::EnumCount as _;
 
 /// Collaborators injected into the JSON walk use case.
 #[derive(Debug)]
-pub(super) struct WalkPorts<S, I, L, M, R, F>
+pub(super) struct WalkPorts<S, I, L, M, R, F, G>
 where
     I: Instruments,
 {
     /// Native file recognition, bound at provider construction.
     pub(super) language: L,
+    /// Grammar names in storage order.
+    pub(super) grammar: G,
     /// Per-file model reset.
     pub(super) model: M,
     /// Syntax parser adapter.
@@ -105,13 +107,15 @@ impl WalkScratch for JsonScratch {
     }
 }
 
-impl<S, I, L, M, R, F> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, M, R, F>>
+impl<S, I, L, M, R, F, G> WalkProviderServicePort
+    for WalkProviderService<WalkPorts<S, I, L, M, R, F, G>>
 where
     F: crate::domain::file_view::interface::FileViewServicePort<I>,
     R: FillsServicePort<I>,
     L: LanguageServicePort + Send + Sync + 'static,
-    M: Model + Send + Sync + 'static,
-    S: SyntaxOutboundPort<I> + 'static,
+    M: ModelServicePort,
+    G: SyntaxServicePort,
+    S: SyntaxFactoryServicePort<I>,
     I: Instruments,
 {
     type Scratch = JsonScratch;
@@ -279,22 +283,22 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, I, L, M, R, F, V> WalkUseCase
-    for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, I, L, M, R, F>>, V>
+impl<S, I, L, M, R, F, G, V> WalkUseCase
+    for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, I, L, M, R, F, G>>, V>
 where
     F: crate::domain::file_view::interface::FileViewServicePort<I>,
     R: FillsServicePort<I>,
     L: LanguageServicePort + Send + Sync + 'static,
-    M: Model + Send + Sync + 'static,
-    S: SyntaxOutboundPort<I> + 'static,
+    M: ModelServicePort,
+    G: SyntaxServicePort,
+    S: SyntaxFactoryServicePort<I>,
     I: Instruments,
-    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, M, R, F>>>,
+    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, M, R, F, G>>>,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;
         let tree = &mut *self.tree;
         let scratch = &mut *self.scratch;
-        let bytes: &[u8] = request.source.into();
         scratch.decodings.places.clear();
         scratch.decodings.text.0.clear();
         {
@@ -302,13 +306,7 @@ where
                 .ports
                 .instruments
                 .enter(PointName::from(JsonPoint::WalkSyntax));
-            provider.ports.syntax.read(
-                SyntaxSource(bytes),
-                crate::domain::syntax::types::Dialect::from(request.path),
-                &mut scratch.decodings,
-                &mut scratch.open,
-                tree,
-            );
+            S::Reader::from((&provider.ports.syntax, &mut *tree)).read(&request, scratch);
             provider.ports.instruments.leave(start, &[]);
         }
         {
@@ -370,12 +368,13 @@ macro_rules! absent {
     };
 }
 
-impl<S, I, L, M, R, F> Fillers for WalkProviderService<WalkPorts<S, I, L, M, R, F>>
+impl<S, I, L, M, R, F, G> Fillers for WalkProviderService<WalkPorts<S, I, L, M, R, F, G>>
 where
     I: Instruments,
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxFactoryServicePort<I>,
     L: LanguageServicePort + Send + Sync + 'static,
-    M: Model + Send + Sync + 'static,
+    M: ModelServicePort,
+    G: SyntaxServicePort,
     F: crate::domain::file_view::interface::FileViewServicePort<I>,
     R: FillsServicePort<I>,
 {
@@ -502,17 +501,13 @@ where
     }
 
     fn spells(&self, kind: KindBits) -> TextCarriage {
-        match kind_of(kind) {
+        match Kind::from(kind) {
             Kind::Token(_) | Kind::Extra(_) => TextCarriage::Carries,
             Kind::Node(_) => TextCarriage::Omitted,
         }
     }
 
     fn vocabulary(&self) -> WalkVocabulary {
-        WalkVocabulary {
-            kinds: kind_names(&self.ports.instruments),
-            fields: FieldNames(fields().map(field_name).collect()),
-            fixed: FixedNames(Vec::<NameText<'static>>::new()),
-        }
+        self.ports.grammar.vocabulary()
     }
 }

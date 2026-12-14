@@ -3,14 +3,14 @@
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::JsonScratch;
 use crate::inbound::use_cases::walk::{self, readers::fills};
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
+use crate::outbound::syntax::SyntaxFactoryServicePort;
 use ryo_language::Instruments;
 
 /// Bind the parser and its UTF-8 source reader to the provider's kit.
 pub(crate) fn build_syntax<I>(
     instruments: I,
     view: impl FileViewServicePort<I>,
-) -> impl SyntaxOutboundPort<I>
+) -> impl SyntaxFactoryServicePort<I>
 where
     I: Instruments,
 {
@@ -90,8 +90,9 @@ where
     );
     let fills = fills::factory::new(instruments.clone(), readers);
     let syntax = build_syntax(instruments.clone(), views.clone());
-    let model = crate::domain::model::service::ModelService::new(instruments.clone());
-    walk::factory::new(instruments, syntax, language, views, model, fills)
+    let model = crate::domain::model::factory::new(instruments.clone());
+    let grammar = crate::domain::syntax::factory::new(instruments.clone());
+    walk::factory::new(instruments, syntax, language, grammar, views, model, fills)
 }
 
 /// Bind the project use case for both linking and registration.

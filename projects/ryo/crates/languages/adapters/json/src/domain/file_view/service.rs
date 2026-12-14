@@ -5,7 +5,6 @@ use super::types::{
     ByteBounds, DecodedString, Decodings, ElementText, JsonFile, JsonScratch, JsonSyntax, Modelled,
     TextSliceBounds,
 };
-use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::Kind;
 use ryo_language::{
     ByteSpan, Count, Dictionary, Intern as _, NodeId, Offset, Position, Symbol, TextBytes,
@@ -34,7 +33,7 @@ where
     C: ryo_language::Cells + Clone + Send + Sync + 'static,
 {
     fn kind(&self, syntax: &JsonSyntax<'_, I>, at: Position) -> Kind {
-        kind_of(syntax.table.kind_of(at))
+        Kind::from(syntax.table.kind_of(at))
     }
 
     fn children<'f>(&self, syntax: &JsonSyntax<'f, I>, at: Position) -> &'f [Position] {

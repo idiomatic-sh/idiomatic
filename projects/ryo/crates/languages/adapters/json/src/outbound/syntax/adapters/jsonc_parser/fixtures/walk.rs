@@ -2,7 +2,6 @@
 //! the file tree.
 
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::{Leafness, Walked};
@@ -19,7 +18,7 @@ fn offset(index: usize) -> Offset {
 fn value_node(value: &Value<'_>) -> Walked {
     match value {
         Value::Object(object) => Walked {
-            kind: kind_bits(Kind::Node(Node::Object)),
+            kind: ryo_language::KindBits::from(Kind::Node(Node::Object)),
             leaf: Leafness::Node,
             start: offset(object.range.start),
             end: offset(object.range.end),
@@ -27,7 +26,7 @@ fn value_node(value: &Value<'_>) -> Walked {
                 .properties
                 .iter()
                 .map(|prop| Walked {
-                    kind: kind_bits(Kind::Node(Node::Member)),
+                    kind: ryo_language::KindBits::from(Kind::Node(Node::Member)),
                     leaf: Leafness::Node,
                     start: offset(prop.range.start),
                     end: offset(prop.range.end),
@@ -36,28 +35,28 @@ fn value_node(value: &Value<'_>) -> Walked {
                 .collect(),
         },
         Value::Array(array) => Walked {
-            kind: kind_bits(Kind::Node(Node::Array)),
+            kind: ryo_language::KindBits::from(Kind::Node(Node::Array)),
             leaf: Leafness::Node,
             start: offset(array.range.start),
             end: offset(array.range.end),
             children: array.elements.iter().map(value_node).collect(),
         },
         Value::StringLit(lit) => Walked {
-            kind: kind_bits(Kind::Token(Token::String)),
+            kind: ryo_language::KindBits::from(Kind::Token(Token::String)),
             leaf: Leafness::Token,
             start: offset(lit.range.start),
             end: offset(lit.range.end),
             children: Vec::new(),
         },
         Value::NumberLit(lit) => Walked {
-            kind: kind_bits(Kind::Token(Token::Number)),
+            kind: ryo_language::KindBits::from(Kind::Token(Token::Number)),
             leaf: Leafness::Token,
             start: offset(lit.range.start),
             end: offset(lit.range.end),
             children: Vec::new(),
         },
         Value::BooleanLit(lit) => Walked {
-            kind: kind_bits(Kind::Token(if lit.value {
+            kind: ryo_language::KindBits::from(Kind::Token(if lit.value {
                 Token::True
             } else {
                 Token::False
@@ -68,7 +67,7 @@ fn value_node(value: &Value<'_>) -> Walked {
             children: Vec::new(),
         },
         Value::NullKeyword(lit) => Walked {
-            kind: kind_bits(Kind::Token(Token::Null)),
+            kind: ryo_language::KindBits::from(Kind::Token(Token::Null)),
             leaf: Leafness::Token,
             start: offset(lit.range.start),
             end: offset(lit.range.end),
@@ -94,7 +93,7 @@ pub(crate) fn walked(text: &str) -> Walked {
         .and_then(|parsed| parsed.value)
         .map_or_else(Vec::new, |value| vec![value_node(&value)]);
     Walked {
-        kind: kind_bits(Kind::Node(Node::JsonText)),
+        kind: ryo_language::KindBits::from(Kind::Node(Node::JsonText)),
         leaf: Leafness::Node,
         start: Offset::from(0_u32),
         end: offset(text.len()),

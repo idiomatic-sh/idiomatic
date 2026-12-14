@@ -3,7 +3,6 @@
 use super::constants::STANDARD;
 use super::types::Token;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::syntax::service::kind_name;
 use crate::domain::syntax::types::Kind;
 use strum::EnumCount as _;
 
@@ -52,7 +51,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Answers one token vocabulary question.
 fn subject(question: Input) -> Value {
     let answer = match question {
-        Question::Name(each) => <&str>::from(kind_name(Kind::Token(each))).to_owned(),
+        Question::Name(each) => {
+            <&str>::from(ryo_language::NameText::from(Kind::Token(each))).to_owned()
+        }
         Question::Count => Token::COUNT.to_string(),
         Question::Standard => STANDARD.to_owned(),
     };

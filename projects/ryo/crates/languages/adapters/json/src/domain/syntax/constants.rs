@@ -33,3 +33,6 @@ pub(crate) const TRIVIA: &str =
 #[cfg(test)]
 pub(crate) const UNREAD_TEXT: &str =
     "text the parser could not read as any token: `syntax_error` reads what the library said of it";
+
+/// Why a string has no value: the library did not decode the string in this worker.
+pub(crate) const UNDECODED: &str = "the library did not decode the string in this worker";

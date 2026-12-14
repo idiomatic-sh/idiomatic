@@ -1,12 +1,33 @@
 //! What every `syntax` adapter must pass.
 
-use super::super::interface::SyntaxOutboundPort;
-use super::super::types::SyntaxSource;
+use super::super::{SyntaxFactoryServicePort, SyntaxOutboundPort as _};
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::file_view::types::{Decodings, OpenConstruct};
-use crate::domain::syntax::service::kind_of;
+use crate::domain::file_view::types::JsonScratch;
 use crate::domain::syntax::types::{Dialect, Kind};
 use ryo_language::{Count, FileTree, Position, TreeRead as _, finished, writer};
+
+/// Match the dialect using the same path rules as the production walk.
+pub(crate) fn request(source: &[u8], dialect: Dialect) -> ryo_language::WalkRequest<'_> {
+    ryo_language::WalkRequest {
+        path: ryo_language::SourcePath::from(match dialect {
+            Dialect::Jsonc => "a.jsonc",
+            Dialect::Strict => "a.json",
+        }),
+        file: ryo_language::FileId::from(0_u32),
+        source: ryo_language::ByteSlice::from(source),
+        fields: ryo_language::FieldRequest::Wanted,
+    }
+}
+
+/// Bind one output writer before reading a file.
+pub(crate) fn read<I: ryo_language::Instruments, S: SyntaxFactoryServicePort<I>>(
+    parser: &S,
+    writer: &mut ryo_language::FileTreeWriter<'_, I>,
+    request: &ryo_language::WalkRequest<'_>,
+    scratch: &mut JsonScratch,
+) {
+    S::Reader::from((parser, writer)).read(request, scratch);
+}
 
 /// What a row of the contract is given: json text.
 type Input = &'static str;
@@ -53,14 +74,15 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 /// parent among the elements.
 fn well_formed(table: &FileTree<crate::fixtures::contract::QuietKit>) -> bool {
     let count = u32::try_from(usize::from(table.element_count())).unwrap_or(u32::MAX);
-    (0..count).map(Position::from).all(|at| {
-        let parent = table.parent_of(at);
-        if at == Position::from(0_u32) {
-            parent == at
-        } else {
-            parent != at && u32::from(parent) < count
-        }
-    })
+    count > 0
+        && (0..count).map(Position::from).all(|at| {
+            let parent = table.parent_of(at);
+            if at == Position::from(0_u32) {
+                parent == at
+            } else {
+                parent != at && u32::from(parent) < count
+            }
+        })
 }
 
 /// Runs the contract's rows against one implementation: the fake, or an adapter.
@@ -68,7 +90,7 @@ fn well_formed(table: &FileTree<crate::fixtures::contract::QuietKit>) -> bool {
 /// # Panics
 ///
 /// When the implementation breaks the contract.
-pub(crate) fn check(adapter: &impl SyntaxOutboundPort<crate::fixtures::contract::QuietKit>) {
+pub(crate) fn check(adapter: &impl SyntaxFactoryServicePort<crate::fixtures::contract::QuietKit>) {
     for dialect in [Dialect::Strict, Dialect::Jsonc] {
         run(CASES, Word::Succeeds, |text| {
             Ok(with_table(
@@ -80,13 +102,43 @@ pub(crate) fn check(adapter: &impl SyntaxOutboundPort<crate::fixtures::contract:
             ))
         });
     }
+    use crate::domain::nodes::types::Node;
+    use crate::domain::tokens::types::Token;
+    use ryo_language::{SyntaxAcceptance, TreeText as _};
+    for (source, token, acceptance, errors) in [
+        ("null", Token::Null, SyntaxAcceptance::Accepted, 0_usize),
+        ("]", Token::EndArray, SyntaxAcceptance::Rejected, 1_usize),
+    ] {
+        with_table(
+            crate::fixtures::contract::QuietKit,
+            adapter,
+            source,
+            Dialect::Strict,
+            |table| {
+                assert_eq!(table.acceptance_of(), acceptance);
+                assert_eq!(usize::from(table.syntax_error_count()), errors);
+                assert_eq!(usize::from(table.element_count()), 2);
+                for (index, kind) in [Kind::Node(Node::JsonText), Kind::Token(token)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let at = Position::from(u32::try_from(index).expect("two elements"));
+                    assert_eq!(Kind::from(table.kind_of(at)), kind);
+                    assert_eq!(table.parent_of(at), Position::from(0_u32));
+                    let span = table.span_of(at);
+                    assert_eq!(u32::from(span.start), 0);
+                    assert_eq!(usize::try_from(u32::from(span.end)), Ok(source.len()));
+                }
+            },
+        );
+    }
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }
 
 /// What `look` says of the file tree the adapter walks `text` into.
 fn with_table<T, I>(
     kit: I,
-    adapter: &impl SyntaxOutboundPort<I>,
+    adapter: &impl SyntaxFactoryServicePort<I>,
     text: &str,
     dialect: Dialect,
     look: impl FnOnce(&FileTree<I>) -> T,
@@ -96,14 +148,11 @@ where
 {
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(kit));
     let mut builder = writer(&mut tree, Count::from(64_usize));
-    let mut decodings = Decodings::default();
-    let mut open: Vec<OpenConstruct> = Vec::new();
-    adapter.read(
-        SyntaxSource(text.as_bytes()),
-        dialect,
-        &mut decodings,
-        &mut open,
+    read(
+        adapter,
         &mut builder,
+        &request(text.as_bytes(), dialect),
+        &mut JsonScratch::default(),
     );
     look(finished(&mut builder))
 }
@@ -113,7 +162,7 @@ where
 #[must_use = "returns the pre-order sequence of syntax kinds and spanned text"]
 pub(crate) fn elements_of<I>(
     kit: I,
-    adapter: &impl SyntaxOutboundPort<I>,
+    adapter: &impl SyntaxFactoryServicePort<I>,
     source: &str,
     dialect: Dialect,
 ) -> Vec<(Kind, String)>
@@ -128,7 +177,7 @@ where
             let start = usize::try_from(u32::from(span.start)).unwrap_or(0);
             let end = usize::try_from(u32::from(span.end)).unwrap_or(0);
             found.push((
-                kind_of(table.kind_of(at)),
+                Kind::from(table.kind_of(at)),
                 source.get(start..end).unwrap_or_default().to_owned(),
             ));
             pending.extend(table.children_of(at).iter().rev().copied());

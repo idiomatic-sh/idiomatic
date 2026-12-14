@@ -18,11 +18,10 @@ use super::schemas::piece_kind;
 use super::types::{JsoncText, Piece, Reporting, TokenCursor};
 use super::writer::Numbered;
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::{Decodings, OpenConstruct};
-use crate::domain::syntax::service::{field_bits, kind_bits};
+use crate::domain::file_view::types::JsonScratch;
 use crate::domain::syntax::types::{Dialect, Field};
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use crate::outbound::syntax::types::SyntaxSource;
+use crate::outbound::syntax::{SyntaxFactoryServicePort, SyntaxOutboundPort};
+
 use jsonc_parser::ast::Value;
 use jsonc_parser::common::Range;
 use jsonc_parser::errors::ParseError;
@@ -32,12 +31,12 @@ use jsonc_parser::{
     parse_to_ast,
 };
 use ryo_language::{
-    ByteSlice, Count, FileTreeWriter, NameText, Offset, SyntaxAcceptance, TreeWrite as _, Trees,
+    Count, FileTreeWriter, NameText, Offset, SyntaxAcceptance, TreeWrite as _, Trees,
 };
 
 /// The `jsonc_parser` syntax adapter.
 #[derive(Debug)]
-pub(super) struct SyntaxJsoncParserAdapter<I, T, V> {
+pub(super) struct ParserService<I, T, V> {
     /// Reads the valid UTF-8 prefix of the source.
     source: T,
     /// Records decoded token spellings.
@@ -46,7 +45,7 @@ pub(super) struct SyntaxJsoncParserAdapter<I, T, V> {
     instruments: I,
 }
 
-impl<I, T, V> SyntaxJsoncParserAdapter<I, T, V> {
+impl<I, T, V> ParserService<I, T, V> {
     /// Bind the parser inputs selected by the provider.
     pub(super) const fn new(instruments: I, source: T, view: V) -> Self {
         Self {
@@ -100,47 +99,73 @@ const fn scanning() -> ScannerOptions {
     }
 }
 
-impl<I: ryo_language::Instruments, T: Trees + Send + Sync, V: FileViewServicePort<I>>
-    SyntaxOutboundPort<I> for SyntaxJsoncParserAdapter<I, T, V>
+impl<I: ryo_language::Instruments, T: Trees + Send + Sync + 'static, V: FileViewServicePort<I>>
+    SyntaxFactoryServicePort<I> for ParserService<I, T, V>
 {
-    fn read(
-        &self,
-        text: SyntaxSource<'_>,
-        dialect: Dialect,
-        decodings: &mut Decodings,
-        open: &mut Vec<OpenConstruct>,
-        builder: &mut FileTreeWriter<'_, I>,
-    ) {
+    type Reader<'a, 'tree: 'a> = SyntaxJsoncParserAdapter<'a, 'tree, I, T, V>;
+}
+
+/// The worker and output writer for this visit.
+pub(super) struct SyntaxJsoncParserAdapter<'a, 'tree, I, T, V> {
+    /// Shared parser configuration.
+    parser: &'a ParserService<I, T, V>,
+    /// Engine destination for this visit.
+    builder: &'a mut FileTreeWriter<'tree, I>,
+}
+
+impl<'a, 'tree, I, T, V> From<(&'a ParserService<I, T, V>, &'a mut FileTreeWriter<'tree, I>)>
+    for SyntaxJsoncParserAdapter<'a, 'tree, I, T, V>
+{
+    fn from(
+        (parser, builder): (&'a ParserService<I, T, V>, &'a mut FileTreeWriter<'tree, I>),
+    ) -> Self {
+        Self { parser, builder }
+    }
+}
+
+impl<I: ryo_language::Instruments, T: Trees + Send + Sync, V: FileViewServicePort<I>>
+    SyntaxOutboundPort for SyntaxJsoncParserAdapter<'_, '_, I, T, V>
+{
+    type Model = JsonScratch;
+    fn read(&mut self, request: &ryo_language::WalkRequest<'_>, model: &mut Self::Model) {
+        let dialect = Dialect::from(request.path);
+        let builder = &mut *self.builder;
         let mark = self
+            .parser
             .instruments
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(SyntaxJsoncParserAdapter.read)
             )));
-        let readable = self.source.readable_text(ByteSlice::from(text.0));
+        let readable = self.parser.source.readable_text(request.source);
         let content = JsoncText(<&str>::from(readable.0));
         builder.enter_node(
-            kind_bits(piece_kind(Piece::File)),
-            field_bits(Field::None),
+            ryo_language::KindBits::from(piece_kind(Piece::File)),
+            ryo_language::FieldCode::from(Field::None),
             Offset::from(0_u32),
         );
         let outcome = parsed(content);
         let mut writer = Numbered::new(
-            &self.view,
+            &self.parser.view,
             builder,
-            decodings,
-            open,
+            &mut model.decodings,
+            &mut model.open,
             content,
             reporting_of(&outcome),
         );
-        writer.write(&outcome, content, Count::from(text.0.len()), dialect);
+        writer.write(
+            &outcome,
+            content,
+            Count::from(<&[u8]>::from(request.source).len()),
+            dialect,
+        );
         writer.builder.set_syntax_acceptance(if writer.said.0 == 0 {
             SyntaxAcceptance::Accepted
         } else {
             SyntaxAcceptance::Rejected
         });
-        self.instruments.leave(mark, &[]);
+        self.parser.instruments.leave(mark, &[]);
     }
 }
 

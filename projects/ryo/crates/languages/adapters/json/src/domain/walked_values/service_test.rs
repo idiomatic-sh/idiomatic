@@ -6,11 +6,10 @@ use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileViewServicePort as _;
 use crate::domain::file_view::types::{Decodings, JsonSyntax};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
+use crate::outbound::syntax::fixtures::contract::read;
 use ryo_language::{
     ByteSlice, Count, FieldCode, FileId, FrozenDictionary, Lookup as _, Offset, Position, TextId,
     TreeWrite as _, finished, share, writer,
@@ -81,12 +80,12 @@ fn subject((token_kind, raw): Input) -> Value {
     let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
     let mut sink = writer(&mut tree, Count::from(19_usize));
     sink.enter_node(
-        kind_bits(Kind::Node(Node::JsonText)),
+        ryo_language::KindBits::from(Kind::Node(Node::JsonText)),
         FieldCode::from(0_u16),
         Offset::from(0_u32),
     );
     sink.token(
-        kind_bits(token_kind),
+        ryo_language::KindBits::from(token_kind),
         FieldCode::from(0_u16),
         Offset::from(0_u32),
         end,
@@ -145,8 +144,8 @@ impl<I> PartialEq<Ordinals> for crate::domain::file_view::types::ModelledFile<'_
 /// Verify the parser's nested container and scalar columns.
 fn check(service: &impl WalkedValuesServicePort<QuietKit>) {
     use crate::domain::file_view::types::{JsonScratch, Modelled};
-    use crate::domain::syntax::types::{Dialect, Keyness};
-    use crate::outbound::syntax::types::SyntaxSource;
+    use crate::domain::syntax::types::Keyness;
+
     use ryo_language::{Flag, Integer, MappingKind, TreeRead as _, ValueKind};
 
     let source = br#"{"a":[7,{},true,"x",1e3/*ok*/]}"#;
@@ -155,22 +154,17 @@ fn check(service: &impl WalkedValuesServicePort<QuietKit>) {
     let mut scratch = JsonScratch::default();
     let view = crate::domain::file_view::factory::new(QuietKit, ryo_language::CellsService);
     let parser = crate::factory::build_syntax(QuietKit, view.clone());
-    parser.read(
-        SyntaxSource(source),
-        Dialect::Jsonc,
-        &mut scratch.decodings,
-        &mut scratch.open,
-        &mut sink,
-    );
+
     let request = ryo_language::WalkRequest {
         source: ByteSlice::from(source.as_slice()),
         file: FileId::from(2_u32),
         path: ryo_language::SourcePath::from("a.jsonc"),
         fields: ryo_language::FieldRequest::Wanted,
     };
+    read(&parser, &mut sink, &request, &mut scratch);
     let mut file = view.open(finished(&mut sink), &request, &mut scratch);
     let syntax = &file.syntax;
-    let ids = |kind| syntax.table.ids_of_kind(kind_bits(kind));
+    let ids = |kind| syntax.table.ids_of_kind(ryo_language::KindBits::from(kind));
     let [root] = <[_; 1]>::try_from(ids(Kind::Node(Node::JsonText))).expect("one document");
     let [object, nested] = <[_; 2]>::try_from(ids(Kind::Node(Node::Object))).expect("two objects");
     let [member] = <[_; 1]>::try_from(ids(Kind::Node(Node::Member))).expect("one member");
@@ -295,8 +289,7 @@ fn uses_the_selected_decoder() {
 /// The only collaborator using the worker clock is the ordinal service.
 fn measured_places() {
     use crate::domain::file_view::types::{JsonScratch, Modelled};
-    use crate::domain::syntax::types::Dialect;
-    use crate::outbound::syntax::types::SyntaxSource;
+
     use ryo_language::TreeRead as _;
     let point =
         ryo_replay::PointProbe::new("ryo_json::domain::walked_values::service::FileViews.places");
@@ -311,24 +304,19 @@ fn measured_places() {
         (b"[true,3,4]".as_slice(), 2_i64),
     ] {
         let mut sink = writer(&mut tree, Count::from(19_usize));
-        parser.read(
-            SyntaxSource(source),
-            Dialect::Strict,
-            &mut scratch.decodings,
-            &mut scratch.open,
-            &mut sink,
-        );
+
         let request = ryo_language::WalkRequest {
             source: ByteSlice::from(source),
             file: FileId::from(1_u32),
             path: ryo_language::SourcePath::from("array.json"),
             fields: ryo_language::FieldRequest::Wanted,
         };
+        read(&parser, &mut sink, &request, &mut scratch);
         let mut file = view.open(finished(&mut sink), &request, &mut scratch);
         let number = *file
             .syntax
             .table
-            .ids_of_kind(kind_bits(Kind::Token(Token::Number)))
+            .ids_of_kind(ryo_language::KindBits::from(Kind::Token(Token::Number)))
             .last()
             .expect("last number");
         assert_eq!(file.modelled, Modelled::Waiting);

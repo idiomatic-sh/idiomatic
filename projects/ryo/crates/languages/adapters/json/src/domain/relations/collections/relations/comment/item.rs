@@ -4,7 +4,6 @@
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::JsonFile;
-use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::walked_values::interface::WalkedValuesServicePort;
 use ryo_language::{Comment, Flag, TreeRead as _};
@@ -52,7 +51,7 @@ where
             type Row = <Comment as RelationsItem>::Row;
             let syntax = file.syntax;
             for extra in [Extra::LineComment, Extra::BlockComment] {
-                for &id in syntax.table.ids_of_kind(kind_bits(Kind::Extra(extra))) {
+                for &id in syntax.table.ids_of_kind(ryo_language::KindBits::from(Kind::Extra(extra))) {
                     rows.write(Row {
                         id: self.view.node_cell(&syntax, id),
                         text: self.values.comment_text(&syntax, words, id),

@@ -1,7 +1,6 @@
 //! Test support for the JSON `walk` use case: column sink, full-column demand builder, and walk runner.
 
 use crate::fixtures::contract::{ColumnSink, QuietKit};
-use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
     ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FactSource as _, FieldRequest,
@@ -98,7 +97,7 @@ impl<'a, W: WalkProviderServicePort<Instruments = I>, I: ryo_language::Instrumen
     pub(crate) fn fill(
         self,
         path: SourcePath<'_>,
-        source: SyntaxSource<'_>,
+        source: ByteSlice<'_>,
         relation: Relation,
         demand: &Demand,
     ) -> Result<FillSummary, WalkError> {
@@ -111,7 +110,7 @@ impl<'a, W: WalkProviderServicePort<Instruments = I>, I: ryo_language::Instrumen
         let request = WalkRequest {
             path,
             file: FileId::from(0_u32),
-            source: ByteSlice::from(source.0),
+            source,
             fields: FieldRequest::Wanted,
         };
         let mut visitor = SingleFillVisitor {
@@ -238,7 +237,7 @@ fn fixture_nodes(tree: &ryo_language::FileTree<impl ryo_language::Instruments>) 
         let index = usize::try_from(u32::from(position)).unwrap_or(usize::MAX);
         let slot = preorder
             .get_mut(index)
-            .unwrap_or_else(|| panic!("unknown position {index}"));
+            .expect("position inside the walked tree");
         assert_eq!(*slot, u32::MAX, "node visited twice");
         *slot = next;
         next += 1;

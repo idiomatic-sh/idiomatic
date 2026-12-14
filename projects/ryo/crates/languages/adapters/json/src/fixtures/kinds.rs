@@ -5,16 +5,24 @@ use super::contract::{KindName, KindSample, Sample, SampleText, Why};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{PUNCTUATION, THROUGH_PARTS, TRIVIA, UNREAD_TEXT};
-use crate::domain::syntax::service::{kind_bits, kinds};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 
+/// Independently enumerate all declared grammar variants in storage order.
+pub(crate) fn all() -> impl Iterator<Item = Kind> {
+    use strum::IntoEnumIterator as _;
+    Node::iter()
+        .map(Kind::Node)
+        .chain(Token::iter().map(Kind::Token))
+        .chain(Extra::iter().map(Kind::Extra))
+}
+
 /// Every kind, in the order of their numbers, with how the language shows it.
 pub(super) fn shown() -> Vec<KindSample> {
-    kinds()
+    all()
         .map(|kind| KindSample {
             kind: KindName(format!("{kind:?}")),
-            bits: kind_bits(kind),
+            bits: ryo_language::KindBits::from(kind),
             sample: sample(kind),
         })
         .collect()

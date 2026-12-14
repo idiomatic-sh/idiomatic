@@ -3,8 +3,7 @@
 
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{ElementText, JsonFile};
-use crate::domain::relations::constants::UNDECODED;
-use crate::domain::syntax::service::kind_bits;
+use crate::domain::syntax::constants::UNDECODED;
 use crate::domain::syntax::types::{Keyness, Kind};
 use crate::domain::tokens::types::Token;
 use crate::domain::walked_values::interface::WalkedValuesServicePort;
@@ -52,7 +51,7 @@ where
             /// One row of the relation.
             type Row = <StringLiteral as RelationsItem>::Row;
             let syntax = file.syntax;
-            for &id in syntax.table.ids_of_kind(kind_bits(Kind::Token(Token::String))) {
+            for &id in syntax.table.ids_of_kind(ryo_language::KindBits::from(Kind::Token(Token::String))) {
                 if self.values.keyness(&syntax, id) != Keyness::Other {
                     continue;
                 }

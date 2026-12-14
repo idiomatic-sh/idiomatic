@@ -8,7 +8,6 @@ use super::types::{DiagnosticCount, JsoncText, Piece, Reporting};
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{DecodedString, Decodings, MemberNaming, OpenConstruct};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{field_bits, is_value, kind_bits};
 use crate::domain::syntax::types::{Field, Kind, Valueness};
 use crate::domain::tokens::types::Token;
 use jsonc_parser::tokens::{Token as Scanned, TokenAndRange};
@@ -71,7 +70,7 @@ impl<'b, 'w, 't, 'd, 'o, I: ryo_language::Instruments, V: FileViewServicePort<I>
                 if kind == Kind::Token(Token::String) && parent.named == MemberNaming::Unnamed {
                     parent.named = MemberNaming::Named;
                     Field::Name
-                } else if is_value(kind) == Valueness::Value {
+                } else if Valueness::from(kind) == Valueness::Value {
                     Field::Value
                 } else {
                     Field::None
@@ -79,13 +78,13 @@ impl<'b, 'w, 't, 'd, 'o, I: ryo_language::Instruments, V: FileViewServicePort<I>
             }
             Some(parent)
                 if matches!(parent.kind, Kind::Node(Node::Array | Node::JsonText))
-                    && is_value(kind) == Valueness::Value =>
+                    && Valueness::from(kind) == Valueness::Value =>
             {
                 Field::Value
             }
             Some(_) | None => Field::None,
         };
-        field_bits(field)
+        FieldCode::from(field)
     }
 
     /// Writes the bytes between two tokens: white space, then, if anything is left, text the parser
@@ -104,12 +103,14 @@ impl<'b, 'w, 't, 'd, 'o, I: ryo_language::Instruments, V: FileViewServicePort<I>
         if blanks > 0 {
             let kind = piece_kind(Piece::Whitespace);
             let field = self.field(kind);
-            self.builder.token(kind_bits(kind), field, from, middle);
+            self.builder
+                .token(ryo_language::KindBits::from(kind), field, from, middle);
         }
         if middle < to {
             let kind = piece_kind(Piece::Unread);
             let field = self.field(kind);
-            self.builder.token(kind_bits(kind), field, middle, to);
+            self.builder
+                .token(ryo_language::KindBits::from(kind), field, middle, to);
             if self.reporting == Reporting::Told && self.text.0.get(start..end).is_some() {
                 self.diagnose(NameText::from(UNREAD_TEXT), middle, to);
             }
@@ -122,8 +123,11 @@ impl<'b, 'w, 't, 'd, 'o, I: ryo_language::Instruments, V: FileViewServicePort<I>
         self.fill_to(start);
         let kind = piece_kind(piece);
         let field = self.field(kind);
-        self.builder
-            .enter_node(kind_bits(kind), field, start.max(self.end));
+        self.builder.enter_node(
+            ryo_language::KindBits::from(kind),
+            field,
+            start.max(self.end),
+        );
         self.open.push(OpenConstruct {
             kind,
             named: MemberNaming::Unnamed,
@@ -148,7 +152,8 @@ impl<'b, 'w, 't, 'd, 'o, I: ryo_language::Instruments, V: FileViewServicePort<I>
         let field = self.field(kind);
         match &scanned.token {
             Scanned::String(decoded) => {
-                self.builder.token(kind_bits(kind), field, start, end);
+                self.builder
+                    .token(ryo_language::KindBits::from(kind), field, start, end);
                 self.view
                     .record(self.decodings, start, end, DecodedString(decoded));
             }
@@ -164,7 +169,8 @@ impl<'b, 'w, 't, 'd, 'o, I: ryo_language::Instruments, V: FileViewServicePort<I>
             | Scanned::Null
             | Scanned::CommentLine(_)
             | Scanned::CommentBlock(_) => {
-                self.builder.token(kind_bits(kind), field, start, end);
+                self.builder
+                    .token(ryo_language::KindBits::from(kind), field, start, end);
             }
         }
         self.end = end;

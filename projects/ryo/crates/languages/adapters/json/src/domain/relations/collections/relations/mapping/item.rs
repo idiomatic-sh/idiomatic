@@ -5,7 +5,6 @@
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{JsonFile, ModelledFile};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::walked_values::interface::WalkedValuesServicePort;
 use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
@@ -52,7 +51,7 @@ where
             /// One row of the relation.
             type Row = <Mapping as RelationsItem>::Row;
             let ModelledFile { model, syntax } = self.values.modelled(file);
-            for &id in syntax.table.ids_of_kind(kind_bits(Kind::Node(Node::Object))) {
+            for &id in syntax.table.ids_of_kind(ryo_language::KindBits::from(Kind::Node(Node::Object))) {
                 rows.write(Row {
                     id: self.view.node_cell(&syntax, self.values.mapping_id(&syntax, id)),
                     kind: self.values.mapping_kind(&syntax, id),

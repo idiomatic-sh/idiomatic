@@ -3,29 +3,33 @@
 use super::readers::fills::interface::FillsServicePort;
 use super::use_case::{WalkPorts, WalkProviderService};
 use crate::domain::file_view::types::JsonScratch;
-use crate::domain::model::interface::Model;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
+use crate::domain::model::interface::ModelServicePort;
+use crate::domain::syntax::SyntaxServicePort;
+use crate::outbound::syntax::SyntaxFactoryServicePort;
 use ryo_language::walk::interface::{LanguageServicePort, WalkProviderServicePort};
 
 /// Each reader keeps a single worker across all of its files.
-pub(crate) fn new<I, S, L, M, R, F>(
+pub(crate) fn new<I, S, L, M, R, F, G>(
     instruments: I,
     syntax: S,
     language: L,
+    grammar: G,
     views: F,
     model: M,
     fills: R,
 ) -> impl WalkProviderServicePort<Instruments = I, Scratch = JsonScratch>
 where
     I: ryo_language::Instruments,
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxFactoryServicePort<I> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
-    M: Model + Send + Sync + 'static,
+    M: ModelServicePort,
+    G: SyntaxServicePort,
     F: crate::domain::file_view::interface::FileViewServicePort<I>,
     R: FillsServicePort<I>,
 {
     WalkProviderService::new(WalkPorts {
         language,
+        grammar,
         model,
         syntax,
         instruments,

@@ -2,18 +2,16 @@
 //! the cases specific to it, including exact tree comparison against every RFC 8259 dump pinned in
 //! `tests/fixtures/standard/`.
 
-use super::fixtures::projection::{bare, differences, dumped, onto, ours};
+use super::fixtures::{bare, differences, dumped, onto, ours};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{
-    DecodedString, Decodings, ElementText, JsonFile, JsonScratch, JsonSyntax, OpenConstruct,
+    DecodedString, Decodings, ElementText, JsonFile, JsonScratch, JsonSyntax,
 };
-use crate::domain::syntax::service::{kind_name, kind_of};
 use crate::domain::syntax::types::{Dialect, Kind};
 use crate::fixtures::contracts::syntax;
+use crate::outbound::syntax::fixtures::contract;
 use crate::outbound::syntax::fixtures::contract::{check, elements_of};
-use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
-use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{ByteSpan, Dictionary, NodeId, Offset, Symbol};
 use ryo_language::{
     Connection as _, ConnectionService, Count, FileId, FileTree, FrozenDictionary, Lookup as _,
@@ -25,7 +23,7 @@ use std::path::{Path, PathBuf};
 /// What a row reads: a text whose elements are listed, a text whose reports are listed, a text
 /// held to a dump written out, or every file pinned.
 #[derive(Clone, Copy, Debug)]
-enum Given {
+enum Input {
     /// The elements of the text read as json with comments.
     Tree(&'static str),
     /// What the adapter reports of the text read in a dialect.
@@ -36,8 +34,8 @@ enum Given {
     Pinned,
 }
 
-/// Test case input.
-type Input = Given;
+/// Folder containing the independent RFC 8259 dumps.
+const STANDARD: &str = "standard";
 /// Rendered comparison output.
 type Value = &'static str;
 /// Test failure message.
@@ -48,7 +46,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_member_is_a_node_with_its_name_its_colon_and_its_value"),
         word: Word::Succeeds,
-        input: || Given::Tree("{\"a\": 1}"),
+        input: || Input::Tree("{\"a\": 1}"),
         expect: Expect::Value(
             "json-text object begin-object member string name-separator ws number end-object",
         ),
@@ -56,13 +54,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("an_array_is_a_node_around_its_values_and_commas"),
         word: Word::Succeeds,
-        input: || Given::Tree("[true, null]"),
+        input: || Input::Tree("[true, null]"),
         expect: Expect::Value("json-text array begin-array true value-separator ws null end-array"),
     },
     Case {
         name: CaseName("comments_are_tokens_where_they_stand"),
         word: Word::Succeeds,
-        input: || Given::Tree("// c\n[1, /* b */ 2]"),
+        input: || Input::Tree("// c\n[1, /* b */ 2]"),
         expect: Expect::Value(
             "json-text line-comment ws array begin-array number value-separator ws block-comment ws number end-array",
         ),
@@ -70,19 +68,19 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_trailing_comma_is_a_token_of_its_array"),
         word: Word::Succeeds,
-        input: || Given::Tree("[1,]"),
+        input: || Input::Tree("[1,]"),
         expect: Expect::Value("json-text array begin-array number value-separator end-array"),
     },
     Case {
         name: CaseName("text_the_library_cannot_read_is_still_in_the_tree"),
         word: Word::Succeeds,
-        input: || Given::Tree("{\"a\": ]"),
+        input: || Input::Tree("{\"a\": ]"),
         expect: Expect::Value("json-text begin-object string name-separator ws end-array"),
     },
     Case {
         name: CaseName("a_comment_in_json_is_reported"),
         word: Word::Succeeds,
-        input: || Given::Reports("{} // c", Dialect::Strict),
+        input: || Input::Reports("{} // c", Dialect::Strict),
         expect: Expect::Value(
             "comments are not allowed in JSON (RFC 8259): only a file read as json with comments has them 3-7",
         ),
@@ -90,7 +88,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_trailing_comma_in_json_is_reported"),
         word: Word::Succeeds,
-        input: || Given::Reports("[1,]", Dialect::Strict),
+        input: || Input::Reports("[1,]", Dialect::Strict),
         expect: Expect::Value(
             "a trailing comma is not allowed in JSON (RFC 8259): only a file read as json with comments has one 2-3",
         ),
@@ -98,25 +96,25 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_file_with_no_value_in_json_is_reported"),
         word: Word::Succeeds,
-        input: || Given::Reports("\n", Dialect::Strict),
+        input: || Input::Reports("\n", Dialect::Strict),
         expect: Expect::Value("expected a value: a JSON text is one value (RFC 8259) 0-0"),
     },
     Case {
         name: CaseName("comments_trailing_commas_and_no_value_are_json_with_comments"),
         word: Word::Succeeds,
-        input: || Given::Reports("// c\n[1,]\n", Dialect::Jsonc),
+        input: || Input::Reports("// c\n[1,]\n", Dialect::Jsonc),
         expect: Expect::Value(""),
     },
     Case {
         name: CaseName("what_the_library_cannot_read_is_reported_in_both_dialects"),
         word: Word::Succeeds,
-        input: || Given::Reports("{\"a\": [1, 2}", Dialect::Jsonc),
+        input: || Input::Reports("{\"a\": [1, 2}", Dialect::Jsonc),
         expect: Expect::Value("Unexpected close brace on line 1 column 12 11-12"),
     },
     Case {
         name: CaseName("a_control_character_in_a_string_is_reported_in_both_dialects"),
         word: Word::Succeeds,
-        input: || Given::Reports("[\"a\tb\"]", Dialect::Jsonc),
+        input: || Input::Reports("[\"a\tb\"]", Dialect::Jsonc),
         expect: Expect::Value(
             "a control character in a string must be escaped (RFC 8259, section 7) 3-4",
         ),
@@ -125,7 +123,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("a_tree_that_is_not_the_standards_is_a_difference"),
         word: Word::Succeeds,
         input: || {
-            Given::Standard(
+            Input::Standard(
                 "[1]",
                 "json-text 0-3\n value 0-3\n  object 0-3\n   begin-object 0-1\n   end-object 2-3",
             )
@@ -139,7 +137,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             "every_pinned_relation_corpus_suite_and_allocation_file_has_the_standards_tree",
         ),
         word: Word::Succeeds,
-        input: || Given::Pinned,
+        input: || Input::Pinned,
         expect: Expect::Value(""),
     },
 ];
@@ -150,14 +148,11 @@ fn read(bytes: &[u8], dialect: Dialect) -> FileTree<crate::fixtures::contract::Q
         crate::fixtures::contract::QuietKit,
     ));
     let mut builder = writer(&mut table, Count::from(64_usize));
-    let mut decodings = Decodings::default();
-    let mut open: Vec<OpenConstruct> = Vec::new();
-    syntax().read(
-        SyntaxSource(bytes),
-        dialect,
-        &mut decodings,
-        &mut open,
+    contract::read(
+        &syntax(),
         &mut builder,
+        &contract::request(bytes, dialect),
+        &mut JsonScratch::default(),
     );
     let _built = finished(&mut builder);
     table
@@ -168,7 +163,7 @@ fn says_wrong(table: &FileTree<crate::fixtures::contract::QuietKit>) -> bool {
     usize::from(table.syntax_error_count()) > 0
         || (0..usize::from(table.element_count())).any(|at| {
             let pos = Position::from(u32::try_from(at).unwrap_or(u32::MAX));
-            kind_of(table.kind_of(pos)) == Kind::Extra(Extra::Error)
+            Kind::from(table.kind_of(pos)) == Kind::Extra(Extra::Error)
         })
 }
 
@@ -260,26 +255,26 @@ fn reports(text: &str, dialect: Dialect) -> String {
         .join("\n")
 }
 
-/// Evaluates one `Given` scenario and returns the full owned string.
+/// Evaluates one `Input` scenario and returns the full owned string.
 fn evaluate(given: Input) -> Result<String, Failure> {
     match given {
-        Given::Tree(text) => Ok(elements_of(
+        Input::Tree(text) => Ok(elements_of(
             crate::fixtures::contract::QuietKit,
             &syntax(),
             text,
             Dialect::Jsonc,
         )
         .iter()
-        .map(|(kind, _)| <&str>::from(kind_name(*kind)))
+        .map(|(kind, _)| <&str>::from(ryo_language::NameText::from(*kind)))
         .collect::<Vec<_>>()
         .join(" ")),
-        Given::Reports(text, dialect) => Ok(reports(text, dialect)),
-        Given::Standard(text, dump) => {
+        Input::Reports(text, dialect) => Ok(reports(text, dialect)),
+        Input::Standard(text, dump) => {
             Ok(against(text.as_bytes(), Dialect::Strict, dump).unwrap_or_default())
         }
-        Given::Pinned => {
+        Input::Pinned => {
             let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-            let standard = fixtures.join("standard");
+            let standard = fixtures.join(STANDARD);
             let dumps = pinned(&standard)?;
             if dumps.is_empty() {
                 return Err("no pinned .tree dumps found under tests/fixtures/standard".to_owned());

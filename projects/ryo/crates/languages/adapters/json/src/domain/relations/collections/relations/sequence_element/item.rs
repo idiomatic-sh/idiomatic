@@ -4,7 +4,6 @@
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{JsonFile, ModelledFile};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::domain::walked_values::interface::WalkedValuesServicePort;
@@ -61,7 +60,7 @@ where
                 Kind::Node(Node::Object),
                 Kind::Node(Node::Array),
             ] {
-                for &at in syntax.table.ids_of_kind(kind_bits(element)) {
+                for &at in syntax.table.ids_of_kind(ryo_language::KindBits::from(element)) {
                     let container = self.view.parent(&syntax, at);
                     if self.view.kind(&syntax, container) != Kind::Node(Node::Array) {
                         continue;
