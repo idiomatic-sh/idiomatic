@@ -27,6 +27,15 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### PR Clippy coverage for provider benchmarks · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Defect | Asymptote 0.2.4 skipped `clippy-benches` for a CSS provider benchmark under `benchmarks/` while running it for `benches/`. The old CI assertion required the narrower path. |
+| Protection | Use a single Git glob for both layouts. Check the selected tracked file set against the two expected directories, require nonempty coverage, and reject overmatches. Ryo has 144 files under `benches` and 2,156 under `benchmarks`. Tastemaker still uses its existing target for 18 files. |
+| Proof | The plan selected each Ryo provider and the real Go and Rust diff. A CI-only diff skipped the tool. 653 CI tests and seven subtests passed. The final Asymptote `ci-tests` check passed again. Claude Opus reviewed the selection and test. |
+| Publication | Stacked on [#902](https://github.com/idiomatic-sh/idiomatic/pull/902) before the nine benchmark migrations. Verify the benchmark PR runs the check remotely. |
+
 ### Scoped concrete-role checks · 2026-12-14
 
 | Evidence | Result |

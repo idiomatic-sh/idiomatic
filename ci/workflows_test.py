@@ -811,8 +811,12 @@ def test_pr_bench_clippy_selects_every_tracked_benchmark(product: str) -> None:
         command = ["git", "ls-files", "--", *(f":(glob){glob}" for glob in globs)]
         return set(subprocess.run(command, cwd=root, check=True, capture_output=True, text=True).stdout.splitlines())
 
-    expected = tracked("**/benches/**", "**/benchmarks/**")
-    assert tracked(target) == expected
+    benches = tracked("**/benches/**")
+    benchmarks = tracked("**/benchmarks/**")
+    assert benches, product
+    if product == "ryo":
+        assert benchmarks, product
+    assert tracked(target) == benches | benchmarks
 
 
 def test_every_asymptote_target_glob_is_valid_git_pathspec_matching_tracked_files() -> None:
