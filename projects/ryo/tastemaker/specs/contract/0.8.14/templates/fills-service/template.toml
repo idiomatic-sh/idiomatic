@@ -21,7 +21,7 @@ impl<I: Instruments, C: Catalog, S: SyntaxServicePort> FillsService<I, C, S> {
 }
 
 impl<I: Instruments, C: Catalog, S: SyntaxServicePort> FillsServicePort for FillsService<I, C, S> {
-    fn fill(&self, request: FillRequest) -> Result<FillRows, FillError> {
+    fn fill(&mut self, request: FillRequest<'_, Self::Recorder>) -> Result<FillRows, FillError> {
 {% if scaffold | default(false) %}
         compile_error!("TM: read the requested rows through the injected catalog, syntax and instruments")
 {% endif -%}
@@ -31,9 +31,15 @@ impl<I: Instruments, C: Catalog, S: SyntaxServicePort> FillsServicePort for Fill
 impl<I: Instruments, C: Catalog, S: SyntaxServicePort> FillDispatch for FillsService<I, C, S> {
     type Recorder = I;
 
+    fn reset_after_file(&mut self) {
 {% if scaffold | default(false) %}
-    compile_error!("TM: delegate shared dispatch to the provider fill operation");
+        compile_error!("TM: release per-file index state before reusing this reader, including after a failed read")
 {% endif -%}
+    }
+
+    fn dispatch(&mut self, request: FillRequest<'_, I>) -> Result<FillRows, FillError> {
+        self.fill(request)
+    }
 }
 '''
 
@@ -62,15 +68,16 @@ impl<I: Instruments, C: Catalog, S: SyntaxServicePort> FillsService<I, C, S> {
 }
 
 impl<I: Instruments, C: Catalog, S: SyntaxServicePort> FillsServicePort for FillsService<I, C, S> {
-    fn fill(&self, request: FillRequest) -> Result<FillRows, FillError> {
-        self.catalog.rows(self.syntax.kind(request), &self.instruments)
+    fn fill(&mut self, request: FillRequest<'_, Self::Recorder>) -> Result<FillRows, FillError> {
+        self.catalog.rows(self.syntax.kind(request.file.tree), request.demand)
     }
 }
 
 impl<I: Instruments, C: Catalog, S: SyntaxServicePort> FillDispatch for FillsService<I, C, S> {
     type Recorder = I;
 
-    fn dispatch(&self, request: FillRequest) -> Result<FillRows, FillError> { self.fill(request) }
+    fn reset_after_file(&mut self) { self.syntax.reset_after_file(); }
+    fn dispatch(&mut self, request: FillRequest<'_, I>) -> Result<FillRows, FillError> { self.fill(request) }
 }
 '''
 

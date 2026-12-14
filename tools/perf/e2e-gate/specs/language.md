@@ -77,7 +77,7 @@ tests/
 
 The first render leaves Cargo dependency tables and parser import lists empty. Bind the interfaces, factories, traversal storage, provider vocabulary, parser behavior, schema conversion, independent fixture expectations and tests. The adapter directory name does not select a crate.
 
-The path classifier receives its instruments through `domain::language::factory::new`. The walk retains typed ports and reusable scratch. Its recognition operation delegates to the supplied classifier. Fill in parser capabilities, worker cleanup, file visits and project relation support. The benchmark’s `BenchmarkService::new` receives a reader bound before timing. Supply the production request, pinned corpus, generated workload and measurement implementation.
+The path classifier receives its instruments through `domain::language::factory::new`. The walk delegates recognition to that classifier. The engine visitor retains its own request buffers. Fill in parser capabilities, worker cleanup, file visits and project relation support. The benchmark’s `BenchmarkService::new` receives a reader bound before timing. Supply the production request, pinned corpus, generated workload and measurement implementation.
 
 ## Discovering provider parts
 
@@ -122,6 +122,28 @@ The source snapshot at [9d9c142dc](https://github.com/idiomatic-sh/idiomatic/tre
 | **Total** | **2,448** | **206** | **196** |
 
 The 196 items comprise 143 relation readers, 27 refinements, 23 manifest readers and 3 links. At this snapshot all 143 relation readers lack a sibling item test. Their centralized row checks and instrumentation tests remain in place.
+
+### One layout for different languages
+
+These four examples come from the nine-provider inventory above. Every provider implements both `WalkUseCase` and `ProjectUseCase`. The walk declares whether it needs project context. The project use case separately declares its manifest support and whether it supplies extra project entries. The engine can use those answers without branching on the language.
+
+| Provider | Syntax adapter | Project context during walk | Project work | Collection items |
+|---|---|---|---|---|
+| [JSON](../../../../projects/ryo/crates/languages/adapters/json/src) | `jsonc_parser` | Ignores | No derived project state | 7 relations |
+| [TOML](../../../../projects/ryo/crates/languages/adapters/toml/src) | `toml_parser` | Ignores | No derived project state | 7 relations |
+| [Python](../../../../projects/ryo/crates/languages/adapters/python/src) | `ruff_python_parser` | Reads | Links modules and packages, contributes namespace entries | 38 relations and 8 manifest items |
+| [Rust](../../../../projects/ryo/crates/languages/adapters/rust/src) | `ra_ap_syntax` | Ignores | Resolves Cargo workspaces, dependencies and file links separately | 20 relations, 3 manifest items, 3 links and 27 refinements |
+
+JSON and TOML both expose mappings, entries, sequence elements, comments, string literals, source locations and syntax errors. TOML has additional internal concepts for documents and key slots. Python adds binding reads and resolution. Rust refines declarations such as methods, fields and traits. Each new reader follows the same layout. For example, the target relation directories include
+
+```text
+src/domain/relations/collections/relations/
+├── entry/               JSON and TOML
+├── binding_resolution/  Python
+└── attribute_path/      Rust
+```
+
+Each directory has `factory.rs`, `item.rs` and `item_test.rs`. These names illustrate discovered instances across four crates. No provider must implement the union of their capabilities. Each provider chooses its actual concepts and implements the common contract for each one. The [inventory](#provider-inventory) records the current migration gaps.
 
 ### Outbound ports and test ownership
 
@@ -250,7 +272,7 @@ let registered = ryo_grove::factory::new(
 
 ## From a connection to a worker
 
-The edge chooses the parser, recognition service, visitor and fill dispatcher. It binds the writer to the parser and the syntax reader to the dispatcher. The provider calls `parts()` once per worker. This keeps the scratch allocation local to one worker and the public operation limited to its request.
+The edge binds the writer to the parser, the syntax reader to the provider’s fact reader, and the fact reader to the engine visitor. It supplies the recognition service and selects the instruments. The provider calls `parts()` once per worker. This keeps the scratch allocation local to one worker and the public operation limited to its request.
 
 ```rust
 // src/factory.rs
@@ -334,32 +356,29 @@ pub(crate) fn new<I: Instruments>(instruments: I) -> impl ProjectUseCase {
 }
 
 // src/inbound/use_cases/walk/factory.rs
-pub(crate) fn new<I, S, L, V, F>(
+pub(crate) fn new<I, S, L, V>(
     instruments: I,
-    parts: ryo_language::WalkWorkerParts<S, L, V, F>,
+    parts: ryo_language::WalkWorkerParts<S, L, V>,
 ) -> impl ryo_language::walk::interface::WalkUseCase<Instruments = I>
 where
     I: ryo_language::Instruments,
     S: ryo_language::walk::interface::SyntaxOutboundPort<I>,
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    V: ryo_language::ParsedVisitServicePort,
-    F: ryo_language::FillDispatch<Recorder = I>,
+    V: ryo_language::ParsedVisitServicePort<Instruments = I>,
 {
-    let ryo_language::WalkWorkerParts { parser, language, visit, fills, scratch } = parts;
-    let ports = super::use_case::WalkPorts { syntax: parser, instruments, language, visit, fills };
-    super::use_case::WalkUseCaseImpl::new(ports, scratch)
+    let ryo_language::WalkWorkerParts { parser, language, visit } = parts;
+    let ports = super::use_case::WalkPorts { syntax: parser, instruments, language, visit };
+    super::use_case::WalkUseCaseImpl::new(ports)
 }
 ```
 
 The consumer owns these contracts. `WalkDependenciesServicePort` describes the caller’s choices. Its associated `Bound` type uses Rust’s `From` constructor to bind those choices and a tuple of private factory functions once. No operation accepts another service. The provider passes function items under static dispatch. The concrete types never appear in the caller’s API.
 
 ```rust
-pub struct WalkWorkerParts<P, L, V, F> {
+pub struct WalkWorkerParts<P, L, V> {
     pub parser: P,
     pub language: L,
     pub visit: V,
-    pub fills: F,
-    pub scratch: WalkScratch,
 }
 pub trait WalkDependenciesServicePort<I: Instruments>: Sized {
     type Writer: TreeWriteServicePort<I>;
@@ -383,9 +402,8 @@ pub trait WalkBuildersServicePort<I: Instruments, D: WalkDependenciesServicePort
 pub trait BoundWalkServicePort<I: Instruments> {
     type Parser: walk::interface::SyntaxOutboundPort<I>;
     type Language: walk::interface::LanguageServicePort + Send + Sync + 'static;
-    type Visit: ParsedVisitServicePort;
-    type Fills: FillDispatch<Recorder = I>;
-    fn parts(&self) -> WalkWorkerParts<Self::Parser, Self::Language, Self::Visit, Self::Fills>;
+    type Visit: ParsedVisitServicePort<Instruments = I>;
+    fn parts(&self) -> WalkWorkerParts<Self::Parser, Self::Language, Self::Visit>;
 }
 pub trait WalkFactoryServicePort {
     type Worker;
@@ -405,18 +423,17 @@ where
 The shared crate implements the builders trait on the tuple in the order shown in `build_walk`. The edge can use all four factories or supply its own components. For example, the following excerpt shows how to replace the parser without changing the other bindings. The caller’s associated parser type implements the shared parser contract. The caller owns the writer, cells, catalog, visit and scratch factories.
 
 ```rust
-fn parts(&self) -> WalkWorkerParts<Self::Parser, Self::Language, Self::Visit, Self::Fills> {
+fn parts(&self) -> WalkWorkerParts<Self::Parser, Self::Language, Self::Visit> {
     let kit = self.kit.clone();
     let parser = test_parser::factory::new(kit.clone(), self.writer.create());
     let language = (self.builders.language())(kit.clone());
     let syntax = (self.builders.syntax())(kit.clone(), self.cells.create());
-    let fills = (self.builders.fills())(kit, self.catalog.create(), syntax);
+    let fills = (self.builders.fills())(kit.clone(), self.catalog.create(), syntax);
+    let visit = (self.engine_visitor_factory)(kit, fills, self.scratch.create());
     WalkWorkerParts {
         parser,
         language,
-        visit: self.visitors.create(),
-        fills,
-        scratch: self.scratch.create(),
+        visit,
     }
 }
 ```
@@ -425,12 +442,34 @@ fn parts(&self) -> WalkWorkerParts<Self::Parser, Self::Language, Self::Visit, Se
 
 ## Fill dispatch
 
-Every walk needs the fills reader. The project use case has no such dependency. The reader owns its service behind `mod service;` and exposes `pub(crate) mod factory;`. Its interface extends `FillDispatch`, which the walk consumes. Here `Catalog` denotes the catalog contract supplied by the worker dependencies.
+**The engine decides what to read and when. The provider knows how to produce the requested facts.** The composition root injects the provider reader into the engine visitor once. The language provider depends only on the shared visitor contract.
+
+| Owner | Responsibility |
+|---|---|
+| Ryo engine | Screen files, choose relations and columns, reuse cached answers, allocate result storage and schedule reads. Own the visitor and its reusable request buffers. |
+| Shared language interface | Define the request, borrowed file view, result, completeness and failure contracts. |
+| Language provider | Parse its format, recognize its constructs and implement its fact readers. Keep parser and semantic state private. Build a language-specific index only when a requested fact needs it. |
+
+For a syntax-only query the engine never asks for bindings. For a binding query the engine asks for the surviving relation and columns. Python can then build its [typed index](../../../../projects/ryo/crates/languages/adapters/python/src/inbound/use_cases/walk/service.rs) once for the file. Rust can defer [element hydration](../../../../projects/ryo/crates/languages/adapters/rust/src/inbound/use_cases/walk/use_case.rs). Neither provider decides which rules survive. The current [screening pass](../../../../projects/ryo/crates/engine/src/scan/concepts/screening_pass/service.rs) and [fact access](../../../../projects/ryo/crates/engine/src/scan/concepts/fact_access/service.rs) show where those engine responsibilities live.
+
+The walk's `readers/fills` implements only the provider side of this contract. The project use case has no such dependency. The reader exposes `pub(crate) mod factory;` and keeps `mod service;` private. Here `Catalog` denotes the catalog contract supplied by the worker dependencies.
 
 ```rust
+// Proposed shared language contract
+pub struct FillRequest<'a, I: Instruments> {
+    pub file: &'a ParsedFile<'a, I>,
+    pub demand: &'a RelationDemand,
+}
+
+pub trait FillDispatch {
+    type Recorder: Instruments;
+    fn dispatch(&mut self, request: FillRequest<'_, Self::Recorder>) -> Result<FillRows, FillError>;
+    fn reset_after_file(&mut self);
+}
+
 // src/inbound/use_cases/walk/readers/fills/interface.rs
 pub(crate) trait FillsServicePort: ryo_language::FillDispatch {
-    fn fill(&self, request: FillRequest) -> Result<FillRows, FillError>;
+    fn fill(&mut self, request: FillRequest<'_, Self::Recorder>) -> Result<FillRows, FillError>;
 }
 
 // src/inbound/use_cases/walk/readers/fills/factory.rs
@@ -445,6 +484,8 @@ where
     super::service::FillsService::new(instruments, catalog, syntax)
 }
 ```
+
+The engine visitor calls `dispatch` only for a requested relation, lending the same parsed file and a typed demand for that relation and its columns. A provider reads `request.file.tree` without parsing the source again. The visitor calls `reset_after_file` on its bound reader on both paths before reusing the worker. Each reader clears its own per-file state. A reader without an index has no index to clear.
 
 ## Additional services and readers
 
@@ -480,25 +521,38 @@ The caller selects the reader when constructing the fill dispatcher. A component
 
 ## Runtime requests and failures
 
-This example uses a stand-in parser that returns a tree directly. `WalkScratch::try_copy_from` writes into existing storage and returns `WalkError` if the source exceeds capacity. The visitor borrows the event data only for this call. The visitor returns `Result<(), WalkError>`, so a refusal passes through unchanged.
+The proposed visitor receives two values. The request describes this file and the tree borrows the parser's result. The shared language contract fixes the shape. The instrument type parameter connects the parser and visitor at compile time. No recorder is passed into `visit`.
 
 ```rust
-fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
-    let tree = self.ports.syntax.read(SyntaxSource(request.source));
-    self.scratch.try_copy_from(request.source)?;
-    let file = Event {
-        kit: self.ports.instruments.id(),
-        reader: self.ports.fills.kit(),
-        writer: tree.writer,
-        parser: tree.kit.id(),
-        contents: &tree.contents,
-        scratch: &self.scratch,
-    };
-    self.ports.visit.visit(file)
+pub struct ParsedFile<'a, I: Instruments> {
+    pub request: WalkRequest<'a>,
+    pub tree: &'a FileTree<I>,
+}
+
+pub trait ParsedVisitServicePort {
+    type Instruments: Instruments;
+
+    fn reset_after_file(&mut self);
+    fn visit(&mut self, file: ParsedFile<'_, Self::Instruments>) -> Result<(), WalkError>;
 }
 ```
 
-The caller resets scratch before returning either outcome. This wrapper converts a failure into its own `RunError` after cleanup.
+The syntax adapter owns its writer. Its `read` operation returns `&FileTree<I>`. The measurement wrapper calls the closure once and preserves the borrow. The engine visitor can request a relation through its bound reader. A provider keeps any scratch for its own parser or index inside that component. Inspect substitutions through a recorder injected into the test doubles. Keep the recorder and its observations off the file.
+
+```rust
+fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
+    let syntax = &mut self.ports.syntax;
+    let tree = self.ports.instruments.measure(
+        ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
+        move || syntax.read(SyntaxSource(request.source.into())),
+    );
+    self.ports.visit.visit(ParsedFile { request, tree })
+}
+```
+
+This handoff borrows the parsed tree and the source bytes. The visitor returns its own failure directly. The shared type and trait above are proposed contracts. Production still passes a writer, scratch and visitor to `walk`. Migrating the existing lazy fact readers and proving their results remains a separate step.
+
+The caller invokes `reset_after_file` on the worker after either outcome. The worker delegates to the engine visitor, which clears its pending work before reuse. The wrapper maps a failure to its own `RunError`.
 
 ```rust
 enum RunError { Walk(WalkError) }
@@ -585,7 +639,9 @@ python3 ci/scripts/checks/replay_audit.py --package idiomatic-sh-ryo-css --case 
 
 The TM scenarios reject a missing or bypassed worker builder, substituted dependencies, and a replaced dictionary or registrar. The shared constructor check recognizes direct named arguments to a qualified macro returned from a factory. The provider check verifies the particular registration macro. Neither check proves what expanded code does.
 
-The isolated Rust 2024 proof compiled a shared contract, a provider and an external caller. It used generated parser, language, syntax, walk and project constructors. The baseline invoked all four provider factories and each replacement skipped the corresponding factory. The caller registered a baseline and swapped the parser, recognition service, syntax reader and fill dispatcher one at a time. Each binding ran three visits across two workers with exact trace assertions. A direct import of the private inbound factory failed with E0603. The walk constructor eliminated the four dependency-parameter findings on the earlier selector method. The original registration method had three more dependency findings. Moving those inputs to the shared constructor reduced the isolated interface check to zero and reproduced all five traces byte for byte. The experiment used stand-in contracts and simplified operations. It did not run the production registration macro, real parsers or allocation checks.
+A Rust 2024 check used the generated walk and reader factories, the walk, dispatch and reset methods, and the proposed shared contracts. It filled the two reader implementation slots and used stand-ins for the parser, visitor and index. Four visits on one worker exercised a skipped read, a reader error, a visitor error after a successful read and a successful retry. Three reads used the same parsed view as the visitor. The source address stayed unchanged. The visitor and reader each reset four times. Omitting either reset broke the next visit. Adding a dependency field to the file literal failed compilation. This checks the example in isolation. Production still needs the shared runner, replay coverage and real provider measurements.
+
+An earlier isolated Rust 2024 proof compiled a shared contract, a provider and an external caller. It used generated parser, language, syntax, walk and project constructors. The baseline invoked all four provider factories and each replacement skipped the corresponding factory. The caller registered a baseline and swapped the parser, recognition service, syntax reader and fill dispatcher one at a time. Each binding ran three visits across two workers with exact trace assertions. A direct import of the private inbound factory failed with E0603. The walk constructor eliminated the four dependency-parameter findings on the earlier selector method. The original registration method had three more dependency findings. Moving those inputs to the shared constructor reduced the isolated interface check to zero and reproduced all five traces byte for byte. The experiment used stand-in contracts and simplified operations. It did not run the production registration macro, real parsers or allocation checks.
 
 ## Migrating existing language providers
 

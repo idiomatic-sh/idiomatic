@@ -24,7 +24,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-fn check(service: &impl FillsServicePort) {
+fn check(service: &mut impl FillsServicePort) {
     assert_eq!(
         service.fill(compile_error!("TM: supply a supported relation request")),
         Ok(compile_error!("TM: supply the independent expected rows")),
@@ -39,13 +39,13 @@ fn subject(input: Input) -> Result<Value, Failure> {
     let instruments = compile_error!("TM: supply the selected recorder");
     let catalog = compile_error!("TM: supply a catalog fixture");
     let syntax = compile_error!("TM: supply the injected syntax service");
-    let service = super::factory::new(instruments, catalog, syntax);
+    let mut service = super::factory::new(instruments, catalog, syntax);
     service.fill(input)
 }
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(
+    check(&mut super::factory::new(
         compile_error!("TM: supply the test recorder"),
         compile_error!("TM: supply a test catalog"),
         compile_error!("TM: supply the test syntax service"),
@@ -79,7 +79,7 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::{CatalogFixture, Off, SyntaxFixture};
 use ryo_language::{FillError, FillRequest, FillRows};
 
-type Input = FillRequest;
+type Input = FillRequest<'static, Off>;
 type Value = FillRows;
 type Failure = FillError;
 
@@ -87,24 +87,24 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("supported relation"),
         word: Word::Succeeds,
-        input: || FillRequest(1),
+        input: || crate::fixtures::supported_request(),
         expect: Expect::Value(FillRows(2)),
     },
     Case {
         name: CaseName("refused relation"),
         word: Word::Refuses,
-        input: || FillRequest(0),
+        input: || crate::fixtures::refused_request(),
         expect: Expect::Error(FillError::Missing),
     },
 ];
 
-fn check(service: &impl FillsServicePort) {
+fn check(service: &mut impl FillsServicePort<Recorder = Off>) {
     assert_eq!(
-        service.fill(FillRequest(1)),
+        service.fill(crate::fixtures::supported_request()),
         Ok(FillRows(2)),
     );
     assert_eq!(
-        service.fill(FillRequest(0)),
+        service.fill(crate::fixtures::refused_request()),
         Err(FillError::Missing),
     );
 }
@@ -113,13 +113,13 @@ fn subject(input: Input) -> Result<Value, Failure> {
     let instruments = Off;
     let catalog = CatalogFixture;
     let syntax = SyntaxFixture;
-    let service = super::factory::new(instruments, catalog, syntax);
+    let mut service = super::factory::new(instruments, catalog, syntax);
     service.fill(input)
 }
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(
+    check(&mut super::factory::new(
         Off,
         CatalogFixture,
         SyntaxFixture,

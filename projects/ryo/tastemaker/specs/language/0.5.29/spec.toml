@@ -301,19 +301,19 @@ pub(crate) fn new<I: ryo_language::Instruments>(instruments: I) -> impl ryo_lang
 }
 '''
 files.'demo/src/inbound/use_cases/walk/factory.rs' = '''
-pub(crate) fn new<S,I,L,V,F>(
-    syntax: S, instruments: I, language: L, visit: V, fills: F,
-    scratch: ryo_language::WalkScratch,
+pub(crate) fn new<I, S, L, V>(
+    instruments: I,
+    parts: ryo_language::WalkWorkerParts<S, L, V>,
 ) -> impl ryo_language::walk::interface::WalkUseCase<Instruments = I>
 where
-    S: ryo_language::walk::interface::SyntaxOutboundPort<I>,
     I: ryo_language::Instruments,
+    S: ryo_language::walk::interface::SyntaxOutboundPort<I>,
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    F: ryo_language::FillDispatch<Recorder = I>,
-    V: ryo_language::ParsedVisitServicePort,
+    V: ryo_language::ParsedVisitServicePort<Instruments = I>,
 {
-    let ports = super::use_case::WalkPorts { syntax, instruments, language, visit, fills };
-    super::use_case::WalkUseCaseImpl::new(ports, scratch)
+    let ryo_language::WalkWorkerParts { parser, language, visit } = parts;
+    let ports = super::use_case::WalkPorts { syntax: parser, instruments, language, visit };
+    super::use_case::WalkUseCaseImpl::new(ports)
 }
 '''
 files.'Cargo.toml' = '''
@@ -1380,7 +1380,7 @@ files.'demo/src/inbound/use_cases/walk/readers/fills/interface.rs' = '''
 use ryo_language::{FillError, FillRequest, FillRows};
 
 pub(crate) trait FillsServicePort: ryo_language::FillDispatch {
-    fn fill(&self, request: FillRequest) -> Result<FillRows, FillError>;
+    fn fill(&mut self, request: FillRequest<'_, Self::Recorder>) -> Result<FillRows, FillError>;
 }
 '''
 files.'demo/src/inbound/use_cases/walk/readers/fills/factory.rs' = '''
@@ -1416,15 +1416,16 @@ impl<I: Instruments, C: Catalog, S: SyntaxServicePort> FillsService<I, C, S> {
 }
 
 impl<I: Instruments, C: Catalog, S: SyntaxServicePort> FillsServicePort for FillsService<I, C, S> {
-    fn fill(&self, request: FillRequest) -> Result<FillRows, FillError> {
-        self.catalog.rows(self.syntax.kind(request), &self.instruments)
+    fn fill(&mut self, request: FillRequest<'_, Self::Recorder>) -> Result<FillRows, FillError> {
+        self.catalog.rows(self.syntax.kind(request.file.tree), request.demand)
     }
 }
 
 impl<I: Instruments, C: Catalog, S: SyntaxServicePort> FillDispatch for FillsService<I, C, S> {
     type Recorder = I;
 
-    fn dispatch(&self, request: FillRequest) -> Result<FillRows, FillError> { self.fill(request) }
+    fn reset_after_file(&mut self) { self.syntax.reset_after_file(); }
+    fn dispatch(&mut self, request: FillRequest<'_, I>) -> Result<FillRows, FillError> { self.fill(request) }
 }
 '''
 files.'demo/src/inbound/use_cases/walk/readers/fills/service_test.rs' = '''
@@ -1433,7 +1434,7 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::{CatalogFixture, Off, SyntaxFixture};
 use ryo_language::{FillError, FillRequest, FillRows};
 
-type Input = FillRequest;
+type Input = FillRequest<'static, Off>;
 type Value = FillRows;
 type Failure = FillError;
 
@@ -1441,24 +1442,24 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("supported relation"),
         word: Word::Succeeds,
-        input: || FillRequest(1),
+        input: || crate::fixtures::supported_request(),
         expect: Expect::Value(FillRows(2)),
     },
     Case {
         name: CaseName("refused relation"),
         word: Word::Refuses,
-        input: || FillRequest(0),
+        input: || crate::fixtures::refused_request(),
         expect: Expect::Error(FillError::Missing),
     },
 ];
 
-fn check(service: &impl FillsServicePort) {
+fn check(service: &mut impl FillsServicePort<Recorder = Off>) {
     assert_eq!(
-        service.fill(FillRequest(1)),
+        service.fill(crate::fixtures::supported_request()),
         Ok(FillRows(2)),
     );
     assert_eq!(
-        service.fill(FillRequest(0)),
+        service.fill(crate::fixtures::refused_request()),
         Err(FillError::Missing),
     );
 }
@@ -1467,13 +1468,13 @@ fn subject(input: Input) -> Result<Value, Failure> {
     let instruments = Off;
     let catalog = CatalogFixture;
     let syntax = SyntaxFixture;
-    let service = super::factory::new(instruments, catalog, syntax);
+    let mut service = super::factory::new(instruments, catalog, syntax);
     service.fill(input)
 }
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(
+    check(&mut super::factory::new(
         Off,
         CatalogFixture,
         SyntaxFixture,
@@ -1500,7 +1501,6 @@ files.'demo/src/inbound/use_cases/walk/use_case.rs' = '''
 //! The `walk` use case implementing `ryo_language::walk::interface::WalkUseCase`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::syntax::types::DemoFile;
 use ryo_language::walk::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
@@ -1510,7 +1510,7 @@ use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
-    SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest, WalkScratch,
+    SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
 };
 use strum::EnumCount as _;
@@ -1518,19 +1518,18 @@ use strum::EnumCount as _;
 /// The worker-bound implementation of the provider's walk.
 pub(super) struct WalkUseCaseImpl<P> {
     ports: P,
-    scratch: WalkScratch,
 }
 
 impl<P> WalkUseCaseImpl<P> {
     /// Bind this provider's ports once.
-    #[must_use = "the worker owns its bound ports and scratch"]
-    pub(super) const fn new(ports: P, scratch: WalkScratch) -> Self {
-        Self { ports, scratch }
+    #[must_use = "the worker owns its bound ports"]
+    pub(super) const fn new(ports: P) -> Self {
+        Self { ports }
     }
 }
 
 /// The ports the walk calls, which the edge injects.
-pub(super) struct WalkPorts<S, I, L, V, F> {
+pub(super) struct WalkPorts<S, I, L, V> {
     /// The provider's path recognition policy.
     pub(crate) language: L,
     /// The parser adapter.
@@ -1539,23 +1538,18 @@ pub(super) struct WalkPorts<S, I, L, V, F> {
     pub(crate) instruments: I,
     /// The bound consumer of this worker's parsed files.
     pub(crate) visit: V,
-    /// Dispatch to the provider's selected relation readers.
-    pub(crate) fills: F,
 }
 
-impl<S, I, L, V, F> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L, V, F>>
+impl<S, I, L, V> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L, V>>
 where
     S: SyntaxOutboundPort<I>,
-    V: ParsedVisitServicePort,
-    F: ryo_language::FillDispatch<Recorder = I>,
+    V: ParsedVisitServicePort<Instruments = I>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
 {
+    type Instruments = I;
     fn reset_after_file(&mut self) {
-        // The scaffold's root has at most a text child and an error child.
-        const RETAINED_CHILDREN: usize = 2;
-        self.scratch.pending.clear();
-        self.scratch.pending.shrink_to(RETAINED_CHILDREN);
+        self.ports.visit.reset_after_file();
     }
 
     const KIND_COUNT: Count =
@@ -1599,24 +1593,11 @@ where
 
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let syntax = &mut self.ports.syntax;
-        let table = self.ports.instruments.measure(
+        let tree = self.ports.instruments.measure(
             ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
             move || syntax.read(SyntaxSource(request.source.into())),
         );
-        let mut file = DemoFile {
-            table,
-            pending: &mut self.scratch.pending,
-            source: request.source,
-            file: request.file,
-        };
-        self.ports.visit.visit(ParsedFile {
-            tree: table,
-            source: request.source,
-            file: request.file,
-            path: request.path,
-            state: &mut file,
-        });
-        Ok(())
+        self.ports.visit.visit(ParsedFile { request, tree })
     }
 }
 '''
@@ -15430,7 +15411,6 @@ given.files.'demo/src/inbound/use_cases/walk/use_case.rs' = '''
 //! The `walk` use case implementing `ryo_language::walk::interface::WalkUseCase`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::syntax::types::DemoFile;
 use ryo_language::walk::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
@@ -15440,7 +15420,7 @@ use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
-    SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest, WalkScratch,
+    SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
 };
 use strum::EnumCount as _;
@@ -15448,19 +15428,18 @@ use strum::EnumCount as _;
 /// The worker-bound implementation of the provider's walk.
 pub(super) struct WalkUseCaseImpl<P> {
     ports: P,
-    scratch: WalkScratch,
 }
 
 impl<P> WalkUseCaseImpl<P> {
     /// Bind this provider's ports once.
-    #[must_use = "the worker owns its bound ports and scratch"]
-    pub(super) const fn new(ports: P, scratch: WalkScratch) -> Self {
-        Self { ports, scratch }
+    #[must_use = "the worker owns its bound ports"]
+    pub(super) const fn new(ports: P) -> Self {
+        Self { ports }
     }
 }
 
 /// The ports the walk calls, which the edge injects.
-pub(super) struct WalkPorts<S, I, L, V, F> {
+pub(super) struct WalkPorts<S, I, L, V> {
     /// The provider's path recognition policy.
     pub(crate) language: L,
     /// The parser adapter.
@@ -15469,23 +15448,18 @@ pub(super) struct WalkPorts<S, I, L, V, F> {
     pub(crate) instruments: I,
     /// The bound consumer of this worker's parsed files.
     pub(crate) visit: V,
-    /// Dispatch to the provider's selected relation readers.
-    pub(crate) fills: F,
 }
 
-impl<S, I, L, V, F> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L, V, F>>
+impl<S, I, L, V> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L, V>>
 where
     S: SyntaxOutboundPort<I>,
-    V: ParsedVisitServicePort,
-    F: ryo_language::FillDispatch<Recorder = I>,
+    V: ParsedVisitServicePort<Instruments = I>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
 {
+    type Instruments = I;
     fn reset_after_file(&mut self) {
-        // The scaffold's root has at most a text child and an error child.
-        const RETAINED_CHILDREN: usize = 2;
-        self.scratch.pending.clear();
-        self.scratch.pending.shrink_to(RETAINED_CHILDREN);
+        self.ports.visit.reset_after_file();
     }
 
     const KIND_COUNT: Count =
@@ -15529,24 +15503,11 @@ where
 
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let syntax = &mut self.ports.syntax;
-        let table = self.ports.instruments.measure(
+        let tree = self.ports.instruments.measure(
             ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
             move || syntax.read(SyntaxSource(request.source.into())),
         );
-        let mut file = DemoFile {
-            table,
-            pending: &mut self.scratch.pending,
-            source: request.source,
-            file: request.file,
-        };
-        self.ports.visit.visit(ParsedFile {
-            tree: table,
-            source: request.source,
-            file: request.file,
-            path: request.path,
-            state: &mut file,
-        });
-        Ok(())
+        self.ports.visit.visit(ParsedFile { request, tree })
     }
 }
 
@@ -16065,7 +16026,7 @@ The release or commit of the suite that is pinned here.
 '''
 then.only = ['idiomatic.ryo/language/thiserror-in-errors']
 then.findings = [
-  { rule = 'idiomatic.ryo/language/thiserror-in-errors', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 125 },
+  { rule = 'idiomatic.ryo/language/thiserror-in-errors', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 105 },
 ]
 
 [[scenarios]]
@@ -16213,7 +16174,6 @@ given.files.'demo/src/inbound/use_cases/walk/use_case.rs' = '''
 //! The `walk` use case implementing `ryo_language::walk::interface::WalkUseCase`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::syntax::types::DemoFile;
 use ryo_language::walk::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
@@ -16223,7 +16183,7 @@ use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
-    SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest, WalkScratch,
+    SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
 };
 use strum::EnumCount as _;
@@ -16231,19 +16191,18 @@ use strum::EnumCount as _;
 /// The worker-bound implementation of the provider's walk.
 pub(super) struct WalkUseCaseImpl<P> {
     ports: P,
-    scratch: WalkScratch,
 }
 
 impl<P> WalkUseCaseImpl<P> {
     /// Bind this provider's ports once.
-    #[must_use = "the worker owns its bound ports and scratch"]
-    pub(super) const fn new(ports: P, scratch: WalkScratch) -> Self {
-        Self { ports, scratch }
+    #[must_use = "the worker owns its bound ports"]
+    pub(super) const fn new(ports: P) -> Self {
+        Self { ports }
     }
 }
 
 /// The ports the walk calls, which the edge injects.
-pub(super) struct WalkPorts<S, I, L, V, F> {
+pub(super) struct WalkPorts<S, I, L, V> {
     /// The provider's path recognition policy.
     pub(crate) language: L,
     /// The parser adapter.
@@ -16252,23 +16211,18 @@ pub(super) struct WalkPorts<S, I, L, V, F> {
     pub(crate) instruments: I,
     /// The bound consumer of this worker's parsed files.
     pub(crate) visit: V,
-    /// Dispatch to the provider's selected relation readers.
-    pub(crate) fills: F,
 }
 
-impl<S, I, L, V, F> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L, V, F>>
+impl<S, I, L, V> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L, V>>
 where
     S: SyntaxOutboundPort<I>,
-    V: ParsedVisitServicePort,
-    F: ryo_language::FillDispatch<Recorder = I>,
+    V: ParsedVisitServicePort<Instruments = I>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
 {
+    type Instruments = I;
     fn reset_after_file(&mut self) {
-        // The scaffold's root has at most a text child and an error child.
-        const RETAINED_CHILDREN: usize = 2;
-        self.scratch.pending.clear();
-        self.scratch.pending.shrink_to(RETAINED_CHILDREN);
+        self.ports.visit.reset_after_file();
     }
 
     const KIND_COUNT: Count =
@@ -16312,24 +16266,11 @@ where
 
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let syntax = &mut self.ports.syntax;
-        let table = self.ports.instruments.measure(
+        let tree = self.ports.instruments.measure(
             ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
             move || syntax.read(SyntaxSource(request.source.into())),
         );
-        let mut file = DemoFile {
-            table,
-            pending: &mut self.scratch.pending,
-            source: request.source,
-            file: request.file,
-        };
-        self.ports.visit.visit(ParsedFile {
-            tree: table,
-            source: request.source,
-            file: request.file,
-            path: request.path,
-            state: &mut file,
-        });
-        Ok(())
+        self.ports.visit.visit(ParsedFile { request, tree })
     }
 }
 
@@ -16849,7 +16790,7 @@ The release or commit of the suite that is pinned here.
 '''
 then.only = ['idiomatic.ryo/language/error-shape']
 then.findings = [
-  { rule = 'idiomatic.ryo/language/error-shape', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 128 },
+  { rule = 'idiomatic.ryo/language/error-shape', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 108 },
 ]
 
 [[scenarios]]
@@ -17657,7 +17598,6 @@ given.files.'demo/src/inbound/use_cases/walk/use_case.rs' = '''
 //! The `walk` use case implementing `ryo_language::walk::interface::WalkUseCase`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::syntax::types::DemoFile;
 use ryo_language::walk::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
@@ -17667,7 +17607,7 @@ use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
-    SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest, WalkScratch,
+    SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
 };
 use strum::EnumCount as _;
@@ -17675,19 +17615,18 @@ use strum::EnumCount as _;
 /// The worker-bound implementation of the provider's walk.
 pub(super) struct WalkUseCaseImpl<P> {
     ports: P,
-    scratch: WalkScratch,
 }
 
 impl<P> WalkUseCaseImpl<P> {
     /// Bind this provider's ports once.
-    #[must_use = "the worker owns its bound ports and scratch"]
-    pub(super) const fn new(ports: P, scratch: WalkScratch) -> Self {
-        Self { ports, scratch }
+    #[must_use = "the worker owns its bound ports"]
+    pub(super) const fn new(ports: P) -> Self {
+        Self { ports }
     }
 }
 
 /// The ports the walk calls, which the edge injects.
-pub(super) struct WalkPorts<S, I, L, V, F> {
+pub(super) struct WalkPorts<S, I, L, V> {
     /// The provider's path recognition policy.
     pub(crate) language: L,
     /// The parser adapter.
@@ -17696,23 +17635,18 @@ pub(super) struct WalkPorts<S, I, L, V, F> {
     pub(crate) instruments: I,
     /// The bound consumer of this worker's parsed files.
     pub(crate) visit: V,
-    /// Dispatch to the provider's selected relation readers.
-    pub(crate) fills: F,
 }
 
-impl<S, I, L, V, F> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L, V, F>>
+impl<S, I, L, V> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L, V>>
 where
     S: SyntaxOutboundPort<I>,
-    V: ParsedVisitServicePort,
-    F: ryo_language::FillDispatch<Recorder = I>,
+    V: ParsedVisitServicePort<Instruments = I>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
 {
+    type Instruments = I;
     fn reset_after_file(&mut self) {
-        // The scaffold's root has at most a text child and an error child.
-        const RETAINED_CHILDREN: usize = 2;
-        self.scratch.pending.clear();
-        self.scratch.pending.shrink_to(RETAINED_CHILDREN);
+        self.ports.visit.reset_after_file();
     }
 
     const KIND_COUNT: Count =
@@ -17756,24 +17690,11 @@ where
 
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let syntax = &mut self.ports.syntax;
-        let table = self.ports.instruments.measure(
+        let tree = self.ports.instruments.measure(
             ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
             move || syntax.read(SyntaxSource(request.source.into())),
         );
-        let mut file = DemoFile {
-            table,
-            pending: &mut self.scratch.pending,
-            source: request.source,
-            file: request.file,
-        };
-        self.ports.visit.visit(ParsedFile {
-            tree: table,
-            source: request.source,
-            file: request.file,
-            path: request.path,
-            state: &mut file,
-        });
-        Ok(())
+        self.ports.visit.visit(ParsedFile { request, tree })
     }
 }
 
@@ -18438,7 +18359,6 @@ given.files.'demo/src/inbound/use_cases/walk/use_case.rs' = '''
 //! The `walk` use case implementing `ryo_language::walk::interface::WalkUseCase`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::syntax::types::DemoFile;
 use ryo_language::walk::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
@@ -18448,7 +18368,7 @@ use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
-    SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest, WalkScratch,
+    SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
 };
 use strum::EnumCount as _;
@@ -18456,19 +18376,18 @@ use strum::EnumCount as _;
 /// The worker-bound implementation of the provider's walk.
 pub(super) struct WalkUseCaseImpl<P> {
     ports: P,
-    scratch: WalkScratch,
 }
 
 impl<P> WalkUseCaseImpl<P> {
     /// Bind this provider's ports once.
-    #[must_use = "the worker owns its bound ports and scratch"]
-    pub(super) const fn new(ports: P, scratch: WalkScratch) -> Self {
-        Self { ports, scratch }
+    #[must_use = "the worker owns its bound ports"]
+    pub(super) const fn new(ports: P) -> Self {
+        Self { ports }
     }
 }
 
 /// The ports the walk calls, which the edge injects.
-pub(super) struct WalkPorts<S, I, L, V, F> {
+pub(super) struct WalkPorts<S, I, L, V> {
     /// The provider's path recognition policy.
     pub(crate) language: L,
     /// The parser adapter.
@@ -18477,23 +18396,18 @@ pub(super) struct WalkPorts<S, I, L, V, F> {
     pub(crate) instruments: I,
     /// The bound consumer of this worker's parsed files.
     pub(crate) visit: V,
-    /// Dispatch to the provider's selected relation readers.
-    pub(crate) fills: F,
 }
 
-impl<S, I, L, V, F> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L, V, F>>
+impl<S, I, L, V> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L, V>>
 where
     S: SyntaxOutboundPort<I>,
-    V: ParsedVisitServicePort,
-    F: ryo_language::FillDispatch<Recorder = I>,
+    V: ParsedVisitServicePort<Instruments = I>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
 {
+    type Instruments = I;
     fn reset_after_file(&mut self) {
-        // The scaffold's root has at most a text child and an error child.
-        const RETAINED_CHILDREN: usize = 2;
-        self.scratch.pending.clear();
-        self.scratch.pending.shrink_to(RETAINED_CHILDREN);
+        self.ports.visit.reset_after_file();
     }
 
     const KIND_COUNT: Count =
@@ -18537,24 +18451,11 @@ where
 
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let syntax = &mut self.ports.syntax;
-        let table = self.ports.instruments.measure(
+        let tree = self.ports.instruments.measure(
             ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
             move || syntax.read(SyntaxSource(request.source.into())),
         );
-        let mut file = DemoFile {
-            table,
-            pending: &mut self.scratch.pending,
-            source: request.source,
-            file: request.file,
-        };
-        self.ports.visit.visit(ParsedFile {
-            tree: table,
-            source: request.source,
-            file: request.file,
-            path: request.path,
-            state: &mut file,
-        });
-        Ok(())
+        self.ports.visit.visit(ParsedFile { request, tree })
     }
 }
 
@@ -19073,7 +18974,7 @@ The release or commit of the suite that is pinned here.
 '''
 then.only = ['idiomatic.arch/io-at-boundary']
 then.findings = [
-  { rule = 'idiomatic.arch/io-at-boundary', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 126 },
+  { rule = 'idiomatic.arch/io-at-boundary', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 106 },
 ]
 
 [[scenarios]]

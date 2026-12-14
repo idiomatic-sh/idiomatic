@@ -1,21 +1,20 @@
 description = "Bind the selected worker parts to the private use case."
-why = "The external caller chooses a parser with its writer and a fill dispatcher with its syntax service. Each walk receives these instances together with its own scratch, recognition service and visitor."
+why = "The external caller chooses a parser with its writer and a fill dispatcher with its syntax service. The edge binds fills and scratch to the visitor before constructing the walk."
 content = '''
 {% if trait == "ryo_language::walk::interface::WalkUseCase" -%}
-pub(crate) fn new<I, S, L, V, F>(
+pub(crate) fn new<I, S, L, V>(
     instruments: I,
-    parts: ryo_language::WalkWorkerParts<S, L, V, F>,
+    parts: ryo_language::WalkWorkerParts<S, L, V>,
 ) -> impl ryo_language::walk::interface::WalkUseCase<Instruments = I>
 where
     I: ryo_language::Instruments,
     S: ryo_language::walk::interface::SyntaxOutboundPort<I>,
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    V: ryo_language::ParsedVisitServicePort,
-    F: ryo_language::FillDispatch<Recorder = I>,
+    V: ryo_language::ParsedVisitServicePort<Instruments = I>,
 {
-    let ryo_language::WalkWorkerParts { parser, language, visit, fills, scratch } = parts;
-    let ports = super::use_case::WalkPorts { syntax: parser, instruments, language, visit, fills };
-    super::use_case::WalkUseCaseImpl::new(ports, scratch)
+    let ryo_language::WalkWorkerParts { parser, language, visit } = parts;
+    let ports = super::use_case::WalkPorts { syntax: parser, instruments, language, visit };
+    super::use_case::WalkUseCaseImpl::new(ports)
 }
 {% elif trait == "ryo_language::project::interface::ProjectUseCase" -%}
 pub(crate) fn new<I: ryo_language::Instruments>(
@@ -39,20 +38,19 @@ params = { trait = "ryo_language::walk::interface::WalkUseCase" }
 id = "walk"
 scenario = "The worker constructor binds all supplied ports to the private owner."
 given.files.'factory.rs' = '''
-pub(crate) fn new<I, S, L, V, F>(
+pub(crate) fn new<I, S, L, V>(
     instruments: I,
-    parts: ryo_language::WalkWorkerParts<S, L, V, F>,
+    parts: ryo_language::WalkWorkerParts<S, L, V>,
 ) -> impl ryo_language::walk::interface::WalkUseCase<Instruments = I>
 where
     I: ryo_language::Instruments,
     S: ryo_language::walk::interface::SyntaxOutboundPort<I>,
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    V: ryo_language::ParsedVisitServicePort,
-    F: ryo_language::FillDispatch<Recorder = I>,
+    V: ryo_language::ParsedVisitServicePort<Instruments = I>,
 {
-    let ryo_language::WalkWorkerParts { parser, language, visit, fills, scratch } = parts;
-    let ports = super::use_case::WalkPorts { syntax: parser, instruments, language, visit, fills };
-    super::use_case::WalkUseCaseImpl::new(ports, scratch)
+    let ryo_language::WalkWorkerParts { parser, language, visit } = parts;
+    let ports = super::use_case::WalkPorts { syntax: parser, instruments, language, visit };
+    super::use_case::WalkUseCaseImpl::new(ports)
 }
 '''
 

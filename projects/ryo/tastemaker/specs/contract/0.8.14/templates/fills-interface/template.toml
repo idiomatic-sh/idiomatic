@@ -6,7 +6,7 @@ compile_error!("TM: import the shared FillError, FillRequest and FillRows types"
 {% endif -%}
 
 pub(crate) trait FillsServicePort: ryo_language::FillDispatch {
-    fn fill(&self, request: FillRequest) -> Result<FillRows, FillError>;
+    fn fill(&mut self, request: FillRequest<'_, Self::Recorder>) -> Result<FillRows, FillError>;
 }
 '''
 
@@ -20,7 +20,7 @@ given.files.'readers/fills/interface.rs' = '''
 use ryo_language::{FillError, FillRequest, FillRows};
 
 pub(crate) trait FillsServicePort: ryo_language::FillDispatch {
-    fn fill(&self, request: FillRequest) -> Result<FillRows, FillError>;
+    fn fill(&mut self, request: FillRequest<'_, Self::Recorder>) -> Result<FillRows, FillError>;
 }
 '''
 
