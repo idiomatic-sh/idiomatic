@@ -1,17 +1,15 @@
-//! `NumberedWalk` constructor, `WalkEngine`, `TypedReader`, `NumberedReader`, and `token_spelling`.
+//! `NumberedWalk` constructor, `WalkEngine`, `TypedReader`, and `NumberedReader`.
 
 use super::constants::{
     PROJECTIONS, RETAIN_NOTES_BYTES, RETAIN_WORDS, TRIGGER_NOTES_BYTES, TRIGGER_WORDS,
 };
 use super::interface::{LanguageRegistration, RegistrationServicePort};
 use super::types::{ClosureConsumer, NumberedWalk, OrdinaryRegistration, TypedWalkReader};
-use crate::author::concepts::symbol_table::service::TokenWordsService;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::errors::FixedNamesError;
 use crate::author::service::FixedVocabulary;
-use crate::author::types::{ByteSlice, Bytes, CheckedNames, SourcePath};
-use crate::connection::concepts::file_visit::interface::ParsedVisitServicePort;
-use crate::connection::concepts::file_visit::types::ParsedFile;
+use crate::author::types::{Bytes, CheckedNames, SourcePath};
+use crate::connection::concepts::file_visit::types::NumberedVisitState;
 use crate::connection::concepts::language_connection::interface::{NumberedReader, WalkEngine};
 use crate::connection::concepts::language_connection::service::ConnectionBuilder;
 use crate::connection::concepts::language_connection::types::LanguageConnection;
@@ -25,10 +23,8 @@ use crate::connection::concepts::vocabulary::types::{
 };
 use crate::connection::errors::WalkError;
 use crate::connection::interface::{FactSource, Fillers, SyntaxRenderer as _};
-use crate::connection::service::ProviderFactSource;
 use crate::connection::types::{
-    Coverage, FileRelation, LanguageNaming, NoteRequest, ProjectUse, Recognition, RenderSupport,
-    VisitRequest, WordRequest,
+    Coverage, FileRelation, LanguageNaming, ProjectUse, Recognition, RenderSupport, VisitRequest,
 };
 use crate::walk::interface::{
     WalkFactoryServicePort, WalkProviderServicePort, WalkScratch as _, WalkUseCase as _,
@@ -47,8 +43,8 @@ use ryo_relations::{
     LanguageName, OptionalCapability, Provenance, Relation, RelationPromise, Symbol, UnknownName,
 };
 use ryo_symbols::Dictionary;
-use ryo_table::{Count, NameText, Position};
-use ryo_tree::{ElementForm, FileTree, KindBits, TokenText, TreeRead as _, TreeText as _};
+use ryo_table::Count;
+use ryo_tree::{FileTree, KindBits};
 
 impl<F, T> WalkFactoryServicePort for F
 where
@@ -287,107 +283,6 @@ where
     }
 }
 
-/// Bridges `ParsedVisitServicePort::visit` from `WalkUseCase::walk` to `NumberedConsumer::consume`.
-struct NumberedVisitService<'a, W, I, D, C>
-where
-    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-    I: Instruments,
-{
-    /// Owning numbered walk carrying field names and instruments.
-    walk: &'a NumberedWalk<W, I, D>,
-    /// Whether per-file project notes are requested for this visit.
-    notes_request: NoteRequest,
-    /// Whether per-element token words are requested for this visit.
-    words_request: WordRequest,
-    /// Reusable token-word slice populated when `WordRequest::Wanted` is requested.
-    words: &'a mut Vec<Symbol>,
-    /// Per-file dictionary for catalog fills and renders.
-    fact_words: &'a mut Dictionary<I>,
-    /// Independent per-file dictionary for named relations.
-    named_words: &'a mut Dictionary<I>,
-    /// Reusable per-file notes buffer.
-    notes: &'a mut Bytes,
-    /// Per-file symbol arena lent by the caller.
-    symbols: &'a mut Symbols,
-    /// Downstream typed consumer receiving the numbered file.
-    consume: &'a mut C,
-    /// Element count recorded for `language.walk` measurement.
-    elements: CountAmount,
-    /// Number of times `ParsedVisitServicePort::visit` was invoked during this walk.
-    visits: Count,
-}
-
-impl<W, I, D, C> ParsedVisitServicePort<W::Worker> for NumberedVisitService<'_, W, I, D, C>
-where
-    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-    D: ryo_symbols::Dictionaries<Instruments = I>,
-    I: Instruments,
-    C: NumberedConsumer<Instruments = I>,
-{
-    fn visit<'file>(&mut self, file: ParsedFile<'file, I, &mut <W::Worker as Fillers>::File<'file>>)
-    where
-        W::Worker: 'file,
-    {
-        self.visits = Count::from(usize::from(self.visits).saturating_add(1_usize));
-        // Reject the walk after the callback returns. Never publish a second model.
-        if usize::from(self.visits) > 1_usize {
-            return;
-        }
-        let ParsedFile {
-            tree,
-            request,
-            model,
-        } = file;
-        let source = request.source;
-        let instruments = &self.walk.instruments;
-        let mut facts = ProviderFactSource::<W::Worker, I>::new(model, instruments);
-        let completeness = facts.completeness();
-        let count = usize::from(tree.element_count());
-        self.elements = CountAmount::from(u64::try_from(count).unwrap_or(u64::MAX));
-        if self.words_request == WordRequest::Wanted {
-            let spellings = (0..count).map(|index| {
-                let at = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
-                token_spelling(tree, source, at, self.walk.walk.spells(tree.kind_of(at)))
-            });
-            TokenWordsService::new(instruments).collect_words(
-                self.symbols,
-                source,
-                spellings,
-                self.words,
-            );
-        } else {
-            self.words.clear();
-        }
-        self.notes.as_mut_vec().clear();
-        if self.notes_request == NoteRequest::Wanted {
-            let notes_start = instruments.enter(PointName::from(LanguagePoint::Notes));
-            facts.notes(tree, source, self.notes);
-            let bytes = <&[u8]>::from(self.notes.as_slice()).len();
-            let value = CountAmount::from(u64::try_from(bytes).unwrap_or(u64::MAX));
-            instruments.leave(
-                notes_start,
-                &count_metric(CountName::from(LanguageCount::Bytes), value),
-            );
-        }
-
-        let consume_start = instruments.enter(PointName::from(LanguagePoint::Consume));
-        self.consume.consume(
-            NumberedFile {
-                tree,
-                words: self.words,
-                fact_words: self.fact_words,
-                named_words: self.named_words,
-                fields: &self.walk.vocabulary.fields,
-                completeness,
-                notes: self.notes,
-                facts: &mut facts,
-            },
-            self.symbols,
-        );
-        instruments.leave(consume_start, &[]);
-    }
-}
-
 impl<W, I, D> TypedReader for TypedWalkReader<'_, W, I, D>
 where
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
@@ -442,23 +337,29 @@ where
         instruments.leave(writer_start, &[]);
 
         let (outcome, elements, visits) = {
-            let mut lend = NumberedVisitService {
-                walk: self.walk,
-                notes_request: notes,
-                words_request: words,
+            let mut state = NumberedVisitState {
                 words: &mut self.words,
                 fact_words: &mut self.fact_words,
                 named_words: &mut self.named_words,
                 notes: &mut self.notes,
                 symbols,
-                consume,
                 elements: CountAmount::from(0_u64),
                 visits: Count::from(0_usize),
             };
-            let outcome =
+            let outcome = {
+                let mut lend = crate::connection::concepts::file_visit::factory::new(
+                    &self.walk.walk,
+                    &self.walk.vocabulary.fields,
+                    notes,
+                    words,
+                    &mut state,
+                    consume,
+                    instruments,
+                );
                 crate::walk::factory::new(walk, &mut writer, &mut self.scratch, &mut lend)
-                    .walk(request);
-            (outcome, lend.elements, lend.visits)
+                    .walk(request)
+            };
+            (outcome, state.elements, state.visits)
         };
 
         self.scratch.reset_after_file();
@@ -555,32 +456,4 @@ fn shrink_reader_buffers(
     }
     ryo_symbols::intern::service::clear(fact_words);
     ryo_symbols::intern::service::clear(named_words);
-}
-
-/// Borrows the decoded or as-written spelling of a text-bearing leaf.
-pub(super) fn token_spelling<'a>(
-    tree: &'a FileTree<impl Instruments>,
-    source: ByteSlice<'a>,
-    at: Position,
-    carriage: TextCarriage,
-) -> Option<NameText<'a>> {
-    if carriage == TextCarriage::Omitted
-        || (tree.form_of(at) != ElementForm::Token && !tree.children_of(at).is_empty())
-    {
-        return None;
-    }
-    match tree.decoded_of(at) {
-        TokenText::Decoded(decoded) => Some(decoded),
-        TokenText::AsWritten => {
-            let span = tree.span_of(at);
-            let start = usize::try_from(u32::from(span.start)).unwrap_or(usize::MAX);
-            let end = usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX);
-            <&[u8]>::from(source).get(start..end).and_then(|slice| {
-                match core::str::from_utf8(slice) {
-                    Ok(valid) => Some(NameText::from(valid)),
-                    Err(_) => None,
-                }
-            })
-        }
-    }
 }

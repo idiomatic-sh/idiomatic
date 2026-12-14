@@ -24,8 +24,8 @@ use ryo_language::DictionaryFactory;
 use ryo_language::{FileTreeFactory, FileTrees as _};
 use ryo_table::Tables;
 
-/// Every `language.*` point emitted during vocabulary load, open, walk, fill, named, notes, `token_words`, consume, and project paths.
-const REQUIRED_POINTS: [PointName; 18] = [
+/// Every `language.*` point emitted during vocabulary load, open, walk, numbered visit, fill, named, notes, `token_words`, consume, and project paths.
+const REQUIRED_POINTS: [PointName; 19] = [
     point_literal(b"language.vocabulary"),
     point_literal(b"language.vocabulary.freeze"),
     point_literal(b"language.open"),
@@ -35,6 +35,7 @@ const REQUIRED_POINTS: [PointName; 18] = [
     point_literal(b"language.walk.writer"),
     point_literal(b"language.token_words"),
     point_literal(b"language.notes"),
+    point_literal(b"language.numbered_visit"),
     point_literal(b"language.consume"),
     point_literal(b"language.fill.function"),
     point_literal(b"language.fill.comment"),

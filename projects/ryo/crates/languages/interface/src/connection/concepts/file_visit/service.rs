@@ -1,0 +1,173 @@
+//! Publish the first parsed model to the typed consumer and count every delivery.
+
+use super::interface::ParsedVisitServicePort;
+use super::types::{NumberedVisitState, ParsedFile};
+use crate::author::concepts::symbol_table::service::TokenWordsService;
+use crate::author::types::ByteSlice;
+use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
+use crate::connection::concepts::typed_reader::interface::NumberedConsumer;
+use crate::connection::concepts::typed_reader::types::NumberedFile;
+use crate::connection::concepts::vocabulary::types::FieldNames;
+use crate::connection::interface::{FactSource as _, Fillers};
+use crate::connection::service::ProviderFactSource;
+use crate::connection::types::{NoteRequest, WordRequest};
+use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
+use ryo_operators::TextCarriage;
+use ryo_table::{Count, NameText, Position};
+use ryo_tree::{ElementForm, FileTree, TokenText, TreeRead as _, TreeText as _};
+
+/// Bridge a provider's parsed model to a numbered file.
+pub(super) struct NumberedVisitService<'a, 'buffers, W, I, C> {
+    /// Registration provider that classifies text-bearing token kinds.
+    provider: &'a W,
+    /// Field vocabulary checked at registration.
+    fields: &'a FieldNames,
+    /// Project note demand.
+    notes_request: NoteRequest,
+    /// Per-element token demand.
+    words_request: WordRequest,
+    /// Reader storage and callback counts.
+    state: &'a mut NumberedVisitState<'buffers, I>,
+    /// Downstream typed consumer.
+    consume: &'a mut C,
+    /// Recorder selected at registration.
+    instruments: &'a I,
+}
+
+impl<'a, 'buffers, W, I, C> NumberedVisitService<'a, 'buffers, W, I, C>
+where
+    W: Fillers<Instruments = I>,
+    C: NumberedConsumer<Instruments = I>,
+    I: Instruments,
+{
+    /// Bind the borrowed worker state for one file.
+    pub(super) fn new(
+        provider: &'a W,
+        fields: &'a FieldNames,
+        notes_request: NoteRequest,
+        words_request: WordRequest,
+        state: &'a mut NumberedVisitState<'buffers, I>,
+        consume: &'a mut C,
+        instruments: &'a I,
+    ) -> Self {
+        Self {
+            provider,
+            fields,
+            notes_request,
+            words_request,
+            state,
+            consume,
+            instruments,
+        }
+    }
+}
+
+impl<W, I, C> ParsedVisitServicePort<W> for NumberedVisitService<'_, '_, W, I, C>
+where
+    W: Fillers<Instruments = I>,
+    C: NumberedConsumer<Instruments = I>,
+    I: Instruments,
+{
+    fn visit<'file>(&mut self, file: ParsedFile<'file, I, &mut W::File<'file>>)
+    where
+        W: 'file,
+    {
+        let instruments = self.instruments;
+        let visit_start = instruments.enter(PointName::from(LanguagePoint::NumberedVisit));
+        self.state.visits = Count::from(usize::from(self.state.visits).saturating_add(1_usize));
+        // Reject the walk after the callback returns. Never publish a second model.
+        if usize::from(self.state.visits) > 1_usize {
+            instruments.leave(visit_start, &[]);
+            return;
+        }
+        let ParsedFile {
+            tree,
+            request,
+            model,
+        } = file;
+        let source = request.source;
+        let mut facts = ProviderFactSource::<W, I>::new(model, instruments);
+        let completeness = facts.completeness();
+        let count = usize::from(tree.element_count());
+        self.state.elements = CountAmount::from(u64::try_from(count).unwrap_or(u64::MAX));
+        if self.words_request == WordRequest::Wanted {
+            let spellings = (0..count).map(|index| {
+                let at = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
+                token_spelling(tree, source, at, self.provider.spells(tree.kind_of(at)))
+            });
+            TokenWordsService::new(instruments).collect_words(
+                self.state.symbols,
+                source,
+                spellings,
+                self.state.words,
+            );
+        } else {
+            self.state.words.clear();
+        }
+        self.state.notes.as_mut_vec().clear();
+        if self.notes_request == NoteRequest::Wanted {
+            let notes_start = instruments.enter(PointName::from(LanguagePoint::Notes));
+            facts.notes(tree, source, self.state.notes);
+            let bytes = <&[u8]>::from(self.state.notes.as_slice()).len();
+            let value = CountAmount::from(u64::try_from(bytes).unwrap_or(u64::MAX));
+            instruments.leave(
+                notes_start,
+                &[MeasurementCount {
+                    name: CountName::from(LanguageCount::Bytes),
+                    value,
+                }],
+            );
+        }
+
+        let consume_start = instruments.enter(PointName::from(LanguagePoint::Consume));
+        self.consume.consume(
+            NumberedFile {
+                tree,
+                words: self.state.words,
+                fact_words: self.state.fact_words,
+                named_words: self.state.named_words,
+                fields: self.fields,
+                completeness,
+                notes: self.state.notes,
+                facts: &mut facts,
+            },
+            self.state.symbols,
+        );
+        instruments.leave(consume_start, &[]);
+        instruments.leave(
+            visit_start,
+            &[MeasurementCount {
+                name: CountName::from(LanguageCount::Elements),
+                value: self.state.elements,
+            }],
+        );
+    }
+}
+
+/// Borrows the decoded or as-written spelling of a text-bearing leaf.
+fn token_spelling<'a>(
+    tree: &'a FileTree<impl Instruments>,
+    source: ByteSlice<'a>,
+    at: Position,
+    carriage: TextCarriage,
+) -> Option<NameText<'a>> {
+    if carriage == TextCarriage::Omitted
+        || (tree.form_of(at) != ElementForm::Token && !tree.children_of(at).is_empty())
+    {
+        return None;
+    }
+    match tree.decoded_of(at) {
+        TokenText::Decoded(decoded) => Some(decoded),
+        TokenText::AsWritten => {
+            let span = tree.span_of(at);
+            let start = usize::try_from(u32::from(span.start)).unwrap_or(usize::MAX);
+            let end = usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX);
+            <&[u8]>::from(source).get(start..end).and_then(|slice| {
+                match core::str::from_utf8(slice) {
+                    Ok(valid) => Some(NameText::from(valid)),
+                    Err(_) => None,
+                }
+            })
+        }
+    }
+}

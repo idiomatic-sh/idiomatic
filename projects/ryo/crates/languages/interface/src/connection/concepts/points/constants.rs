@@ -49,6 +49,9 @@ pub(super) const POINT_WALK_RECOGNIZE: &[u8] = b"language.walk.recognize";
 #[cfg(test)]
 pub(super) const POINT_WALK_FINISHED: &[u8] = b"language.walk.finished";
 
+/// Wire name for `LanguagePoint::NumberedVisit`.
+pub(super) const POINT_NUMBERED_VISIT: &[u8] = b"language.numbered_visit";
+
 /// Wire name for `LanguagePoint::Consume`.
 pub(super) const POINT_CONSUME: &[u8] = b"language.consume";
 

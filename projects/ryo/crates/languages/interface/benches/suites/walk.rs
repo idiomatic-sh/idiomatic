@@ -579,10 +579,14 @@ impl SingleVisit {
     }
 }
 
-/// Attribute the same typed visit to its spelling interner.
-pub(crate) struct TokenWordsReplay;
-impl ReplayCase<RecordingKit> for TokenWordsReplay {
-    const OPERATION: OperationId = OperationId::new("language.token_words");
+/// Measure either word interning or the complete numbered visitor during the same typed visit.
+pub(crate) struct VisitReplay<const NUMBERED_VISIT: bool>;
+impl<const NUMBERED_VISIT: bool> ReplayCase<RecordingKit> for VisitReplay<NUMBERED_VISIT> {
+    const OPERATION: OperationId = OperationId::new(if NUMBERED_VISIT {
+        "language.numbered_visit"
+    } else {
+        "language.token_words"
+    });
     type Prepared = SingleVisit;
     type Expected = (String, Vec<String>);
     type Output<'a> = (&'a SingleVisit, Result<(), WalkError>);

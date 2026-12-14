@@ -1,6 +1,5 @@
-//! Unit tests for `NumberedWalk` validation, token spelling, and walk error mapping.
+//! Unit tests for `NumberedWalk` validation and walk error mapping.
 
-use super::service::token_spelling;
 use super::types::NumberedWalk;
 use crate::DictionaryFactory;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
@@ -27,7 +26,7 @@ use crate::{FileTreeFactory, FileTrees as _};
 use instrumentation::Off;
 use ryo_operators::TextCarriage;
 use ryo_relations::{AbsenceCause, Expansions, FileId, OptionalCapability, Relation, UnknownName};
-use ryo_table::{Count, NameText, Offset, Position};
+use ryo_table::{Count, NameText, Offset};
 use ryo_tree::{FileTreeWriter, KindBits, NO_FIELD, TreeWrite as _, tree_write};
 use std::sync::{
     Arc,
@@ -47,8 +46,8 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 }
 
 macro_rules! stub_walk {
-    ($name:ident, fixed: $fixed:expr, outcome: $outcome:expr) => {
-        struct $name;
+    ($vis:vis $name:ident, fixed: $fixed:expr, outcome: $outcome:expr) => {
+        $vis struct $name;
 
         impl Fillers for $name {
             type Instruments = Off;
@@ -146,7 +145,7 @@ macro_rules! stub_walk {
     };
 }
 
-stub_walk!(SpelledWalk, fixed: vec![NameText::from("alpha")], outcome: Err(WalkError::Library));
+stub_walk!(pub(crate) SpelledWalk, fixed: vec![NameText::from("alpha")], outcome: Err(WalkError::Library));
 stub_walk!(
     DuplicateFixedWalk,
     fixed: vec![NameText::from("alpha"), NameText::from("beta"), NameText::from("alpha")],
@@ -162,43 +161,6 @@ stub_walk!(
     fixed: vec![NameText::from("alpha")],
     outcome: Ok(())
 );
-
-#[test]
-fn only_a_leaf_has_text_whatever_the_kind() {
-    let mut tree = FileTreeFactory::new(Off).empty();
-    let mut writer = tree_write::service::writer(&mut tree, Count::from(4_usize));
-    writer.enter_node(KindBits::from(1_u16), NO_FIELD, Offset::from(0_u32));
-    writer.enter_node(KindBits::from(2_u16), NO_FIELD, Offset::from(0_u32));
-    writer.token(
-        KindBits::from(2_u16),
-        NO_FIELD,
-        Offset::from(0_u32),
-        Offset::from(3_u32),
-    );
-    writer.leave_node(Offset::from(3_u32));
-    writer.enter_node(KindBits::from(2_u16), NO_FIELD, Offset::from(0_u32));
-    writer.leave_node(Offset::from(3_u32));
-    writer.leave_node(Offset::from(3_u32));
-    let finished = tree_write::service::finished(&mut writer);
-
-    let source = ByteSlice::from(&b"one"[..]);
-    let word = |at: u32| {
-        token_spelling(
-            finished,
-            source,
-            Position::from(at),
-            SpelledWalk.spells(KindBits::from(2_u16)),
-        )
-    };
-    assert_eq!(word(1_u32), None, "node with children has no text");
-    for at in [2_u32, 3_u32] {
-        assert_eq!(
-            word(at),
-            Some(NameText::from("one")),
-            "childless nodes and tokens carry their spelling"
-        );
-    }
-}
 
 #[test]
 fn a_language_whose_fixed_names_repeat_is_refused_at_link() {

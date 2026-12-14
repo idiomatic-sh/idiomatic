@@ -77,6 +77,7 @@ sha256 = "c0d65b1c443edc93012547fb014438042ee9a49a9862e7cc465d891581dfe632"
 "language.project_entries" = "src/connection/concepts/language_port/service.rs"
 "language.fill.token_link" = "src/connection/service.rs"
 "language.walk" = "src/walk/concepts/numbered/service.rs"
+"language.numbered_visit" = "src/connection/concepts/file_visit/service.rs"
 "language.project.file_rows" = "src/project/concepts/linked/service.rs"
 
 [operations]
@@ -93,6 +94,7 @@ sha256 = "c0d65b1c443edc93012547fb014438042ee9a49a9862e7cc465d891581dfe632"
 "language.project_entries" = 1
 "language.fill.token_link" = 1
 "language.walk" = 1
+"language.numbered_visit" = 1
 "language.project.file_rows" = 1
 "language.author.build_and_index" = 8
 "language.connection.fill_and_read" = 8
@@ -236,6 +238,12 @@ counts = { bytes = 216 }
 
 [[points]]
 operation = "language.walk.visit_batch"
+point = "language.numbered_visit"
+calls = 8
+counts = { elements = 278 }
+
+[[points]]
+operation = "language.walk.visit_batch"
 point = "language.consume"
 calls = 8
 counts = {}
@@ -285,6 +293,12 @@ point = "language.project.file_rows"
 calls = 1
 counts = {}
 outcomes = { resolved = 1 }
+
+[[points]]
+operation = "language.numbered_visit"
+point = "language.numbered_visit"
+calls = 1
+counts = { elements = 12 }
 
 [[points]]
 operation = "language.walk"
@@ -410,6 +424,7 @@ counts = { entries = 3 }
 "language.project_entries" = ["distinct-sorted-paths"]
 "language.fill.token_link" = ["fill-extent", "link-columns"]
 "language.walk" = ["visit-completed", "path-notes", "numbered-elements"]
+"language.numbered_visit" = ["visit-completed", "path-notes", "numbered-elements"]
 "language.project.file_rows" = ["workspace-members", "project-receipt", "resolution-effects"]
 "language.author.build_and_index" = ["elements", "symbols", "shape-classes", "distinct-keys", "inside-targets", "exact-floats", "flow-words"]
 "language.connection.fill_and_read" = ["filled-rows", "keyed-rows", "named-rows", "syntax-errors", "rendered", "project-rows", "linked-count", "linked-declarations", "fixed-words"]

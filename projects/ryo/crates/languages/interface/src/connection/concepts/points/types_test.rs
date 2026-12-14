@@ -53,6 +53,10 @@ fn language_points_map_to_stable_names() {
             LanguagePoint::WalkFinished,
             point_literal(b"language.walk.finished"),
         ),
+        (
+            LanguagePoint::NumberedVisit,
+            point_literal(b"language.numbered_visit"),
+        ),
         (LanguagePoint::Consume, point_literal(b"language.consume")),
         (
             LanguagePoint::TokenWords,

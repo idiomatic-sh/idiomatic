@@ -51,6 +51,8 @@ pub(crate) enum LanguagePoint {
     /// Finishing the file tree writer inside a walk.
     #[cfg(test)]
     WalkFinished,
+    /// Numbering a parsed model, preparing requested facts and delivering it.
+    NumberedVisit,
     /// Handing a walked file to the consumer.
     Consume,
     /// Building per-element token words for syntax-tree queries.
@@ -103,28 +105,32 @@ pub(crate) enum LanguagePoint {
     ProjectSpread,
 }
 
+/// Generate the relation-specific names used by the point conversion.
+macro_rules! relation_point_fns {
+    ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
+        /// Resolve each fill through the declared relation vocabulary.
+        const fn fill_point_name(relation: Relation) -> PointName {
+            match relation {
+                $( $( Relation::$variant => const {
+                    point_literal(constants::fill_bytes(Relation::$variant))
+                }, )* )*
+            }
+        }
+        /// Resolve projection names in the same relation order.
+        #[cfg(test)]
+        const fn projection_point_name(relation: Relation) -> PointName {
+            match relation {
+                $( $( Relation::$variant => const {
+                    point_literal(constants::projection_bytes(Relation::$variant))
+                }, )* )*
+            }
+        }
+    };
+}
+ryo_relations::each_relation!(relation_point_fns);
+
 impl From<LanguagePoint> for PointName {
     fn from(point: LanguagePoint) -> Self {
-        macro_rules! relation_point_fns {
-            ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
-                const fn fill_point_name(relation: Relation) -> PointName {
-                    match relation {
-                        $( $( Relation::$variant => const {
-                            point_literal(constants::fill_bytes(Relation::$variant))
-                        }, )* )*
-                    }
-                }
-                #[cfg(test)]
-                const fn projection_point_name(relation: Relation) -> PointName {
-                    match relation {
-                        $( $( Relation::$variant => const {
-                            point_literal(constants::projection_bytes(Relation::$variant))
-                        }, )* )*
-                    }
-                }
-            };
-        }
-        ryo_relations::each_relation!(relation_point_fns);
         match point {
             LanguagePoint::Connection => const { point_literal(constants::POINT_CONNECTION) },
             LanguagePoint::LinkedVocabularies => {
@@ -151,6 +157,9 @@ impl From<LanguagePoint> for PointName {
             }
             #[cfg(test)]
             LanguagePoint::WalkFinished => const { point_literal(constants::POINT_WALK_FINISHED) },
+            LanguagePoint::NumberedVisit => {
+                const { point_literal(constants::POINT_NUMBERED_VISIT) }
+            }
             LanguagePoint::Consume => const { point_literal(constants::POINT_CONSUME) },
             LanguagePoint::ReadPrefix => const { point_literal(constants::POINT_READ_PREFIX) },
             LanguagePoint::KeyClasses => const { point_literal(constants::POINT_KEY_CLASSES) },

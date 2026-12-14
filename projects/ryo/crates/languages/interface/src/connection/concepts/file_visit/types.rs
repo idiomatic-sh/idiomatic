@@ -1,7 +1,13 @@
 //! The syntax tree, request and typed model for one file.
 
+use crate::author::concepts::symbol_table::types::Symbols;
+use crate::author::types::Bytes;
 use crate::connection::types::WalkRequest;
 use core::fmt;
+use instrumentation::CountAmount;
+use ryo_relations::Symbol;
+use ryo_symbols::Dictionary;
+use ryo_table::Count;
 use ryo_tree::FileTree;
 
 /// Parsed syntax with an owned model or a short borrow for the visitor.
@@ -21,4 +27,22 @@ impl<I, M> fmt::Debug for ParsedFile<'_, I, M> {
             .field(stringify!(path), &self.request.path)
             .finish_non_exhaustive()
     }
+}
+
+/// Buffers borrowed for one walk and the counts the reader checks when it returns.
+pub(crate) struct NumberedVisitState<'a, I> {
+    /// Reusable token words for syntax screening.
+    pub(crate) words: &'a mut Vec<Symbol>,
+    /// Catalog fills and rendering use this dictionary.
+    pub(crate) fact_words: &'a mut Dictionary<I>,
+    /// Named relations have an independent dictionary.
+    pub(crate) named_words: &'a mut Dictionary<I>,
+    /// Per-file notes for the project phase.
+    pub(crate) notes: &'a mut Bytes,
+    /// Symbol arena borrowed from the reader's caller.
+    pub(crate) symbols: &'a mut Symbols,
+    /// Element count recorded for the first model.
+    pub(crate) elements: CountAmount,
+    /// Every callback counts, including duplicate deliveries.
+    pub(crate) visits: Count,
 }
