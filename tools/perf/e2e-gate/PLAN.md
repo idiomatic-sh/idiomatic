@@ -27,6 +27,17 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Require a real effect from service commands · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Published | [Shared rule and test skill](https://github.com/idiomatic-sh/idiomatic/commit/b971b42c7), [test scaffold](https://github.com/idiomatic-sh/idiomatic/commit/d0bd57784) and [lock inventory](https://github.com/idiomatic-sh/idiomatic/commit/573bddb51) above [#880](https://github.com/idiomatic-sh/idiomatic/pull/880). |
+| Defect | A visitor returns `()`. Equality with `()` could pass even when no delivery occurred. The canonical checker now injects a recording sink, confirms the observer differs from the answer, invokes the command, then compares the same reading with the independent answer. Extra assertions can cover idempotence. Methods returning data still require direct comparison and `Result` still requires both outcomes. |
+| Local | All 44 rule scenarios passed. TM accepted the extracted visitor checker in a disposable scenario and rejected a disconnected sink, a missing precondition, the wrong receiver and a self-derived answer. The six example scaffolds produced 274 files with edited factories preserved. The [placement table](specs/placements.md) now accounts for all 55 locked versions. All local links in the spec docs resolved. |
+| Review | Opus identified the unchanged-value loophole, loose observer matching and stale version links. The updated rule ties a direct sink construction and the second checker input to the same borrowed probe at each call. The test skill and template prescribe that shape. Arbitrary wrappers and builder chains are outside this convention. Runtime tests must still prove the sink records the intended event. |
+| Prior checks | Six Asymptote checks passed on #880, including all 12 allocation measurements. [Remote Ryo](https://github.com/idiomatic-sh/idiomatic/actions/runs/49227318903/job/151442836267) remained pending at 06:33 UTC. |
+| Workspace | All 390 resolved TM definitions validated, including 359 cached proofs. The rule scan before the final scaffold comment update found **14,376 findings and 50 suppressions**, unchanged by rule, path and message from #880. The visitor implementation and whole-workspace linting of the refreshed templates are tracked separately. |
+
 ### Bind every provider parser behind its adapter factory · 2026-12-14
 
 | Evidence | Result |
