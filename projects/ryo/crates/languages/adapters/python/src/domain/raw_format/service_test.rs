@@ -33,7 +33,7 @@ fn subject(token: Input) -> &'static str {
     Box::leak(format!("{:?}", body(RawFormatToken(token)).map(|each| each.0)).into_boxed_str())
 }
 
-/// A module and expression statement precede the string, then its token follows.
+/// The module, statement, expression and string literal occupy indices zero through three.
 fn expected_projection() -> Projected<ryo_language::RawFormatFieldRow> {
     use crate::fixtures::contracts::{node, symbol};
     use ryo_language::{ByteSpan, FileId, Offset};
@@ -55,7 +55,7 @@ fn expected_projection() -> Projected<ryo_language::RawFormatFieldRow> {
             precision_mode: symbol(&mut vocabulary, "none"),
             file: file_id,
             span,
-            segment: node(3),
+            segment: node(4),
             segment_ordinal: ryo_language::Integer::from(0),
             segment_field_ordinal: ryo_language::Integer::from(0),
             flags: ryo_language::Symbol::from(0),
