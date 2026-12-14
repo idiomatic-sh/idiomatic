@@ -27,6 +27,18 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Exercise Rust comments and diagnostics through the syntax service · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [be4d41097](https://github.com/idiomatic-sh/idiomatic/commit/be4d41097) on [#940](https://github.com/idiomatic-sh/idiomatic/pull/940). Comment and syntax-error readers use the injected syntax row port. The expression-shape reader uses its selected element reader. Other navigation helpers in the syntax module still need migration. |
+| Placement | The initial draft put adapter-specific behavior under the reserved syntax vocabulary and took an output writer per call. A separate domain service returns measured iterators. The two relation items own delivery. The recorder span lasts until the iterator drops. |
+| Review | Opus questioned delimiter handling, root detection and symbol ownership. The tests resolve the emitted symbols and check spans, rustdoc exceptions and nested nodes. Parent equality still selects the root. The file view delegates interning to the selected symbol table. Its recorder now sees the three derived spellings previously hidden by direct table calls. The expression reader uses the same flag conversion through its selected reader. |
+| Local | Rust formatting, strict all-target Clippy, 99 unit tests, the provider integration suites and its doctest passed. The Rust audit passed 915 checks. Two independently selectable production operations, rows.comment and rows.syntax_error, take the total from 936 to 938. The independent operation checks use the original expected rows. The new nested measurements require their first timing baseline. The independent contract checker verifies both empty streams. Positive cases decode the real rows and check text and spans. |
+| Workspace | TM found 9,320 violations (7 net cleared since #940, 5,931 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 7 findings and added 0. Suppressions moved from 40 to 40. Six exposed operations and one construction finding cleared. No new findings. The full scan and a separate clean checkout agreed on the count. |
+| Tooling | An isolated two-file reproduction on TM 0.1.7 retained two stale findings after restoring a passing checker. See the [Tastemaker ledger](TASTEMAKER.md). The released Ryo implementation may omit changed files without reusable records when deciding which cross-file rules to rerun. Verify both edit directions before releasing a fix. |
+| Remote | On [#940](https://github.com/idiomatic-sh/idiomatic/actions/runs/49366800047) the root check passed and Ryo was running. Verify this head separately. |
+
 ### Bind Python child classification to the worker · 2026-12-14
 
 | Evidence | Result |
