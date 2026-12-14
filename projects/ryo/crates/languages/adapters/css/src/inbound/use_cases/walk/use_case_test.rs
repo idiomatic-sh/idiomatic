@@ -3,17 +3,23 @@
 
 use super::fixtures::{FillProbe, all_columns};
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::file_view::types::{CssScratch, ParserScratch};
 use crate::domain::syntax::service::{
     field_bits, field_name, fields, kind_bits, kind_name, kind_of, kinds,
 };
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::{selected_walk, walk};
-use ryo_language::walk::interface::WalkProviderServicePort;
+use ryo_language::walk::interface::{
+    SyntaxOutboundPort, SyntaxReadServicePort, WalkProviderServicePort, WalkUseCase as _,
+};
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, Count, Demand, FactAnswer, FieldRequest, FileId,
     Fillers as _, LanguageNaming, NoteRequest, Recognition, Relation, SourcePath, Symbols,
     VisitRequest, WalkError, WalkRequest, WordRequest,
 };
+use ryo_replay::{PointProbe, RecordingKit};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Scenarios exercising the CSS `WalkUseCase` and `Fillers`.
 #[derive(Clone, Copy)]
@@ -30,6 +36,8 @@ enum Given {
     WalkBehavior,
     /// Walking a non-CSS file returns `WalkError::Unsupported`.
     UnsupportedFile,
+    /// The bound syntax reader fails before a file can be visited.
+    ParserFailure,
 }
 
 /// Case input type.
@@ -70,6 +78,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || Given::WalkBehavior,
         expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("a_failed_parse_closes_the_measurement_without_visiting"),
+        word: Word::Refuses,
+        input: || Given::ParserFailure,
+        expect: Expect::Error(WalkError::Library),
     },
     Case {
         name: CaseName("a_non_css_file_is_unsupported"),
@@ -142,6 +156,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
                 && matches!(by_exists.answer, FactAnswer::Answered(_))
                 && by_exists.row_count == 1)
         }
+        Given::ParserFailure => failed_parse(),
         Given::UnsupportedFile => {
             let linked = crate::fixtures::contracts::linked().map_err(|_err| WalkError::Library)?;
             let mut reader = linked.walk().open();
@@ -178,4 +193,91 @@ fn succeeds() {
 #[test]
 fn refuses() {
     run(CASES, Word::Refuses, subject);
+}
+
+/// Count reads separately from binding the parser to a file.
+struct FailingSyntax(Arc<AtomicUsize>);
+
+impl SyntaxOutboundPort<RecordingKit> for FailingSyntax {
+    type Scratch = ParserScratch;
+    type Reader<'a, 'tree: 'a> = FailingReader<'a>;
+}
+
+/// A reader that cannot produce a usable syntax tree.
+struct FailingReader<'a>(&'a AtomicUsize);
+
+impl<'a, 'tree: 'a>
+    From<(
+        &'a FailingSyntax,
+        &'a mut ryo_language::FileTreeWriter<'tree, RecordingKit>,
+        &'a mut ParserScratch,
+    )> for FailingReader<'a>
+{
+    fn from(
+        (parser, _, _): (
+            &'a FailingSyntax,
+            &'a mut ryo_language::FileTreeWriter<'tree, RecordingKit>,
+            &'a mut ParserScratch,
+        ),
+    ) -> Self {
+        Self(&parser.0)
+    }
+}
+
+impl SyntaxReadServicePort for FailingReader<'_> {
+    fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
+        assert_eq!(request.path, SourcePath::from("failed.css"));
+        let _previous = self.0.fetch_add(1, Ordering::Relaxed);
+        Err(WalkError::Library)
+    }
+}
+
+/// A failed parse must never publish a partial tree.
+struct NoVisit;
+
+impl<W: WalkProviderServicePort> ryo_language::ParsedVisitServicePort<W> for NoVisit {
+    fn visit<'file>(
+        &mut self,
+        _file: ryo_language::ParsedFile<'file, W::Instruments, &mut W::File<'file>>,
+    ) where
+        W: 'file,
+    {
+        panic!("visited a failed CSS parse");
+    }
+}
+
+/// The production walk must balance its syntax measurement before forwarding the error.
+fn failed_parse() -> Result<bool, WalkError> {
+    let point = PointProbe::new("css.walk.syntax");
+    let view = crate::factory::build_view(point.worker());
+    let targets = crate::factory::build_targets(point.worker(), view.clone());
+    let readers = crate::factory::build_readers(point.worker(), view.clone(), targets);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let worker = super::factory::new(
+        point.worker(),
+        FailingSyntax(Arc::clone(&calls)),
+        crate::domain::language::factory::new(point.worker()),
+        view,
+        super::readers::fills::factory::new(point.worker(), readers),
+    );
+    let mut tree =
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(point.storage()));
+    let mut writer = ryo_language::writer(&mut tree, Count::from(kind_count(&worker)));
+    let request = crate::outbound::syntax::fixtures::contract::request(
+        b"a {}",
+        SourcePath::from("failed.css"),
+    );
+    let result = point
+        .verify_once(|| {
+            ryo_language::walk::factory::new(
+                &worker,
+                &mut writer,
+                &mut CssScratch::default(),
+                &mut NoVisit,
+            )
+            .walk(request)
+        })
+        .expect("one completed CSS syntax measurement on the worker");
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    result.map(|()| true)
 }
