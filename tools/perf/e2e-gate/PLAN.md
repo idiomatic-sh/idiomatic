@@ -27,6 +27,16 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Cargo dependency table depth · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [c6e37ccb6](https://github.com/idiomatic-sh/idiomatic/commit/c6e37ccb6) on [#921](https://github.com/idiomatic-sh/idiomatic/pull/921). Cargo table fields now live directly in the detailed variant of the untagged dependency enum. String and table forms normalize once. Branch, tag and revision move into the dependency without cloning. |
+| Review | Opus found no concrete behavioral defect. The regression exercises conditional normal and build dependencies, workspace aliases, registry and repository sources, shorthand and optional flags. The test helper now borrows or owns its input without leaking a box. |
+| Local | Formatting, strict Clippy, 98 Rust provider unit tests, nine integration tests, one doctest and 83 audited captures passed. |
+| Workspace | TM found 10,432 violations (0 net cleared since #921, 4,819 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 0 findings and added 0. Suppressions moved from 50 to 49. Removed the deep stored type suppression on the manifest parser. The scan confirmed no replacement diagnostic. |
+| Remote | Verify this head separately. The next spec change addresses discovery of provider factories. |
+
 ### Rust declaration vocabulary and executable collection ownership · 2026-12-14
 
 | Evidence | Result |
