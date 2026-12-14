@@ -8,6 +8,7 @@ use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::BoundWalkServicePort as _;
 
+/// Bind the selected inputs once and construct a walk for each reader.
 fn build_walk<I, D>(
     instruments: I,
     dependencies: D,
@@ -29,6 +30,7 @@ where
     move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
 }
 
+/// Bind the project use case once per registration.
 fn build_project<I: ryo_language::Instruments>(instruments: I) -> impl ProjectUseCase {
     crate::inbound::use_cases::project::factory::new(instruments)
 }
@@ -79,6 +81,7 @@ use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::BoundWalkServicePort as _;
 
+/// Bind the selected inputs once and construct a walk for each reader.
 fn build_walk<I, D>(
     instruments: I,
     dependencies: D,
@@ -99,6 +102,7 @@ where
     move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
 }
 
+/// Bind the project use case once per registration.
 fn build_project<I: ryo_language::Instruments>(instruments: I) -> impl ProjectUseCase {
     crate::inbound::use_cases::project::factory::new(instruments)
 }
@@ -142,6 +146,7 @@ use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::BoundWalkServicePort as _;
 
+/// Bind the selected inputs once and construct a walk for each reader.
 fn build_walk<I, D>(
     instruments: I,
     dependencies: D,
@@ -162,6 +167,7 @@ where
     move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
 }
 
+/// Bind the project use case once per registration.
 fn build_project<I: ryo_language::Instruments>(instruments: I) -> impl ProjectUseCase {
     crate::inbound::use_cases::project::factory::new(instruments)
 }

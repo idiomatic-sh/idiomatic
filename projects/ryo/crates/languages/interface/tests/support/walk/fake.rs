@@ -95,6 +95,11 @@ pub(crate) struct FixtureWalk {
 }
 
 impl FixtureWalk {
+    /// Builds fresh workers sharing the test recorder.
+    pub(crate) fn factory(instruments: PointLog) -> impl Fn() -> Self {
+        move || Self::new(instruments.clone())
+    }
+
     /// Creates a healthy `FixtureWalk` instrumented with `instruments`.
     pub(crate) const fn new(instruments: PointLog) -> Self {
         Self {
@@ -102,10 +107,10 @@ impl FixtureWalk {
             force_error: None,
         }
     }
-    /// Creates a `FixtureWalk` that refuses every file with `error`.
-    pub(crate) const fn refusing(instruments: PointLog, error: WalkError) -> Self {
-        Self {
-            instruments,
+    /// Creates workers that refuse every file with `error`.
+    pub(crate) fn refusing(instruments: PointLog, error: WalkError) -> impl Fn() -> Self {
+        move || Self {
+            instruments: instruments.clone(),
             force_error: Some(error),
         }
     }

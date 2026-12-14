@@ -243,6 +243,17 @@ fn build_routed_shards_omits_project_only_rules_while_keeping_them_in_closed_rul
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ExtWalk;
 
+/// Builds a new extension walk for each reader.
+pub(crate) struct ExtWalkFactory;
+
+impl ryo_language::WalkFactoryServicePort for ExtWalkFactory {
+    type Worker = ExtWalk;
+
+    fn worker(&self) -> Self::Worker {
+        ExtWalk
+    }
+}
+
 pub(crate) struct ExtFileState<'f> {
     tree: &'f FileTree<Off>,
     file: FileId,
@@ -517,8 +528,12 @@ pub(crate) struct ExtLanguagePort {
 
 impl ExtLanguagePort {
     pub(crate) fn new() -> Self {
-        let walk = NumberedWalk::new(ExtWalk, ryo_symbols::DictionaryFactory::new(Off), Off)
-            .expect("ext walk links");
+        let walk = NumberedWalk::new(
+            ExtWalkFactory,
+            ryo_symbols::DictionaryFactory::new(Off),
+            Off,
+        )
+        .expect("ext walk links");
         let conn = LanguageConnection::new(
             LanguageName::from("ext".to_owned()),
             LanguageBuild::from("ext-test-1".to_owned()),
@@ -733,15 +748,19 @@ type FullProjectPopulation = ProjectPopulation<
 type FullRun = RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off>;
 
 pub(crate) struct FullOpeners {
-    walk: Arc<NumberedWalk<ExtWalk, Off, ryo_symbols::DictionaryFactory<Off>>>,
+    walk: Arc<NumberedWalk<ExtWalkFactory, Off, ryo_symbols::DictionaryFactory<Off>>>,
 }
 
 impl FullOpeners {
     fn new() -> Self {
         Self {
             walk: Arc::new(
-                NumberedWalk::new(ExtWalk, ryo_symbols::DictionaryFactory::new(Off), Off)
-                    .expect("ext walk links"),
+                NumberedWalk::new(
+                    ExtWalkFactory,
+                    ryo_symbols::DictionaryFactory::new(Off),
+                    Off,
+                )
+                .expect("ext walk links"),
             ),
         }
     }
@@ -750,7 +769,7 @@ impl FullOpeners {
 impl WholeFileOpeners for FullOpeners {
     type Instruments = Off;
     type Reader<'s> =
-        ryo_language::TypedWalkReader<'s, ExtWalk, Off, ryo_symbols::DictionaryFactory<Off>>;
+        ryo_language::TypedWalkReader<'s, ExtWalkFactory, Off, ryo_symbols::DictionaryFactory<Off>>;
 
     fn open(&self, _: LanguageNumber) -> Self::Reader<'_> {
         self.walk.open_typed()

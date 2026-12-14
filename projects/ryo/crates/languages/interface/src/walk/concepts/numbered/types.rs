@@ -3,9 +3,10 @@
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::Bytes;
 use crate::connection::concepts::typed_reader::types::NumberedFile;
-use crate::connection::concepts::vocabulary::types::FieldNames;
+use crate::connection::concepts::vocabulary::types::WalkVocabulary;
+use crate::connection::errors::WalkError;
 use crate::connection::types::{NoteRequest, WordRequest};
-use crate::walk::interface::WalkUseCase;
+use crate::walk::interface::{WalkFactoryServicePort, WalkUseCase};
 use core::fmt;
 use instrumentation::{CountAmount, Instruments};
 use ryo_relations::Symbol;
@@ -19,15 +20,17 @@ pub struct OrdinaryRegistration;
 /// Wraps a `WalkUseCase` and measuring kit as the `WalkEngine` the engine drives.
 pub struct NumberedWalk<W, I, D>
 where
-    W: WalkUseCase<Instruments = I>,
+    W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
     I: Instruments,
 {
-    /// Underlying language walk implementation.
-    pub(super) walk: W,
+    /// Factory selected by the provider for every reader.
+    pub(super) workers: W,
+    /// Registration instance used exclusively for metadata.
+    pub(super) walk: W::Worker,
     /// Factory for per-worker dictionaries.
     pub(super) dictionaries: D,
-    /// Static grammar field names captured once from the supplied vocabulary.
-    pub(super) fields: FieldNames,
+    /// Grammar and fixed names validated once before the language was published.
+    pub(super) vocabulary: WalkVocabulary,
     /// Frozen base dictionary containing `""` at slot 0 followed by checked fixed names.
     pub(super) base: FrozenDictionary,
     /// Measuring adapter injected at link time.
@@ -36,7 +39,7 @@ where
 
 impl<W, I, D> fmt::Debug for NumberedWalk<W, I, D>
 where
-    W: WalkUseCase<Instruments = I>,
+    W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
     I: Instruments,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -48,13 +51,15 @@ where
 /// Per-worker reader opened from `NumberedWalk`, reusing scratch and per-file dictionaries.
 pub struct TypedWalkReader<'a, W, I, D>
 where
-    W: WalkUseCase<Instruments = I>,
+    W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
     I: Instruments,
 {
     /// Owning numbered walk sharing vocabulary, frozen base, and instruments.
     pub(super) walk: &'a NumberedWalk<W, I, D>,
+    /// Per-reader parser or the reason this factory produced an incompatible worker.
+    pub(super) worker: Result<W::Worker, WalkError>,
     /// Reusable language scratch allocated once per worker.
-    pub(super) scratch: W::Scratch,
+    pub(super) scratch: <W::Worker as WalkUseCase>::Scratch,
     /// Reusable token-word buffer populated when `WordRequest::Wanted` is requested.
     pub(super) words: Vec<Symbol>,
     /// Per-file dictionary layer for catalog fills and concrete renders.
@@ -67,7 +72,7 @@ where
 
 impl<W, I, D> fmt::Debug for TypedWalkReader<'_, W, I, D>
 where
-    W: WalkUseCase<Instruments = I>,
+    W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
     I: Instruments,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -79,7 +84,7 @@ where
 /// Bridges `FileVisit::visit` from `WalkUseCase::walk` to `NumberedConsumer::consume`.
 pub(super) struct Lend<'a, W, I, D, C>
 where
-    W: WalkUseCase<Instruments = I>,
+    W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
     I: Instruments,
 {
     /// Owning numbered walk carrying field names and instruments.

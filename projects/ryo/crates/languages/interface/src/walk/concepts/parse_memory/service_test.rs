@@ -257,7 +257,7 @@ where
     let instruments = walk.instruments.clone();
     crate::link!(
         "fake",
-        walk: walk,
+        walk: move || walk.clone(),
         project: NoProject,
         dictionaries: crate::DictionaryFactory::new(instruments.clone()),
         instruments: instruments,
@@ -641,12 +641,16 @@ fn naming_routing_contract_checks_passing_and_failing_cases() {
             .expect_err("Named failure on unrecognized path must fail"),
         NamingContractError::NamedUnrecognizedFailed(WalkError::Library)
     );
-    let unrefused = NamingContractError::DetectedUnrecognizedNotRefused;
-    assert_ne!(unrefused.to_string(), "");
-    assert!(matches!(
-        unrefused,
-        NamingContractError::DetectedUnrecognizedNotRefused
-    ));
+    assert_eq!(
+        super::service::require_refusal(None),
+        Err(NamingContractError::DetectedUnrecognizedNotRefused),
+    );
+    assert_eq!(
+        super::service::require_refusal(Some(WalkError::WorkerMismatch)),
+        Err(NamingContractError::DetectedUnrecognizedFailed(
+            WalkError::WorkerMismatch
+        )),
+    );
 }
 
 #[test]

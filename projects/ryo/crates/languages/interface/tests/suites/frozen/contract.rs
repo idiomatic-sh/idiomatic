@@ -184,7 +184,7 @@ where
 fn render_named_corpus(samples: &[(&str, &[u8])]) -> String {
     let kit = PointLog::default();
     let walk = NumberedWalk::new(
-        FixtureWalk::new(kit.clone()),
+        FixtureWalk::factory(kit.clone()),
         DictionaryFactory::new(kit.clone()),
         kit.clone(),
     )

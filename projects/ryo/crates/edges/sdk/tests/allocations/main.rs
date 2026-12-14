@@ -313,7 +313,7 @@ fn alloc_languages() -> LanguageRegistrations<InstrumentsOff> {
         .register_walk(
             LanguageName::from(String::from("demo")),
             LanguageBuild::from(String::from("0.1.0")),
-            |_| AllocDemoWalk,
+            |_| || AllocDemoWalk,
             |_| AllocProject,
         )
         .expect("unique registration");

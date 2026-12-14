@@ -1,8 +1,6 @@
 //! Replay and synthetic growth workloads for `walk`.
 
-use crate::language_capture::{
-    FixtureFile, LanguageFixture, check_operation_count, decode_capture,
-};
+use crate::language_capture::{LanguageFixture, check_operation_count, decode_capture};
 use crate::store_table::{PreparedShape, Store, open_worker};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
@@ -20,7 +18,7 @@ use ryo_table::{Shape, StoredRead as _, Tables as _};
 use std::collections::HashMap;
 use std::hint::black_box;
 
-use crate::numbered_fake::BatchWalk;
+use crate::numbered_fake::BatchWalkFactory;
 use ryo_language::{
     HeapBytes, ParseMemory as _, ParseMemorySample, ParseMemoryService, ScratchShrinkSample,
 };
@@ -118,7 +116,7 @@ where
     I: Instruments,
 {
     /// Constructed `NumberedWalk` bound to the replay's measuring kit.
-    walk: NumberedWalk<BatchWalk<I>, I, DictionaryFactory<I>>,
+    walk: NumberedWalk<BatchWalkFactory<I>, I, DictionaryFactory<I>>,
     /// Worker factory for each replay tree.
     trees: FileTreeFactory<I>,
     /// Multi-file batch descriptors (`path`, `source`).
@@ -161,10 +159,7 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
             let _prev = files_map.insert(ordinal, file);
         }
         let walk = NumberedWalk::new(
-            BatchWalk {
-                files: files_map,
-                instruments: kit.clone(),
-            },
+            BatchWalkFactory::new(files_map, kit.clone()),
             DictionaryFactory::new(kit.clone()),
             kit.clone(),
         )
@@ -313,10 +308,7 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
         let _prev = files_map.insert(idx, file);
     }
     let Ok(walk) = NumberedWalk::new(
-        BatchWalk {
-            files: files_map,
-            instruments: Off,
-        },
+        BatchWalkFactory::new(files_map, Off),
         DictionaryFactory::new(Off),
         Off,
     ) else {
@@ -425,7 +417,8 @@ impl NumberedConsumer for NumberedObservation {
 /// Own the source and the reader's output so all spelling lookups happen after timing.
 pub(crate) struct SingleVisit {
     /// Worker-bound numbered walker.
-    walk: NumberedWalk<BatchWalk<ComponentKit>, ComponentKit, DictionaryFactory<ComponentKit>>,
+    walk:
+        NumberedWalk<BatchWalkFactory<ComponentKit>, ComponentKit, DictionaryFactory<ComponentKit>>,
     /// Path supplied to the walk.
     path: String,
     /// File bytes that token extents address.
@@ -562,10 +555,7 @@ impl SingleVisit {
         }
         let kit = kit.at_point(operation.into());
         let walk = NumberedWalk::new(
-            BatchWalk {
-                files: HashMap::from([(0_u32, record)]),
-                instruments: kit.clone(),
-            },
+            BatchWalkFactory::new(HashMap::from([(0_u32, record)]), kit.clone()),
             DictionaryFactory::new(kit.clone()),
             kit.clone(),
         )
@@ -632,7 +622,12 @@ impl ryo_replay::Counterexample<VocabularyReplay> for FrozenSlots {
 
 impl ReplayCase<RecordingKit> for VocabularyReplay {
     const OPERATION: OperationId = OperationId::new("language.vocabulary.freeze");
-    type Prepared = (HashMap<u32, FixtureFile>, ComponentKit, String, Vec<u8>);
+    type Prepared = (
+        BatchWalkFactory<ComponentKit>,
+        ComponentKit,
+        String,
+        Vec<u8>,
+    );
     type Expected = FrozenSlots;
     type Output<'a> = Result<crate::numbered_fake::LayerObservation, ReplayError>;
     fn prepare(
@@ -654,16 +649,18 @@ impl ReplayCase<RecordingKit> for VocabularyReplay {
             .map(|line| line.as_bytes().to_vec())
             .collect();
         Ok(Preparation {
-            prepared: (HashMap::from([(0, record)]), kit, path, source),
+            prepared: (
+                BatchWalkFactory::new(HashMap::from([(0, record)]), kit.clone()),
+                kit,
+                path,
+                source,
+            ),
             expected: FrozenSlots(expected),
         })
     }
-    fn run((files, kit, path, source): &mut Self::Prepared) -> Self::Output<'_> {
+    fn run((factory, kit, path, source): &mut Self::Prepared) -> Self::Output<'_> {
         let walk = NumberedWalk::new(
-            BatchWalk {
-                files: std::mem::take(files),
-                instruments: kit.clone(),
-            },
+            factory.clone(),
             DictionaryFactory::new(kit.clone()),
             kit.clone(),
         )

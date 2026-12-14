@@ -30,7 +30,7 @@ pub(crate) fn walk() -> JsonWalk<
     >,
     QuietKit,
 > {
-    crate::factory::build_walk(QuietKit, crate::domain::language::factory::new(QuietKit))
+    crate::factory::build_worker(QuietKit, crate::domain::language::factory::new(QuietKit))
 }
 
 /// The `project` use case for JSON.
@@ -65,5 +65,5 @@ pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkUseCase
     Instruments = QuietKit,
     Scratch = crate::domain::file_view::types::JsonScratch,
 > {
-    crate::factory::build_walk(QuietKit, SelectedFile)
+    crate::factory::build_worker(QuietKit, SelectedFile)
 }

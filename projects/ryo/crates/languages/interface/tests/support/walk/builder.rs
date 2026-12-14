@@ -1,7 +1,7 @@
 //! Worker-bound walk requests with separately decoded answers.
 use crate::connection_fake::ConnProject;
 use crate::language_capture::{FixtureEvent, FixtureFile, check_operation_count};
-use crate::numbered_fake::BatchWalk;
+use crate::numbered_fake::BatchWalkFactory;
 use ryo_language::walk::service::FillKeyService;
 use ryo_language::{
     Column, Count, HeapBytes, LanguageConnection, ParseMemoryError, ParseMemoryMultiplier,
@@ -180,10 +180,10 @@ impl ReplayCase<RecordingKit> for ParseMemoryReplay {
         let kit = kit.at_point(
             "ryo_language::walk::concepts::parse_memory::service::ParseMemoryService.check_multiplier",
         );
-        let walk = BatchWalk {
-            files: std::collections::HashMap::from([(0_u32, file)]),
-            instruments: kit.clone(),
-        };
+        let walk = BatchWalkFactory::new(
+            std::collections::HashMap::from([(0_u32, file)]),
+            kit.clone(),
+        );
         let linked = ryo_language::link!(
             "bench-lang",
             walk: walk,
@@ -271,14 +271,14 @@ impl ReplayCase<RecordingKit> for ScratchReplay {
         let tiny = capture.file("line.txt")?.to_vec();
         let large = tiny.repeat(repeat);
         let kit = kit.at_point("ryo_language::walk::concepts::parse_memory::service::ParseMemoryService.check_scratch_high_water_shrink");
-        let walk = BatchWalk {
-            files: std::collections::HashMap::from([
+        let walk = BatchWalkFactory::new(
+            std::collections::HashMap::from([
                 (0_u32, fixture_file(&tiny)?),
                 (1_u32, fixture_file(&large)?),
                 (2_u32, fixture_file(&tiny)?),
             ]),
-            instruments: kit.clone(),
-        };
+            kit.clone(),
+        );
         let linked = ryo_language::link!(
             "bench-lang",
             walk: walk,

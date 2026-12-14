@@ -6,7 +6,7 @@ use crate::author::types::SourcePath;
 use crate::connection::concepts::file_visit::interface::FileVisit;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::vocabulary::types::{
-    FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
+    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
 };
 use crate::connection::errors::WalkError;
 use crate::connection::interface::{Fillers, NoSyntaxRenderer};
@@ -103,9 +103,10 @@ impl WalkUseCase for StubWalk {
 #[test]
 fn numbered_walk_accessors_and_debug() {
     let numbered = NumberedWalk {
+        workers: || StubWalk,
         walk: StubWalk,
         dictionaries: crate::DictionaryFactory::new(Off),
-        fields: FieldNames::default(),
+        vocabulary: WalkVocabulary::default(),
         base: FrozenDictionary::default(),
         instruments: Off,
     };
@@ -114,7 +115,7 @@ fn numbered_walk_accessors_and_debug() {
         ProjectUse::Ignores,
         "borrows walk"
     );
-    assert!(numbered.fields.0.is_empty(), "borrows fields");
+    assert!(numbered.vocabulary.fields.0.is_empty(), "borrows fields");
     assert_eq!(format!("{:?}", numbered.instruments), "Off");
     assert!(
         format!("{:?}", numbered.base).contains("FrozenDictionary"),

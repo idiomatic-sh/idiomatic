@@ -237,7 +237,7 @@ impl crate::subject::HostTables for LargeTextHost {
 pub(crate) struct HostOpeners {
     walk: std::sync::Arc<
         ryo_language::NumberedWalk<
-            crate::walk_fixture::DemoWalk<instrumentation::Off>,
+            crate::walk_fixture::DemoWalkFactory<instrumentation::Off>,
             instrumentation::Off,
             ryo_symbols::DictionaryFactory<instrumentation::Off>,
         >,
@@ -248,7 +248,7 @@ impl crate::subject::WholeFileOpeners for HostOpeners {
     type Instruments = instrumentation::Off;
     type Reader<'s> = ryo_language::TypedWalkReader<
         's,
-        crate::walk_fixture::DemoWalk<instrumentation::Off>,
+        crate::walk_fixture::DemoWalkFactory<instrumentation::Off>,
         instrumentation::Off,
         ryo_symbols::DictionaryFactory<instrumentation::Off>,
     >;
@@ -307,12 +307,12 @@ pub(crate) fn build_large_text_host() -> (ryo_table::Shape, LargeTextHost) {
     (host_shape, host)
 }
 
-/// Builds a `ScanService<HostScanEnv>` wired to `DemoWalk`.
+/// Builds a `ScanService<HostScanEnv>` wired to `DemoWalkFactory`.
 pub(crate) fn build_host_scan_service() -> ScanService<HostScanEnv> {
     use crate::program_builder::bind_service;
     use crate::screen_fixture::screen_service;
     use crate::subject::{ScanParts, ScreeningPassService};
-    use crate::walk_fixture::DemoWalk;
+    use crate::walk_fixture::DemoWalkFactory;
     use instrumentation::Off;
     use ryo_language::{NumberedWalk, SymbolTableService};
     use ryo_operators::{
@@ -345,8 +345,12 @@ pub(crate) fn build_host_scan_service() -> ScanService<HostScanEnv> {
         symbols: SymbolTableService,
         openers: HostOpeners {
             walk: Arc::new(
-                NumberedWalk::new(DemoWalk(Off), ryo_symbols::DictionaryFactory::new(Off), Off)
-                    .expect("demo walk links"),
+                NumberedWalk::new(
+                    DemoWalkFactory(Off),
+                    ryo_symbols::DictionaryFactory::new(Off),
+                    Off,
+                )
+                .expect("demo walk links"),
             ),
         },
         instruments: Off,

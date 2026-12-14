@@ -28,7 +28,7 @@ pub(crate) fn walk() -> HtmlWalk<
     WalkPorts<impl SyntaxPort, QuietKit, impl ryo_language::walk::interface::LanguageServicePort>,
     QuietKit,
 > {
-    crate::factory::build_walk(QuietKit, crate::domain::language::factory::new(QuietKit))
+    crate::factory::build_worker(QuietKit, crate::domain::language::factory::new(QuietKit))
 }
 
 /// The `project` use case for HTML.
@@ -64,5 +64,5 @@ impl ryo_language::walk::interface::LanguageServicePort for SelectedFile {
 
 /// Keep the production walk's parser, file views and instruments while replacing recognition.
 pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkUseCase {
-    crate::factory::build_walk(QuietKit, SelectedFile)
+    crate::factory::build_worker(QuietKit, SelectedFile)
 }

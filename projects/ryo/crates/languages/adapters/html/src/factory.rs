@@ -10,8 +10,22 @@ use crate::outbound::syntax::factory::swc_html_parser;
 use crate::outbound::syntax::interface::SyntaxPort;
 use ryo_language::Instruments;
 
+/// Bind the selected inputs once and construct a walk for each reader.
+fn build_walk<I, L>(
+    instruments: I,
+    language: impl Fn(I) -> L + Send + Sync + 'static,
+) -> impl ryo_language::WalkFactoryServicePort<
+    Worker: ryo_language::walk::interface::WalkUseCase<Instruments = I>,
+>
+where
+    I: Instruments,
+    L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+{
+    move || build_worker(instruments.clone(), language(instruments.clone()))
+}
+
 /// Builds the concrete HTML walk wired with its parser and measuring kit.
-pub(crate) fn build_walk<I>(
+pub(crate) fn build_worker<I>(
     instruments: I,
     language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
 ) -> HtmlWalk<
@@ -62,8 +76,7 @@ where
     D: ryo_language::Files + Send + Sync + 'static,
     R: ryo_language::LanguageRegistration<I>,
 {
-    let language = crate::domain::language::factory::new(instruments.clone());
-    let walk = build_walk(instruments.clone(), language);
+    let walk = build_walk(instruments.clone(), crate::domain::language::factory::new);
     let project = build_project(instruments.clone(), dependencies);
     ryo_language::link!(
         crate::domain::language::constants::NAME,

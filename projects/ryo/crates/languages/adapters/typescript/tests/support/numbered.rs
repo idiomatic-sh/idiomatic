@@ -6,7 +6,7 @@ use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     ByteSlice, FieldRequest, FileId, Instruments, LanguageBuild, LanguageName, LanguageNaming,
     LanguageRegistration, NoteRequest, NumberedWalk, ProjectUse, SourcePath, Symbols,
-    TreeRead as _, VisitRequest, WalkEngine as _, WalkRequest, WordRequest,
+    TreeRead as _, VisitRequest, WalkEngine as _, WalkFactoryServicePort, WalkRequest, WordRequest,
 };
 
 /// Captures registrations handed to `ryo_typescript::factory::new`.
@@ -38,19 +38,19 @@ impl<'a, W, P> From<RegistrationInputs<'a, W, P>> for PendingRegistration<'a, W,
 
 impl<I: Instruments> LanguageRegistration<I> for RecordingRegistrar {
     type Registered = LanguageName;
-    type Pending<'a, W, P, D>
-        = PendingRegistration<'a, NumberedWalk<W, I, D>, P>
+    type Pending<'a, F, P, D>
+        = PendingRegistration<'a, NumberedWalk<F, I, D>, P>
     where
         Self: 'a,
-        W: WalkUseCase<Instruments = I>,
+        F: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
         D: ryo_language::Dictionaries<Instruments = I>,
         P: ProjectEngine + 'static;
 }
 
-impl<I: Instruments, W, P, D> ryo_language::RegistrationServicePort
-    for PendingRegistration<'_, NumberedWalk<W, I, D>, P>
+impl<I: Instruments, F, P, D> ryo_language::RegistrationServicePort
+    for PendingRegistration<'_, NumberedWalk<F, I, D>, P>
 where
-    W: WalkUseCase<Instruments = I>,
+    F: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
     D: ryo_language::Dictionaries<Instruments = I>,
     P: ProjectEngine + 'static,
 {

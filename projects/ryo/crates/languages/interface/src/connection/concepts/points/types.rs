@@ -261,6 +261,8 @@ pub(crate) enum LanguageOutcome {
     Unsupported,
     /// File walk succeeded.
     Walked,
+    /// File walk refused a worker with inconsistent metadata.
+    WorkerMismatch,
     /// File walk returned `WalkError::Library`.
     Library,
 }
@@ -277,6 +279,9 @@ impl From<LanguageOutcome> for OutcomeName {
                 const { outcome_literal(constants::OUTCOME_UNSUPPORTED) }
             }
             LanguageOutcome::Walked => const { outcome_literal(constants::OUTCOME_WALKED) },
+            LanguageOutcome::WorkerMismatch => {
+                const { outcome_literal(constants::OUTCOME_WORKER_MISMATCH) }
+            }
             LanguageOutcome::Library => const { outcome_literal(constants::OUTCOME_LIBRARY) },
         }
     }

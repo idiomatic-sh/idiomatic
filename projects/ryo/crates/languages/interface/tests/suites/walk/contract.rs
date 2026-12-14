@@ -321,7 +321,7 @@ where
 fn numbered_adapter_matches_local_expected_rows() {
     let kit = PointLog::default();
     let numbered = NumberedWalk::new(
-        FixtureWalk::new(kit.clone()),
+        FixtureWalk::factory(kit.clone()),
         DictionaryFactory::new(kit.clone()),
         kit.clone(),
     )
@@ -370,7 +370,7 @@ fn walk_refusals_and_partial_fills() {
     assert_eq!(got, want, "walk outcomes distinguish failure modes");
 
     let partial = NumberedWalk::new(
-        FixtureWalk::new(kit.clone()),
+        FixtureWalk::factory(kit.clone()),
         DictionaryFactory::new(kit.clone()),
         kit.clone(),
     )

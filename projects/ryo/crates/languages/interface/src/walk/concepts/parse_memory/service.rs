@@ -390,16 +390,14 @@ where
         });
     }
 
-    match walk_with(
-        unrecognized_path,
-        FileId::from(2_u32),
-        LanguageNaming::Detected,
-    ) {
-        Err(WalkError::Unsupported) => {}
-        Ok(_) | Err(WalkError::Library) => {
-            return Err(NamingContractError::DetectedUnrecognizedNotRefused);
-        }
-    }
+    require_refusal(
+        walk_with(
+            unrecognized_path,
+            FileId::from(2_u32),
+            LanguageNaming::Detected,
+        )
+        .err(),
+    )?;
 
     let unrecognized_named = walk_with(
         unrecognized_path,
@@ -412,6 +410,17 @@ where
     }
 
     Ok(())
+}
+
+/// Keep a broken worker distinct from an incorrect naming decision.
+pub(super) fn require_refusal(error: Option<WalkError>) -> Result<(), NamingContractError> {
+    match error {
+        Some(WalkError::Unsupported) => Ok(()),
+        Some(WalkError::WorkerMismatch) => Err(NamingContractError::DetectedUnrecognizedFailed(
+            WalkError::WorkerMismatch,
+        )),
+        None | Some(WalkError::Library) => Err(NamingContractError::DetectedUnrecognizedNotRefused),
+    }
 }
 
 /// Counting `RowWriter` verifying zero rows and zero partials are emitted.

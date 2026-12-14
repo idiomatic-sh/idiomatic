@@ -29,7 +29,7 @@ impl ryo_language::walk::interface::LanguageServicePort for DeclineFiles {
 
 /// Keep the production walk's exact collaborators except for the source selection policy.
 pub(crate) fn declining_walk() -> impl WalkUseCase {
-    crate::factory::build_walk(QuietKit, DeclineFiles)
+    crate::factory::build_worker(QuietKit, DeclineFiles)
 }
 
 /// Thread-safe `Instruments` spy counting enter/leave pairs for error-path span-balance tests.
@@ -77,7 +77,7 @@ pub(crate) fn failing_walk_with<I>(
 where
     I: Instruments,
 {
-    let selected = crate::factory::build_walk(
+    let selected = crate::factory::build_worker(
         instruments.clone(),
         crate::domain::language::factory::new(instruments),
     )

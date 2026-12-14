@@ -963,7 +963,7 @@ fn check_headings_spec_parity() -> RunVerdict {
         LanguageName::from(String::from("lang-a")),
         LanguageBuild::from(String::from("1.0")),
         NumberedWalk::new(
-            NamedWalkA,
+            || NamedWalkA,
             ryo_language::DictionaryFactory::new(InstrumentsOff),
             InstrumentsOff,
         )
@@ -974,7 +974,7 @@ fn check_headings_spec_parity() -> RunVerdict {
         LanguageName::from(String::from("lang-b")),
         LanguageBuild::from(String::from("1.0")),
         NumberedWalk::new(
-            NamedWalkB,
+            || NamedWalkB,
             ryo_language::DictionaryFactory::new(InstrumentsOff),
             InstrumentsOff,
         )
@@ -1437,9 +1437,10 @@ where
     let mut languages = LanguageRegistrations::instrumented(kit);
     let _ordinal = languages
         .register_provider(|worker, dictionaries, registrar| {
+            let worker_kit = worker.clone();
             let numbered = NumberedWalk::new(
-                MiniWalk {
-                    kit: worker.clone(),
+                move || MiniWalk {
+                    kit: worker_kit.clone(),
                 },
                 dictionaries,
                 worker,
@@ -1590,7 +1591,7 @@ fn check_registration_rejections() -> Result<RunVerdict, RunCaseError> {
     let first = bundle.register_walk(
         LanguageName::from(String::from("lang-a")),
         LanguageBuild::from(String::from("1.0")),
-        |_| NamedWalkA,
+        |_| || NamedWalkA,
         |_| MiniProjectEngine,
     );
     assert!(
@@ -1601,7 +1602,7 @@ fn check_registration_rejections() -> Result<RunVerdict, RunCaseError> {
     let duplicate = bundle.register_walk(
         LanguageName::from(String::from("lang-a")),
         LanguageBuild::from(String::from("2.0")),
-        |_| NamedWalkA,
+        |_| || NamedWalkA,
         |_| MiniProjectEngine,
     );
     let duplicate_rejected = matches!(
@@ -1612,7 +1613,7 @@ fn check_registration_rejections() -> Result<RunVerdict, RunCaseError> {
     let conflict = bundle.register_walk(
         LanguageName::from(String::from("lang-b")),
         LanguageBuild::from(String::from("1.0")),
-        |_| NamedWalkB,
+        |_| || NamedWalkB,
         |_| MiniProjectEngine,
     );
     let conflict_rejected = matches!(

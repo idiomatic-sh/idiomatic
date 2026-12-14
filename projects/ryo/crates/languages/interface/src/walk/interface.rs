@@ -31,6 +31,18 @@ pub trait LanguageServicePort {
     fn recognizes(&self, path: SourcePath<'_>) -> Recognition;
 }
 
+/// Constructs independently owned file walkers with a stable grammar and configuration.
+///
+/// The first instance describes the language at registration. Each opened reader
+/// gets a fresh instance. Every instance must describe the same language.
+pub trait WalkFactoryServicePort: Send + Sync + 'static {
+    /// Concrete per-reader language implementation.
+    type Worker: WalkUseCase;
+
+    /// Create a worker using the dependencies selected at the edge.
+    fn worker(&self) -> Self::Worker;
+}
+
 /// Per-file walk contract implemented by a language and linked through `link!`.
 pub trait WalkUseCase: Fillers {
     /// Per-worker scratch buffers created once per worker and reused across files.

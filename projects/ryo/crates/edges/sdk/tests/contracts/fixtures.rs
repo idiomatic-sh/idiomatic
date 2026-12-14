@@ -719,9 +719,11 @@ where
         .register_walk(
             LanguageName::from(String::from("demo")),
             LanguageBuild::from(String::from("0.1.0")),
-            |worker| DemoWalk {
-                kit: worker,
-                ..walk
+            |kit| {
+                move || DemoWalk {
+                    kit: kit.clone(),
+                    ..walk
+                }
             },
             |_| NoopProjectEngine,
         )
@@ -836,9 +838,11 @@ where
         .register_walk(
             LanguageName::from(String::from("demo")),
             LanguageBuild::from(String::from("0.1.0")),
-            |worker| DemoWalk {
-                kit: worker,
-                ..walk
+            |worker_kit| {
+                move || DemoWalk {
+                    kit: worker_kit.clone(),
+                    ..walk
+                }
             },
             |_| ObservingProjectEngine,
         )
@@ -860,9 +864,11 @@ where
         .register_walk(
             LanguageName::from(String::from("demo")),
             LanguageBuild::from(String::from("0.1.0")),
-            |worker| DemoWalk {
-                kit: worker,
-                ..walk
+            |worker_kit| {
+                move || DemoWalk {
+                    kit: worker_kit.clone(),
+                    ..walk
+                }
             },
             |_| ModuleIdProjectEngine,
         )
@@ -878,7 +884,7 @@ pub(crate) fn multi_language_registrations() -> Result<LanguageRegistrations<Off
         .register_walk(
             LanguageName::from(String::from("demo")),
             LanguageBuild::from(String::from("0.1.0")),
-            |_| DemoWalk::default(),
+            |_| DemoWalk::default,
             |_| NoopProjectEngine,
         )
         .map_err(|err| err.to_string())?;
@@ -886,7 +892,7 @@ pub(crate) fn multi_language_registrations() -> Result<LanguageRegistrations<Off
         .register_walk(
             LanguageName::from(String::from("beta")),
             LanguageBuild::from(String::from("0.1.0")),
-            |_| BetaWalk,
+            |_| || BetaWalk,
             |_| NoopProjectEngine,
         )
         .map_err(|err| err.to_string())?;

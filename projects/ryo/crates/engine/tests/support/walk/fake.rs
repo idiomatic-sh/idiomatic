@@ -36,6 +36,17 @@ pub(crate) const FIELD_NAME: u16 = 1;
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DemoWalk<I>(pub(crate) I);
 
+/// Creates a demo walk for each scan worker with the shared instruments.
+pub(crate) struct DemoWalkFactory<I>(pub(crate) I);
+
+impl<I: Instruments> ryo_language::WalkFactoryServicePort for DemoWalkFactory<I> {
+    type Worker = DemoWalk<I>;
+
+    fn worker(&self) -> Self::Worker {
+        DemoWalk(self.0.clone())
+    }
+}
+
 /// Per-file state lent to `DemoWalk`'s fillers.
 pub(crate) struct DemoFileState<'f, I> {
     tree: &'f FileTree<I>,
@@ -339,7 +350,7 @@ where
     I: Instruments,
 {
     let walk = NumberedWalk::new(
-        DemoWalk(kit.clone()),
+        DemoWalkFactory(kit.clone()),
         ryo_symbols::DictionaryFactory::new(kit.clone()),
         kit,
     )

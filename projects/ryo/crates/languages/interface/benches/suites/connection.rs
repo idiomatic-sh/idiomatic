@@ -411,7 +411,7 @@ where
 {
     let Ok(connection) = link!(
         "bench-lang",
-        walk: ConnWalk(std::marker::PhantomData),
+        walk: || ConnWalk(std::marker::PhantomData),
         project: ConnProject,
         dictionaries: DictionaryFactory::new(kit.clone()),
         instruments: kit.clone(),

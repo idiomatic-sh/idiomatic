@@ -533,10 +533,10 @@ pub(crate) fn linked_grammars<const SINGLE: bool>(
     });
     let numbered = link!(
         tree,
-        walk: crate::numbered_fake::BatchWalk {
-            files: std::collections::HashMap::new(),
-            instruments: kit.clone(),
-        },
+        walk: crate::numbered_fake::BatchWalkFactory::new(
+            std::collections::HashMap::new(),
+            kit.clone(),
+        ),
         project: ConnProject,
         dictionaries: DictionaryFactory::new(kit.clone()),
         instruments: kit.clone(),
@@ -546,7 +546,7 @@ pub(crate) fn linked_grammars<const SINGLE: bool>(
     if let Some(facts) = facts {
         let connection = link!(
             facts,
-            walk: ConnWalk(std::marker::PhantomData),
+            walk: || ConnWalk(std::marker::PhantomData),
             project: ConnProject,
             dictionaries: DictionaryFactory::new(kit.clone()),
             instruments: kit.clone(),
@@ -586,7 +586,7 @@ pub(crate) fn grammar_lines(actual: ryo_relations::KindVocabularies) -> Vec<Stri
 pub(crate) type Registration = (
     LanguageName,
     LanguageBuild,
-    NumberedWalk<ConnWalk<ComponentKit>, ComponentKit, DictionaryFactory<ComponentKit>>,
+    NumberedWalk<fn() -> ConnWalk<ComponentKit>, ComponentKit, DictionaryFactory<ComponentKit>>,
     LinkedProject<ConnProject, ComponentKit>,
 );
 
@@ -601,12 +601,9 @@ pub(crate) fn registration(
     let (Some(name), Some(build), None) = (fields.next(), fields.next(), fields.next()) else {
         return Err(ReplayError::new("expected registration name and build"));
     };
-    let walk = NumberedWalk::new(
-        ConnWalk(std::marker::PhantomData),
-        DictionaryFactory::new(kit.clone()),
-        kit.clone(),
-    )
-    .map_err(|error| ReplayError::new(error.to_string()))?;
+    let factory: fn() -> ConnWalk<ComponentKit> = || ConnWalk(std::marker::PhantomData);
+    let walk = NumberedWalk::new(factory, DictionaryFactory::new(kit.clone()), kit.clone())
+        .map_err(|error| ReplayError::new(error.to_string()))?;
     let project = LinkedProject::new(ConnProject, kit);
     let expected = str::from_utf8(capture.file("connection.txt")?)
         .map_err(|error| ReplayError::new(error.to_string()))?

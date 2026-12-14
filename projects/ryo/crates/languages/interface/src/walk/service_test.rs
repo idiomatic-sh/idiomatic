@@ -4,6 +4,7 @@ use super::concepts::numbered::interface::LanguageRegistration;
 use super::concepts::numbered::types::NumberedWalk;
 use super::constants::{NO_CONFIGURATION, UNAVAILABLE_CAPABILITY};
 use super::interface::{LanguageServicePort, WalkUseCase};
+use crate::WalkFactoryServicePort;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{ByteSlice, FixedNames, ManifestName, PrimaryFileRole, SourcePath};
@@ -229,7 +230,7 @@ impl<I: Instruments> LanguageRegistration<I> for RecordingRegistrar {
         = RecordedLanguage
     where
         Self: 'a,
-        W: WalkUseCase<Instruments = I>,
+        W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
         D: crate::Dictionaries<Instruments = I>,
         P: ProjectEngine + 'static;
 }
@@ -244,7 +245,7 @@ impl<I, W, P, D>
     )> for RecordedLanguage
 where
     I: Instruments,
-    W: WalkUseCase<Instruments = I>,
+    W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
 {
     fn from(
         (_, name, build, _, _): (
@@ -289,10 +290,11 @@ fn syntax_error_shape() -> Shape {
 #[test]
 fn visit_parses_once_per_file() {
     let parses = Arc::new(AtomicUsize::new(0_usize));
+    let observed = Arc::clone(&parses);
     let walk = NumberedWalk::new(
-        CountingWalk {
+        move || CountingWalk {
             language: NativeExtension(".src"),
-            parses: Arc::clone(&parses),
+            parses: Arc::clone(&observed),
             instruments: Off,
         },
         DictionaryFactory::new(Off),
@@ -382,12 +384,59 @@ fn visit_parses_once_per_file() {
 }
 
 #[test]
+fn detected_visits_use_the_same_recognition_policy_as_registration() {
+    let instances = AtomicUsize::new(0);
+    let factory = move || CountingWalk {
+        language: if instances.fetch_add(1, Ordering::SeqCst) == 0 {
+            NativeExtension(".src")
+        } else {
+            NativeExtension(".other")
+        },
+        parses: Arc::default(),
+        instruments: Off,
+    };
+    let walk =
+        NumberedWalk::new(factory, DictionaryFactory::new(Off), Off).expect("checked provider");
+    let mut reader = walk.open();
+    let mut tree = FileTreeFactory::new(Off).empty();
+    let mut symbols = Symbols::default();
+    for (path, recognition, expected) in [
+        ("file.src", Recognition::Reads, Ok(())),
+        (
+            "file.other",
+            Recognition::Declines,
+            Err(WalkError::Unsupported),
+        ),
+    ] {
+        let request = WalkRequest {
+            path: SourcePath::from(path),
+            file: FileId::from(0_u32),
+            source: ByteSlice::from(&b"hello"[..]),
+            fields: FieldRequest::Unwanted,
+        };
+        assert_eq!(walk.recognizes(request.path), recognition);
+        let result = reader.visit(
+            VisitRequest {
+                request,
+                naming: LanguageNaming::Detected,
+                notes: NoteRequest::Unwanted,
+                words: WordRequest::Unwanted,
+            },
+            &mut tree,
+            &mut symbols,
+            &mut |_, _| {},
+        );
+        assert_eq!(result, expected);
+    }
+}
+
+#[test]
 fn word_request_controls_token_word_population() {
     let parses = Arc::new(AtomicUsize::new(0_usize));
     let Ok(walk) = NumberedWalk::new(
-        CountingWalk {
+        move || CountingWalk {
             language: NativeExtension(".src"),
-            parses,
+            parses: Arc::clone(&parses),
             instruments: Off,
         },
         DictionaryFactory::new(Off),
@@ -443,7 +492,7 @@ fn word_request_controls_token_word_population() {
 fn link_macro_and_unavailable_capability_constant() {
     let (name, build) = crate::link!(
         "sample",
-        walk: CountingWalk { language: NativeExtension(".src"), parses: Arc::new(AtomicUsize::new(0_usize)), instruments: Off },
+        walk: || CountingWalk { language: NativeExtension(".src"), parses: Arc::new(AtomicUsize::new(0_usize)), instruments: Off },
         project: StubProjectUseCase,
         dictionaries: DictionaryFactory::new(Off),
         instruments: Off,
@@ -458,7 +507,7 @@ fn link_macro_and_unavailable_capability_constant() {
     assert!(!build.as_ref().is_empty(), "records crate package version");
     let ordinary = crate::link!(
         "sample",
-        walk: CountingWalk { language: NativeExtension(".src"), parses: Arc::new(AtomicUsize::new(0_usize)), instruments: Off },
+        walk: || CountingWalk { language: NativeExtension(".src"), parses: Arc::new(AtomicUsize::new(0_usize)), instruments: Off },
         project: StubProjectUseCase,
         dictionaries: DictionaryFactory::new(Off),
         instruments: Off,
@@ -631,11 +680,12 @@ impl crate::Dictionaries for RegistrationDictionaries {
 #[test]
 fn binding_a_language_does_not_publish_it_before_registration() {
     let kit = RegistrationProbe::default();
+    let worker_kit = kit.clone();
     let walk = NumberedWalk::new(
-        CountingWalk {
+        move || CountingWalk {
             language: NativeExtension(".src"),
             parses: Arc::new(AtomicUsize::new(0)),
-            instruments: kit.clone(),
+            instruments: worker_kit.clone(),
         },
         DictionaryFactory::new(kit.clone()),
         kit.clone(),
@@ -660,8 +710,9 @@ fn binding_a_language_does_not_publish_it_before_registration() {
 fn ordinary_registration_uses_the_numbered_walk_kit_once_and_preserves_the_engines() {
     let kit = RegistrationProbe::default();
     let layers = Arc::new(AtomicUsize::new(0));
+    let worker_kit = kit.clone();
     let original = crate::link!("registered",
-        walk:CountingWalk{language:NativeExtension(".src"),parses:Arc::new(AtomicUsize::new(0)),instruments:kit.clone()},
+        walk: move || CountingWalk{language:NativeExtension(".src"),parses:Arc::new(AtomicUsize::new(0)),instruments:worker_kit.clone()},
         project:StubProjectUseCase,
         dictionaries: RegistrationDictionaries {
             factory: DictionaryFactory::new(kit.clone()),

@@ -33,7 +33,7 @@ pub(crate) fn walk() -> TypeScriptWalk<
         impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     >,
 > {
-    crate::factory::build_walk(QuietKit, crate::domain::language::factory::new(QuietKit))
+    crate::factory::build_worker(QuietKit, crate::domain::language::factory::new(QuietKit))
 }
 
 /// Builds the concrete `ProjectUseCase` with all four TypeScript manifest adapters.
@@ -61,5 +61,5 @@ impl ryo_language::walk::interface::LanguageServicePort for SelectedFile {
 /// Keep the production walk's parser, file views and instruments while replacing recognition.
 pub(crate) fn selected_walk()
 -> impl ryo_language::walk::interface::WalkUseCase<Instruments = QuietKit> {
-    crate::factory::build_walk(QuietKit, SelectedFile)
+    crate::factory::build_worker(QuietKit, SelectedFile)
 }

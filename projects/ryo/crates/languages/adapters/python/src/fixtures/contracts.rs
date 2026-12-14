@@ -41,7 +41,7 @@ pub(crate) fn walk() -> PythonWalk<
         impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     >,
 > {
-    crate::factory::build_walk(
+    crate::factory::build_worker(
         QuietKit,
         crate::domain::language::factory::new(QuietKit),
         Settings::default(),
@@ -63,7 +63,7 @@ impl ryo_language::walk::interface::LanguageServicePort for SelectedFile {
 
 /// Keep the production worker graph while substituting its recognition policy.
 pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkUseCase {
-    crate::factory::build_walk(QuietKit, SelectedFile, Settings::default())
+    crate::factory::build_worker(QuietKit, SelectedFile, Settings::default())
 }
 
 /// Builds the concrete `ProjectUseCase` with all five Python manifest adapters.

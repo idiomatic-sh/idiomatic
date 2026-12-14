@@ -34,6 +34,13 @@ fn second_reasons() -> &'static [UnknownName] {
 /// Second language double with its own vocabulary, shared `.cache` skip, and distinct fixed words.
 pub(crate) struct SecondWalk(pub(crate) PointLog);
 
+impl SecondWalk {
+    /// Builds fresh workers sharing the test recorder.
+    pub(crate) fn factory(instruments: PointLog) -> impl Fn() -> Self {
+        move || Self(instruments.clone())
+    }
+}
+
 impl Fillers for SecondWalk {
     type Instruments = PointLog;
     type File<'f> = ();

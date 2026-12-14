@@ -6,10 +6,10 @@ use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, Count, Coverage, Expansions, FLOAT_TEXT_BYTES, FileCompleteness, FileRelation,
     FileTreeWriter, FileVisit, FillCompleteness, Fillers, KindBits, ManifestName, ManifestReader,
-    OptionalCapability, ParseConfigurationIdentity, PrimaryFileRole,  ProjectError,
-    ProjectRequest, ProjectUse, Recognition, Relation, Resolved, SkippedDirectory, SourcePath,
-    SourceWords, Support, SyntaxCompleteness, TextCarriage, UnknownName, WalkError, WalkRequest,
-    WalkVocabulary, absent,
+    OptionalCapability, ParseConfigurationIdentity, PrimaryFileRole, ProjectError, ProjectRequest,
+    ProjectUse, Recognition, Relation, Resolved, SkippedDirectory, SourcePath, SourceWords,
+    Support, SyntaxCompleteness, TextCarriage, UnknownName, WalkError, WalkRequest, WalkVocabulary,
+    absent,
 };
 
 macro_rules! no_manifests {
@@ -116,7 +116,7 @@ impl WalkUseCase for WordsWalk {
         _: WalkRequest<'_>,
         _: &mut FileTreeWriter<'_, Off>,
         _: &mut Self::Scratch,
-        _: &mut impl FileVisit<Instruments=Self::Instruments>,
+        _: &mut impl FileVisit<Instruments = Self::Instruments>,
     ) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)
     }
@@ -141,7 +141,9 @@ impl ProjectUseCase for WordsProject {
         PrimaryFileRole::Source
     }
 
-    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> { ryo_language::ProjectEntrySource::Absent }
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+        ryo_language::ProjectEntrySource::Absent
+    }
 
     fn resolve(&self, _: &ProjectRequest<'_>) -> Result<Resolved<Self::Derived>, ProjectError> {
         Ok(Resolved::default())
@@ -153,7 +155,7 @@ impl ProjectUseCase for WordsProject {
 fn main() {
     let linked = ryo_language::link!(
         "words",
-        walk: WordsWalk,
+        walk: || WordsWalk,
         project: WordsProject,
         dictionaries: ryo_language::DictionaryFactory::new(Off),
         instruments: Off,

@@ -3,7 +3,7 @@
 use crate::walk::interface::WalkUseCase;
 use crate::{
     Dictionaries, Instruments, LanguageBuild, LanguageName, LanguageRegistration, NumberedWalk,
-    ProjectEngine, RegistrationServicePort,
+    ProjectEngine, RegistrationServicePort, WalkFactoryServicePort,
 };
 
 /// Prepare one registration without publishing the language.
@@ -17,7 +17,7 @@ pub fn new<I, R, W, P, D>(
 where
     I: Instruments,
     R: LanguageRegistration<I>,
-    W: WalkUseCase<Instruments = I>,
+    W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
     D: Dictionaries<Instruments = I>,
     P: ProjectEngine + 'static,
 {

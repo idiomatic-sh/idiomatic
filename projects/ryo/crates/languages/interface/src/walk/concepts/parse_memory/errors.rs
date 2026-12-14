@@ -113,6 +113,9 @@ pub enum NamingContractError {
         /// Element count observed under `LanguageNaming::Named`.
         named_elements: Count,
     },
+    /// A mismatched worker prevented the unrecognized path check.
+    #[error("walk of unrecognized path under Detected failed: {0}")]
+    DetectedUnrecognizedFailed(WalkError),
     /// Walking an unrecognized path under `LanguageNaming::Detected` did not return `WalkError::Unsupported`.
     #[error("expected WalkError::Unsupported for unrecognized path under Detected")]
     DetectedUnrecognizedNotRefused,

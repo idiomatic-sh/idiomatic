@@ -24,6 +24,7 @@ use ryo_language::{
 use ryo_table::Count;
 use ryo_tree::tree_write;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// Per-file state held during one `BatchWalk::walk` visit.
 pub(crate) struct WalkFileState<'f> {
@@ -81,12 +82,42 @@ macro_rules! walk_no_fillers_except_token_link {
     };
 }
 
+/// Creates workers sharing the immutable corpus and the replay recorder.
+#[derive(Clone)]
+pub(crate) struct BatchWalkFactory<I> {
+    /// Corpus indexed once before opening any readers.
+    files: Arc<HashMap<u32, FixtureFile>>,
+    /// Recorder for this replay.
+    instruments: I,
+}
+
+impl<I> BatchWalkFactory<I> {
+    /// Retain the captured files for all workers.
+    pub(crate) fn new(files: HashMap<u32, FixtureFile>, instruments: I) -> Self {
+        Self {
+            files: Arc::new(files),
+            instruments,
+        }
+    }
+}
+
+impl<I: Instruments> ryo_language::WalkFactoryServicePort for BatchWalkFactory<I> {
+    type Worker = BatchWalk<I>;
+
+    fn worker(&self) -> Self::Worker {
+        BatchWalk {
+            files: Arc::clone(&self.files),
+            instruments: self.instruments.clone(),
+        }
+    }
+}
+
 /// Multi-file `WalkUseCase` replaying real corpus tree events into `FileTreeWriter`.
 pub(crate) struct BatchWalk<I> {
     /// Pre-indexed corpus file records keyed by file ordinal.
-    pub(crate) files: HashMap<u32, FixtureFile>,
+    files: Arc<HashMap<u32, FixtureFile>>,
     /// Measuring kit forwarded into `ConnectionService::file_source`.
-    pub(crate) instruments: I,
+    instruments: I,
 }
 
 impl<I: Instruments> Fillers for BatchWalk<I> {

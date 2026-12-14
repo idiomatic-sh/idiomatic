@@ -3,15 +3,15 @@ why = "Linking and opening a reader inside read would measure setup on every ite
 content = '''
 //! Read generated inputs and a pinned corpus with one worker per workload.
 use core::time::Duration;
-use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxServicePort, WalkUseCase};
 use ryo_language::{
     BoundWalkServicePort, ByteSlice, Catalog as _, CatalogService, CellWord, CellsService,
     ColumnNumber, ColumnSet, Demand, Dictionaries, DictionaryFactory, FieldRequest, FileId,
-    FillDispatch, FillRequest, Instruments, LanguageRegistration, MeasurementCount, OutcomeName,
-    ParsedFile, ParsedVisitServicePort, PointName, RegistrationServicePort, Relation,
-    RelationDemand, SourcePath, TableFill, TreeWriter, WalkBuildersServicePort,
-    WalkDependenciesServicePort, WalkError, WalkFactoryServicePort, WalkRequest, WalkWorkerParts,
+    FillDispatch, FillRequest, Instruments, LanguageBuild, LanguageName, LanguageRegistration,
+    MeasurementCount, NumberedWalk, OutcomeName, ParsedFile, ParsedVisitServicePort, PointName,
+    ProjectEngine, RegistrationServicePort, Relation, RelationDemand, SourcePath, TableFill,
+    TreeWriter, WalkBuildersServicePort, WalkDependenciesServicePort, WalkError,
+    WalkFactoryServicePort, WalkRequest, WalkWorkerParts,
 };
 
 const SIZE: usize = 2_500;
@@ -183,29 +183,38 @@ struct PendingBench<'a, 'b, W>(Workload<'a, 'b>, W);
 
 impl<'a, 'b> LanguageRegistration<QuietKit> for BenchRegistration<'a, 'b> {
     type Registered = ();
-    type Pending<'r, W, P, D> = PendingBench<'a, 'b, W>
+    type Pending<'r, F, P, D> = PendingBench<'a, 'b, NumberedWalk<F, QuietKit, D>>
     where
         Self: 'r,
-        W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = QuietKit>>,
-        P: ProjectUseCase,
-        D: Dictionaries<Instruments = QuietKit>;
+        F: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = QuietKit>>,
+        D: Dictionaries<Instruments = QuietKit>,
+        P: ProjectEngine + 'static;
 }
 
-impl<'a, 'b, W, P, D> From<(&mut BenchRegistration<'a, 'b>, W, P, D, QuietKit)>
-    for PendingBench<'a, 'b, W>
-{
-    fn from(
-        (registrar, walk, _, _, _): (&mut BenchRegistration<'a, 'b>, W, P, D, QuietKit),
-    ) -> Self {
+type BenchInputs<'r, 'a, 'b, W, P> = (
+    &'r mut BenchRegistration<'a, 'b>,
+    LanguageName,
+    LanguageBuild,
+    W,
+    P,
+);
+
+impl<'a, 'b, W, P> From<BenchInputs<'_, 'a, 'b, W, P>> for PendingBench<'a, 'b, W> {
+    fn from((registrar, _, _, walk, _): BenchInputs<'_, 'a, 'b, W, P>) -> Self {
         Self(registrar.0.take().expect("register workload once"), walk)
     }
 }
 
-impl<W: WalkFactoryServicePort<Worker: WalkUseCase>> RegistrationServicePort for PendingBench<'_, '_, W> {
+impl<F, D> RegistrationServicePort for PendingBench<'_, '_, NumberedWalk<F, QuietKit, D>>
+where
+    F: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = QuietKit>>,
+    D: Dictionaries<Instruments = QuietKit>,
+{
     type Registered = ();
 
     fn register(self) {
-        let mut worker = compose(self.1);
+        let reader = self.1.try_worker().expect("worker matches checked registration");
+        let mut worker = BenchmarkService::new(reader);
         match self.0 {
             Workload::Growth => {
                 let small = worker.timed(&generated(SIZE));
@@ -224,10 +233,6 @@ impl<W: WalkFactoryServicePort<Worker: WalkUseCase>> RegistrationServicePort for
             }
         }
     }
-}
-
-fn compose(walk: impl WalkFactoryServicePort<Worker: WalkUseCase>) -> impl BenchmarkServicePort {
-    BenchmarkService::new(walk.worker())
 }
 
 fn link_provider(workload: Workload<'_, '_>) {
@@ -298,15 +303,15 @@ scenario = 'A worker with a bound reader can also carry language-specific worklo
 given.files.'provider/bench.rs' = '''
 //! Read generated inputs and a pinned corpus with one worker per workload.
 use core::time::Duration;
-use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxServicePort, WalkUseCase};
 use ryo_language::{
     BoundWalkServicePort, ByteSlice, Catalog as _, CatalogService, CellWord, CellsService,
     ColumnNumber, ColumnSet, Demand, Dictionaries, DictionaryFactory, FieldRequest, FileId,
-    FillDispatch, FillRequest, Instruments, LanguageRegistration, MeasurementCount, OutcomeName,
-    ParsedFile, ParsedVisitServicePort, PointName, RegistrationServicePort, Relation,
-    RelationDemand, SourcePath, TableFill, TreeWriter, WalkBuildersServicePort,
-    WalkDependenciesServicePort, WalkError, WalkFactoryServicePort, WalkRequest, WalkWorkerParts,
+    FillDispatch, FillRequest, Instruments, LanguageBuild, LanguageName, LanguageRegistration,
+    MeasurementCount, NumberedWalk, OutcomeName, ParsedFile, ParsedVisitServicePort, PointName,
+    ProjectEngine, RegistrationServicePort, Relation, RelationDemand, SourcePath, TableFill,
+    TreeWriter, WalkBuildersServicePort, WalkDependenciesServicePort, WalkError,
+    WalkFactoryServicePort, WalkRequest, WalkWorkerParts,
 };
 
 const SIZE: usize = 2_500;
@@ -478,29 +483,38 @@ struct PendingBench<'a, 'b, W>(Workload<'a, 'b>, W);
 
 impl<'a, 'b> LanguageRegistration<QuietKit> for BenchRegistration<'a, 'b> {
     type Registered = ();
-    type Pending<'r, W, P, D> = PendingBench<'a, 'b, W>
+    type Pending<'r, F, P, D> = PendingBench<'a, 'b, NumberedWalk<F, QuietKit, D>>
     where
         Self: 'r,
-        W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = QuietKit>>,
-        P: ProjectUseCase,
-        D: Dictionaries<Instruments = QuietKit>;
+        F: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = QuietKit>>,
+        D: Dictionaries<Instruments = QuietKit>,
+        P: ProjectEngine + 'static;
 }
 
-impl<'a, 'b, W, P, D> From<(&mut BenchRegistration<'a, 'b>, W, P, D, QuietKit)>
-    for PendingBench<'a, 'b, W>
-{
-    fn from(
-        (registrar, walk, _, _, _): (&mut BenchRegistration<'a, 'b>, W, P, D, QuietKit),
-    ) -> Self {
+type BenchInputs<'r, 'a, 'b, W, P> = (
+    &'r mut BenchRegistration<'a, 'b>,
+    LanguageName,
+    LanguageBuild,
+    W,
+    P,
+);
+
+impl<'a, 'b, W, P> From<BenchInputs<'_, 'a, 'b, W, P>> for PendingBench<'a, 'b, W> {
+    fn from((registrar, _, _, walk, _): BenchInputs<'_, 'a, 'b, W, P>) -> Self {
         Self(registrar.0.take().expect("register workload once"), walk)
     }
 }
 
-impl<W: WalkFactoryServicePort<Worker: WalkUseCase>> RegistrationServicePort for PendingBench<'_, '_, W> {
+impl<F, D> RegistrationServicePort for PendingBench<'_, '_, NumberedWalk<F, QuietKit, D>>
+where
+    F: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = QuietKit>>,
+    D: Dictionaries<Instruments = QuietKit>,
+{
     type Registered = ();
 
     fn register(self) {
-        let mut worker = compose(self.1);
+        let reader = self.1.try_worker().expect("worker matches checked registration");
+        let mut worker = BenchmarkService::new(reader);
         match self.0 {
             Workload::Growth => {
                 let small = worker.timed(&generated(SIZE));
@@ -519,10 +533,6 @@ impl<W: WalkFactoryServicePort<Worker: WalkUseCase>> RegistrationServicePort for
             }
         }
     }
-}
-
-fn compose(walk: impl WalkFactoryServicePort<Worker: WalkUseCase>) -> impl BenchmarkServicePort {
-    BenchmarkService::new(walk.worker())
 }
 
 fn link_provider(workload: Workload<'_, '_>) {
@@ -588,15 +598,15 @@ scenario = 'A free read function cannot replace the injected benchmark worker.'
 given.files.'provider/bench.rs' = '''
 //! Read generated inputs and a pinned corpus with one worker per workload.
 use core::time::Duration;
-use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxServicePort, WalkUseCase};
 use ryo_language::{
     BoundWalkServicePort, ByteSlice, Catalog as _, CatalogService, CellWord, CellsService,
     ColumnNumber, ColumnSet, Demand, Dictionaries, DictionaryFactory, FieldRequest, FileId,
-    FillDispatch, FillRequest, Instruments, LanguageRegistration, MeasurementCount, OutcomeName,
-    ParsedFile, ParsedVisitServicePort, PointName, RegistrationServicePort, Relation,
-    RelationDemand, SourcePath, TableFill, TreeWriter, WalkBuildersServicePort,
-    WalkDependenciesServicePort, WalkError, WalkFactoryServicePort, WalkRequest, WalkWorkerParts,
+    FillDispatch, FillRequest, Instruments, LanguageBuild, LanguageName, LanguageRegistration,
+    MeasurementCount, NumberedWalk, OutcomeName, ParsedFile, ParsedVisitServicePort, PointName,
+    ProjectEngine, RegistrationServicePort, Relation, RelationDemand, SourcePath, TableFill,
+    TreeWriter, WalkBuildersServicePort, WalkDependenciesServicePort, WalkError,
+    WalkFactoryServicePort, WalkRequest, WalkWorkerParts,
 };
 
 const SIZE: usize = 2_500;
@@ -766,29 +776,38 @@ struct PendingBench<'a, 'b, W>(Workload<'a, 'b>, W);
 
 impl<'a, 'b> LanguageRegistration<QuietKit> for BenchRegistration<'a, 'b> {
     type Registered = ();
-    type Pending<'r, W, P, D> = PendingBench<'a, 'b, W>
+    type Pending<'r, F, P, D> = PendingBench<'a, 'b, NumberedWalk<F, QuietKit, D>>
     where
         Self: 'r,
-        W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = QuietKit>>,
-        P: ProjectUseCase,
-        D: Dictionaries<Instruments = QuietKit>;
+        F: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = QuietKit>>,
+        D: Dictionaries<Instruments = QuietKit>,
+        P: ProjectEngine + 'static;
 }
 
-impl<'a, 'b, W, P, D> From<(&mut BenchRegistration<'a, 'b>, W, P, D, QuietKit)>
-    for PendingBench<'a, 'b, W>
-{
-    fn from(
-        (registrar, walk, _, _, _): (&mut BenchRegistration<'a, 'b>, W, P, D, QuietKit),
-    ) -> Self {
+type BenchInputs<'r, 'a, 'b, W, P> = (
+    &'r mut BenchRegistration<'a, 'b>,
+    LanguageName,
+    LanguageBuild,
+    W,
+    P,
+);
+
+impl<'a, 'b, W, P> From<BenchInputs<'_, 'a, 'b, W, P>> for PendingBench<'a, 'b, W> {
+    fn from((registrar, _, _, walk, _): BenchInputs<'_, 'a, 'b, W, P>) -> Self {
         Self(registrar.0.take().expect("register workload once"), walk)
     }
 }
 
-impl<W: WalkFactoryServicePort<Worker: WalkUseCase>> RegistrationServicePort for PendingBench<'_, '_, W> {
+impl<F, D> RegistrationServicePort for PendingBench<'_, '_, NumberedWalk<F, QuietKit, D>>
+where
+    F: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = QuietKit>>,
+    D: Dictionaries<Instruments = QuietKit>,
+{
     type Registered = ();
 
     fn register(self) {
-        let mut worker = compose(self.1);
+        let reader = self.1.try_worker().expect("worker matches checked registration");
+        let mut worker = BenchmarkService::new(reader);
         match self.0 {
             Workload::Growth => {
                 let small = worker.timed(&generated(SIZE));
@@ -807,10 +826,6 @@ impl<W: WalkFactoryServicePort<Worker: WalkUseCase>> RegistrationServicePort for
             }
         }
     }
-}
-
-fn compose(walk: impl WalkFactoryServicePort<Worker: WalkUseCase>) -> impl BenchmarkServicePort {
-    BenchmarkService::new(walk.worker())
 }
 
 fn link_provider(workload: Workload<'_, '_>) {

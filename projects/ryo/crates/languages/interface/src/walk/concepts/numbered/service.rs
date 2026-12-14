@@ -24,12 +24,12 @@ use crate::connection::concepts::vocabulary::types::{
     LanguageBuild, ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
 };
 use crate::connection::errors::WalkError;
-use crate::connection::interface::{FactSource, SyntaxRenderer as _};
+use crate::connection::interface::{FactSource, Fillers, SyntaxRenderer as _};
 use crate::connection::types::{
     Coverage, FileRelation, LanguageNaming, NoteRequest, ProjectUse, Recognition, RenderSupport,
     VisitRequest, WordRequest,
 };
-use crate::walk::interface::{WalkScratch as _, WalkUseCase};
+use crate::walk::interface::{WalkFactoryServicePort, WalkScratch as _, WalkUseCase};
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
@@ -47,12 +47,24 @@ use ryo_symbols::Dictionary;
 use ryo_table::{Count, NameText, Position};
 use ryo_tree::{ElementForm, FileTree, KindBits, TokenText, TreeRead as _, TreeText as _};
 
+impl<F, T> WalkFactoryServicePort for F
+where
+    F: Fn() -> T + Send + Sync + 'static,
+    T: WalkUseCase,
+{
+    type Worker = T;
+
+    fn worker(&self) -> Self::Worker {
+        self()
+    }
+}
+
 /// One checked walk and its matching project, waiting to be linked.
 #[derive(Debug)]
 pub struct RegistrationService<W, I, D, P>
 where
     I: Instruments,
-    W: WalkUseCase<Instruments = I>,
+    W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
 {
     /// Name supplied by the provider.
     name: LanguageName,
@@ -70,7 +82,7 @@ impl<I: Instruments> LanguageRegistration<I> for OrdinaryRegistration {
         = RegistrationService<W, I, D, P>
     where
         Self: 'a,
-        W: WalkUseCase<Instruments = I>,
+        W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
         D: ryo_symbols::Dictionaries<Instruments = I>,
         P: ProjectEngine + 'static;
 }
@@ -85,7 +97,7 @@ impl<W, I, D, P>
     )> for RegistrationService<W, I, D, P>
 where
     I: Instruments,
-    W: WalkUseCase<Instruments = I>,
+    W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
 {
     fn from(
         (_, name, build, walk, project): (
@@ -107,7 +119,7 @@ where
 
 impl<W, I, D, P> RegistrationServicePort for RegistrationService<W, I, D, P>
 where
-    W: WalkUseCase<Instruments = I>,
+    W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
     I: Instruments,
     D: ryo_symbols::Dictionaries<Instruments = I>,
     P: ProjectEngine + 'static,
@@ -126,7 +138,7 @@ where
 
 impl<W, I, D> NumberedWalk<W, I, D>
 where
-    W: WalkUseCase<Instruments = I>,
+    W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
     D: ryo_symbols::Dictionaries<Instruments = I>,
     I: Instruments,
 {
@@ -140,22 +152,40 @@ where
     /// Returns `FixedNamesError::Empty` if any fixed name is empty, or `FixedNamesError::Twice`
     /// if a fixed name appears more than once in the fixed vocabulary.
     // ignore: idiomatic.arch/validation-at-edges - canonical public kernel checked-value constructor invoked by ryo_language::link!
-    pub fn new(walk: W, dictionaries: D, instruments: I) -> Result<Self, FixedNamesError> {
+    pub fn new(workers: W, dictionaries: D, instruments: I) -> Result<Self, FixedNamesError> {
         let vocab_start = instruments.enter(PointName::from(LanguagePoint::Vocabulary));
-        let WalkVocabulary { fields, fixed, .. } = walk.vocabulary();
+        let walk = workers.worker();
+        let vocabulary = walk.vocabulary();
         instruments.leave(vocab_start, &[]);
 
-        let checked = CheckedNames::try_from(fixed.0.as_slice())?;
+        let checked = CheckedNames::try_from(vocabulary.fixed.0.as_slice())?;
 
         let base = FixedVocabulary::new(&dictionaries, &instruments).freeze(checked);
 
         Ok(Self {
+            workers,
             walk,
             dictionaries,
-            fields,
+            vocabulary,
             base,
             instruments,
         })
+    }
+
+    /// Construct a reader's language worker against the registered grammar.
+    ///
+    /// # Errors
+    ///
+    /// A factory that changes the grammar or parser configuration after
+    /// registration cannot safely reuse the frozen dictionary or cached facts.
+    pub fn try_worker(&self) -> Result<W::Worker, WalkError> {
+        let worker = self.workers.worker();
+        if worker.configuration_identity() != self.walk.configuration_identity()
+            || worker.vocabulary() != self.vocabulary
+        {
+            return Err(WalkError::WorkerMismatch);
+        }
+        Ok(worker)
     }
 
     /// Opens one per-worker typed reader retaining the concrete `Fillers::File` consumer path.
@@ -167,21 +197,23 @@ where
         let fact_words = self.dictionaries.layer(&self.base);
         let named_words = self.dictionaries.layer(&self.base);
         instruments.leave(layer_start, &[]);
-        instruments.leave(open_start, &[]);
-        TypedWalkReader {
+        let reader = TypedWalkReader {
             walk: self,
-            scratch: W::Scratch::default(),
+            worker: self.try_worker(),
+            scratch: <W::Worker as WalkUseCase>::Scratch::default(),
             words: Vec::new(),
             fact_words,
             named_words,
             notes: Bytes::default(),
-        }
+        };
+        instruments.leave(open_start, &[]);
+        reader
     }
 }
 
 impl<W, I, D> WalkEngine for NumberedWalk<W, I, D>
 where
-    W: WalkUseCase<Instruments = I>,
+    W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
     D: ryo_symbols::Dictionaries<Instruments = I>,
     I: Instruments,
 {
@@ -214,7 +246,7 @@ where
         self.walk.includes_expansions(relation)
     }
     fn kind_count(&self) -> Count {
-        W::KIND_COUNT
+        W::Worker::KIND_COUNT
     }
     fn named_declarations(&self) -> &'static [FileRelation] {
         self.walk.named_declarations()
@@ -230,7 +262,7 @@ where
         self.walk.recognizes(path)
     }
     fn render_support(&self) -> RenderSupport {
-        W::Renderer::SUPPORT
+        <W::Worker as Fillers>::Renderer::SUPPORT
     }
     fn skips(&self) -> &'static [SkippedDirectory] {
         self.walk.skips()
@@ -254,7 +286,7 @@ where
 
 impl<W, I, D, C> FileVisit for Lend<'_, W, I, D, C>
 where
-    W: WalkUseCase<Instruments = I>,
+    W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
     D: ryo_symbols::Dictionaries<Instruments = I>,
     I: Instruments,
     C: NumberedConsumer<Instruments = I>,
@@ -313,7 +345,7 @@ where
                 words: self.words,
                 fact_words: self.fact_words,
                 named_words: self.named_words,
-                fields: &self.walk.fields,
+                fields: &self.walk.vocabulary.fields,
                 completeness,
                 notes: self.notes,
                 facts,
@@ -326,7 +358,7 @@ where
 
 impl<W, I, D> TypedReader for TypedWalkReader<'_, W, I, D>
 where
-    W: WalkUseCase<Instruments = I>,
+    W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
     D: ryo_symbols::Dictionaries<Instruments = I>,
     I: Instruments,
 {
@@ -348,8 +380,20 @@ where
         let walk_point = PointName::from(LanguagePoint::Walk);
         let walk_start = instruments.enter(walk_point);
 
+        let walk = match &self.worker {
+            Ok(worker) => worker,
+            Err(error) => {
+                instruments.outcome(
+                    walk_point,
+                    OutcomeName::from(LanguageOutcome::WorkerMismatch),
+                );
+                instruments.leave(walk_start, &[]);
+                return Err(*error);
+            }
+        };
+        // Registration owns routing. Use the same classifier that selected this language.
         if naming == LanguageNaming::Detected
-            && self.walk.walk.recognizes(request.path) != Recognition::Reads
+            && self.walk.recognizes(request.path) != Recognition::Reads
         {
             instruments.outcome(walk_point, OutcomeName::from(LanguageOutcome::Unsupported));
             instruments.leave(walk_start, &[]);
@@ -362,7 +406,7 @@ where
         instruments.leave(clear_start, &[]);
 
         let writer_start = instruments.enter(PointName::from(LanguagePoint::WalkWriter));
-        let mut writer = ryo_tree::tree_write::service::writer(tree, W::KIND_COUNT);
+        let mut writer = ryo_tree::tree_write::service::writer(tree, W::Worker::KIND_COUNT);
         instruments.leave(writer_start, &[]);
 
         let (outcome, elements, visits) = {
@@ -379,7 +423,6 @@ where
                 elements: CountAmount::from(0_u64),
                 visits: Count::from(0_usize),
             };
-            let walk = &self.walk.walk;
             let outcome = walk.walk(request, &mut writer, &mut self.scratch, &mut lend);
             (outcome, lend.elements, lend.visits)
         };
@@ -407,6 +450,7 @@ where
             }
             Err(error) => {
                 let verdict = match error {
+                    WalkError::WorkerMismatch => OutcomeName::from(LanguageOutcome::WorkerMismatch),
                     WalkError::Library => OutcomeName::from(LanguageOutcome::Library),
                     WalkError::Unsupported => OutcomeName::from(LanguageOutcome::Unsupported),
                 };
@@ -442,7 +486,7 @@ impl<I: Instruments> NumberedConsumer for ClosureConsumer<'_, I> {
 
 impl<W, I, D> NumberedReader for TypedWalkReader<'_, W, I, D>
 where
-    W: WalkUseCase<Instruments = I>,
+    W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
     D: ryo_symbols::Dictionaries<Instruments = I>,
     I: Instruments,
 {
@@ -452,7 +496,6 @@ where
         visit: VisitRequest<'_>,
         tree: &mut FileTree<I>,
         symbols: &mut Symbols,
-        // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary
         consume: &mut dyn FnMut(NumberedFile<'_, I>, &mut Symbols),
     ) -> Result<(), WalkError> {
         let mut adapter = ClosureConsumer(consume);

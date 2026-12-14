@@ -179,10 +179,10 @@ languages.register_provider(|kit, dictionaries, registrar| {
 })?;
 ```
 
-For a custom provider, use `languages.register_walk(name, build, make_walk, make_project)`. The SDK validates the walk's vocabulary and supplies the same dictionary factory to the walk and query workers. Providers with settings can use `register_provider` with a closure that forwards the supplied kit, factory, and registrar to their factory and passes the typed settings last.
+For a custom provider, use `languages.register_walk(name, build, make_factory, make_project)`. The SDK invokes `make_factory` once with its instruments. For example, `|kit| move || MyWalk::new(kit.clone())` builds a fresh walk for each reader. The SDK validates the walk's vocabulary and supplies the same dictionary factory to the walk and query workers. Providers with settings can use `register_provider` with a closure that forwards the supplied kit, factory, and registrar to their factory and passes the typed settings last.
 
 ### Migrating existing SDK callers
 
 - Select the recorder once with `LanguageRegistrations::instrumented(kit)`. The instrumented constructors for `Linter`, `Runner`, and `Validator` now use the bundle's recorder. Remove the separate kit argument from those calls. A single bundle can no longer mix different instrument types or select a second recorder for execution.
-- Call the provider's `factory::new` inside `languages.register_provider`. For custom languages, pass constructors for the walk and project engine to `register_walk`. Invalid vocabulary now returns `RegistrationError::FixedNames`.
+- Call the provider's `factory::new` inside `languages.register_provider`. For custom languages, pass constructors for the worker factory and project engine to `register_walk`. Invalid vocabulary now returns `RegistrationError::FixedNames`.
 - Silent applications can continue to use `LanguageRegistrations::default()` with the `new` constructors.

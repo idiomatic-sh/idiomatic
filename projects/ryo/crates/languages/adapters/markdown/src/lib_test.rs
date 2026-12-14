@@ -11,7 +11,7 @@ use ryo_language::{
     AbsenceCause, Coverage, EntryObservation, FilePath, FixedNamesError, GivenProjectInventory,
     Instruments, LanguageBuild, LanguageName, LanguageRegistration, NumberedWalk, ObservedEntries,
     ObservedEntryState, PointName, ProjectContext as _, ProjectContextService, ProjectEngine,
-    ProjectRequest, ProjectSearchScope, Relation, Repository, RootPath,
+    ProjectRequest, ProjectSearchScope, Relation, Repository, RootPath, WalkFactoryServicePort,
 };
 
 /// Test registrar verifying that `factory::new` passes concrete walk and project implementations.
@@ -31,19 +31,19 @@ impl<'a, W, P> From<RegistrationInputs<'a, W, P>> for PendingRegistration<'a, W,
 
 impl<I: Instruments> LanguageRegistration<I> for CaptureRegistrar {
     type Registered = LanguageName;
-    type Pending<'a, W, P, D>
-        = PendingRegistration<'a, NumberedWalk<W, I, D>, P>
+    type Pending<'a, F, P, D>
+        = PendingRegistration<'a, NumberedWalk<F, I, D>, P>
     where
         Self: 'a,
-        W: WalkUseCase<Instruments = I>,
+        F: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
         D: ryo_language::Dictionaries<Instruments = I>,
         P: ProjectEngine + 'static;
 }
 
-impl<I: Instruments, W, P, D> ryo_language::RegistrationServicePort
-    for PendingRegistration<'_, NumberedWalk<W, I, D>, P>
+impl<I: Instruments, F, P, D> ryo_language::RegistrationServicePort
+    for PendingRegistration<'_, NumberedWalk<F, I, D>, P>
 where
-    W: WalkUseCase<Instruments = I>,
+    F: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
     D: ryo_language::Dictionaries<Instruments = I>,
     P: ProjectEngine + 'static,
 {

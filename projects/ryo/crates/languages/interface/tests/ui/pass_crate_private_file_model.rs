@@ -8,10 +8,10 @@ mod private_language {
         AbsenceCause, Count, Coverage, Expansions, FLOAT_TEXT_BYTES, FileCompleteness,
         FileRelation, FileTree, FileTreeWriter, FileVisit, FillCompleteness, Fillers, KindBits,
         LanguageConnection, ManifestName, ManifestReader, OptionalCapability,
-        ParseConfigurationIdentity, PrimaryFileRole,  ProjectError, ProjectRequest,
-        ProjectUse, Recognition, Relation, Resolved, SkippedDirectory, SourcePath, SourceWords,
-        Support, SyntaxCompleteness, TextCarriage, UnknownName, WalkError, WalkRequest,
-        WalkVocabulary, absent,
+        ParseConfigurationIdentity, PrimaryFileRole, ProjectError, ProjectRequest, ProjectUse,
+        Recognition, Relation, Resolved, SkippedDirectory, SourcePath, SourceWords, Support,
+        SyntaxCompleteness, TextCarriage, UnknownName, WalkError, WalkRequest, WalkVocabulary,
+        absent,
     };
 
     macro_rules! no_manifests {
@@ -35,7 +35,7 @@ mod private_language {
     struct HiddenWalk;
 
     impl Fillers for HiddenWalk {
-    type Instruments = instrumentation::Off;
+        type Instruments = instrumentation::Off;
         type File<'f> = HiddenFileModel<'f>;
         type Renderer = ryo_language::NoSyntaxRenderer;
 
@@ -122,7 +122,7 @@ mod private_language {
             _: WalkRequest<'_>,
             _: &mut FileTreeWriter<'_, instrumentation::Off>,
             _: &mut Self::Scratch,
-            _: &mut impl FileVisit<Instruments=Self::Instruments>,
+            _: &mut impl FileVisit<Instruments = Self::Instruments>,
         ) -> Result<(), WalkError> {
             Err(WalkError::Unsupported)
         }
@@ -147,7 +147,9 @@ mod private_language {
             PrimaryFileRole::Source
         }
 
-        fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> { ryo_language::ProjectEntrySource::Absent }
+        fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> {
+            ryo_language::ProjectEntrySource::Absent
+        }
 
         fn resolve(&self, _: &ProjectRequest<'_>) -> Result<Resolved<Self::Derived>, ProjectError> {
             Ok(Resolved::default())
@@ -159,7 +161,7 @@ mod private_language {
     pub fn connection() -> LanguageConnection<instrumentation::Off> {
         ryo_language::link!(
             "private-model",
-            walk: HiddenWalk,
+            walk: || HiddenWalk,
             project: HiddenProject,
             dictionaries: ryo_language::DictionaryFactory::new(Off),
             instruments: Off,

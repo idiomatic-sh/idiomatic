@@ -49,7 +49,7 @@ pub(crate) fn walk_with<I>(
 where
     I: Instruments,
 {
-    crate::factory::build_walk(
+    crate::factory::build_worker(
         instruments.clone(),
         crate::domain::language::factory::new(instruments),
     )

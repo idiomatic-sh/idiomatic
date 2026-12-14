@@ -9,7 +9,7 @@ use crate::subject::{
     RuleAnswer, ScanBinding, ScanEnv, ScanParts, ScanService, ScreeningPassEnv,
     ScreeningPassService, WholeFileOpeners, WitnessAvailability,
 };
-use crate::walk_fixture::DemoWalk;
+use crate::walk_fixture::DemoWalkFactory;
 use instrumentation::{Instruments, Off};
 use ryo_language::{
     Bytes, Dictionary, FileProject, LanguageNumber, ManifestText, NoteRequest, NumberedWalk,
@@ -85,16 +85,16 @@ impl<K: Instruments> ProjectTables<K> for DemoProjectTables {
 
 /// Open the demo walk once for each scan worker.
 pub(crate) struct DemoOpeners<I: Instruments> {
-    walk: Arc<NumberedWalk<DemoWalk<I>, I, ryo_symbols::DictionaryFactory<I>>>,
+    walk: Arc<NumberedWalk<DemoWalkFactory<I>, I, ryo_symbols::DictionaryFactory<I>>>,
 }
 
 impl<I: Instruments> DemoOpeners<I> {
-    /// Creates a `DemoOpeners` backed by `DemoWalk`.
+    /// Creates a `DemoOpeners` backed by `DemoWalkFactory`.
     pub(crate) fn new(kit: I) -> Self {
         Self {
             walk: Arc::new(
                 NumberedWalk::new(
-                    DemoWalk(kit.clone()),
+                    DemoWalkFactory(kit.clone()),
                     ryo_symbols::DictionaryFactory::new(kit.clone()),
                     kit,
                 )
@@ -107,7 +107,8 @@ impl<I: Instruments> DemoOpeners<I> {
 impl<I: Instruments> WholeFileOpeners for DemoOpeners<I> {
     type Instruments = I;
     type Reader<'s>
-        = ryo_language::TypedWalkReader<'s, DemoWalk<I>, I, ryo_symbols::DictionaryFactory<I>>
+        =
+        ryo_language::TypedWalkReader<'s, DemoWalkFactory<I>, I, ryo_symbols::DictionaryFactory<I>>
     where
         Self: 's;
 

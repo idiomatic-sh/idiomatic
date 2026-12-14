@@ -156,6 +156,9 @@ pub(super) const OUTCOME_UNSUPPORTED: &[u8] = b"unsupported";
 /// Wire name for `LanguageOutcome::Walked`.
 pub(super) const OUTCOME_WALKED: &[u8] = b"walked";
 
+/// Wire name for `LanguageOutcome::WorkerMismatch`.
+pub(super) const OUTCOME_WORKER_MISMATCH: &[u8] = b"worker-mismatch";
+
 /// Wire name for `LanguageOutcome::Library`.
 pub(super) const OUTCOME_LIBRARY: &[u8] = b"library";
 

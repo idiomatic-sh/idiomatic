@@ -384,7 +384,7 @@ fn refuses() {
 
 fn lazy_places() -> Result<&'static str, WalkError> {
     let mut visits = super::fixtures::OrdinalPasses::default();
-    let walk = crate::factory::build_walk(
+    let walk = crate::factory::build_worker(
         visits.clone(),
         crate::domain::language::factory::new(visits.clone()),
     );

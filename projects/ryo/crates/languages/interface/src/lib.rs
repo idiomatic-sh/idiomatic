@@ -133,7 +133,7 @@ pub use walk::concepts::parse_memory::types::{
     ScratchShrinkReport, ScratchShrinkSample,
 };
 pub use walk::constants::UNAVAILABLE_CAPABILITY;
-pub use walk::interface::WalkScratch;
+pub use walk::interface::{WalkFactoryServicePort, WalkScratch};
 
 pub use instrumentation::{CountName, Instruments, MeasurementCount, OutcomeName, PointName};
 pub use ryo_operators::{

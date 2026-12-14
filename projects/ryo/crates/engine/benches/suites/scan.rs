@@ -45,9 +45,20 @@ type ScanSvc<I> = ScanService<BenchScanEnv<I>>;
 /// Operator runner alias for `ScanEnv`.
 type BenchRunner = RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off>;
 
+/// Shares the immutable corpus and instruments across replay workers.
+struct ScanWalkFactory<I>(Arc<HashMap<u32, FixtureFile>>, I);
+
+impl<I: Instruments> ryo_language::WalkFactoryServicePort for ScanWalkFactory<I> {
+    type Worker = ScanWalk<I>;
+
+    fn worker(&self) -> Self::Worker {
+        ScanWalk(Arc::clone(&self.0), self.1.clone())
+    }
+}
+
 /// The replay fixtures include the cost of opening a fresh typed walk per captured file.
 struct FreshReaderPerFile<'s, I: Instruments>(
-    &'s NumberedWalk<ScanWalk<I>, I, ryo_symbols::DictionaryFactory<I>>,
+    &'s NumberedWalk<ScanWalkFactory<I>, I, ryo_symbols::DictionaryFactory<I>>,
 );
 impl<I: Instruments> ryo_language::TypedReader for FreshReaderPerFile<'_, I> {
     type Instruments = I;
@@ -61,9 +72,9 @@ impl<I: Instruments> ryo_language::TypedReader for FreshReaderPerFile<'_, I> {
         ryo_language::TypedReader::visit(&mut self.0.open_typed(), visit, tree, symbols, consume)
     }
 }
-/// Opener creating a [`FreshReaderPerFile`] backed by [`NumberedWalk<ScanWalk<I>, I,ryo_symbols::DictionaryFactory<I>>`].
+/// Opener creating a [`FreshReaderPerFile`] backed by [`NumberedWalk`].
 struct ScanOpeners<I: Instruments>(
-    Arc<NumberedWalk<ScanWalk<I>, I, ryo_symbols::DictionaryFactory<I>>>,
+    Arc<NumberedWalk<ScanWalkFactory<I>, I, ryo_symbols::DictionaryFactory<I>>>,
 );
 impl<I: Instruments> WholeFileOpeners for ScanOpeners<I> {
     type Instruments = I;
@@ -195,14 +206,14 @@ where
     let shared_map = Arc::new(map);
     let walk_arc = Arc::new(
         NumberedWalk::new(
-            ScanWalk(Arc::clone(&shared_map), kit.clone()),
+            ScanWalkFactory(Arc::clone(&shared_map), kit.clone()),
             ryo_symbols::DictionaryFactory::new(kit.clone()),
             kit.clone(),
         )
         .map_err(|err| ReplayError::new(err.to_string()))?,
     );
     let conn_walk = NumberedWalk::new(
-        ScanWalk(shared_map, kit.clone()),
+        ScanWalkFactory(shared_map, kit.clone()),
         ryo_symbols::DictionaryFactory::new(kit.clone()),
         kit.clone(),
     )

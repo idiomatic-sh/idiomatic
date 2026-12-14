@@ -106,8 +106,23 @@ where
     )
 }
 
+/// Bind the selected inputs once and construct a walk for each reader.
+fn build_walk<I, L>(
+    instruments: I,
+    language: impl Fn(I) -> L + Send + Sync + 'static,
+    settings: crate::settings::Settings,
+) -> impl ryo_language::WalkFactoryServicePort<
+    Worker: ryo_language::walk::interface::WalkUseCase<Instruments = I>,
+>
+where
+    I: Instruments,
+    L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+{
+    move || build_worker(instruments.clone(), language(instruments.clone()), settings)
+}
+
 /// Bind the syntax worker and its semantic passes for both entry points.
-pub(crate) fn build_walk<I, A>(
+pub(crate) fn build_worker<I, A>(
     instruments: I,
     language: A,
     settings: crate::settings::Settings,
@@ -327,8 +342,11 @@ where
     D: ryo_language::Files + Send + Sync + 'static,
     R: ryo_language::LanguageRegistration<I>,
 {
-    let language = crate::domain::language::factory::new(instruments.clone());
-    let walk = build_walk(instruments.clone(), language, settings);
+    let walk = build_walk(
+        instruments.clone(),
+        crate::domain::language::factory::new,
+        settings,
+    );
     let project = build_project(instruments.clone(), dependencies);
     ryo_language::link!(
         crate::domain::language::constants::NAME,

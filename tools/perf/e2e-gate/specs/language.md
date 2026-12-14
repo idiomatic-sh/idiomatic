@@ -219,7 +219,7 @@ mod types;
 mod lib_test;
 ```
 
-In `src/factory.rs`, build the walk and project once. The edge supplies the instruments, worker dependencies, dictionaries and registrar. The registrar determines the result type. `Instruments` extends `Clone + Send + Sync + 'static` in `tools/perf/instrumentation/interface/src/interface.rs`. Cloning the kit preserves the caller’s instrumentation. The classifier retains only that kit, so it satisfies the walk’s thread and lifetime bounds. This proposed completion omits imports and uses the scaffold’s worker interfaces with the existing `ryo_language::link!` registration form.
+In `src/factory.rs`, bind the worker factory and project once. The edge supplies the instruments, worker dependencies, dictionaries and registrar. The registrar determines the result type. `Instruments` extends `Clone + Send + Sync + 'static` in `tools/perf/instrumentation/interface/src/interface.rs`. Cloning the kit preserves the caller’s instrumentation. The classifier retains only that kit, so it satisfies the walk’s thread and lifetime bounds. This proposed completion omits imports and uses the scaffold’s worker interfaces with the existing `ryo_language::link!` registration form.
 
 ```rust
 pub fn new<I, D, R>(
@@ -263,7 +263,7 @@ let connection = ryo_python::factory::new(
 
 A fixed grammar needs no settings file. When a provider has a real configuration choice, scaffold `provider-settings` at the provider root. Declare `pub mod settings;` in `src/lib.rs`. The only new file is `src/settings.rs`. The [record rule](../../../../projects/ryo/tastemaker/specs/language/0.5.29/rules/provider-settings/rule.toml) requires a public `Settings` struct with typed fields and a derived default. The [input rule](../../../../projects/ryo/tastemaker/specs/language/0.5.29/rules/settings-input/rule.toml) checks that the factory receives `settings: crate::settings::Settings` as its fifth argument. The CLI generator discovers this file and passes the provider’s default. Other callers can select a different value.
 
-The former `linked` calls use `OrdinaryRegistration`. For the former `register` calls, supply the custom registrar instead. Both paths use the same provider code. The worker factory below remains a migration target.
+The former `linked` calls use `OrdinaryRegistration`. For the former `register` calls, supply the custom registrar instead. Both paths use the same provider code.
 
 The [link macro](../../../../projects/ryo/crates/languages/interface/src/connection/service.rs) checks the fixed vocabulary first. A failure returns before the registrar can publish anything. On success it passes the checked walk and linked project to the [shared factory](../../../../projects/ryo/crates/languages/interface/src/factory.rs). The [registration contract](../../../../projects/ryo/crates/languages/interface/src/walk/concepts/numbered/interface.rs) lets the caller choose the result. Registration consumes the bound inputs once.
 
@@ -287,9 +287,22 @@ pub(crate) fn linked() -> Result<ryo_language::LanguageConnection<QuietKit>, ryo
 
 The [fixture rule](../../../../projects/ryo/tastemaker/specs/language/0.5.29/rules/fixture-registration/rule.toml) requires the returned connection to come from the provider factory. A different registrar is allowed. Dropping the factory result and returning a separate connection fails.
 
-### Target worker binding
+### Checked worker construction
 
-The production walk today implements `WalkUseCase`. The generated provider and benchmark describe the proposed worker factory. That migration still needs to bind `WalkFactoryServicePort` to the checked walk, including the benchmark registrar. The earlier isolated proof bound the unvalidated factory, project, dictionaries and kit. It used a three-value result to verify two visits on one worker and a third on a fresh worker.
+All nine providers pass a worker factory into [registration](../../../../projects/ryo/crates/languages/interface/src/walk/concepts/numbered/service.rs). The factory captures the caller’s instruments and any parser settings. The project gets the caller’s classifier once. The following excerpt shows the current Python binding.
+
+```rust
+let walk = build_walk(
+    instruments.clone(),
+    crate::domain::language::factory::new,
+    settings,
+);
+let project = build_project(instruments.clone(), dependencies);
+```
+
+The first walk supplies metadata and never parses files. Each reader owns another walk and reuses it across files. The registration instance owns recognition for both routing and detected visits. A worker with different vocabulary or parser configuration fails with `WalkError::WorkerMismatch` before parsing. The generated benchmark receives the same checked `NumberedWalk` and calls `try_worker()` once before timing.
+
+The production reader still supplies the writer, scratch and visitor on every call. The sections below describe how to bind those at construction. The generated benchmark’s request-only call depends on that remaining migration.
 
 For typed registration, supply the edge’s own `LanguageRegistration` implementation. It receives the validated `NumberedWalk` and project engine before conversion to a connection. The two calls below illustrate independent choices of inputs.
 
@@ -444,13 +457,14 @@ pub trait BoundWalkServicePort<I: Instruments> {
     type Visit: ParsedVisitServicePort<I, Syntax = Self::Parser>;
     fn parts(&self) -> WalkWorkerParts<Self::Parser, Self::Language, Self::Visit>;
 }
-pub trait WalkFactoryServicePort {
-    type Worker;
+pub trait WalkFactoryServicePort: Send + Sync + 'static {
+    type Worker: WalkUseCase;
     fn worker(&self) -> Self::Worker;
 }
 impl<F, T> WalkFactoryServicePort for F
 where
-    F: Fn() -> T,
+    F: Fn() -> T + Send + Sync + 'static,
+    T: WalkUseCase,
 {
     type Worker = T;
     fn worker(&self) -> T {
@@ -459,7 +473,7 @@ where
 }
 ```
 
-The shared crate implements the builders trait on the tuple in the order shown in `build_walk`. The edge can use all four factories or supply its own components. This example replaces the parser. The default fill factory fixes its parser type to the default builder’s output. The edge therefore also binds a reader factory for the selected parser type. This factory can reuse the generic reader implementation when it accepts that model. It creates no second parser. The caller owns the writer, cells, catalog, visit and scratch factories.
+The proposed shared implementation places the builders trait on the tuple in the order shown in `build_walk`. The edge can use all four factories or supply its own components. This example replaces the parser. The default fill factory fixes its parser type to the default builder’s output. The edge therefore also binds a reader factory for the selected parser type. This factory can reuse the generic reader implementation when it accepts that model. It creates no second parser. The caller owns the writer, cells, catalog, visit and scratch factories.
 
 ```rust
 fn parts(&self) -> WalkWorkerParts<Self::Parser, Self::Language, Self::Visit> {
@@ -477,7 +491,7 @@ fn parts(&self) -> WalkWorkerParts<Self::Parser, Self::Language, Self::Visit> {
 }
 ```
 
-**Migration gap.** These are proposed public contracts. The proof used a simplified catalog and operation bodies. The shared crate must own the production contracts and every provider must use those exact traits. The constructor passes private factories to the caller’s selection type. The provider still exports only `factory::new`.
+The shared crate now owns `WalkFactoryServicePort`. The builder tuple and bound worker parts remain proposed contracts. The proof used a simplified catalog and operation bodies. The edge still needs to select the parser and related services through the worker dependencies.
 
 ## Fill dispatch
 

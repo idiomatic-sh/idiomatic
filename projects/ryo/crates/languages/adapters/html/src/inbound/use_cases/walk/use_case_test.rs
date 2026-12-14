@@ -359,7 +359,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
                 ..CountingKit::default()
             };
             let summary = FillProbe::new(
-                &crate::factory::build_walk(
+                &crate::factory::build_worker(
                     kit.clone(),
                     crate::domain::language::factory::new(kit.clone()),
                 ),

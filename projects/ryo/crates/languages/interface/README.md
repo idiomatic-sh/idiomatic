@@ -8,7 +8,7 @@ This crate defines how language providers recognize files and report syntax and 
 use ryo_language::walk::interface::{LanguageServicePort, WalkUseCase};
 use ryo_language::{
     Dictionaries, Instruments, LanguageBuild, LanguageConnection, LanguageName,
-    NumberedWalk, OrdinaryRegistration, ProjectEngine, RegistrationServicePort,
+    NumberedWalk, OrdinaryRegistration, ProjectEngine, RegistrationServicePort, WalkFactoryServicePort,
 };
 use ryo_language::{Recognition, SourcePath};
 
@@ -20,7 +20,7 @@ fn connect<I, W, D>(
 ) -> LanguageConnection<I>
 where
     I: Instruments,
-    W: WalkUseCase<Instruments = I>,
+    W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
     D: Dictionaries<Instruments = I>,
 {
     let mut registrar = OrdinaryRegistration;

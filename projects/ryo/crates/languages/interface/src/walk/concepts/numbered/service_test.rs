@@ -184,7 +184,7 @@ fn only_a_leaf_has_text_whatever_the_kind() {
 
 #[test]
 fn a_language_whose_fixed_names_repeat_is_refused_at_link() {
-    let result = NumberedWalk::new(DuplicateFixedWalk, DictionaryFactory::new(Off), Off);
+    let result = NumberedWalk::new(|| DuplicateFixedWalk, DictionaryFactory::new(Off), Off);
     assert_eq!(
         result.err(),
         Some(FixedNamesError::Twice {
@@ -197,7 +197,7 @@ fn a_language_whose_fixed_names_repeat_is_refused_at_link() {
 
 #[test]
 fn a_vocabulary_that_states_a_fixed_name_twice_is_refused_naming_it() {
-    let result = NumberedWalk::new(DuplicateFixedWalk, DictionaryFactory::new(Off), Off);
+    let result = NumberedWalk::new(|| DuplicateFixedWalk, DictionaryFactory::new(Off), Off);
     assert_eq!(
         result.err().map(|error| error.to_string()),
         Some("the fixed name at place 2 is stated before, at place 0".to_owned()),
@@ -207,7 +207,7 @@ fn a_vocabulary_that_states_a_fixed_name_twice_is_refused_naming_it() {
 
 #[test]
 fn an_empty_fixed_name_is_refused_at_link() {
-    let result = NumberedWalk::new(EmptyFixedWalk, DictionaryFactory::new(Off), Off);
+    let result = NumberedWalk::new(|| EmptyFixedWalk, DictionaryFactory::new(Off), Off);
     assert_eq!(
         result.err(),
         Some(FixedNamesError::Empty {
@@ -219,7 +219,7 @@ fn an_empty_fixed_name_is_refused_at_link() {
 
 #[test]
 fn a_parser_failure_propagates_library_error_through_numbered_walk() {
-    let walk = NumberedWalk::new(SpelledWalk, DictionaryFactory::new(Off), Off)
+    let walk = NumberedWalk::new(|| SpelledWalk, DictionaryFactory::new(Off), Off)
         .expect("valid vocabulary constructs NumberedWalk");
     let mut reader = walk.open();
     let mut tree = FileTreeFactory::new(Off).empty();
@@ -255,7 +255,7 @@ fn a_parser_failure_propagates_library_error_through_numbered_walk() {
 
 #[test]
 fn a_walk_that_returns_ok_without_calling_visit_is_refused_as_unsupported() {
-    let walk = NumberedWalk::new(ZeroVisitWalk, DictionaryFactory::new(Off), Off)
+    let walk = NumberedWalk::new(|| ZeroVisitWalk, DictionaryFactory::new(Off), Off)
         .expect("valid vocabulary constructs NumberedWalk");
     let mut reader = walk.open();
     let mut tree = FileTreeFactory::new(Off).empty();
@@ -311,7 +311,9 @@ enum Metadata {
 
 struct GatedWalk {
     metadata: Metadata,
+    configuration: ParseConfigurationIdentity<'static>,
     instruments: Recorder,
+    vocabulary_reads: AtomicUsize,
     observed_resets_before_walk: Arc<AtomicUsize>,
     observed_buf_cap_before_walk: Arc<AtomicUsize>,
 }
@@ -354,6 +356,7 @@ impl Fillers for GatedWalk {
         }
     }
     fn vocabulary(&self) -> WalkVocabulary {
+        let _prior = self.vocabulary_reads.fetch_add(1, Ordering::SeqCst);
         let kind = NameText::from(if matches!(self.metadata, Metadata::Words) {
             "word"
         } else {
@@ -377,7 +380,7 @@ impl WalkUseCase for GatedWalk {
         &[]
     }
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
-        NO_CONFIGURATION
+        self.configuration
     }
     fn includes_expansions(&self, _: Relation) -> Expansions {
         Expansions::Excluded
@@ -454,13 +457,151 @@ fn test_visit(path: &str, file: u32, naming: LanguageNaming) -> VisitRequest<'_>
 }
 
 #[test]
+fn each_open_owns_one_worker_and_reuses_it_across_files() {
+    let kit = Recorder::default();
+    let created = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&created);
+    let resets = [(); 3].map(|()| Arc::new(AtomicUsize::new(usize::MAX)));
+    let seen = resets.clone();
+    let worker_kit = kit.clone();
+    let walk = NumberedWalk::new(
+        move || {
+            let slot = count.fetch_add(1, Ordering::SeqCst);
+            GatedWalk {
+                metadata: Metadata::Words,
+                configuration: NO_CONFIGURATION,
+                instruments: worker_kit.clone(),
+                vocabulary_reads: AtomicUsize::default(),
+                observed_resets_before_walk: Arc::clone(&seen[slot]),
+                observed_buf_cap_before_walk: Arc::default(),
+            }
+        },
+        DictionaryFactory::new(kit.clone()),
+        kit.clone(),
+    )
+    .expect("register");
+    assert_eq!(created.load(Ordering::SeqCst), 1, "one metadata instance");
+    let mut first = walk.open();
+    let mut second = walk.open();
+    let mut tree = FileTreeFactory::new(kit).empty();
+    let mut symbols = Symbols::default();
+    for (reader, path, expected) in [
+        (&mut first, "fail.demo", Err(WalkError::Library)),
+        (&mut second, "ok.demo", Ok(())),
+    ] {
+        assert_eq!(
+            reader.visit(
+                test_visit(path, 1, LanguageNaming::Detected),
+                &mut tree,
+                &mut symbols,
+                &mut |_, _| {}
+            ),
+            expected,
+        );
+    }
+    first
+        .visit(
+            test_visit("ok.demo", 2, LanguageNaming::Detected),
+            &mut tree,
+            &mut symbols,
+            &mut |_, _| {},
+        )
+        .expect("retry after failure");
+    assert_eq!(created.load(Ordering::SeqCst), 3);
+    assert_eq!(
+        resets.map(|counter| counter.load(Ordering::SeqCst)),
+        [usize::MAX, 1, 0]
+    );
+}
+
+#[test]
+fn changed_worker_vocabulary_or_configuration_cannot_reach_a_file() {
+    for (metadata, configuration) in [
+        (Metadata::Words, NO_CONFIGURATION),
+        (
+            Metadata::Deferred,
+            ParseConfigurationIdentity::from("changed"),
+        ),
+    ] {
+        let kit = Recorder::default();
+        let worker_kit = kit.clone();
+        let calls = AtomicUsize::new(0);
+        let observed = Arc::new(AtomicUsize::new(usize::MAX));
+        let parsed = Arc::clone(&observed);
+        let walk = NumberedWalk::new(
+            move || {
+                let first = calls.fetch_add(1, Ordering::SeqCst) == 0;
+                GatedWalk {
+                    metadata: if first { Metadata::Deferred } else { metadata },
+                    configuration: if first {
+                        NO_CONFIGURATION
+                    } else {
+                        configuration
+                    },
+                    instruments: worker_kit.clone(),
+                    vocabulary_reads: AtomicUsize::default(),
+                    observed_resets_before_walk: Arc::clone(&parsed),
+                    observed_buf_cap_before_walk: Arc::default(),
+                }
+            },
+            DictionaryFactory::new(kit.clone()),
+            kit.clone(),
+        )
+        .expect("initial metadata valid");
+        assert!(matches!(walk.try_worker(), Err(WalkError::WorkerMismatch)));
+        let mut reader = walk.open();
+        let mut tree = FileTreeFactory::new(kit).empty();
+        for naming in [LanguageNaming::Detected, LanguageNaming::Named] {
+            assert_eq!(
+                reader.visit(
+                    test_visit("ok.demo", 1, naming),
+                    &mut tree,
+                    &mut Symbols::default(),
+                    &mut |_, _| panic!("incompatible worker lent a file")
+                ),
+                Err(WalkError::WorkerMismatch)
+            );
+        }
+        assert_eq!(observed.load(Ordering::SeqCst), usize::MAX);
+    }
+}
+
+#[test]
+fn explicit_vocabulary_reads_still_execute_the_registered_provider() {
+    let kit = Recorder::default();
+    let worker_kit = kit.clone();
+    let walk = NumberedWalk::new(
+        move || GatedWalk {
+            metadata: Metadata::Words,
+            configuration: NO_CONFIGURATION,
+            instruments: worker_kit.clone(),
+            vocabulary_reads: AtomicUsize::default(),
+            observed_resets_before_walk: Arc::default(),
+            observed_buf_cap_before_walk: Arc::default(),
+        },
+        DictionaryFactory::new(kit.clone()),
+        kit,
+    )
+    .expect("register");
+    let _reader = walk.open_typed();
+    assert_eq!(walk.walk.vocabulary_reads.load(Ordering::SeqCst), 1);
+    for calls in [2_usize, 3] {
+        assert_eq!(walk.vocabulary().kinds.0, [NameText::from("word")]);
+        assert_eq!(walk.walk.vocabulary_reads.load(Ordering::SeqCst), calls);
+    }
+}
+
+#[test]
 fn numbered_metadata_belongs_to_the_selected_walk_instance() {
     let make = |metadata| {
         let kit = Recorder::default();
+        let worker_kit = kit.clone();
         NumberedWalk::new(
-            GatedWalk {
+            move || GatedWalk {
+                configuration: NO_CONFIGURATION,
                 metadata,
-                instruments: kit.clone(),
+                instruments: worker_kit.clone(),
+                vocabulary_reads: AtomicUsize::default(),
                 observed_resets_before_walk: Arc::default(),
                 observed_buf_cap_before_walk: Arc::default(),
             },
@@ -520,12 +661,17 @@ fn wrapper_gates_detected_by_recognizes_and_resets_scratch_after_every_file() {
     let kit = Recorder::default();
     let resets_seen = Arc::new(AtomicUsize::new(0_usize));
     let cap_seen = Arc::new(AtomicUsize::new(0_usize));
+    let worker_kit = kit.clone();
+    let resets = Arc::clone(&resets_seen);
+    let capacity = Arc::clone(&cap_seen);
     let walk = NumberedWalk::new(
-        GatedWalk {
+        move || GatedWalk {
+            configuration: NO_CONFIGURATION,
             metadata: Metadata::RecognitionOnly,
-            instruments: kit.clone(),
-            observed_resets_before_walk: Arc::clone(&resets_seen),
-            observed_buf_cap_before_walk: Arc::clone(&cap_seen),
+            instruments: worker_kit.clone(),
+            vocabulary_reads: AtomicUsize::default(),
+            observed_resets_before_walk: Arc::clone(&resets),
+            observed_buf_cap_before_walk: Arc::clone(&capacity),
         },
         DictionaryFactory::new(kit.clone()),
         kit.clone(),

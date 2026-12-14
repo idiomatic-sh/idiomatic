@@ -1,4 +1,4 @@
-//! Edge-side language registration methods attaching `WalkUseCase` providers to
+//! Edge-side language registration methods attaching walk factories to
 //! [`LanguageRegistrations`].
 
 use super::{InstrumentsOff, ProviderRegistrar};
@@ -9,6 +9,7 @@ use instrumentation::Instruments;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     LanguageBuild, LanguageConnection, LanguageName, LanguageNumber, NumberedWalk, ProjectEngine,
+    WalkFactoryServicePort,
 };
 use ryo_relations::RelationName;
 use ryo_ryoql::{
@@ -95,25 +96,28 @@ impl<K: Instruments> LanguageRegistrations<K> {
         self.push_connection(connection)
     }
 
-    /// Register a custom walk and project engine built with the bundle's kit.
+    /// Register a custom walk factory and project engine built with the bundle's kit.
+    ///
+    /// The bundle calls `make_factory` once. Return a factory such as
+    /// `|kit| move || MyWalk::new(kit.clone())` to give each reader its own walk.
     ///
     /// # Errors
     /// Returns [`RegistrationError`] for invalid fixed names, duplicate languages, conflicting
     /// named relations, or exhausted registration capacity.
-    pub fn register_walk<W, P>(
+    pub fn register_walk<F, P>(
         &mut self,
         name: LanguageName,
         build: LanguageBuild,
-        make_walk: impl FnOnce(K) -> W,
+        make_factory: impl FnOnce(K) -> F,
         make_project: impl FnOnce(K) -> P,
     ) -> Result<LanguageNumber, RegistrationError>
     where
-        W: WalkUseCase<Instruments = K>,
+        F: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = K>>,
         P: ProjectEngine + 'static,
     {
-        let walk = make_walk(self.kit.clone());
+        let workers = make_factory(self.kit.clone());
         let numbered =
-            NumberedWalk::new(walk, self.workers.dictionaries.clone(), self.kit.clone())?;
+            NumberedWalk::new(workers, self.workers.dictionaries.clone(), self.kit.clone())?;
         let project = make_project(self.kit.clone());
         let mut registrar = ProviderRegistrar;
         let pending = ryo_language::factory::new(&mut registrar, name, build, numbered, project);

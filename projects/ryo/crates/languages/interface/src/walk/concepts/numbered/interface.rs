@@ -3,7 +3,7 @@
 use super::types::NumberedWalk;
 use crate::connection::concepts::manifest::interface::ProjectEngine;
 use crate::connection::concepts::vocabulary::types::LanguageBuild;
-use crate::walk::interface::WalkUseCase;
+use crate::walk::interface::{WalkFactoryServicePort, WalkUseCase};
 use instrumentation::Instruments;
 use ryo_relations::LanguageName;
 
@@ -32,7 +32,7 @@ pub trait LanguageRegistration<I: Instruments>: Sized {
         )> + RegistrationServicePort<Registered = Self::Registered>
     where
         Self: 'a,
-        W: WalkUseCase<Instruments = I>,
+        W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
         D: ryo_symbols::Dictionaries<Instruments = I>,
         P: ProjectEngine + 'static;
 }

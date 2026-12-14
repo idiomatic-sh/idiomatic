@@ -14,6 +14,7 @@ use super::contract::{
 };
 use super::relations::{catalog_fixtures, indent_region_expected};
 use super::table_fill::ColumnSink;
+use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AnalyzedSourceRow, ByteSlice, Bytes, Catalog as _, CatalogService, CellKind, ColumnNumber,
     ColumnSet, Coverage, Demand, EntryObservation, FactAnswer, FieldRequest, FileId,
@@ -24,8 +25,8 @@ use ryo_language::{
     ProjectEntries, ProjectInventoryCompleteness, ProjectNamespaceMembershipRow, ProjectRequest,
     ProjectSearchScope, ProjectUse, Recognition, Relation, ReportText, Repository, RootPath, Rows,
     SourceDependencyRow, SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText,
-    Symbols, TableFill, VisitRequest, WalkRequest, WordRequest, WorkspaceMemberRow,
-    name_ref_literal,
+    Symbols, TableFill, VisitRequest, WalkFactoryServicePort, WalkRequest, WordRequest,
+    WorkspaceMemberRow, name_ref_literal,
 };
 use ryo_python::settings::{PythonTargetVersion, Settings};
 use std::collections::{BTreeMap, BTreeSet};
@@ -206,19 +207,19 @@ impl<'a, W, P> From<RegistrationInputs<'a, W, P>> for PendingRegistration<'a, W,
 
 impl<I: Instruments> LanguageRegistration<I> for CapturingRegistrar {
     type Registered = String;
-    type Pending<'a, W, P, D>
-        = PendingRegistration<'a, NumberedWalk<W, I, D>, P>
+    type Pending<'a, F, P, D>
+        = PendingRegistration<'a, NumberedWalk<F, I, D>, P>
     where
         Self: 'a,
-        W: ryo_language::walk::interface::WalkUseCase<Instruments = I>,
+        F: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
         D: ryo_language::Dictionaries<Instruments = I>,
         P: ryo_language::connection::concepts::manifest::interface::ProjectEngine + 'static;
 }
 
-impl<I: Instruments, W, P, D> ryo_language::RegistrationServicePort
-    for PendingRegistration<'_, NumberedWalk<W, I, D>, P>
+impl<I: Instruments, F, P, D> ryo_language::RegistrationServicePort
+    for PendingRegistration<'_, NumberedWalk<F, I, D>, P>
 where
-    W: ryo_language::walk::interface::WalkUseCase<Instruments = I>,
+    F: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
     D: ryo_language::Dictionaries<Instruments = I>,
     P: ryo_language::connection::concepts::manifest::interface::ProjectEngine + 'static,
 {
