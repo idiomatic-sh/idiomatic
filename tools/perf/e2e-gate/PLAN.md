@@ -27,6 +27,17 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Worker-owned grammar traversal and field classification · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [19d336065](https://github.com/idiomatic-sh/idiomatic/commit/19d336065) on [#918](https://github.com/idiomatic-sh/idiomatic/pull/918). Python projection writers use the worker’s node reader. Go readers share the selected roles and declaration dependencies. Rust binds label lookup and a field classifier at construction. TypeScript uses one selection of keys for writing and clearing shape indexes. Capture selection and frozen answers did not change. |
+| Review | Opus flagged competing lookup instances, read-only callers depending on writer traits and the lifetime of the classifier clock. The follow-up shares the lookup selections, splits Go read and write bounds and exercises real Rust field spans on, off and on again. Opus reviewed the combined follow-up. TypeScript clears model indexes before and after normal visits. A panic can postpone cleanup until the next walk. Python still specifies the concrete associated node type. |
+| Local | Passed 890 library tests, 45 provider suite invocations, 22 SDK tests and the runner build. Asymptote 0.2.4 passed formatting, PR Clippy, component replays, wrong-answer audits, port and collection contracts and memory allocation. All 12 allocation comparisons held. |
+| Workspace | TM found 10,570 violations (290 net cleared since #918, 4,681 since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 364 findings and added 74. All 50 suppressions remain. All changes were in these four providers. The migration removed 202 construction and 55 operation parameter findings. The additions include 23 naming and 18 interface findings, mainly from colocated traits, and 12 contract findings. Separate the interfaces through their owning components and exercise each writer against independent rows. |
+| Remote | [#918](https://github.com/idiomatic-sh/idiomatic/actions/runs/49326512729) passed root and started Ryo. Check this head independently. |
+| Next | TM 0.1.7 with service-contract-test 0.1.3 missed a direct assertion on the Rust classifier’s returned function. Reproduced with just the classifier and label contracts. Fix the shared proof and retain the independent result. Continue the outstanding tests and construction fixes before profiling. |
+
 ### Case runners for Python and TypeScript · 2026-12-14
 
 | Evidence | Result |
