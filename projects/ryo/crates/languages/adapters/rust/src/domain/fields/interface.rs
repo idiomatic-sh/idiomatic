@@ -1,23 +1,8 @@
 //! Contract for assigning Rust grammar field roles to elements under their parents.
 
 use super::types::TokenBitWord;
-use crate::domain::syntax::types::{Kind, Leaf};
+use crate::domain::syntax::types::Leaf;
 use ryo_language::{FieldCode, Position};
-
-/// Navigation used by the grammar for field roles.
-pub(crate) trait FieldTree {
-    /// Parent position of `at` (root is self-parented).
-    fn parent(&self, at: Position) -> Position;
-
-    /// Language kind of the element at `at`.
-    fn kind(&self, at: Position) -> Kind;
-
-    /// Whether the element at `at` is a node or token.
-    fn leaf(&self, at: Position) -> Leaf;
-
-    /// Direct children of `at` in source order.
-    fn children(&self, at: Position) -> impl Iterator<Item = Position> + '_;
-}
 
 /// Assign roles to the completed syntax tree of one file.
 pub(crate) trait FieldsServicePort {

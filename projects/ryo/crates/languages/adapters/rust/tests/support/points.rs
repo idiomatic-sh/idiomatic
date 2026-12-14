@@ -910,7 +910,7 @@ fn check_field_classification() -> Result<(), String> {
     use ryo_language::TreeRead as _;
     const WALK: &str = "rust.walk.tree";
     const FIELDS: &str = "ryo_rust::domain::fields::service::FieldClassifier.classify";
-    const SOURCE: &[u8] = b"fn main() { 1 + 2 }";
+    const SOURCE: &[u8] = b"fn main() { items[3..=5]; 1 + 2 }";
     let log = PointLog::default();
     let linked = super::contract::provider(log.clone()).map_err(|err| err.to_string())?;
     let mut reader = linked.walk().open();
@@ -959,7 +959,17 @@ fn check_field_classification() -> Result<(), String> {
             ],
             "one classification span inside the worker walk"
         );
-        for (role, expected) in [("name", "main"), ("lhs", "1"), ("op", "+"), ("rhs", "2")] {
+        for (role, expected) in [
+            ("name", &["main"][..]),
+            ("lhs", &["1"][..]),
+            ("op", &["..=", "+"][..]),
+            ("rhs", &["2"][..]),
+            ("base", &["items"][..]),
+            ("index", &["3..=5"][..]),
+            ("start", &["3"][..]),
+            ("end", &["5"][..]),
+            ("tail-expr", &["1 + 2"][..]),
+        ] {
             let code = include_str!("../fixtures/field_names/expected.txt")
                 .lines()
                 .position(|spelling| spelling == role)
@@ -980,7 +990,14 @@ fn check_field_classification() -> Result<(), String> {
                     )
                 })
                 .collect::<Vec<_>>();
-            assert_eq!(found, [Some(expected.as_bytes())], "{role}");
+            assert_eq!(
+                found,
+                expected
+                    .iter()
+                    .map(|word| Some(word.as_bytes()))
+                    .collect::<Vec<_>>(),
+                "{role}"
+            );
         }
     }
     Ok(())
