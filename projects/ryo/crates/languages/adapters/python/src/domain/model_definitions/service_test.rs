@@ -100,12 +100,13 @@ fn check(service: &impl ModelDefinitionsServicePort) {
     let model = read.model;
     let at = ryo_language::Position::from(5);
     let name = ModelLexicalService.name_of(&model.lexical, at);
+    let word = DefinitionWord::Variable;
     let expected = super::types::NameDefinition {
         at,
         name,
         owner: MODULE,
         kind: ryo_language::DeclarationKind::Variable,
-        word: DefinitionWord::Variable,
+        word,
         named: ryo_language::ByteSpan {
             start: ryo_language::Offset::from(6),
             end: ryo_language::Offset::from(7),
@@ -144,12 +145,21 @@ fn succeeds() {
         QuietKit,
     ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    run(REDIRECTS, Word::Succeeds, |source| {
+        Ok(routed_deletion(source))
+    });
 }
 
-/// A deletion initially belongs to the nearest function. Routing must follow the binding
-/// past an intervening function and measure the nested scope lookup exactly once.
-#[test]
-fn routed_deletion_follows_nonlocal_binding() {
+/// A deletion skips the function between the declaration and the binding.
+const REDIRECTS: &[Case<&'static str, Option<u32>, Failure>] = &[Case {
+    name: CaseName("routed_deletion_follows_nonlocal_binding"),
+    word: Word::Succeeds,
+    input: || "def outer():\n    x = 1\n    def middle():\n        def inner():\n            nonlocal x\n            del x\n",
+    expect: Expect::Value(Some(1)),
+}];
+
+/// Observe the routing pass and its nested lookup with separate selected recorders.
+fn routed_deletion(source: &str) -> Option<u32> {
     use crate::domain::model_declarations::interface::BuildDeclarations as _;
     use crate::domain::model_definitions::interface::BuildDefinitions as _;
     use crate::domain::model_lexical::interface::BuildLexical as _;
@@ -161,10 +171,7 @@ fn routed_deletion_follows_nonlocal_binding() {
     const BIND: &str =
         "ryo_python::domain::model_declarations::service::ModelDeclarationsService.binding_scope";
     let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit));
-    let parsed = module(
-        "def outer():\n    x = 1\n    def middle():\n        def inner():\n            nonlocal x\n            del x\n",
-        fixture.settings,
-    );
+    let parsed = module(source, fixture.settings);
     let indexed = IndexedModel::new(&mut fixture, &parsed);
     let file = indexed.view(&mut fixture, FileId::from(0));
     let tree = file.tree;
@@ -203,8 +210,9 @@ fn routed_deletion_follows_nonlocal_binding() {
         .expect("one routing pass")
         .expect("one nested binding lookup");
     assert_eq!(result, super::types::Routing::Moved);
-    assert_eq!(
-        model.lexical.hazards.first().map(|hazard| hazard.scope),
-        Some(outer)
-    );
+    model
+        .lexical
+        .hazards
+        .first()
+        .map(|hazard| u32::from(hazard.scope))
 }

@@ -1,11 +1,15 @@
 //! The `model_declarations` concept's interface.
 
+use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_lexical::types::{LexicalModel, ScopeRedirect, TypedTree};
 use crate::domain::model_names::types::NameCode;
 use ryo_language::Position;
 
 /// The `model_declarations` concept interface.
 pub(crate) trait ModelDeclarationsServicePort: BindingScopes {
+    /// Whole-file pass bound to the provider's reader and lookup policy.
+    type Builder<K: ryo_language::Instruments, X: ModelLexical, B: BindingScopes>: BuildDeclarations;
+
     /// The scope whose namespace the node `at` binds in, before any `global` or `nonlocal`: a named expression's target binds
     /// outside the comprehensions around it.
     #[must_use = "returns a value that should be used by the caller"]

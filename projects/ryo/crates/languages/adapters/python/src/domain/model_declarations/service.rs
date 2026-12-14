@@ -33,6 +33,9 @@ impl<I: ryo_language::Instruments, L: ModelLexical> ModelDeclarationsService<I, 
 impl<I: ryo_language::Instruments, L: ModelLexical> ModelDeclarationsServicePort
     for ModelDeclarationsService<I, L>
 {
+    type Builder<K: ryo_language::Instruments, X: ModelLexical, B: BindingScopes> =
+        super::types::DeclarationsBuilder<K, X, B>;
+
     fn lexical_scope(
         &self,
         model: &LexicalModel,
@@ -130,7 +133,7 @@ impl<I: ryo_language::Instruments, L: ModelLexical, C: BindingScopes>
                 continue;
             };
             let name = self.lexical.name_of(model, at);
-            let scope = self.declarations.binding_scope(model, tree, at, name);
+            let scope = self.binding_scopes.binding_scope(model, tree, at, name);
             model.hazards.push(NameHazard { scope, at, name });
         }
         model.hazards.sort_unstable_by_key(|hazard| hazard.at);

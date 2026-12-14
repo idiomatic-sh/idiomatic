@@ -32,6 +32,8 @@ enum Request {
     BrokenSchedule,
     /// Route declaration, definition, and resolution passes through test policies.
     SelectedLookups,
+    /// Share one caller-selected reader across all nested lookups.
+    NestedLookups,
 }
 /// What is built after the asks, and how many steps the schedule has.
 type Value = (Built, usize);
@@ -178,6 +180,19 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             0,
         )),
     },
+    Case {
+        name: CaseName("nested_lookups_share_the_selected_lexical_reader"),
+        word: Word::Succeeds,
+        input: || Request::NestedLookups,
+        expect: Expect::Value((
+            Built {
+                lexical: PartState::Ready,
+                resolution: PartState::Ready,
+                ..PENDING
+            },
+            0,
+        )),
+    },
 ];
 
 fn subject(input: Input) -> Value {
@@ -186,6 +201,7 @@ fn subject(input: Input) -> Value {
     let parts = match input {
         Request::Standard(parts) => parts,
         Request::SelectedLookups => return with_lookups(),
+        Request::NestedLookups => return nested_lookups(),
         Request::EmptySchedule => return with_schedule(None, FlowState::Complete),
         Request::BrokenSchedule => {
             return with_schedule(Some(BindingAction::EndAlternatives), FlowState::Incomplete);
@@ -391,6 +407,9 @@ impl LexicalProbe {
 }
 
 impl ModelLexical for LexicalProbe {
+    type Builder<I: Instruments, N: crate::domain::model_names::interface::InternNames> =
+        crate::domain::model_lexical::types::LexicalBuilder<I, Self, N>;
+
     fn index_of(&self, at: Position) -> Count {
         let _previous = self.0.fetch_add(1, Ordering::SeqCst);
         ModelLexicalService.index_of(at)
@@ -471,7 +490,7 @@ fn with_lookups() -> Value {
         lexical: bound.lexical,
         declarations: DeclarationsBuilder {
             lexical: declarations.clone(),
-            declarations: SelectedPosition(Position::from(31)),
+            binding_scopes: SelectedPosition(Position::from(31)),
             instruments: QuietKit,
         },
         definitions: DefinitionsBuilder {
@@ -528,8 +547,7 @@ fn with_lookups() -> Value {
 }
 
 /// Bind one reader at the production root and observe its use by every nested lookup.
-#[test]
-fn nested_lookups_share_the_selected_lexical_reader() {
+fn nested_lookups() -> Value {
     use crate::domain::lexical_facts::interface::LexicalFactsServicePort as _;
     use crate::domain::model_declarations::interface::BindingScopes as _;
     use crate::domain::model_definitions::interface::ModelDefinitionsServicePort as _;
@@ -596,4 +614,5 @@ fn nested_lookups_share_the_selected_lexical_reader() {
     assert_eq!(probe.take_calls(), 1);
     assert_eq!(facts.scope_row(read, occurrence), None);
     assert!(probe.take_calls() > 0);
+    (state, model.schedule.steps.len())
 }

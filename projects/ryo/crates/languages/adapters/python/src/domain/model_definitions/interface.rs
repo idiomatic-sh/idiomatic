@@ -3,7 +3,10 @@
 use super::types::{
     DefinitionCode, DefinitionModel, DefinitionWord, NameDefinition, PlacedParameter, Routing,
 };
+use crate::domain::model_declarations::interface::BindingScopes;
+use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_lexical::types::{LexicalModel, TypedTree};
+use crate::domain::model_names::interface::FindName;
 use crate::domain::model_names::types::{NameCode, NameTable};
 use ruff_python_ast::{AnyNodeRef, Identifier};
 use ryo_language::DeclarationKind;
@@ -11,6 +14,9 @@ use ryo_language::Position;
 
 /// The `model_definitions` concept interface.
 pub(crate) trait ModelDefinitionsServicePort {
+    /// Whole-file pass bound to the provider's reader and lookup policy.
+    type Builder<K: ryo_language::Instruments, X: ModelLexical, B: BindingScopes, F: FindName>: BuildDefinitions + DefinitionRules;
+
     /// The definition of the node `at`, when it defines a name.
     #[must_use = "returns a value that should be used by the caller"]
     fn definition_of<'a>(

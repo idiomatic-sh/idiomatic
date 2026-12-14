@@ -112,6 +112,9 @@ impl<
     N: ModelNames,
 > ModelResolutionServicePort for ModelResolutionService<I, L, C, D, N>
 {
+    type Builder<K: ryo_language::Instruments, X: ModelLexical, T: ResolveName> =
+        super::types::ResolutionBuilder<K, X, T>;
+
     fn resolved_at(&self, model: &ResolutionModel, at: Position) -> Option<Position> {
         model
             .resolved

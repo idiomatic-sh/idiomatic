@@ -51,9 +51,12 @@ pub(crate) fn walk() -> impl ryo_language::walk::interface::WalkProviderServiceP
     walk_with_nodes(crate::domain::node::factory::new())
 }
 
+/// Syntax reader chosen by the same provider that owns the indexed file type.
+type FixtureNodes = <PythonSemantics as SemanticProvider<QuietKit>>::Nodes;
+
 /// Expose linked ports to tests that build indexed views directly.
-pub(crate) fn walk_with_nodes<G>(
-    nodes: G,
+pub(crate) fn walk_with_nodes(
+    nodes: FixtureNodes,
 ) -> FixtureWalk<
     impl ParsedModuleServicePort<QuietKit>,
     impl NotesPort,
@@ -63,19 +66,11 @@ pub(crate) fn walk_with_nodes<G>(
     impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     impl crate::domain::fact_notes::interface::FactNotesServicePort,
     impl crate::inbound::use_cases::walk::readers::fills::interface::FillsServicePort<QuietKit>,
-    impl FormatSyntaxServicePort<Nodes = G> + Send + Sync + 'static,
-    impl RawFormatServicePort<Nodes = G> + Send + Sync + 'static,
-    impl LiteralExpressionParsingServicePort<Nodes = G> + Send + Sync + 'static,
+    impl FormatSyntaxServicePort<Nodes = FixtureNodes> + Send + Sync + 'static,
+    impl RawFormatServicePort<Nodes = FixtureNodes> + Send + Sync + 'static,
+    impl LiteralExpressionParsingServicePort<Nodes = FixtureNodes> + Send + Sync + 'static,
     impl crate::domain::indent_region::interface::IndentRegionServicePort + Send + Sync + 'static,
->
-where
-    PythonSemantics: SemanticProvider<
-            QuietKit,
-            Nodes = G,
-            Builder = crate::factory::WorkerModel<QuietKit, ModelLexicalService>,
-        >,
-    G: crate::domain::node::interface::NodeServicePort + Copy + Send + Sync + 'static,
-{
+> {
     WalkProviderService::new(crate::factory::worker_ports(
         crate::factory::model_lookups(ModelLexicalService, QuietKit),
         crate::domain::language::factory::new(QuietKit),

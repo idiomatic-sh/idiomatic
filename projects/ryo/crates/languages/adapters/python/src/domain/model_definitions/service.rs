@@ -100,6 +100,9 @@ impl<I: ryo_language::Instruments, L: ModelLexical, C: ModelDeclarationsServiceP
 impl<I: ryo_language::Instruments, L: ModelLexical, C: ModelDeclarationsServicePort>
     ModelDefinitionsServicePort for ModelDefinitionsService<I, L, C>
 {
+    type Builder<K: ryo_language::Instruments, X: ModelLexical, B: BindingScopes, F: FindName> =
+        super::types::DefinitionsBuilder<K, X, B, F>;
+
     fn definition_of<'a>(
         &self,
         model: &'a DefinitionModel,

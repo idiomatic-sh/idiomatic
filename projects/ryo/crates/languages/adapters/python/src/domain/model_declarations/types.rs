@@ -5,8 +5,8 @@
 pub(crate) struct DeclarationsBuilder<I, L, C> {
     /// Lexical for the linked worker.
     pub(crate) lexical: L,
-    /// Declarations for the linked worker.
-    pub(crate) declarations: C,
+    /// Locate the namespace of each deletion.
+    pub(crate) binding_scopes: C,
 
     /// Kit selected by the provider.
     pub(crate) instruments: I,

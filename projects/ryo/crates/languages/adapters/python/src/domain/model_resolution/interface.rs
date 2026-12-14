@@ -2,12 +2,16 @@
 
 use super::types::{OriginProof, ResolutionModel};
 use crate::domain::model_definitions::types::DefinitionModel;
+use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_lexical::types::{LexicalModel, TypedTree};
 use crate::domain::model_names::types::{NameCode, NameTable};
 use ryo_language::Position;
 
 /// The `model_resolution` concept interface.
 pub(crate) trait ModelResolutionServicePort: ResolveName {
+    /// Whole-file pass bound to the provider's reader and lookup policy.
+    type Builder<K: ryo_language::Instruments, X: ModelLexical, T: ResolveName>: BuildResolution;
+
     /// The definition the name expression `at` resolves to, when it is read and resolves to one.
     #[must_use = "returns a value that should be used by the caller"]
     fn resolved_at(&self, model: &ResolutionModel, at: Position) -> Option<Position>;

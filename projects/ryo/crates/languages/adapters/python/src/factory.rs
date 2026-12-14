@@ -4,8 +4,10 @@ use crate::domain::format_syntax::interface::FormatSyntaxServicePort;
 use crate::domain::lexical_facts::interface::LexicalFactsServicePort;
 use crate::domain::literal_expression_parsing::interface::LiteralExpressionParsingServicePort;
 use crate::domain::literal_facts::service::LiteralWriter;
+use crate::domain::model_declarations::interface::ModelDeclarationsServicePort;
 use crate::domain::model_declarations::service::ModelDeclarationsService;
 use crate::domain::model_declarations::types::DeclarationsBuilder;
+use crate::domain::model_definitions::interface::ModelDefinitionsServicePort;
 use crate::domain::model_definitions::service::ModelDefinitionsService;
 use crate::domain::model_definitions::types::DefinitionsBuilder;
 use crate::domain::model_flow::service::ModelFlowService;
@@ -15,6 +17,7 @@ use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::model_lexical::types::LexicalBuilder;
 use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::model_reaching::service::ModelReachingService;
+use crate::domain::model_resolution::interface::ModelResolutionServicePort;
 use crate::domain::model_resolution::service::ModelResolutionService;
 use crate::domain::model_resolution::types::ResolutionBuilder;
 use crate::domain::model_schedule::service::ModelScheduleService;
@@ -420,7 +423,11 @@ pub(crate) fn worker_ports<I, A, G, S>(
 where
     I: Instruments,
     G: crate::domain::node::interface::NodeServicePort + Copy + Send + Sync + 'static,
-    S: ModelLexical + Clone + Send + Sync + 'static,
+    S: ModelLexical<Builder<I, ModelNamesService> = LexicalBuilder<I, S, ModelNamesService>>
+        + Clone
+        + Send
+        + Sync
+        + 'static,
     PythonSemantics: SemanticProvider<I, Nodes = G, Builder = WorkerModel<I, S>>,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
 {
@@ -570,12 +577,17 @@ impl<I: Instruments> SemanticProvider<I> for PythonSemantics {
 }
 
 /// The worker's complete model graph, parameterized by its selected lexical reader.
-pub(crate) type WorkerModel<I, L> = ModelBuilder<
+type WorkerModel<I, L> = ModelBuilder<
     I,
-    LexicalBuilder<I, L, ModelNamesService>,
-    DeclarationsBuilder<I, L, Declarations<I, L>>,
-    DefinitionsBuilder<I, L, Declarations<I, L>, ModelNamesService>,
-    ResolutionBuilder<I, L, Resolution<I, L>>,
+    <L as ModelLexical>::Builder<I, ModelNamesService>,
+    <Declarations<I, L> as ModelDeclarationsServicePort>::Builder<I, L, Declarations<I, L>>,
+    <Definitions<I, L> as ModelDefinitionsServicePort>::Builder<
+        I,
+        L,
+        Declarations<I, L>,
+        ModelNamesService,
+    >,
+    <Resolution<I, L> as ModelResolutionServicePort>::Builder<I, L, Resolution<I, L>>,
     ModelScheduleService<I, L, Definitions<I, L>>,
     ModelFlowService<
         I,
@@ -600,7 +612,8 @@ pub(crate) type WorkerModel<I, L> = ModelBuilder<
 pub(crate) fn model_builder<I, L>(model: &ModelLookups<I, L>) -> WorkerModel<I, L>
 where
     I: Instruments,
-    L: ModelLexical + Clone,
+    L: ModelLexical<Builder<I, ModelNamesService> = LexicalBuilder<I, L, ModelNamesService>>
+        + Clone,
 {
     let instruments = model.instruments.clone();
     let names = model.names;
@@ -612,7 +625,7 @@ where
     };
     let declarations_pass = DeclarationsBuilder {
         lexical: model.lexical.clone(),
-        declarations: model.declarations.clone(),
+        binding_scopes: model.declarations.clone(),
         instruments: instruments.clone(),
     };
     let definitions_pass = DefinitionsBuilder {
