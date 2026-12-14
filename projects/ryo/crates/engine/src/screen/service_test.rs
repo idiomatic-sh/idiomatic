@@ -708,7 +708,7 @@ fn lower_service(instruments: Off) -> LowerService<ParityLowerEnv> {
         sessions: ParityLowerEnv {
             catalog: CatalogService,
             operators: crate::scan::service_test::test_catalog(),
-            instruments: instruments,
+            instruments,
         },
         expand: {
             let arguments = ArgumentsService::new(instruments);

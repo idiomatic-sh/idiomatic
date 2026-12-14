@@ -29,7 +29,6 @@ use ryo_plan::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{LowerEnv, LowerParts};
 use ryo_plan::{
-    LowerService,
     lower::interface::Lower as _,
     lower::types::{
         BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,

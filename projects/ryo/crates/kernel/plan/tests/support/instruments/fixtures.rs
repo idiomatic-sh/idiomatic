@@ -99,11 +99,15 @@ impl CheckEnv for RyoqlCheckEnv {
 }
 
 /// Construct a recording [`LowerService`] wired with real lower-layer collaborators.
-pub(crate) fn plan_service<M: Instruments, N: Instruments>(
+pub(crate) fn plan_service<M, N>(
     log: EventLog,
     merge: M,
     normalization: N,
-) -> LowerService<PlanEnv<M, N>> {
+) -> LowerService<PlanEnv<M, N>>
+where
+    M: Instruments,
+    N: Instruments,
+{
     ryo_plan::factory::new(LowerParts {
         sessions: PlanEnv {
             catalog: CatalogService,
@@ -279,7 +283,7 @@ type FixtureExpansion<I> = ryo_plan::ExpansionService<
 /// Wire the row parser and text builder to the same argument policy.
 fn operator_calls<I>(arguments: ryo_plan::ArgumentsService<I>, kit: I) -> FixtureCalls<I>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     let parsers = ryo_plan::ParsersService::new(arguments.clone(), kit.clone());
     let text = ryo_plan::TextOpsService::new(arguments.clone(), parsers.clone(), kit.clone());
@@ -293,7 +297,7 @@ fn expansion<I>(
     kit: I,
 ) -> FixtureExpansion<I>
 where
-    I: instrumentation::Instruments,
+    I: Instruments,
 {
     let arguments = ryo_plan::ArgumentsService::new(kit.clone());
     let calls = operator_calls(arguments.clone(), kit.clone());
