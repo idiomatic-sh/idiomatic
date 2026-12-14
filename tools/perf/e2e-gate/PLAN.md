@@ -27,6 +27,16 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Worker measurement scopes · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [223cbf96f](https://github.com/idiomatic-sh/idiomatic/commit/223cbf96f) on [#912](https://github.com/idiomatic-sh/idiomatic/pull/912) adds a same-thread guard to the instrumentation contract. Iterators can keep production work under the selected clock until consumed or dropped. Nested guards must close in reverse order. Unwinding closes a span without recording a successful outcome. |
+| Local | Both Asymptote instrumentation checks passed. Recording and disabled builds passed contract tests and strict Clippy. The iterator probe took 45,073 instructions and allocated nothing with instrumentation off, matching the bare loop in this check. This is a component result only. |
+| Review | Opus prompted a separate iterator benchmark, recording tests for unwind and invalid nesting, and a compile-fail check with an unambiguous point argument. Making the guard transferable broke that check. Retained the explicit drop contract. Both API snapshots also needed five previously present measurement methods. |
+| Workspace | The Ryo tree is byte-identical to the parent, so its scan applies here. TM found 12,309 violations (0 net cleared since #912, 2,942 since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 0 findings and added 0. All 50 suppressions remain. |
+| Remote | Asymptote’s saved Ryo TM comparison on #912 remains red with 12,278 introduced and 346 resolved. Verify the instrumentation jobs on GitHub. Next use this scope for streaming file views and verify that the worker receives the production points. |
+
 ### Borrowed results and mutable outputs · 2026-12-14
 
 | Evidence | Result |
