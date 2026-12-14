@@ -1290,7 +1290,7 @@ where
     }
 
     fn coverage(&self, relation: Relation) -> Coverage {
-        self.ports.direct.fills.coverage(relation)
+        self.direct().fills.coverage(relation)
     }
 
     fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {

@@ -37,11 +37,21 @@ fn check<I>(service: &impl FillsServicePort<I>)
 where
     I: ryo_language::Instruments,
 {
+    /// Check the entire provider catalog against the dispatch implementation.
+    macro_rules! supported {
+        ($( $method:ident: $relation:ident $(=> $view:path)?; )*) => {
+            $(
+                assert_eq!(
+                    service.coverage(Relation::$relation),
+                    Coverage::Answers,
+                    stringify!($method),
+                );
+            )*
+        };
+    }
+    super::interface::each_reader!(supported);
     run(CASES, Word::Succeeds, |input| Ok(service.coverage(input)));
-    assert_eq!(
-        service.coverage(Relation::AnalyzedSource),
-        Coverage::Elsewhere
-    );
+    assert_eq!(service.coverage(Relation::FilePackage), Coverage::Elsewhere);
 }
 
 fn subject(input: Input) -> Value {
