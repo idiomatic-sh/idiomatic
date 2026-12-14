@@ -54,7 +54,10 @@ pub(super) struct BindingsService<I, S, N, L> {
     scopes: L,
 }
 
-impl<I, S, N, L> BindingsService<I, S, N, L> {
+impl<I, S, N, L> BindingsService<I, S, N, L>
+where
+    I: ryo_language::Instruments,
+{
     /// Bind the worker's inputs without touching file storage.
     pub(super) const fn new(instruments: I, syntax: S, names: N, scopes: L) -> Self {
         Self {

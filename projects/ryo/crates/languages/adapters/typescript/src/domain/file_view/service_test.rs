@@ -4,7 +4,7 @@ use super::interface::FileViewServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::projects::Written;
-use ryo_language::{ByteSpan, Dictionaries as _, FileTrees as _, NodeId};
+use ryo_language::{ByteSpan, FileTrees as _, NodeId};
 use ryo_language::{FrozenDictionary, NameText};
 
 /// Scenarios exercising `FileViewService::word`.
@@ -64,7 +64,7 @@ where
     use crate::domain::nodes::types::Node;
     use crate::domain::syntax::{service::kind_bits, types::Kind};
     use crate::domain::tokens::types::Token;
-    use ryo_language::{Count, FileId, Intern as _, Position, Symbol, TextBytes, TreeWrite as _};
+    use ryo_language::{Count, FileId, Position, Symbol, TreeWrite as _};
     use strum::EnumCount as _;
     let mut table = ryo_language::FileTreeFactory::new(storage.clone()).empty();
     let mut builder = ryo_language::writer(&mut table, Count::from(Node::COUNT + Token::COUNT));
@@ -77,10 +77,9 @@ where
     builder.diagnose(start, end, NameText::from("unexpected x"));
     builder.leave_node(end);
     builder.leave_node(end);
-    let opened = service.open(&mut builder);
-    assert_eq!(opened.elements, Count::from(2_usize));
-    let file = TypeScriptFile {
-        table: opened.table,
+    assert_eq!(service.open(&mut builder).elements, Count::from(2_usize));
+    let input = TypeScriptFile {
+        table: &table,
         source: b" x".as_slice().into(),
         file: FileId::from(7_u32),
         model: &mut ReadIndexes::default(),
@@ -92,21 +91,24 @@ where
     let at = Position::from(1_u32);
     assert_eq!(
         service
-            .of_kinds(&file, &[kind, Kind::Node(Node::Program)])
+            .of_kinds(&input, &[kind, Kind::Node(Node::Program)])
             .collect::<Vec<_>>(),
         [at, Position::from(0_u32)]
     );
-    assert_eq!(service.written(&file, at), NameText::from("x"));
-    assert_eq!(service.span_at(&file, at), span);
+    assert_eq!(service.written(&input, at), NameText::from("x"));
+    assert_eq!(service.span_at(&input, at), span);
     assert_eq!(
-        service.node_cell(&file, at),
+        service.node_cell(&input, at),
         NodeId::from(0x0007_0000_0001_u64)
     );
-    let mut words =
-        ryo_language::DictionaryFactory::new(storage).layer(&FrozenDictionary::default());
-    let [message, phase, impact, code] = ["unexpected x", "parse", "incomplete", "unspecified"]
-        .map(|text| Symbol::from(u32::from(words.intern(TextBytes::from(text.as_bytes())))));
-    assert_eq!(service.word(&mut words, NameText::from("parse")), phase);
+    let mut words = crate::fixtures::contracts::dictionary(
+        storage,
+        &["unexpected x", "parse", "incomplete", "unspecified"],
+    );
+    assert_eq!(
+        service.word(&mut words, NameText::from("parse")),
+        Symbol::from(1_u32)
+    );
     let mut out = Written {
         rows: Vec::new(),
         partial: 0,
@@ -116,16 +118,16 @@ where
         rows: vec![ryo_language::SyntaxErrorRow {
             id: NodeId::from(0x0007_8000_0000_u64),
             file: FileId::from(7_u32),
-            span,
-            message,
-            phase,
-            impact,
-            code,
+            span: crate::fixtures::contracts::span(1, 2),
+            message: Symbol::from(0_u32),
+            phase: Symbol::from(1_u32),
+            impact: Symbol::from(2_u32),
+            code: Symbol::from(3_u32),
         }],
         partial: 0,
         reports: Vec::new(),
     };
     assert_ne!(out, expected);
-    service.syntax_error_rows(&file, &mut words, &mut out);
+    service.syntax_error_rows(&input, &mut words, &mut out);
     assert_eq!(out, expected);
 }

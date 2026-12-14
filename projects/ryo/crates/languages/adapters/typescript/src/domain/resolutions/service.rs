@@ -25,7 +25,10 @@ pub(super) struct ResolutionsService<I, V, S, N, B> {
     bindings: B,
 }
 
-impl<I, V, S, N, B> ResolutionsService<I, V, S, N, B> {
+impl<I, V, S, N, B> ResolutionsService<I, V, S, N, B>
+where
+    I: ryo_language::Instruments,
+{
     /// Bind the worker's inputs without touching file storage.
     pub(super) const fn new(instruments: I, views: V, syntax: S, names: N, bindings: B) -> Self {
         Self {

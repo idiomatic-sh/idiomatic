@@ -1,7 +1,8 @@
 //! Unit cases for `NameFactsService`.
 
-use super::interface::NameFactsServicePort as _;
+use super::interface::NameFactsServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::{contract::QuietKit, contracts as fixture};
 use ryo_language::NameText;
 
 type Input = &'static str;
@@ -29,19 +30,164 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-fn subject(raw: Input) -> Value {
-    <&str>::from(reader().comment_content(NameText::from(raw)))
+fn subject(service: &impl NameFactsServicePort, raw: Input) -> Value {
+    <&str>::from(service.comment_content(NameText::from(raw)))
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let (views, syntax) = crate::factory::tree_readers(QuietKit);
+    check(&super::factory::new(QuietKit, views, syntax));
 }
 
-/// Construct the reader with its production dependencies.
-fn reader() -> impl super::interface::NameFactsServicePort {
-    let instruments = crate::fixtures::contract::QuietKit;
-    let views = crate::domain::file_view::factory::new(instruments);
-    let syntax = crate::domain::syntax_reading::factory::new(instruments, views.clone());
-    super::factory::new(instruments, views, syntax)
+/// Check function parameters, type annotations, and a class base.
+fn check(service: &impl NameFactsServicePort) {
+    use crate::domain::model::types::WordBuffer;
+
+    use crate::fixtures::contracts::{dictionary, rows, span};
+
+    use super::types::{NameReference, TokenSpelling};
+    use ryo_language::{DeclarationKind, Position};
+    run(CASES, Word::Succeeds, |input| Ok(subject(service, input)));
+    let mut sample = declarations();
+    let input = sample.file();
+    let mut words = dictionary(QuietKit, &["f", "x", "identifier", "T", "B"]);
+    let mut buf = WordBuffer::default();
+    let mut sink = fixture::sink(&mut words, &mut buf);
+
+    let function = Position::from(1_u32);
+    let name = Position::from(2_u32);
+    let parameter = Position::from(3_u32);
+    let class = Position::from(6_u32);
+    let base = Position::from(8_u32);
+    assert_eq!(
+        service.nodes(&input, function).collect::<Vec<_>>(),
+        [name, parameter]
+    );
+    assert_eq!(service.text(&input, name), TokenSpelling("f"));
+    assert_eq!(service.written(&input, &mut sink, name), 0_u32.into());
+    assert_eq!(service.unknown(), 0xffff_0500_u32.into());
+    assert_eq!(
+        service.identifier(&input, &mut sink, parameter),
+        1_u32.into()
+    );
+    assert_eq!(service.string(&input, &mut sink, name), None);
+    assert_eq!(
+        service.comment_content("//test".into()),
+        NameText::from("test")
+    );
+    assert_eq!(
+        service.token(&input, function, TokenSpelling("(")),
+        Some(9_u32.into())
+    );
+    assert_eq!(
+        service.name_before(&input, function, Some(9_u32.into())),
+        Some(name)
+    );
+    assert_eq!(service.target(&input, &mut sink, base), 4_u32.into());
+    assert_eq!(
+        service.parameters(&input, function).collect::<Vec<_>>(),
+        [parameter]
+    );
+    assert_eq!(
+        service.parameter_name(&input, &mut sink, parameter),
+        1_u32.into()
+    );
+    assert_eq!(
+        service.bindings(&input, parameter).collect::<Vec<_>>(),
+        [parameter]
+    );
+    assert_eq!(
+        service.declared(&input, function).collect::<Vec<_>>(),
+        [name]
+    );
+    assert_eq!(
+        service.declaration_kind(&input, function),
+        DeclarationKind::Function
+    );
+    assert_eq!(service.referenced(&input, name), NameReference::Binding);
+    assert_eq!(service.assignment(&input, function), None);
+    assert_eq!(service.bases(&input, class).collect::<Vec<_>>(), [base]);
+    let mut parameter_out = rows([]);
+    let parameter_expected = rows([ryo_language::ParameterRow {
+        file: 0_u32.into(),
+        id: 3_u64.into(),
+        kind: ryo_language::ParameterKind::Positional,
+        refinement: 2_u32.into(),
+        name: 1_u32.into(),
+        ordinal: 0_i64.into(),
+        owner: 1_u64.into(),
+        span: span(11, 14),
+    }]);
+    assert_ne!(parameter_out, parameter_expected);
+    service.parameter_rows(&input, &mut words, &mut parameter_out);
+    assert_eq!(parameter_out, parameter_expected);
+    let mut annotates_out = rows([]);
+    let annotates_expected = rows([ryo_language::AnnotatesRow {
+        file: 0_u32.into(),
+        occurrence: 4_u64.into(),
+        owner: 3_u64.into(),
+        annotation: 3_u32.into(),
+        span: span(13, 14),
+    }]);
+    assert_ne!(annotates_out, annotates_expected);
+    service.annotates_rows(&input, &mut words, &mut annotates_out);
+    assert_eq!(annotates_out, annotates_expected);
+    let mut inherits_out = rows([]);
+    let inherits_expected = rows([ryo_language::InheritsRow {
+        file: 0_u32.into(),
+        occurrence: 8_u64.into(),
+        declaration: 6_u64.into(),
+        target: 4_u32.into(),
+        span: span(34, 35),
+    }]);
+    assert_ne!(inherits_out, inherits_expected);
+    service.inherits_rows(&input, &mut words, &mut inherits_out);
+    assert_eq!(inherits_out, inherits_expected);
+}
+
+/// A typed parameter followed by a derived class.
+fn declarations() -> fixture::SyntaxSample {
+    use crate::domain::nodes::types::Node;
+    use crate::domain::tokens::types::Token;
+    use fixture::Element::{Branch, Leaf};
+    fixture::sample(
+        b"function f(x:T){} class C extends B{}",
+        &[
+            Branch(
+                Node::FunctionDeclaration,
+                0,
+                17,
+                &[
+                    Branch(Node::Identifier, 9, 10, &[]),
+                    Leaf(Token::Punctuator, 10, 11),
+                    Branch(
+                        Node::Identifier,
+                        11,
+                        14,
+                        &[
+                            Leaf(Token::Identifier, 11, 12),
+                            Branch(
+                                Node::TSTypeAnnotation,
+                                12,
+                                14,
+                                &[Branch(Node::TSTypeReference, 13, 14, &[])],
+                            ),
+                        ],
+                    ),
+                    Leaf(Token::Punctuator, 14, 15),
+                ],
+            ),
+            Branch(
+                Node::ClassDeclaration,
+                18,
+                37,
+                &[
+                    Branch(Node::Identifier, 24, 25, &[]),
+                    Leaf(Token::Keyword, 26, 33),
+                    Branch(Node::Identifier, 34, 35, &[]),
+                ],
+            ),
+        ],
+    )
 }

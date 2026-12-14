@@ -86,3 +86,184 @@ where
         ryo_language::FileTreeFactory::new(storage),
     )
 }
+
+/// A minimal tree with source coordinates specified independently of the parser.
+pub(crate) enum Element<'a> {
+    /// Node with ordered children.
+    Branch(crate::domain::nodes::types::Node, u32, u32, &'a [Self]),
+    /// Terminal with a source interval.
+    Leaf(crate::domain::tokens::types::Token, u32, u32),
+}
+
+/// Tree and scratch backing a single service contract.
+pub(crate) struct SyntaxSample {
+    source: &'static [u8],
+    table: ryo_language::FileTree<QuietKit>,
+    indexes: crate::domain::model::types::ReadIndexes,
+    /// The parser's decoded spellings, indexed by token ordinal.
+    pub(crate) decoded: crate::domain::file_view::types::TokenSpellings,
+}
+
+impl SyntaxSample {
+    /// Lend a file view with no optional semantic passes attached.
+    pub(crate) fn file(&mut self) -> crate::domain::file_view::types::TypeScriptFile<'_, QuietKit> {
+        crate::domain::file_view::types::TypeScriptFile {
+            source: self.source.into(),
+            table: &self.table,
+            model: &mut self.indexes,
+            decoded: &self.decoded,
+            file: 0_u32.into(),
+            patterns: None,
+            semantics: None,
+            flow: None,
+        }
+    }
+}
+
+/// Build the same numbered table as a walk, with an implicit program root.
+pub(crate) fn sample(source: &'static [u8], elements: &[Element<'_>]) -> SyntaxSample {
+    use crate::domain::{
+        nodes::types::Node,
+        syntax::{service::kind_bits, types::Kind},
+        tokens::types::Token,
+    };
+    use ryo_language::{FileTrees as _, TreeWrite as _};
+    use strum::EnumCount as _;
+    fn emit(writer: &mut ryo_language::FileTreeWriter<'_, QuietKit>, element: &Element<'_>) {
+        match element {
+            Element::Branch(node, start, end, children) => {
+                writer.enter_node(kind_bits(Kind::Node(*node)), 0.into(), (*start).into());
+                for child in *children {
+                    emit(writer, child);
+                }
+                writer.leave_node((*end).into());
+            }
+            Element::Leaf(token, start, end) => writer.token(
+                kind_bits(Kind::Token(*token)),
+                0.into(),
+                (*start).into(),
+                (*end).into(),
+            ),
+        }
+    }
+    let mut table = ryo_language::FileTreeFactory::new(QuietKit).empty();
+    let mut writer = ryo_language::writer(
+        &mut table,
+        ryo_language::Count::from(Node::COUNT + Token::COUNT),
+    );
+    emit(
+        &mut writer,
+        &Element::Branch(
+            Node::Program,
+            0,
+            u32::try_from(source.len()).expect("fixture length"),
+            elements,
+        ),
+    );
+    let _tree = ryo_language::finished(&mut writer);
+    SyntaxSample {
+        source,
+        table,
+        indexes: crate::domain::model::types::ReadIndexes::default(),
+        decoded: crate::domain::file_view::types::TokenSpellings::default(),
+    }
+}
+
+/// Populate a fresh dictionary in known order so the oracle can specify symbol numbers.
+pub(crate) fn dictionary<I>(storage: I, spellings: &[&str]) -> ryo_language::Dictionary<I>
+where
+    I: ryo_language::Instruments,
+{
+    use ryo_language::{Dictionaries as _, FrozenDictionary, Intern as _, TextBytes};
+    let mut words =
+        ryo_language::DictionaryFactory::new(storage).layer(&FrozenDictionary::default());
+    for (index, text) in spellings.iter().enumerate() {
+        let id = words.intern(TextBytes::from(text.as_bytes()));
+        assert_eq!(
+            u32::from(id),
+            u32::try_from(index).expect("fixture symbol index")
+        );
+    }
+    words
+}
+
+/// An expected sequence of rows with no incomplete answers.
+pub(crate) fn rows<R, const N: usize>(entries: [R; N]) -> super::projects::Written<R> {
+    super::projects::Written {
+        rows: entries.into(),
+        partial: 0,
+        reports: Vec::new(),
+    }
+}
+
+/// Expected source span in bytes.
+pub(crate) fn span(start: u32, end: u32) -> ryo_language::ByteSpan {
+    ryo_language::ByteSpan {
+        start: start.into(),
+        end: end.into(),
+    }
+}
+
+/// Bind the syntax, file and name readers once for a contract fixture.
+pub(crate) fn names() -> (
+    impl crate::domain::file_view::interface::FileViewServicePort<Instruments = QuietKit>,
+    impl crate::domain::syntax_reading::interface::SyntaxReadingServicePort<Instruments = QuietKit>,
+    impl crate::domain::name_facts::interface::NameFactsServicePort<Instruments = QuietKit>,
+) {
+    let (views, syntax) = crate::factory::tree_readers(QuietKit);
+    let names = crate::domain::name_facts::factory::new(QuietKit, views.clone(), syntax.clone());
+    (views, syntax, names)
+}
+
+/// Read a fixture's interned symbols using a separate scratch buffer.
+pub(crate) fn sink<'a>(
+    words: &'a mut ryo_language::Dictionary<QuietKit>,
+    buf: &'a mut crate::domain::model::types::WordBuffer,
+) -> crate::domain::syntax_reading::types::WordSink<'a, QuietKit> {
+    crate::domain::syntax_reading::types::WordSink { words, built: buf }
+}
+
+/// A declaration and its use with their semantic link.
+pub(crate) fn linked_type() -> (SyntaxSample, crate::domain::file_view::types::SemanticFacts) {
+    use crate::domain::{
+        file_view::types::{ReferenceFact, SemanticFacts},
+        nodes::types::Node,
+    };
+    use Element::Branch;
+    let tree = sample(
+        b"class X{}; type A = X",
+        &[
+            Branch(
+                Node::ClassDeclaration,
+                0,
+                9,
+                &[Branch(Node::Identifier, 6, 7, &[])],
+            ),
+            Branch(
+                Node::TSTypeAliasDeclaration,
+                11,
+                21,
+                &[
+                    Branch(Node::Identifier, 16, 17, &[]),
+                    Branch(
+                        Node::TSTypeReference,
+                        20,
+                        21,
+                        &[Branch(Node::Identifier, 20, 21, &[])],
+                    ),
+                ],
+            ),
+        ],
+    );
+    (
+        tree,
+        SemanticFacts {
+            references: vec![ReferenceFact {
+                at: 6_u32.into(),
+                declaration: Some(6_u32.into()),
+                flags: "type".into(),
+            }],
+            ..SemanticFacts::default()
+        },
+    )
+}

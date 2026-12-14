@@ -28,7 +28,10 @@ pub(super) struct ImportsService<I, V, S, N, L> {
     scopes: L,
 }
 
-impl<I, V, S, N, L> ImportsService<I, V, S, N, L> {
+impl<I, V, S, N, L> ImportsService<I, V, S, N, L>
+where
+    I: ryo_language::Instruments,
+{
     /// Bind the worker's inputs without touching file storage.
     pub(super) const fn new(instruments: I, views: V, syntax: S, names: N, scopes: L) -> Self {
         Self {

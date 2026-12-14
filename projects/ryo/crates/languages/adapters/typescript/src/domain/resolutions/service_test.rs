@@ -1,6 +1,6 @@
 //! Unit cases for `ResolutionsService`.
 
-use super::interface::ResolutionsServicePort as _;
+use super::interface::ResolutionsServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{TokenSpellings, TypeScriptFile};
@@ -9,6 +9,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::{Kind, PatternNode};
 use crate::domain::tokens::types::Token;
+use crate::fixtures::{contract::QuietKit, contracts as fixture};
 use ryo_language::{
     ByteSlice, Count, FieldCode, FileId, Offset, Position, TreeWrite as _, finished, writer,
 };
@@ -25,10 +26,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
     expect: Expect::Value(Some(2_u32)),
 }];
 
-fn subject((): ()) -> Option<u32> {
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-        crate::fixtures::contract::QuietKit,
-    ));
+fn subject(service: &impl ResolutionsServicePort, (): ()) -> Option<u32> {
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
     let mut builder = writer(&mut tree, kind_count);
     builder.enter_node(
@@ -62,29 +61,47 @@ fn subject((): ()) -> Option<u32> {
         patterns: None,
         decoded: &decoded,
     };
-    reader()
+    service
         .plain_type_name(&file, Position::from(1_u32))
         .map(u32::from)
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let (views, syntax, names) = fixture::names();
+    let scopes =
+        crate::domain::scopes::factory::new(QuietKit, views.clone(), syntax.clone(), names.clone());
+    let bindings =
+        crate::domain::bindings::factory::new(QuietKit, syntax.clone(), names.clone(), scopes);
+    check(&super::factory::new(
+        QuietKit, views, syntax, names, bindings,
+    ));
 }
 
-/// Construct the reader with its production dependencies.
-fn reader() -> impl super::interface::ResolutionsServicePort {
-    let instruments = crate::fixtures::contract::QuietKit;
-    let views = crate::domain::file_view::factory::new(instruments);
-    let syntax = crate::domain::syntax_reading::factory::new(instruments, views.clone());
-    let names = crate::domain::name_facts::factory::new(instruments, views.clone(), syntax.clone());
-    let scopes = crate::domain::scopes::factory::new(
-        instruments,
-        views.clone(),
-        syntax.clone(),
-        names.clone(),
+/// Resolve a class through a distinct type alias holder.
+fn check(service: &impl ResolutionsServicePort) {
+    use crate::fixtures::contracts::{dictionary, rows, span};
+    run(CASES, Word::Succeeds, |input| Ok(subject(service, input)));
+
+    let (mut tree, semantics) = fixture::linked_type();
+    let mut input = tree.file();
+    input.semantics = Some(&semantics);
+    let mut words = dictionary(QuietKit, &["X"]);
+    assert_eq!(
+        service.plain_type_name(&input, 5_u32.into()),
+        Some(6_u32.into())
     );
-    let bindings =
-        crate::domain::bindings::factory::new(instruments, syntax.clone(), names.clone(), scopes);
-    super::factory::new(instruments, views, syntax, names, bindings)
+    assert_eq!(service.holder(&input, 5_u32.into()), 3_u64.into());
+    let mut resolves_out = rows([]);
+    let resolves_expected = rows([ryo_language::ResolvesRow {
+        file: 0_u32.into(),
+        occurrence: 5_u64.into(),
+        owner: 3_u64.into(),
+        name: 0_u32.into(),
+        definition: 1_u64.into(),
+        span: span(20, 21),
+    }]);
+    assert_ne!(resolves_out, resolves_expected);
+    service.resolves_rows(&input, &mut words, &mut resolves_out);
+    assert_eq!(resolves_out, resolves_expected);
 }

@@ -1,10 +1,11 @@
 //! Lexical scopes exclude ordinary value expressions.
 
-use super::interface::ScopesServicePort as _;
+use super::interface::ScopesServicePort;
 use super::types::LexicalScope;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
+use crate::fixtures::{contract::QuietKit, contracts as fixture};
 
 type Input = Kind;
 type Value = LexicalScope;
@@ -32,20 +33,82 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// Whether the row's kind opens a scope.
-fn subject(input: Input) -> Value {
-    reader().opens(input)
+fn subject(service: &impl ScopesServicePort, input: Input) -> Value {
+    service.opens(input)
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let (views, syntax, names) = fixture::names();
+    check(&super::factory::new(QuietKit, views, syntax, names));
 }
 
-/// Construct the reader with its production dependencies.
-fn reader() -> impl super::interface::ScopesServicePort {
-    let instruments = crate::fixtures::contract::QuietKit;
-    let views = crate::domain::file_view::factory::new(instruments);
-    let syntax = crate::domain::syntax_reading::factory::new(instruments, views.clone());
-    let names = crate::domain::name_facts::factory::new(instruments, views.clone(), syntax.clone());
-    super::factory::new(instruments, views, syntax, names)
+/// A named function opens a scope and belongs to the outer program.
+fn check(service: &impl ScopesServicePort) {
+    use crate::domain::model::types::WordBuffer;
+    use crate::domain::tokens::types::Token;
+    use crate::fixtures::contracts::{dictionary, rows, span};
+    use fixture::Element::{Branch, Leaf};
+    run(CASES, Word::Succeeds, |input| Ok(subject(service, input)));
+    let mut sample = fixture::sample(
+        b"function f(){}",
+        &[Branch(
+            Node::FunctionDeclaration,
+            0,
+            14,
+            &[
+                Branch(Node::Identifier, 9, 10, &[]),
+                Leaf(Token::Punctuator, 10, 11),
+                Leaf(Token::Punctuator, 11, 12),
+            ],
+        )],
+    );
+
+    let input = sample.file();
+    let mut words = dictionary(QuietKit, &["f"]);
+    let mut buf = WordBuffer::default();
+    let mut sink = fixture::sink(&mut words, &mut buf);
+
+    assert_eq!(
+        service.opens(Kind::Node(Node::FunctionDeclaration)),
+        LexicalScope::Opens
+    );
+    assert_eq!(service.enclosing(&input, 2_u32.into()), 1_u32.into());
+    assert_eq!(service.owner(&input, 2_u32.into()), 1_u64.into());
+    assert_eq!(
+        service.function_form(&input, 1_u32.into()),
+        super::types::Declaredness::Function
+    );
+    assert_eq!(
+        service.function_name(&input, &mut sink, 1_u32.into()),
+        0_u32.into()
+    );
+    let mut scope_out = rows([]);
+    let scope_expected = rows([
+        ryo_language::ScopeRow {
+            file: 0_u32.into(),
+            parent: 0_u64.into(),
+            child: 0_u64.into(),
+            span: span(0, 14),
+        },
+        ryo_language::ScopeRow {
+            parent: 0_u64.into(),
+            child: 1_u64.into(),
+            file: 0_u32.into(),
+            span: span(0, 14),
+        },
+    ]);
+    assert_ne!(scope_out, scope_expected);
+    service.scope_rows(&input, &mut scope_out);
+    assert_eq!(scope_out, scope_expected);
+    let mut function_out = rows([]);
+    let function_expected = rows([ryo_language::FunctionRow {
+        file: 0_u32.into(),
+        id: 1_u64.into(),
+        name: 0_u32.into(),
+        span: span(0, 14),
+    }]);
+    assert_ne!(function_out, function_expected);
+    service.function_rows(&input, &mut words, &mut function_out);
+    assert_eq!(function_out, function_expected);
 }

@@ -27,7 +27,10 @@ pub(super) struct SyntaxReadingService<I, V> {
     views: V,
 }
 
-impl<I, V> SyntaxReadingService<I, V> {
+impl<I, V> SyntaxReadingService<I, V>
+where
+    I: ryo_language::Instruments,
+{
     /// Bind the worker's inputs without touching file storage.
     pub(super) const fn new(instruments: I, views: V) -> Self {
         Self { instruments, views }

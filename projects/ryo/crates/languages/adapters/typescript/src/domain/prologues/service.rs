@@ -25,7 +25,10 @@ pub(super) struct ProloguesService<I, V, S, N> {
     names: N,
 }
 
-impl<I, V, S, N> ProloguesService<I, V, S, N> {
+impl<I, V, S, N> ProloguesService<I, V, S, N>
+where
+    I: ryo_language::Instruments,
+{
     /// Bind the worker's inputs without touching file storage.
     pub(super) const fn new(instruments: I, views: V, syntax: S, names: N) -> Self {
         Self {

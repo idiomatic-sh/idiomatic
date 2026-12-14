@@ -1,9 +1,10 @@
 //! Unit cases for `BindingsService`.
 
-use super::interface::BindingsServicePort as _;
+use super::interface::BindingsServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::{BoundName, WordBuffer};
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort as _;
+use crate::fixtures::{contract::QuietKit, contracts as fixture};
 use ryo_language::{FrozenDictionary, Offset, Position};
 
 type Input = usize;
@@ -25,7 +26,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-fn subject(count: usize) -> &'static str {
+fn subject(service: &impl BindingsServicePort, count: usize) -> &'static str {
     let candidates: Vec<BoundName> = (0..count)
         .map(|idx| BoundName {
             start: Offset::from(u32::try_from(idx).unwrap_or(0_u32)),
@@ -34,18 +35,14 @@ fn subject(count: usize) -> &'static str {
         })
         .collect();
     let mut dict = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+        &ryo_language::DictionaryFactory::new(QuietKit),
         &FrozenDictionary::default(),
     );
     let mut buf = WordBuffer::default();
-    let mut sink = crate::factory::tree_readers(crate::fixtures::contract::QuietKit)
-        .1
-        .word_sink(&mut dict, &mut buf);
-    let sym = reader().certainty(&mut sink, &candidates);
-    let word = crate::factory::tree_readers(crate::fixtures::contract::QuietKit)
-        .1
-        .text_of(&sink, sym)
-        .map(<&str>::from);
+    let (_, syntax) = crate::factory::tree_readers(QuietKit);
+    let mut sink = syntax.word_sink(&mut dict, &mut buf);
+    let sym = service.certainty(&mut sink, &candidates);
+    let word = syntax.text_of(&sink, sym).map(<&str>::from);
     if word == Some("unique") {
         "unique"
     } else {
@@ -55,16 +52,64 @@ fn subject(count: usize) -> &'static str {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let (views, syntax, names) = fixture::names();
+    let scopes =
+        crate::domain::scopes::factory::new(QuietKit, views.clone(), syntax.clone(), names.clone());
+    check(&super::factory::new(QuietKit, syntax, names, scopes));
 }
 
-/// Construct the reader with its production dependencies.
-fn reader() -> impl super::interface::BindingsServicePort {
-    let instruments = crate::fixtures::contract::QuietKit;
-    let views = crate::domain::file_view::factory::new(instruments);
-    let syntax = crate::domain::syntax_reading::factory::new(instruments, views.clone());
-    let names = crate::domain::name_facts::factory::new(instruments, views.clone(), syntax.clone());
-    let scopes =
-        crate::domain::scopes::factory::new(instruments, views, syntax.clone(), names.clone());
-    super::factory::new(instruments, syntax, names, scopes)
+/// Index both declarations and resolve the type reference without rebuilding.
+fn check(service: &impl BindingsServicePort) {
+    use super::types::Definition;
+    use crate::fixtures::contracts::dictionary;
+    use ryo_language::DeclarationKind;
+    run(CASES, Word::Succeeds, |input| Ok(subject(service, input)));
+
+    let (mut sample, semantics) = fixture::linked_type();
+    let mut input = sample.file();
+    input.semantics = Some(&semantics);
+    let mut words = dictionary(QuietKit, &["type", "unique-declaration", "unique"]);
+    let mut buf = WordBuffer::default();
+    let mut sink = fixture::sink(&mut words, &mut buf);
+    let class = BoundName {
+        start: 6_u32.into(),
+        at: 1_u32.into(),
+        redeclares: None,
+    };
+    let alias = BoundName {
+        start: 16_u32.into(),
+        at: 3_u32.into(),
+        redeclares: None,
+    };
+    assert_eq!(
+        service
+            .definitions(&input, 1_u32.into())
+            .collect::<Vec<_>>(),
+        [Definition {
+            id: 1_u32.into(),
+            binding: 2_u32.into(),
+            owner: 0_u32.into(),
+            kind: DeclarationKind::Class
+        }]
+    );
+    assert_eq!(
+        service.indexed(&input, &input.model.bindings).names,
+        [class, alias]
+    );
+    let index = service.indexed(&input, &input.model.bindings);
+    assert_eq!(service.candidates(&input, &index, 6_u32.into()), &[class]);
+    assert_eq!(
+        service.declaration(&input, &index, 6_u32.into()),
+        Some(1_u32.into())
+    );
+    assert_eq!(
+        service.context(&input, &mut sink, 6_u32.into()),
+        Some(0_u32.into())
+    );
+    assert_eq!(
+        service.state(&input, &mut sink, &index, 6_u32.into()),
+        1_u32.into()
+    );
+    assert_eq!(service.phase(&input, 6_u32.into()), 0_u32.into());
+    assert_eq!(service.certainty(&mut sink, &[class]), 2_u32.into());
 }

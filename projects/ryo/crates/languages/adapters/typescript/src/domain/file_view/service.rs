@@ -20,7 +20,10 @@ pub(super) struct FileViewService<I> {
     instruments: I,
 }
 
-impl<I> FileViewService<I> {
+impl<I> FileViewService<I>
+where
+    I: ryo_language::Instruments,
+{
     /// Bind the worker's inputs without touching file storage.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }

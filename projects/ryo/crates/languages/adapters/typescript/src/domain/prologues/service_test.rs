@@ -1,9 +1,10 @@
 //! Unit cases for `ProloguesService`.
 
-use super::interface::ProloguesServicePort as _;
+use super::interface::ProloguesServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::WordBuffer;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort as _;
+use crate::fixtures::{contract::QuietKit, contracts as fixture};
 use ryo_language::FrozenDictionary;
 
 type Input = ();
@@ -17,32 +18,61 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
     expect: Expect::Value(String::new()),
 }];
 
-fn subject((): ()) -> String {
+fn subject(service: &impl ProloguesServicePort, (): ()) -> String {
     let mut dict = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+        &ryo_language::DictionaryFactory::new(QuietKit),
         &FrozenDictionary::default(),
     );
     let mut buf = WordBuffer::default();
-    let mut sink = crate::factory::tree_readers(crate::fixtures::contract::QuietKit)
-        .1
-        .word_sink(&mut dict, &mut buf);
-    let sym = reader().argument(&mut sink);
-    crate::factory::tree_readers(crate::fixtures::contract::QuietKit)
-        .1
+    let (_, syntax) = crate::factory::tree_readers(QuietKit);
+    let mut sink = syntax.word_sink(&mut dict, &mut buf);
+    let sym = service.argument(&mut sink);
+    syntax
         .text_of(&sink, sym)
         .map_or_else(String::new, |text| <&str>::from(text).to_owned())
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let (views, syntax, names) = fixture::names();
+    check(&super::factory::new(QuietKit, views, syntax, names));
 }
 
-/// Construct the reader with its production dependencies.
-fn reader() -> impl super::interface::ProloguesServicePort {
-    let instruments = crate::fixtures::contract::QuietKit;
-    let views = crate::domain::file_view::factory::new(instruments);
-    let syntax = crate::domain::syntax_reading::factory::new(instruments, views.clone());
-    let names = crate::domain::name_facts::factory::new(instruments, views.clone(), syntax.clone());
-    super::factory::new(instruments, views, syntax, names)
+/// Preserve the directive spelling while clearing its argument.
+fn check(service: &impl ProloguesServicePort) {
+    use crate::domain::nodes::types::Node;
+    use crate::domain::tokens::types::Token;
+    use crate::fixtures::contracts::{dictionary, rows, span};
+    use fixture::Element::{Branch, Leaf};
+    run(CASES, Word::Succeeds, |input| Ok(subject(service, input)));
+    let mut sample = fixture::sample(
+        b"'use strict';",
+        &[Branch(
+            Node::ExpressionStatement,
+            0,
+            13,
+            &[Branch(Node::Literal, 0, 12, &[Leaf(Token::String, 0, 12)])],
+        )],
+    );
+
+    let input = sample.file();
+    let mut words = dictionary(QuietKit, &["use strict", ""]);
+    let mut buf = WordBuffer::default();
+    let mut sink = fixture::sink(&mut words, &mut buf);
+
+    assert_eq!(service.argument(&mut sink), 1_u32.into());
+    assert_eq!(
+        service.directive(&input, &mut sink, 1_u32.into()),
+        Some(0_u32.into())
+    );
+    let mut directive_out = rows([]);
+    let directive_expected = rows([ryo_language::DirectiveRow {
+        file: 0_u32.into(),
+        kind: 0_u32.into(),
+        text: 1_u32.into(),
+        span: span(0, 13),
+    }]);
+    assert_ne!(directive_out, directive_expected);
+    service.directive_rows(&input, &mut words, &mut directive_out);
+    assert_eq!(directive_out, directive_expected);
 }

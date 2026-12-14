@@ -1,10 +1,11 @@
 //! Unit cases for `PatternsService`.
 
-use super::interface::PatternsServicePort as _;
+use super::interface::PatternsServicePort;
 use super::types::PatternRole;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::{PatternElementFact, PatternNesting, PatternParentKind};
 use crate::domain::syntax::types::PatternNode;
+use crate::fixtures::{contract::QuietKit, contracts as fixture};
 use ryo_language::{ByteSpan, ChildOrdinal, Integer, Offset, Position};
 
 type Input = (PatternParentKind, ChildOrdinal);
@@ -32,7 +33,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-fn subject((parent_kind, ordinal): (PatternParentKind, ChildOrdinal)) -> PatternRole {
+fn subject(
+    service: &impl PatternsServicePort,
+    (parent_kind, ordinal): (PatternParentKind, ChildOrdinal),
+) -> PatternRole {
     let element = PatternElementFact {
         id: Position::from(10_u32),
         carrier: Position::from(0_u32),
@@ -47,18 +51,90 @@ fn subject((parent_kind, ordinal): (PatternParentKind, ChildOrdinal)) -> Pattern
         nesting: PatternNesting::Nested,
         parent_kind,
     };
-    reader().role(&element)
+    service.role(&element)
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let (views, syntax) = crate::factory::tree_readers(QuietKit);
+    check(&super::factory::new(QuietKit, views, syntax));
 }
 
-/// Construct the reader with its production dependencies.
-fn reader() -> impl super::interface::PatternsServicePort {
-    let instruments = crate::fixtures::contract::QuietKit;
-    let views = crate::domain::file_view::factory::new(instruments);
-    let syntax = crate::domain::syntax_reading::factory::new(instruments, views.clone());
-    super::factory::new(instruments, views, syntax)
+/// Check the carrier, the range endpoint and its relationship.
+fn check(service: &impl PatternsServicePort) {
+    use crate::domain::file_view::types::{
+        CarrierFacts, PatternFacts, PatternFlagStatus, PatternFlagText,
+    };
+    use crate::domain::model::types::WordBuffer;
+    use crate::domain::nodes::types::Node;
+    use crate::fixtures::contracts::{dictionary, rows, span};
+    use fixture::Element::Branch;
+    run(CASES, Word::Succeeds, |input| Ok(subject(service, input)));
+
+    let mut tree = fixture::sample(b"/[a-z]/i", &[Branch(Node::Literal, 0, 8, &[])]);
+    let mut input = tree.file();
+    let element = PatternElementFact {
+        id: 0xc000_0001_u32.into(),
+        carrier: 1_u32.into(),
+        parent: 0xc000_0000_u32.into(),
+        ordinal: 0_u32.into(),
+        kind: PatternNode::Character,
+        span: span(2, 3),
+        value: 97_i64.into(),
+        nesting: PatternNesting::Nested,
+        parent_kind: PatternParentKind::Range,
+    };
+    let patterns = PatternFacts {
+        carriers: vec![CarrierFacts {
+            host: 1_u32.into(),
+            flags: PatternFlagText("i".to_owned()),
+            refusal: None,
+            flag_status: PatternFlagStatus::default(),
+            place: None,
+        }],
+        elements: vec![element],
+    };
+    input.patterns = Some(&patterns);
+    let mut words = dictionary(QuietKit, &["i", "parsed", "character", "a", "min"]);
+    let mut buf = WordBuffer::default();
+    let mut sink = fixture::sink(&mut words, &mut buf);
+    assert_eq!(service.text(&input, &mut sink, &element), 3_u32.into());
+    assert_eq!(service.role(&element), PatternRole::Min);
+    assert_eq!(service.field(&mut sink, &element), 4_u32.into());
+    let mut pattern_parse_out = rows([]);
+    let pattern_parse_expected = rows([ryo_language::PatternParseRow {
+        file: 0_u32.into(),
+        carrier: 1_u64.into(),
+        flags: 0_u32.into(),
+        outcome: 1_u32.into(),
+        error: ryo_language::NO_SYMBOL,
+        span: span(0, 8),
+    }]);
+    assert_ne!(pattern_parse_out, pattern_parse_expected);
+    service.pattern_parse_rows(&input, &mut words, &mut pattern_parse_out);
+    assert_eq!(pattern_parse_out, pattern_parse_expected);
+    let mut pattern_syntax_out = rows([]);
+    let pattern_syntax_expected = rows([ryo_language::PatternSyntaxRow {
+        file: 0_u32.into(),
+        id: 0xc000_0001_u64.into(),
+        carrier: 1_u64.into(),
+        kind: 2_u32.into(),
+        text: 3_u32.into(),
+        value: 97_i64.into(),
+        span: span(2, 3),
+    }]);
+    assert_ne!(pattern_syntax_out, pattern_syntax_expected);
+    service.pattern_syntax_rows(&input, &mut words, &mut pattern_syntax_out);
+    assert_eq!(pattern_syntax_out, pattern_syntax_expected);
+    let mut pattern_child_out = rows([]);
+    let pattern_child_expected = rows([ryo_language::PatternChildRow {
+        file: 0_u32.into(),
+        parent: 0xc000_0000_u64.into(),
+        child: 0xc000_0001_u64.into(),
+        ordinal: 0_i64.into(),
+        field: 4_u32.into(),
+    }]);
+    assert_ne!(pattern_child_out, pattern_child_expected);
+    service.pattern_child_rows(&input, &mut words, &mut pattern_child_out);
+    assert_eq!(pattern_child_out, pattern_child_expected);
 }

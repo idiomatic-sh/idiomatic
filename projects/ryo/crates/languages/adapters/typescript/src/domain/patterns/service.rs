@@ -25,7 +25,10 @@ pub(super) struct PatternsService<I, V, S> {
     syntax: S,
 }
 
-impl<I, V, S> PatternsService<I, V, S> {
+impl<I, V, S> PatternsService<I, V, S>
+where
+    I: ryo_language::Instruments,
+{
     /// Bind the worker's inputs without touching file storage.
     pub(super) const fn new(instruments: I, views: V, syntax: S) -> Self {
         Self {

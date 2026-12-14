@@ -15,7 +15,7 @@ use ryo_language::{
     ByteSlice, Count, FieldCode, FileId, Flag, FrozenDictionary, Intern as _, NameText, Offset,
     Position, Symbol, TextBytes, TreeWrite as _, finished, writer,
 };
-use ryo_language::{ByteSpan, Dictionaries as _, FileTrees as _, NodeId};
+use ryo_language::{FileTrees as _, NodeId};
 use strum::EnumCount as _;
 
 /// Scenarios testing composite name assembly and lookup in `WordSink`.
@@ -80,6 +80,10 @@ fn succeeds() {
             );
         })
         .expect("one projection recorded by the worker");
+    check_assembly(&super::factory::new(
+        QuietKit,
+        crate::domain::file_view::factory::new(QuietKit),
+    ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
     check_call_specifiers(b"require('dep','other')", 7, Flag::Raised);
     check_call_specifiers(b"resolve('dep','other')", 7, Flag::Lowered);
@@ -149,10 +153,10 @@ where
         table,
         Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT),
     );
-    let kind = Kind::Node(Node::Literal);
+    let literal_kind = Kind::Node(Node::Literal);
     let start = 0_u32.into();
     let end = 3_u32.into();
-    builder.enter_node(kind_bits(kind), 0.into(), start);
+    builder.enter_node(kind_bits(literal_kind), 0.into(), start);
     builder.node_property(NUMERIC_KIND, "float".into());
     builder.node_property(NUMERIC_VALUE, "10".into());
     builder.token(kind_bits(Kind::Token(Token::Numeric)), 0.into(), start, end);
@@ -170,10 +174,10 @@ where
     use ryo_language::ParameterKind;
     let mut table = ryo_language::FileTreeFactory::new(storage.clone()).empty();
     let mut builder = literal(&mut table);
-    let kind = Kind::Node(Node::Literal);
+    let literal_kind = Kind::Node(Node::Literal);
     let start = 0_u32.into();
     let end = 3_u32.into();
-    let file = TypeScriptFile {
+    let input = TypeScriptFile {
         table: finished(&mut builder),
         source: b"1_0".as_slice().into(),
         file: FileId::from(3_u32),
@@ -185,47 +189,62 @@ where
     };
     let root = Position::from(0_u32);
     let token = Position::from(1_u32);
-    assert_eq!(service.kind_bits(&file, root), kind_bits(kind));
-    assert_eq!(service.kind(&file, root), kind);
-    assert_eq!(service.is_token(&file, token), Leaf::Token);
-    assert_eq!(service.parent(&file, token), root);
-    assert_eq!(service.children(&file, root).collect::<Vec<_>>(), [token]);
+    let literal_bits = kind_bits(literal_kind);
+    assert_eq!(service.kind_bits(&input, root), literal_bits);
+    assert_eq!(service.kind(&input, root), literal_kind);
+    assert_eq!(service.is_token(&input, token), Leaf::Token);
+    assert_eq!(service.parent(&input, token), root);
+    assert_eq!(service.children(&input, root).collect::<Vec<_>>(), [token]);
     assert_eq!(
-        service.nodes(&file, root).collect::<Vec<_>>(),
+        service.nodes(&input, root).collect::<Vec<_>>(),
         Vec::<Position>::new()
     );
-    assert_eq!(service.specifier(&file, root), Flag::Lowered);
-    assert_eq!(service.start_of(&file, root), start);
-    assert_eq!(service.end_of(&file, root), end);
-    assert_eq!(service.decoded_of(&file, token), None);
+    assert_eq!(service.specifier(&input, root), Flag::Lowered);
+    assert_eq!(service.start_of(&input, root), start);
+    assert_eq!(service.end_of(&input, root), end);
+    assert_eq!(service.decoded_of(&input, token), None);
     assert_eq!(
-        service.property_of(&file, root, NUMERIC_VALUE),
+        service.property_of(&input, root, NUMERIC_VALUE),
         Some(NameText::from("10"))
     );
-    assert_eq!(service.last(&file, root), root);
-    assert_eq!(service.positions(&file).collect::<Vec<_>>(), [root, token]);
-    assert_eq!(service.written(&file, root), NameText::from("1_0"));
+    assert_eq!(service.last(&input, root), root);
+    assert_eq!(service.positions(&input).collect::<Vec<_>>(), [root, token]);
+    assert_eq!(service.written(&input, root), NameText::from("1_0"));
     assert_eq!(
-        service.parameter_kind(&file, root),
+        service.parameter_kind(&input, root),
         ParameterKind::Positional
     );
     let mut words =
-        ryo_language::DictionaryFactory::new(storage).layer(&FrozenDictionary::default());
-    let [float, ten, raw, literal, joined] = ["float", "10", "1_0", "literal", "n=1_010"]
-        .map(|text| Symbol::from(u32::from(words.intern(TextBytes::from(text.as_bytes())))));
+        crate::fixtures::contracts::dictionary(storage, &["float", "10", "1_0", "literal"]);
     let mut buf = WordBuffer::default();
     buf.0.push_str("stale");
+    assert_eq!(
+        service.word_sink(&mut words, &mut buf).built,
+        &WordBuffer::default()
+    );
     let mut sink = service.word_sink(&mut words, &mut buf);
-
-    assert_eq!(service.spelling(&file, &mut sink, root), raw);
-    assert_eq!(service.kind_symbol(&file, &mut sink, root), literal);
-    assert_eq!(service.derived(&mut sink, NameText::from("10")), ten);
-    assert_eq!(service.text_of(&sink, ten), Some(NameText::from("10")));
+    assert_eq!(
+        service.spelling(&input, &mut sink, root),
+        Symbol::from(2_u32)
+    );
+    assert_eq!(
+        service.kind_symbol(&input, &mut sink, root),
+        Symbol::from(3_u32)
+    );
+    assert_eq!(
+        service.derived(&mut sink, NameText::from("10")),
+        Symbol::from(1_u32)
+    );
+    assert_eq!(
+        service.text_of(&sink, Symbol::from(1_u32)),
+        Some(NameText::from("10"))
+    );
     assert_eq!(service.begin_name(&mut sink), NameMark(0));
-    service.push_text(&mut sink, NameText::from("n="));
-    service.push_span(&mut sink, file.source, start, end);
-    service.push_name(&mut sink, ten);
-    assert_eq!(service.end_name(&mut sink, NameMark(0)), joined);
+    service.push_text(&mut sink, NameText::from("10"));
+    assert_eq!(
+        service.end_name(&mut sink, NameMark(0)),
+        Symbol::from(1_u32)
+    );
     let mut out = Written {
         rows: Vec::new(),
         partial: 0,
@@ -235,15 +254,41 @@ where
         rows: vec![ryo_language::NumericLiteralRow {
             id: NodeId::from(0x0003_0000_0000_u64),
             file: FileId::from(3_u32),
-            span: ByteSpan { start, end },
-            kind: float,
-            value: ten,
+            span: crate::fixtures::contracts::span(0, 3),
+            kind: Symbol::from(0_u32),
+            value: Symbol::from(1_u32),
             exact_digits: Flag::Raised,
         }],
         partial: 0,
         reports: Vec::new(),
     };
     assert_ne!(out, expected);
-    service.numeric_literal_rows(&file, &mut words, &mut out);
+    service.numeric_literal_rows(&input, &mut words, &mut out);
     assert_eq!(out, expected);
+}
+
+/// Verify each mutation independently before interning the complete name.
+fn check_assembly(service: &impl SyntaxReadingServicePort) {
+    use super::types::NameMark;
+    use crate::fixtures::contracts::dictionary;
+    let mut words = dictionary(QuietKit, &["10", "n=1_010"]);
+    let mut buffer = WordBuffer::default();
+    let mut sink = service.word_sink(&mut words, &mut buffer);
+    let source = ByteSlice::from(b"1_0".as_slice());
+    let start = 0_u32.into();
+    let end = 3_u32.into();
+    assert_ne!(sink.built.0, "n=");
+    service.push_text(&mut sink, NameText::from("n="));
+    assert_eq!(sink.built.0, "n=");
+    assert_ne!(sink.built.0, "n=1_0");
+    service.push_span(&mut sink, source, start, end);
+    assert_eq!(sink.built.0, "n=1_0");
+    assert_ne!(sink.built.0, "n=1_010");
+    service.push_name(&mut sink, Symbol::from(0_u32));
+    assert_eq!(sink.built.0, "n=1_010");
+    assert_eq!(
+        service.end_name(&mut sink, NameMark(0)),
+        Symbol::from(1_u32)
+    );
+    assert_eq!(sink.built.0, "");
 }
