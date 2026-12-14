@@ -573,6 +573,16 @@ The shared crate now owns `WalkFactoryServicePort`. The builder tuple and bound 
 
 For a syntax-only query the engine never asks for bindings. For a binding query the engine asks for the surviving relation and columns. Python can then build its [typed index](../../../../projects/ryo/crates/languages/adapters/python/src/inbound/use_cases/walk/service.rs) once for the file. Rust can defer [element hydration](../../../../projects/ryo/crates/languages/adapters/rust/src/inbound/use_cases/walk/use_case.rs). Neither provider decides which rules survive. The current [screening pass](../../../../projects/ryo/crates/engine/src/scan/concepts/screening_pass/service.rs) and [fact access](../../../../projects/ryo/crates/engine/src/scan/concepts/fact_access/service.rs) show where those engine responsibilities live.
 
+### Migration from static relation calls
+
+The current [shared fill contract](../../../../projects/ryo/crates/languages/interface/src/connection/interface.rs) calls `FillItem::fill` without a receiver. A static call has no worker instance on which to retain the selected reader. This is why converting the walk constructor alone leaves direct service selections in some relation items.
+
+The Rust provider now binds [relation readers](../../../../projects/ryo/crates/languages/adapters/rust/src/factory.rs) when the worker opens. Its [file view](../../../../projects/ryo/crates/languages/adapters/rust/src/domain/file_view/types.rs) borrows elements, source, file ID, symbols and indexes. The outer `WalkFile` still borrows the worker’s ports to bridge the existing static API. That bridge remains a migration gap. Do not copy it into new providers.
+
+Keep the worker beside the borrowed model in the engine’s fact source. Use the selected instance for whole and keyed reads. Preserve direct row streaming and the spelling dictionary’s lifetime. Verify each reader through the production factory, swap its collaborator on the same input, compare exact rows and check that the worker recorder owns the nested measurement. The [Rust point suite](../../../../projects/ryo/crates/languages/adapters/rust/tests/support/points.rs) exercises all 21 relation readers.
+
+### Target dispatch contract
+
 The walk's `readers/fills` implements only the provider side of this contract. The project use case has no such dependency. The reader exposes `pub(crate) mod factory;` and keeps `mod service;` private. Here `Catalog` denotes the catalog contract supplied by the worker dependencies.
 
 ```rust
