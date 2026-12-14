@@ -27,6 +27,16 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Close the unchecked planner rule identifier path · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [3aef39457](https://github.com/idiomatic-sh/idiomatic/commit/3aef39457) on [#945](https://github.com/idiomatic-sh/idiomatic/pull/945). The planner schema owns the private string. User text goes through RuleId::try_from, which rejects blank input including Unicode whitespace. The internal BuiltinRule::Query is the sole spelling for standalone queries. |
+| Compatibility | Display preserves the existing spelling. Debug omits the former RuleIdText wrapper. The crate-wide conversion from an arbitrary String is gone. |
+| Local | 137 unit tests, three integration tests, two doc tests, formatting and strict Clippy passed. Opus reviewed the revision after the first design still allowed unchecked construction. |
+| Workspace | TM found 9,260 violations (3 net cleared since #945, 5,991 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 3 findings and added 0. Suppressions moved from 35 to 35. Two module cycles and one re-export cleared. |
+| Remote | [#945 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49375214035) started. Check the planner head separately. |
+
 ### Bind Python layout and token readers to the worker · 2026-12-14
 
 | Evidence | Result |
