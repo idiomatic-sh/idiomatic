@@ -29,6 +29,7 @@ use ryo_relations::{
 use ryo_symbols::Dictionaries as _;
 use ryo_symbols::DictionaryFactory;
 use ryo_symbols::{FrozenDictionary, TextId};
+use ryo_table::StoreFactory as _;
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, Shape, ShapeColumn,
     TableWrite as _, WorkerShare,
@@ -136,7 +137,7 @@ fn resolve_admitted_paths_rejects_undeclared_and_duplicate_paths() {
 fn locate_emit_candidates_rejects_reversed_span_and_falls_back_to_second_key() {
     let factory = Store::default();
     let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let shape = Shape::from(vec![
         ShapeColumn {
             name: ColumnName::from("file".to_owned()),
@@ -392,7 +393,7 @@ fn withheld_empty_listed_and_syntax_rejected_and_absent_file_cases() {
 fn locate_cache_negatively_caches_unavailable_and_evicts_over_byte_budget() {
     let factory = Store::default();
     let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let shape = Shape::from(vec![
         ShapeColumn {
             name: ColumnName::from("file".to_owned()),

@@ -114,10 +114,7 @@ fn work_from_prepared(
             Off,
         ),
         plan,
-        worker: crate::run::service::open(
-            &crate::test_tables::Store::<false>::default(),
-            ryo_table::WorkerShare(1.into()),
-        ),
+        worker: crate::FileBuffers::from(crate::test_tables::Store::<false>::default()),
         input: crate::test_worker::Inputs {
             tables,
             hosted: Vec::new(),

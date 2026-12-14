@@ -23,6 +23,7 @@ use ryo_operators::{
 use ryo_programs::BoundEmit;
 use ryo_relations::FileId;
 use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes};
+use ryo_table::StoreFactory as _;
 use ryo_table::{
     ByteSpan, CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, RowNumber, Shape,
     ShapeColumn, StoredRead as _, TableWrite as _, WorkerShare,
@@ -193,7 +194,7 @@ fn retain_candidates_one_per_key_preserves_source_order() {
 fn publish_every_row_and_one_per_key_lexicographic_dedup() {
     let factory = Store::default();
     let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let shape = Shape::from(vec![
         ShapeColumn {
             name: ColumnName::from("file".to_owned()),
@@ -302,7 +303,7 @@ fn publish_every_row_and_one_per_key_lexicographic_dedup() {
 fn publish_listed_admits_primitive_subjects_and_reports_invalid_file() {
     let factory = Store::default();
     let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("count".to_owned()),
         kind: CellKind::Number,
@@ -354,7 +355,7 @@ fn publish_listed_admits_primitive_subjects_and_reports_invalid_file() {
 fn publish_locations_writes_certified_nodes_and_refuses_missing_path() {
     let factory = Store::default();
     let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let kit = instrumentation::recording::Recorder::default();
     let mut tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(kit.clone()));
     {

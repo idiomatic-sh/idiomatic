@@ -11,17 +11,9 @@ use crate::run::types::{
 };
 use crate::steps::types::PlanNodeId;
 use ryo_table::{
-    CellWord, PackTables, PackedColumn, PopulationEquality, RowCount, Shape, StoreFactory,
-    StoredRead, TableColumns, TableError, Tables, WordMap, WorkerShare,
+    CellWord, PackTables, PackedColumn, PopulationEquality, RowCount, Shape, StoredRead,
+    TableColumns, TableError, Tables, WordMap,
 };
-/// Create the store on its owner's thread with empty frame and request memo.
-// ignore: idiomatic.arch/no-collaborator-params - free-function constructor for FileBuffers<S> at worker startup (returns FileBuffers<S>, not Self, and borrows StoreFactory rather than moving it; FileBuffers lives in types.rs where inherent impls are disallowed)
-pub fn open<S>(store_factory: &impl StoreFactory<Store = S>, share: WorkerShare) -> FileBuffers<S>
-where
-    S: Tables,
-{
-    worker(store_factory.worker(share))
-}
 /// The observed worker counters, independent of the installed instruments.
 pub fn counts<S>(buffers: &FileBuffers<S>) -> RunCounts
 where
@@ -531,49 +523,6 @@ pub(crate) fn stops_of<K, T, I>(service: &RunService<K, T, I>) -> &T {
 /// Borrow the installed instruments from `RunService` for split `impl` blocks.
 pub(crate) fn instruments_of<K, T, I>(service: &RunService<K, T, I>) -> &I {
     &service.instruments
-}
-
-/// Install the worker-local table store and empty memo slots.
-pub(crate) fn worker<S>(store: S) -> FileBuffers<S>
-where
-    S: Tables,
-{
-    FileBuffers::from(super::types::WorkerStorage {
-        store,
-        frame: Vec::new(),
-        frame_dirty: Vec::new(),
-        coloring: FrameColoring::Identity,
-        #[cfg(debug_assertions)]
-        released_nodes: rustc_hash::FxHashSet::default(),
-        fills: rustc_hash::FxHashSet::default(),
-        known: Vec::new(),
-        known_epoch: super::types::StopEpoch(1),
-        empty_fills_mask: super::types::EmptyRelationMask(0),
-        empty_fills_overflow: super::types::OverflowEpoch(0),
-        constants: std::collections::BTreeMap::new(),
-        protected: rustc_hash::FxHashSet::default(),
-        made: Vec::new(),
-        prepared_shapes: Vec::new(),
-        shape_index: rustc_hash::FxHashMap::default(),
-        prepared: rustc_hash::FxHashMap::default(),
-        temporaries: Vec::new(),
-        prefix: None,
-        worklist:
-            crate::operator_catalog::collections::operators::worklist::types::WorkQueue::default(),
-        ordered_walk:
-            crate::operator_catalog::collections::operators::ordered_dfs::types::Walk::default(),
-        graph: crate::kernels::schema::GraphScratch::default(),
-        steps: Vec::new(),
-        answers: crate::compare::types::AnswerBank::default(),
-        lines: Vec::new(),
-        spelling: super::types::SourceSpelling::default(),
-        projected: crate::run::concepts::row_groups::schema::DistinctRows::default(),
-        numbers: Vec::new(),
-        counts: RunCounts {
-            nodes_made: 0.into(),
-            step_runs: 0.into(),
-        },
-    })
 }
 
 /// Sparsely release only the physical file-local frame slots written during the current file,

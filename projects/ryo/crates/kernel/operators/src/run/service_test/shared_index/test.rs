@@ -71,10 +71,7 @@ fn first_ask_records_as_build_139() {
     };
     assert_eq!(prepared(), 1);
     for workers in 1..=6 {
-        work.worker = crate::run::service::open(
-            &tables::Store::<false>::default(),
-            ryo_table::WorkerShare(1.into()),
-        );
+        work.worker = crate::FileBuffers::from(tables::Store::<false>::default());
         for _file in 0_i32..2_i32 {
             let NodeTable::Materialized(matched) = builder::execute(&mut work).unwrap() else {
                 panic!("expected one matched spelling")
@@ -133,10 +130,7 @@ fn binds_once_per_worker_at_first_ask() {
         &local,
         work.worker.as_ref().steps[0].as_ref().unwrap()
     ));
-    work.worker = crate::run::service::open(
-        &tables::Store::<false>::default(),
-        ryo_table::WorkerShare(1.into()),
-    );
+    work.worker = crate::FileBuffers::from(tables::Store::<false>::default());
     drop(builder::execute(&mut work).unwrap());
     assert!(!Arc::ptr_eq(
         &local,
@@ -184,10 +178,7 @@ fn keyed_and_whole_reads_share_one_matcher_per_worker() {
     };
     assert_eq!(count(), 1);
     for expected in 2..=3 {
-        work.worker = crate::run::service::open(
-            &tables::Store::<false>::default(),
-            ryo_table::WorkerShare(1.into()),
-        );
+        work.worker = crate::FileBuffers::from(tables::Store::<false>::default());
         let NodeTable::Materialized(keyed) = builder::execute(&mut work).unwrap() else {
             panic!("keyed anti result")
         };

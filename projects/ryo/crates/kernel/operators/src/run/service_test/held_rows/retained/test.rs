@@ -243,10 +243,7 @@ fn base_never_returns_provider_tables_to_the_worker_pool() -> Result<(), Operato
                 calls: Cell::new(0),
                 frontier: HeldRows::Held(provider_table.clone()),
             };
-            let mut worker = crate::run::service::open(
-                &Store::<true>::default(),
-                ryo_table::WorkerShare(1.into()),
-            );
+            let mut worker = crate::FileBuffers::from(Store::<true>::default());
             let _old = PORTS.replace(Some(vec![]));
             work.driver.run(
                 &work.plan,
@@ -296,8 +293,7 @@ fn base_recycles_a_synthesized_empty_input_once() -> Result<(), OperatorFault> {
     )?;
     work.input.hosted.push(original);
     let mut inputs = test_worker::Inputs::<true>::from(work.input);
-    let mut worker =
-        crate::run::service::open(&Store::<true>::default(), ryo_table::WorkerShare(1.into()));
+    let mut worker = crate::FileBuffers::from(Store::<true>::default());
     let _old = PORTS.replace(Some(vec![]));
     work.driver.run(
         &work.plan,

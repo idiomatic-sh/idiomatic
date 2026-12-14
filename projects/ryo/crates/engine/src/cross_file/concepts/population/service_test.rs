@@ -29,6 +29,7 @@ use ryo_relations::{
 use ryo_symbols::Dictionaries as _;
 use ryo_symbols::DictionaryFactory;
 use ryo_symbols::FrozenDictionary;
+use ryo_table::StoreFactory as _;
 use ryo_table::{
     CellKind, ColumnName, Count, PackTables, Shape, ShapeColumn, StoredRead as _, WorkerShare,
 };
@@ -149,7 +150,7 @@ fn refused_project_root_answers_whole_project_and_unwanted_notes() {
         ProjectReach::WholeProject
     );
     let mut buffers =
-        ryo_operators::run::service::open(&*factory, WorkerShare(Count::from(1_usize)));
+        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let shape = catalog_shape(&CatalogService, Relation::PackageDependency);
     let prep = ryo_operators::run::service::prepare(&mut buffers, &shape);
     let mut fill = ryo_operators::run::service::write_filled(&mut buffers, &prep);
@@ -214,7 +215,7 @@ where
 fn missing_inventory_path_returns_exact_inventory_refusal() {
     let factory = Store::default();
     let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let shape = catalog_shape(&CatalogService, Relation::SourceDependency);
     let prep = ryo_operators::run::service::prepare(&mut buffers, &shape);
     let visit = sample_visit(vec![FilePath::from("a.txt".to_owned())]);
@@ -250,7 +251,7 @@ fn missing_inventory_path_returns_exact_inventory_refusal() {
 fn unclaimed_file_counts_one_successful_in_visit_read() {
     let factory = Store::default();
     let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let shape = catalog_shape(&CatalogService, Relation::SourceDependency);
     let prep = ryo_operators::run::service::prepare(&mut buffers, &shape);
     let visit = sample_visit(vec![
@@ -354,7 +355,7 @@ impl Catalog for SingleColCatalog {
 fn read_visit_tables_uses_injected_catalog_kinds_not_hardcoded_service() {
     let factory = Store::default();
     let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let custom_shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("file".to_owned()),
         kind: CellKind::File,
@@ -532,7 +533,7 @@ fn unsupported_per_file_language_skips_file_entries_and_file_rows_without_counti
 {
     let factory = Store::default();
     let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let shape = catalog_shape(&CatalogService, Relation::SourceDependency);
     let prep = ryo_operators::run::service::prepare(&mut buffers, &shape);
     let conn = LanguageConnection::new(
@@ -754,8 +755,9 @@ fn visit_delivers_partial_through_the_selected_projector_and_writer() {
         DummyWalkEngine(std::marker::PhantomData),
         PerFileNamespaceAndWholeAnalyzedProject,
     ));
-    let mut buffers =
-        ryo_operators::run::service::open(&Store::default(), WorkerShare(Count::from(1_usize)));
+    let mut buffers = ryo_operators::FileBuffers::from(
+        Store::default().worker(WorkerShare(Count::from(1_usize))),
+    );
     let prep = ryo_operators::run::service::prepare(
         &mut buffers,
         &catalog_shape(&CatalogService, relation),

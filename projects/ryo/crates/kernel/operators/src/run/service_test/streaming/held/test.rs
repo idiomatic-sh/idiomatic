@@ -113,8 +113,7 @@ fn restricted_right_tables_are_recycled_on_success_and_refusal() -> Result<(), c
             .map(|table| std::sync::Arc::as_ptr(table.as_ref()).addr())
             .collect::<Vec<_>>();
         let mut inputs = test_worker::Inputs::<true>::from(work.input);
-        let mut worker =
-            crate::run::service::open(&Store::<true>::default(), ryo_table::WorkerShare(1.into()));
+        let mut worker = crate::FileBuffers::from(Store::<true>::default());
         for warm in [false, true] {
             let _prior = PORTS.replace(Some(vec![]));
             let result = work.driver.run(
@@ -248,8 +247,7 @@ fn nested_restricted_union_aligns_columns_and_returns_both_private_results()
         Off,
     )?;
     let mut inputs = test_worker::Inputs::<true>::from(work.input);
-    let mut worker =
-        crate::run::service::open(&Store::<true>::default(), ryo_table::WorkerShare(1.into()));
+    let mut worker = crate::FileBuffers::from(Store::<true>::default());
     let _prior = PORTS.replace(Some(vec![]));
     let run = work.driver.run(
         &work.plan,

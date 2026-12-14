@@ -224,10 +224,7 @@ where
 
         let mut answers = JobAnswers::new();
         let mut scratch = ShardScratch {
-            buffers: ryo_operators::run::service::open(
-                &*self.stores,
-                WorkerShare(Count::from(step)),
-            ),
+            buffers: FileBuffers::from(self.stores.worker(WorkerShare(Count::from(step)))),
             words: self.dictionaries.seeded(data.shared_words),
             paths: ShardPaths::borrowing(&data.joined.paths, &data.joined.path_ids),
             answer_words: AnswerWords::new(),

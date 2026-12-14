@@ -113,7 +113,10 @@ fn file_buffers_keep_their_tables_on_the_worker() {
         scope
             .spawn(|| {
                 let mut work = test_operations::workload(OperatorName::Project, 3, Off).unwrap();
-                work.worker = crate::run::service::open(&factory, WorkerShare(1.into()));
+                work.worker = crate::FileBuffers::from(ryo_table::StoreFactory::worker(
+                    &factory,
+                    WorkerShare(1.into()),
+                ));
                 let NodeTable::Materialized(result) = test_worker::execute(&mut work).unwrap()
                 else {
                     panic!("projected rows were not published")
@@ -283,8 +286,7 @@ fn crossings_per_kernel_run() -> Result<(), OperatorFault> {
                 *input = TestTable::from_rows(&test_operations::schema(), &rows);
                 identities.push(std::sync::Arc::as_ptr(input.as_ref()).addr());
             }
-            let mut buffers =
-                crate::run::service::open(&Store::<true>::default(), WorkerShare(1.into()));
+            let mut buffers = crate::FileBuffers::from(Store::<true>::default());
             let mut inputs = test_worker::Inputs::<true>::from(work.input);
             for first in [true, false] {
                 let _previous = PORTS.replace(Some(Vec::new()));

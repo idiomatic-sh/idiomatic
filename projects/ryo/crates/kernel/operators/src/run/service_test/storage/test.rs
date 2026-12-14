@@ -137,7 +137,7 @@ fn native_projection_prepares_once_and_recycles_its_temporary() -> Result<(), cr
         NativeExtent, NodeTable, PlanInput, Run as _, TreeForm, TreeInput, test_worker as builder,
     };
     use instrumentation::Off;
-    use ryo_table::WorkerShare;
+
     let keys = [0.into(), 1.into()];
     let source = PlanInput::Tree(TreeInput {
         relation: 0.into(),
@@ -150,7 +150,7 @@ fn native_projection_prepares_once_and_recycles_its_temporary() -> Result<(), cr
     let mut work = builder::restore_graph(&[(&project(&["1"]), &[source])], &[shape], vec![], Off)?;
     work.input.tree = crate::test_probes::hierarchy().0;
     let mut inputs = builder::Inputs::<true>::from(work.input);
-    let mut worker = crate::run::service::open(&Store::<true>::default(), WorkerShare(1.into()));
+    let mut worker = crate::FileBuffers::from(Store::<true>::default());
     for (extent, prepares) in [(NativeExtent::Own, 2), (NativeExtent::Whole, 0)] {
         inputs.extent = extent;
         let _previous = PORTS.replace(Some(vec![]));
@@ -215,8 +215,7 @@ fn failed_native_projection_returns_its_partial_writer() -> Result<(), crate::Op
     work.input.extent = NativeExtent::Whole;
     work.input.grammar_kinds = TestTable::vocabulary([]);
     let mut inputs = test_worker::Inputs::<true>::from(work.input);
-    let mut worker =
-        crate::run::service::open(&Store::<true>::default(), ryo_table::WorkerShare(1.into()));
+    let mut worker = crate::FileBuffers::from(Store::<true>::default());
     for prepares in [1, 0] {
         let _old = PORTS.replace(Some(vec![]));
         let outcome = work.driver.run(
@@ -274,10 +273,7 @@ fn frame_gate_and_project_share_the_actual_input_reader() -> Result<(), crate::O
                 instrumentation::Off,
             )?;
             let mut inputs = test_worker::Inputs::<true>::from(work.input);
-            let mut worker = crate::run::service::open(
-                &Store::<true>::default(),
-                ryo_table::WorkerShare(1.into()),
-            );
+            let mut worker = crate::FileBuffers::from(Store::<true>::default());
             let _previous = PORTS.replace(Some(Vec::new()));
             let result = if probe_before_frame {
                 work.driver.run(
@@ -360,8 +356,7 @@ fn nested_native_inputs_return_to_their_own_frames() -> Result<(), crate::Operat
     work.input.tree = crate::test_probes::hierarchy().0;
     work.input.extent = NativeExtent::Whole;
     let mut inputs = test_worker::Inputs::<true>::from(work.input);
-    let mut worker =
-        crate::run::service::open(&Store::<true>::default(), ryo_table::WorkerShare(1.into()));
+    let mut worker = crate::FileBuffers::from(Store::<true>::default());
     let _old = PORTS.replace(Some(vec![]));
     let result = work.driver.run(
         &work.plan,
@@ -413,9 +408,9 @@ fn ended_shrinks_oversized_scratch_buffers_and_preserves_subsequent_use() {
         SOFT_CAP_GRAPH, SOFT_CAP_LINES, SOFT_CAP_NUMBERS, SOFT_CAP_SPELLING_BYTES,
     };
     use crate::test_tables::Store;
-    use ryo_table::{Count, RowNumber, WorkerShare};
+    use ryo_table::{Count, RowNumber};
 
-    let mut worker = crate::run::service::open(&Store::<false>::default(), WorkerShare(1.into()));
+    let mut worker = crate::FileBuffers::from(Store::<false>::default());
     {
         let state = worker.as_mut();
         state.lines.resize(SOFT_CAP_LINES * 4, Count::from(0_usize));

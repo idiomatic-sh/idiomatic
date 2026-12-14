@@ -9,7 +9,7 @@ use crate::{
 
 #[test]
 fn file_empty_shadows_a_nonempty_constant_until_ended() {
-    let mut worker = service::worker(Store::<false>::default());
+    let mut worker = crate::FileBuffers::from(Store::<false>::default());
     let kit = instrumentation::recording::Recorder::default();
     let driver = crate::RunService::new(
         crate::test_worker::kernels(kit.clone()),

@@ -206,10 +206,7 @@ impl SelectGraph {
         let prepared = builder::Work {
             driver: op::RunService::new(kernels, stops, kit),
             plan,
-            worker: op::run::service::open(
-                &crate::tables::Store::<false>::default(),
-                ryo_table::WorkerShare(1.into()),
-            ),
+            worker: op::FileBuffers::from(crate::tables::Store::<false>::default()),
             input: builder::Inputs {
                 tables: vec![nodes_table, calls_table],
                 hosted: Vec::new(),

@@ -13,6 +13,7 @@ use ryo_operators::{
 };
 use ryo_relations::FileId;
 use ryo_symbols::{Dictionary, FrozenDictionary, Lookup as _, TextBytes, TextId};
+use ryo_table::StoreFactory as _;
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, RowNumber, Shape, ShapeColumn,
     StoredRead as _, TableWrite as _, WorkerShare,
@@ -258,8 +259,7 @@ fn antijoin_program() -> (PreparedProgram, PlanNodeId, PlanNodeId, PlanNodeId) {
 fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() {
     let (plan, left, right, anti) = antijoin_program();
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let runner = RecordingRunner {
         excluded_seen: Mutex::new(Vec::new()),
         run_rows: vec![(1_u64, 10_u64), (2_u64, 20_u64)],
@@ -367,8 +367,7 @@ fn restrict_uncertain_excludes_files_on_as_of() {
         &FrozenDictionary::default(),
     );
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let runner = RecordingRunner {
         excluded_seen: Mutex::new(Vec::new()),
         run_rows: Vec::new(),

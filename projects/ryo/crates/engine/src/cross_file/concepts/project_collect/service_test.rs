@@ -125,7 +125,7 @@ fn write_packed_slice_replaces_file_and_interns_symbols() {
     let packed = pack_whole_table(&mut store, &table, Count::from(2_usize)).expect("pack");
 
     let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let buf_prep = ryo_operators::run::service::prepare(&mut buffers, &shape);
     let mut filler = ryo_operators::run::service::write_filled(&mut buffers, &buf_prep);
     let mut dst_dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());

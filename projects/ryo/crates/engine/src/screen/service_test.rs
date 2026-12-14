@@ -73,6 +73,7 @@ use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{
     Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId, TextLookup,
 };
+use ryo_table::StoreFactory as _;
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, ColumnRead, Count, NameText, Offset, RowCount,
     RowNumber, Shape, ShapeColumn, StoredRead, TableColumns, WorkerShare,
@@ -1265,8 +1266,7 @@ fn eval_spans_screen_off(
         Off,
     );
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let mut inputs = EvalInputs {
         tree: &file.tree,
         kind_words,

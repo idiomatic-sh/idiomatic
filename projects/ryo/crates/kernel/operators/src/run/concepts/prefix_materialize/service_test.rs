@@ -4,19 +4,17 @@
 use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::prefix::types::PrefixSuspendDepth;
 use crate::run::concepts::prefix_materialize::interface::PrefixTables as _;
-use crate::run::service::open;
 use crate::run::types::NativeExtent;
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker as builder;
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
-use ryo_table::WorkerShare;
+
 use ryo_tree::{FileTreeFactory, FileTrees as _};
 
 #[test]
 fn try_materialize_returns_none_when_suspended_or_unbound() {
-    let store = Store::<false>::default();
-    let mut buffers = open(&store, WorkerShare(1_usize.into()));
+    let mut buffers = crate::FileBuffers::from(Store::<false>::default());
     buffers.as_mut().prefix_mut().suspended_depth = PrefixSuspendDepth(1);
     let program = PreparedProgram::default();
     let inputs = builder::Inputs {

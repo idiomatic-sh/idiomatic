@@ -7,9 +7,8 @@ use super::service::{
 };
 use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::prefix::constants::SOFT_CAP_PREFIX_HITS;
-use crate::run::service::open;
 use crate::test_tables::Store;
-use ryo_table::{Position, WorkerShare};
+use ryo_table::Position;
 use ryo_tree::Presence;
 
 #[test]
@@ -19,8 +18,7 @@ fn empty_program_reports_absent_and_end_file_shrinks_oversized_hits() {
     assert_eq!(usize::from(compiled_matcher_count(&program)), 0_usize);
     assert_eq!(usize::from(compiled_node_count(&program)), 0_usize);
 
-    let store = Store::<false>::default();
-    let mut buffers = open(&store, WorkerShare(1_usize.into()));
+    let mut buffers = crate::FileBuffers::from(Store::<false>::default());
     begin_active_selection(&mut buffers);
     let scratch = buffers.as_mut().prefix_mut();
     scratch

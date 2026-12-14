@@ -3,7 +3,7 @@ use crate::tables::{Store, TestTable};
 use instrumentation::Instruments;
 use ryo_operators::{self as ops, PlanInputs, Prepare as _, Resources, Run as _};
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
-use ryo_table::{CellWord, Shape, WorkerShare};
+use ryo_table::{CellWord, Shape};
 use ryo_tree::{FileTreeFactory, FileTrees as _};
 
 /// Inject the same observer into scalar comparison and kernel execution.
@@ -343,7 +343,7 @@ where
             kit,
         ),
         plan,
-        worker: running::open(&Store::<false>::default(), WorkerShare(1.into())),
+        worker: ops::FileBuffers::from(Store::<false>::default()),
         input: Inputs {
             tables,
             hosted: Vec::new(),

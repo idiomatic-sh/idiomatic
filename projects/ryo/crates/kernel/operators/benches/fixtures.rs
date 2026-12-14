@@ -599,10 +599,7 @@ pub(crate) fn partition_work(
     Ok(builder::Work {
         driver: op::RunService::new(kernels, stop_policy, kit),
         plan,
-        worker: op::run::service::open(
-            &crate::tables::Store::<false>::default(),
-            ryo_table::WorkerShare(1.into()),
-        ),
+        worker: op::FileBuffers::from(crate::tables::Store::<false>::default()),
         input: builder::Inputs {
             tables: vec![data, TestTable::from_rows(&data_shape, &[]), driver],
             hosted: Vec::new(),

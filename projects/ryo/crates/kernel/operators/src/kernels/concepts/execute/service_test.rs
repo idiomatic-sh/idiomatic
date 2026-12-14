@@ -5,7 +5,6 @@ use crate::kernels::concepts::binding::interface::KernelPrepare as _;
 use crate::kernels::service::KernelsService;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
-use crate::run::service::worker;
 use crate::test_operations::workload;
 use crate::test_tables::Store;
 use instrumentation::Off;
@@ -27,7 +26,7 @@ fn check_step_ready_rejects_unprepared_worker_shape() {
             &mut work.context.dictionary,
         )
         .expect("prepare kernel step");
-    let buffers = worker(Store::<false>::default());
+    let buffers = crate::FileBuffers::from(Store::<false>::default());
     assert_eq!(
         check_step_ready(&work.plan, &buffers, work.node, &prepared_step).err(),
         Some(OperatorFault::NotRun)

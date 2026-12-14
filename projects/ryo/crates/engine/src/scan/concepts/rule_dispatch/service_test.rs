@@ -61,6 +61,7 @@ use ryo_programs::{Bind, BindRequest, BoundPrograms, Programs};
 use ryo_programs::{BindEntry, BoundCrossing, BoundEmit, BoundRule, RuleReads};
 use ryo_relations::{CatalogService, FileId, LanguageName, TermsService};
 use ryo_symbols::{Dictionary, Intern};
+use ryo_table::StoreFactory as _;
 use ryo_table::{ByteSpan, CellKind, CellWord, ColumnName, ColumnNumber, ShapeColumn};
 use ryo_table::{Count, Shape, TableFill, WorkerShare};
 use ryo_tree::{LocateService, Presence};
@@ -217,7 +218,7 @@ fn make_empty_file<'a>(
 #[test]
 fn flush_buffer_counts_accumulates_without_overwriting_prior_totals() {
     let factory = Store::default();
-    let buffers = ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let mut counters = ScanCounters {
         step_runs: StepCount::from(5_u64),
         nodes_made: StepCount::from(3_u64),

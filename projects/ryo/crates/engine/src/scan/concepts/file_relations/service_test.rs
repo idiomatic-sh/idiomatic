@@ -20,6 +20,7 @@ use ryo_language::{
 use ryo_operators::HostedNumber;
 use ryo_relations::{Catalog as _, CatalogService, FileId, LanguageName, Relation, RelationName};
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId};
+use ryo_table::StoreFactory as _;
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, RowNumber, Shape, ShapeColumn,
     StoredRead as _, TableFill, TableWrite as _, WorkerShare,
@@ -165,7 +166,7 @@ fn engine_relations_classify_and_fill_without_naming_variants() {
 
     let factory = Store::default();
     let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let mut dict = ryo_symbols::Dictionaries::layer(
         &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
         &FrozenDictionary::default(),
@@ -238,7 +239,7 @@ fn filesystem_line_handles_lf_crlf_missing_trailing_newline_blank_and_empty_file
     let snapshot = CatalogSnapshot::capture(&CatalogService);
     let factory = Store::default();
     let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let mut dict = ryo_symbols::Dictionaries::layer(
         &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
         &FrozenDictionary::default(),
@@ -319,7 +320,7 @@ fn filesystem_line_handles_lf_crlf_missing_trailing_newline_blank_and_empty_file
 fn extent_validation_detects_all_four_provider_faults() {
     let factory = Store::default();
     let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let shape = Shape::from(vec![
         ShapeColumn {
             name: ColumnName::from("node".to_owned()),
@@ -416,7 +417,7 @@ fn host_tables_and_named_reads_retain_per_source_outcomes() {
     };
     let factory = Store::default();
     let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let mut dict = ryo_symbols::Dictionaries::layer(
         &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
         &FrozenDictionary::default(),

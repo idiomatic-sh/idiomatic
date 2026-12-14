@@ -169,10 +169,7 @@ fn open_probed_work(
             Off,
         ),
         plan,
-        worker: crate::run::service::open(
-            &crate::test_tables::Store::<false>::default(),
-            ryo_table::WorkerShare(1.into()),
-        ),
+        worker: crate::FileBuffers::from(crate::test_tables::Store::<false>::default()),
         input: crate::test_worker::Inputs {
             tables,
             hosted: Vec::new(),
@@ -266,10 +263,7 @@ fn pair_probe_eligibility_reports_missing_nodes_and_skips_oversized_drivers() {
     let kit = instrumentation::recording::Recorder::default();
     let service = crate::test_worker::kernels(kit.clone());
     let plan = crate::PreparedProgram::default();
-    let buffers = crate::run::service::open(
-        &crate::test_tables::Store::<false>::default(),
-        ryo_table::WorkerShare(1.into()),
-    );
+    let buffers = crate::FileBuffers::from(crate::test_tables::Store::<false>::default());
     let decide = |rows: usize| {
         service.pair_probe_eligibility(
             &plan,

@@ -174,8 +174,7 @@ where
     use crate::Run as _;
     use crate::test_tables::{PORTS, PortCall, Store};
     let address = std::sync::Arc::as_ptr(work.input.tables[0].as_ref()).addr();
-    let mut buffers =
-        crate::run::service::open(&Store::<true>::default(), ryo_table::WorkerShare(1.into()));
+    let mut buffers = crate::FileBuffers::from(Store::<true>::default());
     let mut input = crate::test_worker::Inputs::<true>::from(work.input);
     let mut context = work.context;
     let _old = PORTS.replace(Some(Vec::new()));

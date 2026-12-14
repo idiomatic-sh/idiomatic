@@ -7,7 +7,7 @@ use crate::{
     test_worker,
 };
 use instrumentation::Off;
-use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn, WorkerShare};
+use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
 
 fn names(words: &[&str]) -> Vec<ColumnName> {
     words.iter().map(|name| (*name).to_owned().into()).collect()
@@ -46,7 +46,7 @@ fn read(
         .map(|index| PlanInput::Relation(index.into()));
     let work = test_worker::restore(operation, sources, &shapes, tables, Off)?;
     let mut inputs = test_worker::Inputs::<true>::from(work.input);
-    let mut buffers = crate::run::service::open(&Store::<true>::default(), WorkerShare(1.into()));
+    let mut buffers = crate::FileBuffers::from(Store::<true>::default());
     let mut context = work.context;
     let _prior = PORTS.replace(Some(Vec::new()));
     let status = work.driver.run(

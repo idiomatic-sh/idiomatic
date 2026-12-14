@@ -148,8 +148,7 @@ fn publish_emit_answer_returns_empty_when_emit_node_is_absent() {
         DictionaryFactory::new(Off),
         ryo_tree::FileTreeFactory::new(Off),
     );
-    let mut buffers =
-        ryo_operators::run::service::open(&*factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("file".to_owned()),
         kind: CellKind::File,

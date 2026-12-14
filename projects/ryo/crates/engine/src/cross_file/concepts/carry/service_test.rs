@@ -281,8 +281,10 @@ fn send_worker_file(
 #[test]
 fn file_handover_keeps_packed_rows_notes_manifest_and_joins_deterministically() {
     let factory = Store::default();
-    let mut buf_a = ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
-    let mut buf_b = ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buf_a =
+        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let mut buf_b =
+        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let carry_svc = CarryService::new(Off, DictionaryFactory::new(Off));
 
     let mut base_dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
@@ -399,7 +401,7 @@ fn join_handovers_is_bit_for_bit_identical_when_worker_assignments_are_swapped()
 
     let write_file = |handover: &mut Handover<TestStore, Off>, file_raw: u32, words: &[&[u8]]| {
         let mut buf =
-            ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+            ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
         let mut dict = DictionaryFactory::new(Off).layer(&frozen);
         let prep = ryo_operators::run::service::prepare(&mut buf, &carry_shape());
         let mut wr =
@@ -488,7 +490,8 @@ fn join_handovers_is_bit_for_bit_identical_when_worker_assignments_are_swapped()
 #[test]
 fn missing_destination_absent_returns_missing_public_null() {
     let factory = Store::default();
-    let mut buf = ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buf =
+        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let mut base_dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let src_absent = base_dict.reserve(TextBytes::from(&b""[..]));
     let frozen = ryo_symbols::intern::service::freeze(base_dict);
@@ -622,7 +625,7 @@ fn consuming_handover_join_is_identical_across_worker_counts_and_drops_transfer_
         .take(worker_count)
         .collect();
         let mut buf =
-            ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+            ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
         for (file_idx, &word) in payloads.iter().enumerate() {
             let worker_idx = file_idx % worker_count;
             let file_raw = u32::try_from(file_idx).expect("file_idx fits u32");
@@ -778,7 +781,7 @@ fn partial_free_empty_cut_frontiers_are_implicit_while_partials_rejected_and_ref
         emit: ryo_operators::StepScope::CrossFile,
     };
     let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let tables = build_joined_frontiers(
         &cut,
         &[

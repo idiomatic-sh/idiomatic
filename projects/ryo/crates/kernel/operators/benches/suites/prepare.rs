@@ -563,8 +563,7 @@ fn compile_prefix(
         &mut dictionary,
     )?;
     let tree = input.tree();
-    let worker =
-        ops::run::service::open(&Store::<false>::default(), ryo_table::WorkerShare(1.into()));
+    let worker = ops::FileBuffers::from(Store::<false>::default());
     let text_policy = input.text_policy();
     Ok(builder::Work {
         driver: ops::RunService::new(

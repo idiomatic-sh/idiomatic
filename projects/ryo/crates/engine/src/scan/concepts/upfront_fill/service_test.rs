@@ -36,6 +36,7 @@ use ryo_relations::{
     LanguageName, Provenance, Relation, RowScope,
 };
 use ryo_symbols::{Dictionary, FrozenDictionary};
+use ryo_table::StoreFactory as _;
 use ryo_table::{CellWord, ColumnNumber, Count, TableFill, WorkerShare};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -258,7 +259,7 @@ fn fill_project_witness_propagates_table_error_into_slot_refusal() {
     let group = make_group(bound, LanguageWalkSnapshot::default());
     let stores = Store::default();
     let mut worker_group = GroupWorkerState {
-        buffers: ryo_operators::run::service::open(&stores, WorkerShare(Count::from(1_usize))),
+        buffers: ryo_operators::FileBuffers::from(stores.worker(WorkerShare(Count::from(1_usize)))),
         dictionary: ryo_symbols::Dictionaries::layer(
             &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
             &FrozenDictionary::default(),
@@ -331,7 +332,7 @@ fn fill_project_witness_propagates_table_error_into_slot_refusal() {
 
 fn make_worker_group(stores: &Store) -> GroupWorkerState<Store, instrumentation::Off> {
     GroupWorkerState {
-        buffers: ryo_operators::run::service::open(stores, WorkerShare(Count::from(1_usize))),
+        buffers: ryo_operators::FileBuffers::from(stores.worker(WorkerShare(Count::from(1_usize)))),
         dictionary: ryo_symbols::Dictionaries::layer(
             &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
             &FrozenDictionary::default(),

@@ -27,7 +27,7 @@ use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::interface::{PlanInputs, RenderRows, Run as _};
 use crate::run::service::{
-    RunService, ended, open, release_frame_nodes, rows, set_coloring, table, with_restricted_frame,
+    RunService, ended, release_frame_nodes, rows, set_coloring, table, with_restricted_frame,
 };
 use crate::run::types::{
     ColoringFingerprint, FactRows, FieldWords, FrameColoring, FrameSlot, HeldRows, NativeExtent,
@@ -41,9 +41,7 @@ use instrumentation::Off;
 use ryo_relations::Relation;
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes};
-use ryo_table::{
-    CellKind, CellWord, ColumnName, ColumnNumber, Count, Offset, Shape, ShapeColumn, WorkerShare,
-};
+use ryo_table::{CellKind, CellWord, ColumnName, ColumnNumber, Count, Offset, Shape, ShapeColumn};
 use ryo_tree::{EmbeddedMapping, EmbeddedText, FileTree, Presence, TreeWrite as _};
 use ryo_tree::{FileTreeFactory, FileTrees as _};
 use std::sync::Arc;
@@ -577,9 +575,8 @@ fn assert_prefix_parity(run: &ParityRun<'_>) -> Result<Vec<Vec<String>>, Operato
         Some(tbl) => vec![TestTable::from_rows(&elements_shape(), &[]), tbl.clone()],
         None => vec![TestTable::from_rows(&elements_shape(), &[])],
     };
-    let store = Store::<false>::default();
 
-    let mut buf_on = open(&store, WorkerShare(1_usize.into()));
+    let mut buf_on = crate::FileBuffers::from(Store::<false>::default());
     let mut res_on = SynthResources {
         source: run.source.to_vec(),
         symbols: DictionaryFactory::new(Off).layer(run.base_dict),
@@ -616,7 +613,7 @@ fn assert_prefix_parity(run: &ParityRun<'_>) -> Result<Vec<Vec<String>>, Operato
         .run(run.program, run.root, &mut buf_on, &mut in_on, &mut res_on)
         .map(|()| extract_decoded_rows(table(&buf_on, run.root), shape, &res_on.symbols));
 
-    let mut buf_off = open(&store, WorkerShare(1_usize.into()));
+    let mut buf_off = crate::FileBuffers::from(Store::<false>::default());
     let mut res_off = SynthResources {
         source: run.source.to_vec(),
         symbols: DictionaryFactory::new(Off).layer(run.base_dict),
@@ -1320,8 +1317,7 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
         StopsService::new(crate::FunctionItems::all(), Off),
         Off,
     );
-    let store = Store::<false>::default();
-    let mut buffers = open(&store, WorkerShare(1_usize.into()));
+    let mut buffers = crate::FileBuffers::from(Store::<false>::default());
 
     set_coloring(
         &mut buffers,

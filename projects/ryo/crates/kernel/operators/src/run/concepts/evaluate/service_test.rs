@@ -52,7 +52,7 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
     use crate::test_tables::{Store, TestTable};
     use crate::test_worker::{self, Context, Inputs};
     use crate::{Prepare as _, Resources as _};
-    use ryo_table::{CellKind, Shape, ShapeColumn, WorkerShare};
+    use ryo_table::{CellKind, Shape, ShapeColumn};
 
     let shape = Shape::from(vec![ShapeColumn {
         name: "x".to_owned().into(),
@@ -110,7 +110,7 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
         crate::StopsService::new(crate::FunctionItems::all(), Off),
         Off,
     );
-    let mut buffers = crate::run::service::open(&Store::<false>::default(), WorkerShare(1.into()));
+    let mut buffers = crate::FileBuffers::from(Store::<false>::default());
     let mut inputs = Inputs {
         tables: vec![table.clone()],
         hosted: Vec::new(),
@@ -203,7 +203,7 @@ fn releases_cross_file_single_consumer_constants_unless_protected() {
     use crate::run::types::NodeRows;
     use crate::test_tables::{Store, TestTable};
     use crate::test_worker::{self, Context, Inputs};
-    use ryo_table::{CellKind, Shape, ShapeColumn, WorkerShare};
+    use ryo_table::{CellKind, Shape, ShapeColumn};
 
     let shape = Shape::from(vec![ShapeColumn {
         name: "x".to_owned().into(),
@@ -226,7 +226,7 @@ fn releases_cross_file_single_consumer_constants_unless_protected() {
         crate::StopsService::new(crate::FunctionItems::all(), Off),
         Off,
     );
-    let mut buffers = crate::run::service::open(&Store::<false>::default(), WorkerShare(1.into()));
+    let mut buffers = crate::FileBuffers::from(Store::<false>::default());
     let mut inputs = Inputs {
         tables: vec![small_table],
         hosted: Vec::new(),

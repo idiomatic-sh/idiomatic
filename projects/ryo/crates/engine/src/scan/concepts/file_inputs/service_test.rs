@@ -166,7 +166,7 @@ impl FactSource for ModeFacts {
 fn screen_and_plan_inputs_share_one_fill_per_relation() {
     let factory = Store::default();
     let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
     let mut run_words = fresh_words();
     let mut file_words = fresh_words();
@@ -350,7 +350,7 @@ fn resources_resolves_paths_and_refuses_render_without_numbered_file() {
 fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure() {
     let factory = Store::default();
     let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
     let mut run_words = fresh_words();
     let mut file_words = fresh_words();
@@ -522,7 +522,7 @@ fn prepare_supply_tree_plan(
 fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() {
     let factory = Store::default();
     let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
     let mut dict = fresh_words();
     let absent = dict.reserve(TextBytes::from(&b""[..]));
@@ -693,7 +693,7 @@ fn build_embedded_expansion_tree_and_bound(
 fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
     let factory = Store::default();
     let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
     let mut dict = fresh_words();
     let absent = dict.reserve(TextBytes::from(&b""[..]));
@@ -870,7 +870,7 @@ fn lazy_fill_uses_whole_demand_not_keyed_narrowing() {
     );
     let factory = Store::default();
     let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
     let mut run_words = fresh_words();
     let mut file_words = fresh_words();
@@ -966,7 +966,7 @@ fn lazy_fill_missing_claimed_provider_records_partial() {
     );
     let factory = Store::default();
     let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
     let mut run_words = fresh_words();
     let tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
@@ -1163,7 +1163,7 @@ fn fill_two_rules_with_incoming(
 ) -> ([u64; 16], usize, Vec<Demand>) {
     let factory = Store::default();
     let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
     let mut run_words = fresh_words();
     let _reserved_zero = run_words.intern(TextBytes::from(&b"reserved_zero"[..]));
@@ -1327,7 +1327,7 @@ fn lazy_fill_unions_column_demands_across_rules_and_matches_full_demand() {
 fn reset_clears_unavailable_relations_and_lazy_failures_before_reusing_a_worker() {
     let factory = Store::default();
     let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let mut cache = FileFactCache::new(Count::from(1_usize));
     let relation = CatalogService.all()[0];
     cache.record_unavailable(relation);

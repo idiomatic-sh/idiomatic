@@ -13,6 +13,7 @@ use ryo_relations::{FileId, ReasonName, UnknownName, UnknownReason};
 use ryo_symbols::Dictionaries as _;
 use ryo_symbols::DictionaryFactory;
 use ryo_symbols::{FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextLookup};
+use ryo_table::StoreFactory as _;
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, RowCount, Shape, ShapeColumn, TableError,
     TableWrite as _, WorkerShare,
@@ -75,7 +76,8 @@ fn transfer_vocabulary_reserves_distinct_ids_for_equal_spellings_across_language
 #[test]
 fn finalized_handover_refuses_carry_and_reserved_length_mismatch_returns_error() {
     let factory = Store::default();
-    let mut buf = ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buf =
+        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let mut base_dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let absent_id = base_dict.reserve(TextBytes::from(&b""[..]));
     let frozen = ryo_symbols::intern::service::freeze(base_dict);

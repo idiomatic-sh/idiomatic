@@ -57,7 +57,7 @@ fn locate_test_span(locator: &mut LocateService<Off>, raw: &[u8], span: ByteSpan
 fn locate_answer_rows_resolves_span_and_node_columns() {
     let factory = Store::default();
     let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let shape = Shape::from(vec![
         ShapeColumn {
             name: ColumnName::from("span".to_owned()),
@@ -295,7 +295,9 @@ fn with_antijoin(
     let factory = Store::default();
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
     let mut worker_group = GroupWorkerState::<TestStore, Off> {
-        buffers: ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize))),
+        buffers: ryo_operators::FileBuffers::from(
+            factory.worker(WorkerShare(Count::from(1_usize))),
+        ),
         dictionary: ryo_symbols::Dictionaries::layer(
             &ryo_symbols::DictionaryFactory::new(Off),
             &FrozenDictionary::default(),

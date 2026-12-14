@@ -27,7 +27,7 @@ use crate::test_worker as builder;
 use instrumentation::Off;
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{Intern as _, Lookup as _};
-use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn, WorkerShare};
+use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
 use ryo_tree::{FileTreeFactory, FileTrees as _};
 use std::cmp::Ordering;
 
@@ -1302,7 +1302,7 @@ fn run_real_plan(
         StopsService::new(crate::FunctionItems::all(), Off),
         Off,
     );
-    let mut worker = running::open(&Store::<false>::default(), WorkerShare(1_usize.into()));
+    let mut worker = crate::FileBuffers::from(Store::<false>::default());
     let mut context = builder::Context {
         rendered: std::collections::BTreeMap::new(),
         dictionary: dict,

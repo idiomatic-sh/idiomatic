@@ -6,7 +6,7 @@ use crate::{NodeTable, OperatorCall, PlanInput, Prepare as _, ProjectArguments};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
-use ryo_table::{CellKind, Shape, ShapeColumn, WorkerShare};
+use ryo_table::{CellKind, Shape, ShapeColumn};
 
 #[test]
 fn prepared_program_is_send_sync() {
@@ -95,8 +95,7 @@ fn graph_specific_shared_recipes() {
             }])
         );
         for _worker in 0_i32..6_i32 {
-            work.worker =
-                crate::run::service::open(&Store::<false>::default(), WorkerShare(1.into()));
+            work.worker = crate::FileBuffers::from(Store::<false>::default());
             for _file in 0_i32..2_i32 {
                 let NodeTable::Materialized(result) = test_worker::execute(&mut work).unwrap()
                 else {

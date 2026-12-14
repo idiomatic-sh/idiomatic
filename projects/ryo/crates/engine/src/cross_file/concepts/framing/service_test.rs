@@ -32,6 +32,7 @@ use ryo_relations::{CatalogService, FileId, RelationName};
 use ryo_symbols::Dictionaries as _;
 use ryo_symbols::DictionaryFactory;
 use ryo_symbols::{Dictionary, FrozenDictionary, TextId};
+use ryo_table::StoreFactory as _;
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, RowNumber, Shape, ShapeColumn,
     StoredRead as _, TableFill, WorkerShare,
@@ -81,7 +82,7 @@ fn bind_request_hosts_fills_valid_tables_and_preserves_host_refusal() {
     );
     let factory = Store::default();
     let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("n".to_owned()),
@@ -175,7 +176,7 @@ fn bind_request_hosts_remaps_file_cells_via_inv_numbers() {
     );
     let factory = Store::default();
     let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let shape = Shape::from(vec![
         ShapeColumn {
@@ -533,7 +534,7 @@ fn bind_request_facts_keys_tables_by_pack_wide_relation_input() {
     let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let factory = TestStore::default();
     let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let mut table_cache = ShardTableCache::default();
 
     let bound = svc

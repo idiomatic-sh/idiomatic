@@ -291,10 +291,7 @@ fn build_declared_work<'plan>(
             Off,
         ),
         plan,
-        worker: running::open(
-            &crate::tables::Store::<false>::default(),
-            ryo_table::WorkerShare(1_usize.into()),
-        ),
+        worker: ops::FileBuffers::from(crate::tables::Store::<false>::default()),
         input: builder::Inputs {
             tables,
             hosted: Vec::new(),

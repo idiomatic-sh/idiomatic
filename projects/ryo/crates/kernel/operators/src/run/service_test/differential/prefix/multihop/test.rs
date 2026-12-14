@@ -24,7 +24,7 @@ use crate::run::concepts::prefix::service::{
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::interface::{PlanInputs, RenderRows, Run as _};
-use crate::run::service::{RunService, open, table};
+use crate::run::service::{RunService, table};
 use crate::run::types::{
     FactRows, FieldWords, HeldRows, NativeExtent, NodeTable, PrefixPassInput, RunPhase,
     TextCarriage,
@@ -37,9 +37,7 @@ use instrumentation::Off;
 use ryo_relations::Relation;
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes};
-use ryo_table::{
-    CellKind, CellWord, ColumnName, ColumnNumber, Count, Offset, Shape, ShapeColumn, WorkerShare,
-};
+use ryo_table::{CellKind, CellWord, ColumnName, ColumnNumber, Count, Offset, Shape, ShapeColumn};
 use ryo_tree::{EmbeddedMapping, EmbeddedText, FileTree, TreeWrite as _};
 use ryo_tree::{FileTreeFactory, FileTrees as _};
 use std::sync::Arc;
@@ -471,9 +469,8 @@ fn assert_multihop_parity_with_instruments(
         instruments,
     );
     let shape = preparing::shape(run.program, run.root);
-    let store = Store::<false>::default();
 
-    let mut buf_on = open(&store, WorkerShare(1_usize.into()));
+    let mut buf_on = crate::FileBuffers::from(Store::<false>::default());
     let mut res_on = MultiResources {
         source: run.source.to_vec(),
         symbols: DictionaryFactory::new(Off).layer(run.base_dict),
@@ -510,7 +507,7 @@ fn assert_multihop_parity_with_instruments(
         .run(run.program, run.root, &mut buf_on, &mut in_on, &mut res_on)
         .map(|()| extract_canonical_rows(table(&buf_on, run.root), shape, &res_on.symbols));
 
-    let mut buf_off = open(&store, WorkerShare(1_usize.into()));
+    let mut buf_off = crate::FileBuffers::from(Store::<false>::default());
     let mut res_off = MultiResources {
         source: run.source.to_vec(),
         symbols: DictionaryFactory::new(Off).layer(run.base_dict),

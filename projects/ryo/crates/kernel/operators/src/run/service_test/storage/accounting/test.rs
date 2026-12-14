@@ -225,8 +225,7 @@ fn empty_producer_reuses_its_shape_and_releases_the_input() -> Result<(), crate:
         Off,
     )?;
     let mut inputs = test_worker::Inputs::<true>::from(work.input);
-    let mut worker =
-        crate::run::service::open(&Store::<true>::default(), ryo_table::WorkerShare(1.into()));
+    let mut worker = crate::FileBuffers::from(Store::<true>::default());
     for prepares in [1, 0] {
         let _old = PORTS.replace(Some(vec![]));
         let outcome = work.driver.run(
@@ -301,8 +300,7 @@ fn select_fault_recycles_the_writer_without_releasing_the_provider()
     let address = std::sync::Arc::as_ptr(source.as_ref()).addr();
     work.input.tables.push(source);
     let mut inputs = test_worker::Inputs::<true>::from(work.input);
-    let mut worker =
-        crate::run::service::open(&Store::<true>::default(), ryo_table::WorkerShare(1.into()));
+    let mut worker = crate::FileBuffers::from(Store::<true>::default());
     let _old = PORTS.replace(Some(vec![]));
     let outcome = work.driver.run(
         &work.plan,

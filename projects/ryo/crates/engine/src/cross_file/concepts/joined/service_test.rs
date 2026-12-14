@@ -14,6 +14,7 @@ use ryo_relations::FileId;
 use ryo_symbols::Dictionaries as _;
 use ryo_symbols::DictionaryFactory;
 use ryo_symbols::{FrozenDictionary, TextId};
+use ryo_table::StoreFactory as _;
 use ryo_table::{
     CellKind, CellWord, Count, Half, RowNumber, StoredRead as _, TableError, WorkerShare,
 };
@@ -89,7 +90,7 @@ fn phase_inputs_reports_after_last_file_and_phase_render_reports_unsupported() {
 fn build_inventory_table_excludes_absent_and_refuses_all_excluded() {
     let factory = Store::default();
     let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+        ryo_operators::FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let mut missing = BTreeSet::new();
     let _ins = missing.insert(FileId::from(1_u32));
 

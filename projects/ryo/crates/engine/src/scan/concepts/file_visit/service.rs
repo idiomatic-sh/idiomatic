@@ -1053,7 +1053,7 @@ where
         let rel_count = Count::from(shared.state().catalog.all.len());
         let mut seeded_groups = Vec::with_capacity(shared.state().groups.len());
         for (&key, group) in &shared.state().groups {
-            let buffers = ryo_operators::run::service::open(&self.stores, share);
+            let buffers = ryo_operators::FileBuffers::from(self.stores.worker(share));
             seeded_groups.push(SeededGroup {
                 key,
                 buffers,
@@ -1063,7 +1063,7 @@ where
         self.instruments.leave(seed_start, &[]);
 
         let host_start = self.instruments.enter(ScanPoint::OpenHostTables.into());
-        let mut host_buffers = ryo_operators::run::service::open(&self.stores, share);
+        let mut host_buffers = ryo_operators::FileBuffers::from(self.stores.worker(share));
         let opened_hosts = self.open_worker_host_tables(
             shared,
             rules,
@@ -1121,7 +1121,7 @@ where
         self.instruments.leave(seed_start, &[]);
 
         let host_start = self.instruments.enter(ScanPoint::OpenHostTables.into());
-        let host_buffers = ryo_operators::run::service::open(&self.stores, share);
+        let host_buffers = ryo_operators::FileBuffers::from(self.stores.worker(share));
         let JobHostMetadata {
             host_sources_by_load,
             host_refusals,
@@ -1137,7 +1137,7 @@ where
         let group_count = frozen.state().groups.len();
         let mut spare_buffers = Vec::with_capacity(group_count);
         for _ in 0_usize..group_count {
-            spare_buffers.push(ryo_operators::run::service::open(&self.stores, share));
+            spare_buffers.push(ryo_operators::FileBuffers::from(self.stores.worker(share)));
         }
         let lazy_opener = LazyGroupOpener {
             spare_buffers,

@@ -1,13 +1,13 @@
 //! Exchange real worker handles and probe their posting lists across release and reuse.
 #![cfg(test)]
 use crate::cases::check;
-use crate::run::service::{ended, open, release, rows, write};
+use crate::run::service::{ended, release, rows, write};
 use crate::test_dispatch::numeric_shape;
 use crate::test_streams::{all_selected, file, output, relation};
 use crate::test_tables::{Store, TestTable};
 use crate::{FactRows, NodeRows, OperatorFault, PlanInputs as _};
 use instrumentation::Off;
-use ryo_table::{StoredRead as _, TableRead as _, TableWrite as _, WorkerShare};
+use ryo_table::{StoredRead as _, TableRead as _, TableWrite as _};
 
 const BUFFER: &str =
     "crates/ryo/crates/operators/src/domain/physical_plan/types/file_buffers/value_test.rs";
@@ -86,7 +86,7 @@ fn file_disposes_materialized_nodes() {
 
 fn exchange(size: usize, room: usize) -> (usize, usize, usize) {
     let shape = numeric_shape(1);
-    let mut worker = open(&Store::<false>::default(), WorkerShare(1.into()));
+    let mut worker = crate::FileBuffers::from(Store::<false>::default());
     let mut before = write(&mut worker, &shape, room.into());
     for _ in 0..size {
         before.row(&[1.into()]);
@@ -161,7 +161,7 @@ fn reissued_table_rebuilds_its_indices() {
 
 #[test]
 fn simultaneous_index_owners_release_independently() {
-    let mut worker = open(&Store::<false>::default(), WorkerShare(1.into()));
+    let mut worker = crate::FileBuffers::from(Store::<false>::default());
     let shape = numeric_shape(1);
     let kept: Vec<_> = (0..1_000_u64)
         .map(|key| {
@@ -242,7 +242,7 @@ fn released_worker_tables_leave_no_phantom_rows() {
             (1, 0, 2),
         ),
     ] {
-        let mut worker = open(&Store::<false>::default(), WorkerShare(1.into()));
+        let mut worker = crate::FileBuffers::from(Store::<false>::default());
         let mut held = Vec::<TestTable>::new();
         let mut formed = 0_usize;
         let mut peak = 0;
