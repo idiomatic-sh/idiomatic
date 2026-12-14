@@ -27,6 +27,18 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Project entry collector · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | Based on [#909](https://github.com/idiomatic-sh/idiomatic/pull/909). The [language root](../../../projects/ryo/crates/languages/interface/src/factory.rs) selects project inputs directly and binds a provider’s entry source and recorder behind the entry collector contract. The sole public crate factory remains `factory::new`. The concrete `ProjectEntryService` export is gone. External callers of this helper must use the linked project’s `project_entries`. |
+| Scope | A linked project owns its recorder and provider. The collector borrows them after the demand check, avoiding a self-reference. Three fields of the linked project and dispatcher became crate-visible to allow those borrows at the root. The collector remains private. A repository search found no direct construction outside its component factory. |
+| Proof | Opus found three calls skipped by empty demand and Python fixtures that called the append callback directly. HTML, JSON and Markdown now check that the source is absent. Python sends supported demand through the linked production port. The shared collector test verifies zero calls, the transition to one, preserved entries, ordering, duplicates and recorder counts. |
+| Local | The first scan found two new recorder issues. Constraining the constructor itself to Instruments cleared both in isolation. Strict all-target Clippy, 471 library tests across five packages, 1,408 interface replay checks and 102 negative controls passed. The existing append captures exercise the collector through the linked project. |
+| Workspace | [Source at a660e827d](https://github.com/idiomatic-sh/idiomatic/commit/a660e827d) ran through the full workspace check. TM found 12,310 violations, down 5 from 12,315 on #909 and 2,941 from the original 15,251. Comparing rule, path, message and multiplicity cleared 5 findings and added 0. All 50 suppressions remain. |
+| Remote | [#909](https://github.com/idiomatic-sh/idiomatic/actions/runs/49308649681) is running. This branch requires a separate remote result. |
+| Next | Verify both project input constructor clocks independently of the returned ports. |
+
 ### Returned service contracts · 2026-12-14
 
 | Evidence | Result |
