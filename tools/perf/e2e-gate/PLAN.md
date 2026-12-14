@@ -27,6 +27,17 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Rust declaration vocabulary and executable collection ownership · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [0dc346c47](https://github.com/idiomatic-sh/idiomatic/commit/0dc346c47) on [#920](https://github.com/idiomatic-sh/idiomatic/pull/920). Workspace 0.3.18 and language-crate 0.4.34 remove a path exception. Every provider collection item inherits the executable role, factory, test and replay checks. The Rust worker’s measured service owns the exhaustive mapping from 24 typed declarations to their spellings. Three parameter names remain typed constants. |
+| Before migration | The two spec changes alone brought the total to 10,596 findings. All 27 additions were replay obligations on Rust declarations. No other path changed. Both the missing implementation and free operation scenarios fail in the former exception directory. The inventory now has 173 executable provider items including all 147 relation readers. |
+| Review | Opus identified a potential bypass through a derived public conversion. Replaced it with the service’s private exhaustive match. The ordered spelling test iterates the enum and compares the output with frozen words. A separate table checks every variant and three parameter spellings against the previous item tests. The lookup still runs once per declaration on the selected recorder. |
+| Local | Hosted TM 0.1.7 validated all 391 Ryo versions. The root check passed. All six fresh scaffolds regenerated without overwriting any of the 280 files including 20 edited factories. Asymptote passed formatting and Rust provider tests. Strict Clippy, 98 unit tests, nine integration tests, one doctest and 83 replays with wrong-answer controls passed. Consolidating 27 item tests into the service runner lowers the number of test entry points. The expected values and replay answers remain independent. |
+| Workspace | TM found 10,432 violations (137 net cleared since #920, 4,819 since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 137 findings and added 0. All 50 suppressions remain. All 137 removals were in the Rust provider. |
+| Remote | [#920](https://github.com/idiomatic-sh/idiomatic/actions/runs/49331122343) passed root, Tastemaker and Asymptote. Ryo was still running. Check this PR separately. Next address provider ownership and shared contract failures. |
+
 ### Direct contract checks of returned functions · 2026-12-14
 
 | Evidence | Result |
