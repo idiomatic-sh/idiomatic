@@ -2,7 +2,7 @@
 
 This example keeps weighing private to Atlas. See [external composition](composition.md) for the verified split that lets the final caller replace the whole weighing service as well as its source.
 
-The workflow crate composes `idiomatic.arch/nu-hex`. From the Ryo workspace root, name the operation, service, port and implementation. The names are independent. Run all four commands on hosted TM 0.1.6. The first writes 13 files and the next three complete the 40-file scaffold. Fill in the domain behavior, dependencies and independent evidence before running the crate.
+The workflow crate composes `idiomatic.arch/nu-hex`. From the Ryo workspace root, name the operation, service, port and implementation. The names are independent. Run all four commands on hosted TM 0.1.6. With the current spec drafts the first writes 20 files. The next three bring the total to 47. Fill in the domain behavior, dependencies and independent evidence before running the crate.
 
 ```sh
 tm scaffold idiomatic.ryo/workflow-crate --at crates/workflows/atlas --set use-case=plan --set application=weigh --set port=archive --set implementation=positional
@@ -11,48 +11,84 @@ tm scaffold idiomatic.arch/use-case --at crates/workflows/atlas/src/inbound/use_
 tm scaffold idiomatic.arch/application-service --at crates/workflows/atlas/src/application/weigh
 ```
 
-The [candidate TM engine](https://github.com/idiomatic-sh/idiomatic/pull/854) wrote the same 40 files with only the first command. That change is pending release.
+The [candidate TM engine](https://github.com/idiomatic-sh/idiomatic/pull/854) wrote all 47 files with only the first command. Compared with the four-command tree, only blank lines differed in two parent modules. That change is pending release.
+
+For a port with multiple adapters, add `--set adapter=positional` to request a nested replay for that implementation. A single implementation uses the flat port replay. If ports share ambiguous adapter names, complete the checked slot in the outbound index. A later scaffold preserves an existing index, including any manual edits.
+
+The generated replay modules are drafts. To include a capture manifest in the same invocation, add `--set case=atlas/boundary` to the first command. Supply the real input, an independently checked result and the production measurement points. The test runner must still execute each selector.
 
 ```text
 workflows/atlas
-└── src
-    ├── application
-    │   ├── weigh
-    │   │   ├── errors.rs
-    │   │   ├── factory.rs
-    │   │   ├── types.rs
-    │   │   ├── interface.rs
-    │   │   ├── service.rs
-    │   │   └── service_test.rs
-    │   └── weigh.rs
-    ├── application.rs
-    ├── factory.rs
-    ├── inbound
-    │   ├── use_cases
-    │   │   ├── plan
-    │   │   │   ├── acceptance.feature
-    │   │   │   ├── acceptance.rs
-    │   │   │   ├── errors.rs
-    │   │   │   ├── factory.rs
-    │   │   │   ├── fixtures
-    │   │   │   │   └── contract.rs
-    │   │   │   ├── fixtures.rs
-    │   │   │   ├── interface.rs
-    │   │   │   ├── types.rs
-    │   │   │   ├── use_case.rs
-    │   │   │   └── use_case_test.rs
-    │   │   └── plan.rs
-    │   └── use_cases.rs
-    ├── inbound.rs
-    ├── outbound.rs
-    └── outbound/
-        ├── archive.rs
-        └── archive/
+├── Cargo.toml
+├── README.md
+├── benches
+│   ├── application
+│   │   └── weigh.rs
+│   ├── application.rs
+│   ├── inbound
+│   │   └── use_cases
+│   │       └── plan.rs
+│   ├── inbound.rs
+│   ├── outbound
+│   │   └── archive.rs
+│   ├── outbound.rs
+│   └── performance.rs
+├── src
+│   ├── application
+│   │   ├── weigh
+│   │   │   ├── factory.rs
+│   │   │   ├── interface.rs
+│   │   │   ├── service.rs
+│   │   │   └── service_test.rs
+│   │   └── weigh.rs
+│   ├── application.rs
+│   ├── cases.rs
+│   ├── factory.rs
+│   ├── inbound
+│   │   ├── use_cases
+│   │   │   ├── plan
+│   │   │   │   ├── acceptance.feature
+│   │   │   │   ├── acceptance.rs
+│   │   │   │   ├── errors.rs
+│   │   │   │   ├── factory.rs
+│   │   │   │   ├── fixtures
+│   │   │   │   │   └── contract.rs
+│   │   │   │   ├── fixtures.rs
+│   │   │   │   ├── interface.rs
+│   │   │   │   ├── types.rs
+│   │   │   │   ├── use_case.rs
+│   │   │   │   └── use_case_test.rs
+│   │   │   └── plan.rs
+│   │   └── use_cases.rs
+│   ├── inbound.rs
+│   ├── lib.rs
+│   ├── outbound
+│   │   ├── archive
+│   │   │   ├── adapters
+│   │   │   │   ├── positional
+│   │   │   │   │   ├── adapter.rs
+│   │   │   │   │   ├── adapter_test.rs
+│   │   │   │   │   ├── factory.rs
+│   │   │   │   │   └── settings.rs
+│   │   │   │   └── positional.rs
+│   │   │   ├── adapters.rs
+│   │   │   ├── errors.rs
+│   │   │   ├── fixtures
+│   │   │   │   ├── contract.rs
+│   │   │   │   ├── fake.rs
+│   │   │   │   └── fake_test.rs
+│   │   │   ├── fixtures.rs
+│   │   │   ├── interface.rs
+│   │   │   └── types.rs
+│   │   └── archive.rs
+│   └── outbound.rs
+└── tests
+    └── bdd.rs
 ```
 
 The entry point is `atlas::factory::new`. The caller supplies an archive client implementing `Read + Seek`, its starting offset and an instrumentation kit. The public factory calls three component factories in order. The positional adapter receives the client, converted offset and kit. Weigh receives the archive port and kit. Plan receives the weighing operation and kit. Each factory returns an opaque implementation of its contract. The instrumentation contract requires `Clone`, so the first two constructors receive clones of the caller’s kit. The caller keeps the returned `impl PlanUseCase` and supplies a record identifier on each call.
 
-The application and inbound operation can have different names. Add `pub(crate) mod types;` and `pub(crate) mod errors;` to `src/application/weigh.rs`. Keep `application` and `outbound` private in the library root.
+The example below adds application-specific types and errors. Create their files under `src/application/weigh/` and declare `pub(crate) mod types;` and `pub(crate) mod errors;` in `src/application/weigh.rs`. Keep `application` and `outbound` private in the library root.
 
 Compile the fixture trees only in test builds. The inbound cases depend on the shared runner, and the archive fixtures use the development dependency `tempfile`.
 
@@ -75,7 +111,7 @@ pub(crate) mod fixtures;
 
 ## Outbound port and adapter
 
-The port command above generates the implementation and its adapter module. Additional siblings need a declaration in an existing module list. A second scaffold preserves edits.
+The hosted port command generates the implementation and its adapter module. Additional siblings need a declaration in an existing module list. A second scaffold preserves edits.
 
 ```text
 src/outbound/archive/

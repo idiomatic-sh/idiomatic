@@ -27,6 +27,17 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### What one scaffold covers · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Published | [Public error drafts](https://github.com/idiomatic-sh/idiomatic/pull/856), [domain proofs](https://github.com/idiomatic-sh/idiomatic/pull/857), [Cargo manifests](https://github.com/idiomatic-sh/idiomatic/pull/858) and [CLI contracts](https://github.com/idiomatic-sh/idiomatic/pull/859) are stacked. The [workflow](specs/workflow.md) adds replay modules and benchmark declarations. No production changes. |
+| Hosted TM 0.1.6 | All 388 definitions validate. Each domain concept now selects the service, contract suite, allocation suite and benchmark replay. The optional case name selects its fixture manifest. Removing a contract and a replay generated the two expected findings. Restoring them cleared both. Cargo metadata recognized the five new manifests without fetching dependencies. |
+| Candidate engine | [TM #854](https://github.com/idiomatic-sh/idiomatic/pull/854) passed remote CI. It remains unreleased. With these specs the four Atlas selections generate 47 files in one invocation. The hosted tool generates 20, then needs three more commands. Comparing the 47 files showed only blank-line differences in two modules. Adding a case path generated its manifest as well. |
+| Review | Opus identified an unreachable nested adapter replay and positional CLI flags. The split-port probe exercised the module graph with two adapters. The isolated generated parser accepted four valid invocations and rejected two conflicting flag pairs. The renderer example's 31 template mismatches cleared. Its contract tests still require a finished CLI to run. |
+| Open | Author the behavior, dependencies, real inputs, independent answers, selector dispatch and measurement points. Resolve the remaining inline CLI gaps and [target naming](TASTEMAKER.md). Existing edited module indices remain author-owned. Verify the published engine and rerun the full inventory before migrating. |
+| Remote | As of 03:31 UTC #852, #853 and #855–859 were still running. Local full scans through the CLI and initial workflow replay drafts had 15,043 findings and 52 suppressions across 24 production crates, unchanged from #851. The final split-adapter change has targeted validation only. |
+
 ### Selected children and their module declarations · 2026-12-14
 
 | Evidence | Result |
