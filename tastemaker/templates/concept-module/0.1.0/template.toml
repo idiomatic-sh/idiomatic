@@ -2,12 +2,12 @@ description = "The module beside a flat domain concept."
 why = "Expose only this concept's present contract roles. Service implementations stay private behind a crate-visible factory."
 content = '''
 //! The `{{ concept }}` concept.
+{%- if present["concepts-module"] | default(false) or subconcept is defined %}
+{% if scaffold | default(false) %}pub(crate) {% endif %}mod concepts;
+{%- endif %}
 {%- if scaffold | default(false) %}
 {%- if present["collections"] | default(false) or collection is defined %}
 pub(crate) mod collections;
-{%- endif %}
-{%- if present["concepts-module"] | default(false) or subconcept is defined %}
-pub(crate) mod concepts;
 {%- endif %}
 {%- if present.constants | default(false) %}
 pub(crate) mod constants;

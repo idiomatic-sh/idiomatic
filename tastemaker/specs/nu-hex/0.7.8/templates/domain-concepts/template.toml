@@ -10,7 +10,7 @@ content = '''
 {%- endif %}
 {%- endfor %}
 {% if (scaffold | default(false)) and concept not in (instances.concept | default([]) | map(attribute="name") | list) %}
-pub(crate) mod {{ concept }};
+{{ vis }}mod {{ concept }};
 {% endif %}
 {% endif -%}
 '''

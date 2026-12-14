@@ -4,7 +4,7 @@ content = '''
 //! The {{ port }} port, implemented with {{ implementation }}.
 
 mod adapter;
-{%- if (scaffold | default(false)) and subconcept is defined %}
+{%- if present["concepts-module"] | default(false) or subconcept is defined %}
 mod concepts;
 {%- endif %}
 pub(crate) mod factory;

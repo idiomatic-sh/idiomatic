@@ -2,10 +2,10 @@ description = "The application operation’s module declarations."
 why = "Callers use the local factory and the operation interface. The implementation and its test stay private."
 content = '''
 //! The `{{ application }}` operation.
-{% if scaffold | default(false) %}
-{%- if subconcept is defined %}
+{%- if present["concepts-module"] | default(false) or subconcept is defined %}
 mod concepts;
 {%- endif %}
+{% if scaffold | default(false) %}
 pub(crate) mod factory;
 pub(crate) mod interface;
 mod service;

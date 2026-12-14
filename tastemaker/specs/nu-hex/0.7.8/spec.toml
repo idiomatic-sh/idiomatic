@@ -339,3 +339,20 @@ pub fn twice(weight: u32) -> u32 { weight.saturating_mul(2) }
 given.files."greeting/src/application/weigh/service.rs" = "pub(super) struct WeighService<T>(T);"
 then.only = ["idiomatic.arch/test-group-namespace"]
 then.findings = [{ rule = "idiomatic.arch/test-group-namespace", path = "greeting/src/application/weigh.rs", line = 4 }]
+
+[[scenarios]]
+id = "nested-concepts-need-parent-declarations"
+scenario = "A workflow must connect each private concept list to the operation, domain concept or adapter that owns it."
+given.files.'greeting/src/application/weigh.rs' = 'pub(crate) mod factory; pub(crate) mod interface; mod service;'
+given.files.'greeting/src/application/weigh/concepts.rs' = 'mod scale;'
+given.files.'greeting/src/application/weigh/concepts/scale/types.rs' = 'pub struct Value;'
+given.files.'greeting/src/domain/message/concepts.rs' = 'mod style;'
+given.files.'greeting/src/domain/message/concepts/style/types.rs' = 'pub struct Style;'
+given.files.'greeting/src/outbound/names/adapters/memory/concepts.rs' = 'mod cache;'
+given.files.'greeting/src/outbound/names/adapters/memory/concepts/cache/types.rs' = 'pub struct Cache;'
+then.only = ["idiomatic.arch/nu-hex/application-module#template", "idiomatic.arch/concept-module#template", "idiomatic.arch/adapter-module#template"]
+then.findings = [
+  { rule = "idiomatic.arch/nu-hex/application-module#template", path = "greeting/src/application/weigh.rs" },
+  { rule = "idiomatic.arch/concept-module#template", path = "greeting/src/domain/message.rs" },
+  { rule = "idiomatic.arch/adapter-module#template", path = "greeting/src/outbound/names/adapters/memory.rs" },
+]
