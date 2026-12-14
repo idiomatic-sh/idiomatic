@@ -2,10 +2,15 @@
 
 This example keeps weighing private to Atlas. See [external composition](composition.md) for the verified split that lets the final caller replace the whole weighing service as well as its source.
 
-The workflow crate composes `idiomatic.arch/nu-hex`. From the Ryo workspace root, name the operation, service, port and implementation. Scaffold each nested role at its discovered directory. The names are independent. These commands generate a skeleton with required slots for your domain and dependencies.
+The workflow crate composes `idiomatic.arch/nu-hex`. From the Ryo workspace root, name the operation, service, port and implementation. The names are independent. The [candidate TM engine](https://github.com/idiomatic-sh/idiomatic/pull/854) writes all 40 files in one command. Fill in the domain behavior, dependencies and independent evidence before running the crate.
 
 ```sh
 tm scaffold idiomatic.ryo/workflow-crate --at crates/workflows/atlas --set use-case=plan --set application=weigh --set port=archive --set implementation=positional
+```
+
+Hosted TM 0.1.6 writes only 13 of these files. On that release, follow the first command with these three to complete the same selection.
+
+```sh
 tm scaffold idiomatic.arch/port --at crates/workflows/atlas/src/outbound/archive --set implementation=positional
 tm scaffold idiomatic.arch/use-case --at crates/workflows/atlas/src/inbound/use_cases/plan
 tm scaffold idiomatic.arch/application-service --at crates/workflows/atlas/src/application/weigh
