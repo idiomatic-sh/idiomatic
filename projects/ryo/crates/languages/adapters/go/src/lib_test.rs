@@ -113,9 +113,9 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
             Ok(if name.as_ref() == "go" { "go" } else { "other" })
         }
         Scenario::Points => {
-            let exact = <&str>::from(PointName::from(GoPoint::WalkSyntax)) == "go.walk.syntax"
-                && <&str>::from(PointName::from(GoPoint::WalkFinished)) == "go.walk.finished"
-                && <&str>::from(PointName::from(GoPoint::WalkTree)) == "go.walk.tree";
+            let exact = <&str>::from(PointName::from(GoPoint::Syntax)) == "go.walk.syntax"
+                && <&str>::from(PointName::from(GoPoint::Finished)) == "go.walk.finished"
+                && <&str>::from(PointName::from(GoPoint::Tree)) == "go.walk.tree";
             Ok(if exact {
                 "go.walk.syntax,go.walk.finished,go.walk.tree"
             } else {

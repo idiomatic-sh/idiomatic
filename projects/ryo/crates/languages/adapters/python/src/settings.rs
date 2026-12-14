@@ -1,6 +1,5 @@
 //! Immutable settings that affect how the Python parser reads a source file.
 
-use crate::domain::standard_library::types::{PythonMajor, PythonMinor, TargetVersion};
 use ryo_language::ParseConfigurationIdentity;
 
 /// Settings that determine version-related parser diagnostics.
@@ -76,47 +75,4 @@ pub enum PythonTargetVersion {
     /// The newest version supported by the linked parser library.
     #[default]
     Latest,
-}
-
-impl From<PythonTargetVersion> for TargetVersion {
-    fn from(version: PythonTargetVersion) -> Self {
-        match version {
-            PythonTargetVersion::Py37 => Self {
-                major: PythonMajor(3),
-                minor: PythonMinor(7),
-            },
-            PythonTargetVersion::Py38 => Self {
-                major: PythonMajor(3),
-                minor: PythonMinor(8),
-            },
-            PythonTargetVersion::Py39 => Self {
-                major: PythonMajor(3),
-                minor: PythonMinor(9),
-            },
-            PythonTargetVersion::Py310 => Self {
-                major: PythonMajor(3),
-                minor: PythonMinor(10),
-            },
-            PythonTargetVersion::Py311 => Self {
-                major: PythonMajor(3),
-                minor: PythonMinor(11),
-            },
-            PythonTargetVersion::Py312 => Self {
-                major: PythonMajor(3),
-                minor: PythonMinor(12),
-            },
-            PythonTargetVersion::Py313 => Self {
-                major: PythonMajor(3),
-                minor: PythonMinor(13),
-            },
-            PythonTargetVersion::Py314 => Self {
-                major: PythonMajor(3),
-                minor: PythonMinor(14),
-            },
-            PythonTargetVersion::Py315 | PythonTargetVersion::Latest => Self {
-                major: PythonMajor(3),
-                minor: PythonMinor(15),
-            },
-        }
-    }
 }

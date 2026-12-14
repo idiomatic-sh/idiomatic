@@ -56,7 +56,7 @@ impl<I: ryo_language::Instruments> OpenFile<I> for FileViews<I> {
         file_kind: GoFileKind,
     ) -> GoFile<'f, I> {
         let start = self.instruments.enter(ryo_language::PointName::from(
-            crate::types::GoPoint::WalkFinished,
+            crate::types::GoPoint::Finished,
         ));
         let finished_tree = ryo_language::finished(writer);
         let view = GoFile {

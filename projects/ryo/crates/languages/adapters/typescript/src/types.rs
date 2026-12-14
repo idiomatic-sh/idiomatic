@@ -9,19 +9,19 @@ use ryo_language::PointName;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TypescriptPoint {
     /// Parsing TypeScript or JavaScript source text and writing the file tree.
-    WalkSyntax,
+    Syntax,
     /// Finalizing the file tree writer at the end of a file walk.
-    WalkFinished,
+    Finished,
     /// Searching embedded host markup (such as Vue or Svelte) for script blocks.
-    WalkRecognize,
+    Recognize,
 }
 
 impl From<TypescriptPoint> for PointName {
     fn from(point: TypescriptPoint) -> Self {
         match point {
-            TypescriptPoint::WalkSyntax => Self::from(POINT_WALK_SYNTAX),
-            TypescriptPoint::WalkFinished => Self::from(POINT_WALK_FINISHED),
-            TypescriptPoint::WalkRecognize => Self::from(POINT_WALK_RECOGNIZE),
+            TypescriptPoint::Syntax => Self::from(POINT_WALK_SYNTAX),
+            TypescriptPoint::Finished => Self::from(POINT_WALK_FINISHED),
+            TypescriptPoint::Recognize => Self::from(POINT_WALK_RECOGNIZE),
         }
     }
 }

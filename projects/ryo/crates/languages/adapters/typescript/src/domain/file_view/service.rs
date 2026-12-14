@@ -83,7 +83,7 @@ impl FileView for FileViewService {
 impl<I: ryo_language::Instruments> OpenFile<I> for FileViews<I> {
     fn open<'f>(&self, writer: &'f mut ryo_language::FileTreeWriter<'_, I>) -> OpenedTree<'f, I> {
         let start = self.instruments.enter(ryo_language::PointName::from(
-            crate::types::TypescriptPoint::WalkFinished,
+            crate::types::TypescriptPoint::Finished,
         ));
         let table = ryo_language::finished(writer);
         let view = OpenedTree {

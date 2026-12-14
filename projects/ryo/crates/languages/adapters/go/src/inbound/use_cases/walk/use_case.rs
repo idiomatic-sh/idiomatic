@@ -160,7 +160,7 @@ where
             let start = self
                 .ports
                 .instruments
-                .enter(PointName::from(GoPoint::WalkSyntax));
+                .enter(PointName::from(GoPoint::Syntax));
             if file_kind == GoFileKind::Module {
                 self.ports
                     .modfile
@@ -175,10 +175,7 @@ where
         }
         // A role is read from the siblings, those after the element too: it is given once the tree is written.
         {
-            let start = self
-                .ports
-                .instruments
-                .enter(PointName::from(GoPoint::WalkTree));
+            let start = self.ports.instruments.enter(PointName::from(GoPoint::Tree));
             let classified = if request.fields == FieldRequest::Wanted {
                 self.ports
                     .fields

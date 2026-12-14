@@ -7,19 +7,19 @@ use ryo_language::PointName;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GoPoint {
     /// Parsing Go source or `go.mod` text and writing its syntax elements into the tree writer.
-    WalkSyntax,
+    Syntax,
     /// Finalizing the file tree writer at the end of a file walk.
-    WalkFinished,
+    Finished,
     /// Classifying written element field roles across the syntax tree.
-    WalkTree,
+    Tree,
 }
 
 impl From<GoPoint> for PointName {
     fn from(point: GoPoint) -> Self {
         match point {
-            GoPoint::WalkSyntax => Self::from(POINT_WALK_SYNTAX),
-            GoPoint::WalkFinished => Self::from(POINT_WALK_FINISHED),
-            GoPoint::WalkTree => Self::from(POINT_WALK_TREE),
+            GoPoint::Syntax => Self::from(POINT_WALK_SYNTAX),
+            GoPoint::Finished => Self::from(POINT_WALK_FINISHED),
+            GoPoint::Tree => Self::from(POINT_WALK_TREE),
         }
     }
 }

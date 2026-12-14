@@ -9,7 +9,7 @@ let items = select d.directory as directory, d.file as file, d.span as span, d.i
 let public = select i.directory as directory, i.file as file, i.span as span, i.id as id, i.kind as kind, i.name as name from items as i join "visibility" as v on i.id = v.declaration where v.text = "pub";
 let guarded = select declaration as id from "decorates" where glob_any(target, "{cfg,cfg_attr,path}");
 let exposed = antijoin(left=public, right=guarded, left-on=["id"], right-on=["id"]);
-let declarations = select directory, file, span, id from exposed where glob_any(file, "**/lib.rs") and name = "settings";
+let declarations = select e.directory as directory, e.file as file, e.span as span, e.id as id from exposed as e join "syntax-tree" as n on e.id = n.id where glob_any(e.file, "**/lib.rs") and e.name = "settings" and n.kind = "module";
 let bodies = select e.parent as id from "syntax-child" as e join "syntax-tree" as n on e.child = n.id where n.kind = "item-list";
 let external = antijoin(left=declarations, right=bodies, left-on=["id"], right-on=["id"]);
 let modules = select directory, file, span from external;
@@ -91,5 +91,13 @@ id = "inline"
 scenario = "An inline module cannot hide the file from callers."
 given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
 given.files.'src/lib.rs' = 'pub mod settings {}'
+given.files.'src/factory.rs' = 'pub fn new(kit: K, workers: W, dictionaries: D, registrar: &mut R, settings: crate::settings::Settings) {}'
+then.findings = [{ path = "src/settings.rs", line = 1 }]
+
+[[scenarios]]
+id = "function-instead-of-module"
+scenario = "A public function with the expected name cannot publish settings."
+given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
+given.files.'src/lib.rs' = 'pub fn settings() {}'
 given.files.'src/factory.rs' = 'pub fn new(kit: K, workers: W, dictionaries: D, registrar: &mut R, settings: crate::settings::Settings) {}'
 then.findings = [{ path = "src/settings.rs", line = 1 }]

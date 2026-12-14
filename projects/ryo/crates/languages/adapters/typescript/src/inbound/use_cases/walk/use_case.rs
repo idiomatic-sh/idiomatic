@@ -326,7 +326,7 @@ where
             let mark = self
                 .ports
                 .instruments
-                .enter(PointName::from(TypescriptPoint::WalkRecognize));
+                .enter(PointName::from(TypescriptPoint::Recognize));
             let found = self.ports.embedded.stretches(request.path, request.source);
             self.ports.instruments.leave(mark, &[]);
             found
@@ -353,7 +353,7 @@ where
         let syntax_mark = self
             .ports
             .instruments
-            .enter(PointName::from(TypescriptPoint::WalkSyntax));
+            .enter(PointName::from(TypescriptPoint::Syntax));
         let walk_result = self.ports.syntax.read(
             SyntaxSource(<&[u8]>::from(script_bytes)),
             dialect,

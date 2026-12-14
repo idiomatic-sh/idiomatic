@@ -166,9 +166,9 @@ fn register_delivers_typescript_walk() {
 #[test]
 fn typescript_point_maps_every_variant_to_distinct_point_name() {
     let names = [
-        PointName::from(TypescriptPoint::WalkRecognize),
-        PointName::from(TypescriptPoint::WalkSyntax),
-        PointName::from(TypescriptPoint::WalkFinished),
+        PointName::from(TypescriptPoint::Recognize),
+        PointName::from(TypescriptPoint::Syntax),
+        PointName::from(TypescriptPoint::Finished),
     ];
     for (idx, first) in names.iter().enumerate() {
         for second in names.iter().skip(idx + 1_usize) {
