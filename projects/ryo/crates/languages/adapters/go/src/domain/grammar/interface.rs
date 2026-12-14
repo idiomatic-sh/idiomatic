@@ -50,12 +50,12 @@ pub(crate) trait GrammarServicePort:
 
 /// Link parser records in preorder using the worker's reusable node storage.
 pub(crate) trait GrammarAssemblyServicePort {
-    /// Read records in preorder and complete the sibling chains.
+    /// Read consecutive zero-based preorder records and complete the sibling chains.
     fn assemble<'t>(
         &self,
         text: GoText<'t>,
         nodes: &mut Vec<Raw>,
-        records: impl Iterator<Item = Raw>,
+        records: impl Iterator<Item = (Index, Raw)>,
     ) -> Concrete<'t>;
 }
 

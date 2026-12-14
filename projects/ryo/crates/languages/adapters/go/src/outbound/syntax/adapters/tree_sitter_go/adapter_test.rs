@@ -77,9 +77,8 @@ fn parser_with(
     source: impl ryo_language::Trees + Send + Sync,
 ) -> impl crate::outbound::syntax::interface::SyntaxOutboundPort {
     let grammar = crate::domain::grammar::factory::new(QuietKit);
-    let pieces = crate::domain::pieces::factory::new(QuietKit, grammar.clone());
-    let shapes = crate::factory::tree_shapes(QuietKit, grammar.clone(), pieces.clone());
-    super::factory::new(QuietKit, source, grammar, shapes, pieces)
+    let (shapes, order) = crate::factory::tree_shapes(QuietKit, grammar.clone());
+    super::factory::new(QuietKit, source, grammar, shapes, order)
 }
 
 /// The file tree the adapter reads `bytes` into.

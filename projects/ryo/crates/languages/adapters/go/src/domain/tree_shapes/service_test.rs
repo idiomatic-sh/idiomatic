@@ -302,23 +302,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-fn subject(source: Input) -> Value {
-    Box::leak(
-        found_by(source, |tree, pieces| {
-            let grammar = crate::domain::grammar::factory::new(QuietKit);
-            let writer = crate::domain::pieces::factory::new(QuietKit, grammar.clone());
-            crate::factory::tree_shapes(QuietKit, grammar, writer.clone()).find_into(
-                tree,
-                pieces,
-                &mut Vec::new(),
-            );
-            writer.arrange(pieces);
-        })
-        .into_boxed_str(),
-    )
-}
-
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let grammar = crate::domain::grammar::factory::new(QuietKit);
+    let (shapes, order) = crate::factory::tree_shapes(QuietKit, grammar);
+    let pending = std::cell::RefCell::new(Vec::new());
+    run(CASES, Word::Succeeds, |source| {
+        let answer = found_by(source, |tree, pieces| {
+            shapes.find_into(tree, pieces, &mut pending.borrow_mut());
+            order.arrange(pieces);
+        });
+        Ok(Box::leak(answer.into_boxed_str()))
+    });
 }

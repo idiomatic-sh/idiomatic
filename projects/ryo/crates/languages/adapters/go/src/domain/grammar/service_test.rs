@@ -228,12 +228,17 @@ fn answer(question: Input) -> String {
             let rebuilt = grammar.assemble(
                 tree.text,
                 &mut scratch,
-                tree.nodes.iter().copied().map(|raw| Raw {
-                    first: None,
-                    last: None,
-                    previous: None,
-                    next: None,
-                    ..raw
+                tree.nodes.iter().copied().enumerate().map(|(at, raw)| {
+                    (
+                        Index(u32::try_from(at).unwrap_or(u32::MAX)),
+                        Raw {
+                            first: None,
+                            last: None,
+                            previous: None,
+                            next: None,
+                            ..raw
+                        },
+                    )
                 }),
             );
             assert_eq!(rebuilt, tree);

@@ -4,11 +4,13 @@ use super::interface::PieceOrderingServicePort as _;
 use super::interface::PiecesServicePort as _;
 use super::types::AstPieces;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::grammar::interface::{GrammarServicePort, GrammarSpanServicePort};
+use crate::domain::grammar::types::Role;
 use crate::domain::grammar::types::{ByteIndex, Concrete, Index};
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// What a row finds.
 #[derive(Clone, Copy, Debug)]
@@ -84,34 +86,32 @@ fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
-/// Read the parser's literal spans for simple unparenthesized return types.
+/// Read raw parser limits for return types that need no Go-specific adjustment.
 #[derive(Clone)]
-struct ResultSpans<'a> {
-    /// Both limits must come from the injected reader for every result node.
-    reads: &'a std::sync::atomic::AtomicUsize,
+struct ResultSpans<'a, G> {
+    /// Worker navigation over the parsed fixture.
+    grammar: G,
+    /// Observes requests for the opening boundary.
+    read_start: &'a AtomicBool,
+    /// Observes requests for the closing boundary.
+    read_end: &'a AtomicBool,
 }
 
-impl crate::domain::grammar::interface::GrammarSpanServicePort for ResultSpans<'_> {
+impl<G: GrammarServicePort> GrammarSpanServicePort for ResultSpans<'_, G> {
     fn start(&self, tree: &Concrete<'_>, at: Index) -> ByteIndex {
-        let _previous = self.reads.fetch_add(1, Ordering::Relaxed);
-        tree.nodes[usize::try_from(at.0).unwrap_or(usize::MAX)].start
+        self.read_start.store(true, Ordering::Relaxed);
+        self.grammar.raw(tree, at).start
     }
 
     fn ending(&self, tree: &Concrete<'_>, at: Index) -> ByteIndex {
-        let _previous = self.reads.fetch_add(1, Ordering::Relaxed);
-        tree.nodes[usize::try_from(at.0).unwrap_or(usize::MAX)].end
+        self.read_end.store(true, Ordering::Relaxed);
+        self.grammar.raw(tree, at).end
     }
 }
 
-/// Exercise the nested declaration writer through the worker's discovery pass.
-fn check_results(
-    spans: impl crate::domain::grammar::interface::GrammarSpanServicePort + Clone + Send + Sync,
-) {
-    use crate::domain::tree_shapes::interface::TreeShapesServicePort as _;
-    let grammar = crate::domain::grammar::factory::new(QuietKit);
+/// Place a field directly over each result using the selected span reader.
+fn check_results(spans: impl GrammarSpanServicePort + Clone + Send + Sync) {
     let writer = super::factory::new(QuietKit, spans);
-    let shapes = crate::factory::tree_shapes(QuietKit, grammar, writer);
-    let mut pending = Vec::new();
     for (source, start, end) in [
         ("package p\nfunc f() int {return 1}\n", 19, 22),
         ("package p\nfunc goLong() string {return \"\"}\n", 24, 30),
@@ -119,27 +119,39 @@ fn check_results(
         let Some(tree) = crate::outbound::syntax::fixtures::library::concreted(source) else {
             panic!("expected a parsed function")
         };
-        let mut pieces = AstPieces::default();
-        shapes.find_into(&tree, &mut pieces, &mut pending);
-        let results = pieces
+        let Some(at) = tree
             .nodes
             .iter()
-            .filter(|node| {
-                matches!(node.kind, Node::FieldList | Node::Field) && node.start >= ByteIndex(start)
-            })
-            .map(|node| (node.kind, node.start.0, node.end.0))
-            .collect::<Vec<_>>();
+            .position(|node| node.role == Some(Role::Result))
+            .and_then(|at| u32::try_from(at).ok())
+        else {
+            panic!("expected an indexed function result in {source}")
+        };
+        let mut pieces = AstPieces::default();
+        writer.over(&mut pieces, &tree, Node::Field, Index(at));
         assert_eq!(
-            results,
-            [(Node::FieldList, start, end), (Node::Field, start, end)]
+            pieces.nodes,
+            [super::types::Placed {
+                kind: Node::Field,
+                start: ByteIndex(start),
+                end: ByteIndex(end),
+                order: super::types::PieceOrder(0)
+            }]
         );
     }
 }
 
 #[test]
-fn discovery_reuses_the_selected_result_spans() {
-    let reads = std::sync::atomic::AtomicUsize::default();
-    check_results(crate::domain::grammar::factory::new(QuietKit));
-    check_results(ResultSpans { reads: &reads });
-    assert_eq!(reads.load(Ordering::Relaxed), 8);
+fn over_uses_both_selected_span_limits() {
+    let grammar = crate::domain::grammar::factory::new(QuietKit);
+    check_results(grammar.clone());
+    let read_start = AtomicBool::default();
+    let read_end = AtomicBool::default();
+    check_results(ResultSpans {
+        grammar,
+        read_start: &read_start,
+        read_end: &read_end,
+    });
+    assert!(read_start.load(Ordering::Relaxed));
+    assert!(read_end.load(Ordering::Relaxed));
 }

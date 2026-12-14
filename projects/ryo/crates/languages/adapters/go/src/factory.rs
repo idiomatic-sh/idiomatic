@@ -2,7 +2,7 @@
 
 use crate::domain::grammar::interface::GrammarServicePort;
 use crate::domain::links::types::Linked;
-use crate::domain::pieces::interface::PiecesServicePort;
+use crate::domain::pieces::interface::PieceOrderingServicePort;
 use crate::domain::tree_shapes::interface::TreeShapesServicePort;
 use ryo_language::project::interface::ProjectUseCase;
 
@@ -64,8 +64,7 @@ where
     });
     let readers = relation_readers(&instruments, &tokens, names, views.clone());
     let grammar = crate::domain::grammar::factory::new(instruments.clone());
-    let pieces = crate::domain::pieces::factory::new(instruments.clone(), grammar.clone());
-    let shapes = tree_shapes(instruments.clone(), grammar.clone(), pieces.clone());
+    let (shapes, order) = tree_shapes(instruments.clone(), grammar.clone());
     walk::factory::new(WalkPorts {
         fields: RolesService.classifier(instruments.clone()),
         language,
@@ -76,7 +75,7 @@ where
             ryo_language::SourceTextService::owned(instruments.clone()),
             grammar,
             shapes,
-            pieces,
+            order,
         ),
         fills: fills::factory::new(instruments.clone(), readers),
         notes: WalkNotes {
@@ -91,9 +90,12 @@ where
 pub(crate) fn tree_shapes(
     instruments: impl Instruments,
     grammar: impl GrammarServicePort + Clone + Send + Sync,
-    pieces: impl PiecesServicePort + Clone + Send + Sync,
-) -> impl TreeShapesServicePort + Send + Sync {
+) -> (
+    impl TreeShapesServicePort + Send + Sync,
+    impl PieceOrderingServicePort + Send + Sync,
+) {
     use crate::domain::{declarations, expressions, statements, tree_shapes};
+    let pieces = crate::domain::pieces::factory::new(instruments.clone(), grammar.clone());
     let declarations =
         declarations::factory::new(instruments.clone(), grammar.clone(), pieces.clone());
     let expressions = expressions::factory::new(
@@ -103,14 +105,15 @@ pub(crate) fn tree_shapes(
         declarations.clone(),
     );
     let statements = statements::factory::new(instruments.clone(), grammar.clone(), pieces.clone());
-    tree_shapes::factory::new(
+    let shapes = tree_shapes::factory::new(
         instruments,
         grammar,
-        pieces,
+        pieces.clone(),
         declarations,
         expressions,
         statements,
-    )
+    );
+    (shapes, pieces)
 }
 
 /// Select the catalog readers once for this worker.

@@ -125,12 +125,13 @@ fn records<'a>(
     tree: &'a tree_sitter::Tree,
     open: &'a mut Vec<Index>,
     reports: &'a mut Vec<Report>,
-) -> impl Iterator<Item = Raw> + 'a {
+) -> impl Iterator<Item = (Index, Raw)> + 'a {
     open.clear();
     let mut cursor = tree.walk();
     let mut complete = false;
-    let mut at = Index(0);
-    std::iter::from_fn(move || {
+    // The same preorder position identifies the record and all links to it.
+    let positions = std::iter::successors(Some(Index(0)), |at| Some(Index(at.0.saturating_add(1))));
+    positions.map_while(move |at| {
         if complete {
             return None;
         }
@@ -169,8 +170,7 @@ fn records<'a>(
                 }
             }
         }
-        at = Index(at.0.saturating_add(1));
-        Some(record)
+        Some((at, record))
     })
 }
 
@@ -183,6 +183,7 @@ pub(super) fn concrete<'t>(
 ) -> crate::domain::grammar::types::Concrete<'t> {
     let mut nodes = Vec::new();
     let mut open = Vec::new();
+    // Fixture construction runs outside the measured worker.
     crate::domain::grammar::factory::new(crate::fixtures::contract::QuietKit).assemble(
         text,
         &mut nodes,
