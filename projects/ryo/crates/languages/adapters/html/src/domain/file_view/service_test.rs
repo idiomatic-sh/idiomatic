@@ -1,95 +1,121 @@
-//! Unit tests for the `file_view` domain service.
+//! Read the completed file through the view selected by the worker.
 
-use super::interface::FileView as _;
-use super::service::FileViewService;
+use super::interface::FileViewServicePort;
+use super::types::HtmlScratch;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::nodes::types::Node;
-use crate::domain::relations::collections::relations::fixtures::contract::check;
 use crate::domain::syntax::types::{Kind, Property};
+use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::syntax;
-use crate::fixtures::reading::reading;
 use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
-use ryo_language::{Count, FrozenDictionary, Lookup as _, NameText, Position, SourcePath, TextId};
+use ryo_language::{
+    ByteSlice, Cells as _, CellsService, Count, FieldRequest, FileId, FrozenDictionary,
+    Lookup as _, NameText, Position, SourcePath, TextId, WalkRequest,
+};
 
-/// Scenarios exercising `FileViewService`.
 #[derive(Clone, Copy, Debug)]
 enum Scenario {
-    /// Walks a minimal HTML snippet and verifies `elements`, `kind`, and `property`.
     WalkAndRead,
-    /// Interns text via `word` and confirms round-trip lookup in the dictionary.
     InternWord,
 }
 
-/// Case input type.
 type Input = Scenario;
-/// Case value type.
-type Value = &'static str;
-/// Unused failure type for infallible cases.
+type Value = std::borrow::Cow<'static, str>;
 type Failure = ();
 
-/// Case table for `file_view`.
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("walks_html_and_reads_elements_and_properties"),
         word: Word::Succeeds,
         input: || Scenario::WalkAndRead,
-        expect: Expect::Value("ok"),
+        expect: Expect::Value(Value::Borrowed(" hi ")),
     },
     Case {
         name: CaseName("interns_word_into_file_dictionary"),
         word: Word::Succeeds,
         input: || Scenario::InternWord,
-        expect: Expect::Value("html"),
+        expect: Expect::Value(Value::Borrowed("html")),
     },
 ];
 
-/// Runs one `file_view` test scenario.
-fn subject(scenario: Scenario) -> Value {
+/// Verify the parsed tree, source positions, node identities and resolved target.
+fn check(view: &impl FileViewServicePort, scenario: Scenario) -> Value {
     match scenario {
         Scenario::WalkAndRead => {
-            let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-                crate::fixtures::contract::QuietKit,
-            ));
-            let mut writer = ryo_language::writer(&mut tree, Count::from(32_usize));
-            let walked = syntax().read(
-                SyntaxSource(b"<!-- hi --><p id=\"x\">ok</p>"),
-                SourcePath::from("sample.html"),
-                &mut writer,
-            );
-            assert_eq!(walked, Ok(()), "swc_html_parser walk must succeed");
-            let finished = ryo_language::finished(&mut writer);
+            let source = b"<!-- hi --><a href=\"help.html\">ok</a>";
+            let request = WalkRequest {
+                path: SourcePath::from("docs/sample.html"),
+                file: FileId::from(5_u32),
+                source: ByteSlice::from(source.as_slice()),
+                fields: FieldRequest::Wanted,
+            };
+            let mut storage =
+                ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+            let mut writer = ryo_language::writer(&mut storage, Count::from(32_usize));
+            syntax()
+                .read(SyntaxSource(source), request.path, &mut writer)
+                .expect("HTML syntax");
+            let mut scratch = HtmlScratch::default();
+            let file = view.open(&mut writer, &request, &mut scratch);
+            let tree = file.tree;
             let root = Position::from(0_u32);
-            let root_ok = FileViewService.kind(finished, root) == Kind::Node(Node::SourceFile)
-                && FileViewService.parent(finished, root) == root
-                && FileViewService.elements(finished).count() > 0;
-            let has_comment = FileViewService.elements(finished).any(|at| {
-                FileViewService.kind(finished, at) == Kind::Node(Node::Comment)
-                    && <&str>::from(FileViewService.property(finished, at, Property::Value))
-                        == " hi "
-            });
-            let answer = reading::<ryo_language::Comment>("<!-- hi -->");
-            check::<ryo_language::Comment>(&answer);
-            if root_ok && has_comment {
-                "ok"
-            } else {
-                "mismatch"
-            }
+            assert_eq!(view.kind(tree, root), Kind::Node(Node::SourceFile));
+            assert_eq!(view.parent(tree, root), root);
+            let comment = view
+                .elements(tree)
+                .find(|&at| view.kind(tree, at) == Kind::Node(Node::Comment))
+                .expect("comment");
+            let parent = view.parent(tree, comment);
+            assert!(view.children(tree, parent).any(|at| at == comment));
+            let span = view.span_at(tree, comment);
+            assert_eq!((u32::from(span.start), u32::from(span.end)), (0, 11));
+            let id = view.node_cell(file.file, comment);
+            assert_eq!(CellsService.node_file(id), request.file);
+            assert_eq!(CellsService.node_position(id), comment);
+            let attribute = view
+                .elements(tree)
+                .find(|&at| view.kind(tree, at) == Kind::Node(Node::Attribute))
+                .expect("href");
+            assert_eq!(<&str>::from(view.target(tree, attribute)), "docs/help.html");
+            Value::Owned(<&str>::from(view.property(tree, comment, Property::Value)).to_owned())
         }
         Scenario::InternWord => {
             let mut words = ryo_language::Dictionaries::layer(
-                &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+                &ryo_language::DictionaryFactory::new(QuietKit),
                 &FrozenDictionary::default(),
             );
-            let sym = FileViewService.word(&mut words, NameText::from("html"));
+            let sym = view.word(&mut words, NameText::from("html"));
             let frozen = ryo_language::share(&words);
             let raw = <&[u8]>::from(frozen.text(TextId::from(u32::from(sym))));
-            if raw == b"html" { "html" } else { "mismatch" }
+            Value::Owned(
+                std::str::from_utf8(raw)
+                    .expect("dictionary text")
+                    .to_owned(),
+            )
         }
     }
+}
+
+fn subject(input: Input) -> Value {
+    check(&super::factory::new(QuietKit, CellsService), input)
 }
 
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+#[test]
+fn worker_measures_file_completion() {
+    let answer = crate::fixtures::reading::reading::<ryo_language::Comment>("<!-- hello -->");
+    crate::domain::relations::collections::relations::fixtures::contract::check::<
+        ryo_language::Comment,
+    >(&answer);
+    let point = ryo_replay::PointProbe::new("html.walk.finished");
+    let reader = crate::fixtures::reading::new(point.worker(), point.storage());
+    let measured = point
+        .verify_once(|| reader.read_at::<ryo_language::Comment>("doc.html", b"<!-- hello -->"))
+        .expect("one completion on the worker");
+    assert_eq!(measured.rows, Count::from(1_usize));
 }

@@ -1,27 +1,32 @@
 //! The `scope` relation, read from the HTML DOM.
 
 use crate::domain::file_view::types::HtmlFile;
-use crate::domain::walked_values::interface::WalkedValues as _;
-use crate::domain::walked_values::service::WalkedValuesService;
+use crate::domain::walked_values::interface::WalkedValuesServicePort;
 use ryo_language::Scope;
 use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// The item the engine's fill of the `scope` relation is registered on.
-pub(super) struct ScopeItem<I> {
+pub(super) struct ScopeItem<I, V> {
     /// Measuring kit bound once for this worker.
     instruments: I,
+    /// Read the walked file through the selected service.
+    values: V,
 }
 
-impl<I> ScopeItem<I> {
+impl<I, V> ScopeItem<I, V> {
     /// Bind the measuring kit selected by the provider.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) const fn new(instruments: I, values: V) -> Self {
+        Self {
+            instruments,
+            values,
+        }
     }
 }
 
-impl<I> FillItem for ScopeItem<I>
+impl<I, V> FillItem for ScopeItem<I, V>
 where
     I: Instruments,
+    V: WalkedValuesServicePort + 'static,
 {
     type Instruments = I;
     type Relation = Scope;
@@ -34,7 +39,7 @@ where
             _words: &mut Dictionary<I>,
             rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
         ) {
-            WalkedValuesService::new(kit).scope_rows(file, rows);
+            self.values.scope_rows(file, rows);
         }
     }
 }

@@ -1,8 +1,6 @@
 //! Test support for the per-file `walk` use case: fake syntax port returning `WalkError::Library`,
 //! span-balance spy kit, and helper visitors for exercising `WalkUseCase::walk`.
 
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::HtmlScratch;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
@@ -69,9 +67,10 @@ pub(crate) fn failing_walk_with<I>(
 where
     I: Instruments,
 {
-    let readers = crate::factory::build_readers(instruments.clone());
+    let views =
+        crate::domain::file_view::factory::new(instruments.clone(), ryo_language::CellsService);
+    let readers = crate::factory::build_readers(instruments.clone(), views.clone());
     let fills = super::readers::fills::factory::new(instruments.clone(), readers);
-    let views = FileViewService.opener(instruments.clone());
     let language = crate::domain::language::factory::new(instruments.clone());
     super::factory::new(instruments, FailingSyntax, language, views, fills)
 }

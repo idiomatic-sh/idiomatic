@@ -1,21 +1,22 @@
 //! The `source_location` relation of the language: where every element of a walked file is, by its lines, its columns and its bytes.
 
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::HtmlFile;
 use ryo_language::{ByteSlice, Integer, Offset, SourceLocation, SourceLocationRow};
 use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// Fills the `source_location` rows of one HTML file from its file tree.
-pub(super) struct SourceLocationItem<I> {
+pub(super) struct SourceLocationItem<I, V> {
     /// Measuring kit bound once for this worker.
     instruments: I,
+    /// Read the walked file through the selected service.
+    view: V,
 }
 
-impl<I> SourceLocationItem<I> {
+impl<I, V> SourceLocationItem<I, V> {
     /// Bind the measuring kit selected by the provider.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) const fn new(instruments: I, view: V) -> Self {
+        Self { instruments, view }
     }
 }
 
@@ -59,9 +60,10 @@ fn place(starts: &[Offset], offset: Offset) -> SourcePoint {
     }
 }
 
-impl<I> FillItem for SourceLocationItem<I>
+impl<I, V> FillItem for SourceLocationItem<I, V>
 where
     I: Instruments,
+    V: FileViewServicePort + 'static,
 {
     type Instruments = I;
     type Relation = SourceLocation;
@@ -78,8 +80,8 @@ where
             let bytes = <&[u8]>::from(file.source);
             let starts = &mut *file.line_starts;
             fill_line_starts(file.source, starts);
-            for id in FileViewService.elements(tree) {
-                let span = FileViewService.span_at(tree, id);
+            for id in self.view.elements(tree) {
+                let span = self.view.span_at(tree, id);
                 let start_raw = u32::from(span.start);
                 let end_raw = u32::from(span.end);
                 if start_raw > end_raw || usize::try_from(end_raw).unwrap_or(usize::MAX) > bytes.len() {
@@ -88,7 +90,7 @@ where
                 let start_point = place(starts, span.start);
                 let end_point = place(starts, span.end);
                 rows.write(SourceLocationRow {
-                    id: FileViewService.node_cell(file.file, id),
+                    id: self.view.node_cell(file.file, id),
                     file: file.file,
                     span,
                     start_line: start_point.line,

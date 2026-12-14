@@ -3,6 +3,10 @@
 /// Bind the worker's instruments to the reader.
 pub(crate) fn new<I>(
     instruments: I,
+    values: impl crate::domain::walked_values::interface::WalkedValuesServicePort
+    + Send
+    + Sync
+    + 'static,
 ) -> impl for<'f> ryo_language::FillItem<
     Instruments = I,
     Relation = ryo_language::Prose,
@@ -13,5 +17,5 @@ pub(crate) fn new<I>(
 where
     I: ryo_language::Instruments,
 {
-    super::item::ProseItem::new(instruments)
+    super::item::ProseItem::new(instruments, values)
 }

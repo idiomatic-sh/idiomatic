@@ -1,8 +1,7 @@
 //! Link or register this provider with caller-supplied dependencies.
 
 use crate::domain::bases::{interface::Bases as _, service::BasesService};
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::HtmlScratch;
 use crate::inbound::use_cases::walk::{self, readers::fills};
 use ryo_language::Instruments;
@@ -24,19 +23,24 @@ where
 /// Bind every reader to the worker's measuring kit.
 pub(crate) fn build_readers<I>(
     instruments: I,
+    view: impl FileViewServicePort + Clone + Send + Sync + 'static,
 ) -> impl fills::interface::RelationReadersServicePort<I>
 where
     I: Instruments,
 {
     use crate::domain::relations::collections::relations;
+    let values = crate::domain::walked_values::factory::new(instruments.clone(), view.clone());
     fills::interface::Readers {
-        comment: relations::comment::factory::new(instruments.clone()),
-        defines: relations::defines::factory::new(instruments.clone()),
-        prose: relations::prose::factory::new(instruments.clone()),
-        reference: relations::reference::factory::new(instruments.clone()),
-        scope: relations::scope::factory::new(instruments.clone()),
-        source_location: relations::source_location::factory::new(instruments.clone()),
-        string_literal: relations::string_literal::factory::new(instruments.clone()),
+        comment: relations::comment::factory::new(instruments.clone(), view.clone()),
+        defines: relations::defines::factory::new(instruments.clone(), values.clone()),
+        prose: relations::prose::factory::new(instruments.clone(), values.clone()),
+        reference: relations::reference::factory::new(instruments.clone(), values.clone()),
+        scope: relations::scope::factory::new(instruments.clone(), values),
+        source_location: relations::source_location::factory::new(
+            instruments.clone(),
+            view.clone(),
+        ),
+        string_literal: relations::string_literal::factory::new(instruments.clone(), view),
         syntax_error: relations::syntax_error::factory::new(instruments),
     }
 }
@@ -49,14 +53,15 @@ pub(crate) fn build_worker<I>(
 where
     I: Instruments,
 {
-    let readers = build_readers(instruments.clone());
+    let views =
+        crate::domain::file_view::factory::new(instruments.clone(), ryo_language::CellsService);
+    let readers = build_readers(instruments.clone(), views.clone());
     let fills = fills::factory::new(instruments.clone(), readers);
     let syntax = crate::outbound::syntax::adapters::swc_html_parser::factory::new(
         instruments.clone(),
         BasesService.reader(instruments.clone()),
         ryo_language::SourceTextService::owned(instruments.clone()),
     );
-    let views = FileViewService.opener(instruments.clone());
     walk::factory::new(instruments, syntax, language, views, fills)
 }
 
