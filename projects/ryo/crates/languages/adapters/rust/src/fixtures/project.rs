@@ -36,21 +36,21 @@ pub(crate) struct Wrote {
 /// In-memory project environment using `RepositoryFake` and `JobSchedulingFake`.
 pub(crate) struct FakeProjectPorts<M, P, C, N, R> {
     /// Indexes retained repository files before linking.
-    indexer: crate::CargoIndex<QuietKit>,
+    indexer: crate::factory::CargoIndex<QuietKit>,
     /// Decides which project phases the request requires.
-    selector: crate::CargoSelection<QuietKit>,
+    selector: crate::factory::CargoSelection<QuietKit>,
     /// Reads packages once per workspace discovery round.
-    package_reader: crate::CargoReader<QuietKit>,
+    package_reader: crate::factory::CargoReader<QuietKit>,
     /// Repository path semantics.
     paths: PathsService,
     /// Project link analysis.
     links: LinksService,
     /// Cargo platform batches.
-    platforms: crate::CargoPlatforms<QuietKit>,
+    platforms: crate::factory::CargoPlatforms<QuietKit>,
     /// Project receipt construction.
     context: ProjectContextService,
     /// Serial project link merger.
-    merger: crate::CargoLinker<QuietKit>,
+    merger: crate::factory::CargoLinker<QuietKit>,
     /// Classifier for Cargo manifest paths.
     manifest_roles: R,
     /// Manifest parser adapter.
@@ -83,10 +83,10 @@ where
     type Scheduler = JobSchedulingFake;
     type Conditions = C;
     type Notes = N;
-    type Indexer = crate::CargoIndex<QuietKit>;
-    type Selector = crate::CargoSelection<QuietKit>;
-    type PackageReader = crate::CargoReader<QuietKit>;
-    type Merger = crate::CargoLinker<QuietKit>;
+    type Indexer = crate::factory::CargoIndex<QuietKit>;
+    type Selector = crate::factory::CargoSelection<QuietKit>;
+    type PackageReader = crate::factory::CargoReader<QuietKit>;
+    type Merger = crate::factory::CargoLinker<QuietKit>;
     type Kit = QuietKit;
 
     fn manifest(&self) -> &Self::Manifest {
@@ -131,7 +131,7 @@ where
     fn links(&self) -> &Self::Links {
         &self.links
     }
-    type Platforms = crate::CargoPlatforms<QuietKit>;
+    type Platforms = crate::factory::CargoPlatforms<QuietKit>;
     fn platforms(&self) -> &Self::Platforms {
         &self.platforms
     }
@@ -416,14 +416,14 @@ pub(crate) fn project_ports(held: Vec<(&'static str, &'static str)>) -> impl Pro
         files.push((source.to_owned(), String::new()));
     }
     FakeProjectPorts {
-        indexer: crate::package_index(QuietKit),
-        selector: crate::CargoSelection::new(QuietKit),
+        indexer: crate::factory::package_index(QuietKit),
+        selector: crate::factory::CargoSelection::new(QuietKit),
         paths: PathsService,
         links: LinksService,
-        platforms: crate::platform_batch(QuietKit),
+        platforms: crate::factory::platform_batch(QuietKit),
         context: ProjectContextService,
-        package_reader: crate::package_reader(QuietKit),
-        merger: crate::link_merger(QuietKit),
+        package_reader: crate::factory::package_reader(QuietKit),
+        merger: crate::factory::link_merger(QuietKit),
         manifest_roles: crate::domain::manifests::factory::new(
             QuietKit,
             ryo_language::author::concepts::files::factory::new(QuietKit),

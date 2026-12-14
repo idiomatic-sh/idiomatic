@@ -65,7 +65,7 @@ pub(crate) fn project() -> impl ProjectUseCase<Derived = Linked> {
 /// The notes the language's own walk leaves of the file at `path` whose text is `text`; empty for a file it does not read.
 #[must_use = "returns the per-file notes emitted by walking the file"]
 pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
-    let linked = match crate::linked(QuietKit) {
+    let linked = match crate::fixtures::contracts::linked() {
         Ok(connection) => connection,
         Err(error) => panic!("typescript language links cleanly for notes_of: {error}"),
     };

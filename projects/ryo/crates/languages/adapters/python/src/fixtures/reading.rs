@@ -2,7 +2,7 @@
 //! rows the language writes of the item's relation, each in full, and the causes for which it says
 //! the relation is read only in part.
 
-use crate::fixtures::contract::{QuietKit, Reading, SampleText};
+use crate::fixtures::contract::{Reading, SampleText};
 use ryo_language::{CatalogMembership, FillItem, SourcePath};
 
 /// The path every source is read as, which a file cell of a row shows.
@@ -19,7 +19,7 @@ where
     Item: FillItem,
     CatalogMembership: From<[Item::Relation; 0]>,
 {
-    let language = match crate::linked(QuietKit) {
+    let language = match crate::fixtures::contracts::linked() {
         Ok(linked) => linked,
         Err(error) => panic!("python language links cleanly for fixture reading: {error}"),
     };

@@ -73,7 +73,7 @@ fn subject(asked: Input) -> &'static str {
             .collect();
         let mut imports = FormImports::default();
         let annotations = StringAnnotationsService::new(
-            crate::model_builder(crate::fixtures::contract::QuietKit),
+            crate::factory::model_builder(crate::fixtures::contract::QuietKit),
             crate::fixtures::contract::QuietKit,
         );
         annotations.form_imports(file.tree, &aliases, &mut imports);

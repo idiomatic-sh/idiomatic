@@ -61,7 +61,7 @@ fn subject(input: Input) -> Value {
     assert_eq!(INDENT_REGION.name, name_ref_literal(b"indent-region"));
     assert_eq!(INDENT_REGION.columns.len(), 7_usize);
 
-    let connection = match crate::linked(QuietKit) {
+    let connection = match crate::fixtures::contracts::linked() {
         Ok(connection) => connection,
         Err(error) => panic!("linked failed: {error}"),
     };

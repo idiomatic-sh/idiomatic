@@ -202,8 +202,7 @@ fn probe_linked_naming(
     path: &'static str,
     naming: LanguageNaming,
 ) -> Result<&'static str, WalkError> {
-    let linked =
-        crate::linked(crate::fixtures::contract::QuietKit).map_err(|_err| WalkError::Library)?;
+    let linked = crate::fixtures::contracts::linked().map_err(|_err| WalkError::Library)?;
     let mut reader = linked.walk().open();
     let (mut file_tree, mut symbols) = (
         ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(

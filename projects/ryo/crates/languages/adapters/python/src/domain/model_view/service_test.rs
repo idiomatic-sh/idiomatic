@@ -201,7 +201,7 @@ fn subject(input: Input) -> Value {
         FileId::from(0),
         &mut |view| {
             for part in parts {
-                crate::model_builder(crate::fixtures::contract::QuietKit)
+                crate::factory::model_builder(crate::fixtures::contract::QuietKit)
                     .built(&mut model, &mut state, *part, view.tree);
             }
         },
@@ -302,7 +302,7 @@ fn with_schedule(
     let mut state = Built::default();
     let calls = std::cell::Cell::new(0);
     let probe = FlowProbe::default();
-    let bound = crate::model_builder(probe.clone());
+    let bound = crate::factory::model_builder(probe.clone());
     let custom = ModelBuilder {
         lexical: bound.lexical,
         declarations: bound.declarations,
@@ -324,7 +324,7 @@ fn with_schedule(
         &mut |view| {
             let mut standard = SemanticModel::default();
             let mut original = Built::default();
-            crate::model_builder(QuietKit).built(
+            crate::factory::model_builder(QuietKit).built(
                 &mut standard,
                 &mut original,
                 ModelPart::Flow,
@@ -454,7 +454,7 @@ fn with_lookups() -> Value {
     let declarations = std::cell::Cell::new(0);
     let definitions = std::cell::Cell::new(0);
     let resolution = std::cell::Cell::new(0);
-    let bound = crate::model_builder(QuietKit);
+    let bound = crate::factory::model_builder(QuietKit);
     let custom = super::types::ModelBuilder {
         lexical: bound.lexical,
         declarations: DeclarationsBuilder {

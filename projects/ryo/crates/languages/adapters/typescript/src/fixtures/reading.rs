@@ -1,6 +1,6 @@
 //! Reading a source with the language's own walk, for the tests of the items of a relation.
 
-use crate::fixtures::contract::{QuietKit, Reading, SampleText};
+use crate::fixtures::contract::{Reading, SampleText};
 use ryo_language::{CatalogMembership, FillItem, SourcePath};
 
 /// The path every source is read as, which a file cell of a row shows.
@@ -17,7 +17,7 @@ where
     Item: FillItem,
     CatalogMembership: From<[Item::Relation; 0]>,
 {
-    let language = match crate::linked(QuietKit) {
+    let language = match crate::fixtures::contracts::linked() {
         Ok(linked) => linked,
         Err(error) => panic!("typescript language links cleanly for fixture reading: {error}"),
     };

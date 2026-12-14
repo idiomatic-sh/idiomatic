@@ -29,24 +29,7 @@ impl ryo_language::walk::interface::LanguageServicePort for DeclineFiles {
 
 /// Keep the production walk's exact collaborators except for the source selection policy.
 pub(crate) fn declining_walk() -> impl WalkUseCase {
-    let selected = crate::build_walk(QuietKit).ports;
-    RustWalk {
-        ports: WalkPorts {
-            language: DeclineFiles,
-            builders: selected.builders,
-            expansion_marks: selected.expansion_marks,
-            roles: selected.roles,
-            files: selected.files,
-            connection: selected.connection,
-            model: selected.model,
-            fields: selected.fields,
-            mentions: selected.mentions,
-            shapes: selected.shapes,
-            syntax: selected.syntax,
-            notes: selected.notes,
-            instruments: selected.instruments,
-        },
-    }
+    crate::factory::build_walk(QuietKit, DeclineFiles)
 }
 
 /// Thread-safe `Instruments` spy counting enter/leave pairs for error-path span-balance tests.
@@ -84,7 +67,7 @@ impl Instruments for CountingKit {
 pub(crate) fn failing_walk_with<I>(
     instruments: I,
 ) -> RustWalk<
-    crate::RustWalkPorts<
+    crate::factory::RustWalkPorts<
         FailingSyntax,
         impl NotesPort,
         I,
@@ -94,7 +77,11 @@ pub(crate) fn failing_walk_with<I>(
 where
     I: Instruments,
 {
-    let selected = crate::build_walk(instruments).ports;
+    let selected = crate::factory::build_walk(
+        instruments.clone(),
+        crate::domain::language::factory::new(instruments),
+    )
+    .ports;
     RustWalk {
         ports: WalkPorts {
             language: selected.language,
@@ -130,7 +117,7 @@ impl SyntaxPort for FailingSyntax {
 /// Builds a walk wired with `FailingSyntax` to test `WalkError::Library` propagation.
 #[must_use = "constructs a walk wired with a failing syntax double for unit tests"]
 pub(crate) fn failing_walk() -> RustWalk<
-    crate::RustWalkPorts<
+    crate::factory::RustWalkPorts<
         FailingSyntax,
         impl NotesPort,
         QuietKit,

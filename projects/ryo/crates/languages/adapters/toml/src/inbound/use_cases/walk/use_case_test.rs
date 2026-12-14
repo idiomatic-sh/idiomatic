@@ -298,8 +298,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             },
         ),
         Given::WalkDeclinesOther => {
-            let linked = crate::linked(crate::fixtures::contract::QuietKit)
-                .map_err(|_err| WalkError::Library)?;
+            let linked = crate::fixtures::contracts::linked().map_err(|_err| WalkError::Library)?;
             let mut reader = linked.walk().open();
             let (mut tree, mut symbols) = (
                 ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(

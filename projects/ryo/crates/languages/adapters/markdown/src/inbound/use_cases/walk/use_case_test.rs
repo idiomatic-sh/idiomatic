@@ -29,7 +29,7 @@ enum Given {
     KindCount,
     /// Verifies every kind and field code round-trips through `vocabulary()`.
     Vocabulary,
-    /// Verifies `linked(QuietKit)` hands out a working numbered reader.
+    /// Verifies `linked()` hands out a working numbered reader.
     LinkedNumbered,
     /// Verifies leaf kinds carry text while container nodes omit it.
     Spells,
@@ -245,8 +245,8 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         }
         Given::Vocabulary => Ok(check_vocabulary(&instance)),
         Given::LinkedNumbered => {
-            let linked = crate::linked(QuietKit)
-                .unwrap_or_else(|err| panic!("linked(QuietKit) failed: {err}"));
+            let linked = crate::fixtures::contracts::linked()
+                .unwrap_or_else(|err| panic!("linked() failed: {err}"));
             let _reader = linked.walk().open();
             Ok("opened")
         }
@@ -306,7 +306,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         }
         Given::UnsupportedNamed => check_unsupported_named(&instance),
         Given::DeclinesNonMarkdown => {
-            let linked = crate::linked(QuietKit).map_err(|_err| WalkError::Library)?;
+            let linked = crate::fixtures::contracts::linked().map_err(|_err| WalkError::Library)?;
             let mut reader = linked.walk().open();
             let (mut tree, mut symbols) = (
                 ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),

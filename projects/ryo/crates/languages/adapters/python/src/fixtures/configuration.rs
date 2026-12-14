@@ -57,8 +57,18 @@ fn configured<I>(
 where
     I: Instruments,
 {
-    let language = crate::linked_with_settings(PythonParserSettings::new(target), instruments)
-        .map_err(|error| format!("failed to link configured Python target: {error}"))?;
+    let dependencies = (
+        PythonParserSettings::new(target),
+        ryo_language::author::concepts::files::factory::new(instruments.clone()),
+    );
+    let dictionaries = ryo_language::DictionaryFactory::new(instruments.clone());
+    let language = crate::factory::new(
+        instruments,
+        dependencies,
+        dictionaries,
+        &mut ryo_language::OrdinaryRegistration,
+    )
+    .map_err(|error| format!("failed to link configured Python target: {error}"))?;
     Ok(ConfiguredFixture { language })
 }
 

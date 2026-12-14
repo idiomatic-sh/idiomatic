@@ -48,7 +48,7 @@ fn subject(text: Input) -> Value {
     let mut walk = WalkBuffers::default();
     {
         let mut builder = writer(&mut tree, Count::from(64_usize));
-        crate::build_syntax(crate::fixtures::contract::QuietKit).read(
+        crate::factory::build_syntax(crate::fixtures::contract::QuietKit).read(
             SyntaxSource(text.as_bytes()),
             &mut decodings,
             &mut walk,

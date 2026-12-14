@@ -62,7 +62,7 @@ fn subject(scenario: Scenario) -> &'static str {
             });
             assert!(restricted.wanted.is_empty() && restricted.seen.is_empty());
             let mut calls = 0_usize;
-            let batch = crate::platform_batch(crate::fixtures::contract::QuietKit);
+            let batch = crate::factory::platform_batch(crate::fixtures::contract::QuietKit);
             for _ in 0..2 {
                 batch.resolve(&mut pending, |platform| {
                     calls += 1;

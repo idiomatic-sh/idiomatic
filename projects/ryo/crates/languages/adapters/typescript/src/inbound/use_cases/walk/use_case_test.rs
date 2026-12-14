@@ -368,7 +368,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
             Ok(Outcome::Recognized(Recognition::Reads))
         }
         Given::WalkDeclined(path) => {
-            let linked = crate::linked(QuietKit).map_err(|_err| WalkError::Library)?;
+            let linked = crate::fixtures::contracts::linked().map_err(|_err| WalkError::Library)?;
             let mut reader = linked.walk().open();
             let (mut tree, mut symbols) = (
                 ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
@@ -716,7 +716,7 @@ fn verify_ts_declared_columns(
 fn check_source_words_declared_columns() {
     use ryo_language::WordRequest;
 
-    let linked = crate::linked(QuietKit).expect("link typescript");
+    let linked = crate::fixtures::contracts::linked().expect("link typescript");
     let SourceWords::Declared {
         identifier,
         columns,

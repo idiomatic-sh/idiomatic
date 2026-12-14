@@ -11,6 +11,23 @@ use crate::outbound::syntax::interface::SyntaxPort;
 use crate::settings::parser_settings::value::PythonParserSettings;
 use ryo_language::project::interface::ProjectUseCase;
 
+/// Use the production factory with quiet instruments for policy and reader checks.
+pub(crate) fn linked()
+-> Result<ryo_language::LanguageConnection<QuietKit>, ryo_language::FixedNamesError> {
+    let kit = QuietKit;
+    let dependencies = (
+        PythonParserSettings::default(),
+        ryo_language::author::concepts::files::factory::new(kit),
+    );
+    let dictionaries = ryo_language::DictionaryFactory::new(kit);
+    crate::factory::new(
+        kit,
+        dependencies,
+        dictionaries,
+        &mut ryo_language::OrdinaryRegistration,
+    )
+}
+
 /// Builds the concrete `WalkUseCase` over Python's default parser settings and quiet instruments.
 #[must_use = "caller walks Python files through this use case"]
 pub(crate) fn walk() -> PythonWalk<
@@ -25,7 +42,7 @@ pub(crate) fn walk() -> PythonWalk<
         impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     >,
 > {
-    crate::build_walk(
+    crate::factory::build_walk(
         PythonParserSettings::default(),
         QuietKit,
         crate::domain::language::factory::new(QuietKit),
@@ -47,11 +64,14 @@ impl ryo_language::walk::interface::LanguageServicePort for SelectedFile {
 
 /// Keep the production worker graph while substituting its recognition policy.
 pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkUseCase {
-    crate::build_walk(PythonParserSettings::default(), QuietKit, SelectedFile)
+    crate::factory::build_walk(PythonParserSettings::default(), QuietKit, SelectedFile)
 }
 
 /// Builds the concrete `ProjectUseCase` with all five Python manifest adapters.
 #[must_use = "caller resolves Python project manifests through this use case"]
 pub(crate) fn project() -> impl ProjectUseCase<Derived = crate::domain::links::types::Linked> {
-    crate::build_project(QuietKit)
+    crate::factory::build_project(
+        QuietKit,
+        ryo_language::author::concepts::files::factory::new(QuietKit),
+    )
 }

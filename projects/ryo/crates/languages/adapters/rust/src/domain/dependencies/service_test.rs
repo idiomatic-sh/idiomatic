@@ -162,7 +162,7 @@ fn subject(scenario: Input) -> Value {
         );
     }
     let found = answering(&[], |looking| {
-        crate::declarations().declared_of(
+        crate::factory::declarations().declared_of(
             &directory,
             &manifest,
             Shared {
@@ -351,7 +351,7 @@ fn externs() -> Value {
         });
     assert_eq!(selected.join(", "), "library, alternate");
     let mut actual = Vec::new();
-    crate::dependency_batch(crate::fixtures::contract::QuietKit).visit_externs(
+    crate::factory::dependency_batch(crate::fixtures::contract::QuietKit).visit_externs(
         &dependencies,
         &libraries,
         |_, _, _, name| {

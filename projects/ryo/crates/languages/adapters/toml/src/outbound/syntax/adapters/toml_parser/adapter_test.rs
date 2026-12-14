@@ -282,7 +282,7 @@ fn differences(mine: &Shape, theirs: &Shape, path: &str) -> Option<String> {
 /// must say it is refused, with a piece of text it could not read or a diagnostic.
 fn against(bytes: &[u8], dump: &str) -> Option<String> {
     let tree = tree_of(
-        &crate::build_syntax(crate::fixtures::contract::QuietKit),
+        &crate::factory::build_syntax(crate::fixtures::contract::QuietKit),
         bytes,
     );
     if dump.starts_with("refused") {
@@ -336,7 +336,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
     match given {
         Given::Diagnostics(bytes) => {
             let tree = tree_of(
-                &crate::build_syntax(crate::fixtures::contract::QuietKit),
+                &crate::factory::build_syntax(crate::fixtures::contract::QuietKit),
                 bytes,
             );
             Ok(Cow::Owned(
@@ -345,7 +345,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
         }
         Given::Tree(text) => {
             let shown = elements_of(
-                &crate::build_syntax(crate::fixtures::contract::QuietKit),
+                &crate::factory::build_syntax(crate::fixtures::contract::QuietKit),
                 text,
             )
             .iter()
@@ -450,7 +450,7 @@ fn parse_with(reader: impl ryo_language::Trees + Send + Sync) -> FileTree<Prefix
 
 /// The recursion limit applies to nested values. A flat key can have more parts.
 fn check_depth_boundaries() {
-    let adapter = crate::build_syntax(crate::fixtures::contract::QuietKit);
+    let adapter = crate::factory::build_syntax(crate::fixtures::contract::QuietKit);
     let dotted = format!("{}'leaf' = true", "part.".repeat(82));
     let items = elements_of(&adapter, &dotted);
     assert_eq!(
@@ -491,6 +491,8 @@ fn check_depth_boundaries() {
 fn succeeds() {
     check_depth_boundaries();
     check_source_reader();
-    check(&crate::build_syntax(crate::fixtures::contract::QuietKit));
+    check(&crate::factory::build_syntax(
+        crate::fixtures::contract::QuietKit,
+    ));
     run(CASES, Word::Succeeds, subject);
 }

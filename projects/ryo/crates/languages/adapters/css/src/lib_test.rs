@@ -1,16 +1,15 @@
-//! Crate-level smoke tests for `ryo_css::linked`, `ryo_css::register`, `CssPoint`, and fixtures.
+//! Crate-level smoke tests for `ryo_css::factory::new`, `CssPoint`, and fixtures.
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::{OracleRows, QuietKit, Shape};
 use crate::types::CssPoint;
-use crate::{linked, register};
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, Catalog as _, CatalogService, Coverage, FixedNamesError, Instruments,
     LanguageBuild, LanguageName, LanguageRegistration, NumberedWalk, PointName, ProjectEngine,
 };
 
-/// Test registrar verifying that `register` passes concrete walk and project implementations.
+/// Test registrar verifying that `factory::new` passes concrete walk and project implementations.
 struct CaptureRegistrar;
 
 /// Inputs held until the provider commits its registration.
@@ -54,7 +53,7 @@ where
 /// Scenarios exercising the crate's public boundary.
 #[derive(Clone, Copy)]
 enum Scenario {
-    /// Links the language via `linked(QuietKit)` and confirms its fixed vocabulary succeeds.
+    /// Links the language via `linked()` and confirms its fixed vocabulary succeeds.
     Linked,
     /// Registers the concrete walk and project with the selected dictionary factory.
     Registered,
@@ -104,7 +103,7 @@ const CASES: &[Case<Scenario, &'static str, FixedNamesError>] = &[
 fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
     match scenario {
         Scenario::Linked => {
-            let connection = linked(QuietKit)?;
+            let connection = crate::fixtures::contracts::linked()?;
             Ok(if connection.name().as_ref() == "css" {
                 "css"
             } else {
@@ -113,8 +112,9 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
         }
         Scenario::Registered => {
             let mut registrar = CaptureRegistrar;
-            let name = register(
+            let name = crate::factory::new(
                 QuietKit,
+                ryo_language::author::concepts::files::factory::new(QuietKit),
                 ryo_language::DictionaryFactory::new(QuietKit),
                 &mut registrar,
             )?;
@@ -134,7 +134,7 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
             })
         }
         Scenario::ProjectBehavior => {
-            let connection = linked(QuietKit)?;
+            let connection = crate::fixtures::contracts::linked()?;
             let project = connection.project();
             let absent_count = CatalogService
                 .all()

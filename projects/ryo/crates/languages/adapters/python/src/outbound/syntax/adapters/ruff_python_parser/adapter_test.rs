@@ -99,7 +99,7 @@ fn subject(ask: Input) -> Value {
     let adapter = SyntaxRuffPythonParserAdapter::new(
         PythonParserSettings::default(),
         QuietKit,
-        crate::node_fields(QuietKit),
+        crate::factory::node_fields(QuietKit),
     );
     let standard = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/standard");
     match ask {
@@ -115,7 +115,7 @@ fn subject(ask: Input) -> Value {
                 let configured = SyntaxRuffPythonParserAdapter::new(
                     PythonParserSettings::new(target),
                     QuietKit,
-                    crate::node_fields(QuietKit),
+                    crate::factory::node_fields(QuietKit),
                 );
                 for kind in [PythonSourceKind::Python, PythonSourceKind::Stub] {
                     let selected = configured.passes.module_options(kind);
@@ -180,7 +180,7 @@ fn succeeds() {
     let adapter = SyntaxRuffPythonParserAdapter::new(
         PythonParserSettings::default(),
         QuietKit,
-        crate::node_fields(QuietKit),
+        crate::factory::node_fields(QuietKit),
     );
     check(&adapter);
     assert_eq!(

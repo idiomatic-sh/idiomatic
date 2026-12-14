@@ -60,8 +60,8 @@ fn files() -> Vec<FilePath> {
 }
 
 fn located(files: &[FilePath]) -> crate::domain::packages::types::Located {
-    let names =
-        crate::package_reader(crate::fixtures::contract::QuietKit).named_manifests(&declared());
+    let names = crate::factory::package_reader(crate::fixtures::contract::QuietKit)
+        .named_manifests(&declared());
     LinkStateService::new(crate::fixtures::contract::QuietKit).located_of(files, names, declared())
 }
 

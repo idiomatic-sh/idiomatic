@@ -64,7 +64,7 @@ fn parse(source: &[u8]) -> (FileTree<crate::fixtures::contract::QuietKit>, Decod
     let mut walk = WalkBuffers::default();
     {
         let mut builder = writer(&mut tree, Count::from(64_usize));
-        crate::build_syntax(crate::fixtures::contract::QuietKit).read(
+        crate::factory::build_syntax(crate::fixtures::contract::QuietKit).read(
             SyntaxSource(source),
             &mut decodings,
             &mut walk,

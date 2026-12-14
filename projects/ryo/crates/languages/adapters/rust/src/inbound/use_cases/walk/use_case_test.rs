@@ -223,8 +223,7 @@ fn classify_fill(summary: &FillSummary) -> &'static str {
 
 /// Verifies that the linked walk wrapper accepts `LanguageNaming::Named` on Rust files.
 fn probe_accepts_named() -> Result<&'static str, WalkError> {
-    let linked =
-        crate::linked(crate::fixtures::contract::QuietKit).map_err(|_err| WalkError::Library)?;
+    let linked = crate::fixtures::contracts::linked().map_err(|_err| WalkError::Library)?;
     let mut reader = linked.walk().open();
     let (mut file_tree, mut symbols) = (
         ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
@@ -521,7 +520,7 @@ fn check_source_words_declared_columns() {
     use crate::fixtures::contract::QuietKit;
     use ryo_language::{SourceWords, WordRequest};
 
-    let linked = crate::linked(QuietKit).expect("link rust");
+    let linked = crate::fixtures::contracts::linked().expect("link rust");
     let SourceWords::Declared {
         identifier,
         columns,

@@ -34,7 +34,7 @@ enum Given {
     KindCount,
     /// Verifies vocabulary names every kind and field at its exact numeric code.
     Vocabulary,
-    /// Verifies `linked(QuietKit)` hands the engine its numbered visit.
+    /// Verifies `linked()` hands the engine its numbered visit.
     LinkedNumbered,
     /// Verifies token and property leaf kinds carry text while container nodes omit it.
     Spells,
@@ -221,7 +221,7 @@ fn classify_fill(summary: &FillSummary) -> &'static str {
 
 /// Verifies that the numbered walk wrapper refuses non-HTML paths under `LanguageNaming::Detected`.
 fn probe_declines_other_path() -> Result<&'static str, WalkError> {
-    let linked = crate::linked(QuietKit).map_err(|_err| WalkError::Library)?;
+    let linked = crate::fixtures::contracts::linked().map_err(|_err| WalkError::Library)?;
     let mut reader = linked.walk().open();
     let (mut tree, mut symbols) = (
         ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
@@ -324,7 +324,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         }),
         Given::Vocabulary => Ok(probe_vocabulary(&instance)),
         Given::LinkedNumbered => {
-            let Ok(linked) = crate::linked(QuietKit) else {
+            let Ok(linked) = crate::fixtures::contracts::linked() else {
                 return Ok("link-failed");
             };
             let _reader = linked.walk().open();
@@ -358,7 +358,14 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
                 selected: Some("html.walk.finished".into()),
                 ..CountingKit::default()
             };
-            let summary = FillProbe::new(&crate::build_walk(kit.clone()), kit.clone()).fill(
+            let summary = FillProbe::new(
+                &crate::factory::build_walk(
+                    kit.clone(),
+                    crate::domain::language::factory::new(kit.clone()),
+                ),
+                kit.clone(),
+            )
+            .fill(
                 SourcePath::from("sample.html"),
                 SyntaxSource(b"<!-- note -->"),
                 Relation::Comment,

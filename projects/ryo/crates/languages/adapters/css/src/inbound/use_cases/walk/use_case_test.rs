@@ -25,7 +25,7 @@ enum Given {
     KindCount,
     /// `vocabulary()` names every CSS kind and field at its exact code.
     Vocabulary,
-    /// `linked(QuietKit)` hands the engine its numbered visit.
+    /// `linked()` hands the engine its numbered visit.
     NumberedVisit,
     /// Walking a CSS file fills `comment` under both `Demand::Columns` and `Demand::Exists`.
     WalkBehavior,
@@ -114,7 +114,8 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
             Ok(kinds_ok && fields_ok)
         }
         Given::NumberedVisit => {
-            let linked = crate::linked(QuietKit).map_err(|_err| WalkError::Unsupported)?;
+            let linked =
+                crate::fixtures::contracts::linked().map_err(|_err| WalkError::Unsupported)?;
             let _reader = linked.walk().open();
             Ok(linked.walk().named_declarations().is_empty())
         }
@@ -145,7 +146,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
                 && by_exists.row_count == 1)
         }
         Given::UnsupportedFile => {
-            let linked = crate::linked(QuietKit).map_err(|_err| WalkError::Library)?;
+            let linked = crate::fixtures::contracts::linked().map_err(|_err| WalkError::Library)?;
             let mut reader = linked.walk().open();
             let (mut tree, mut symbols) = (
                 ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),

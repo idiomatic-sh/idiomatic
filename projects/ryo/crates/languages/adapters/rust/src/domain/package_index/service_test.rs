@@ -67,7 +67,7 @@ fn subject(file: Fixture) -> Value {
             BTreeSet::from([RepoPath("inner/src/lib.rs".into())]),
         ),
     ]);
-    let builder = crate::package_index(crate::fixtures::contract::QuietKit);
+    let builder = crate::factory::package_index(crate::fixtures::contract::QuietKit);
     let project = builder.build(&files, &[RepoPath("target".into())], &roots);
     assert_eq!(project.owners.directories.len(), 2);
     assert_eq!(project.kept.len(), 4);
@@ -117,7 +117,7 @@ fn selected_targets_extend_ownership_to_their_directories() -> Value {
     let files = ["app/Cargo.toml", "external/lib.rs"]
         .map(|file| ryo_language::FilePath::from(file.to_owned()));
     let file = RepoPath("external/lib.rs".into());
-    let baseline = crate::package_index(QuietKit);
+    let baseline = crate::factory::package_index(QuietKit);
     let original = baseline.build(&files, &[], &BTreeMap::new());
     assert_eq!(baseline.package_of(&original.owners, &file), None);
     let selected = super::service::PackageIndexService::new(

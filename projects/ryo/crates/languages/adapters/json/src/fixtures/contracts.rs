@@ -6,6 +6,20 @@ use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::syntax::interface::SyntaxPort;
 
+/// Use the production factory with quiet instruments for policy and reader checks.
+pub(crate) fn linked()
+-> Result<ryo_language::LanguageConnection<QuietKit>, ryo_language::FixedNamesError> {
+    let kit = QuietKit;
+    let dependencies = ryo_language::author::concepts::files::factory::new(kit);
+    let dictionaries = ryo_language::DictionaryFactory::new(kit);
+    crate::factory::new(
+        kit,
+        dependencies,
+        dictionaries,
+        &mut ryo_language::OrdinaryRegistration,
+    )
+}
+
 /// The `walk` use case over JSON's real `jsonc_parser` syntax adapter.
 #[must_use = "builds the concrete JSON walk for crate unit tests"]
 pub(crate) fn walk() -> JsonWalk<
@@ -16,13 +30,13 @@ pub(crate) fn walk() -> JsonWalk<
     >,
     QuietKit,
 > {
-    crate::build_walk(QuietKit)
+    crate::factory::build_walk(QuietKit, crate::domain::language::factory::new(QuietKit))
 }
 
 /// The `project` use case for JSON.
 #[must_use = "builds the concrete JSON project reader for crate unit tests"]
 pub(crate) fn project() -> ProjectContract<QuietKit, impl ryo_language::Files + Send + Sync> {
-    ProjectContract::new(
+    crate::factory::build_project(
         QuietKit,
         ryo_language::author::concepts::files::factory::new(QuietKit),
     )
@@ -51,14 +65,5 @@ pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkUseCase
     Instruments = QuietKit,
     Scratch = crate::domain::file_view::types::JsonScratch,
 > {
-    let selected = crate::build_walk(QuietKit);
-    JsonWalk {
-        views: selected.views,
-        ports: WalkPorts {
-            language: SelectedFile,
-            model: selected.ports.model,
-            syntax: selected.ports.syntax,
-            instruments: selected.ports.instruments,
-        },
-    }
+    crate::factory::build_walk(QuietKit, SelectedFile)
 }

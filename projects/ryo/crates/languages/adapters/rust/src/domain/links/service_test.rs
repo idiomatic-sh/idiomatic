@@ -340,13 +340,14 @@ fn link(
     let crate::domain::package_index::types::IndexedProject {
         kept,
         owners: packages,
-    } = crate::package_index(crate::fixtures::contract::QuietKit).build(files, outputs, roots);
+    } = crate::factory::package_index(crate::fixtures::contract::QuietKit)
+        .build(files, outputs, roots);
     let run = LinkRun {
         kept: &kept,
         files,
         facts,
     };
-    let merger = crate::link_merger(crate::fixtures::contract::QuietKit);
+    let merger = crate::factory::link_merger(crate::fixtures::contract::QuietKit);
     let trees: BTreeMap<_, _> = packages
         .directories
         .iter()
@@ -380,7 +381,8 @@ impl crate::domain::package_index::interface::PackageIndex for NoOwner {
         outputs: &[RepoPath],
         roots: &BTreeMap<RepoPath, BTreeSet<RepoPath>>,
     ) -> crate::domain::package_index::types::IndexedProject {
-        crate::package_index(crate::fixtures::contract::QuietKit).build(files, outputs, roots)
+        crate::factory::package_index(crate::fixtures::contract::QuietKit)
+            .build(files, outputs, roots)
     }
     fn package_of<'a>(
         &self,
@@ -394,8 +396,8 @@ impl crate::domain::package_index::interface::PackageIndex for NoOwner {
 fn file_placement_uses_the_selected_ownership_index() -> Value {
     use crate::fixtures::contract::QuietKit;
     let files = ["p/Cargo.toml", "p/src/lib.rs"].map(|name| FilePath::from(name.to_owned()));
-    let indexed = || crate::package_index(QuietKit).build(&files, &[], &BTreeMap::new());
-    let worker = crate::link_merger(QuietKit);
+    let indexed = || crate::factory::package_index(QuietKit).build(&files, &[], &BTreeMap::new());
+    let worker = crate::factory::link_merger(QuietKit);
     let baseline = worker.packaged_in(&files, indexed());
     assert_eq!(baseline.len(), 2);
     let swapped = super::types::LinkMerger::new(

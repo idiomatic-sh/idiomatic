@@ -203,7 +203,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
     match given {
         Given::Tree(text) => {
             let shown = elements_of(
-                &crate::build_syntax(crate::fixtures::contract::QuietKit),
+                &crate::factory::build_syntax(crate::fixtures::contract::QuietKit),
                 text,
             )
             .iter()
@@ -329,6 +329,8 @@ fn succeeds() {
         instruments: crate::fixtures::contract::QuietKit,
         source: ryo_language::TreesService,
     });
-    check(&crate::build_syntax(crate::fixtures::contract::QuietKit));
+    check(&crate::factory::build_syntax(
+        crate::fixtures::contract::QuietKit,
+    ));
     run(CASES, Word::Succeeds, subject);
 }

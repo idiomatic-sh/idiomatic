@@ -17,7 +17,7 @@ pub(in super::super) fn check_uses_project() -> String {
     if walk.uses_project() != ProjectUse::Reads {
         return format!("direct uses_project was {:?}", walk.uses_project());
     }
-    let connection = match crate::linked(QuietKit) {
+    let connection = match crate::fixtures::contracts::linked() {
         Ok(connection) => connection,
         Err(error) => return format!("linked failed: {error}"),
     };
@@ -86,7 +86,7 @@ fn check_unsupported_render_reason(
 
 /// Verifies ordered `render` requests and unsupported reason 24.
 pub(in super::super) fn check_render_in_request_order() -> Result<String, WalkError> {
-    let connection = match crate::linked(QuietKit) {
+    let connection = match crate::fixtures::contracts::linked() {
         Ok(connection) => connection,
         Err(error) => return Ok(format!("linked failed: {error}")),
     };
@@ -220,7 +220,7 @@ fn check_named_schema_mismatch(
 
 /// Verifies ordered `named` relation fills keep declared and unknown results and words separate.
 pub(in super::super) fn check_ordered_named_results() -> Result<String, WalkError> {
-    let connection = match crate::linked(QuietKit) {
+    let connection = match crate::fixtures::contracts::linked() {
         Ok(connection) => connection,
         Err(error) => return Ok(format!("linked failed: {error}")),
     };

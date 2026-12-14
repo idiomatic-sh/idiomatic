@@ -1,4 +1,4 @@
-//! Crate-level smoke tests for `ryo_toml::linked`, `ryo_toml::register`, `TomlPoint`,
+//! Crate-level smoke tests for `ryo_toml::factory::new`, `TomlPoint`,
 //! relation collection fixtures, and `ProjectUseCase` behavior.
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
@@ -7,14 +7,13 @@ use crate::domain::relations::collections::relations::fixtures::contract::check;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::reading::reading;
 use crate::types::TomlPoint;
-use crate::{linked, register};
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     FixedNamesError, Instruments, LanguageBuild, LanguageName, LanguageRegistration, NumberedWalk,
     PointName, ProjectEngine,
 };
 
-/// Test registrar verifying that `register` passes concrete walk and project implementations.
+/// Test registrar verifying that `factory::new` passes concrete walk and project implementations.
 struct CaptureRegistrar;
 
 /// Inputs held until the provider commits its registration.
@@ -58,7 +57,7 @@ where
 /// Scenarios exercising the crate's public boundary.
 #[derive(Clone, Copy)]
 enum Scenario {
-    /// Links the language via `linked(QuietKit)` and confirms its fixed vocabulary succeeds.
+    /// Links the language via `linked()` and confirms its fixed vocabulary succeeds.
     Linked,
     /// Registers the concrete walk and project with the selected dictionary factory.
     Registered,
@@ -100,7 +99,7 @@ const CASES: &[Case<Scenario, &'static str, FixedNamesError>] = &[
 fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
     match scenario {
         Scenario::Linked => {
-            let connection = linked(QuietKit)?;
+            let connection = crate::fixtures::contracts::linked()?;
             Ok(if connection.name().as_ref() == "toml" {
                 "toml"
             } else {
@@ -109,8 +108,9 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
         }
         Scenario::Registered => {
             let mut registrar = CaptureRegistrar;
-            let name = register(
+            let name = crate::factory::new(
                 QuietKit,
+                ryo_language::author::concepts::files::factory::new(QuietKit),
                 ryo_language::DictionaryFactory::new(QuietKit),
                 &mut registrar,
             )?;

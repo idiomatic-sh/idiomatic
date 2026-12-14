@@ -7,6 +7,20 @@ use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxPort;
 
+/// Use the production factory with quiet instruments for policy and reader checks.
+pub(crate) fn linked()
+-> Result<ryo_language::LanguageConnection<QuietKit>, ryo_language::FixedNamesError> {
+    let kit = QuietKit;
+    let dependencies = ryo_language::author::concepts::files::factory::new(kit);
+    let dictionaries = ryo_language::DictionaryFactory::new(kit);
+    crate::factory::new(
+        kit,
+        dependencies,
+        dictionaries,
+        &mut ryo_language::OrdinaryRegistration,
+    )
+}
+
 /// The `walk` use case over the language's real syntax and notes adapters.
 #[must_use = "builds the concrete Go walk for crate unit tests"]
 pub(crate) fn walk() -> GoWalk<
@@ -17,14 +31,17 @@ pub(crate) fn walk() -> GoWalk<
         impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     >,
 > {
-    crate::build_walk(QuietKit)
+    crate::factory::build_walk(QuietKit, crate::domain::language::factory::new(QuietKit))
 }
 
 /// The `project` use case over the language's real outbound adapters.
 #[must_use = "builds the concrete Go project reader for crate unit tests"]
 pub(crate) fn project()
 -> ProjectContract<impl ProjectPorts, QuietKit, impl ryo_language::Files + Send + Sync> {
-    crate::build_project(QuietKit)
+    crate::factory::build_project(
+        QuietKit,
+        ryo_language::author::concepts::files::factory::new(QuietKit),
+    )
 }
 
 /// A caller that selects a single file outside the native extension set.
@@ -43,16 +60,5 @@ impl ryo_language::walk::interface::LanguageServicePort for SelectedFile {
 /// Keep the production walk's parser, file views and instruments while replacing recognition.
 pub(crate) fn selected_walk()
 -> impl ryo_language::walk::interface::WalkUseCase<Instruments = QuietKit> {
-    let selected = crate::build_walk(QuietKit);
-    GoWalk {
-        ports: WalkPorts {
-            language: SelectedFile,
-            fields: selected.ports.fields,
-            modfile: selected.ports.modfile,
-            views: selected.ports.views,
-            syntax: selected.ports.syntax,
-            notes: selected.ports.notes,
-            instruments: selected.ports.instruments,
-        },
-    }
+    crate::factory::build_walk(QuietKit, SelectedFile)
 }

@@ -53,7 +53,7 @@ fn subject(scenario: Scenario) -> &'static str {
             let (mut elements, mut symbols, text) = table_of(&piece);
             let mut model = ReadIndexes::default();
             let mut file = RustFile {
-                shapes: &crate::rust_shapes(crate::fixtures::contract::QuietKit),
+                shapes: &crate::factory::rust_shapes(crate::fixtures::contract::QuietKit),
                 elements: &mut elements,
                 source: ByteSlice::from(text.as_bytes()),
                 file: FileId::from(0_u32),

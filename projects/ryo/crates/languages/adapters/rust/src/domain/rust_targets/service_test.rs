@@ -278,7 +278,7 @@ fn retained() -> Value {
         None
     );
     let mut actual = Vec::new();
-    crate::target_batch(crate::fixtures::contract::QuietKit).visit_roots(
+    crate::factory::target_batch(crate::fixtures::contract::QuietKit).visit_roots(
         &files,
         &roots,
         |directory, roots| {

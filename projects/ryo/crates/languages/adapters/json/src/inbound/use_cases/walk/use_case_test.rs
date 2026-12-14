@@ -337,13 +337,15 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             Ok(classify_entry_fill(&summary))
         }
         Given::LinkedNumbered => {
-            let linked = crate::linked(QuietKit).map_err(|_fixed| WalkError::Library)?;
+            let linked =
+                crate::fixtures::contracts::linked().map_err(|_fixed| WalkError::Library)?;
             let _reader = linked.walk().open();
             Ok("opened")
         }
         Given::UnsupportedNamed => probe_unsupported_named(&instance),
         Given::DeclinesNonJson => {
-            let linked = crate::linked(QuietKit).map_err(|_fixed| WalkError::Library)?;
+            let linked =
+                crate::fixtures::contracts::linked().map_err(|_fixed| WalkError::Library)?;
             let mut reader = linked.walk().open();
             let (mut tree, mut symbols) = (
                 ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
@@ -382,7 +384,10 @@ fn refuses() {
 
 fn lazy_places() -> Result<&'static str, WalkError> {
     let mut visits = super::fixtures::OrdinalPasses::default();
-    let walk = crate::build_walk(visits.clone());
+    let walk = crate::factory::build_walk(
+        visits.clone(),
+        crate::domain::language::factory::new(visits.clone()),
+    );
     let mut scratch = JsonScratch::default();
     let mut tree =
         ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(visits.clone()));

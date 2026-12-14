@@ -1,4 +1,4 @@
-//! Unit tests for the public `ryo_typescript` crate root entrypoints and point vocabulary.
+//! Unit tests for the public `ryo_typescript` factory and point vocabulary.
 
 use crate::types::TypescriptPoint;
 use ryo_language::connection::concepts::manifest::interface::ProjectEngine;
@@ -116,12 +116,19 @@ impl Instruments for FieldTrace {
 }
 
 #[test]
-fn both_roots_record_field_names_inside_the_walk_vocabulary_span() {
+fn both_registrars_record_field_names_inside_the_walk_vocabulary_span() {
     let trace = FieldTrace::default();
-    let _connection = crate::linked(trace.clone()).expect("link TypeScript");
-    trace.assert_complete();
-    let _name = crate::register(
+    let _connection = crate::factory::new(
         trace.clone(),
+        ryo_language::author::concepts::files::factory::new(trace.clone()),
+        ryo_language::DictionaryFactory::new(trace.clone()),
+        &mut ryo_language::OrdinaryRegistration,
+    )
+    .expect("link TypeScript");
+    trace.assert_complete();
+    let _name = crate::factory::new(
+        trace.clone(),
+        ryo_language::author::concepts::files::factory::new(trace.clone()),
         ryo_language::DictionaryFactory::new(trace.clone()),
         &mut RootCapturingRegistrar::default(),
     )
@@ -131,19 +138,26 @@ fn both_roots_record_field_names_inside_the_walk_vocabulary_span() {
 
 #[test]
 fn linked_succeeds() {
-    let connection = crate::linked(RootQuietInstruments).expect("linked() must succeed");
+    let connection = crate::factory::new(
+        RootQuietInstruments,
+        ryo_language::author::concepts::files::factory::new(RootQuietInstruments),
+        ryo_language::DictionaryFactory::new(RootQuietInstruments),
+        &mut ryo_language::OrdinaryRegistration,
+    )
+    .expect("factory::new must succeed");
     assert_eq!(connection.name().as_ref(), "typescript");
 }
 
 #[test]
 fn register_delivers_typescript_walk() {
     let mut registrar = RootCapturingRegistrar::default();
-    let registered = crate::register(
+    let registered = crate::factory::new(
         RootQuietInstruments,
+        ryo_language::author::concepts::files::factory::new(RootQuietInstruments),
         ryo_language::DictionaryFactory::new(RootQuietInstruments),
         &mut registrar,
     )
-    .expect("register() must succeed");
+    .expect("factory::new must succeed");
     assert_eq!(registered.as_ref(), "typescript");
     assert_eq!(registrar.names.len(), 1_usize);
     assert_eq!(registrar.project_uses, vec![ProjectUse::Ignores]);
@@ -216,11 +230,11 @@ fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() {
 
 #[test]
 fn an_invalid_host_stays_claimed_but_yields_no_partial_script() {
-    use crate::EmbeddedReaders as _;
+    use crate::inbound::use_cases::walk::use_case::EmbeddedReaders as _;
     use ryo_language::{ByteSlice, SourcePath};
-    let readers = crate::TypeScriptEmbeddedReaders {
-        vue: crate::vue(RootQuietInstruments),
-        svelte: crate::svelte(RootQuietInstruments),
+    let readers = crate::factory::TypeScriptEmbeddedReaders {
+        vue: crate::outbound::embedded::factory::vue(RootQuietInstruments),
+        svelte: crate::outbound::embedded::factory::svelte(RootQuietInstruments),
     };
     let malformed = ByteSlice::from(b"<script>let a;</script>\xff".as_slice());
     for path in ["view.vue", "view.svelte"] {

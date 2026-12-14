@@ -30,7 +30,7 @@ pub(crate) fn answering<T>(files: Files, mut pass: impl FnMut(&mut Looking) -> T
     let mut looking = Looking::default();
     loop {
         let result = pass(&mut looking);
-        if crate::workspaces(crate::fixtures::contract::QuietKit).settled(&looking)
+        if crate::factory::workspaces(crate::fixtures::contract::QuietKit).settled(&looking)
             == Settlement::Settled
         {
             return result;

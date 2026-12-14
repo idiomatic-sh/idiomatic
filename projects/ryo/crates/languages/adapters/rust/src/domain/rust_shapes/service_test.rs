@@ -53,7 +53,7 @@ fn subject(scenario: Scenario) -> &'static str {
                 file: FileId::from(0_u32),
             };
             let model = ReadIndexes::default();
-            let reader = crate::rust_shapes(crate::fixtures::contract::QuietKit);
+            let reader = crate::factory::rust_shapes(crate::fixtures::contract::QuietKit);
             let prepared = reader.prepare(&tree, &model, &mut symbols).is_some();
             if prepared { "prepared" } else { "none" }
         }

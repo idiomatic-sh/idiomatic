@@ -7,10 +7,24 @@ use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxPort;
 use ryo_language::Instruments;
 
+/// Use the production factory with quiet instruments for policy and reader checks.
+pub(crate) fn linked()
+-> Result<ryo_language::LanguageConnection<QuietKit>, ryo_language::FixedNamesError> {
+    let kit = QuietKit;
+    let dependencies = ryo_language::author::concepts::files::factory::new(kit);
+    let dictionaries = ryo_language::DictionaryFactory::new(kit);
+    crate::factory::new(
+        kit,
+        dependencies,
+        dictionaries,
+        &mut ryo_language::OrdinaryRegistration,
+    )
+}
+
 /// The `walk` use case over the language's real syntax and notes adapters.
 #[must_use = "builds the concrete Rust walk for crate unit tests"]
 pub(crate) fn walk() -> RustWalk<
-    crate::RustWalkPorts<
+    crate::factory::RustWalkPorts<
         impl SyntaxPort,
         impl NotesPort,
         QuietKit,
@@ -25,7 +39,7 @@ pub(crate) fn walk() -> RustWalk<
 pub(crate) fn walk_with<I>(
     instruments: I,
 ) -> RustWalk<
-    crate::RustWalkPorts<
+    crate::factory::RustWalkPorts<
         impl SyntaxPort,
         impl NotesPort,
         I,
@@ -35,12 +49,18 @@ pub(crate) fn walk_with<I>(
 where
     I: Instruments,
 {
-    crate::build_walk(instruments)
+    crate::factory::build_walk(
+        instruments.clone(),
+        crate::domain::language::factory::new(instruments),
+    )
 }
 
 /// The `project` use case over the language's real outbound adapters.
 #[must_use = "builds the concrete Rust project reader for crate unit tests"]
 pub(crate) fn project()
 -> ProjectContract<impl ProjectPorts, impl crate::domain::link_state::interface::LinkState> {
-    crate::build_project(QuietKit)
+    crate::factory::build_project(
+        QuietKit,
+        ryo_language::author::concepts::files::factory::new(QuietKit),
+    )
 }

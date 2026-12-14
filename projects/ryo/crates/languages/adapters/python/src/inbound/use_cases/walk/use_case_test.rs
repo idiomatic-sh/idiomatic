@@ -37,7 +37,7 @@ enum Given {
     Path(&'static str),
     /// File numbering propagated to the lent `FileFacts`.
     Numbered(FileId),
-    /// Direct walk parity against `ryo_python::linked`.
+    /// Direct walk parity against `ryo_python::factory::new`.
     Linked,
     /// `uses_project` returns `ProjectUse::Reads`.
     UsesProject,
@@ -450,7 +450,7 @@ where
             );
         }
     }
-    let linked = match crate::linked(QuietKit) {
+    let linked = match crate::fixtures::contracts::linked() {
         Ok(connection) => connection,
         Err(error) => return format!("linked failed: {error}\n"),
     };
@@ -512,7 +512,7 @@ where
     })
 }
 
-/// Verifies direct walk parity against `ryo_python::linked`.
+/// Verifies direct walk parity against `ryo_python::factory::new`.
 fn linked<W>(walk: &W) -> Result<String, WalkError>
 where
     W: WalkUseCase<Instruments = QuietKit>,
@@ -535,7 +535,7 @@ where
         &mut W::Scratch::default(),
         &mut numbering,
     )?;
-    let connection = match crate::linked(QuietKit) {
+    let connection = match crate::fixtures::contracts::linked() {
         Ok(connection) => connection,
         Err(error) => return Ok(format!("linked failed: {error}\n")),
     };
@@ -632,7 +632,7 @@ fn check_non_eager_completeness() -> Result<Value, Failure> {
 
 /// Verifies `TypedWalkReader::visit` path gating under `LanguageNaming::Detected`.
 fn check_detected_path(path: &str) -> Result<Value, Failure> {
-    let connection = match crate::linked(QuietKit) {
+    let connection = match crate::fixtures::contracts::linked() {
         Ok(connection) => connection,
         Err(error) => return Ok(format!("linked failed: {error}")),
     };
@@ -851,7 +851,7 @@ fn verify_python_declared_columns(
 fn check_source_words_declared_columns() {
     use ryo_language::SourceWords;
 
-    let linked = crate::linked(QuietKit).expect("link python");
+    let linked = crate::fixtures::contracts::linked().expect("link python");
     let SourceWords::Declared {
         identifier,
         columns,
