@@ -190,10 +190,14 @@ impl ReplayCase<RecordingKit> for ReceiptReplay {
 }
 
 /// Look up one exact path in a batch with both unique and conflicting observations.
-pub(crate) struct StateReplay;
+pub(crate) struct StateReplay<const SELECT: bool = false>;
 
-impl ReplayCase<RecordingKit> for StateReplay {
-    const OPERATION: OperationId = OperationId::new("language.project_context.state");
+impl<const SELECT: bool> ReplayCase<RecordingKit> for StateReplay<SELECT> {
+    const OPERATION: OperationId = OperationId::new(if SELECT {
+        "language.project_inputs.context"
+    } else {
+        "language.project_context.state"
+    });
     type Prepared = (ObservedEntries, FilePath, ComponentKit);
     type Expected = String;
     type Output<'a> = ObservedEntryState;
@@ -207,9 +211,11 @@ impl ReplayCase<RecordingKit> for StateReplay {
             .strip_suffix('\n')
             .filter(|path| !path.is_empty() && !path.contains('\n'))
             .ok_or_else(|| ReplayError::new("expected one observation path"))?;
-        let kit = kit.at_point(
-            "ryo_language::author::concepts::project_context::service::ProjectContextService.state",
-        );
+        let kit = kit.at_point(if SELECT {
+            "ryo_language::project::concepts::inputs::service::ProjectInputsService.context"
+        } else {
+            "ryo_language::author::concepts::project_context::service::ProjectContextService.state"
+        });
         Ok(Preparation {
             prepared: (observations(capture)?, FilePath::from(path.to_owned()), kit),
             expected: text(capture, "answer.txt")?.to_owned(),

@@ -1,0 +1,34 @@
+format = 1
+corpus = "Project input selection, file classifier"
+corpus_revision = "cb6340670271bb9b0748f00f40d3d6c2f2592764"
+engine_revision = "1d48f96732607b22e3aaf8304a64e8c27339aa08"
+workload = "Select the file classifier and use it on a nested package manifest."
+producer = "The basename package.json is in the supplied manifest names and therefore denotes configuration."
+
+[components]
+"language.project_inputs.files" = "src/project/concepts/inputs/service.rs"
+
+[entry_clocks]
+"language.project_inputs.files" = "ryo_language::project::concepts::inputs::service::ProjectInputsService.files"
+
+[operations]
+"language.project_inputs.files" = 1
+
+[expected_outputs]
+"language.project_inputs.files" = ["primary-role"]
+
+[[points]]
+operation = "language.project_inputs.files"
+point = "ryo_language::project::concepts::inputs::service::ProjectInputsService.files"
+calls = 1
+counts = {}
+
+[[files]]
+path = "path.txt"
+roles = ["input"]
+sha256 = "873aba4b5d91810ea4d7664b51bef462653acd79fcb1562de978818806b91e63"
+
+[[files]]
+path = "role.txt"
+roles = ["expected"]
+sha256 = "97c92cd09223501dccb6832ba25b8f73ed643e218d10eceebaa756a2f661be44"

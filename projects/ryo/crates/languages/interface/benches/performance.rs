@@ -87,6 +87,11 @@ fn replay() -> Result<(), ReplayError> {
     suite.run::<file_roles::FileRoleReplay<true>>(roles.join("manifest/case.toml"))?;
     suite.run::<file_roles::FileRoleReplay<false>>(roles.join("suffix/case.toml"))?;
     replay_project_context(&mut suite)?;
+    // Check each selected service through its output, timing only its constructor.
+    let inputs =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/project_inputs");
+    suite.run::<file_roles::FileRoleReplay<true, true>>(inputs.join("files/case.toml"))?;
+    suite.run::<project_requests::StateReplay<true>>(inputs.join("context/case.toml"))?;
     suite.run::<kind_requests::KindReplay>(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/author/kind_names/case.toml"),

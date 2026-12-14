@@ -11,10 +11,14 @@ use ryo_replay::{
 };
 
 /// Classify a single path under the same worker binding as a provider.
-pub(crate) struct FileRoleReplay<const MANIFEST: bool>;
+pub(crate) struct FileRoleReplay<const MANIFEST: bool, const SELECT: bool = false>;
 
-impl<const MANIFEST: bool> ReplayCase<RecordingKit> for FileRoleReplay<MANIFEST> {
-    const OPERATION: OperationId = OperationId::new(if MANIFEST {
+impl<const MANIFEST: bool, const SELECT: bool> ReplayCase<RecordingKit>
+    for FileRoleReplay<MANIFEST, SELECT>
+{
+    const OPERATION: OperationId = OperationId::new(if SELECT {
+        "language.project_inputs.files"
+    } else if MANIFEST {
         "language.files.manifest"
     } else {
         "language.files.suffix"
@@ -39,8 +43,13 @@ impl<const MANIFEST: bool> ReplayCase<RecordingKit> for FileRoleReplay<MANIFEST>
             b"configuration\n" => PrimaryFileRole::Configuration,
             _ => return Err(ReplayError::new("invalid expected role")),
         };
+        let point = if SELECT {
+            "ryo_language::project::concepts::inputs::service::ProjectInputsService.files"
+        } else {
+            "ryo_language::author::concepts::files::service::FilesService.primary_role_from_manifests"
+        };
         Ok(Preparation {
-            prepared: (path.to_owned(), kit.at_point("ryo_language::author::concepts::files::service::FilesService.primary_role_from_manifests")),
+            prepared: (path.to_owned(), kit.at_point(point)),
             expected,
         })
     }
@@ -78,8 +87,8 @@ pub(crate) fn expected_entries(capture: &Capture) -> Result<Vec<FilePath>, Repla
     Ok(expected)
 }
 
-impl<const MANIFEST: bool> ryo_replay::Counterexample<FileRoleReplay<MANIFEST>>
-    for PrimaryFileRole
+impl<const MANIFEST: bool, const SELECT: bool>
+    ryo_replay::Counterexample<FileRoleReplay<MANIFEST, SELECT>> for PrimaryFileRole
 {
     fn change(&mut self) -> Result<(), ReplayError> {
         *self = match self {
