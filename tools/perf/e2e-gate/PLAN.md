@@ -27,6 +27,15 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Collect engine project rows in typed batches · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [4739d8ccf](https://github.com/idiomatic-sh/idiomatic/commit/4739d8ccf) on [#947](https://github.com/idiomatic-sh/idiomatic/pull/947). Project engines, linked dispatch, SDK, workflow and replay consumers use ProjectFileRows. A failed provider or invalid receipt cannot publish a partial batch or clobber the caller's prior batch. Direct raw collectors can still observe rows written before failure. |
+| Local | 249 shared library tests and strict Clippy across the affected packages passed. Opus reviewed the failure and reuse paths. The earlier combined draft passed nine Asymptote checks including all 12 allocation checks. The final stack needs a fresh run. |
+| Workspace | TM found 9,208 violations (4 net cleared since #947, 6,043 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 4 findings and added 0. Suppressions moved from 35 to 33. Two dynamic dispatch suppressions and two operation dependency findings cleared. Per-relation manifest readers still need migration. |
+| Remote | [Parent CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49375350721) was pending at the last check. CI for this change has yet to report. |
+
 ### Attribute Go assignment, reference and directive reads to the selected recorder · 2026-12-14
 
 | Evidence | Result |
