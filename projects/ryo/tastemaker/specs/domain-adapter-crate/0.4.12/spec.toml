@@ -6,6 +6,9 @@ specs = [
   { spec = "idiomatic.arch/domain-adapter@0.4.8", include = ["."], params = { adapter-packages = [] }, description = "In-memory concepts, public contract boundaries and adapter exclusion." },
   { spec = "idiomatic.ryo/domain-benchmarks@0.3.4", include = ["."], description = "Domain contract tests, allocation suites, and service replay coverage." },
 ]
+templates = [
+  { alias = "license", template = "idiomatic.arch/unchecked@0.1.0", file = "LICENSE", count = { min = 0, max = 1 }, description = "The crate license or its link to the repository license." },
+]
 rules = [
   { rule = "idiomatic.ryo/native-module-declarations@0.1.0", include = ["benches/suites.rs", "tests/suites/contracts.rs", "tests/suites/allocations.rs", "tests/suites/*/contracts_suite.rs", "tests/suites/*/allocations_suite.rs", "tests/support.rs", "tests/support/*.rs"], description = "Native suite and support index files contain only external module declarations." },
 ]

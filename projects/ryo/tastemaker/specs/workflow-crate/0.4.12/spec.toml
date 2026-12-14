@@ -8,6 +8,7 @@ specs = [
   { spec = "idiomatic.ryo/hex-replays@0.1.0", include = ["."], description = "Component replay coverage for concrete services and adapters." },
 ]
 templates = [
+  { alias = "license", template = "idiomatic.arch/unchecked@0.1.0", file = "LICENSE", count = { min = 0, max = 1 }, description = "The crate license or its link to the repository license." },
   { alias = "proof-builder", template = "idiomatic.arch/local-test-support@0.1.0", file = "tests/support/{group}/builder.rs", count = { min = 0 }, description = "Build the inputs or backing state of this group’s proofs." },
   { alias = "proof-fake", template = "idiomatic.arch/local-test-support@0.1.0", file = "tests/support/{group}/fake.rs", count = { min = 0 }, description = "Implement one group’s test double for an injected contract." },
   { alias = "proof-recorder", template = "idiomatic.arch/local-test-support@0.1.0", file = "tests/support/{group}/recorder.rs", count = { min = 0 }, description = "Record a contract’s externally visible interactions." },

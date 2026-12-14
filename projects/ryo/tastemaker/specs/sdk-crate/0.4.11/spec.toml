@@ -5,6 +5,9 @@ specs = [
   { spec = "idiomatic.arch/rust-crate@0.2.4", include = ["."], description = "Zero-mirror Cargo manifest, README, lib root, and standard test/bench layout." },
   { spec = "idiomatic.arch/sdk@0.3.11", include = ["."], description = "SDK resource structure and structural re-export boundary." },
 ]
+templates = [
+  { alias = "license", template = "idiomatic.arch/unchecked@0.1.0", file = "LICENSE", count = { min = 0, max = 1 }, description = "The crate license or its link to the repository license." },
+]
 rules = [
   { rule = "idiomatic.ryo/the-sdk-picks-nothing-below@0.1.0", include = ["src/**/*.rs"], exclude = ["**/*_test.rs"], description = "The SDK passes caller choices down without silently picking defaults from below." },
 ]

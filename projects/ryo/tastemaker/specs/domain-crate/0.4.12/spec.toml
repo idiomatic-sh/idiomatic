@@ -8,6 +8,9 @@ specs = [
   { spec = "idiomatic.arch/domain@0.4.8", include = ["."], params = { adapter-packages = [] }, description = "Domain concepts, public contract boundaries, service injection and adapter exclusion." },
   { spec = "idiomatic.ryo/domain-benchmarks@0.3.4", include = ["."], description = "Domain contract tests, allocation suites, and service replay coverage." },
 ]
+templates = [
+  { alias = "license", template = "idiomatic.arch/unchecked@0.1.0", file = "LICENSE", count = { min = 0, max = 1 }, description = "The crate license or its link to the repository license." },
+]
 rules = [
   { rule = "idiomatic.ryo/service-takes-instruments@0.1.3", include = ["src/*/service.rs"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"], description = "Every domain service receives instruments through its constructor." },
   { rule = "idiomatic.arch/declarative-collection-item@0.1.0", include = ["src/catalog/collections/relations/*/item.rs"], params = { callbacks = ["row_types"] }, description = "This collection places data declarations. Its items cannot contain an executable service or fill." },

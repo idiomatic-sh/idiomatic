@@ -291,3 +291,10 @@ sha256 = "73475cb40a568e8da8a045ced110137e159f890ac4da883b6b17dc651b3a8049"
 given.files."cli/tests/fixtures/adjust/small/answer.txt" = '42'
 then.only = ["idiomatic.arch/component-replay", "idiomatic.arch/replay-expected-outputs"]
 then.findings = [{ rule = "idiomatic.arch/replay-expected-outputs", path = "cli/tests/fixtures/adjust/small/case.toml" }]
+
+[[scenarios]]
+id = "package-license-has-one-owner"
+scenario = "The CLI license template owns the package license exactly once."
+given.files."cli/LICENSE" = "MIT License"
+then.only = ["idiomatic.arch/cli/license#coverage", "idiomatic.arch/cli/license#count"]
+then.findings = []

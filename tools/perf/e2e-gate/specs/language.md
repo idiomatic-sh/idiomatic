@@ -6,7 +6,7 @@ This proposal covers the first render of `idiomatic.ryo/language`, `file-recogni
 tm scaffold language-crate --at providers/grove --set library=willow --set relation=paths --set sample=sample.grove
 ```
 
-This view groups related modules.
+This first render groups related modules and omits their declaration files. TM leaves the six evidence files listed below for the author to supply.
 
 ```text
 providers/grove/
@@ -23,16 +23,16 @@ providers/grove/
 │   ├── cases.rs
 │   ├── domain/
 │   │   ├── extras/
-│   │   ├── language/{factory,service}.rs
+│   │   ├── language/{constants,factory,service,service_test}.rs
 │   │   ├── nodes/
 │   │   ├── relations/collections/relations/
-│   │   ├── syntax/{factory,service}.rs
+│   │   ├── syntax/{constants,factory,service,service_test,types}.rs
 │   │   └── tokens/
 │   ├── fixtures/
 │   ├── inbound/use_cases/
-│   │   ├── project/{factory,use_case}.rs
+│   │   ├── project/{factory,use_case,use_case_test}.rs
 │   │   └── walk/
-│   │       ├── {factory,use_case,readers}.rs
+│   │       ├── {factory,use_case,use_case_test,readers}.rs
 │   │       ├── readers/fills.rs
 │   │       └── readers/fills/{factory,interface,service,service_test}.rs
 │   └── outbound/syntax/
@@ -49,16 +49,30 @@ providers/grove/
     ├── points.rs
     ├── numbered.rs
     ├── routes.rs
+    ├── standard.md
     ├── support.rs
     ├── support/
     │   ├── {allocation,conformance,contract,numbered,points}.rs
     │   └── {relations,replay,routes,tables_fake}.rs
     └── fixtures/
-        ├── allocation/sample.grove
         ├── corpus/
         ├── relations/paths/expected.rs
         ├── standard/
         └── suite/
+```
+
+The author supplies the allocation sample, the input for each relation and the four frozen results. For this example the missing paths are
+
+```text
+tests/
+├── fixtures/
+│   ├── allocation/sample.grove
+│   └── relations/paths/input.grove
+└── frozen/
+    ├── rows.digests
+    ├── adapter.digests
+    ├── completeness.tsv
+    └── metadata.tsv
 ```
 
 The first render leaves Cargo dependency tables and parser import lists empty. Bind the interfaces, factories, traversal storage, provider vocabulary, parser behavior, schema conversion, independent fixture expectations and tests. The adapter directory name does not select a crate.
