@@ -16,25 +16,23 @@ use crate::domain::model::interface::Model as _;
 use crate::domain::model::service::ModelService;
 use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::model_view::interface::{BuildModel, SemanticsAccess};
-use crate::domain::model_view::types::Built;
-use crate::domain::model_view::types::QualifiedPath;
-use crate::domain::model_view::types::{Analysed, PythonScratch, SemanticModel};
-use crate::domain::model_view::types::{ModelPart, ModelRead};
+use crate::domain::model_view::types::{
+    Analysed, Built, ModelPart, ModelRead, PythonScratch, QualifiedPath, SemanticModel,
+};
 use crate::domain::node::interface::NodeServicePort as _;
-use crate::domain::node::types::{SyntaxFile, Wholeness};
-use crate::domain::node::types::{WalkBuffers, Walked, WalkedTree};
+use crate::domain::node::types::{SyntaxFile, WalkBuffers, Walked, WalkedTree, Wholeness};
 use crate::domain::nodes::types::Node;
 use crate::domain::qualification::constants::{
     AMBIGUOUS, BUILTIN, BUILTIN_NAMES, LOCAL, UNRESOLVED,
 };
 use crate::domain::raw_format::interface::RawFormatServicePort;
-use crate::domain::relations::types::PythonFile;
-use crate::domain::relations::types::PythonWalkFile;
+use crate::domain::relations::types::{PythonFile, PythonWalkFile};
 use crate::domain::rendering::interface::Rendering as _;
 use crate::domain::standard_library::interface::StandardLibrary as _;
 use crate::domain::standard_library::service::StandardLibraryService;
-use crate::domain::standard_library::types::TargetVersion;
-use crate::domain::standard_library::types::{ModulePath, StandardLibraryMembership};
+use crate::domain::standard_library::types::{
+    ModulePath, StandardLibraryMembership, TargetVersion,
+};
 use crate::domain::string_annotations::interface::StringAnnotationsServicePort;
 use crate::domain::string_annotations::types::{FormImports, FormSource};
 use crate::domain::syntax::service::{kind_names, kind_of};
@@ -52,10 +50,8 @@ use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::{PythonSourceKind, SyntaxSource, WalkOptions};
 use crate::settings::Settings;
-use crate::types::PythonPoint;
+use crate::types::{IndexedFile, PythonPoint, PythonSemantics, PythonWalk, SemanticProvider};
 
-use crate::types::{IndexedFile, PythonWalk};
-use crate::types::{PythonSemantics, SemanticProvider};
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkScratch, WalkUseCase};
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, FileCompleteness, Fill, FillCompleteness,

@@ -226,8 +226,9 @@ impl<I: ryo_language::Instruments, G: NodeServicePort, L: TokenLinksServicePort>
                 .map(|at| edge(at, LinkKind::Matching)),
         ];
         // A nested pair contributes both endpoints. Jump over its contents.
-        let mut inside = self.linked(index, &index.next, id);
-        let enclosed = std::iter::from_fn(move || {
+        let first = self.linked(index, &index.next, id);
+        // Each step consumes at least one token, even when a nested pair is skipped.
+        let enclosed = (0..index.next.len()).scan(first, move |inside, _| {
             let source = inside.take()?;
             if self.linked(index, &index.around, source) != Some(id) {
                 return None;
@@ -235,7 +236,7 @@ impl<I: ryo_language::Instruments, G: NodeServicePort, L: TokenLinksServicePort>
             let closer = self
                 .linked(index, &index.pair, source)
                 .filter(|closer| *closer > source);
-            inside = self.linked(index, &index.next, closer.unwrap_or(source));
+            *inside = self.linked(index, &index.next, closer.unwrap_or(source));
             Some([
                 Some(edge(source, LinkKind::Enclosing)),
                 closer
