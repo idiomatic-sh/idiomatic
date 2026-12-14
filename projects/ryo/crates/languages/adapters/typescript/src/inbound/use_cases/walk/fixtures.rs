@@ -44,37 +44,26 @@ impl EmbeddedReaders for EmptyEmbeddedReaders {
     }
 }
 
-/// Builds a `TypeScriptWalk` wired with `SyntaxFake`, `EmptyEmbeddedReaders`, and `NotesFake`.
+/// Builds a worker wired with `SyntaxFake`, `EmptyEmbeddedReaders`, and `NotesFake`.
 #[must_use = "constructs a fake-backed walk use case for unit tests"]
-pub(crate) fn fake_walk() -> super::use_case::WalkProviderService<
-    WalkPorts<
-        SyntaxFake,
-        EmptyEmbeddedReaders,
-        NotesFake,
-        WalkQuietInstruments,
-        impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-        impl crate::domain::fact_notes::interface::FactNotesServicePort,
-        impl super::readers::fills::interface::FillsServicePort<WalkQuietInstruments>,
-    >,
-> {
-    super::use_case::WalkProviderService {
-        ports: WalkPorts {
-            fills: super::readers::fills::factory::new(
+pub(crate) fn fake_walk()
+-> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = WalkQuietInstruments> {
+    super::factory::new(WalkPorts {
+        fills: super::readers::fills::factory::new(
+            WalkQuietInstruments,
+            crate::factory::relation_readers(&WalkQuietInstruments),
+        ),
+        language: crate::domain::language::factory::new(WalkQuietInstruments),
+        views: FileViewService.opener(WalkQuietInstruments),
+        syntax: SyntaxFake,
+        embedded: EmptyEmbeddedReaders,
+        notes: WalkNotes {
+            facts: crate::domain::fact_notes::factory::new(
+                crate::domain::syntax_reading::service::SyntaxReadingService,
                 WalkQuietInstruments,
-                crate::factory::relation_readers(&WalkQuietInstruments),
             ),
-            language: crate::domain::language::factory::new(WalkQuietInstruments),
-            views: FileViewService.opener(WalkQuietInstruments),
-            syntax: SyntaxFake,
-            embedded: EmptyEmbeddedReaders,
-            notes: WalkNotes {
-                facts: crate::domain::fact_notes::factory::new(
-                    crate::domain::syntax_reading::service::SyntaxReadingService,
-                    WalkQuietInstruments,
-                ),
-                codec: NotesFake,
-            },
-            instruments: WalkQuietInstruments,
+            codec: NotesFake,
         },
-    }
+        instruments: WalkQuietInstruments,
+    })
 }

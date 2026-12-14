@@ -187,7 +187,7 @@ impl<P: WalkScratch> WalkScratch for TypeScriptScratch<P> {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct WalkProviderService<P> {
     /// The ports selected at the edge.
-    pub(super) ports: P,
+    ports: P,
 }
 
 impl<P> WalkProviderService<P> {

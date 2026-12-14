@@ -1,7 +1,7 @@
 //! Unit tests for the `walk` use case over fake ports and lazy-pass isolation over a counting spy.
 
 use super::fixtures::fake_walk;
-use super::use_case::{EmbeddedReaders, TypeScriptScratch, WalkPorts};
+use super::use_case::{EmbeddedReaders, WalkPorts};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
@@ -15,13 +15,13 @@ use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::{FlowInput, FlowScope, SyntaxSource, WalkBuffers};
 use ryo_language::walk::interface::{WalkProviderServicePort as _, WalkUseCase as _};
 use ryo_language::{
-    ByteSlice, Catalog as _, CatalogService, ColumnNumber, ColumnSet, Count, Demand, FactAnswer,
+    ByteSlice, Catalog as _, CatalogService, ColumnNumber, ColumnSet, Demand, FactAnswer,
     FactSource as _, FieldRequest, FileId, FileTree, FileTreeWriter, FrozenDictionary,
     LanguageNaming, NoteRequest, ProjectUse, Recognition, Relation, SourcePath, SourceWords,
     WalkError, WalkRequest, writer,
 };
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use strum::EnumCount as _;
 
 /// Case inputs exercised against the `walk` use case.
 #[derive(Clone, Copy, Debug)]
@@ -352,7 +352,8 @@ fn subject(given: Input) -> Result<Value, Failure> {
             let path = SourcePath::from(name);
             let selected = crate::fixtures::contracts::selected_walk();
             let verdict = selected.recognizes(path);
-            visit_selected(&selected, path)?;
+            let counts = visit_counts(&selected, path, LAZY_SAMPLE, &[Relation::BindingRead])?;
+            assert!(matches!(counts.as_slice(), [rows] if *rows > 0));
             Ok(Outcome::Selected(
                 crate::fixtures::contracts::walk().recognizes(path),
                 verdict,
@@ -418,6 +419,13 @@ impl EmbeddedReaders for NoEmbedded {
 struct CountingSyntax<S> {
     /// Underlying real syntax adapter.
     inner: S,
+    /// The test retains a handle while the worker owns the adapter.
+    counts: Arc<PassCounts>,
+}
+
+/// Lazy pass invocations observed through the syntax port.
+#[derive(Default)]
+struct PassCounts {
     /// Count of syntax-only `read()` calls.
     reads: AtomicUsize,
     /// Count of lazy `read_semantics()` calls.
@@ -444,7 +452,7 @@ where
         buffers: &mut WalkBuffers,
         scratch: &mut Self::Scratch,
     ) -> Result<(), WalkError> {
-        let _prev = self.reads.fetch_add(1_usize, Ordering::Relaxed);
+        let _prev = self.counts.reads.fetch_add(1_usize, Ordering::Relaxed);
         self.inner.read(text, dialect, builder, buffers, scratch)
     }
 
@@ -456,7 +464,7 @@ where
         scratch: &mut Self::Scratch,
         out: &mut SemanticFacts,
     ) {
-        let _prev = self.semantics.fetch_add(1_usize, Ordering::Relaxed);
+        let _prev = self.counts.semantics.fetch_add(1_usize, Ordering::Relaxed);
         self.inner.read_semantics(text, dialect, tree, scratch, out);
     }
 
@@ -470,10 +478,13 @@ where
     ) {
         match input.scope {
             FlowScope::GraphOnly => {
-                let _prev = self.flow_graphs.fetch_add(1_usize, Ordering::Relaxed);
+                let _prev = self
+                    .counts
+                    .flow_graphs
+                    .fetch_add(1_usize, Ordering::Relaxed);
             }
             FlowScope::NodesOnly | FlowScope::Full => {
-                let _prev = self.flow_nodes.fetch_add(1_usize, Ordering::Relaxed);
+                let _prev = self.counts.flow_nodes.fetch_add(1_usize, Ordering::Relaxed);
             }
         }
         self.inner
@@ -488,7 +499,7 @@ where
         semantics: Option<&SemanticFacts>,
         out: &mut PatternFacts,
     ) {
-        let _prev = self.patterns.fetch_add(1_usize, Ordering::Relaxed);
+        let _prev = self.counts.patterns.fetch_add(1_usize, Ordering::Relaxed);
         self.inner
             .read_patterns(text, tree, decoded, semantics, out);
     }
@@ -546,15 +557,20 @@ impl<W: ryo_language::Fillers<Instruments = QuietKit>> ryo_language::ParsedVisit
     }
 }
 
-/// Verify that the selected path is parsed as source and lends its bindings to the visitor.
-fn visit_selected<W>(walk: &W, path: SourcePath<'_>) -> Result<(), WalkError>
+/// Request the selected relations with the worker's own scratch and grammar size.
+fn visit_counts<W>(
+    walk: &W,
+    path: SourcePath<'_>,
+    source: &str,
+    relations: &[Relation],
+) -> Result<Vec<usize>, WalkError>
 where
     W: ryo_language::walk::interface::WalkProviderServicePort<Instruments = QuietKit>,
 {
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut visitor = FillListVisit {
         worker: walk,
-        relations: &[Relation::BindingRead],
+        relations,
         counts: Vec::new(),
     };
     ryo_language::walk::factory::new(
@@ -566,76 +582,49 @@ where
     .walk(WalkRequest {
         path,
         file: FileId::from(0_u32),
-        source: ByteSlice::from(LAZY_SAMPLE.as_bytes()),
+        source: ByteSlice::from(source.as_bytes()),
         fields: FieldRequest::Wanted,
     })?;
-    assert!(matches!(visitor.counts.as_slice(), [rows] if *rows > 0));
-    Ok(())
+    Ok(visitor.counts)
 }
 
 /// Runs `walk()` on `source` with `CountingSyntax`, fills `relations`, and returns pass counts.
 fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, WalkError> {
+    let counts = Arc::new(PassCounts::default());
     let syntax = CountingSyntax {
         inner: oxc_parser::factory::new(
             QuietKit,
             ryo_language::SourceTextService::owned(QuietKit),
             ryo_language::TreesService,
         ),
-        reads: AtomicUsize::new(0_usize),
-        semantics: AtomicUsize::new(0_usize),
-        flow_graphs: AtomicUsize::new(0_usize),
-        flow_nodes: AtomicUsize::new(0_usize),
-        patterns: AtomicUsize::new(0_usize),
+        counts: Arc::clone(&counts),
     };
-    let walk = super::use_case::WalkProviderService {
-        ports: WalkPorts {
-            fills: super::readers::fills::factory::new(
+    let walk = super::factory::new(WalkPorts {
+        fills: super::readers::fills::factory::new(
+            QuietKit,
+            crate::factory::relation_readers(&QuietKit),
+        ),
+        views: FileViewService.opener(QuietKit),
+        language: crate::domain::language::factory::new(QuietKit),
+        syntax,
+        embedded: NoEmbedded,
+        notes: WalkNotes {
+            facts: crate::domain::fact_notes::factory::new(
+                crate::domain::syntax_reading::service::SyntaxReadingService,
                 QuietKit,
-                crate::factory::relation_readers(&QuietKit),
             ),
-            views: FileViewService.opener(QuietKit),
-            language: crate::domain::language::factory::new(QuietKit),
-            syntax,
-            embedded: NoEmbedded,
-            notes: WalkNotes {
-                facts: crate::domain::fact_notes::factory::new(
-                    crate::domain::syntax_reading::service::SyntaxReadingService,
-                    QuietKit,
-                ),
-                codec: NotesFake,
-            },
-            instruments: QuietKit,
+            codec: NotesFake,
         },
-    };
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-    let kind_count = Count::from(
-        crate::domain::nodes::types::Node::COUNT
-            + crate::domain::tokens::types::Token::COUNT
-            + crate::domain::extras::types::Extra::COUNT
-            + crate::domain::syntax::types::PatternNode::COUNT,
-    );
-    let mut tree_writer = writer(&mut tree, kind_count);
-    let mut scratch = TypeScriptScratch::default();
-    let mut visit = FillListVisit {
-        worker: &walk,
-        relations,
-        counts: Vec::new(),
-    };
-    ryo_language::walk::factory::new(&walk, &mut tree_writer, &mut scratch, &mut visit).walk(
-        WalkRequest {
-            path: SourcePath::from("lazy.ts"),
-            file: FileId::from(0_u32),
-            source: ByteSlice::from(source.as_bytes()),
-            fields: FieldRequest::Wanted,
-        },
-    )?;
+        instruments: QuietKit,
+    });
+    let row_counts = visit_counts(&walk, SourcePath::from("lazy.ts"), source, relations)?;
     Ok(Outcome::LazyCounts {
-        reads: walk.ports.syntax.reads.load(Ordering::Relaxed),
-        semantics: walk.ports.syntax.semantics.load(Ordering::Relaxed),
-        flow_graphs: walk.ports.syntax.flow_graphs.load(Ordering::Relaxed),
-        flow_nodes: walk.ports.syntax.flow_nodes.load(Ordering::Relaxed),
-        patterns: walk.ports.syntax.patterns.load(Ordering::Relaxed),
-        all_non_empty: visit.counts.iter().all(|&rows| rows > 0_usize),
+        reads: counts.reads.load(Ordering::Relaxed),
+        semantics: counts.semantics.load(Ordering::Relaxed),
+        flow_graphs: counts.flow_graphs.load(Ordering::Relaxed),
+        flow_nodes: counts.flow_nodes.load(Ordering::Relaxed),
+        patterns: counts.patterns.load(Ordering::Relaxed),
+        all_non_empty: row_counts.iter().all(|&rows| rows > 0_usize),
     })
 }
 
