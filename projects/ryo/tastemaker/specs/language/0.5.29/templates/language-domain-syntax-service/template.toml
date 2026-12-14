@@ -5,7 +5,7 @@ content = '''
 //! Bind the provider vocabulary and its node encoder.
 
 use ryo_language::walk::interface::SyntaxServicePort;
-compile_error!("TM: import the measurement, cell and tree contracts from the shared language interface");
+use ryo_language::{ByteSlice, Cells, ElementForm, FileId, Instruments, NameText, NodeId, Position, TreeRead as _, TreeView};
 compile_error!("TM: map node, token and extra kinds to their stable vocabulary codes");
 
 pub(super) struct SyntaxService<I, C> {
@@ -24,11 +24,11 @@ impl<I: Instruments, C: Cells> SyntaxServicePort for SyntaxService<I, C> {
         compile_error!("TM: encode the node through the supplied cells and instruments")
     }
 
-    fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> NameText<'static> {
+    fn kind(&self, table: &TreeView<'_>, at: Position) -> NameText<'static> {
         compile_error!("TM: resolve the provider kind at this position")
     }
 
-    fn token_text<'a>(&self, table: &FileTree<impl Instruments>, source: ByteSlice<'a>, at: Position) -> ByteSlice<'a> {
+    fn token_text<'a>(&self, table: &TreeView<'_>, source: ByteSlice<'a>, at: Position) -> ByteSlice<'a> {
         compile_error!("TM: return the checked token span in the original bytes")
     }
 }
@@ -51,7 +51,7 @@ given.files.'src/domain/syntax/service.rs' = '''
 use super::{kind_name, kind_of};
 
 use ryo_language::walk::interface::SyntaxServicePort;
-use ryo_language::{ByteSlice, Cells, ElementForm, FileId, FileTree, Instruments, NodeId, Position, TreeRead as _};
+use ryo_language::{ByteSlice, Cells, ElementForm, FileId, Instruments, NodeId, Position, TreeRead as _, TreeView};
 
 /// Reads syntax using the provider's node encoding and kit.
 pub(super) struct SyntaxService<I, C> {
@@ -74,14 +74,14 @@ impl<I: Instruments, C: Cells> SyntaxServicePort for SyntaxService<I, C> {
         )
     }
 
-    fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> ryo_language::NameText<'static> {
+    fn kind(&self, table: &TreeView<'_>, at: Position) -> ryo_language::NameText<'static> {
         self.instruments.measure_leaf(
             concat!(module_path!(), stringify!(::), stringify!(SyntaxService.kind)).into(),
             || kind_name(kind_of(table.kind_of(at))),
         )
     }
 
-    fn token_text<'a>(&self, table: &FileTree<impl Instruments>, source: ByteSlice<'a>, at: Position) -> ByteSlice<'a> {
+    fn token_text<'a>(&self, table: &TreeView<'_>, source: ByteSlice<'a>, at: Position) -> ByteSlice<'a> {
         self.instruments.measure_leaf(
             concat!(module_path!(), stringify!(::), stringify!(SyntaxService.token_text)).into(),
             || {
@@ -107,7 +107,7 @@ given.files.'src/domain/syntax/service.rs' = '''
 use super::{kind_name, kind_of};
 
 use ryo_language::walk::interface::SyntaxServicePort;
-use ryo_language::{ByteSlice, Cells, ElementForm, FileId, FileTree, Instruments, NodeId, Position, TreeRead as _};
+use ryo_language::{ByteSlice, Cells, ElementForm, FileId, Instruments, NodeId, Position, TreeRead as _, TreeView};
 
 /// Reads syntax using the provider's node encoding and kit.
 pub(super) struct SyntaxService<I, C> {
@@ -130,14 +130,14 @@ impl<I: Instruments, C: Cells> SyntaxServicePort for SyntaxService<I, C> {
         )
     }
 
-    fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> ryo_language::NameText<'static> {
+    fn kind(&self, table: &TreeView<'_>, at: Position) -> ryo_language::NameText<'static> {
         self.instruments.measure_leaf(
             concat!(module_path!(), stringify!(::), stringify!(SyntaxService.kind)).into(),
             || kind_name(kind_of(table.kind_of(at))),
         )
     }
 
-    fn token_text<'a>(&self, table: &FileTree<impl Instruments>, source: ByteSlice<'a>, at: Position) -> ByteSlice<'a> {
+    fn token_text<'a>(&self, table: &TreeView<'_>, source: ByteSlice<'a>, at: Position) -> ByteSlice<'a> {
         self.instruments.measure_leaf(
             concat!(module_path!(), stringify!(::), stringify!(SyntaxService.token_text)).into(),
             || {

@@ -25,27 +25,25 @@ fn subject(input: Input) -> Result<Value, Failure> {
 
 use ryo_language::walk::interface::SyntaxServicePort;
 
-fn check(service: &impl SyntaxServicePort) {
+#[test]
+fn succeeds() {
+    let service = super::factory::new(
+        compile_error!("TM: inject test instruments"),
+        compile_error!("TM: inject the cell encoder"),
+    );
+    let table: &ryo_language::TreeView<'_> = compile_error!("TM: borrow the parsed syntax columns");
     assert_eq!(
         service.node(compile_error!("TM: choose the source file"), compile_error!("TM: choose a node position")),
         compile_error!("TM: supply the expected node identity"),
     );
     assert_eq!(
-        service.kind(compile_error!("TM: supply a tree"), compile_error!("TM: choose a kind position")),
+        service.kind(table, compile_error!("TM: choose a kind position")),
         compile_error!("TM: supply the expected node kind"),
     );
     assert_eq!(
-        service.token_text(compile_error!("TM: supply a tree"), compile_error!("TM: provide source bytes"), compile_error!("TM: choose a token position")),
+        service.token_text(table, compile_error!("TM: provide source bytes"), compile_error!("TM: choose a token position")),
         compile_error!("TM: supply the expected token bytes"),
     );
-}
-
-#[test]
-fn succeeds() {
-    check(&super::factory::new(
-        compile_error!("TM: inject test instruments"),
-        compile_error!("TM: inject the cell encoder"),
-    ));
     run(CASES, Word::Succeeds, subject);
 }
 {% else -%}

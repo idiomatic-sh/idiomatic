@@ -18,7 +18,7 @@ pub(crate) enum Kind {
 }
 
 compile_error!("TM: Define the reusable traversal scratch owned by one worker");
-compile_error!("TM: Define the borrowed file view shared by relation items");
+compile_error!("TM: Define the file view for relation items with table: &'f ryo_language::TreeView<'f>, source, file and traversal scratch");
 '''
 
 [params]

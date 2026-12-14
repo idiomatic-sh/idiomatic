@@ -12,7 +12,7 @@ use ryo_language::{Intern as _, Position, Symbol, SyntaxTree, SyntaxTreeRow, Tex
 pub(crate) struct SyntaxTreeItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    SyntaxTreeItem<I> => SyntaxTree, file('f, {{ stem }}File<'f, I>)
+    SyntaxTreeItem<I> => SyntaxTree, file('f, {{ stem }}File<'f>)
     readers(syntax: SyntaxServicePort) |file, words, rows| {
         file.pending.push(Position::from(0_u32));
         while let Some(at) = file.pending.pop() {
@@ -52,7 +52,7 @@ use ryo_language::{Intern as _, Position, Symbol, SyntaxTree, SyntaxTreeRow, Tex
 pub(crate) struct SyntaxTreeItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    SyntaxTreeItem<I> => SyntaxTree, file('f, DemoFile<'f, I>)
+    SyntaxTreeItem<I> => SyntaxTree, file('f, DemoFile<'f>)
     readers(syntax: SyntaxServicePort) |file, words, rows| {
         file.pending.push(Position::from(0_u32));
         while let Some(at) = file.pending.pop() {
@@ -85,7 +85,7 @@ use ryo_language::{Intern as _, Position, Symbol, SyntaxTree, SyntaxTreeRow, Tex
 pub(crate) struct SyntaxTreeItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    SyntaxTreeItem<I> => SyntaxTree, file('f, DemoFile<'f, I>)
+    SyntaxTreeItem<I> => SyntaxTree, file('f, DemoFile<'f>)
     readers(syntax: SyntaxServicePort) |file, words, rows| {
         file.pending.push(Position::from(0_u32));
         while let Some(at) = file.pending.pop() {
