@@ -1,3 +1,7 @@
+## 0.3.19
+
+Distinguish ordinary lowercase verbs in comments from language names in code, strings and marked examples.
+
 ## 0.3.18
 
 Apply executable component checks to every provider collection. Plain spelling data belongs to its owning vocabulary.

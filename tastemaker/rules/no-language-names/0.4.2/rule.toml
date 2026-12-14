@@ -1,5 +1,5 @@
 description = "No comment and no string literal of an engine crate names a language, no string literal of its core is a bare file extension, and no string literal of a file it reads assumes one language's files: a source file's extension, a build manifest or a module path of one language, and no comment or string of it holds a language name as it is written (`written`)."
-why = "The engine owns the concepts and every language fulfils them; a comment or a string that says `python` ties the engine to a language it must not know, and each language added makes the leak wider. A language decides which files it reads, so a core that dispatches on a file extension (`\".rs\"`, `\".toml\"`) has rebuilt a language's recognition beside it. The denied words are the languages the entry names in `languages`, and the directory names under `languages/`; a name the lower-case words cannot hold is given case-aware in `written`, matched against the comment or the string as written: `Go` capitalized, where the lower-case `go` is the English verb, a whole string `go` (a language given as a default), and `JavaScript`, which the words split in two, so a language added is denied by its being added, and a product that holds no `languages/` (the Tastemaker and Asymptote cores) still denies every language it is given. A text is read as words: runs of letters and digits, split where a lower case letter meets an upper case one, in lower case, so `PythonProvider` is `python` and `provider`. A language is a directory `languages/<name>/` that no `src/` holds: a module of a crate's sources named `languages` (an SDK's resource) is the engine's own, so its subdirectories name no language and its files are read. An extension is a string that is a `.` and two to four letters or digits, the first a letter, other than `.git`, the version-control directory every walk skips, in a crate's `src/domain`, `src/application` or `src/inbound`: an adapter under `src/outbound` speaks the formats it adapts. A string that names a source file of one language (`src/lib.rs`, `*.py`, `main.ts`), a build manifest (`Cargo.toml`, `go.mod`, `package.json`, `pyproject.toml`) or a module path (`crate::`) assumes that language wherever the string reaches a user: a skeleton, a help example, a message; it is read in every source file the entry includes (beneath a `src/`, and not a test, a fixture or a bench, which may be written in any language they test), a command line's as much as a core's. A crate's manifest and build script name the product's own files, and a bare `<name>_test.<ext>` is a source file naming its own sibling test file; neither is read for this. The source extensions are those the languages linked read: `.rs`, `.py`, `.ts`, `.tsx`, `.js` and `.go`. Only files outside a language's directory are read, and the comments and the language names only under `crates/`. An ignore directive (`// ignore: <rule> - <reason>`) is not read: it names a rule by its id, and an id may hold a language's name (`idiomatic.arch/idiomatic-rust/…`). A file-wide `#![cfg(test)]` also identifies a test fixture consumer. This requires the plain test flag on the source file itself. An outer item attribute or a feature alternative leaves runtime filenames checked."
+why = "The engine owns the concepts and every language fulfils them; a comment or a string that says `python` ties the engine to a language it must not know, and each language added makes the leak wider. A language decides which files it reads, so a core that dispatches on a file extension (`\".rs\"`, `\".toml\"`) has rebuilt a language's recognition beside it. The denied words are the languages the entry names in `languages`, and the directory names under `languages/`; a name the lower-case words cannot hold is given case-aware in `written`, matched against the comment or the string as written: `Go` capitalized, where the lower-case `go` is the English verb, the word `go` anywhere in a string (including a default or compound identifier), and `JavaScript`, which the words split in two, so a language added is denied by its being added, and a product that holds no `languages/` (the Tastemaker and Asymptote cores) still denies every language it is given. A text is read as words: runs of letters and digits, split where a lower case letter meets an upper case one, in lower case, so `PythonProvider` is `python` and `provider`. A language is a directory `languages/<name>/` that no `src/` holds: a module of a crate's sources named `languages` (an SDK's resource) is the engine's own, so its subdirectories name no language and its files are read. An extension is a string that is a `.` and two to four letters or digits, the first a letter, other than `.git`, the version-control directory every walk skips, in a crate's `src/domain`, `src/application` or `src/inbound`: an adapter under `src/outbound` speaks the formats it adapts. A string that names a source file of one language (`src/lib.rs`, `*.py`, `main.ts`), a build manifest (`Cargo.toml`, `go.mod`, `package.json`, `pyproject.toml`) or a module path (`crate::`) assumes that language wherever the string reaches a user: a skeleton, a help example, a message; it is read in every source file the entry includes (beneath a `src/`, and not a test, a fixture or a bench, which may be written in any language they test), a command line's as much as a core's. A crate's manifest and build script name the product's own files, and a bare `<name>_test.<ext>` is a source file naming its own sibling test file; neither is read for this. The source extensions are those the languages linked read: `.rs`, `.py`, `.ts`, `.tsx`, `.js` and `.go`. Only files outside a language's directory are read, and the comments and the language names only under `crates/`. An ignore directive (`// ignore: <rule> - <reason>`) is not read: it names a rule by its id, and an id may hold a language's name (`idiomatic.arch/idiomatic-rust/…`). A file-wide `#![cfg(test)]` also identifies a test fixture consumer. This requires the plain test flag on the source file itself. An outer item attribute or a feature alternative leaves runtime filenames checked."
 
 query = '''
 param languages: set<string>;
@@ -35,7 +35,7 @@ let written-comment-names = select l."file" as "file", l."span" as "span" from w
 let comment-names = union(left=lower-comment-names, right=written-comment-names);
 let literal-words = words(from=literals, text="value", word="name");
 let path-literal-names = select l."file" as "file", l."span" as "span" from literal-words as l join language-names as r on l."name" = r."name";
-let given-literal-words = select * from literal-words where glob_any(name, $languages);
+let given-literal-words = select * from literal-words where glob_any(name, $languages) or glob_any(name, $written);
 let given-literal-names = select l."file" as "file", l."span" as "span" from given-literal-words as l;
 let lower-literal-names = union(left=path-literal-names, right=given-literal-names);
 let written-literals = select * from literals where glob_any(value, $written);
@@ -89,7 +89,7 @@ description = "The names of the languages the product's engine must not name, in
 
 [params.written]
 type = "set<string>"
-description = "Case-aware globs of the written forms of language names that the lower-case words of `languages` cannot hold, each matched against a whole comment or string as written: a name whose lower case is an English word, matched only capitalized (`*[!A-Za-z0-9]Go[!A-Za-z0-9]*`), a whole string that is one (`go`, a language given as a default), and a name written in two capitals that the words split (`*JavaScript*`)."
+description = "Case-aware globs of the written forms of language names that the lower-case words of `languages` cannot hold, each matched against a whole comment or string as written: a name whose lower case is an English word, matched only capitalized (`*[!A-Za-z0-9]Go[!A-Za-z0-9]*`), a lowercase form also checked against every normalized literal word (`go`, including `go_rules`), and a name written in two capitals that the words split (`*JavaScript*`)."
 
 [diagnostic]
 primary = "span"
@@ -304,6 +304,23 @@ pub fn normalized(raw: &str) -> String {
     raw.replace('\\', "/")
 }
 '''
+
+[[scenarios]]
+id = 'ambiguous-language-in-literal-words'
+scenario = 'A written language name remains an identifier inside messages, compound names and paths.'
+given.params.written = ['elm', 'Elm']
+given.files.'crates/core/src/lib.rs' = '''
+// An elm grows nearby.
+pub const LABEL: &str = "provider for elm";
+pub const KEY: &str = "elm_rules";
+pub const PATH: &str = "examples/ElmProvider";
+pub const OTHER: &str = "helmet";
+'''
+then.findings = [
+  { path = 'crates/core/src/lib.rs', line = 2 },
+  { path = 'crates/core/src/lib.rs', line = 3 },
+  { path = 'crates/core/src/lib.rs', line = 4 },
+]
 
 [[scenarios]]
 id = 'string-holds-a-language-name-as-a-word'

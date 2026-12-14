@@ -5,6 +5,14 @@ closed = false
 variables.construction-roots = ["crates/edges/*/src/resources/*/*/composition.rs", "crates/**/src/factory.rs"]
 # Reserve published identities even after a package leaves this workspace.
 variables.internal-packages = ["idiomatic-sh-*", "idiomatic-instrumentation", "ryo-lint-images", "tm-project-session"]
+# Treat the verb as ordinary prose. Keep the written language, code markers and literal words.
+variables.language-spellings = [
+  "go", "Go", "Go[!a-z0-9]*", "*[!A-Z0-9]Go", "*[!A-Z0-9]Go[!a-z0-9]*",
+  "GO", "GO[!A-Za-z0-9]*", "*[!A-Za-z0-9]GO[!A-Za-z0-9]*", "*[!A-Za-z0-9]GO",
+  "*[`'\"=./_-]go[!A-Za-z0-9]*", "*[`'\"=./_-]go",
+  "go{[A-Z_/-]*,.mod*,.sum*}", "*[!A-Za-z0-9]go{[A-Z_/-]*,.mod*,.sum*}",
+  "*[gG][oO][lL][aA][nN][gG]*", "*JavaScript*", "*TypeScript*",
+]
 specs = [
   { spec = "idiomatic.arch/distribution@0.5.0", include = ["distribution"], params = { command = "ryo", product = "ryo", organization = "idiomatic_sh", languages = "linked", cli = "crates/edges/cli" }, description = "Validate the packages and launchers shipped with the product." },
   { spec = "idiomatic.ryo/compile-fail-suite@0.1.0", include = ["crates/languages/interface"], params = { min-fail = 8, min-pass = 1 }, description = "Keep the language interface compile-time guarantees and a valid caller." },
@@ -65,7 +73,7 @@ rules = [
   { rule = "idiomatic.arch/entry-traits-witnessed@0.1.0", include = ["crates/workflows/query/src/inbound/use_cases/query/interface.rs", "crates/workflows/query/tests/points/main.rs", "crates/edges/sdk/src/resources/query/run/composition.rs"], params = { interfaces = ["crates/workflows/query/src/inbound/use_cases/query/interface.rs"], witness = ["crates/workflows/query/tests/points/main.rs", "crates/edges/sdk/src/resources/query/run/composition.rs"], implementer = ["Measured"], non-entries = [] }, description = "Every entry trait is witnessed by its measured composition and points test." },
   { rule = "idiomatic.arch/bdd-members@0.1.0", include = ["**/src/inbound/use_cases/*.rs", "**/src/inbound/contracts/*.rs", "**/src/inbound/use_cases/*/acceptance.*", "**/src/inbound/contracts/*/acceptance.*", "**/tests/bdd.rs"], exclude = ["**/tests/fixtures/**"], description = "Colocated acceptance pairs have their owner and are declared by the integration harness across owned scopes." },
   { rule = "idiomatic.arch/interface-present-unless-item-trait@0.1.0", include = ["crates/kernel/operators/src/**/collections/*/interface.rs", "crates/kernel/operators/src/**/collections/*/*/item.rs", "crates/kernel/relations/src/terms/collections/*/interface.rs", "crates/kernel/relations/src/terms/collections/*/*/item.rs", "crates/languages/adapters/*/src/**/collections/*/interface.rs", "crates/languages/adapters/*/src/**/collections/*/*/item.rs"], description = "A collection has an interface.rs exactly when its items import it." },
-  { rule = "idiomatic.arch/no-language-names@0.4.1", include = ["crates/kernel/**/*.rs", "crates/engine/**/*.rs", "crates/workflows/**/*.rs"], params = { languages = ["css", "go", "html", "javascript", "json", "markdown", "python", "rust", "toml", "typescript"], written = ["go", "Go", "Go[!A-Za-z0-9]*", "*[!A-Za-z0-9]Go", "*[!A-Za-z0-9]Go[!A-Za-z0-9]*", "*golang*", "*JavaScript*", "*TypeScript*"] }, description = "Kernel, engine, and workflows remain strictly language-agnostic." },
+  { rule = "idiomatic.arch/no-language-names@0.4.2", include = ["crates/kernel/**/*.rs", "crates/engine/**/*.rs", "crates/workflows/**/*.rs"], params = { languages = ["css", "html", "javascript", "json", "markdown", "python", "rust", "toml", "typescript"], written = { variable = "language-spellings" } }, description = "Kernel, engine, and workflows remain strictly language-agnostic." },
   { rule = "idiomatic.arch/extension-point-ports@0.1.0", include = ["crates/languages"], params = { exposed = [] }, description = "Language extension-point ports follow port naming and adapter rules." },
   { alias = "derived-view-query", rule = "idiomatic.ryo/derived-view-acquisition@0.3.1", include = ["crates/workflows/query/src/**"], params = { confined = ["FileInputs", "FileResources"], owner-concept = "crates/engine/src/scan/**" }, description = "Derived file views stay confined to scan." },
   { alias = "derived-view-engine", rule = "idiomatic.ryo/derived-view-acquisition@0.3.1", include = ["crates/engine/src/**", "crates/kernel/operators/src/**"], params = { confined = ["FileInputs", "FileResources"], owner-concept = "crates/engine/src/scan/**" }, description = "Derived file views stay confined to scan in engine and operators." },
@@ -172,6 +180,73 @@ pub const LANGUAGE: &str = "python";
 then.only = ['idiomatic.arch/no-language-names']
 then.findings = [
   { rule = 'idiomatic.arch/no-language-names', path = 'crates/kernel/table/interface/src/table/service.rs', line = 1 },
+]
+
+[[scenarios]]
+id = 'ordinary-verbs-in-engine-comments'
+scenario = 'Lowercase verbs in prose leave the engine independent of any provider.'
+given.files.'crates/engine/src/lib.rs' = '''
+/// The buffers go out of scope after the call.
+// Requests go through the shared queue.
+// Good results go together.
+pub const KEY: &str = "ongoing";
+'''
+then.only = ['idiomatic.arch/no-language-names']
+
+[[scenarios]]
+id = 'language-spellings-in-engine'
+scenario = 'Comments, aliases, literal words, file extensions and build names reveal a language.'
+given.files.'crates/engine/src/lib.rs' = '''
+// The Go adapter.
+// Use `go` for this path.
+// See golang for details.
+// Depends on GoProvider.
+// See python for details.
+pub const NAME: &str = "go";
+pub const MESSAGE: &str = "use go here";
+pub const MARKER: &str = "lang=go";
+pub const TABLE: &str = "go_rules";
+pub const SOURCE: &str = "main.go";
+pub const BUILD: &str = "go.mod";
+pub const OTHER: &str = "rust";
+'''
+then.only = ['idiomatic.arch/no-language-names']
+then.findings = [
+  { rule = 'idiomatic.arch/no-language-names', path = 'crates/engine/src/lib.rs', line = 1 },
+  { rule = 'idiomatic.arch/no-language-names', path = 'crates/engine/src/lib.rs', line = 2 },
+  { rule = 'idiomatic.arch/no-language-names', path = 'crates/engine/src/lib.rs', line = 3 },
+  { rule = 'idiomatic.arch/no-language-names', path = 'crates/engine/src/lib.rs', line = 4 },
+  { rule = 'idiomatic.arch/no-language-names', path = 'crates/engine/src/lib.rs', line = 5 },
+  { rule = 'idiomatic.arch/no-language-names', path = 'crates/engine/src/lib.rs', line = 6 },
+  { rule = 'idiomatic.arch/no-language-names', path = 'crates/engine/src/lib.rs', line = 7 },
+  { rule = 'idiomatic.arch/no-language-names', path = 'crates/engine/src/lib.rs', line = 8 },
+  { rule = 'idiomatic.arch/no-language-names', path = 'crates/engine/src/lib.rs', line = 9 },
+  { rule = 'idiomatic.arch/no-language-names', path = 'crates/engine/src/lib.rs', line = 10 },
+  { rule = 'idiomatic.arch/no-language-names', path = 'crates/engine/src/lib.rs', line = 11 },
+  { rule = 'idiomatic.arch/no-language-names', path = 'crates/engine/src/lib.rs', line = 12 },
+]
+
+[[scenarios]]
+id = 'language-markers-in-workflow-comments'
+scenario = 'Quoted identifiers, compound names, language aliases and file names still identify a provider.'
+given.files.'crates/workflows/query/src/lib.rs' = '''
+// Choose "go".
+// Use the go_rules table.
+// Read the go.mod file.
+// Reads main.go files.
+// Load the GOLANG adapter.
+// Parse with goParser.
+// Choose GO.
+'''
+then.only = ['idiomatic.arch/no-language-names']
+then.findings = [
+  { rule = 'idiomatic.arch/no-language-names', path = 'crates/workflows/query/src/lib.rs', line = 1 },
+  { rule = 'idiomatic.arch/no-language-names', path = 'crates/workflows/query/src/lib.rs', line = 2 },
+  { rule = 'idiomatic.arch/no-language-names', path = 'crates/workflows/query/src/lib.rs', line = 3 },
+  { rule = 'idiomatic.arch/no-language-names', path = 'crates/workflows/query/src/lib.rs', line = 4 },
+  { rule = 'idiomatic.arch/no-language-names', path = 'crates/workflows/query/src/lib.rs', line = 5 },
+  { rule = 'idiomatic.arch/no-language-names', path = 'crates/workflows/query/src/lib.rs', line = 6 },
+  { rule = 'idiomatic.arch/no-language-names', path = 'crates/workflows/query/src/lib.rs', line = 7 },
 ]
 
 [[scenarios]]
