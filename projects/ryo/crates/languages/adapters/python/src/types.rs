@@ -53,7 +53,7 @@ pub(crate) struct PythonWalk<I: ryo_language::Instruments, R> {
     /// String token projection shared with the source-based grammars.
     pub(crate) literals: <PythonSemantics as SemanticProvider<I>>::Literals,
     /// Relation readers selected during worker construction.
-    pub(crate) readers: R,
+    pub(crate) fills: R,
 }
 
 /// Static type selection for the linked provider's semantic stages.
@@ -73,96 +73,6 @@ pub(crate) trait SemanticProvider<I: ryo_language::Instruments> {
     type Nodes: crate::domain::node::interface::NodeServicePort + Copy + Send + Sync + 'static;
     /// Builder stored on the walk and lent to file views.
     type Builder: crate::domain::model_view::interface::BuildModel<Instruments = I>;
-}
-
-/// Keep the worker's heterogeneous readers together behind their fill contracts.
-macro_rules! readers {
-    ($( $name:ident: $relation:ident => $contract:ident; )*) => {
-        /// Readers shared between direct and lazy dispatch.
-        pub(crate) trait RelationReaders<I: ryo_language::Instruments>: Send + Sync + 'static {
-            $(
-                /// Reader selected for this relation.
-                type $relation: for<'f> ryo_language::$contract<
-                    Instruments = I,
-                    File<'f> = IndexedFile<'f, I>,
-                    Relation = ryo_language::$relation,
-                >;
-                /// Borrow the worker's reader.
-                fn $name(&self) -> &Self::$relation;
-            )*
-        }
-
-        /// Concrete storage inferred from the root's factory calls.
-        pub(crate) struct BoundReaders<$($relation),*> {
-            $(
-                /// Reader for this relation.
-                pub(crate) $name: $relation,
-            )*
-        }
-
-        impl<I: ryo_language::Instruments, $($relation),*> RelationReaders<I>
-            for BoundReaders<$($relation),*>
-        where
-            $(
-                $relation: for<'f> ryo_language::$contract<
-                    Instruments = I,
-                    File<'f> = IndexedFile<'f, I>,
-                    Relation = ryo_language::$relation,
-                > + Send + Sync + 'static,
-            )*
-        {
-            $(
-                type $relation = $relation;
-
-                fn $name(&self) -> &Self::$relation {
-                    &self.$name
-                }
-            )*
-        }
-    };
-}
-
-readers! {
-    annotates: Annotates => FillItem;
-    annotation_evaluation: AnnotationEvaluation => FillItem;
-    assigns: Assigns => FillItem;
-    binding_event: BindingEvent => FillItem;
-    binding_read: BindingRead => KeyedFillItem;
-    binding_resolution: BindingResolution => FillItem;
-    binding_shadow: BindingShadow => KeyedFillItem;
-    binding_use: BindingUse => FillItem;
-    bytes_literal: BytesLiteral => FillItem;
-    call_argument: CallArgument => FillItem;
-    comment: Comment => FillItem;
-    compiler_feature: CompilerFeature => FillItem;
-    constant_key: ConstantKey => KeyedFillItem;
-    decorates: Decorates => FillItem;
-    defines: Defines => FillItem;
-    embedded_expression: EmbeddedExpression => FillItem;
-    expression_shape: ExpressionShape => KeyedFillItem;
-    expression_type: ExpressionType => KeyedFillItem;
-    function: Function => KeyedFillItem;
-    function_terminal: FunctionTerminal => FillItem;
-    identifier: Identifier => FillItem;
-    implicit_symbol: ImplicitSymbol => FillItem;
-    inherits: Inherits => KeyedFillItem;
-    interpolated_string_literal: InterpolatedStringLiteral => FillItem;
-    language_target: LanguageTarget => FillItem;
-    literal_properties: LiteralProperties => FillItem;
-    lookup_scope: LookupScope => KeyedFillItem;
-    numeric_literal: NumericLiteral => FillItem;
-    parameter: Parameter => FillItem;
-    qualified_name: QualifiedName => FillItem;
-    reference: Reference => KeyedFillItem;
-    resolves: Resolves => KeyedFillItem;
-    scope: Scope => KeyedFillItem;
-    source_location: SourceLocation => FillItem;
-    standard_library_import: StandardLibraryImport => FillItem;
-    static_call: StaticCall => FillItem;
-    static_import: StaticImport => FillItem;
-    string_literal: StringLiteral => FillItem;
-    syntax_error: SyntaxError => FillItem;
-    token_link: TokenLink => KeyedFillItem;
 }
 
 /// Python provider's linked pass selection.

@@ -42,15 +42,17 @@ pub(crate) fn walk() -> ProviderWalk<
         impl LiteralExpressionPort,
         impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
         impl crate::domain::fact_notes::interface::FactNotesServicePort,
-        impl crate::types::RelationReaders<QuietKit>,
+        impl crate::inbound::use_cases::walk::readers::fills::interface::FillsServicePort<QuietKit>,
     >,
 > {
-    crate::factory::build_worker(
-        QuietKit,
-        crate::domain::language::factory::new(QuietKit),
-        crate::domain::node::service::NodeService,
-        Settings::default(),
-    )
+    ProviderWalk {
+        ports: crate::factory::worker_ports(
+            QuietKit,
+            crate::domain::language::factory::new(QuietKit),
+            crate::domain::node::service::NodeService,
+            Settings::default(),
+        ),
+    }
 }
 
 /// Recognize only a caller-selected path.
@@ -68,12 +70,12 @@ impl ryo_language::walk::interface::LanguageServicePort for SelectedFile {
 
 /// Keep the production worker graph while substituting its recognition policy.
 pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkProviderServicePort {
-    crate::factory::build_worker(
+    crate::inbound::use_cases::walk::factory::new(crate::factory::worker_ports(
         QuietKit,
         SelectedFile,
         crate::domain::node::service::NodeService,
         Settings::default(),
-    )
+    ))
 }
 
 /// Builds the concrete `ProjectUseCase` with all five Python manifest adapters.

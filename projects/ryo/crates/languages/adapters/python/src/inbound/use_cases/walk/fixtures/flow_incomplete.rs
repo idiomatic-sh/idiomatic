@@ -1,7 +1,7 @@
 //! Proof that `fills_are_complete_of` is flow-independent and every flow-dependent catalog
 //! relation reports `FactAnswer::Partial` when `FlowState::Incomplete`.
 
-use super::super::service::fills_are_complete_of;
+use super::super::use_case::fills_are_complete_of;
 use crate::domain::model_flow::types::FlowState;
 use crate::domain::model_view::types::{Analysed, Built, FillBuffers, PartState};
 use crate::domain::node::types::{SyntaxFile, Wholeness};

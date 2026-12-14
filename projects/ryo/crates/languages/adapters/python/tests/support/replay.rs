@@ -499,7 +499,7 @@ fn register_syntax(suite: &mut Suite, root: &Path, diagnostics: &Path) -> Result
         SyntaxError at "ryo_python::outbound::syntax::adapters::ruff_python_parser::walk::service::RuffPasses.parse_module" => ("ruff.parse_module", "syntax_error", "input.py"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
-        Comment at "ryo_python::inbound::use_cases::walk::service::comment" => ("walk.comment", "comment", "input.py"),
+        Comment at "ryo_python::inbound::use_cases::walk::readers::fills::service::comment" => ("walk.comment", "comment", "input.py"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         EmbeddedExpression at "ryo_python::domain::string_annotations::service::StringAnnotationsService.type_strings" => ("strings.classify", "embedded_expression", "input.py"),

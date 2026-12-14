@@ -13,7 +13,7 @@ roles = ["expected"]
 sha256 = "4e1f2141b3c798d1aad04ef85cc852f60df09306e4b7f3fc3826d7ad633e229d"
 
 [components]
-"walk.comment" = "src/inbound/use_cases/walk/service.rs"
+"walk.comment" = "src/inbound/use_cases/walk/readers/fills/service.rs"
 "syntax.read" = "src/outbound/syntax/adapters/ruff_python_parser/adapter.rs"
 "walk.syntax" = "src/inbound/use_cases/walk/use_case.rs"
 "fill.comment" = "src/domain/relations/collections/relations/comment/item.rs"
@@ -31,7 +31,7 @@ calls = 1
 counts = {}
 
 [entry_clocks]
-"walk.comment" = "ryo_python::inbound::use_cases::walk::service::comment"
+"walk.comment" = "ryo_python::inbound::use_cases::walk::readers::fills::service::comment"
 "syntax.read" = "ryo_python::outbound::syntax::adapters::ruff_python_parser::adapter::SyntaxRuffPythonParserAdapter.read"
 "walk.syntax" = "python.walk.syntax"
 
@@ -49,7 +49,7 @@ counts = {}
 
 [[points]]
 operation = "walk.comment"
-point = "ryo_python::inbound::use_cases::walk::service::comment"
+point = "ryo_python::inbound::use_cases::walk::readers::fills::service::comment"
 calls = 1
 counts = {}
 

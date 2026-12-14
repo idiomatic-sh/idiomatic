@@ -460,15 +460,23 @@ where
     // Only the registered walk has the format reader. The portless filler shares its grammar.
     let portless = crate::factory::direct_walk(QuietKit, crate::domain::node::service::NodeService);
     assert_eq!(portless.vocabulary(), names);
-    assert_eq!(
-        portless.coverage(Relation::FormatField),
-        Coverage::Absent(AbsenceCause::NotYetRead)
-    );
-    assert_eq!(walk.coverage(Relation::FormatField), Coverage::Answers);
-    assert_eq!(
-        linked.walk().coverage(Relation::FormatField),
-        Coverage::Answers
-    );
+    for relation in [
+        Relation::BraceFormatField,
+        Relation::BraceFormatParse,
+        Relation::FormatField,
+        Relation::FormatParse,
+        Relation::FormatSpecification,
+        Relation::LiteralExpressionParse,
+        Relation::RawFormatField,
+        Relation::RawFormatSegment,
+    ] {
+        assert_eq!(
+            portless.coverage(relation),
+            Coverage::Absent(AbsenceCause::NotYetRead)
+        );
+        assert_eq!(walk.coverage(relation), Coverage::Answers);
+        assert_eq!(linked.walk().coverage(relation), Coverage::Answers);
+    }
     if linked.walk().vocabulary() != names {
         found.push_str("the linked walk states other names\n");
     }
@@ -1004,7 +1012,6 @@ fn projected_demands_and_selected_import_reader() {
     use crate::domain::node::service::NodeService;
     use crate::domain::relations::collections::relations::standard_library_import::factory;
     use crate::domain::standard_library::types::{PythonMajor, PythonMinor, TargetVersion};
-    use crate::types::RelationReaders as _;
 
     use ryo_language::{FillItem as _, Fillers as _};
     let source = "import os, tomllib\n# example\n@decorate\ndef f(x: int):\n    name = 'ok'\n    return show(x, 42, b'abc', f'hello {x}')\n";
@@ -1066,10 +1073,11 @@ fn projected_demands_and_selected_import_reader() {
             string_literal: StringLiteral;
         }
         let mut ordinary = ProjectedRows(Vec::new());
-        worker
-            .readers
-            .standard_library_import()
-            .fill(&mut file, &mut words, &mut ordinary);
+        let demand = crate::fixtures::walking::whole_demand(Relation::StandardLibraryImport);
+        assert_eq!(
+            worker.standard_library_import(&mut file, &mut words, &demand, &mut ordinary),
+            ryo_language::Fill::Written(ryo_language::FillExtent::Asked)
+        );
         check_import_targets(&ordinary.0, &mut words);
         // tomllib joined the standard library in Python 3.11.
         for minor in [11, 10] {

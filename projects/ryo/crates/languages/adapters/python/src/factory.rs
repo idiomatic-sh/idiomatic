@@ -29,10 +29,10 @@ use crate::domain::standard_library::service::StandardImportWriter;
 use crate::types::{PythonSemantics, SemanticProvider};
 
 use crate::domain::links::{interface::Links as _, service::LinksService};
-use crate::domain::model_view::types::ProviderWalk;
 use crate::domain::packages::types::MetadataDemand;
 use crate::inbound::use_cases::project::service::{ProjectPorts, ReaderFactory};
 use crate::inbound::use_cases::project::use_case::ProjectContract;
+use crate::inbound::use_cases::walk::readers::fills;
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::brace_format::factory::ruff_literal_braceformat;
@@ -43,6 +43,7 @@ use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
 use crate::outbound::manifest_reading::types::{AvailableManifests, Claim, ManifestRead};
 use crate::outbound::module_context::factory::filesystem;
 use crate::outbound::notes::factory::postcard;
+use fills::interface::{FillsServicePort, Readers, RelationReadersServicePort};
 use ryo_language::{Instruments, ManifestFile, ManifestName};
 
 use crate::domain::language::constants::PYTHON_MANIFESTS;
@@ -123,12 +124,12 @@ where
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
 {
     move || {
-        build_worker(
+        crate::inbound::use_cases::walk::factory::new(worker_ports(
             instruments.clone(),
             language(instruments.clone()),
             nodes(),
             settings,
-        )
+        ))
     }
 }
 
@@ -136,203 +137,201 @@ where
 pub(crate) fn direct_walk<I>(
     instruments: I,
     nodes: <PythonSemantics as SemanticProvider<I>>::Nodes,
-) -> crate::types::PythonWalk<I, impl crate::types::RelationReaders<I>>
+) -> crate::types::PythonWalk<I, impl FillsServicePort<I>>
 where
     I: Instruments,
 {
     let literals = LiteralWriter::new(nodes, instruments.clone());
+    let readers = relation_readers(instruments.clone(), nodes, literals.clone());
     crate::types::PythonWalk {
         nodes,
-        readers: crate::types::BoundReaders {
-            binding_event: relations::binding_event::factory::new(instruments.clone()),
-            binding_resolution: relations::binding_resolution::factory::new(instruments.clone()),
-            binding_use: relations::binding_use::factory::new(instruments.clone()),
-            annotation_evaluation: relations::annotation_evaluation::factory::new(
-                instruments.clone(),
-            ),
-            compiler_feature: relations::compiler_feature::factory::new(instruments.clone()),
-            defines: relations::defines::factory::new(instruments.clone()),
-            embedded_expression: relations::embedded_expression::factory::new(instruments.clone()),
-            function_terminal: relations::function_terminal::factory::new(instruments.clone()),
-            implicit_symbol: relations::implicit_symbol::factory::new(instruments.clone()),
-            language_target: relations::language_target::factory::new(instruments.clone()),
-            qualified_name: relations::qualified_name::factory::new(instruments.clone()),
-            source_location: relations::source_location::factory::new(instruments.clone(), nodes),
-            syntax_error: relations::syntax_error::factory::new(instruments.clone()),
-            binding_read: relations::binding_read::factory::new(instruments.clone()),
-            binding_shadow: relations::binding_shadow::factory::new(instruments.clone()),
-            constant_key: relations::constant_key::factory::new(instruments.clone()),
-            expression_shape: relations::expression_shape::factory::new(instruments.clone()),
-            expression_type: relations::expression_type::factory::new(instruments.clone()),
-            function: relations::function::factory::new(instruments.clone()),
-            inherits: relations::inherits::factory::new(instruments.clone()),
-            lookup_scope: relations::lookup_scope::factory::new(instruments.clone()),
-            reference: relations::reference::factory::new(instruments.clone()),
-            resolves: relations::resolves::factory::new(instruments.clone()),
-            scope: relations::scope::factory::new(instruments.clone()),
-            token_link: relations::token_link::factory::new(
-                instruments.clone(),
-                nodes,
-                ModelNamesService,
-                crate::domain::token_links::service::TokenLinksService,
-            ),
-            annotates: relations::annotates::factory::new(instruments.clone(), nodes),
-            assigns: relations::assigns::factory::new(instruments.clone(), nodes),
-            static_call: relations::static_call::factory::new(instruments.clone(), nodes),
-            bytes_literal: relations::bytes_literal::factory::new(
-                instruments.clone(),
-                literals.clone(),
-            ),
-            call_argument: relations::call_argument::factory::new(
-                instruments.clone(),
-                CallArgumentWriter::new(nodes, instruments.clone()),
-            ),
-            comment: relations::comment::factory::new(instruments.clone(), nodes),
-            decorates: relations::decorates::factory::new(
-                instruments.clone(),
-                nodes,
-                CallArgumentWriter::new(nodes, instruments.clone()),
-            ),
-            identifier: relations::identifier::factory::new(instruments.clone(), nodes),
-            interpolated_string_literal: relations::interpolated_string_literal::factory::new(
-                instruments.clone(),
-                literals.clone(),
-            ),
-            literal_properties: relations::literal_properties::factory::new(
-                instruments.clone(),
-                literals.clone(),
-            ),
-            numeric_literal: relations::numeric_literal::factory::new(
-                instruments.clone(),
-                NumericLiteralWriter::new(nodes, instruments.clone()),
-            ),
-            parameter: relations::parameter::factory::new(
-                instruments.clone(),
-                nodes,
-                CallArgumentWriter::new(nodes, instruments.clone()),
-            ),
-            standard_library_import: relations::standard_library_import::factory::new(
-                instruments.clone(),
-                StandardImportWriter::new(
-                    nodes,
-                    instruments.clone(),
-                    CallArgumentWriter::new(nodes, instruments.clone()),
-                ),
-            ),
-            static_import: relations::static_import::factory::new(
-                instruments.clone(),
-                nodes,
-                CallArgumentWriter::new(nodes, instruments.clone()),
-            ),
-            string_literal: relations::string_literal::factory::new(
-                instruments.clone(),
-                literals.clone(),
-            ),
-        },
+        fills: fills::factory::new(instruments.clone(), readers),
         literals,
         instruments,
     }
 }
 
+/// Bind every catalog reader once to the worker's instruments and projections.
+pub(crate) fn relation_readers<I>(
+    instruments: I,
+    nodes: <PythonSemantics as SemanticProvider<I>>::Nodes,
+    literals: <PythonSemantics as SemanticProvider<I>>::Literals,
+) -> impl RelationReadersServicePort<I>
+where
+    I: Instruments,
+{
+    Readers {
+        binding_event: relations::binding_event::factory::new(instruments.clone()),
+        binding_resolution: relations::binding_resolution::factory::new(instruments.clone()),
+        binding_use: relations::binding_use::factory::new(instruments.clone()),
+        annotation_evaluation: relations::annotation_evaluation::factory::new(instruments.clone()),
+        compiler_feature: relations::compiler_feature::factory::new(instruments.clone()),
+        defines: relations::defines::factory::new(instruments.clone()),
+        embedded_expression: relations::embedded_expression::factory::new(instruments.clone()),
+        function_terminal: relations::function_terminal::factory::new(instruments.clone()),
+        implicit_symbol: relations::implicit_symbol::factory::new(instruments.clone()),
+        language_target: relations::language_target::factory::new(instruments.clone()),
+        qualified_name: relations::qualified_name::factory::new(instruments.clone()),
+        source_location: relations::source_location::factory::new(instruments.clone(), nodes),
+        syntax_error: relations::syntax_error::factory::new(instruments.clone()),
+        binding_read: relations::binding_read::factory::new(instruments.clone()),
+        binding_shadow: relations::binding_shadow::factory::new(instruments.clone()),
+        constant_key: relations::constant_key::factory::new(instruments.clone()),
+        expression_shape: relations::expression_shape::factory::new(instruments.clone()),
+        expression_type: relations::expression_type::factory::new(instruments.clone()),
+        function: relations::function::factory::new(instruments.clone()),
+        inherits: relations::inherits::factory::new(instruments.clone()),
+        lookup_scope: relations::lookup_scope::factory::new(instruments.clone()),
+        reference: relations::reference::factory::new(instruments.clone()),
+        resolves: relations::resolves::factory::new(instruments.clone()),
+        scope: relations::scope::factory::new(instruments.clone()),
+        token_link: relations::token_link::factory::new(
+            instruments.clone(),
+            nodes,
+            ModelNamesService,
+            crate::domain::token_links::service::TokenLinksService,
+        ),
+        annotates: relations::annotates::factory::new(instruments.clone(), nodes),
+        assigns: relations::assigns::factory::new(instruments.clone(), nodes),
+        static_call: relations::static_call::factory::new(instruments.clone(), nodes),
+        bytes_literal: relations::bytes_literal::factory::new(
+            instruments.clone(),
+            literals.clone(),
+        ),
+        call_argument: relations::call_argument::factory::new(
+            instruments.clone(),
+            CallArgumentWriter::new(nodes, instruments.clone()),
+        ),
+        comment: relations::comment::factory::new(instruments.clone(), nodes),
+        decorates: relations::decorates::factory::new(
+            instruments.clone(),
+            nodes,
+            CallArgumentWriter::new(nodes, instruments.clone()),
+        ),
+        identifier: relations::identifier::factory::new(instruments.clone(), nodes),
+        interpolated_string_literal: relations::interpolated_string_literal::factory::new(
+            instruments.clone(),
+            literals.clone(),
+        ),
+        literal_properties: relations::literal_properties::factory::new(
+            instruments.clone(),
+            literals.clone(),
+        ),
+        numeric_literal: relations::numeric_literal::factory::new(
+            instruments.clone(),
+            NumericLiteralWriter::new(nodes, instruments.clone()),
+        ),
+        parameter: relations::parameter::factory::new(
+            instruments.clone(),
+            nodes,
+            CallArgumentWriter::new(nodes, instruments.clone()),
+        ),
+        standard_library_import: relations::standard_library_import::factory::new(
+            instruments.clone(),
+            StandardImportWriter::new(
+                nodes,
+                instruments.clone(),
+                CallArgumentWriter::new(nodes, instruments.clone()),
+            ),
+        ),
+        static_import: relations::static_import::factory::new(
+            instruments.clone(),
+            nodes,
+            CallArgumentWriter::new(nodes, instruments.clone()),
+        ),
+        string_literal: relations::string_literal::factory::new(instruments, literals),
+    }
+}
+
 /// Bind the syntax worker and its semantic passes for both entry points.
-pub(crate) fn build_worker<I, A>(
+pub(crate) fn worker_ports<I, A>(
     instruments: I,
     language: A,
     nodes: <PythonSemantics as SemanticProvider<I>>::Nodes,
     settings: crate::settings::Settings,
-) -> ProviderWalk<
-    WalkPorts<
-        impl crate::outbound::syntax::interface::SyntaxOutboundPort<I>,
-        impl crate::outbound::notes::interface::NotesPort,
-        I,
-        impl crate::outbound::brace_format::interface::BraceFormatPort,
-        impl crate::outbound::format_syntax::interface::FormatSyntaxPort,
-        impl crate::outbound::literal_expression::interface::LiteralExpressionPort,
-        A,
-        impl crate::domain::fact_notes::interface::FactNotesServicePort,
-        impl crate::types::RelationReaders<I>,
-    >,
+) -> WalkPorts<
+    impl crate::outbound::syntax::interface::SyntaxOutboundPort<I>,
+    impl crate::outbound::notes::interface::NotesPort,
+    I,
+    impl crate::outbound::brace_format::interface::BraceFormatPort,
+    impl crate::outbound::format_syntax::interface::FormatSyntaxPort,
+    impl crate::outbound::literal_expression::interface::LiteralExpressionPort,
+    A,
+    impl crate::domain::fact_notes::interface::FactNotesServicePort,
+    impl FillsServicePort<I>,
 >
 where
     I: Instruments,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
 {
     let builder = model_builder(instruments.clone());
-    ProviderWalk {
-        ports: WalkPorts {
-            fstrings: crate::domain::standard_format_spec::service::FStringWriter::new(
-                nodes,
-                crate::domain::spec_facts::service::SpecFactsService::new(
-                    nodes,
-                    instruments.clone(),
-                ),
-                instruments.clone(),
-            ),
-            direct: direct_walk(instruments.clone(), nodes),
-            bindings: crate::domain::binding_facts::service::BindingFactsService
-                .writer(instruments.clone()),
-            keyed: crate::domain::keyed_rows::service::KeyedRowsService::new(
-                nodes,
-                instruments.clone(),
-            ),
-            lexical: crate::domain::lexical_facts::service::LexicalFactsService
-                .writer(instruments.clone()),
-            evaluations:
-                crate::domain::annotation_evaluation::service::AnnotationEvaluationService::new(
-                    nodes,
-                    instruments.clone(),
-                ),
-            terminals: crate::domain::terminal_facts::service::TerminalFactsService::new(
+    WalkPorts {
+        fstrings: crate::domain::standard_format_spec::service::FStringWriter::new(
+            nodes,
+            crate::domain::spec_facts::service::SpecFactsService::new(nodes, instruments.clone()),
+            instruments.clone(),
+        ),
+        direct: direct_walk(instruments.clone(), nodes),
+        bindings: crate::domain::binding_facts::service::BindingFactsService
+            .writer(instruments.clone()),
+        keyed: crate::domain::keyed_rows::service::KeyedRowsService::new(
+            nodes,
+            instruments.clone(),
+        ),
+        lexical: crate::domain::lexical_facts::service::LexicalFactsService
+            .writer(instruments.clone()),
+        evaluations:
+            crate::domain::annotation_evaluation::service::AnnotationEvaluationService::new(
                 nodes,
                 instruments.clone(),
             ),
-            shapes: crate::domain::shape_facts::service::ShapeFactsService::new(
+        terminals: crate::domain::terminal_facts::service::TerminalFactsService::new(
+            nodes,
+            instruments.clone(),
+        ),
+        shapes: crate::domain::shape_facts::service::ShapeFactsService::new(
+            nodes,
+            instruments.clone(),
+        ),
+        keys: crate::domain::key_facts::service::KeyFactsService::new(nodes, instruments.clone()),
+        renderer: crate::domain::rendering::service::RenderingService::new(instruments.clone()),
+        types: crate::domain::type_facts::service::TypeFactsService::new(
+            nodes,
+            instruments.clone(),
+        ),
+        layout: crate::domain::layout_facts::service::LayoutFactsService::new(
+            nodes,
+            instruments.clone(),
+        ),
+        indentation: crate::domain::indent_region::service::IndentRegionService::new(
+            nodes,
+            crate::domain::layout_facts::service::LayoutFactsService::new(
                 nodes,
                 instruments.clone(),
             ),
-            keys: crate::domain::key_facts::service::KeyFactsService::new(
-                nodes,
-                instruments.clone(),
-            ),
-            renderer: crate::domain::rendering::service::RenderingService::new(instruments.clone()),
-            types: crate::domain::type_facts::service::TypeFactsService::new(
-                nodes,
-                instruments.clone(),
-            ),
-            layout: crate::domain::layout_facts::service::LayoutFactsService::new(
-                nodes,
-                instruments.clone(),
-            ),
-            indentation: crate::domain::indent_region::service::IndentRegionService::new(
-                nodes,
-                crate::domain::layout_facts::service::LayoutFactsService::new(
-                    nodes,
-                    instruments.clone(),
-                ),
-                instruments.clone(),
-            ),
-            annotations: crate::domain::string_annotations::service::StringAnnotationsService::new(
-                builder.clone(),
-                instruments.clone(),
-            ),
-            builder,
-            language,
+            instruments.clone(),
+        ),
+        annotations: crate::domain::string_annotations::service::StringAnnotationsService::new(
+            builder.clone(),
+            instruments.clone(),
+        ),
+        builder,
+        language,
+        settings,
+        syntax: crate::outbound::syntax::adapters::ruff_python_parser::factory::new(
             settings,
-            syntax: crate::outbound::syntax::adapters::ruff_python_parser::factory::new(
-                settings,
-                instruments.clone(),
-                node_fields(instruments.clone()),
-                nodes,
-            ),
-            notes: WalkNotes {
-                facts: crate::domain::fact_notes::factory::new(nodes, instruments.clone()),
-                codec: postcard(instruments.clone()),
-            },
-            instruments: instruments.clone(),
-            brace_format: ruff_literal_braceformat(instruments.clone()),
-            format_syntax: ruff_literal_cformat(instruments.clone()),
-            literal_expression: ruff_string_annotation(instruments),
+            instruments.clone(),
+            node_fields(instruments.clone()),
+            nodes,
+        ),
+        notes: WalkNotes {
+            facts: crate::domain::fact_notes::factory::new(nodes, instruments.clone()),
+            codec: postcard(instruments.clone()),
         },
+        instruments: instruments.clone(),
+        brace_format: ruff_literal_braceformat(instruments.clone()),
+        format_syntax: ruff_literal_cformat(instruments.clone()),
+        literal_expression: ruff_string_annotation(instruments),
     }
 }
 
