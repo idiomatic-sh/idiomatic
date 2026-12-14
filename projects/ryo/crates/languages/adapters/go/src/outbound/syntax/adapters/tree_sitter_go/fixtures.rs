@@ -4,12 +4,18 @@
 pub(crate) mod oracle;
 pub(crate) mod walk;
 
-use super::adapter::{concrete, parser};
+use super::adapter::{parser, records};
+use crate::domain::grammar::interface::GrammarAssemblyServicePort as _;
 use crate::domain::grammar::types::{Concrete, GoText};
 
 /// The library's tree of `text` as plain data in the words of Go: what the services of the domain are run on; none when the grammar
 /// and the library disagree on their versions or the library gives no tree.
 pub(crate) fn concreted(text: GoText<'_>) -> Option<Concrete<'_>> {
     let tree = parser().ok()?.parse(text.0, None)?;
-    Some(concrete(&tree, text, &mut Vec::new()))
+    let grammar = crate::domain::grammar::factory::new(crate::fixtures::contract::QuietKit);
+    Some(grammar.assemble(
+        text,
+        &mut Vec::new(),
+        records(&tree, &mut Vec::new(), &mut Vec::new()),
+    ))
 }

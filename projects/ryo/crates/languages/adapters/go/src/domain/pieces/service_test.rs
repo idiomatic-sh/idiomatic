@@ -24,7 +24,7 @@ enum Finding {
 
 type Input = Finding;
 /// The answer, as text.
-type Value = &'static str;
+type Value = std::borrow::Cow<'static, str>;
 type Failure = ();
 
 /// The rows of this part's cases.
@@ -35,15 +35,15 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         ),
         word: Word::Succeeds,
         input: || Finding::Nodes,
-        expect: Expect::Value(
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
             "FuncDecl 0..9, FuncType 0..8, FieldList 4..8, Field 5..7, Ident 5..7",
-        ),
+        )),
     },
     Case {
         name: CaseName("a_string_keeps_its_source_span_before_the_operator"),
         word: Word::Succeeds,
         input: || Finding::Strings,
-        expect: Expect::Value("String 0..3, Add 3..4"),
+        expect: Expect::Value(std::borrow::Cow::Borrowed("String 0..3, Add 3..4")),
     },
 ];
 
@@ -79,11 +79,12 @@ fn answer(finding: Input) -> String {
 }
 
 fn subject(finding: Input) -> Value {
-    Box::leak(answer(finding).into_boxed_str())
+    Value::Owned(answer(finding))
 }
 
 #[test]
 fn succeeds() {
+    discovery_uses_the_selected_result_spans();
     check(&super::factory::new(
         QuietKit,
         crate::domain::grammar::factory::new(QuietKit),
@@ -115,7 +116,6 @@ impl<G: GrammarServicePort> GrammarSpanServicePort for ResultSpans<'_, G> {
 }
 
 /// The writer and the declaration reader receive the same worker grammar.
-#[test]
 fn discovery_uses_the_selected_result_spans() {
     let grammar = crate::domain::grammar::factory::new(QuietKit);
     let read_start = AtomicBool::default();

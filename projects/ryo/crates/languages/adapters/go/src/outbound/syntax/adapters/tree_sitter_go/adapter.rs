@@ -121,7 +121,7 @@ fn report(node: &Library<'_>, form: GrammarForm) -> Option<Report> {
 }
 
 /// Adapt the library cursor to preorder grammar records, without a second tree allocation.
-fn records<'a>(
+pub(super) fn records<'a>(
     tree: &'a tree_sitter::Tree,
     open: &'a mut Vec<Index>,
     reports: &'a mut Vec<Report>,
@@ -172,23 +172,6 @@ fn records<'a>(
         }
         Some((at, record))
     })
-}
-
-/// The library's tree of a file as plain data in the words of Go, and what the library says of it, in the order it meets the nodes.
-#[cfg(test)]
-pub(super) fn concrete<'t>(
-    tree: &tree_sitter::Tree,
-    text: GoText<'t>,
-    reports: &mut Vec<Report>,
-) -> crate::domain::grammar::types::Concrete<'t> {
-    let mut nodes = Vec::new();
-    let mut open = Vec::new();
-    // Fixture construction runs outside the measured worker.
-    crate::domain::grammar::factory::new(crate::fixtures::contract::QuietKit).assemble(
-        text,
-        &mut nodes,
-        records(tree, &mut open, reports),
-    )
 }
 
 /// Writes the text between two tokens: white space, or text the library could not read, as the tokens it is made of.
