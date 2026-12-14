@@ -3,7 +3,9 @@
 use super::fixtures::{WalkQuietInstruments, fake_walk, host_walk};
 use super::use_case::{SOFT_CAP_TEXT_BYTES, SOFT_CAP_WALK_ITEMS, WalkPorts};
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::file_view::interface::LazyFactsServicePort;
 use crate::domain::file_view::types::{FlowFacts, PatternFacts, SemanticFacts, TokenSpellings};
+use crate::domain::file_view::types::{FlowInput, FlowScope, SyntaxSource};
 use crate::domain::model::interface::ModelServicePort;
 use crate::domain::model::types::{ReadIndexes, ShapeTable};
 use crate::domain::syntax::types::{Dialect, Stretch, Written};
@@ -12,8 +14,7 @@ use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::outbound::embedded::fixtures::fake::EmbeddedFake;
 use crate::outbound::notes::fixtures::fake::NotesFake;
 use crate::outbound::syntax::adapters::oxc_parser;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use crate::outbound::syntax::types::{FlowInput, FlowScope, SyntaxSource, WalkBuffers};
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
 use ryo_language::walk::interface::{
     WalkProviderServicePort as _, WalkScratch as _, WalkUseCase as _,
 };
@@ -716,30 +717,61 @@ struct PassCounts {
     patterns: AtomicUsize,
 }
 
-impl<S, I: ryo_language::Instruments> SyntaxOutboundPort<I> for CountingSyntax<S>
-where
-    S: SyntaxOutboundPort<I>,
+impl<S: SyntaxOutboundPort<I>, I: ryo_language::Instruments> SyntaxOutboundPort<I>
+    for CountingSyntax<S>
 {
     type Scratch = S::Scratch;
+    type Reader<'a, 'tree: 'a> = CountingReader<'a, S::Reader<'a, 'tree>>;
+}
 
-    fn read(
-        &self,
-        text: SyntaxSource<'_>,
-        dialect: Dialect,
-        builder: &mut FileTreeWriter<'_, I>,
-        buffers: &mut WalkBuffers,
-        scratch: &mut Self::Scratch,
-    ) -> Result<(), WalkError> {
-        let _prev = self.counts.reads.fetch_add(1_usize, Ordering::Relaxed);
-        self.inner.read(text, dialect, builder, buffers, scratch)
+/// Counts actual reads through the bound reader.
+struct CountingReader<'a, R> {
+    /// Selected parser's bound reader.
+    inner: R,
+    /// Shared pass counts.
+    counts: &'a PassCounts,
+}
+
+impl<'a, 'tree: 'a, I: ryo_language::Instruments, S: SyntaxOutboundPort<I>>
+    From<(
+        &'a CountingSyntax<S>,
+        &'a mut FileTreeWriter<'tree, I>,
+        &'a mut S::Scratch,
+    )> for CountingReader<'a, S::Reader<'a, 'tree>>
+{
+    fn from(
+        (parser, writer, scratch): (
+            &'a CountingSyntax<S>,
+            &'a mut FileTreeWriter<'tree, I>,
+            &'a mut S::Scratch,
+        ),
+    ) -> Self {
+        Self {
+            inner: S::Reader::from((&parser.inner, writer, scratch)),
+            counts: &parser.counts,
+        }
     }
+}
+
+impl<R: SyntaxReadServicePort> SyntaxReadServicePort for CountingReader<'_, R> {
+    fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
+        let _prev = self.counts.reads.fetch_add(1_usize, Ordering::Relaxed);
+        self.inner.read(request)
+    }
+}
+
+impl<S, I: ryo_language::Instruments> LazyFactsServicePort<I> for CountingSyntax<S>
+where
+    S: LazyFactsServicePort<I>,
+{
+    type Projection = S::Projection;
 
     fn read_semantics(
         &self,
         text: SyntaxSource<'_>,
         dialect: Dialect,
         tree: &FileTree<I>,
-        scratch: &mut Self::Scratch,
+        scratch: &mut Self::Projection,
         out: &mut SemanticFacts,
     ) {
         let _prev = self.counts.semantics.fetch_add(1_usize, Ordering::Relaxed);
@@ -750,7 +782,7 @@ where
         &self,
         input: FlowInput<'_>,
         tree: &FileTree<I>,
-        scratch: &mut Self::Scratch,
+        scratch: &mut Self::Projection,
         out: &mut FlowFacts,
         semantics_out: Option<&mut SemanticFacts>,
     ) {

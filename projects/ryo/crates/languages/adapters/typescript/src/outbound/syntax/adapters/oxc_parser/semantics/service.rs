@@ -11,13 +11,13 @@ use super::super::types::{
     DraftRedeclaration, DraftReference, FlowDraft, IdentPlace, OxcWalkScratch,
 };
 use crate::domain::bindings::constants::{READ_WRITE, TYPE, VALUE, WRITE};
+use crate::domain::file_view::types::SyntaxSource;
 use crate::domain::file_view::types::{
     DiagnosticMessage, RedeclarationFact, ReferenceFact, SemanticDiagnostic, SemanticFacts,
 };
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{kind_bits, kind_of};
 use crate::domain::syntax::types::{Dialect, Kind};
-use crate::outbound::syntax::types::SyntaxSource;
 use oxc_allocator::Allocator;
 use oxc_ast::AstKind;
 use oxc_ast::ast::Program;

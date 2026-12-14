@@ -26,15 +26,15 @@ use super::types::{
 use super::writer::service::NumberedWriter;
 use super::writer::service::TreeProjection as _;
 use crate::domain::extras::types::Extra;
+use crate::domain::file_view::interface::LazyFactsServicePort;
 use crate::domain::file_view::types::{FlowFacts, PatternFacts, SemanticFacts, TokenSpellings};
+use crate::domain::file_view::types::{
+    FlowInput, FlowScope, ParserScratch, SiblingHandle, SyntaxSource,
+};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{LOWERED_FLAG, RAISED_FLAG, TYPESCRIPT_SYNTAX_FLAG};
 use crate::domain::syntax::types::{Dialect, Kind};
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use crate::outbound::syntax::types::{
-    FlowInput, FlowScope, SiblingHandle, SyntaxSource, WalkBuffers,
-};
 use oxc_ast::{
     AstKind,
     ast::{
@@ -46,6 +46,7 @@ use oxc_ast::{
 use oxc_ast_visit::{Visit, walk};
 use oxc_parser::{Parser, ParserReturn, config::TokensParserConfig};
 use oxc_span::{GetSpan as _, Span};
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
 use ryo_language::{
     ByteSlice, Count, FileTree, FileTreeWriter, IdentifierTest, NameText, Offset, SourceWords,
     SyntaxAcceptance, Trees, WalkError, WordForm,
@@ -62,7 +63,7 @@ pub(super) struct SyntaxOxcParserAdapter<I, T, F, R> {
     flow_source: F,
 }
 
-/// Unit ECMAScript identifier classifier exposed through `SyntaxOutboundPort::source_words`.
+/// Unit ECMAScript identifier classifier exposed through `LazyFactsServicePort::source_words`.
 struct TypeScriptIdentifierTest;
 
 impl IdentifierTest for TypeScriptIdentifierTest {
@@ -293,21 +294,62 @@ fn collect_decoded_for_node(stack: &mut VisitorStack<'_>, kind: AstKind<'_>) {
 impl<
     I: ryo_language::Instruments,
     R: crate::domain::numbered_fields::interface::NumberedFieldsServicePort<Instruments = I>,
-    T: Trees + Send + Sync,
-    F: Trees + Send + Sync,
+    T: Trees + Send + Sync + 'static,
+    F: Trees + Send + Sync + 'static,
 > SyntaxOutboundPort<I> for SyntaxOxcParserAdapter<I, T, F, R>
 {
-    type Scratch = OxcWalkScratch;
+    type Scratch = ParserScratch<OxcWalkScratch>;
+    type Reader<'a, 'tree: 'a> = SyntaxOxcParserReader<'a, 'tree, I, T, F, R>;
+}
 
-    fn read(
-        &self,
-        text: SyntaxSource<'_>,
-        dialect: Dialect,
-        builder: &mut FileTreeWriter<'_, I>,
-        buffers: &mut WalkBuffers,
-        scratch: &mut Self::Scratch,
-    ) -> Result<(), WalkError> {
+/// A single visit to a file using the worker's parser storage.
+pub(super) struct SyntaxOxcParserReader<'a, 'tree, I, T, F, R> {
+    /// Parser and instruments selected by the worker.
+    parser: &'a SyntaxOxcParserAdapter<I, T, F, R>,
+    /// Numbered syntax output.
+    builder: &'a mut FileTreeWriter<'tree, I>,
+    /// Storage retained across visits.
+    scratch: &'a mut ParserScratch<OxcWalkScratch>,
+}
+
+impl<'a, 'tree, I, T, F, R>
+    From<(
+        &'a SyntaxOxcParserAdapter<I, T, F, R>,
+        &'a mut FileTreeWriter<'tree, I>,
+        &'a mut ParserScratch<OxcWalkScratch>,
+    )> for SyntaxOxcParserReader<'a, 'tree, I, T, F, R>
+{
+    fn from(
+        (parser, builder, scratch): (
+            &'a SyntaxOxcParserAdapter<I, T, F, R>,
+            &'a mut FileTreeWriter<'tree, I>,
+            &'a mut ParserScratch<OxcWalkScratch>,
+        ),
+    ) -> Self {
+        Self {
+            parser,
+            builder,
+            scratch,
+        }
+    }
+}
+
+impl<
+    I: ryo_language::Instruments,
+    R: crate::domain::numbered_fields::interface::NumberedFieldsServicePort<Instruments = I>,
+    T: Trees + Send + Sync + 'static,
+    F: Trees + Send + Sync + 'static,
+> SyntaxReadServicePort for SyntaxOxcParserReader<'_, '_, I, T, F, R>
+{
+    fn read(&mut self, request: &ryo_language::WalkRequest<'_>) -> Result<(), WalkError> {
+        let text = SyntaxSource(request.source.into());
+        let dialect = self
+            .scratch
+            .dialect
+            .take()
+            .unwrap_or_else(|| Dialect::from(request.path));
         let mark = self
+            .parser
             .passes
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -315,18 +357,29 @@ impl<
                 stringify!(::),
                 stringify!(SyntaxOxcParserAdapter.read)
             )));
-        let mut out = NumberedWriter::new(builder, buffers);
-        self.project(text, dialect, &mut out, scratch);
-        self.passes.instruments.leave(mark, &[]);
+        let mut out = NumberedWriter::new(self.builder, &mut self.scratch.walk);
+        self.parser
+            .project(text, dialect, &mut out, &mut self.scratch.projection);
+        self.parser.passes.instruments.leave(mark, &[]);
         Ok(())
     }
+}
+
+impl<
+    I: ryo_language::Instruments,
+    R: crate::domain::numbered_fields::interface::NumberedFieldsServicePort<Instruments = I>,
+    T: Trees + Send + Sync + 'static,
+    F: Trees + Send + Sync + 'static,
+> LazyFactsServicePort<I> for SyntaxOxcParserAdapter<I, T, F, R>
+{
+    type Projection = OxcWalkScratch;
 
     fn read_semantics(
         &self,
         text: SyntaxSource<'_>,
         dialect: Dialect,
         tree: &FileTree<I>,
-        scratch: &mut Self::Scratch,
+        scratch: &mut Self::Projection,
         out: &mut SemanticFacts,
     ) {
         self.passes
@@ -337,7 +390,7 @@ impl<
         &self,
         input: FlowInput<'_>,
         tree: &FileTree<I>,
-        scratch: &mut Self::Scratch,
+        scratch: &mut Self::Projection,
         out: &mut FlowFacts,
         semantics_out: Option<&mut SemanticFacts>,
     ) {

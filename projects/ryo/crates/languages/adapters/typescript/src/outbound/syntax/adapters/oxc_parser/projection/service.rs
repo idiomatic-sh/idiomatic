@@ -14,11 +14,11 @@ use super::super::types::{
 };
 use super::super::writer::service::NumberedWriter;
 use crate::domain::extras::types::Extra;
+use crate::domain::file_view::types::SiblingHandle;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{FLOAT_NUMBER, INTEGER_NUMBER, NUMERIC_KIND, NUMERIC_VALUE};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::types::SiblingHandle;
 use oxc_ast::AstKind;
 use oxc_ast::ast::FormalParameter;
 use oxc_parser::ParserReturn;

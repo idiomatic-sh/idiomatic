@@ -1,17 +1,42 @@
-//! Shared contract rows every `SyntaxOutboundPort` implementation (real adapter and fake) must pass.
+//! Shared contract rows every `LazyFactsServicePort` implementation (real adapter and fake) must pass.
 
-use super::super::interface::SyntaxOutboundPort;
-use super::super::types::{FlowInput, FlowScope, SyntaxSource, WalkBuffers};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
+use crate::domain::file_view::interface::LazyFactsServicePort;
+use crate::domain::file_view::types::{FlowInput, FlowScope, ParserScratch, SyntaxSource};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::{Dialect, Kind, PatternNode};
 use crate::domain::tokens::types::Token;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 use ryo_language::{
     Count, NameText, Position, SourceWords, TreeRead as _, WordForm, finished, writer,
 };
 use strum::EnumCount as _;
+
+/// Requests use the same native path rules as the walk.
+pub(crate) fn request<'a>(source: &'a [u8], path: &'a str) -> ryo_language::WalkRequest<'a> {
+    ryo_language::WalkRequest {
+        path: ryo_language::SourcePath::from(path),
+        source: ryo_language::ByteSlice::from(source),
+        file: ryo_language::FileId::from(0_u32),
+        fields: ryo_language::FieldRequest::Wanted,
+    }
+}
+
+/// Bind the writer and scratch before submitting a file.
+pub(crate) fn read<I, S>(
+    adapter: &S,
+    writer: &mut ryo_language::FileTreeWriter<'_, I>,
+    scratch: &mut S::Scratch,
+    request: &ryo_language::WalkRequest<'_>,
+) -> Result<(), ryo_language::WalkError>
+where
+    I: ryo_language::Instruments,
+    S: SyntaxOutboundPort<I>,
+{
+    S::Reader::from((adapter, writer, scratch)).read(request)
+}
 
 /// TypeScript source text fed into the syntax port contract.
 type Input = &'static str;
@@ -20,7 +45,7 @@ type Value = bool;
 /// Failure type (infallible for contract rows).
 type Failure = ();
 
-/// Shared contract rows run against every `SyntaxOutboundPort` implementation.
+/// Shared contract rows run against every `LazyFactsServicePort` implementation.
 pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("an_empty_file_writes_at_least_its_root"),
@@ -40,21 +65,19 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 #[must_use = "caller asserts on the elements produced by the syntax adapter"]
 pub(crate) fn elements_of<S>(adapter: &S, source: &str) -> Vec<(Kind, String)>
 where
-    S: SyntaxOutboundPort<crate::fixtures::contract::QuietKit>,
+    S: LazyFactsServicePort<crate::fixtures::contract::QuietKit>,
 {
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
         crate::fixtures::contract::QuietKit,
     ));
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
     let mut file_writer = writer(&mut tree, kind_count);
-    let mut buffers = WalkBuffers::default();
-    let mut scratch = S::Scratch::default();
-    let walked = adapter.read(
-        SyntaxSource(source.as_bytes()),
-        Dialect::TypeScript,
+    let mut scratch = ParserScratch::default();
+    let walked = read(
+        adapter,
         &mut file_writer,
-        &mut buffers,
         &mut scratch,
+        &request(source.as_bytes(), "sample.ts"),
     );
     assert!(
         walked.is_ok(),
@@ -75,10 +98,10 @@ where
     collected
 }
 
-/// Runs the shared `SyntaxOutboundPort` contract rows on `adapter`.
+/// Runs the shared `LazyFactsServicePort` contract rows on `adapter`.
 pub(crate) fn check<S>(adapter: &S)
 where
-    S: SyntaxOutboundPort<crate::fixtures::contract::QuietKit>,
+    S: LazyFactsServicePort<crate::fixtures::contract::QuietKit>,
 {
     let words = adapter.source_words();
     let SourceWords::Declared { identifier, .. } = words else {
@@ -102,22 +125,25 @@ where
     ));
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
     let mut file_writer = writer(&mut tree, kind_count);
-    let mut buffers = WalkBuffers::default();
-    let mut scratch = S::Scratch::default();
-    let walked = adapter.read(
-        SyntaxSource(sample.as_bytes()),
-        Dialect::TypeScript,
+    let mut scratch = ParserScratch::default();
+    let walked = read(
+        adapter,
         &mut file_writer,
-        &mut buffers,
         &mut scratch,
+        &request(sample.as_bytes(), "sample.ts"),
     );
     assert!(walked.is_ok(), "contract read failed: {walked:?}");
     let finalized = finished(&mut file_writer);
+    let ParserScratch {
+        walk: buffers,
+        projection: scratch,
+        ..
+    } = &mut scratch;
     adapter.read_semantics(
         SyntaxSource(sample.as_bytes()),
         Dialect::TypeScript,
         finalized,
-        &mut scratch,
+        scratch,
         &mut buffers.semantics,
     );
     adapter.read_flow(
@@ -127,7 +153,7 @@ where
             scope: FlowScope::GraphOnly,
         },
         finalized,
-        &mut scratch,
+        scratch,
         &mut buffers.flow,
         None,
     );
@@ -138,7 +164,7 @@ where
             scope: FlowScope::NodesOnly,
         },
         finalized,
-        &mut scratch,
+        scratch,
         &mut buffers.flow,
         None,
     );
@@ -149,5 +175,59 @@ where
         Some(&buffers.semantics),
         &mut buffers.patterns,
     );
+    check_reuse(adapter);
     ryo_replay::report::contract_subject(module_path!(), adapter);
+}
+
+/// A recovery token and its diagnostic must not survive into a subsequent file.
+fn check_reuse<S>(adapter: &S)
+where
+    S: SyntaxOutboundPort<crate::fixtures::contract::QuietKit>,
+{
+    use crate::fixtures::contract::QuietKit;
+    use ryo_language::{SyntaxAcceptance, TreeText as _};
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut scratch = S::Scratch::default();
+    let kinds = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
+    for (source, child, acceptance, errors) in [
+        (
+            b"// first".as_slice(),
+            Kind::Token(Token::Line),
+            SyntaxAcceptance::Accepted,
+            0_usize,
+        ),
+        (
+            b"\xff",
+            Kind::Extra(Extra::Error),
+            SyntaxAcceptance::Rejected,
+            1,
+        ),
+        (
+            b"/*ok*/",
+            Kind::Token(Token::Block),
+            SyntaxAcceptance::Accepted,
+            0,
+        ),
+    ] {
+        let mut output = writer(&mut tree, kinds);
+        read(
+            adapter,
+            &mut output,
+            &mut scratch,
+            &request(source, "sample.ts"),
+        )
+        .expect("recover invalid source");
+        let table = finished(&mut output);
+        assert_eq!(table.acceptance_of(), acceptance);
+        assert_eq!(usize::from(table.syntax_error_count()), errors);
+        assert_eq!(usize::from(table.element_count()), 2);
+        for (index, kind) in [(0_u32, Kind::Node(Node::Program)), (1_u32, child)] {
+            let at = Position::from(index);
+            assert_eq!(kind_of(table.kind_of(at)), kind);
+            assert_eq!(table.parent_of(at), Position::from(0_u32));
+            let span = table.span_of(at);
+            assert_eq!(u32::from(span.start), 0);
+            assert_eq!(usize::try_from(u32::from(span.end)), Ok(source.len()));
+        }
+    }
 }

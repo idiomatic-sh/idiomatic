@@ -5,6 +5,8 @@
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;
 use crate::domain::fields::interface::FieldsServicePort;
+use crate::domain::file_view::interface::LazyFactsServicePort;
+use crate::domain::file_view::types::{ParserScratch, WalkBuffers};
 use crate::domain::file_view::types::{PassState, TypeScriptFile, TypeScriptWalkFile};
 use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS, UNKNOWN_REASONS};
 use crate::domain::model::interface::ModelServicePort;
@@ -18,9 +20,8 @@ use crate::domain::tokens::types::Token;
 use crate::outbound::embedded::interface::EmbeddedOutboundPort;
 use crate::outbound::embedded::types::Markup;
 use crate::outbound::notes::interface::NotesOutboundPort;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use crate::outbound::syntax::types::{SyntaxSource, WalkBuffers};
 use crate::types::TypescriptPoint;
+use ryo_language::walk::interface::SyntaxReadServicePort as _;
 use ryo_language::walk::interface::{
     LanguageServicePort, WalkProviderServicePort, WalkScratch, WalkUseCase,
 };
@@ -189,10 +190,8 @@ pub(crate) struct TypeScriptScratch<P> {
     pub(super) script: MaskedScript,
     /// Per-file lazy indexes (bindings, expression shapes, line starts, word assembly buffer).
     pub(crate) model: ReadIndexes,
-    /// Per-file syntax-adapter buffers (lazy semantics/flow/patterns, decoded tokens, sibling stacks).
-    pub(crate) walk: WalkBuffers,
-    /// Per-file projection scratch owned by the `SyntaxOutboundPort` adapter.
-    pub(crate) syntax: P,
+    /// Parser outputs and worker storage reused across file visits.
+    pub(crate) parser: ParserScratch<P>,
 }
 
 impl<P: WalkScratch> WalkScratch for TypeScriptScratch<P> {
@@ -202,8 +201,8 @@ impl<P: WalkScratch> WalkScratch for TypeScriptScratch<P> {
         shrink_vec(&mut self.blocks, Count::from(SOFT_CAP_WALK_ITEMS));
         self.script.0.clear();
         shrink_vec(&mut self.script.0, Count::from(SOFT_CAP_TEXT_BYTES));
-        clear_and_shrink_walk_buffers(&mut self.walk);
-        self.syntax.reset_after_file();
+        clear_and_shrink_walk_buffers(&mut self.parser.walk);
+        self.parser.projection.reset_after_file();
     }
 }
 
@@ -226,7 +225,7 @@ impl<S, E, H, N, I, L, F, R, K, T, M> EmbeddedReadersServicePort
     for WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M>>
 where
     L: LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxOutboundPort<I> + 'static,
+    S: LazyFactsServicePort<I>,
     E: EmbeddedOutboundPort + 'static,
     H: EmbeddedOutboundPort + 'static,
     R: FillsServicePort<I>,
@@ -275,7 +274,7 @@ impl<S, E, H, N, I, L, F, R, K, T, M> WalkProviderServicePort
     for WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M>>
 where
     L: LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxOutboundPort<I> + 'static,
+    S: LazyFactsServicePort<I>,
     E: EmbeddedOutboundPort + 'static,
     H: EmbeddedOutboundPort + 'static,
     R: FillsServicePort<I>,
@@ -286,7 +285,7 @@ where
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
 {
-    type Scratch = TypeScriptScratch<S::Scratch>;
+    type Scratch = TypeScriptScratch<S::Projection>;
     type UseCase<'a, 'tree: 'a, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<'a, 'tree, Self, V>;
 
@@ -461,7 +460,7 @@ impl<S, E, H, N, I, L, F, R, K, T, M, V> WalkUseCase
     for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M>>, V>
 where
     L: LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxOutboundPort<I> + 'static,
+    S: LazyFactsServicePort<I>,
     E: EmbeddedOutboundPort + 'static,
     H: EmbeddedOutboundPort + 'static,
     R: FillsServicePort<I>,
@@ -502,13 +501,14 @@ where
             .ports
             .instruments
             .enter(PointName::from(TypescriptPoint::Syntax));
-        let walk_result = provider.ports.syntax.read(
-            SyntaxSource(<&[u8]>::from(script_bytes)),
-            dialect,
-            tree,
-            &mut scratch.walk,
-            &mut scratch.syntax,
-        );
+        scratch.parser.dialect = Some(dialect);
+        let walk_result =
+            S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.parser)).read(
+                &WalkRequest {
+                    source: script_bytes,
+                    ..request
+                },
+            );
         if let Err(err) = walk_result {
             provider.ports.instruments.leave(
                 syntax_mark,
@@ -538,15 +538,15 @@ where
                 dialect,
                 file: request.file,
                 model: &mut scratch.model,
-                decoded: &scratch.walk.decoded,
-                semantics_buf: &mut scratch.walk.semantics,
+                decoded: &scratch.parser.walk.decoded,
+                semantics_buf: &mut scratch.parser.walk.semantics,
                 semantics_ready: PassState::Unloaded,
-                flow_buf: &mut scratch.walk.flow,
+                flow_buf: &mut scratch.parser.walk.flow,
                 flow_graph_ready: PassState::Unloaded,
                 flow_nodes_ready: PassState::Unloaded,
-                patterns_buf: &mut scratch.walk.patterns,
+                patterns_buf: &mut scratch.parser.walk.patterns,
                 patterns_ready: PassState::Unloaded,
-                syntax_scratch: &mut scratch.syntax,
+                syntax_scratch: &mut scratch.parser.projection,
                 syntax: &provider.ports.syntax,
                 notes: &provider.ports.notes,
             };
@@ -711,7 +711,7 @@ impl<S, E, H, N, I, L, F, R, K, T, M> Fillers
     for WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M>>
 where
     L: Send + Sync + 'static,
-    S: SyntaxOutboundPort<I> + 'static,
+    S: LazyFactsServicePort<I>,
     E: EmbeddedOutboundPort + 'static,
     H: EmbeddedOutboundPort + 'static,
     R: FillsServicePort<I>,
@@ -727,7 +727,7 @@ where
         &self.ports.instruments
     }
     type File<'f>
-        = TypeScriptWalkFile<'f, S, S::Scratch, WalkNotes<N, F>, I>
+        = TypeScriptWalkFile<'f, S, S::Projection, WalkNotes<N, F>, I>
     where
         Self: 'f;
 

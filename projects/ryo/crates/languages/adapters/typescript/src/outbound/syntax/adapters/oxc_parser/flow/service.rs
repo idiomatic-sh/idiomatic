@@ -14,8 +14,8 @@ use super::super::types::{
     WrittenNodePosition,
 };
 use crate::domain::file_view::types::{FlowFacts, RedeclarationFact, ReferenceFact, SemanticFacts};
+use crate::domain::file_view::types::{FlowInput, SiblingHandle};
 use crate::domain::syntax::types::Kind;
-use crate::outbound::syntax::types::{FlowInput, SiblingHandle};
 use oxc_ast::AstKind;
 use oxc_cfg::graph::Direction;
 use oxc_cfg::graph::visit::{Control, DfsEvent, EdgeRef as _, set_depth_first_search};
@@ -285,7 +285,7 @@ pub(in super::super) fn finalize_flow_positions(
         "lazy CFG projection node count diverged from FileTree node_count"
     );
     if walked_nodes != expected_nodes {
-        if input.scope == crate::outbound::syntax::types::FlowScope::Full {
+        if input.scope == crate::domain::file_view::types::FlowScope::Full {
             out.blocks.clear();
             out.edges.clear();
         }

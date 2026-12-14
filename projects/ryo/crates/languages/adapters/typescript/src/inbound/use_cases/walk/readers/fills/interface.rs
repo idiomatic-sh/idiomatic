@@ -1,7 +1,7 @@
 //! Typed relation operations and the readers selected by the composition root.
 
+use crate::domain::file_view::interface::LazyFactsServicePort;
 use crate::domain::file_view::types::{TypeScriptFile, TypeScriptWalkFile};
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::{
     Coverage, Demand, Dictionary, Fill, FillItem, Instruments, Relation, RelationsItem, Rows,
 };
@@ -110,11 +110,11 @@ macro_rules! declare_fill {
             /// Fill the requested rows for one open file.
             fn $method<S, N>(
                 &self,
-                file: &mut TypeScriptWalkFile<'_, S, S::Scratch, N, I>,
+                file: &mut TypeScriptWalkFile<'_, S, S::Projection, N, I>,
                 words: &mut Dictionary<I>,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
-            ) -> Fill where S: SyntaxOutboundPort<I>;
+            ) -> Fill where S: LazyFactsServicePort<I>;
         )*
     };
 }

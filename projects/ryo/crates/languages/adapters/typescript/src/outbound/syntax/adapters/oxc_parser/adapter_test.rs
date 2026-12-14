@@ -2,14 +2,14 @@
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
+use crate::domain::file_view::interface::LazyFactsServicePort;
 use crate::domain::file_view::types::{FlowFacts, SemanticFacts};
+use crate::domain::file_view::types::{FlowInput, FlowScope, ParserScratch, SyntaxSource};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_name;
 use crate::domain::syntax::types::{Dialect, PatternNode};
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::fixtures::contract::{check, elements_of};
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use crate::outbound::syntax::types::{FlowInput, FlowScope, SyntaxSource, WalkBuffers};
+use crate::outbound::syntax::fixtures::contract::{check, elements_of, read, request};
 use ryo_language::{
     Count, FileTree, Instruments, MeasurementCount, OutcomeName, PointName, TreeText as _,
     finished, writer,
@@ -149,15 +149,13 @@ fn subject(ask: Input) -> Value {
             let kind_count =
                 Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
             let mut file_writer = writer(&mut tree, kind_count);
-            let mut buffers = WalkBuffers::default();
-            let mut scratch = Default::default();
+            let mut scratch = ParserScratch::default();
             let source = "let dup = 1;\nlet dup = 2;\n";
-            let walked = adapter.read(
-                SyntaxSource(source.as_bytes()),
-                Dialect::TypeScript,
+            let walked = read(
+                &adapter,
                 &mut file_writer,
-                &mut buffers,
                 &mut scratch,
+                &request(source.as_bytes(), "sample.ts"),
             );
             if let Err(err) = walked {
                 return format!("walk failed unexpectedly: {err:?}");
@@ -172,7 +170,7 @@ fn subject(ask: Input) -> Value {
                 SyntaxSource(source.as_bytes()),
                 Dialect::TypeScript,
                 finalized,
-                &mut scratch,
+                &mut scratch.projection,
                 &mut semantics,
             );
             if semantics.diagnostics.is_empty() {
@@ -217,31 +215,32 @@ fn check_piggybacked_semantics() -> String {
     let adapter = recording_adapter(&log);
     let samples = [
         (
+            "sample.ts",
             Dialect::TypeScript,
             "let dup = 1;\nlet dup = 2;\nexport function f(x: number) { const y = { x }; return y.x; }\nexport { dup };\n",
         ),
         (
+            "sample.tsx",
             Dialect::Tsx,
             "class C { constructor(public readonly id: number = 1) {} }\nconst Comp = ({ label }: { label: string }) => { const label2 = label; return <div title={label2}>{label}</div>; };\n",
         ),
         (
+            "sample.js",
             Dialect::JavaScript,
             "function g(flag) { let v = 1; { let v = 2; if (flag) return v; } while (true) { break; } return v; }\n",
         ),
     ];
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
-    for (dialect, source) in samples {
+    for (path, dialect, source) in samples {
         let mut tree =
             ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
         let mut file_writer = writer(&mut tree, kind_count);
-        let mut buffers = WalkBuffers::default();
-        let mut scratch = Default::default();
-        if let Err(err) = adapter.read(
-            SyntaxSource(source.as_bytes()),
-            dialect,
+        let mut scratch = ParserScratch::default();
+        if let Err(err) = read(
+            &adapter,
             &mut file_writer,
-            &mut buffers,
             &mut scratch,
+            &request(source.as_bytes(), path),
         ) {
             return format!("walk failed unexpectedly for {dialect:?}: {err:?}");
         }
@@ -276,7 +275,7 @@ fn check_piggybacked_semantics() -> String {
             SyntaxSource(source.as_bytes()),
             dialect,
             finalized,
-            &mut scratch,
+            &mut scratch.projection,
             &mut standalone,
         );
         assert_eq!(
@@ -288,9 +287,9 @@ fn check_piggybacked_semantics() -> String {
         adapter.read_patterns(
             SyntaxSource(source.as_bytes()),
             finalized,
-            &buffers.decoded,
+            &scratch.walk.decoded,
             Some(&standalone),
-            &mut buffers.patterns,
+            &mut scratch.walk.patterns,
         );
         assert_eq!(
             log.completed(),
@@ -304,7 +303,7 @@ fn check_piggybacked_semantics() -> String {
             dialect,
             source,
             finalized,
-            &mut scratch,
+            &mut scratch.projection,
             &standalone,
         ) {
             return error;
@@ -320,11 +319,11 @@ fn check_flow_passes<S>(
     dialect: Dialect,
     source: &str,
     finalized: &FileTree<OxcPassLog>,
-    scratch: &mut S::Scratch,
+    scratch: &mut S::Projection,
     standalone: &SemanticFacts,
 ) -> Result<(), String>
 where
-    S: SyntaxOutboundPort<OxcPassLog>,
+    S: LazyFactsServicePort<OxcPassLog>,
 {
     let pass = PointName::from(
         "ryo_typescript::outbound::syntax::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter.read_flow",
@@ -431,17 +430,15 @@ fn flow_uses_its_own_source_reader() {
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
     let mut file_writer = writer(&mut tree, kind_count);
-    let mut scratch = Default::default();
+    let mut scratch = ParserScratch::default();
     let source = b"const n = 1;";
-    adapter
-        .read(
-            SyntaxSource(source),
-            Dialect::TypeScript,
-            &mut file_writer,
-            &mut WalkBuffers::default(),
-            &mut scratch,
-        )
-        .expect("parse valid TypeScript");
+    read(
+        &adapter,
+        &mut file_writer,
+        &mut scratch,
+        &request(source, "sample.ts"),
+    )
+    .expect("parse valid TypeScript");
     assert_eq!(log.completed(), Vec::<PointName>::new());
 
     adapter.read_flow(
@@ -451,7 +448,7 @@ fn flow_uses_its_own_source_reader() {
             scope: FlowScope::GraphOnly,
         },
         finished(&mut file_writer),
-        &mut scratch,
+        &mut scratch.projection,
         &mut FlowFacts::default(),
         None,
     );
@@ -459,7 +456,7 @@ fn flow_uses_its_own_source_reader() {
 }
 
 /// Bind the source reader and parser passes to the same recorder.
-fn recording_adapter(log: &OxcPassLog) -> impl SyntaxOutboundPort<OxcPassLog> {
+fn recording_adapter(log: &OxcPassLog) -> impl LazyFactsServicePort<OxcPassLog> {
     let reader = ryo_language::SourceTextService::owned(log.clone());
     super::factory::new(
         log.clone(),

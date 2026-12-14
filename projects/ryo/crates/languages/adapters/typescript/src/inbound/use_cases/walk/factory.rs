@@ -3,9 +3,9 @@
 use super::readers::fills::interface::FillsServicePort;
 use super::use_case::{EmbeddedReadersServicePort, WalkPorts, WalkProviderService};
 use crate::domain::fields::interface::FieldsServicePort;
+use crate::domain::file_view::interface::LazyFactsServicePort;
 use crate::outbound::embedded::interface::EmbeddedOutboundPort;
 use crate::outbound::notes::interface::NotesOutboundPort;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::Instruments;
 use ryo_language::walk::interface::{LanguageServicePort, WalkProviderServicePort};
 
@@ -14,11 +14,11 @@ pub(crate) fn new<S, E, H, N, I, L, F, R, K, T, M>(
     ports: WalkPorts<S, E, H, N, I, L, F, R, K, T, M>,
 ) -> impl WalkProviderServicePort<
     Instruments = I,
-    Scratch = super::use_case::TypeScriptScratch<S::Scratch>,
+    Scratch = super::use_case::TypeScriptScratch<S::Projection>,
 > + EmbeddedReadersServicePort
 where
     L: LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxOutboundPort<I> + 'static,
+    S: LazyFactsServicePort<I>,
     E: EmbeddedOutboundPort + 'static,
     H: EmbeddedOutboundPort + 'static,
     R: FillsServicePort<I>,

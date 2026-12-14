@@ -1,9 +1,9 @@
 //! Test fixtures for the `walk` use case: fake ports and silent instruments.
 
 use super::use_case::WalkPorts;
+use crate::domain::file_view::interface::LazyFactsServicePort;
 use crate::outbound::embedded::fixtures::fake::EmbeddedFake;
 use crate::outbound::embedded::interface::EmbeddedOutboundPort;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
 
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::outbound::notes::fixtures::fake::NotesFake;
@@ -49,10 +49,10 @@ pub(super) fn host_walk<S>(
     svelte: impl EmbeddedOutboundPort + 'static,
 ) -> impl ryo_language::walk::interface::WalkProviderServicePort<
     Instruments = WalkQuietInstruments,
-    Scratch = super::use_case::TypeScriptScratch<S::Scratch>,
+    Scratch = super::use_case::TypeScriptScratch<S::Projection>,
 >
 where
-    S: SyntaxOutboundPort<WalkQuietInstruments> + 'static,
+    S: LazyFactsServicePort<WalkQuietInstruments>,
 {
     let keys = ryo_language::KeysService;
     let indexes = crate::domain::model::factory::new(WalkQuietInstruments, keys);

@@ -1,8 +1,8 @@
 //! The compact flat projection arena while Oxc's typed visitor projects its nodes, with zero borrows on the parser allocator.
 
+use crate::domain::file_view::types::SiblingHandle;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::types::SiblingHandle;
 use oxc_allocator::Allocator;
 use oxc_span::Span;
 use ryo_language::{Count, FloatBits, NameText, Offset, Position, PropertyId};

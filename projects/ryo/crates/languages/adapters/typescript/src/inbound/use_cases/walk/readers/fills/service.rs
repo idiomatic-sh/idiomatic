@@ -1,6 +1,8 @@
 //! Dispatch each demand through the typed reader selected for this worker.
 
 use super::interface::{FillsServicePort, RelationReadersServicePort};
+use crate::domain::file_view::interface::LazyFactsServicePort;
+use crate::domain::file_view::types::{FlowInput, FlowScope, SyntaxSource};
 use crate::domain::file_view::types::{PassState, TokenOrdinal, TokenSpellings};
 use crate::domain::file_view::types::{TypeScriptFile, TypeScriptWalkFile};
 use crate::domain::nodes::types::Node;
@@ -8,8 +10,6 @@ use crate::domain::patterns::constants::REGEXP_CONSTRUCTOR;
 use crate::domain::syntax::service::{kind_bits, kind_of};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use crate::outbound::syntax::types::{FlowInput, FlowScope, SyntaxSource};
 use ryo_language::{
     AbsenceCause, ByteSlice, Coverage, Demand, Dictionary, FileTree, Fill, FillDispatch as _,
     Instruments, NameText, PointName, Position, Relation, RelationsItem, Rows, TreeRead as _,
@@ -140,9 +140,9 @@ fn has_pattern_carriers(
     has_regexp_constructor(tree, script, decoded)
 }
 
-impl<S, N, I: Instruments> TypeScriptWalkFile<'_, S, S::Scratch, N, I>
+impl<S, N, I: Instruments> TypeScriptWalkFile<'_, S, S::Projection, N, I>
 where
-    S: SyntaxOutboundPort<I>,
+    S: LazyFactsServicePort<I>,
 {
     /// Lazily populates `self.semantics_buf` via `with_cfg(false)` without building CFG or a second arena.
     fn ensure_semantics(&mut self) {
@@ -326,11 +326,11 @@ macro_rules! dispatch {
         $(
             fn $method<S, N>(
                 &self,
-                file: &mut TypeScriptWalkFile<'_, S, S::Scratch, N, I>,
+                file: &mut TypeScriptWalkFile<'_, S, S::Projection, N, I>,
                 words: &mut Dictionary<I>,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
-            ) -> Fill where S: SyntaxOutboundPort<I> {
+            ) -> Fill where S: LazyFactsServicePort<I> {
                 let start = self.instruments.enter(PointName::from(concat!(
                     module_path!(), stringify!(::), stringify!($method)
                 )));

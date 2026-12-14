@@ -1,7 +1,7 @@
 //! The types of the `file_view` concept: the language as the engine's walk names it, and the view of one walked file the fillers read.
 
 use crate::domain::model::types::ReadIndexes;
-use crate::domain::syntax::types::{Dialect, PatternNode};
+use crate::domain::syntax::types::{Dialect, Kind, PatternNode};
 use ryo_language::{
     ByteSlice, ByteSpan, ChildOrdinal, FileId, FileTree, FlowBlockFact, FlowEdgeFact,
     FlowMemberFact, FlowStepFact, Integer, NameText, Offset, Position,
@@ -260,4 +260,72 @@ pub(crate) struct OpenedTree<'f, I> {
     pub table: &'f FileTree<I>,
     /// Count recorded for the enclosing syntax operation.
     pub elements: ryo_language::Count,
+}
+
+/// The bytes of a typescript file, borrowed: what the port reads into a tree. The language reads typescript as UTF-8; bytes that are not are
+/// part of the file the parser could not read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SyntaxSource<'a>(pub &'a [u8]);
+
+/// Opaque handle stored in `WalkBuffers::sibling_pieces` while writing a node's children.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SiblingHandle(pub u32);
+
+/// Which control-flow facts a lazy `LazyFactsServicePort::read_flow` invocation materializes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum FlowScope {
+    /// Only basic blocks and CFG edges (`flow-block`, `flow-edge`): skips second AST projection
+    /// (`FlatArena`), `NodeId -> FileTree` position mapping, steps, and per-node membership.
+    #[default]
+    GraphOnly,
+    /// Only node-positioned steps and memberships (`flow-step`, `flow-member`), keeping already
+    /// populated blocks and edges intact.
+    NodesOnly,
+    /// Complete control-flow facts (`blocks`, `edges`, `steps`, and `members`).
+    Full,
+}
+
+/// Borrowed source input, dialect, and requested granularity for `LazyFactsServicePort::read_flow`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FlowInput<'a> {
+    /// Borrowed TypeScript/JavaScript source bytes.
+    pub text: SyntaxSource<'a>,
+    /// Dialect used to parse `text`.
+    pub dialect: Dialect,
+    /// Control-flow granularity to materialize.
+    pub scope: FlowScope,
+}
+
+/// Reusable scratch buffers carried from file to file across walks so repeated files do not reallocate per-file tables.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct WalkBuffers {
+    /// Lazily populated `oxc_semantic` binding facts and semantic early errors.
+    pub semantics: SemanticFacts,
+    /// Lazily populated control-flow facts.
+    pub flow: FlowFacts,
+    /// Lazily populated regular-expression carrier outcomes and synthetic pattern elements.
+    pub patterns: PatternFacts,
+    /// Decoded token spellings beside the numbered tree.
+    pub decoded: TokenSpellings,
+    /// Flat sibling piece-handle stack reused during numbered tree writing and projection sorting.
+    pub sibling_pieces: Vec<SiblingHandle>,
+    /// Open-node traversal stack reused across AST visits.
+    pub open_nodes: Vec<SiblingHandle>,
+    /// Flat sibling-kind stack reused during numbered tree writing.
+    pub sibling_kinds: Vec<Kind>,
+    /// Flat sibling-start stack reused during numbered tree writing.
+    pub sibling_starts: Vec<Offset>,
+    /// Flat sibling-end stack reused during numbered tree writing.
+    pub sibling_ends: Vec<Offset>,
+}
+
+/// Storage shared by a file's initial parse and its subsequent lazy passes.
+#[derive(Debug, Default)]
+pub(crate) struct ParserScratch<P> {
+    /// The host's script dialect for this read, when selected by the walk.
+    pub(crate) dialect: Option<Dialect>,
+    /// Syntax outputs and reusable sibling stacks.
+    pub(crate) walk: WalkBuffers,
+    /// Parser-specific storage also used for semantic analysis.
+    pub(crate) projection: P,
 }

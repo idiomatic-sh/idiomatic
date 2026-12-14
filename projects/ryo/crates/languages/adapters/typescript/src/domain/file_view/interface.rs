@@ -1,8 +1,13 @@
 //! Contract for reading a walked TypeScript file's numbered tree for relation fillers.
 
-use super::types::{OpenedTree, TypeScriptFile};
-use crate::domain::syntax::types::Kind;
+use super::types::{
+    FlowFacts, FlowInput, OpenedTree, ParserScratch, PatternFacts, SemanticFacts, SyntaxSource,
+    TokenSpellings, TypeScriptFile,
+};
+use crate::domain::syntax::types::{Dialect, Kind};
+use ryo_language::walk::interface::SyntaxOutboundPort;
 use ryo_language::{ByteSpan, Dictionary, NameText, NodeId, Position, Symbol};
+use ryo_language::{FileTree, SourceWords, WalkScratch};
 
 /// Helper reads over a walked `TypeScriptFile`.
 pub(crate) trait FileViewServicePort: Clone + Send + Sync + 'static {
@@ -56,4 +61,50 @@ pub(crate) trait FileViewServicePort: Clone + Send + Sync + 'static {
         words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::SyntaxErrorRow>,
     );
+}
+
+/// TypeScript analysis available on demand after the shared syntax reader finishes.
+pub(crate) trait LazyFactsServicePort<I: ryo_language::Instruments>:
+    SyntaxOutboundPort<I, Scratch = ParserScratch<Self::Projection>>
+{
+    /// Retained parser storage that subsequent passes can borrow.
+    type Projection: WalkScratch;
+
+    /// Lazily computes `oxc_semantic` binding facts and semantic early errors (`with_cfg(false)`,
+    /// `with_build_nodes(false)`) mapped onto `tree`'s positions, reusing `scratch`.
+    fn read_semantics(
+        &self,
+        text: SyntaxSource<'_>,
+        dialect: Dialect,
+        tree: &FileTree<I>,
+        scratch: &mut Self::Projection,
+        out: &mut SemanticFacts,
+    );
+
+    /// Lazily computes `oxc_semantic` control-flow graph facts (`with_cfg(true)`,
+    /// `with_build_nodes(true)`) at the granularity specified by `input.scope`, reusing `scratch`.
+    /// When `semantics_out` is `Some`, also populates binding facts and semantic early errors in
+    /// the same `oxc_semantic` pass.
+    fn read_flow(
+        &self,
+        input: FlowInput<'_>,
+        tree: &FileTree<I>,
+        scratch: &mut Self::Projection,
+        out: &mut FlowFacts,
+        semantics_out: Option<&mut SemanticFacts>,
+    );
+
+    /// Lazily parses regular-expression patterns from `tree` and `text`, assigning synthetic
+    /// pattern node positions in the high-bit namespace.
+    fn read_patterns(
+        &self,
+        text: SyntaxSource<'_>,
+        tree: &FileTree<I>,
+        decoded: &TokenSpellings,
+        semantics: Option<&SemanticFacts>,
+        out: &mut PatternFacts,
+    );
+
+    /// Declares identifier classification for source-word screening.
+    fn source_words(&self) -> SourceWords;
 }
