@@ -1,12 +1,13 @@
 //! The ends with comparison.
 use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem};
-use crate::compare::types::{BoundComparison, BoundPredicate};
+use crate::compare::types::{BoundBytes, BoundComparison, BoundPredicate};
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
 use instrumentation::Instruments as _;
 
 /// The scalar implementation registered for this function.
 pub(super) struct EndsWithItem<Owner>(pub(super) Owner);
 impl<Owner: OperationInstruments> FunctionsItem for EndsWithItem<Owner> {
+    const NAME: crate::compare::types::Function = crate::compare::types::Function::EndsWith;
     fn apply(
         &self,
         input: FunctionInput<'_>,
@@ -15,25 +16,13 @@ impl<Owner: OperationInstruments> FunctionsItem for EndsWithItem<Owner> {
         else {
             return Err(crate::operator_catalog::errors::OperatorFault::WrongBinding);
         };
-        self.0
-            .operation_observer()
-            .measure(concat!(module_path!(), "::bind").into(), || {
+        self.0.operation_observer().measure(
+            concat!(module_path!(), stringify!(::), stringify!(bind)).into(),
+            || {
                 Ok(FunctionResult::Bound(BoundComparison::from(
-                    BoundPredicate::Suffix(BoundSuffix(<&[u8]>::from(right).into())),
+                    BoundPredicate::Suffix(BoundBytes(<&[u8]>::from(right).into())),
                 )))
-            })
-    }
-}
-
-use crate::compare::interface::BoundPredicateServicePort;
-use crate::compare::types::BoundSuffix;
-use crate::compare::types::PredicateOutcome;
-impl BoundPredicateServicePort for BoundSuffix {
-    fn test(&self, text: ryo_symbols::TextBytes<'_>) -> PredicateOutcome {
-        if <&[u8]>::from(text).ends_with(&self.0) {
-            PredicateOutcome::Holds
-        } else {
-            PredicateOutcome::Fails
-        }
+            },
+        )
     }
 }

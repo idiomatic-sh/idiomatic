@@ -31,9 +31,7 @@ use super::collections::functions::{
     },
 };
 use super::types::{BoundComparison, BoundPredicate};
-use crate::compare::interface::{
-    BoundPredicateServicePort as _, Compare, ScalarDispatchServicePort, ScalarSelectionServicePort,
-};
+use crate::compare::interface::{Compare, ScalarDispatchServicePort, ScalarSelectionServicePort};
 use crate::compare::types::Function;
 use crate::compare::types::{LiteralText, PredicateOutcome};
 use crate::operator_catalog::errors::OperatorFault;
@@ -46,7 +44,7 @@ use ryo_symbols::TextBytes;
 pub struct FunctionItems;
 impl FunctionItems {
     /// Select the complete standard vocabulary.
-    #[must_use]
+    #[must_use = "the selector must be supplied to the scalar worker"]
     pub const fn all() -> Self {
         Self
     }
@@ -63,7 +61,13 @@ macro_rules! scalar_items {
         macro_rules! dispatch {
             ($owner:expr, $selected:expr, $input:expr) => {
                 match $selected {
-                    $(Function::$name => functions::$module::factory::new($owner).apply($input),)+
+                    $(Function::$name => {
+                        let item = functions::$module::factory::new($owner);
+                        if item.name() != $selected {
+                            return Err(OperatorFault::WrongBinding);
+                        }
+                        item.apply($input)
+                    },)+
                 }
             };
         }
@@ -549,18 +553,27 @@ impl<I: Instruments, Fns: ScalarSelectionServicePort> Compare for CompareService
 /// Compare one subject to the pre-bound literal without recompiling a pattern.
 #[must_use = "the verdict determines whether the row is retained"]
 pub fn holds(comparison: &BoundComparison, text: TextBytes<'_>) -> PredicateOutcome {
+    use super::types::{BoundFinite, BoundNumeric, BoundSuccessor, NaturalKey};
     let bytes = <&[u8]>::from(text);
     let answer = match comparison.as_ref() {
-        BoundPredicate::Prefix(right) => return right.test(text),
-        BoundPredicate::Suffix(right) => return right.test(text),
+        BoundPredicate::Prefix(right) => bytes.starts_with(&right.0),
+        BoundPredicate::Suffix(right) => bytes.ends_with(&right.0),
         BoundPredicate::Regex(regex) => regex.is_match(bytes),
         BoundPredicate::Globs(program) => {
             return crate::compare::concepts::glob_matching::service::holds(program, text);
         }
-        BoundPredicate::Natural(right) => return right.test(text),
-        BoundPredicate::Numeric(right) => return right.test(text),
-        BoundPredicate::Finite(right) => return right.test(text),
-        BoundPredicate::Successor(right) => return right.test(text),
+        BoundPredicate::Natural(right) => {
+            NaturalKey(&String::from_utf8_lossy(bytes)) < NaturalKey(right.as_ref())
+        }
+        BoundPredicate::Numeric(right) => {
+            matches!((BoundNumeric::from(text).0, right.0), (Some(left), Some(right)) if left >= right)
+        }
+        BoundPredicate::Finite(right) => {
+            matches!((BoundFinite::from(text).0, right.0), (Some(left), Some(right)) if left >= right)
+        }
+        BoundPredicate::Successor(right) => {
+            matches!((BoundSuccessor::from(text).0.and_then(|number| number.0.checked_add(1)), right.0), (Some(left), Some(next)) if left == next.0)
+        }
     };
     if answer {
         PredicateOutcome::Holds

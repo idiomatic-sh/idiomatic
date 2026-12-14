@@ -28,13 +28,12 @@ fn shape(arguments: &OrderArguments, shapes: &[&Shape]) -> Result<Shape, Operato
 }
 
 use super::types::{Key, SortBytes, SortText};
-use crate::compare::interface::NaturalOrderServicePort as _;
-use crate::compare::types::ScalarText;
+use crate::compare::types::NaturalKey;
 use std::cmp::Ordering;
 
 /// Compare the same character and decimal runs as a bound natural comparison.
 fn natural_cmp(left: &SortText, right: &SortText) -> Ordering {
-    ScalarText(&left.0).natural_cmp(ScalarText(&right.0))
+    NaturalKey(&left.0).cmp(&NaturalKey(&right.0))
 }
 
 /// Compare operands prepared for the same order column.

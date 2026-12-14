@@ -21,20 +21,22 @@ use instrumentation::Instruments as _;
 /// The scalar implementation registered for this function.
 pub(super) struct MatchesItem<Owner>(pub(super) Owner);
 impl<Owner: OperationInstruments> FunctionsItem for MatchesItem<Owner> {
+    const NAME: crate::compare::types::Function = crate::compare::types::Function::Matches;
     fn apply(&self, input: FunctionInput<'_>) -> Result<FunctionResult, OperatorFault> {
         let FunctionInput::Bind(super::super::interface::PredicateInput::Single(right)) = input
         else {
             return Err(OperatorFault::WrongBinding);
         };
-        self.0
-            .operation_observer()
-            .measure(concat!(module_path!(), "::bind").into(), || {
+        self.0.operation_observer().measure(
+            concat!(module_path!(), stringify!(::), stringify!(bind)).into(),
+            || {
                 bind(crate::compare::types::ScalarText(&String::from_utf8_lossy(
                     right.into(),
                 )))
                 .map(BoundPredicate::Regex)
                 .map(BoundComparison::from)
                 .map(FunctionResult::Bound)
-            })
+            },
+        )
     }
 }
