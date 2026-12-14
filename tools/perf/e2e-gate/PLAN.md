@@ -27,6 +27,16 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Native replay indexes for operators, plan and programs · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [c9180d7f3](https://github.com/idiomatic-sh/idiomatic/commit/c9180d7f3) on [#928](https://github.com/idiomatic-sh/idiomatic/pull/928). Registered all six operator replay modules through the benchmark suite index. Moved fixture builders, capture restoration and oracle helpers out of the three indexes into each package’s existing benchmark fixtures module. Production code, capture payloads, selectors and measurement names are unchanged. |
+| Review | Opus queried the support placement, plan visibility and benchmark coverage. TM exposed 27 calls outside the benchmark scan when a draft used integration test builders. Scaffolded the existing bench-fixtures role and documented its import in the domain guide. Corrected the misplaced comment. Each package’s performance target compiles and runs the moved helpers. |
+| Local | Strict all-feature benchmark Clippy passed for the three packages. Repeat scaffolding retained the six authored indexes and fixtures. The independent selectors exercised 165 component and 13 workflow operations. Every changed-answer audit passed across 152 operator, 228 plan and 32 program captures. Regenerating all six crate designs preserved all 280 files, including the edited constructors. |
+| Workspace | TM found 10,015 violations (108 net cleared since #928, 5,236 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 108 findings and added 0. Suppressions moved from 40 to 40. Cleared 102 non-module declarations and six missing index links. The plan fixtures own their lowering environment so the suites have no circular imports. |
+| Remote | [#928](https://github.com/idiomatic-sh/idiomatic/actions/runs/49347039502) passed the three initial jobs. Its Ryo job was running. Verify this head separately. |
+
 ### Bind Go name projection to the worker · 2026-12-14
 
 | Evidence | Result |
