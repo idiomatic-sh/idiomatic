@@ -641,7 +641,6 @@ impl LowerEnv for FullLowerEnv {
         DescriptionService,
         TermsService,
         ryo_plan::factory::QuerySessions<Off>,
-        Off,
     >;
     type Passes = PassesService<Off>;
     type Partition = PartitionService<Off>;
@@ -918,7 +917,6 @@ fn build_lower_service() -> LowerService<FullLowerEnv> {
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(Off),
-            Off,
         ),
         passes: PassesService::new(Off),
         partition: PartitionService::new(Off),

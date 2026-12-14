@@ -82,7 +82,6 @@ impl<I: Instruments> LowerEnv for ValidateLower<I> {
         DescriptionReader<DescriptionService, I>,
         VocabularyReader<I>,
         ryo_plan::factory::QuerySessions<I>,
-        I,
     >;
     type Passes = PassesService<I>;
     type Partition = PartitionService<I>;
@@ -158,7 +157,6 @@ where
             DescriptionReader::new(DescriptionService, kit.clone()),
             VocabularyReader::new(kit.clone()),
             ryo_plan::factory::QuerySessions(kit.clone()),
-            kit.clone(),
         ),
         passes: PassesService::new(kit.clone()),
         partition: PartitionService::new(kit.clone()),

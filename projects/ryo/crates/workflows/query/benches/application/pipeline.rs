@@ -478,7 +478,6 @@ impl LowerEnv for ReplayLowerEnv {
         DescriptionService,
         TermsService,
         ryo_plan::factory::QuerySessions<InnerOff>,
-        InnerOff,
     >;
     type Passes = PassesService<InnerOff>;
     type Partition = PartitionService<InnerOff>;
@@ -538,7 +537,6 @@ fn admit_replay_rules(
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(InnerOff),
-            InnerOff,
         ),
         passes: PassesService::new(InnerOff),
         partition: PartitionService::new(InnerOff),

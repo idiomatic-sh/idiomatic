@@ -72,7 +72,6 @@ impl LowerEnv for ReplayLoadLowerEnv {
         DescriptionService,
         TermsService,
         ryo_plan::factory::QuerySessions<InnerOff>,
-        InnerOff,
     >;
     type Passes = PassesService<InnerOff>;
     type Partition = PartitionService<InnerOff>;
@@ -327,7 +326,6 @@ pub(crate) fn real_loader() -> impl ryo_programs::Load {
                 DescriptionService,
                 TermsService,
                 ryo_plan::factory::QuerySessions(InnerOff),
-                InnerOff,
             ),
             passes: PassesService::new(InnerOff),
             partition: PartitionService::new(InnerOff),

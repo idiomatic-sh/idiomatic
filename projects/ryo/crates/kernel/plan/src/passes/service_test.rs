@@ -40,7 +40,6 @@ impl LowerEnv for NoopPassesEnv {
         DescriptionService,
         TermsService,
         crate::factory::QuerySessions<Off>,
-        Off,
     >;
     type Passes = NoopPasses;
     type Partition = PartitionService<Off>;
@@ -93,7 +92,6 @@ impl LowerEnv for InspectingEnv {
         DescriptionService,
         TermsService,
         crate::factory::QuerySessions<Off>,
-        Off,
     >;
     type Passes = InspectingPasses;
     type Partition = PartitionService<Off>;
@@ -207,7 +205,6 @@ emit j subject \"file\" key(\"span\");";
             DescriptionService,
             TermsService,
             crate::factory::QuerySessions(Off),
-            Off,
         ),
         passes: NoopPasses,
         partition: PartitionService::new(Off),
@@ -267,7 +264,6 @@ emit filtered subject \"file\" key(\"span\");";
             DescriptionService,
             TermsService,
             crate::factory::QuerySessions(Off),
-            Off,
         ),
         passes: InspectingPasses {
             inner: PassesService::new(log.clone()),

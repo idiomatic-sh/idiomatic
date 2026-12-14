@@ -72,7 +72,6 @@ impl LowerEnv for SpreadLowerEnv {
         DescriptionService,
         TermsService,
         ryo_plan::factory::QuerySessions<InnerOff>,
-        InnerOff,
     >;
     type Passes = PassesService<InnerOff>;
     type Partition = PartitionService<InnerOff>;
@@ -118,7 +117,6 @@ fn build_spread_lower() -> LowerService<SpreadLowerEnv> {
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(InnerOff),
-            InnerOff,
         ),
         passes: PassesService::new(InnerOff),
         partition: PartitionService::new(InnerOff),

@@ -139,7 +139,6 @@ impl LowerEnv for RealTestEnv {
         DescriptionService,
         TermsService,
         ryo_plan::factory::QuerySessions<Off>,
-        Off,
     >;
     type Passes = PassesService<Off>;
     type Partition = PartitionService<Off>;
@@ -203,7 +202,6 @@ impl CountingRealLoad {
                 DescriptionService,
                 TermsService,
                 ryo_plan::factory::QuerySessions(Off),
-                Off,
             ),
             passes: PassesService::new(Off),
             partition: PartitionService::new(Off),

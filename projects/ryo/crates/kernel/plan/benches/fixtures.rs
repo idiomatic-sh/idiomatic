@@ -109,7 +109,6 @@ where
         DescriptionService,
         TermsService,
         ryo_plan::factory::QuerySessions<I>,
-        I,
     >;
     type Passes = PassesService<I>;
     type Partition = PartitionService<I>;
@@ -139,7 +138,6 @@ where
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(kit.clone()),
-            kit.clone(),
         ),
         passes: PassesService::new(kit.clone()),
         partition: PartitionService::new(kit.clone()),

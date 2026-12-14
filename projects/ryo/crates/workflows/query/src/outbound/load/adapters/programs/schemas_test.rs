@@ -71,7 +71,6 @@ impl LowerEnv for SchemaTestEnv {
         DescriptionService,
         TermsService,
         ryo_plan::factory::QuerySessions<Off>,
-        Off,
     >;
     type Passes = PassesService<Off>;
     type Partition = PartitionService<Off>;
@@ -151,7 +150,6 @@ fn sample_programs() -> Programs {
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(Off),
-            Off,
         ),
         passes: PassesService::new(Off),
         partition: PartitionService::new(Off),

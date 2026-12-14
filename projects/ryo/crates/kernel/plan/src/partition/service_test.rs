@@ -47,7 +47,6 @@ impl LowerEnv for AlwaysFileLocalEnv {
         DescriptionService,
         TermsService,
         crate::factory::QuerySessions<Off>,
-        Off,
     >;
     type Passes = PassesService<Off>;
     type Partition = AlwaysFileLocal;
@@ -67,7 +66,6 @@ impl LowerEnv for RecordingPartitionEnv {
         DescriptionService,
         TermsService,
         crate::factory::QuerySessions<Off>,
-        Off,
     >;
     type Passes = PassesService<Off>;
     type Partition = PartitionService<TestEventLog>;
@@ -267,7 +265,6 @@ fn fixture_partition_is_carried() {
             DescriptionService,
             TermsService,
             crate::factory::QuerySessions(Off),
-            Off,
         ),
         passes: PassesService::new(Off),
         partition: AlwaysFileLocal,
@@ -309,7 +306,6 @@ fn cut_distinguishes_base_scope_and_records_partition_point() {
             DescriptionService,
             TermsService,
             crate::factory::QuerySessions(Off),
-            Off,
         ),
         passes: PassesService::new(Off),
         partition: PartitionService::new(log.clone()),
@@ -400,7 +396,6 @@ impl LowerEnv for ProvenanceEnv {
         DescriptionService,
         TermsService,
         crate::factory::QuerySessions<Off>,
-        Off,
     >;
     type Passes = PassesService<Off>;
     type Partition = ProvenanceCheck;
@@ -441,7 +436,6 @@ fn cut_provenance_inspects_bases_and_emits() {
             DescriptionService,
             TermsService,
             crate::factory::QuerySessions(Off),
-            Off,
         ),
         passes: PassesService::new(Off),
         partition: ProvenanceCheck,

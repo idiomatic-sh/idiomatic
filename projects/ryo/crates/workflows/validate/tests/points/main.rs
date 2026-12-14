@@ -166,7 +166,6 @@ impl LowerEnv for PointLowerEnv {
         DescriptionService,
         TermsService,
         ryo_plan::factory::QuerySessions<InnerOff>,
-        InnerOff,
     >;
     type Passes = PassesService<InnerOff>;
     type Partition = PartitionService<InnerOff>;
@@ -366,7 +365,6 @@ fn point_lower() -> LowerService<PointLowerEnv> {
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(InnerOff),
-            InnerOff,
         ),
         passes: PassesService::new(InnerOff),
         partition: PartitionService::new(InnerOff),

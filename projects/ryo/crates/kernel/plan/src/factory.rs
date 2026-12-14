@@ -9,28 +9,25 @@ use crate::typing::concepts::{
 use crate::typing::interface::{StatementTypingServicePort, TypingSessionsServicePort};
 use crate::typing::service::TypingService;
 use instrumentation::Instruments;
-
 use ryo_relations::Terms;
 use ryo_relations::catalog::interface::ResolveCatalog;
 use ryo_relations::description::interface::DescribeColumns;
 
 /// Bind catalog lookup, vocabulary checks, the selected statement sessions and the query recorder.
 #[must_use = "The typing service must be used to validate a query."]
-pub const fn new<C, D, T, S, I>(
+pub const fn new<C, D, T, S>(
     catalog: C,
     description: D,
     terms: T,
     sessions: S,
-    instruments: I,
-) -> TypingService<C, D, T, S, I>
+) -> TypingService<C, D, T, S>
 where
     C: ResolveCatalog + Send + Sync,
     D: DescribeColumns + Send + Sync,
     T: Terms + Send + Sync,
     S: TypingSessionsServicePort,
-    I: Instruments,
 {
-    TypingService::new(catalog, description, terms, sessions, instruments)
+    TypingService::new(catalog, description, terms, sessions)
 }
 
 /// Use the standard RyoQL statement checks with the supplied recorder.
@@ -38,8 +35,14 @@ where
 pub struct QuerySessions<I>(pub I);
 
 impl<I: Instruments> TypingSessionsServicePort for QuerySessions<I> {
+    type Instruments = I;
+
+    fn instruments(&self) -> &Self::Instruments {
+        &self.0
+    }
+
     fn session(&self) -> impl StatementTypingServicePort {
-        let instruments = &self.0;
+        let instruments = self.instruments();
         typing::factory::new(
             select(instruments),
             calls(instruments),

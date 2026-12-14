@@ -163,7 +163,6 @@ where
             DescriptionReader::new(DescriptionService, kit.clone()),
             VocabularyReader::new(kit.clone()),
             ryo_plan::factory::QuerySessions(kit.clone()),
-            kit.clone(),
         ),
         passes: PassesService::new(kit.clone()),
         partition: PartitionService::new(kit.clone()),
@@ -227,7 +226,6 @@ impl<K: Instruments> LowerEnv for SdkLowerEnv<K> {
         DescriptionReader<DescriptionService, K>,
         VocabularyReader<K>,
         ryo_plan::factory::QuerySessions<K>,
-        K,
     >;
     type Passes = PassesService<K>;
     type Partition = PartitionService<K>;

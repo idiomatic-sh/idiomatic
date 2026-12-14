@@ -305,7 +305,6 @@ impl LowerEnv for TestLowerEnv {
         DescriptionService,
         TermsService,
         ryo_plan::factory::QuerySessions<Recorder>,
-        Recorder,
     >;
     type Passes = PassesService<Recorder>;
     type Partition = PartitionService<Recorder>;
@@ -339,7 +338,6 @@ fn build_test_lower(rec: &Recorder) -> LowerService<TestLowerEnv> {
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(rec.clone()),
-            rec.clone(),
         ),
         passes: PassesService::new(rec.clone()),
         partition: PartitionService::new(rec.clone()),

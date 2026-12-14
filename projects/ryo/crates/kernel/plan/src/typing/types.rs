@@ -149,10 +149,6 @@ pub(crate) enum UniqueArgError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct FieldIndex(pub usize);
 
-/// Running count of typed steps (hosted declarations plus statements).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct TypedStepCount(pub usize);
-
 /// Named call argument slot spelling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SlotName(pub &'static str);
@@ -234,9 +230,37 @@ pub(crate) struct ClosedWordSet {
     pub words: Vec<NameText<'static>>,
 }
 
+/// Completed work and source attribution when a statement session refuses a query.
+#[derive(Debug)]
+pub struct TypingRefusal {
+    /// Hosted declarations and statements successfully typed before the fault.
+    pub steps: StepCount,
+    /// First failure with its source attribution.
+    pub fault: Box<LocatedFault>,
+}
+
+/// A checked query with its catalog, vocabulary and hosted declarations resolved.
+#[derive(Debug)]
+pub struct PreparedTyping<'a> {
+    /// Checked query supplied to the typing service.
+    pub(crate) query: &'a CheckedQuery,
+    /// Catalog relations referenced by the query.
+    pub(crate) catalog_steps: HashMap<RelationName, TypedStep>,
+    /// Closed vocabulary sets referenced by the resolved relations.
+    pub(crate) closed_words: HashMap<WordBlock, ClosedWordSet>,
+    /// Typed hosted declarations in input order.
+    pub(crate) hosted: Vec<TypedStep>,
+}
+
+impl AsRef<CheckedQuery> for PreparedTyping<'_> {
+    fn as_ref(&self) -> &CheckedQuery {
+        self.query
+    }
+}
+
 /// Mutable state for typing one [`CheckedQuery`].
 #[derive(Debug)]
-pub struct TypingState<'a> {
+pub(crate) struct TypingState<'a> {
     /// Checked query being typed.
     pub(crate) query: &'a CheckedQuery,
     /// Pre-resolved catalog relations referenced by `query`.
@@ -245,14 +269,6 @@ pub struct TypingState<'a> {
     pub(crate) closed_words: HashMap<WordBlock, ClosedWordSet>,
     /// Typed steps pushed so far (hosted declarations first, then query steps).
     pub(crate) steps: Vec<TypedStep>,
-    /// Historical typed step counter (hosted + statements).
-    pub(crate) step_count: TypedStepCount,
     /// Current statement span.
     pub(crate) span: QuerySpan,
-}
-
-impl AsRef<CheckedQuery> for TypingState<'_> {
-    fn as_ref(&self) -> &CheckedQuery {
-        self.query
-    }
 }

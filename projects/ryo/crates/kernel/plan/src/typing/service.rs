@@ -8,9 +8,10 @@ use crate::typing::concepts::select::interface::SelectServicePort;
 use crate::typing::errors::TypingError;
 use crate::typing::interface::{StatementTypingServicePort, Typing, TypingSessionsServicePort};
 use crate::typing::types::{
-    ClosedWordSet, LocatedFault, NativeEdges, TypedQuery, TypedStep, TypedStepCount, TypingState,
+    ClosedWordSet, LocatedFault, NativeEdges, PreparedTyping, TypedQuery, TypedStep, TypingRefusal,
+    TypingState,
 };
-use instrumentation::{Instruments, MeasurementCount};
+use instrumentation::{Instruments as _, MeasurementCount};
 use ryo_operators::{StepCount, StepScope};
 use ryo_relations::catalog::interface::ResolveCatalog;
 use ryo_relations::catalog::types::SourceLookup;
@@ -84,7 +85,7 @@ impl From<LocatedFault> for CheckError {
 
 /// Concrete [`Typing`] service backed by injected collaborators and `Instruments`.
 #[derive(Debug)]
-pub struct TypingService<C, D, T, S, I> {
+pub struct TypingService<C, D, T, S> {
     /// Built-in relation catalog.
     catalog: C,
     /// Column descriptions for vocabulary lookup.
@@ -93,38 +94,28 @@ pub struct TypingService<C, D, T, S, I> {
     terms: T,
     /// Bind statement checks for the current query.
     sessions: S,
-    /// Measuring adapter injected at construction.
-    instruments: I,
 }
 
-impl<C, D, T, S, I> TypingService<C, D, T, S, I>
+impl<C, D, T, S> TypingService<C, D, T, S>
 where
     C: ResolveCatalog,
     D: DescribeColumns,
     T: Terms,
     S: TypingSessionsServicePort,
-    I: Instruments,
 {
     /// Construct the typing service with its collaborators and measuring adapter.
     #[must_use = "Constructing TypingService has no effect unless the service is used."]
-    pub(crate) const fn new(
-        catalog: C,
-        description: D,
-        terms: T,
-        sessions: S,
-        instruments: I,
-    ) -> Self {
+    pub(crate) const fn new(catalog: C, description: D, terms: T, sessions: S) -> Self {
         Self {
             catalog,
             description,
             terms,
             sessions,
-            instruments,
         }
     }
 
     /// Resolve all catalog relations, hosted shapes, and closed vocabularies needed for `query`.
-    fn prepare_state<'q>(&self, query: &'q CheckedQuery) -> TypingState<'q> {
+    fn prepare_query<'q>(&self, query: &'q CheckedQuery) -> PreparedTyping<'q> {
         let mut steps = Vec::with_capacity(query.hosted.len() + query.linked.steps.len());
         for host in &query.hosted {
             let fields = host
@@ -148,14 +139,11 @@ where
         for name in referenced_relation_names(query) {
             self.record_catalog_step(name, &mut catalog_steps, &mut closed_words);
         }
-        let step_count = TypedStepCount(steps.len());
-        TypingState {
+        PreparedTyping {
             query,
             catalog_steps,
             closed_words,
-            steps,
-            step_count,
-            span: query.linked.emit.span,
+            hosted: steps,
         }
     }
 
@@ -230,13 +218,12 @@ impl<S: SelectServicePort, C: CallsServicePort, H: ChecksServicePort>
             checks,
         }
     }
-}
 
-impl<S: SelectServicePort, C: CallsServicePort, H: ChecksServicePort> StatementTypingServicePort
-    for StatementTypingService<S, C, H>
-{
     /// Run all typed checks in statement order and verify emit/observation columns.
-    fn run_typing(&self, state: &mut TypingState<'_>) -> Result<TypedQuery, Box<LocatedFault>> {
+    fn check_statements(
+        &self,
+        state: &mut TypingState<'_>,
+    ) -> Result<Vec<ColumnName>, Box<LocatedFault>> {
         let program = &state.query.linked;
         for let_step in &program.steps {
             let identity = step_identity(&let_step.name);
@@ -261,7 +248,6 @@ impl<S: SelectServicePort, C: CallsServicePort, H: ChecksServicePort> StatementT
             };
             let step = typed.map_err(|error| box_fault(origin.clone(), error))?;
             state.steps.push(step);
-            state.step_count.0 += 1;
             for contract in program
                 .fragment_contracts
                 .iter()
@@ -281,43 +267,61 @@ impl<S: SelectServicePort, C: CallsServicePort, H: ChecksServicePort> StatementT
             let _obs_step = find_step(state, &obs.step)
                 .map_err(|error| box_fault(obs.origin.clone(), error))?;
         }
-        let headings = self
-            .checks
+        self.checks
             .output_headings(
                 &emit_step.fields,
                 &program.emit.subject,
                 &program.emit.key,
                 state.span,
             )
-            .map_err(|error| box_fault(emit_origin, error))?;
-        Ok(TypedQuery {
-            steps: StepCount::from(u64::try_from(state.step_count.0).unwrap_or(u64::MAX)),
-            headings,
-        })
+            .map_err(|error| box_fault(emit_origin, error))
     }
 }
 
-impl<C, D, T, S, I> Typing for TypingService<C, D, T, S, I>
+impl<S: SelectServicePort, C: CallsServicePort, H: ChecksServicePort> StatementTypingServicePort
+    for StatementTypingService<S, C, H>
+{
+    fn run_typing(&self, prepared: PreparedTyping<'_>) -> Result<TypedQuery, TypingRefusal> {
+        let mut state = TypingState {
+            query: prepared.query,
+            catalog_steps: prepared.catalog_steps,
+            closed_words: prepared.closed_words,
+            steps: prepared.hosted,
+            span: prepared.query.linked.emit.span,
+        };
+        let result = self.check_statements(&mut state);
+        let steps = StepCount::from(u64::try_from(state.steps.len()).unwrap_or(u64::MAX));
+        match result {
+            Ok(headings) => Ok(TypedQuery { steps, headings }),
+            Err(fault) => Err(TypingRefusal { steps, fault }),
+        }
+    }
+}
+
+impl<C, D, T, S> Typing for TypingService<C, D, T, S>
 where
     C: ResolveCatalog + Send + Sync,
     D: DescribeColumns + Send + Sync,
     T: Terms + Send + Sync,
     S: TypingSessionsServicePort,
-    I: Instruments,
 {
     fn check(&self, query: &CheckedQuery) -> Result<TypedQuery, Box<LocatedFault>> {
-        let start = self.instruments.enter(PlanPoint::Typing.into());
-        let mut checker = self.prepare_state(query);
-        let result = self.sessions.session().run_typing(&mut checker);
-        let typed_steps = checker.step_count.0;
-        self.instruments.leave(
+        let instruments = self.sessions.instruments();
+        let start = instruments.enter(PlanPoint::Typing.into());
+        let prepared = self.prepare_query(query);
+        let result = self.sessions.session().run_typing(prepared);
+        let typed_steps = match &result {
+            Ok(typed) => typed.steps,
+            Err(refusal) => refusal.steps,
+        };
+        instruments.leave(
             start,
             &[MeasurementCount {
                 name: PlanCount::RowsIn.into(),
-                value: u64::try_from(typed_steps).unwrap_or(u64::MAX).into(),
+                value: u64::from(typed_steps).into(),
             }],
         );
-        result
+        result.map_err(|refusal| refusal.fault)
     }
 }
 

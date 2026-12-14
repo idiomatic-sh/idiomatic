@@ -486,6 +486,20 @@ impl<E: LowerEnv> Lower for LowerService<E> {
 }
 
 /// Build [`StepNodes`] from each binding's node identifiers in local-step order.
+///
+/// Two bindings can share a node in the merged plan.
+///
+/// ```rust
+/// use ryo_operators::{PlanNodeId, StepNumber};
+/// use ryo_plan::{BindingNumber, lower::service::{node, step_nodes}};
+///
+/// let first = BindingNumber(0.into());
+/// let second = BindingNumber(1.into());
+/// let shared = PlanNodeId::from(0);
+/// let nodes = step_nodes([(first, vec![shared]), (second, vec![shared])].into());
+/// let start = StepNumber::from(0_usize);
+/// assert_eq!(node(&nodes, first, start), node(&nodes, second, start));
+/// ```
 #[must_use = "StepNodes must be handed to the caller that resolves merged plan steps."]
 pub fn step_nodes(bindings: BTreeMap<BindingNumber, Vec<PlanNodeId>>) -> StepNodes {
     StepNodes::from(StepNodesData { bindings })

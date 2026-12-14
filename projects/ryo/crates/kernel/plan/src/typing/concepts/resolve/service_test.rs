@@ -9,7 +9,7 @@ use crate::typing::types::RelationLookupKey;
 fn typing_resolve_initializes_state_and_resolves_catalog_relation() {
     let checked = check_query(ALPHA_ROOT_QUERY);
     let state = typing_state(&checked);
-    assert_eq!(state.step_count.0, 0);
+    assert_eq!(state.steps.len(), 0);
     let step = resolve_relation_step(
         &state,
         RelationLookupKey("syntax-tree"),

@@ -670,7 +670,6 @@ impl LowerEnv for ParityLowerEnv {
         DescriptionService,
         TermsService,
         ryo_plan::factory::QuerySessions<Off>,
-        Off,
     >;
     type Passes = PassesService<Off>;
     type Partition = PartitionService<Off>;
@@ -704,7 +703,6 @@ fn lower_service(instruments: Off) -> LowerService<ParityLowerEnv> {
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(instruments),
-            instruments,
         ),
         passes: PassesService::new(Off),
         partition: PartitionService::new(Off),

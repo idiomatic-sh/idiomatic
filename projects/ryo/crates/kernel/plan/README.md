@@ -17,7 +17,6 @@ fn validate(query: &CheckedQuery) -> Result<TypedQuery, Box<LocatedFault>> {
         DescriptionService,
         TermsService,
         QuerySessions(Off),
-        Off,
     );
     checker.check(query)
 }

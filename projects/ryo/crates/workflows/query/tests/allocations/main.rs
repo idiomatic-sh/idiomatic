@@ -381,7 +381,6 @@ impl LowerEnv for AllocLowerEnv {
         DescriptionService,
         TermsService,
         ryo_plan::factory::QuerySessions<AllocOff>,
-        AllocOff,
     >;
     type Passes = PassesService<AllocOff>;
     type Partition = PartitionService<AllocOff>;
@@ -415,7 +414,6 @@ fn build_alloc_lower() -> LowerService<AllocLowerEnv> {
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(AllocOff),
-            AllocOff,
         ),
         passes: PassesService::new(AllocOff),
         partition: PartitionService::new(AllocOff),

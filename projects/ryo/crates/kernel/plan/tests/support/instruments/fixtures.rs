@@ -36,7 +36,6 @@ impl LowerEnv for PlanEnv {
         DescriptionService,
         TermsService,
         ryo_plan::factory::QuerySessions<EventLog>,
-        EventLog,
     >;
     type Passes = PassesService<EventLog>;
     type Partition = PartitionService<EventLog>;
@@ -96,7 +95,6 @@ pub(crate) fn plan_service(log: EventLog) -> LowerService<PlanEnv> {
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(log.clone()),
-            log.clone(),
         ),
         passes: PassesService::new(log.clone()),
         partition: PartitionService::new(log.clone()),

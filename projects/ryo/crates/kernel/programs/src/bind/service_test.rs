@@ -330,7 +330,6 @@ fn real_lower_for_test() -> ryo_plan::LowerService<TestEnv> {
             ryo_relations::DescriptionService,
             ryo_relations::TermsService,
             ryo_plan::factory::QuerySessions(Off),
-            Off,
         ),
         passes: ryo_plan::passes::service::PassesService::new(Off),
         partition: ryo_plan::partition::service::PartitionService::new(Off),

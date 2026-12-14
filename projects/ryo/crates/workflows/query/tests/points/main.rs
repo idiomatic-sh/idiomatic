@@ -513,7 +513,6 @@ impl LowerEnv for PointsLowerEnv {
         DescriptionService,
         TermsService,
         ryo_plan::factory::QuerySessions<InnerOff>,
-        InnerOff,
     >;
     type Passes = PassesService<InnerOff>;
     type Partition = PartitionService<InnerOff>;
@@ -578,7 +577,6 @@ fn admit_planned_rules(
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(InnerOff),
-            InnerOff,
         ),
         passes: PassesService::new(InnerOff),
         partition: PartitionService::new(InnerOff),

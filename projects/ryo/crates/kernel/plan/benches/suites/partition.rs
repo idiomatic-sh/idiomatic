@@ -73,7 +73,6 @@ fn unpack_partitions(inputs: &CorpusInputs, results: Vec<PartitionedRule>) -> Pl
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(Off),
-            Off,
         ),
         passes: PassesService::new(Off),
         partition: ReplayPartition {

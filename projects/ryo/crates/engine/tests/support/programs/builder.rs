@@ -58,7 +58,6 @@ where
         DescriptionService,
         TermsService,
         ryo_plan::factory::QuerySessions<I>,
-        I,
     >;
     type Passes = PassesService<Off>;
     type Partition = PartitionService<Off>;
@@ -108,7 +107,6 @@ where
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(instruments.clone()),
-            instruments.clone(),
         ),
         passes: PassesService::new(Off),
         partition: PartitionService::new(Off),

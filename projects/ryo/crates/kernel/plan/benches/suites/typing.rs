@@ -156,7 +156,6 @@ impl<I: Instruments> ReplayCase<I> for CheckTypingReplay {
             ryo_relations::DescriptionService,
             ryo_relations::TermsService,
             ryo_plan::factory::QuerySessions<I>,
-            I,
         >,
         Vec<CheckedQuery>,
     );
@@ -183,8 +182,7 @@ impl<I: Instruments> ReplayCase<I> for CheckTypingReplay {
             CatalogService,
             ryo_relations::DescriptionService,
             ryo_relations::TermsService,
-            ryo_plan::factory::QuerySessions(kit.clone()),
-            kit,
+            ryo_plan::factory::QuerySessions(kit),
         );
         Ok(Preparation {
             prepared: (service, queries),
@@ -226,7 +224,6 @@ pub(crate) struct TypedControl {
         ryo_relations::DescriptionService,
         ryo_relations::TermsService,
         ryo_plan::factory::QuerySessions<ryo_replay::ComponentKit>,
-        ryo_replay::ComponentKit,
     >,
     /// Front-checked outside measurement.
     query: CheckedQuery,
@@ -255,8 +252,7 @@ fn prepare_typed(
                 CatalogService,
                 ryo_relations::DescriptionService,
                 ryo_relations::TermsService,
-                ryo_plan::factory::QuerySessions(kit.clone()),
-                kit,
+                ryo_plan::factory::QuerySessions(kit),
             ),
             query,
         },

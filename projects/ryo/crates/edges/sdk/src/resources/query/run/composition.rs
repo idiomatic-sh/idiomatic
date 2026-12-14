@@ -1045,7 +1045,6 @@ impl<K: Instruments> RunComposer<K> {
                 DescriptionReader::new(DescriptionService, self.kit.clone()),
                 VocabularyReader::new(self.kit.clone()),
                 ryo_plan::factory::QuerySessions(self.kit.clone()),
-                self.kit.clone(),
             ),
             passes: PassesService::new(self.kit.clone()),
             partition: PartitionService::new(self.kit.clone()),
@@ -1655,7 +1654,6 @@ impl<K: Instruments> LowerEnv for SdkLowerEnv<K> {
         DescriptionReader<DescriptionService, K>,
         VocabularyReader<K>,
         ryo_plan::factory::QuerySessions<K>,
-        K,
     >;
     type Passes = PassesService<K>;
     type Partition = PartitionService<K>;

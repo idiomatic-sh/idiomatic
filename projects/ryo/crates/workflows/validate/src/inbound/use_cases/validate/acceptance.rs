@@ -128,7 +128,6 @@ impl LowerEnv for BddLowerEnv {
         DescriptionService,
         TermsService,
         ryo_plan::factory::QuerySessions<BddInstruments>,
-        BddInstruments,
     >;
     type Passes = PassesService<BddInstruments>;
     type Partition = PartitionService<BddInstruments>;
@@ -194,7 +193,6 @@ fn bdd_lower_service() -> LowerService<BddLowerEnv> {
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(BddInstruments),
-            BddInstruments,
         ),
         passes: PassesService::new(BddInstruments),
         partition: PartitionService::new(BddInstruments),

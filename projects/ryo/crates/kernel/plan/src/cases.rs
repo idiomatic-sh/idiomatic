@@ -7,7 +7,7 @@ use crate::lower::types::{
 };
 use crate::partition::service::PartitionService;
 use crate::passes::service::PassesService;
-use crate::typing::types::{ClosedWordSet, NativeEdges, TypedStep, TypedStepCount, TypingState};
+use crate::typing::types::{ClosedWordSet, NativeEdges, TypedStep, TypingState};
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo_operators::{
     CompareService, OperatorCall, OperatorCatalogService, RelationInput, RowsArguments,
@@ -47,7 +47,6 @@ impl LowerEnv for TestEnv {
         DescriptionService,
         TermsService,
         crate::factory::QuerySessions<Off>,
-        Off,
     >;
     type Passes = PassesService<Off>;
     type Partition = PartitionService<Off>;
@@ -67,7 +66,6 @@ impl LowerEnv for RecordingEnv {
         DescriptionService,
         TermsService,
         crate::factory::QuerySessions<TestEventLog>,
-        TestEventLog,
     >;
     type Passes = PassesService<TestEventLog>;
     type Partition = PartitionService<TestEventLog>;
@@ -201,7 +199,6 @@ pub(crate) fn lower_service() -> LowerService<TestEnv> {
             DescriptionService,
             TermsService,
             crate::factory::QuerySessions(Off),
-            Off,
         ),
         passes: PassesService::new(Off),
         partition: PartitionService::new(Off),
@@ -229,7 +226,6 @@ pub(crate) fn recording_lower_service(log: TestEventLog) -> LowerService<Recordi
             DescriptionService,
             TermsService,
             crate::factory::QuerySessions(log.clone()),
-            log.clone(),
         ),
         passes: PassesService::new(log.clone()),
         partition: PartitionService::new(log.clone()),
@@ -344,13 +340,11 @@ pub(crate) fn typing_state(query: &CheckedQuery) -> TypingState<'_> {
             },
         );
     }
-    let step_count = TypedStepCount(steps.len());
     TypingState {
         query,
         catalog_steps,
         closed_words,
         steps,
-        step_count,
         span: query.linked.emit.span,
     }
 }

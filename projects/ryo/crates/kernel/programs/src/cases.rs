@@ -77,7 +77,6 @@ impl ryo_plan::lower::service::LowerEnv for TestEnv {
         DescriptionService,
         TermsService,
         ryo_plan::factory::QuerySessions<Off>,
-        Off,
     >;
     type Passes = ryo_plan::passes::service::PassesService<Off>;
     type Partition = ryo_plan::partition::service::PartitionService<Off>;
@@ -324,7 +323,6 @@ impl Lower for MockLower {
                 DescriptionService,
                 TermsService,
                 ryo_plan::factory::QuerySessions(Off),
-                Off,
             ),
             passes: ryo_plan::passes::service::PassesService::new(Off),
             partition: ryo_plan::partition::service::PartitionService::new(Off),

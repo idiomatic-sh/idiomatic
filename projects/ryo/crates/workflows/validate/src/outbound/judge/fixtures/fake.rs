@@ -61,7 +61,6 @@ impl LowerEnv for ContractLowerEnv {
         DescriptionService,
         TermsService,
         ryo_plan::factory::QuerySessions<NoopInstruments>,
-        NoopInstruments,
     >;
     type Passes = PassesService<NoopInstruments>;
     type Partition = PartitionService<NoopInstruments>;
@@ -99,7 +98,6 @@ pub(crate) fn real_lower_service() -> LowerService<ContractLowerEnv> {
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(NoopInstruments),
-            NoopInstruments,
         ),
         passes: PassesService::new(NoopInstruments),
         partition: PartitionService::new(NoopInstruments),

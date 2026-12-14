@@ -48,7 +48,6 @@ impl LowerEnv for BenchLowerEnv {
         DescriptionService,
         TermsService,
         ryo_plan::factory::QuerySessions<Off>,
-        Off,
     >;
     type Passes = PassesService<Off>;
     type Partition = PartitionService<Off>;
@@ -96,7 +95,6 @@ pub(crate) fn build_lower() -> LowerService<BenchLowerEnv> {
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(Off),
-            Off,
         ),
         passes: PassesService::new(Off),
         partition: PartitionService::new(Off),

@@ -935,7 +935,6 @@ fn check_headings_spec_parity() -> RunVerdict {
                 DescriptionReader::new(DescriptionService, kit),
                 ryo_relations::terms::service::VocabularyReader::new(kit),
                 ryo_plan::factory::QuerySessions(kit),
-                kit,
             ),
             passes: PassesService::new(kit),
             partition: PartitionService::new(kit),

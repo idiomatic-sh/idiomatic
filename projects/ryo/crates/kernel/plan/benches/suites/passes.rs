@@ -106,7 +106,6 @@ pub(crate) fn capture_steps(inputs: &CorpusInputs) -> Result<CapturedSteps, Repl
             DescriptionService,
             TermsService,
             ryo_plan::factory::QuerySessions(Off),
-            Off,
         ),
         passes: CapturePasses {
             saved: Arc::clone(&saved_pack),
