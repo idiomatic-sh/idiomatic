@@ -1,5 +1,9 @@
 # Ryo architecture inventory
 
+## Visitor contract checkpoint
+
+The [walk handoff](language.md#runtime-requests-and-failures) added nine template findings to the placement baseline below, one per provider. The current total is **14,219** across 24 crates, including 7,607 in language providers. Suppressions remain at 52.
+
 ## Closed placement checkpoint
 
 The hosted TM 0.1.6 binary checked the same production sources at [#842](https://github.com/idiomatic-sh/idiomatic/pull/842) and [#845](https://github.com/idiomatic-sh/idiomatic/pull/845). The new rules added 1,263 diagnostics and removed 55. The total rose from 13,002 to **14,210**. A missing constructor can cause a file, declaration and contract finding. Count these as diagnostics rather than independent defects.

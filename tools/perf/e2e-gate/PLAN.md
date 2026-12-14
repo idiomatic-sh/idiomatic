@@ -6,6 +6,17 @@ Update the [Tastemaker feedback log](TASTEMAKER.md) when a batch exposes a tool 
 
 ## Enforcement checkpoint
 
+### Engine and provider ownership · 2026-12-14
+
+The [language design](specs/language.md#one-layout-for-different-languages) compares JSON, TOML, Python and Rust. The engine visitor owns demand and its request buffers. The provider implements language-specific reads. The [walk scaffold](specs/language.md#runtime-requests-and-failures) borrows the tree and forwards only the request and tree.
+
+| Evidence | Result |
+|---|---|
+| Local | Hosted TM 0.1.6 validated 385 definitions. A fresh provider scaffold rendered 101 files twice. Asymptote repository checks passed. The scan against the unchanged 24 crates added one template finding for each of the nine walk implementations. The new baseline is **14,219 findings and 52 suppressions**. |
+| Isolated Rust check | A compiled scaffold excerpt and stand-ins made four visits, three lazy reads and four resets per owner. An error in the reader and a separate error in the visitor both allowed reuse. Omitting either reset failed the next visit. Rust rejected an extra dependency field. Opus caught the missing state ownership, borrowed file view and independent failure paths. |
+| Published | The corrected root jobs for #844 and #845 passed. Checks for #843–845 were still running at 02:21 UTC. |
+| Remaining | Implement the shared interface, migrate all nine providers and prove the real engine requests the same lazy rows, findings and spans through production replays. The template checks the declared structure. Rust and behavioral tests must verify the actual handoff. |
+
 ### Closed provider layout · 2026-12-14
 
 The [nine-provider review](specs/language.md#provider-inventory) on #843 and the follow-up test and port assets cover 206 domain concepts, 196 items, 26 outbound ports, 34 adapter implementations and both inbound contracts. The inventory found 209 fixture manifests. All 604 distinct referenced files matched their declared hashes. Thirty of the 196 relation fixture directories had no manifest. Hash integrity and replay correctness are separate checks.
