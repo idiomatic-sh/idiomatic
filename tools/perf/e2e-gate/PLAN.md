@@ -27,6 +27,17 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Typed parser and dependency checks · 2026-12-14
+
+The [inventory](specs/inventory.md) lists every crate, rule and template. Production code remains at the previous checkpoint.
+
+| Evidence | Result |
+|---|---|
+| Local | TM 0.1.6 validated 385 definitions. [#847](https://github.com/idiomatic-sh/idiomatic/pull/847) added 401 findings for collaborators stored in operation data. The [parser proposal](specs/language.md#runtime-requests-and-failures) adds three findings per provider for the syntax adapter, shared checker and fake. The combined result is **14,647 findings and 52 suppressions** across 24 crates. Asymptote repository checks passed. |
+| Isolated Rust | The rendered walk factory and selected methods ran seven requests each with owned and borrowed models. The reader cases passed. The lifetime and missing reset controls failed as intended. Opus identified generic shadowing and asked about retained syntax state. The syntax contract retains no per-file state. Reader scratch is reset by the engine visitor. |
+| Remote | #846 and #847 were running at 02:49 UTC. The first #847 run rejected the PR title. The corrected title passed the local Asymptote pull-request check. |
+| Still open | The 101-file provider scaffold has no misplaced files. A fresh render under a Cargo workspace still exposes benchmark, wiring, shared test, vocabulary and fixture gaps. Correct those before migrating production providers. Test the actual implementation through the edge and the production replay runner. |
+
 ### Engine and provider ownership · 2026-12-14
 
 The [language design](specs/language.md#one-layout-for-different-languages) compares JSON, TOML, Python and Rust. The engine visitor owns demand and its request buffers. The provider implements language-specific reads. The [walk scaffold](specs/language.md#runtime-requests-and-failures) borrows the tree and forwards only the request and tree.
