@@ -8,7 +8,7 @@ specs = [
   { spec = "idiomatic.ryo/file-recognition@0.1.5", include = ["src/domain/language"], params = { lang = { param = "lang" } }, description = "Native path classification with the shared domain concept checks." },
   { spec = "idiomatic.ryo/provider-adapter@0.1.2", include = ["src/outbound/{port}/adapters/{implementation}"], count = { min = 0 }, description = "Discover each adapter and apply the same shared contract proof to every port." },
   { alias = "domain-concept", spec = "idiomatic.arch/concept@0.2.10", include = ["src/domain/{concept}"], exclude = ["src/domain/extras", "src/domain/language", "src/domain/nodes", "src/domain/relations", "src/domain/syntax", "src/domain/tokens"], count = { min = 0 }, params = { item-trait = ["relations=ryo_language::FillItem", "manifests=ryo_language::ManifestItem", "links=ryo_language::ManifestItem"], implements = [], contracts = [] }, description = "Every other domain concept of the language is a concept, with its nested parts and groups of cases: the five this spec places itself (the extras, the nodes, the relations, the syntax and the tokens) are left to it." },
-  { alias = "benchmark", spec = "idiomatic.ryo/benchmark@0.2.15", include = ["benchmarks"], count = { min = 1 }, params = { lang = { param = "lang" } }, description = "Comparative lint benchmarks, when this language has begun its rollout; the shared harness audits completeness." },
+  { alias = "benchmark", spec = "idiomatic.ryo/benchmark@0.2.16", include = ["benchmarks"], count = { min = 1 }, params = { lang = { param = "lang" } }, description = "Comparative lint benchmarks, when this language has begun its rollout; the shared harness audits completeness." },
   { alias = "walk-contract", spec = "idiomatic.ryo/contract@0.8.17", include = ["src/inbound/use_cases/walk"], params = { lang = { param = "lang" }, trait = "ryo_language::walk::interface::WalkUseCase" }, description = "The provider implements `WalkUseCase` for file visits and lazy syntax facts." },
   { alias = "project-contract", spec = "idiomatic.ryo/contract@0.8.17", include = ["src/inbound/use_cases/project"], params = { lang = { param = "lang" }, trait = "ryo_language::project::interface::ProjectUseCase" }, description = "The provider implements `ProjectUseCase` for manifest resolution and project relations." },
 ]
@@ -2750,18 +2750,28 @@ use ryo_language::{
     FileTreeFactory, FileTrees as _, Instruments, LanguageBuild, LanguageName, LanguageNaming,
     LanguageRegistration, MeasurementCount, NoteRequest, NumberedConsumer, NumberedFile,
     NumberedWalk, OutcomeName, PointName, ProjectEngine, RegistrationServicePort, Relation,
-    SourcePath, Symbols, TableFill, TypedReader, VisitRequest, WalkEngine, WalkError,
+    SourcePath, SymbolTable, SymbolTableService, Symbols, TableFill, TypedReader, VisitRequest, WalkEngine, WalkError,
     WalkFactoryServicePort, WalkRequest, WordRequest,
 };
 
+/// Item count of the smaller generated input.
 const SIZE: usize = 2_500;
+/// Exclusive time ratio for a fourfold increase in input size.
 const GROWTH_LIMIT: u32 = 5;
+/// Number of reads used to select the fastest sample.
 const ROUNDS: usize = 5;
+/// Cargo flag distinguishing timing from test mode.
 const BENCH_FLAG: &str = "--bench";
+/// Path recognized by the provider for generated input.
 const GENERATED_PATH: &str = "generated.demo";
+/// Independently pinned set of supported non-tree relations.
 const EXPECTED_RELATIONS: &[Relation] = &[Relation::Function];
+/// Divan identity retained for this corpus workload.
+const CORPUS_NAME: &str = "pinned_sources";
+/// Names of pinned samples that must be empty.
 const EMPTY_SAMPLES: &[&str] = &[];
 
+/// Record no instrumentation events while timing.
 #[derive(Clone, Copy)]
 struct QuietKit;
 
@@ -2789,7 +2799,9 @@ impl TableFill for BenchSink {
 
 /// One consumer per workload, with a concrete fact source borrowed for each file.
 struct BenchVisit {
+    /// Full-column requests prepared before timing.
     demands: Vec<(Relation, Demand)>,
+    /// Column buffers reused across fills.
     sink: BenchSink,
 }
 
@@ -2843,19 +2855,31 @@ fn demands(catalog: &impl Catalog, walk: &impl WalkEngine) -> Vec<(Relation, Dem
     reads
 }
 
+/// Read files and measure growth on one bound worker.
 trait BenchmarkServicePort {
+    /// Read a file and request the selected facts.
     fn read(&mut self, path: &str, text: &str) -> Result<(), WalkError>;
+    /// Return the fastest generated read.
     fn timed(&mut self, text: &str) -> Duration;
 }
 
+/// Typed worker and reusable state for one workload.
 struct BenchmarkService<R> {
+    /// Reader opened before timing.
     reader: R,
+    /// Reusable file tree.
     tree: FileTree<QuietKit>,
+    /// Per-worker symbol storage.
     symbols: Symbols,
+    /// Demands and column storage for the workload.
     consumer: BenchVisit,
 }
 
-impl<R: TypedReader<Instruments = QuietKit>> BenchmarkService<R> {
+impl<R> BenchmarkService<R>
+where
+    R: TypedReader<Instruments = QuietKit>,
+{
+    /// Bind one worker to its reusable buffers.
     fn new(reader: R, tree: FileTree<QuietKit>, symbols: Symbols, consumer: BenchVisit) -> Self {
         Self {
             reader,
@@ -2866,7 +2890,10 @@ impl<R: TypedReader<Instruments = QuietKit>> BenchmarkService<R> {
     }
 }
 
-impl<R: TypedReader<Instruments = QuietKit>> BenchmarkServicePort for BenchmarkService<R> {
+impl<R> BenchmarkServicePort for BenchmarkService<R>
+where
+    R: TypedReader<Instruments = QuietKit>,
+{
     fn read(&mut self, path: &str, text: &str) -> Result<(), WalkError> {
         let visit = VisitRequest {
             request: WalkRequest {
@@ -2886,38 +2913,57 @@ impl<R: TypedReader<Instruments = QuietKit>> BenchmarkServicePort for BenchmarkS
     }
 
     fn timed(&mut self, text: &str) -> Duration {
-        (0..ROUNDS)
-            .map(|_| {
-                let sample = ryo_replay::sample(|| self.read(GENERATED_PATH, text));
-                assert_eq!(sample.output, Ok(()), "generated input must be readable");
-                sample.elapsed.wall
-            })
-            .min()
-            .unwrap_or_default()
+        core::iter::repeat_with(|| {
+            let sample = ryo_replay::sample(|| self.read(GENERATED_PATH, text));
+            assert_eq!(sample.output, Ok(()), "generated input must be readable");
+            sample.elapsed.wall
+        })
+        .take(ROUNDS)
+        .min()
+        .unwrap_or_default()
     }
 }
 
+/// Measurements selected by the benchmark entry points.
 enum Workload<'a, 'b> {
+    /// Check scaling on generated sources.
     Growth,
+    /// Time the supplied sources with Divan.
     Replay(divan::Bencher<'a, 'b>, Vec<(String, String)>),
 }
 
 /// The benchmark edge selects the catalog and allocates the buffers once.
 struct BenchInputs<'a, 'b> {
+    /// Work selected before registration.
     workload: Workload<'a, 'b>,
+    /// Catalog used to prepare demands.
     catalog: CatalogService,
+    /// Reusable file tree.
     tree: FileTree<QuietKit>,
+    /// Per-worker symbol storage.
     symbols: Symbols,
+    /// Column buffers reused across fills.
     sink: BenchSink,
 }
 
-struct BenchRegistration<'a, 'b>(Option<BenchInputs<'a, 'b>>);
+/// Bind the selected symbol policy and consume the workload exactly once.
+struct BenchRegistration<'a, 'b, S>(Option<BenchInputs<'a, 'b>>, S);
+/// The workload and the concrete numbered walk supplied by the provider.
 struct PendingBench<'a, 'b, W>(Option<BenchInputs<'a, 'b>>, W);
 
-impl<'a, 'b> LanguageRegistration<QuietKit> for BenchRegistration<'a, 'b> {
+impl<'a, 'b, S> LanguageRegistration<QuietKit> for BenchRegistration<'a, 'b, S>
+where
+    S: SymbolTable + Clone + Send + Sync + 'static,
+{
+    type Table = S;
+
+    fn symbol_table(&self) -> Self::Table {
+        self.1.clone()
+    }
+
     type Registered = Option<()>;
     type Pending<'r, F, P, D>
-        = PendingBench<'a, 'b, NumberedWalk<F, QuietKit, D>>
+        = PendingBench<'a, 'b, NumberedWalk<F, QuietKit, D, S>>
     where
         Self: 'r,
         F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = QuietKit>>,
@@ -2925,24 +2971,26 @@ impl<'a, 'b> LanguageRegistration<QuietKit> for BenchRegistration<'a, 'b> {
         P: ProjectEngine + 'static;
 }
 
-type RegistrationInputs<'r, 'a, 'b, W, P> = (
-    &'r mut BenchRegistration<'a, 'b>,
+/// Inputs supplied by the language registration contract.
+type RegistrationInputs<'r, 'a, 'b, W, P, S> = (
+    &'r mut BenchRegistration<'a, 'b, S>,
     LanguageName,
     LanguageBuild,
     W,
     P,
 );
 
-impl<'a, 'b, W, P> From<RegistrationInputs<'_, 'a, 'b, W, P>> for PendingBench<'a, 'b, W> {
-    fn from((registrar, _, _, walk, _): RegistrationInputs<'_, 'a, 'b, W, P>) -> Self {
+impl<'a, 'b, W, P, S> From<RegistrationInputs<'_, 'a, 'b, W, P, S>> for PendingBench<'a, 'b, W> {
+    fn from((registrar, _, _, walk, _): RegistrationInputs<'_, 'a, 'b, W, P, S>) -> Self {
         Self(registrar.0.take(), walk)
     }
 }
 
-impl<F, D> RegistrationServicePort for PendingBench<'_, '_, NumberedWalk<F, QuietKit, D>>
+impl<F, D, S> RegistrationServicePort for PendingBench<'_, '_, NumberedWalk<F, QuietKit, D, S>>
 where
     F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = QuietKit>>,
     D: Dictionaries<Instruments = QuietKit>,
+    S: SymbolTable + Send + Sync + 'static,
 {
     type Registered = Option<()>;
 
@@ -2976,6 +3024,7 @@ where
     }
 }
 
+/// Choose the worker dependencies and run one workload.
 fn link_provider(workload: Workload<'_, '_>) {
     let kit = QuietKit;
     let files = ryo_language::author::concepts::files::factory::new(kit);
@@ -2986,7 +3035,7 @@ fn link_provider(workload: Workload<'_, '_>) {
         tree: FileTreeFactory::new(kit).empty(),
         symbols: Symbols::default(),
         sink: BenchSink(Vec::new()),
-    }));
+    }), SymbolTableService);
     let linked = ryo_demo::factory::new(kit, files, dictionaries, &mut registrar);
     assert!(
         matches!(linked, Ok(Some(()))),
@@ -2995,40 +3044,47 @@ fn link_provider(workload: Workload<'_, '_>) {
     assert!(registrar.0.is_none(), "provider must register the workload");
 }
 
+/// Build a representative source with the requested number of items.
 fn generated(count: usize) -> String {
-    let text: String = (0..count).map(|i| format!("def f{i}(): pass\n")).collect();
+    let text = "pass\n".repeat(count);
     assert!(!text.is_empty(), "generated workload must contain source");
     text
 }
 
+/// Compare the two generated sizes on one worker.
 fn complexity() {
     link_provider(Workload::Growth);
 }
 
+/// Read all supported relations at both generated sizes.
 #[divan::bench(args = [SIZE, 4 * SIZE])]
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, count: usize) {
     let inputs = vec![(GENERATED_PATH.to_owned(), generated(count))];
     link_provider(Workload::Replay(bencher, inputs));
 }
 
+/// Load the pinned samples outside the timing loop.
 fn pinned_inputs() -> std::io::Result<Vec<(String, String)>> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/allocation");
-    std::fs::read_dir(root)?
+    let mut inputs = std::fs::read_dir(root)?
         .map(|entry| {
             let entry = entry?;
-            let path = entry.file_name().into_string().map_err(|_| {
+            let path = entry.file_name().into_string().map_err(|name| {
                 std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
-                    "expected UTF-8 sample name",
+                    format!("expected UTF-8 sample name, found {}", name.to_string_lossy()),
                 )
             })?;
             let text = std::fs::read_to_string(entry.path())?;
             Ok((path, text))
         })
-        .collect()
+        .collect::<std::io::Result<Vec<_>>>()?;
+    inputs.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    Ok(inputs)
 }
 
-#[divan::bench]
+/// Read every pinned sample with one worker.
+#[divan::bench(name = CORPUS_NAME)]
 fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
     let loaded = pinned_inputs();
     assert!(
@@ -3036,7 +3092,7 @@ fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
         "read pinned samples: {:?}",
         loaded.as_ref().err()
     );
-    let Ok(mut inputs) = loaded else { return };
+    let Ok(inputs) = loaded else { return };
     assert!(
         inputs.iter().any(|(_, text)| !text.is_empty()),
         "supply at least one nonempty pinned allocation sample"
@@ -3047,10 +3103,10 @@ fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
     for path in EMPTY_SAMPLES {
         assert!(inputs.iter().any(|(name, _)| name == path), "missing empty sample {path}");
     }
-    inputs.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     link_provider(Workload::Replay(bencher, inputs));
 }
 
+/// Run the scaling check only when Divan is timing workloads.
 fn main() {
     if std::env::args().any(|argument| argument == BENCH_FLAG) {
         complexity();
@@ -4950,18 +5006,28 @@ use ryo_language::{
     FileTreeFactory, FileTrees as _, Instruments, LanguageBuild, LanguageName, LanguageNaming,
     LanguageRegistration, MeasurementCount, NoteRequest, NumberedConsumer, NumberedFile,
     NumberedWalk, OutcomeName, PointName, ProjectEngine, RegistrationServicePort, Relation,
-    SourcePath, Symbols, TableFill, TypedReader, VisitRequest, WalkEngine, WalkError,
+    SourcePath, SymbolTable, SymbolTableService, Symbols, TableFill, TypedReader, VisitRequest, WalkEngine, WalkError,
     WalkFactoryServicePort, WalkRequest, WordRequest,
 };
 
+/// Item count of the smaller generated input.
 const SIZE: usize = 2_500;
+/// Exclusive time ratio for a fourfold increase in input size.
 const GROWTH_LIMIT: u32 = 5;
+/// Number of reads used to select the fastest sample.
 const ROUNDS: usize = 5;
+/// Cargo flag distinguishing timing from test mode.
 const BENCH_FLAG: &str = "--bench";
+/// Path recognized by the provider for generated input.
 const GENERATED_PATH: &str = "generated.demo";
+/// Independently pinned set of supported non-tree relations.
 const EXPECTED_RELATIONS: &[Relation] = &[Relation::Function];
+/// Divan identity retained for this corpus workload.
+const CORPUS_NAME: &str = "pinned_sources";
+/// Names of pinned samples that must be empty.
 const EMPTY_SAMPLES: &[&str] = &[];
 
+/// Record no instrumentation events while timing.
 #[derive(Clone, Copy)]
 struct QuietKit;
 
@@ -4989,7 +5055,9 @@ impl TableFill for BenchSink {
 
 /// One consumer per workload, with a concrete fact source borrowed for each file.
 struct BenchVisit {
+    /// Full-column requests prepared before timing.
     demands: Vec<(Relation, Demand)>,
+    /// Column buffers reused across fills.
     sink: BenchSink,
 }
 
@@ -5043,19 +5111,31 @@ fn demands(catalog: &impl Catalog, walk: &impl WalkEngine) -> Vec<(Relation, Dem
     reads
 }
 
+/// Read files and measure growth on one bound worker.
 trait BenchmarkServicePort {
+    /// Read a file and request the selected facts.
     fn read(&mut self, path: &str, text: &str) -> Result<(), WalkError>;
+    /// Return the fastest generated read.
     fn timed(&mut self, text: &str) -> Duration;
 }
 
+/// Typed worker and reusable state for one workload.
 struct BenchmarkService<R> {
+    /// Reader opened before timing.
     reader: R,
+    /// Reusable file tree.
     tree: FileTree<QuietKit>,
+    /// Per-worker symbol storage.
     symbols: Symbols,
+    /// Demands and column storage for the workload.
     consumer: BenchVisit,
 }
 
-impl<R: TypedReader<Instruments = QuietKit>> BenchmarkService<R> {
+impl<R> BenchmarkService<R>
+where
+    R: TypedReader<Instruments = QuietKit>,
+{
+    /// Bind one worker to its reusable buffers.
     fn new(reader: R, tree: FileTree<QuietKit>, symbols: Symbols, consumer: BenchVisit) -> Self {
         Self {
             reader,
@@ -5066,7 +5146,10 @@ impl<R: TypedReader<Instruments = QuietKit>> BenchmarkService<R> {
     }
 }
 
-impl<R: TypedReader<Instruments = QuietKit>> BenchmarkServicePort for BenchmarkService<R> {
+impl<R> BenchmarkServicePort for BenchmarkService<R>
+where
+    R: TypedReader<Instruments = QuietKit>,
+{
     fn read(&mut self, path: &str, text: &str) -> Result<(), WalkError> {
         let visit = VisitRequest {
             request: WalkRequest {
@@ -5086,38 +5169,57 @@ impl<R: TypedReader<Instruments = QuietKit>> BenchmarkServicePort for BenchmarkS
     }
 
     fn timed(&mut self, text: &str) -> Duration {
-        (0..ROUNDS)
-            .map(|_| {
-                let sample = ryo_replay::sample(|| self.read(GENERATED_PATH, text));
-                assert_eq!(sample.output, Ok(()), "generated input must be readable");
-                sample.elapsed.wall
-            })
-            .min()
-            .unwrap_or_default()
+        core::iter::repeat_with(|| {
+            let sample = ryo_replay::sample(|| self.read(GENERATED_PATH, text));
+            assert_eq!(sample.output, Ok(()), "generated input must be readable");
+            sample.elapsed.wall
+        })
+        .take(ROUNDS)
+        .min()
+        .unwrap_or_default()
     }
 }
 
+/// Measurements selected by the benchmark entry points.
 enum Workload<'a, 'b> {
+    /// Check scaling on generated sources.
     Growth,
+    /// Time the supplied sources with Divan.
     Replay(divan::Bencher<'a, 'b>, Vec<(String, String)>),
 }
 
 /// The benchmark edge selects the catalog and allocates the buffers once.
 struct BenchInputs<'a, 'b> {
+    /// Work selected before registration.
     workload: Workload<'a, 'b>,
+    /// Catalog used to prepare demands.
     catalog: CatalogService,
+    /// Reusable file tree.
     tree: FileTree<QuietKit>,
+    /// Per-worker symbol storage.
     symbols: Symbols,
+    /// Column buffers reused across fills.
     sink: BenchSink,
 }
 
-struct BenchRegistration<'a, 'b>(Option<BenchInputs<'a, 'b>>);
+/// Bind the selected symbol policy and consume the workload exactly once.
+struct BenchRegistration<'a, 'b, S>(Option<BenchInputs<'a, 'b>>, S);
+/// The workload and the concrete numbered walk supplied by the provider.
 struct PendingBench<'a, 'b, W>(Option<BenchInputs<'a, 'b>>, W);
 
-impl<'a, 'b> LanguageRegistration<QuietKit> for BenchRegistration<'a, 'b> {
+impl<'a, 'b, S> LanguageRegistration<QuietKit> for BenchRegistration<'a, 'b, S>
+where
+    S: SymbolTable + Clone + Send + Sync + 'static,
+{
+    type Table = S;
+
+    fn symbol_table(&self) -> Self::Table {
+        self.1.clone()
+    }
+
     type Registered = Option<()>;
     type Pending<'r, F, P, D>
-        = PendingBench<'a, 'b, NumberedWalk<F, QuietKit, D>>
+        = PendingBench<'a, 'b, NumberedWalk<F, QuietKit, D, S>>
     where
         Self: 'r,
         F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = QuietKit>>,
@@ -5125,24 +5227,26 @@ impl<'a, 'b> LanguageRegistration<QuietKit> for BenchRegistration<'a, 'b> {
         P: ProjectEngine + 'static;
 }
 
-type RegistrationInputs<'r, 'a, 'b, W, P> = (
-    &'r mut BenchRegistration<'a, 'b>,
+/// Inputs supplied by the language registration contract.
+type RegistrationInputs<'r, 'a, 'b, W, P, S> = (
+    &'r mut BenchRegistration<'a, 'b, S>,
     LanguageName,
     LanguageBuild,
     W,
     P,
 );
 
-impl<'a, 'b, W, P> From<RegistrationInputs<'_, 'a, 'b, W, P>> for PendingBench<'a, 'b, W> {
-    fn from((registrar, _, _, walk, _): RegistrationInputs<'_, 'a, 'b, W, P>) -> Self {
+impl<'a, 'b, W, P, S> From<RegistrationInputs<'_, 'a, 'b, W, P, S>> for PendingBench<'a, 'b, W> {
+    fn from((registrar, _, _, walk, _): RegistrationInputs<'_, 'a, 'b, W, P, S>) -> Self {
         Self(registrar.0.take(), walk)
     }
 }
 
-impl<F, D> RegistrationServicePort for PendingBench<'_, '_, NumberedWalk<F, QuietKit, D>>
+impl<F, D, S> RegistrationServicePort for PendingBench<'_, '_, NumberedWalk<F, QuietKit, D, S>>
 where
     F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = QuietKit>>,
     D: Dictionaries<Instruments = QuietKit>,
+    S: SymbolTable + Send + Sync + 'static,
 {
     type Registered = Option<()>;
 
@@ -5176,6 +5280,7 @@ where
     }
 }
 
+/// Choose the worker dependencies and run one workload.
 fn link_provider(workload: Workload<'_, '_>) {
     let kit = QuietKit;
     let files = ryo_language::author::concepts::files::factory::new(kit);
@@ -5186,7 +5291,7 @@ fn link_provider(workload: Workload<'_, '_>) {
         tree: FileTreeFactory::new(kit).empty(),
         symbols: Symbols::default(),
         sink: BenchSink(Vec::new()),
-    }));
+    }), SymbolTableService);
     let linked = ryo_demo::factory::new(kit, files, dictionaries, &mut registrar);
     assert!(
         matches!(linked, Ok(Some(()))),
@@ -5195,40 +5300,47 @@ fn link_provider(workload: Workload<'_, '_>) {
     assert!(registrar.0.is_none(), "provider must register the workload");
 }
 
+/// Build a representative source with the requested number of items.
 fn generated(count: usize) -> String {
-    let text: String = (0..count).map(|i| format!("def f{i}(): pass\n")).collect();
+    let text = "pass\n".repeat(count);
     assert!(!text.is_empty(), "generated workload must contain source");
     text
 }
 
+/// Compare the two generated sizes on one worker.
 fn complexity() {
     link_provider(Workload::Growth);
 }
 
+/// Read all supported relations at both generated sizes.
 #[divan::bench(args = [SIZE, 4 * SIZE])]
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, count: usize) {
     let inputs = vec![(GENERATED_PATH.to_owned(), generated(count))];
     link_provider(Workload::Replay(bencher, inputs));
 }
 
+/// Load the pinned samples outside the timing loop.
 fn pinned_inputs() -> std::io::Result<Vec<(String, String)>> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/allocation");
-    std::fs::read_dir(root)?
+    let mut inputs = std::fs::read_dir(root)?
         .map(|entry| {
             let entry = entry?;
-            let path = entry.file_name().into_string().map_err(|_| {
+            let path = entry.file_name().into_string().map_err(|name| {
                 std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
-                    "expected UTF-8 sample name",
+                    format!("expected UTF-8 sample name, found {}", name.to_string_lossy()),
                 )
             })?;
             let text = std::fs::read_to_string(entry.path())?;
             Ok((path, text))
         })
-        .collect()
+        .collect::<std::io::Result<Vec<_>>>()?;
+    inputs.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    Ok(inputs)
 }
 
-#[divan::bench]
+/// Read every pinned sample with one worker.
+#[divan::bench(name = CORPUS_NAME)]
 fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
     let loaded = pinned_inputs();
     assert!(
@@ -5236,7 +5348,7 @@ fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
         "read pinned samples: {:?}",
         loaded.as_ref().err()
     );
-    let Ok(mut inputs) = loaded else { return };
+    let Ok(inputs) = loaded else { return };
     assert!(
         inputs.iter().any(|(_, text)| !text.is_empty()),
         "supply at least one nonempty pinned allocation sample"
@@ -5247,10 +5359,10 @@ fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
     for path in EMPTY_SAMPLES {
         assert!(inputs.iter().any(|(name, _)| name == path), "missing empty sample {path}");
     }
-    inputs.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     link_provider(Workload::Replay(bencher, inputs));
 }
 
+/// Run the scaling check only when Divan is timing workloads.
 fn main() {
     if std::env::args().any(|argument| argument == BENCH_FLAG) {
         complexity();
@@ -5585,18 +5697,28 @@ use ryo_language::{
     FileTreeFactory, FileTrees as _, Instruments, LanguageBuild, LanguageName, LanguageNaming,
     LanguageRegistration, MeasurementCount, NoteRequest, NumberedConsumer, NumberedFile,
     NumberedWalk, OutcomeName, PointName, ProjectEngine, RegistrationServicePort, Relation,
-    SourcePath, Symbols, TableFill, TypedReader, VisitRequest, WalkEngine, WalkError,
+    SourcePath, SymbolTable, SymbolTableService, Symbols, TableFill, TypedReader, VisitRequest, WalkEngine, WalkError,
     WalkFactoryServicePort, WalkRequest, WordRequest,
 };
 
+/// Item count of the smaller generated input.
 const SIZE: usize = 2_500;
+/// Exclusive time ratio for a fourfold increase in input size.
 const GROWTH_LIMIT: u32 = 5;
+/// Number of reads used to select the fastest sample.
 const ROUNDS: usize = 5;
+/// Cargo flag distinguishing timing from test mode.
 const BENCH_FLAG: &str = "--bench";
+/// Path recognized by the provider for generated input.
 const GENERATED_PATH: &str = "generated.demo";
+/// Independently pinned set of supported non-tree relations.
 const EXPECTED_RELATIONS: &[Relation] = &[Relation::Function];
+/// Divan identity retained for this corpus workload.
+const CORPUS_NAME: &str = "pinned_sources";
+/// Names of pinned samples that must be empty.
 const EMPTY_SAMPLES: &[&str] = &[];
 
+/// Record no instrumentation events while timing.
 #[derive(Clone, Copy)]
 struct QuietKit;
 
@@ -5624,7 +5746,9 @@ impl TableFill for BenchSink {
 
 /// One consumer per workload, with a concrete fact source borrowed for each file.
 struct BenchVisit {
+    /// Full-column requests prepared before timing.
     demands: Vec<(Relation, Demand)>,
+    /// Column buffers reused across fills.
     sink: BenchSink,
 }
 
@@ -5678,19 +5802,31 @@ fn demands(catalog: &impl Catalog, walk: &impl WalkEngine) -> Vec<(Relation, Dem
     reads
 }
 
+/// Read files and measure growth on one bound worker.
 trait BenchmarkServicePort {
+    /// Read a file and request the selected facts.
     fn read(&mut self, path: &str, text: &str) -> Result<(), WalkError>;
+    /// Return the fastest generated read.
     fn timed(&mut self, text: &str) -> Duration;
 }
 
+/// Typed worker and reusable state for one workload.
 struct BenchmarkService<R> {
+    /// Reader opened before timing.
     reader: R,
+    /// Reusable file tree.
     tree: FileTree<QuietKit>,
+    /// Per-worker symbol storage.
     symbols: Symbols,
+    /// Demands and column storage for the workload.
     consumer: BenchVisit,
 }
 
-impl<R: TypedReader<Instruments = QuietKit>> BenchmarkService<R> {
+impl<R> BenchmarkService<R>
+where
+    R: TypedReader<Instruments = QuietKit>,
+{
+    /// Bind one worker to its reusable buffers.
     fn new(reader: R, tree: FileTree<QuietKit>, symbols: Symbols, consumer: BenchVisit) -> Self {
         Self {
             reader,
@@ -5701,7 +5837,10 @@ impl<R: TypedReader<Instruments = QuietKit>> BenchmarkService<R> {
     }
 }
 
-impl<R: TypedReader<Instruments = QuietKit>> BenchmarkServicePort for BenchmarkService<R> {
+impl<R> BenchmarkServicePort for BenchmarkService<R>
+where
+    R: TypedReader<Instruments = QuietKit>,
+{
     fn read(&mut self, path: &str, text: &str) -> Result<(), WalkError> {
         let visit = VisitRequest {
             request: WalkRequest {
@@ -5721,38 +5860,57 @@ impl<R: TypedReader<Instruments = QuietKit>> BenchmarkServicePort for BenchmarkS
     }
 
     fn timed(&mut self, text: &str) -> Duration {
-        (0..ROUNDS)
-            .map(|_| {
-                let sample = ryo_replay::sample(|| self.read(GENERATED_PATH, text));
-                assert_eq!(sample.output, Ok(()), "generated input must be readable");
-                sample.elapsed.wall
-            })
-            .min()
-            .unwrap_or_default()
+        core::iter::repeat_with(|| {
+            let sample = ryo_replay::sample(|| self.read(GENERATED_PATH, text));
+            assert_eq!(sample.output, Ok(()), "generated input must be readable");
+            sample.elapsed.wall
+        })
+        .take(ROUNDS)
+        .min()
+        .unwrap_or_default()
     }
 }
 
+/// Measurements selected by the benchmark entry points.
 enum Workload<'a, 'b> {
+    /// Check scaling on generated sources.
     Growth,
+    /// Time the supplied sources with Divan.
     Replay(divan::Bencher<'a, 'b>, Vec<(String, String)>),
 }
 
 /// The benchmark edge selects the catalog and allocates the buffers once.
 struct BenchInputs<'a, 'b> {
+    /// Work selected before registration.
     workload: Workload<'a, 'b>,
+    /// Catalog used to prepare demands.
     catalog: CatalogService,
+    /// Reusable file tree.
     tree: FileTree<QuietKit>,
+    /// Per-worker symbol storage.
     symbols: Symbols,
+    /// Column buffers reused across fills.
     sink: BenchSink,
 }
 
-struct BenchRegistration<'a, 'b>(Option<BenchInputs<'a, 'b>>);
+/// Bind the selected symbol policy and consume the workload exactly once.
+struct BenchRegistration<'a, 'b, S>(Option<BenchInputs<'a, 'b>>, S);
+/// The workload and the concrete numbered walk supplied by the provider.
 struct PendingBench<'a, 'b, W>(Option<BenchInputs<'a, 'b>>, W);
 
-impl<'a, 'b> LanguageRegistration<QuietKit> for BenchRegistration<'a, 'b> {
+impl<'a, 'b, S> LanguageRegistration<QuietKit> for BenchRegistration<'a, 'b, S>
+where
+    S: SymbolTable + Clone + Send + Sync + 'static,
+{
+    type Table = S;
+
+    fn symbol_table(&self) -> Self::Table {
+        self.1.clone()
+    }
+
     type Registered = Option<()>;
     type Pending<'r, F, P, D>
-        = PendingBench<'a, 'b, NumberedWalk<F, QuietKit, D>>
+        = PendingBench<'a, 'b, NumberedWalk<F, QuietKit, D, S>>
     where
         Self: 'r,
         F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = QuietKit>>,
@@ -5760,24 +5918,26 @@ impl<'a, 'b> LanguageRegistration<QuietKit> for BenchRegistration<'a, 'b> {
         P: ProjectEngine + 'static;
 }
 
-type RegistrationInputs<'r, 'a, 'b, W, P> = (
-    &'r mut BenchRegistration<'a, 'b>,
+/// Inputs supplied by the language registration contract.
+type RegistrationInputs<'r, 'a, 'b, W, P, S> = (
+    &'r mut BenchRegistration<'a, 'b, S>,
     LanguageName,
     LanguageBuild,
     W,
     P,
 );
 
-impl<'a, 'b, W, P> From<RegistrationInputs<'_, 'a, 'b, W, P>> for PendingBench<'a, 'b, W> {
-    fn from((registrar, _, _, walk, _): RegistrationInputs<'_, 'a, 'b, W, P>) -> Self {
+impl<'a, 'b, W, P, S> From<RegistrationInputs<'_, 'a, 'b, W, P, S>> for PendingBench<'a, 'b, W> {
+    fn from((registrar, _, _, walk, _): RegistrationInputs<'_, 'a, 'b, W, P, S>) -> Self {
         Self(registrar.0.take(), walk)
     }
 }
 
-impl<F, D> RegistrationServicePort for PendingBench<'_, '_, NumberedWalk<F, QuietKit, D>>
+impl<F, D, S> RegistrationServicePort for PendingBench<'_, '_, NumberedWalk<F, QuietKit, D, S>>
 where
     F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = QuietKit>>,
     D: Dictionaries<Instruments = QuietKit>,
+    S: SymbolTable + Send + Sync + 'static,
 {
     type Registered = Option<()>;
 
@@ -5811,6 +5971,7 @@ where
     }
 }
 
+/// Choose the worker dependencies and run one workload.
 fn link_provider(workload: Workload<'_, '_>) {
     let kit = QuietKit;
     let files = ryo_language::author::concepts::files::factory::new(kit);
@@ -5821,7 +5982,7 @@ fn link_provider(workload: Workload<'_, '_>) {
         tree: FileTreeFactory::new(kit).empty(),
         symbols: Symbols::default(),
         sink: BenchSink(Vec::new()),
-    }));
+    }), SymbolTableService);
     let linked = ryo_demo::factory::new(kit, files, dictionaries, &mut registrar);
     assert!(
         matches!(linked, Ok(Some(()))),
@@ -5830,40 +5991,47 @@ fn link_provider(workload: Workload<'_, '_>) {
     assert!(registrar.0.is_none(), "provider must register the workload");
 }
 
+/// Build a representative source with the requested number of items.
 fn generated(count: usize) -> String {
-    let text: String = (0..count).map(|i| format!("def f{i}(): pass\n")).collect();
+    let text = "pass\n".repeat(count);
     assert!(!text.is_empty(), "generated workload must contain source");
     text
 }
 
+/// Compare the two generated sizes on one worker.
 fn complexity() {
     link_provider(Workload::Growth);
 }
 
+/// Read all supported relations at both generated sizes.
 #[divan::bench(args = [SIZE, 4 * SIZE])]
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, count: usize) {
     let inputs = vec![(GENERATED_PATH.to_owned(), generated(count))];
     link_provider(Workload::Replay(bencher, inputs));
 }
 
+/// Load the pinned samples outside the timing loop.
 fn pinned_inputs() -> std::io::Result<Vec<(String, String)>> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/allocation");
-    std::fs::read_dir(root)?
+    let mut inputs = std::fs::read_dir(root)?
         .map(|entry| {
             let entry = entry?;
-            let path = entry.file_name().into_string().map_err(|_| {
+            let path = entry.file_name().into_string().map_err(|name| {
                 std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
-                    "expected UTF-8 sample name",
+                    format!("expected UTF-8 sample name, found {}", name.to_string_lossy()),
                 )
             })?;
             let text = std::fs::read_to_string(entry.path())?;
             Ok((path, text))
         })
-        .collect()
+        .collect::<std::io::Result<Vec<_>>>()?;
+    inputs.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    Ok(inputs)
 }
 
-#[divan::bench]
+/// Read every pinned sample with one worker.
+#[divan::bench(name = CORPUS_NAME)]
 fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
     let loaded = pinned_inputs();
     assert!(
@@ -5871,7 +6039,7 @@ fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
         "read pinned samples: {:?}",
         loaded.as_ref().err()
     );
-    let Ok(mut inputs) = loaded else { return };
+    let Ok(inputs) = loaded else { return };
     assert!(
         inputs.iter().any(|(_, text)| !text.is_empty()),
         "supply at least one nonempty pinned allocation sample"
@@ -5882,10 +6050,10 @@ fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
     for path in EMPTY_SAMPLES {
         assert!(inputs.iter().any(|(name, _)| name == path), "missing empty sample {path}");
     }
-    inputs.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     link_provider(Workload::Replay(bencher, inputs));
 }
 
+/// Run the scaling check only when Divan is timing workloads.
 fn main() {
     if std::env::args().any(|argument| argument == BENCH_FLAG) {
         complexity();
@@ -6068,18 +6236,28 @@ use ryo_language::{
     FileTreeFactory, FileTrees as _, Instruments, LanguageBuild, LanguageName, LanguageNaming,
     LanguageRegistration, MeasurementCount, NoteRequest, NumberedConsumer, NumberedFile,
     NumberedWalk, OutcomeName, PointName, ProjectEngine, RegistrationServicePort, Relation,
-    SourcePath, Symbols, TableFill, TypedReader, VisitRequest, WalkEngine, WalkError,
+    SourcePath, SymbolTable, SymbolTableService, Symbols, TableFill, TypedReader, VisitRequest, WalkEngine, WalkError,
     WalkFactoryServicePort, WalkRequest, WordRequest,
 };
 
+/// Item count of the smaller generated input.
 const SIZE: usize = 2_500;
+/// Exclusive time ratio for a fourfold increase in input size.
 const GROWTH_LIMIT: u32 = 5;
+/// Number of reads used to select the fastest sample.
 const ROUNDS: usize = 5;
+/// Cargo flag distinguishing timing from test mode.
 const BENCH_FLAG: &str = "--bench";
+/// Path recognized by the provider for generated input.
 const GENERATED_PATH: &str = "generated.demo";
+/// Independently pinned set of supported non-tree relations.
 const EXPECTED_RELATIONS: &[Relation] = &[Relation::Function];
+/// Divan identity retained for this corpus workload.
+const CORPUS_NAME: &str = "pinned_sources";
+/// Names of pinned samples that must be empty.
 const EMPTY_SAMPLES: &[&str] = &[];
 
+/// Record no instrumentation events while timing.
 #[derive(Clone, Copy)]
 struct QuietKit;
 
@@ -6107,7 +6285,9 @@ impl TableFill for BenchSink {
 
 /// One consumer per workload, with a concrete fact source borrowed for each file.
 struct BenchVisit {
+    /// Full-column requests prepared before timing.
     demands: Vec<(Relation, Demand)>,
+    /// Column buffers reused across fills.
     sink: BenchSink,
 }
 
@@ -6161,19 +6341,31 @@ fn demands(catalog: &impl Catalog, walk: &impl WalkEngine) -> Vec<(Relation, Dem
     reads
 }
 
+/// Read files and measure growth on one bound worker.
 trait BenchmarkServicePort {
+    /// Read a file and request the selected facts.
     fn read(&mut self, path: &str, text: &str) -> Result<(), WalkError>;
+    /// Return the fastest generated read.
     fn timed(&mut self, text: &str) -> Duration;
 }
 
+/// Typed worker and reusable state for one workload.
 struct BenchmarkService<R> {
+    /// Reader opened before timing.
     reader: R,
+    /// Reusable file tree.
     tree: FileTree<QuietKit>,
+    /// Per-worker symbol storage.
     symbols: Symbols,
+    /// Demands and column storage for the workload.
     consumer: BenchVisit,
 }
 
-impl<R: TypedReader<Instruments = QuietKit>> BenchmarkService<R> {
+impl<R> BenchmarkService<R>
+where
+    R: TypedReader<Instruments = QuietKit>,
+{
+    /// Bind one worker to its reusable buffers.
     fn new(reader: R, tree: FileTree<QuietKit>, symbols: Symbols, consumer: BenchVisit) -> Self {
         Self {
             reader,
@@ -6184,7 +6376,10 @@ impl<R: TypedReader<Instruments = QuietKit>> BenchmarkService<R> {
     }
 }
 
-impl<R: TypedReader<Instruments = QuietKit>> BenchmarkServicePort for BenchmarkService<R> {
+impl<R> BenchmarkServicePort for BenchmarkService<R>
+where
+    R: TypedReader<Instruments = QuietKit>,
+{
     fn read(&mut self, path: &str, text: &str) -> Result<(), WalkError> {
         let visit = VisitRequest {
             request: WalkRequest {
@@ -6204,38 +6399,57 @@ impl<R: TypedReader<Instruments = QuietKit>> BenchmarkServicePort for BenchmarkS
     }
 
     fn timed(&mut self, text: &str) -> Duration {
-        (0..ROUNDS)
-            .map(|_| {
-                let sample = ryo_replay::sample(|| self.read(GENERATED_PATH, text));
-                assert_eq!(sample.output, Ok(()), "generated input must be readable");
-                sample.elapsed.wall
-            })
-            .min()
-            .unwrap_or_default()
+        core::iter::repeat_with(|| {
+            let sample = ryo_replay::sample(|| self.read(GENERATED_PATH, text));
+            assert_eq!(sample.output, Ok(()), "generated input must be readable");
+            sample.elapsed.wall
+        })
+        .take(ROUNDS)
+        .min()
+        .unwrap_or_default()
     }
 }
 
+/// Measurements selected by the benchmark entry points.
 enum Workload<'a, 'b> {
+    /// Check scaling on generated sources.
     Growth,
+    /// Time the supplied sources with Divan.
     Replay(divan::Bencher<'a, 'b>, Vec<(String, String)>),
 }
 
 /// The benchmark edge selects the catalog and allocates the buffers once.
 struct BenchInputs<'a, 'b> {
+    /// Work selected before registration.
     workload: Workload<'a, 'b>,
+    /// Catalog used to prepare demands.
     catalog: CatalogService,
+    /// Reusable file tree.
     tree: FileTree<QuietKit>,
+    /// Per-worker symbol storage.
     symbols: Symbols,
+    /// Column buffers reused across fills.
     sink: BenchSink,
 }
 
-struct BenchRegistration<'a, 'b>(Option<BenchInputs<'a, 'b>>);
+/// Bind the selected symbol policy and consume the workload exactly once.
+struct BenchRegistration<'a, 'b, S>(Option<BenchInputs<'a, 'b>>, S);
+/// The workload and the concrete numbered walk supplied by the provider.
 struct PendingBench<'a, 'b, W>(Option<BenchInputs<'a, 'b>>, W);
 
-impl<'a, 'b> LanguageRegistration<QuietKit> for BenchRegistration<'a, 'b> {
+impl<'a, 'b, S> LanguageRegistration<QuietKit> for BenchRegistration<'a, 'b, S>
+where
+    S: SymbolTable + Clone + Send + Sync + 'static,
+{
+    type Table = S;
+
+    fn symbol_table(&self) -> Self::Table {
+        self.1.clone()
+    }
+
     type Registered = Option<()>;
     type Pending<'r, F, P, D>
-        = PendingBench<'a, 'b, NumberedWalk<F, QuietKit, D>>
+        = PendingBench<'a, 'b, NumberedWalk<F, QuietKit, D, S>>
     where
         Self: 'r,
         F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = QuietKit>>,
@@ -6243,24 +6457,26 @@ impl<'a, 'b> LanguageRegistration<QuietKit> for BenchRegistration<'a, 'b> {
         P: ProjectEngine + 'static;
 }
 
-type RegistrationInputs<'r, 'a, 'b, W, P> = (
-    &'r mut BenchRegistration<'a, 'b>,
+/// Inputs supplied by the language registration contract.
+type RegistrationInputs<'r, 'a, 'b, W, P, S> = (
+    &'r mut BenchRegistration<'a, 'b, S>,
     LanguageName,
     LanguageBuild,
     W,
     P,
 );
 
-impl<'a, 'b, W, P> From<RegistrationInputs<'_, 'a, 'b, W, P>> for PendingBench<'a, 'b, W> {
-    fn from((registrar, _, _, walk, _): RegistrationInputs<'_, 'a, 'b, W, P>) -> Self {
+impl<'a, 'b, W, P, S> From<RegistrationInputs<'_, 'a, 'b, W, P, S>> for PendingBench<'a, 'b, W> {
+    fn from((registrar, _, _, walk, _): RegistrationInputs<'_, 'a, 'b, W, P, S>) -> Self {
         Self(registrar.0.take(), walk)
     }
 }
 
-impl<F, D> RegistrationServicePort for PendingBench<'_, '_, NumberedWalk<F, QuietKit, D>>
+impl<F, D, S> RegistrationServicePort for PendingBench<'_, '_, NumberedWalk<F, QuietKit, D, S>>
 where
     F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = QuietKit>>,
     D: Dictionaries<Instruments = QuietKit>,
+    S: SymbolTable + Send + Sync + 'static,
 {
     type Registered = Option<()>;
 
@@ -6294,6 +6510,7 @@ where
     }
 }
 
+/// Choose the worker dependencies and run one workload.
 fn link_provider(workload: Workload<'_, '_>) {
     let kit = QuietKit;
     let files = ryo_language::author::concepts::files::factory::new(kit);
@@ -6304,7 +6521,7 @@ fn link_provider(workload: Workload<'_, '_>) {
         tree: FileTreeFactory::new(kit).empty(),
         symbols: Symbols::default(),
         sink: BenchSink(Vec::new()),
-    }));
+    }), SymbolTableService);
     let linked = ryo_demo::factory::new(kit, files, dictionaries, &mut registrar);
     assert!(
         matches!(linked, Ok(Some(()))),
@@ -6313,40 +6530,47 @@ fn link_provider(workload: Workload<'_, '_>) {
     assert!(registrar.0.is_none(), "provider must register the workload");
 }
 
+/// Build a representative source with the requested number of items.
 fn generated(count: usize) -> String {
-    let text: String = (0..count).map(|i| format!("def f{i}(): pass\n")).collect();
+    let text = "pass\n".repeat(count);
     assert!(!text.is_empty(), "generated workload must contain source");
     text
 }
 
+/// Compare the two generated sizes on one worker.
 fn complexity() {
     link_provider(Workload::Growth);
 }
 
+/// Read all supported relations at both generated sizes.
 #[divan::bench(args = [SIZE, 4 * SIZE])]
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, count: usize) {
     let inputs = vec![(GENERATED_PATH.to_owned(), generated(count))];
     link_provider(Workload::Replay(bencher, inputs));
 }
 
+/// Load the pinned samples outside the timing loop.
 fn pinned_inputs() -> std::io::Result<Vec<(String, String)>> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/allocation");
-    std::fs::read_dir(root)?
+    let mut inputs = std::fs::read_dir(root)?
         .map(|entry| {
             let entry = entry?;
-            let path = entry.file_name().into_string().map_err(|_| {
+            let path = entry.file_name().into_string().map_err(|name| {
                 std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
-                    "expected UTF-8 sample name",
+                    format!("expected UTF-8 sample name, found {}", name.to_string_lossy()),
                 )
             })?;
             let text = std::fs::read_to_string(entry.path())?;
             Ok((path, text))
         })
-        .collect()
+        .collect::<std::io::Result<Vec<_>>>()?;
+    inputs.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    Ok(inputs)
 }
 
-#[divan::bench]
+/// Read every pinned sample with one worker.
+#[divan::bench(name = CORPUS_NAME)]
 fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
     let loaded = pinned_inputs();
     assert!(
@@ -6354,7 +6578,7 @@ fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
         "read pinned samples: {:?}",
         loaded.as_ref().err()
     );
-    let Ok(mut inputs) = loaded else { return };
+    let Ok(inputs) = loaded else { return };
     assert!(
         inputs.iter().any(|(_, text)| !text.is_empty()),
         "supply at least one nonempty pinned allocation sample"
@@ -6365,10 +6589,10 @@ fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
     for path in EMPTY_SAMPLES {
         assert!(inputs.iter().any(|(name, _)| name == path), "missing empty sample {path}");
     }
-    inputs.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     link_provider(Workload::Replay(bencher, inputs));
 }
 
+/// Run the scaling check only when Divan is timing workloads.
 fn main() {
     if std::env::args().any(|argument| argument == BENCH_FLAG) {
         complexity();
@@ -6650,18 +6874,28 @@ use ryo_language::{
     FileTreeFactory, FileTrees as _, Instruments, LanguageBuild, LanguageName, LanguageNaming,
     LanguageRegistration, MeasurementCount, NoteRequest, NumberedConsumer, NumberedFile,
     NumberedWalk, OutcomeName, PointName, ProjectEngine, RegistrationServicePort, Relation,
-    SourcePath, Symbols, TableFill, TypedReader, VisitRequest, WalkEngine, WalkError,
+    SourcePath, SymbolTable, SymbolTableService, Symbols, TableFill, TypedReader, VisitRequest, WalkEngine, WalkError,
     WalkFactoryServicePort, WalkRequest, WordRequest,
 };
 
+/// Item count of the smaller generated input.
 const SIZE: usize = 2_500;
+/// Exclusive time ratio for a fourfold increase in input size.
 const GROWTH_LIMIT: u32 = 5;
+/// Number of reads used to select the fastest sample.
 const ROUNDS: usize = 5;
+/// Cargo flag distinguishing timing from test mode.
 const BENCH_FLAG: &str = "--bench";
+/// Path recognized by the provider for generated input.
 const GENERATED_PATH: &str = "generated.demo";
+/// Independently pinned set of supported non-tree relations.
 const EXPECTED_RELATIONS: &[Relation] = &[Relation::Function];
+/// Divan identity retained for this corpus workload.
+const CORPUS_NAME: &str = "pinned_sources";
+/// Names of pinned samples that must be empty.
 const EMPTY_SAMPLES: &[&str] = &[];
 
+/// Record no instrumentation events while timing.
 #[derive(Clone, Copy)]
 struct QuietKit;
 
@@ -6689,7 +6923,9 @@ impl TableFill for BenchSink {
 
 /// One consumer per workload, with a concrete fact source borrowed for each file.
 struct BenchVisit {
+    /// Full-column requests prepared before timing.
     demands: Vec<(Relation, Demand)>,
+    /// Column buffers reused across fills.
     sink: BenchSink,
 }
 
@@ -6743,19 +6979,31 @@ fn demands(catalog: &impl Catalog, walk: &impl WalkEngine) -> Vec<(Relation, Dem
     reads
 }
 
+/// Read files and measure growth on one bound worker.
 trait BenchmarkServicePort {
+    /// Read a file and request the selected facts.
     fn read(&mut self, path: &str, text: &str) -> Result<(), WalkError>;
+    /// Return the fastest generated read.
     fn timed(&mut self, text: &str) -> Duration;
 }
 
+/// Typed worker and reusable state for one workload.
 struct BenchmarkService<R> {
+    /// Reader opened before timing.
     reader: R,
+    /// Reusable file tree.
     tree: FileTree<QuietKit>,
+    /// Per-worker symbol storage.
     symbols: Symbols,
+    /// Demands and column storage for the workload.
     consumer: BenchVisit,
 }
 
-impl<R: TypedReader<Instruments = QuietKit>> BenchmarkService<R> {
+impl<R> BenchmarkService<R>
+where
+    R: TypedReader<Instruments = QuietKit>,
+{
+    /// Bind one worker to its reusable buffers.
     fn new(reader: R, tree: FileTree<QuietKit>, symbols: Symbols, consumer: BenchVisit) -> Self {
         Self {
             reader,
@@ -6766,7 +7014,10 @@ impl<R: TypedReader<Instruments = QuietKit>> BenchmarkService<R> {
     }
 }
 
-impl<R: TypedReader<Instruments = QuietKit>> BenchmarkServicePort for BenchmarkService<R> {
+impl<R> BenchmarkServicePort for BenchmarkService<R>
+where
+    R: TypedReader<Instruments = QuietKit>,
+{
     fn read(&mut self, path: &str, text: &str) -> Result<(), WalkError> {
         let visit = VisitRequest {
             request: WalkRequest {
@@ -6786,38 +7037,57 @@ impl<R: TypedReader<Instruments = QuietKit>> BenchmarkServicePort for BenchmarkS
     }
 
     fn timed(&mut self, text: &str) -> Duration {
-        (0..ROUNDS)
-            .map(|_| {
-                let sample = ryo_replay::sample(|| self.read(GENERATED_PATH, text));
-                assert_eq!(sample.output, Ok(()), "generated input must be readable");
-                sample.elapsed.wall
-            })
-            .min()
-            .unwrap_or_default()
+        core::iter::repeat_with(|| {
+            let sample = ryo_replay::sample(|| self.read(GENERATED_PATH, text));
+            assert_eq!(sample.output, Ok(()), "generated input must be readable");
+            sample.elapsed.wall
+        })
+        .take(ROUNDS)
+        .min()
+        .unwrap_or_default()
     }
 }
 
+/// Measurements selected by the benchmark entry points.
 enum Workload<'a, 'b> {
+    /// Check scaling on generated sources.
     Growth,
+    /// Time the supplied sources with Divan.
     Replay(divan::Bencher<'a, 'b>, Vec<(String, String)>),
 }
 
 /// The benchmark edge selects the catalog and allocates the buffers once.
 struct BenchInputs<'a, 'b> {
+    /// Work selected before registration.
     workload: Workload<'a, 'b>,
+    /// Catalog used to prepare demands.
     catalog: CatalogService,
+    /// Reusable file tree.
     tree: FileTree<QuietKit>,
+    /// Per-worker symbol storage.
     symbols: Symbols,
+    /// Column buffers reused across fills.
     sink: BenchSink,
 }
 
-struct BenchRegistration<'a, 'b>(Option<BenchInputs<'a, 'b>>);
+/// Bind the selected symbol policy and consume the workload exactly once.
+struct BenchRegistration<'a, 'b, S>(Option<BenchInputs<'a, 'b>>, S);
+/// The workload and the concrete numbered walk supplied by the provider.
 struct PendingBench<'a, 'b, W>(Option<BenchInputs<'a, 'b>>, W);
 
-impl<'a, 'b> LanguageRegistration<QuietKit> for BenchRegistration<'a, 'b> {
+impl<'a, 'b, S> LanguageRegistration<QuietKit> for BenchRegistration<'a, 'b, S>
+where
+    S: SymbolTable + Clone + Send + Sync + 'static,
+{
+    type Table = S;
+
+    fn symbol_table(&self) -> Self::Table {
+        self.1.clone()
+    }
+
     type Registered = Option<()>;
     type Pending<'r, F, P, D>
-        = PendingBench<'a, 'b, NumberedWalk<F, QuietKit, D>>
+        = PendingBench<'a, 'b, NumberedWalk<F, QuietKit, D, S>>
     where
         Self: 'r,
         F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = QuietKit>>,
@@ -6825,24 +7095,26 @@ impl<'a, 'b> LanguageRegistration<QuietKit> for BenchRegistration<'a, 'b> {
         P: ProjectEngine + 'static;
 }
 
-type RegistrationInputs<'r, 'a, 'b, W, P> = (
-    &'r mut BenchRegistration<'a, 'b>,
+/// Inputs supplied by the language registration contract.
+type RegistrationInputs<'r, 'a, 'b, W, P, S> = (
+    &'r mut BenchRegistration<'a, 'b, S>,
     LanguageName,
     LanguageBuild,
     W,
     P,
 );
 
-impl<'a, 'b, W, P> From<RegistrationInputs<'_, 'a, 'b, W, P>> for PendingBench<'a, 'b, W> {
-    fn from((registrar, _, _, walk, _): RegistrationInputs<'_, 'a, 'b, W, P>) -> Self {
+impl<'a, 'b, W, P, S> From<RegistrationInputs<'_, 'a, 'b, W, P, S>> for PendingBench<'a, 'b, W> {
+    fn from((registrar, _, _, walk, _): RegistrationInputs<'_, 'a, 'b, W, P, S>) -> Self {
         Self(registrar.0.take(), walk)
     }
 }
 
-impl<F, D> RegistrationServicePort for PendingBench<'_, '_, NumberedWalk<F, QuietKit, D>>
+impl<F, D, S> RegistrationServicePort for PendingBench<'_, '_, NumberedWalk<F, QuietKit, D, S>>
 where
     F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = QuietKit>>,
     D: Dictionaries<Instruments = QuietKit>,
+    S: SymbolTable + Send + Sync + 'static,
 {
     type Registered = Option<()>;
 
@@ -6876,6 +7148,7 @@ where
     }
 }
 
+/// Choose the worker dependencies and run one workload.
 fn link_provider(workload: Workload<'_, '_>) {
     let kit = QuietKit;
     let files = ryo_language::author::concepts::files::factory::new(kit);
@@ -6886,7 +7159,7 @@ fn link_provider(workload: Workload<'_, '_>) {
         tree: FileTreeFactory::new(kit).empty(),
         symbols: Symbols::default(),
         sink: BenchSink(Vec::new()),
-    }));
+    }), SymbolTableService);
     let linked = ryo_demo::factory::new(kit, files, dictionaries, &mut registrar);
     assert!(
         matches!(linked, Ok(Some(()))),
@@ -6895,40 +7168,47 @@ fn link_provider(workload: Workload<'_, '_>) {
     assert!(registrar.0.is_none(), "provider must register the workload");
 }
 
+/// Build a representative source with the requested number of items.
 fn generated(count: usize) -> String {
-    let text: String = (0..count).map(|i| format!("def f{i}(): pass\n")).collect();
+    let text = "pass\n".repeat(count);
     assert!(!text.is_empty(), "generated workload must contain source");
     text
 }
 
+/// Compare the two generated sizes on one worker.
 fn complexity() {
     link_provider(Workload::Growth);
 }
 
+/// Read all supported relations at both generated sizes.
 #[divan::bench(args = [SIZE, 4 * SIZE])]
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, count: usize) {
     let inputs = vec![(GENERATED_PATH.to_owned(), generated(count))];
     link_provider(Workload::Replay(bencher, inputs));
 }
 
+/// Load the pinned samples outside the timing loop.
 fn pinned_inputs() -> std::io::Result<Vec<(String, String)>> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/allocation");
-    std::fs::read_dir(root)?
+    let mut inputs = std::fs::read_dir(root)?
         .map(|entry| {
             let entry = entry?;
-            let path = entry.file_name().into_string().map_err(|_| {
+            let path = entry.file_name().into_string().map_err(|name| {
                 std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
-                    "expected UTF-8 sample name",
+                    format!("expected UTF-8 sample name, found {}", name.to_string_lossy()),
                 )
             })?;
             let text = std::fs::read_to_string(entry.path())?;
             Ok((path, text))
         })
-        .collect()
+        .collect::<std::io::Result<Vec<_>>>()?;
+    inputs.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    Ok(inputs)
 }
 
-#[divan::bench]
+/// Read every pinned sample with one worker.
+#[divan::bench(name = CORPUS_NAME)]
 fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
     let loaded = pinned_inputs();
     assert!(
@@ -6936,7 +7216,7 @@ fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
         "read pinned samples: {:?}",
         loaded.as_ref().err()
     );
-    let Ok(mut inputs) = loaded else { return };
+    let Ok(inputs) = loaded else { return };
     assert!(
         inputs.iter().any(|(_, text)| !text.is_empty()),
         "supply at least one nonempty pinned allocation sample"
@@ -6947,10 +7227,10 @@ fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
     for path in EMPTY_SAMPLES {
         assert!(inputs.iter().any(|(name, _)| name == path), "missing empty sample {path}");
     }
-    inputs.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     link_provider(Workload::Replay(bencher, inputs));
 }
 
+/// Run the scaling check only when Divan is timing workloads.
 fn main() {
     if std::env::args().any(|argument| argument == BENCH_FLAG) {
         complexity();
@@ -10397,18 +10677,28 @@ use ryo_language::{
     FileTreeFactory, FileTrees as _, Instruments, LanguageBuild, LanguageName, LanguageNaming,
     LanguageRegistration, MeasurementCount, NoteRequest, NumberedConsumer, NumberedFile,
     NumberedWalk, OutcomeName, PointName, ProjectEngine, RegistrationServicePort, Relation,
-    SourcePath, Symbols, TableFill, TypedReader, VisitRequest, WalkEngine, WalkError,
+    SourcePath, SymbolTable, SymbolTableService, Symbols, TableFill, TypedReader, VisitRequest, WalkEngine, WalkError,
     WalkFactoryServicePort, WalkRequest, WordRequest,
 };
 
+/// Item count of the smaller generated input.
 const SIZE: usize = 2_500;
+/// Exclusive time ratio for a fourfold increase in input size.
 const GROWTH_LIMIT: u32 = 5;
+/// Number of reads used to select the fastest sample.
 const ROUNDS: usize = 5;
+/// Cargo flag distinguishing timing from test mode.
 const BENCH_FLAG: &str = "--bench";
+/// Path recognized by the provider for generated input.
 const GENERATED_PATH: &str = "generated.demo";
+/// Independently pinned set of supported non-tree relations.
 const EXPECTED_RELATIONS: &[Relation] = &[Relation::Function];
+/// Divan identity retained for this corpus workload.
+const CORPUS_NAME: &str = "pinned_sources";
+/// Names of pinned samples that must be empty.
 const EMPTY_SAMPLES: &[&str] = &[];
 
+/// Record no instrumentation events while timing.
 #[derive(Clone, Copy)]
 struct QuietKit;
 
@@ -10436,7 +10726,9 @@ impl TableFill for BenchSink {
 
 /// One consumer per workload, with a concrete fact source borrowed for each file.
 struct BenchVisit {
+    /// Full-column requests prepared before timing.
     demands: Vec<(Relation, Demand)>,
+    /// Column buffers reused across fills.
     sink: BenchSink,
 }
 
@@ -10490,19 +10782,31 @@ fn demands(catalog: &impl Catalog, walk: &impl WalkEngine) -> Vec<(Relation, Dem
     reads
 }
 
+/// Read files and measure growth on one bound worker.
 trait BenchmarkServicePort {
+    /// Read a file and request the selected facts.
     fn read(&mut self, path: &str, text: &str) -> Result<(), WalkError>;
+    /// Return the fastest generated read.
     fn timed(&mut self, text: &str) -> Duration;
 }
 
+/// Typed worker and reusable state for one workload.
 struct BenchmarkService<R> {
+    /// Reader opened before timing.
     reader: R,
+    /// Reusable file tree.
     tree: FileTree<QuietKit>,
+    /// Per-worker symbol storage.
     symbols: Symbols,
+    /// Demands and column storage for the workload.
     consumer: BenchVisit,
 }
 
-impl<R: TypedReader<Instruments = QuietKit>> BenchmarkService<R> {
+impl<R> BenchmarkService<R>
+where
+    R: TypedReader<Instruments = QuietKit>,
+{
+    /// Bind one worker to its reusable buffers.
     fn new(reader: R, tree: FileTree<QuietKit>, symbols: Symbols, consumer: BenchVisit) -> Self {
         Self {
             reader,
@@ -10513,7 +10817,10 @@ impl<R: TypedReader<Instruments = QuietKit>> BenchmarkService<R> {
     }
 }
 
-impl<R: TypedReader<Instruments = QuietKit>> BenchmarkServicePort for BenchmarkService<R> {
+impl<R> BenchmarkServicePort for BenchmarkService<R>
+where
+    R: TypedReader<Instruments = QuietKit>,
+{
     fn read(&mut self, path: &str, text: &str) -> Result<(), WalkError> {
         let visit = VisitRequest {
             request: WalkRequest {
@@ -10533,38 +10840,57 @@ impl<R: TypedReader<Instruments = QuietKit>> BenchmarkServicePort for BenchmarkS
     }
 
     fn timed(&mut self, text: &str) -> Duration {
-        (0..ROUNDS)
-            .map(|_| {
-                let sample = ryo_replay::sample(|| self.read(GENERATED_PATH, text));
-                assert_eq!(sample.output, Ok(()), "generated input must be readable");
-                sample.elapsed.wall
-            })
-            .min()
-            .unwrap_or_default()
+        core::iter::repeat_with(|| {
+            let sample = ryo_replay::sample(|| self.read(GENERATED_PATH, text));
+            assert_eq!(sample.output, Ok(()), "generated input must be readable");
+            sample.elapsed.wall
+        })
+        .take(ROUNDS)
+        .min()
+        .unwrap_or_default()
     }
 }
 
+/// Measurements selected by the benchmark entry points.
 enum Workload<'a, 'b> {
+    /// Check scaling on generated sources.
     Growth,
+    /// Time the supplied sources with Divan.
     Replay(divan::Bencher<'a, 'b>, Vec<(String, String)>),
 }
 
 /// The benchmark edge selects the catalog and allocates the buffers once.
 struct BenchInputs<'a, 'b> {
+    /// Work selected before registration.
     workload: Workload<'a, 'b>,
+    /// Catalog used to prepare demands.
     catalog: CatalogService,
+    /// Reusable file tree.
     tree: FileTree<QuietKit>,
+    /// Per-worker symbol storage.
     symbols: Symbols,
+    /// Column buffers reused across fills.
     sink: BenchSink,
 }
 
-struct BenchRegistration<'a, 'b>(Option<BenchInputs<'a, 'b>>);
+/// Bind the selected symbol policy and consume the workload exactly once.
+struct BenchRegistration<'a, 'b, S>(Option<BenchInputs<'a, 'b>>, S);
+/// The workload and the concrete numbered walk supplied by the provider.
 struct PendingBench<'a, 'b, W>(Option<BenchInputs<'a, 'b>>, W);
 
-impl<'a, 'b> LanguageRegistration<QuietKit> for BenchRegistration<'a, 'b> {
+impl<'a, 'b, S> LanguageRegistration<QuietKit> for BenchRegistration<'a, 'b, S>
+where
+    S: SymbolTable + Clone + Send + Sync + 'static,
+{
+    type Table = S;
+
+    fn symbol_table(&self) -> Self::Table {
+        self.1.clone()
+    }
+
     type Registered = Option<()>;
     type Pending<'r, F, P, D>
-        = PendingBench<'a, 'b, NumberedWalk<F, QuietKit, D>>
+        = PendingBench<'a, 'b, NumberedWalk<F, QuietKit, D, S>>
     where
         Self: 'r,
         F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = QuietKit>>,
@@ -10572,24 +10898,26 @@ impl<'a, 'b> LanguageRegistration<QuietKit> for BenchRegistration<'a, 'b> {
         P: ProjectEngine + 'static;
 }
 
-type RegistrationInputs<'r, 'a, 'b, W, P> = (
-    &'r mut BenchRegistration<'a, 'b>,
+/// Inputs supplied by the language registration contract.
+type RegistrationInputs<'r, 'a, 'b, W, P, S> = (
+    &'r mut BenchRegistration<'a, 'b, S>,
     LanguageName,
     LanguageBuild,
     W,
     P,
 );
 
-impl<'a, 'b, W, P> From<RegistrationInputs<'_, 'a, 'b, W, P>> for PendingBench<'a, 'b, W> {
-    fn from((registrar, _, _, walk, _): RegistrationInputs<'_, 'a, 'b, W, P>) -> Self {
+impl<'a, 'b, W, P, S> From<RegistrationInputs<'_, 'a, 'b, W, P, S>> for PendingBench<'a, 'b, W> {
+    fn from((registrar, _, _, walk, _): RegistrationInputs<'_, 'a, 'b, W, P, S>) -> Self {
         Self(registrar.0.take(), walk)
     }
 }
 
-impl<F, D> RegistrationServicePort for PendingBench<'_, '_, NumberedWalk<F, QuietKit, D>>
+impl<F, D, S> RegistrationServicePort for PendingBench<'_, '_, NumberedWalk<F, QuietKit, D, S>>
 where
     F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = QuietKit>>,
     D: Dictionaries<Instruments = QuietKit>,
+    S: SymbolTable + Send + Sync + 'static,
 {
     type Registered = Option<()>;
 
@@ -10623,6 +10951,7 @@ where
     }
 }
 
+/// Choose the worker dependencies and run one workload.
 fn link_provider(workload: Workload<'_, '_>) {
     let kit = QuietKit;
     let files = ryo_language::author::concepts::files::factory::new(kit);
@@ -10633,7 +10962,7 @@ fn link_provider(workload: Workload<'_, '_>) {
         tree: FileTreeFactory::new(kit).empty(),
         symbols: Symbols::default(),
         sink: BenchSink(Vec::new()),
-    }));
+    }), SymbolTableService);
     let linked = ryo_demo::factory::new(kit, files, dictionaries, &mut registrar);
     assert!(
         matches!(linked, Ok(Some(()))),
@@ -10642,40 +10971,47 @@ fn link_provider(workload: Workload<'_, '_>) {
     assert!(registrar.0.is_none(), "provider must register the workload");
 }
 
+/// Build a representative source with the requested number of items.
 fn generated(count: usize) -> String {
-    let text: String = (0..count).map(|i| format!("def f{i}(): pass\n")).collect();
+    let text = "pass\n".repeat(count);
     assert!(!text.is_empty(), "generated workload must contain source");
     text
 }
 
+/// Compare the two generated sizes on one worker.
 fn complexity() {
     link_provider(Workload::Growth);
 }
 
+/// Read all supported relations at both generated sizes.
 #[divan::bench(args = [SIZE, 4 * SIZE])]
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, count: usize) {
     let inputs = vec![(GENERATED_PATH.to_owned(), generated(count))];
     link_provider(Workload::Replay(bencher, inputs));
 }
 
+/// Load the pinned samples outside the timing loop.
 fn pinned_inputs() -> std::io::Result<Vec<(String, String)>> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/allocation");
-    std::fs::read_dir(root)?
+    let mut inputs = std::fs::read_dir(root)?
         .map(|entry| {
             let entry = entry?;
-            let path = entry.file_name().into_string().map_err(|_| {
+            let path = entry.file_name().into_string().map_err(|name| {
                 std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
-                    "expected UTF-8 sample name",
+                    format!("expected UTF-8 sample name, found {}", name.to_string_lossy()),
                 )
             })?;
             let text = std::fs::read_to_string(entry.path())?;
             Ok((path, text))
         })
-        .collect()
+        .collect::<std::io::Result<Vec<_>>>()?;
+    inputs.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    Ok(inputs)
 }
 
-#[divan::bench]
+/// Read every pinned sample with one worker.
+#[divan::bench(name = CORPUS_NAME)]
 fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
     let loaded = pinned_inputs();
     assert!(
@@ -10683,7 +11019,7 @@ fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
         "read pinned samples: {:?}",
         loaded.as_ref().err()
     );
-    let Ok(mut inputs) = loaded else { return };
+    let Ok(inputs) = loaded else { return };
     assert!(
         inputs.iter().any(|(_, text)| !text.is_empty()),
         "supply at least one nonempty pinned allocation sample"
@@ -10694,10 +11030,10 @@ fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
     for path in EMPTY_SAMPLES {
         assert!(inputs.iter().any(|(name, _)| name == path), "missing empty sample {path}");
     }
-    inputs.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     link_provider(Workload::Replay(bencher, inputs));
 }
 
+/// Run the scaling check only when Divan is timing workloads.
 fn main() {
     if std::env::args().any(|argument| argument == BENCH_FLAG) {
         complexity();
@@ -11034,18 +11370,28 @@ use ryo_language::{
     FileTreeFactory, FileTrees as _, Instruments, LanguageBuild, LanguageName, LanguageNaming,
     LanguageRegistration, MeasurementCount, NoteRequest, NumberedConsumer, NumberedFile,
     NumberedWalk, OutcomeName, PointName, ProjectEngine, RegistrationServicePort, Relation,
-    SourcePath, Symbols, TableFill, TypedReader, VisitRequest, WalkEngine, WalkError,
+    SourcePath, SymbolTable, SymbolTableService, Symbols, TableFill, TypedReader, VisitRequest, WalkEngine, WalkError,
     WalkFactoryServicePort, WalkRequest, WordRequest,
 };
 
+/// Item count of the smaller generated input.
 const SIZE: usize = 2_500;
+/// Exclusive time ratio for a fourfold increase in input size.
 const GROWTH_LIMIT: u32 = 5;
+/// Number of reads used to select the fastest sample.
 const ROUNDS: usize = 5;
+/// Cargo flag distinguishing timing from test mode.
 const BENCH_FLAG: &str = "--bench";
+/// Path recognized by the provider for generated input.
 const GENERATED_PATH: &str = "generated.demo";
+/// Independently pinned set of supported non-tree relations.
 const EXPECTED_RELATIONS: &[Relation] = &[Relation::Function];
+/// Divan identity retained for this corpus workload.
+const CORPUS_NAME: &str = "pinned_sources";
+/// Names of pinned samples that must be empty.
 const EMPTY_SAMPLES: &[&str] = &[];
 
+/// Record no instrumentation events while timing.
 #[derive(Clone, Copy)]
 struct QuietKit;
 
@@ -11073,7 +11419,9 @@ impl TableFill for BenchSink {
 
 /// One consumer per workload, with a concrete fact source borrowed for each file.
 struct BenchVisit {
+    /// Full-column requests prepared before timing.
     demands: Vec<(Relation, Demand)>,
+    /// Column buffers reused across fills.
     sink: BenchSink,
 }
 
@@ -11127,19 +11475,31 @@ fn demands(catalog: &impl Catalog, walk: &impl WalkEngine) -> Vec<(Relation, Dem
     reads
 }
 
+/// Read files and measure growth on one bound worker.
 trait BenchmarkServicePort {
+    /// Read a file and request the selected facts.
     fn read(&mut self, path: &str, text: &str) -> Result<(), WalkError>;
+    /// Return the fastest generated read.
     fn timed(&mut self, text: &str) -> Duration;
 }
 
+/// Typed worker and reusable state for one workload.
 struct BenchmarkService<R> {
+    /// Reader opened before timing.
     reader: R,
+    /// Reusable file tree.
     tree: FileTree<QuietKit>,
+    /// Per-worker symbol storage.
     symbols: Symbols,
+    /// Demands and column storage for the workload.
     consumer: BenchVisit,
 }
 
-impl<R: TypedReader<Instruments = QuietKit>> BenchmarkService<R> {
+impl<R> BenchmarkService<R>
+where
+    R: TypedReader<Instruments = QuietKit>,
+{
+    /// Bind one worker to its reusable buffers.
     fn new(reader: R, tree: FileTree<QuietKit>, symbols: Symbols, consumer: BenchVisit) -> Self {
         Self {
             reader,
@@ -11150,7 +11510,10 @@ impl<R: TypedReader<Instruments = QuietKit>> BenchmarkService<R> {
     }
 }
 
-impl<R: TypedReader<Instruments = QuietKit>> BenchmarkServicePort for BenchmarkService<R> {
+impl<R> BenchmarkServicePort for BenchmarkService<R>
+where
+    R: TypedReader<Instruments = QuietKit>,
+{
     fn read(&mut self, path: &str, text: &str) -> Result<(), WalkError> {
         let visit = VisitRequest {
             request: WalkRequest {
@@ -11170,38 +11533,57 @@ impl<R: TypedReader<Instruments = QuietKit>> BenchmarkServicePort for BenchmarkS
     }
 
     fn timed(&mut self, text: &str) -> Duration {
-        (0..ROUNDS)
-            .map(|_| {
-                let sample = ryo_replay::sample(|| self.read(GENERATED_PATH, text));
-                assert_eq!(sample.output, Ok(()), "generated input must be readable");
-                sample.elapsed.wall
-            })
-            .min()
-            .unwrap_or_default()
+        core::iter::repeat_with(|| {
+            let sample = ryo_replay::sample(|| self.read(GENERATED_PATH, text));
+            assert_eq!(sample.output, Ok(()), "generated input must be readable");
+            sample.elapsed.wall
+        })
+        .take(ROUNDS)
+        .min()
+        .unwrap_or_default()
     }
 }
 
+/// Measurements selected by the benchmark entry points.
 enum Workload<'a, 'b> {
+    /// Check scaling on generated sources.
     Growth,
+    /// Time the supplied sources with Divan.
     Replay(divan::Bencher<'a, 'b>, Vec<(String, String)>),
 }
 
 /// The benchmark edge selects the catalog and allocates the buffers once.
 struct BenchInputs<'a, 'b> {
+    /// Work selected before registration.
     workload: Workload<'a, 'b>,
+    /// Catalog used to prepare demands.
     catalog: CatalogService,
+    /// Reusable file tree.
     tree: FileTree<QuietKit>,
+    /// Per-worker symbol storage.
     symbols: Symbols,
+    /// Column buffers reused across fills.
     sink: BenchSink,
 }
 
-struct BenchRegistration<'a, 'b>(Option<BenchInputs<'a, 'b>>);
+/// Bind the selected symbol policy and consume the workload exactly once.
+struct BenchRegistration<'a, 'b, S>(Option<BenchInputs<'a, 'b>>, S);
+/// The workload and the concrete numbered walk supplied by the provider.
 struct PendingBench<'a, 'b, W>(Option<BenchInputs<'a, 'b>>, W);
 
-impl<'a, 'b> LanguageRegistration<QuietKit> for BenchRegistration<'a, 'b> {
+impl<'a, 'b, S> LanguageRegistration<QuietKit> for BenchRegistration<'a, 'b, S>
+where
+    S: SymbolTable + Clone + Send + Sync + 'static,
+{
+    type Table = S;
+
+    fn symbol_table(&self) -> Self::Table {
+        self.1.clone()
+    }
+
     type Registered = Option<()>;
     type Pending<'r, F, P, D>
-        = PendingBench<'a, 'b, NumberedWalk<F, QuietKit, D>>
+        = PendingBench<'a, 'b, NumberedWalk<F, QuietKit, D, S>>
     where
         Self: 'r,
         F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = QuietKit>>,
@@ -11209,24 +11591,26 @@ impl<'a, 'b> LanguageRegistration<QuietKit> for BenchRegistration<'a, 'b> {
         P: ProjectEngine + 'static;
 }
 
-type RegistrationInputs<'r, 'a, 'b, W, P> = (
-    &'r mut BenchRegistration<'a, 'b>,
+/// Inputs supplied by the language registration contract.
+type RegistrationInputs<'r, 'a, 'b, W, P, S> = (
+    &'r mut BenchRegistration<'a, 'b, S>,
     LanguageName,
     LanguageBuild,
     W,
     P,
 );
 
-impl<'a, 'b, W, P> From<RegistrationInputs<'_, 'a, 'b, W, P>> for PendingBench<'a, 'b, W> {
-    fn from((registrar, _, _, walk, _): RegistrationInputs<'_, 'a, 'b, W, P>) -> Self {
+impl<'a, 'b, W, P, S> From<RegistrationInputs<'_, 'a, 'b, W, P, S>> for PendingBench<'a, 'b, W> {
+    fn from((registrar, _, _, walk, _): RegistrationInputs<'_, 'a, 'b, W, P, S>) -> Self {
         Self(registrar.0.take(), walk)
     }
 }
 
-impl<F, D> RegistrationServicePort for PendingBench<'_, '_, NumberedWalk<F, QuietKit, D>>
+impl<F, D, S> RegistrationServicePort for PendingBench<'_, '_, NumberedWalk<F, QuietKit, D, S>>
 where
     F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = QuietKit>>,
     D: Dictionaries<Instruments = QuietKit>,
+    S: SymbolTable + Send + Sync + 'static,
 {
     type Registered = Option<()>;
 
@@ -11260,6 +11644,7 @@ where
     }
 }
 
+/// Choose the worker dependencies and run one workload.
 fn link_provider(workload: Workload<'_, '_>) {
     let kit = QuietKit;
     let files = ryo_language::author::concepts::files::factory::new(kit);
@@ -11270,7 +11655,7 @@ fn link_provider(workload: Workload<'_, '_>) {
         tree: FileTreeFactory::new(kit).empty(),
         symbols: Symbols::default(),
         sink: BenchSink(Vec::new()),
-    }));
+    }), SymbolTableService);
     let linked = ryo_demo::factory::new(kit, files, dictionaries, &mut registrar);
     assert!(
         matches!(linked, Ok(Some(()))),
@@ -11279,40 +11664,47 @@ fn link_provider(workload: Workload<'_, '_>) {
     assert!(registrar.0.is_none(), "provider must register the workload");
 }
 
+/// Build a representative source with the requested number of items.
 fn generated(count: usize) -> String {
-    let text: String = (0..count).map(|i| format!("def f{i}(): pass\n")).collect();
+    let text = "pass\n".repeat(count);
     assert!(!text.is_empty(), "generated workload must contain source");
     text
 }
 
+/// Compare the two generated sizes on one worker.
 fn complexity() {
     link_provider(Workload::Growth);
 }
 
+/// Read all supported relations at both generated sizes.
 #[divan::bench(args = [SIZE, 4 * SIZE])]
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, count: usize) {
     let inputs = vec![(GENERATED_PATH.to_owned(), generated(count))];
     link_provider(Workload::Replay(bencher, inputs));
 }
 
+/// Load the pinned samples outside the timing loop.
 fn pinned_inputs() -> std::io::Result<Vec<(String, String)>> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/allocation");
-    std::fs::read_dir(root)?
+    let mut inputs = std::fs::read_dir(root)?
         .map(|entry| {
             let entry = entry?;
-            let path = entry.file_name().into_string().map_err(|_| {
+            let path = entry.file_name().into_string().map_err(|name| {
                 std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
-                    "expected UTF-8 sample name",
+                    format!("expected UTF-8 sample name, found {}", name.to_string_lossy()),
                 )
             })?;
             let text = std::fs::read_to_string(entry.path())?;
             Ok((path, text))
         })
-        .collect()
+        .collect::<std::io::Result<Vec<_>>>()?;
+    inputs.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    Ok(inputs)
 }
 
-#[divan::bench]
+/// Read every pinned sample with one worker.
+#[divan::bench(name = CORPUS_NAME)]
 fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
     let loaded = pinned_inputs();
     assert!(
@@ -11320,7 +11712,7 @@ fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
         "read pinned samples: {:?}",
         loaded.as_ref().err()
     );
-    let Ok(mut inputs) = loaded else { return };
+    let Ok(inputs) = loaded else { return };
     assert!(
         inputs.iter().any(|(_, text)| !text.is_empty()),
         "supply at least one nonempty pinned allocation sample"
@@ -11331,10 +11723,10 @@ fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
     for path in EMPTY_SAMPLES {
         assert!(inputs.iter().any(|(name, _)| name == path), "missing empty sample {path}");
     }
-    inputs.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     link_provider(Workload::Replay(bencher, inputs));
 }
 
+/// Run the scaling check only when Divan is timing workloads.
 fn main() {
     if std::env::args().any(|argument| argument == BENCH_FLAG) {
         complexity();
@@ -11679,18 +12071,28 @@ use ryo_language::{
     FileTreeFactory, FileTrees as _, Instruments, LanguageBuild, LanguageName, LanguageNaming,
     LanguageRegistration, MeasurementCount, NoteRequest, NumberedConsumer, NumberedFile,
     NumberedWalk, OutcomeName, PointName, ProjectEngine, RegistrationServicePort, Relation,
-    SourcePath, Symbols, TableFill, TypedReader, VisitRequest, WalkEngine, WalkError,
+    SourcePath, SymbolTable, SymbolTableService, Symbols, TableFill, TypedReader, VisitRequest, WalkEngine, WalkError,
     WalkFactoryServicePort, WalkRequest, WordRequest,
 };
 
+/// Item count of the smaller generated input.
 const SIZE: usize = 2_500;
+/// Exclusive time ratio for a fourfold increase in input size.
 const GROWTH_LIMIT: u32 = 5;
+/// Number of reads used to select the fastest sample.
 const ROUNDS: usize = 5;
+/// Cargo flag distinguishing timing from test mode.
 const BENCH_FLAG: &str = "--bench";
+/// Path recognized by the provider for generated input.
 const GENERATED_PATH: &str = "generated.demo";
+/// Independently pinned set of supported non-tree relations.
 const EXPECTED_RELATIONS: &[Relation] = &[Relation::Function];
+/// Divan identity retained for this corpus workload.
+const CORPUS_NAME: &str = "pinned_sources";
+/// Names of pinned samples that must be empty.
 const EMPTY_SAMPLES: &[&str] = &[];
 
+/// Record no instrumentation events while timing.
 #[derive(Clone, Copy)]
 struct QuietKit;
 
@@ -11718,7 +12120,9 @@ impl TableFill for BenchSink {
 
 /// One consumer per workload, with a concrete fact source borrowed for each file.
 struct BenchVisit {
+    /// Full-column requests prepared before timing.
     demands: Vec<(Relation, Demand)>,
+    /// Column buffers reused across fills.
     sink: BenchSink,
 }
 
@@ -11772,19 +12176,31 @@ fn demands(catalog: &impl Catalog, walk: &impl WalkEngine) -> Vec<(Relation, Dem
     reads
 }
 
+/// Read files and measure growth on one bound worker.
 trait BenchmarkServicePort {
+    /// Read a file and request the selected facts.
     fn read(&mut self, path: &str, text: &str) -> Result<(), WalkError>;
+    /// Return the fastest generated read.
     fn timed(&mut self, text: &str) -> Duration;
 }
 
+/// Typed worker and reusable state for one workload.
 struct BenchmarkService<R> {
+    /// Reader opened before timing.
     reader: R,
+    /// Reusable file tree.
     tree: FileTree<QuietKit>,
+    /// Per-worker symbol storage.
     symbols: Symbols,
+    /// Demands and column storage for the workload.
     consumer: BenchVisit,
 }
 
-impl<R: TypedReader<Instruments = QuietKit>> BenchmarkService<R> {
+impl<R> BenchmarkService<R>
+where
+    R: TypedReader<Instruments = QuietKit>,
+{
+    /// Bind one worker to its reusable buffers.
     fn new(reader: R, tree: FileTree<QuietKit>, symbols: Symbols, consumer: BenchVisit) -> Self {
         Self {
             reader,
@@ -11795,7 +12211,10 @@ impl<R: TypedReader<Instruments = QuietKit>> BenchmarkService<R> {
     }
 }
 
-impl<R: TypedReader<Instruments = QuietKit>> BenchmarkServicePort for BenchmarkService<R> {
+impl<R> BenchmarkServicePort for BenchmarkService<R>
+where
+    R: TypedReader<Instruments = QuietKit>,
+{
     fn read(&mut self, path: &str, text: &str) -> Result<(), WalkError> {
         let visit = VisitRequest {
             request: WalkRequest {
@@ -11815,38 +12234,57 @@ impl<R: TypedReader<Instruments = QuietKit>> BenchmarkServicePort for BenchmarkS
     }
 
     fn timed(&mut self, text: &str) -> Duration {
-        (0..ROUNDS)
-            .map(|_| {
-                let sample = ryo_replay::sample(|| self.read(GENERATED_PATH, text));
-                assert_eq!(sample.output, Ok(()), "generated input must be readable");
-                sample.elapsed.wall
-            })
-            .min()
-            .unwrap_or_default()
+        core::iter::repeat_with(|| {
+            let sample = ryo_replay::sample(|| self.read(GENERATED_PATH, text));
+            assert_eq!(sample.output, Ok(()), "generated input must be readable");
+            sample.elapsed.wall
+        })
+        .take(ROUNDS)
+        .min()
+        .unwrap_or_default()
     }
 }
 
+/// Measurements selected by the benchmark entry points.
 enum Workload<'a, 'b> {
+    /// Check scaling on generated sources.
     Growth,
+    /// Time the supplied sources with Divan.
     Replay(divan::Bencher<'a, 'b>, Vec<(String, String)>),
 }
 
 /// The benchmark edge selects the catalog and allocates the buffers once.
 struct BenchInputs<'a, 'b> {
+    /// Work selected before registration.
     workload: Workload<'a, 'b>,
+    /// Catalog used to prepare demands.
     catalog: CatalogService,
+    /// Reusable file tree.
     tree: FileTree<QuietKit>,
+    /// Per-worker symbol storage.
     symbols: Symbols,
+    /// Column buffers reused across fills.
     sink: BenchSink,
 }
 
-struct BenchRegistration<'a, 'b>(Option<BenchInputs<'a, 'b>>);
+/// Bind the selected symbol policy and consume the workload exactly once.
+struct BenchRegistration<'a, 'b, S>(Option<BenchInputs<'a, 'b>>, S);
+/// The workload and the concrete numbered walk supplied by the provider.
 struct PendingBench<'a, 'b, W>(Option<BenchInputs<'a, 'b>>, W);
 
-impl<'a, 'b> LanguageRegistration<QuietKit> for BenchRegistration<'a, 'b> {
+impl<'a, 'b, S> LanguageRegistration<QuietKit> for BenchRegistration<'a, 'b, S>
+where
+    S: SymbolTable + Clone + Send + Sync + 'static,
+{
+    type Table = S;
+
+    fn symbol_table(&self) -> Self::Table {
+        self.1.clone()
+    }
+
     type Registered = Option<()>;
     type Pending<'r, F, P, D>
-        = PendingBench<'a, 'b, NumberedWalk<F, QuietKit, D>>
+        = PendingBench<'a, 'b, NumberedWalk<F, QuietKit, D, S>>
     where
         Self: 'r,
         F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = QuietKit>>,
@@ -11854,24 +12292,26 @@ impl<'a, 'b> LanguageRegistration<QuietKit> for BenchRegistration<'a, 'b> {
         P: ProjectEngine + 'static;
 }
 
-type RegistrationInputs<'r, 'a, 'b, W, P> = (
-    &'r mut BenchRegistration<'a, 'b>,
+/// Inputs supplied by the language registration contract.
+type RegistrationInputs<'r, 'a, 'b, W, P, S> = (
+    &'r mut BenchRegistration<'a, 'b, S>,
     LanguageName,
     LanguageBuild,
     W,
     P,
 );
 
-impl<'a, 'b, W, P> From<RegistrationInputs<'_, 'a, 'b, W, P>> for PendingBench<'a, 'b, W> {
-    fn from((registrar, _, _, walk, _): RegistrationInputs<'_, 'a, 'b, W, P>) -> Self {
+impl<'a, 'b, W, P, S> From<RegistrationInputs<'_, 'a, 'b, W, P, S>> for PendingBench<'a, 'b, W> {
+    fn from((registrar, _, _, walk, _): RegistrationInputs<'_, 'a, 'b, W, P, S>) -> Self {
         Self(registrar.0.take(), walk)
     }
 }
 
-impl<F, D> RegistrationServicePort for PendingBench<'_, '_, NumberedWalk<F, QuietKit, D>>
+impl<F, D, S> RegistrationServicePort for PendingBench<'_, '_, NumberedWalk<F, QuietKit, D, S>>
 where
     F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = QuietKit>>,
     D: Dictionaries<Instruments = QuietKit>,
+    S: SymbolTable + Send + Sync + 'static,
 {
     type Registered = Option<()>;
 
@@ -11905,6 +12345,7 @@ where
     }
 }
 
+/// Choose the worker dependencies and run one workload.
 fn link_provider(workload: Workload<'_, '_>) {
     let kit = QuietKit;
     let files = ryo_language::author::concepts::files::factory::new(kit);
@@ -11915,7 +12356,7 @@ fn link_provider(workload: Workload<'_, '_>) {
         tree: FileTreeFactory::new(kit).empty(),
         symbols: Symbols::default(),
         sink: BenchSink(Vec::new()),
-    }));
+    }), SymbolTableService);
     let linked = ryo_demo::factory::new(kit, files, dictionaries, &mut registrar);
     assert!(
         matches!(linked, Ok(Some(()))),
@@ -11924,40 +12365,47 @@ fn link_provider(workload: Workload<'_, '_>) {
     assert!(registrar.0.is_none(), "provider must register the workload");
 }
 
+/// Build a representative source with the requested number of items.
 fn generated(count: usize) -> String {
-    let text: String = (0..count).map(|i| format!("def f{i}(): pass\n")).collect();
+    let text = "pass\n".repeat(count);
     assert!(!text.is_empty(), "generated workload must contain source");
     text
 }
 
+/// Compare the two generated sizes on one worker.
 fn complexity() {
     link_provider(Workload::Growth);
 }
 
+/// Read all supported relations at both generated sizes.
 #[divan::bench(args = [SIZE, 4 * SIZE])]
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, count: usize) {
     let inputs = vec![(GENERATED_PATH.to_owned(), generated(count))];
     link_provider(Workload::Replay(bencher, inputs));
 }
 
+/// Load the pinned samples outside the timing loop.
 fn pinned_inputs() -> std::io::Result<Vec<(String, String)>> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/allocation");
-    std::fs::read_dir(root)?
+    let mut inputs = std::fs::read_dir(root)?
         .map(|entry| {
             let entry = entry?;
-            let path = entry.file_name().into_string().map_err(|_| {
+            let path = entry.file_name().into_string().map_err(|name| {
                 std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
-                    "expected UTF-8 sample name",
+                    format!("expected UTF-8 sample name, found {}", name.to_string_lossy()),
                 )
             })?;
             let text = std::fs::read_to_string(entry.path())?;
             Ok((path, text))
         })
-        .collect()
+        .collect::<std::io::Result<Vec<_>>>()?;
+    inputs.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    Ok(inputs)
 }
 
-#[divan::bench]
+/// Read every pinned sample with one worker.
+#[divan::bench(name = CORPUS_NAME)]
 fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
     let loaded = pinned_inputs();
     assert!(
@@ -11965,7 +12413,7 @@ fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
         "read pinned samples: {:?}",
         loaded.as_ref().err()
     );
-    let Ok(mut inputs) = loaded else { return };
+    let Ok(inputs) = loaded else { return };
     assert!(
         inputs.iter().any(|(_, text)| !text.is_empty()),
         "supply at least one nonempty pinned allocation sample"
@@ -11976,10 +12424,10 @@ fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
     for path in EMPTY_SAMPLES {
         assert!(inputs.iter().any(|(name, _)| name == path), "missing empty sample {path}");
     }
-    inputs.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     link_provider(Workload::Replay(bencher, inputs));
 }
 
+/// Run the scaling check only when Divan is timing workloads.
 fn main() {
     if std::env::args().any(|argument| argument == BENCH_FLAG) {
         complexity();
@@ -12318,18 +12766,28 @@ use ryo_language::{
     FileTreeFactory, FileTrees as _, Instruments, LanguageBuild, LanguageName, LanguageNaming,
     LanguageRegistration, MeasurementCount, NoteRequest, NumberedConsumer, NumberedFile,
     NumberedWalk, OutcomeName, PointName, ProjectEngine, RegistrationServicePort, Relation,
-    SourcePath, Symbols, TableFill, TypedReader, VisitRequest, WalkEngine, WalkError,
+    SourcePath, SymbolTable, SymbolTableService, Symbols, TableFill, TypedReader, VisitRequest, WalkEngine, WalkError,
     WalkFactoryServicePort, WalkRequest, WordRequest,
 };
 
+/// Item count of the smaller generated input.
 const SIZE: usize = 2_500;
+/// Exclusive time ratio for a fourfold increase in input size.
 const GROWTH_LIMIT: u32 = 5;
+/// Number of reads used to select the fastest sample.
 const ROUNDS: usize = 5;
+/// Cargo flag distinguishing timing from test mode.
 const BENCH_FLAG: &str = "--bench";
+/// Path recognized by the provider for generated input.
 const GENERATED_PATH: &str = "generated.demo";
+/// Independently pinned set of supported non-tree relations.
 const EXPECTED_RELATIONS: &[Relation] = &[Relation::Function];
+/// Divan identity retained for this corpus workload.
+const CORPUS_NAME: &str = "pinned_sources";
+/// Names of pinned samples that must be empty.
 const EMPTY_SAMPLES: &[&str] = &[];
 
+/// Record no instrumentation events while timing.
 #[derive(Clone, Copy)]
 struct QuietKit;
 
@@ -12357,7 +12815,9 @@ impl TableFill for BenchSink {
 
 /// One consumer per workload, with a concrete fact source borrowed for each file.
 struct BenchVisit {
+    /// Full-column requests prepared before timing.
     demands: Vec<(Relation, Demand)>,
+    /// Column buffers reused across fills.
     sink: BenchSink,
 }
 
@@ -12411,19 +12871,31 @@ fn demands(catalog: &impl Catalog, walk: &impl WalkEngine) -> Vec<(Relation, Dem
     reads
 }
 
+/// Read files and measure growth on one bound worker.
 trait BenchmarkServicePort {
+    /// Read a file and request the selected facts.
     fn read(&mut self, path: &str, text: &str) -> Result<(), WalkError>;
+    /// Return the fastest generated read.
     fn timed(&mut self, text: &str) -> Duration;
 }
 
+/// Typed worker and reusable state for one workload.
 struct BenchmarkService<R> {
+    /// Reader opened before timing.
     reader: R,
+    /// Reusable file tree.
     tree: FileTree<QuietKit>,
+    /// Per-worker symbol storage.
     symbols: Symbols,
+    /// Demands and column storage for the workload.
     consumer: BenchVisit,
 }
 
-impl<R: TypedReader<Instruments = QuietKit>> BenchmarkService<R> {
+impl<R> BenchmarkService<R>
+where
+    R: TypedReader<Instruments = QuietKit>,
+{
+    /// Bind one worker to its reusable buffers.
     fn new(reader: R, tree: FileTree<QuietKit>, symbols: Symbols, consumer: BenchVisit) -> Self {
         Self {
             reader,
@@ -12434,7 +12906,10 @@ impl<R: TypedReader<Instruments = QuietKit>> BenchmarkService<R> {
     }
 }
 
-impl<R: TypedReader<Instruments = QuietKit>> BenchmarkServicePort for BenchmarkService<R> {
+impl<R> BenchmarkServicePort for BenchmarkService<R>
+where
+    R: TypedReader<Instruments = QuietKit>,
+{
     fn read(&mut self, path: &str, text: &str) -> Result<(), WalkError> {
         let visit = VisitRequest {
             request: WalkRequest {
@@ -12454,38 +12929,57 @@ impl<R: TypedReader<Instruments = QuietKit>> BenchmarkServicePort for BenchmarkS
     }
 
     fn timed(&mut self, text: &str) -> Duration {
-        (0..ROUNDS)
-            .map(|_| {
-                let sample = ryo_replay::sample(|| self.read(GENERATED_PATH, text));
-                assert_eq!(sample.output, Ok(()), "generated input must be readable");
-                sample.elapsed.wall
-            })
-            .min()
-            .unwrap_or_default()
+        core::iter::repeat_with(|| {
+            let sample = ryo_replay::sample(|| self.read(GENERATED_PATH, text));
+            assert_eq!(sample.output, Ok(()), "generated input must be readable");
+            sample.elapsed.wall
+        })
+        .take(ROUNDS)
+        .min()
+        .unwrap_or_default()
     }
 }
 
+/// Measurements selected by the benchmark entry points.
 enum Workload<'a, 'b> {
+    /// Check scaling on generated sources.
     Growth,
+    /// Time the supplied sources with Divan.
     Replay(divan::Bencher<'a, 'b>, Vec<(String, String)>),
 }
 
 /// The benchmark edge selects the catalog and allocates the buffers once.
 struct BenchInputs<'a, 'b> {
+    /// Work selected before registration.
     workload: Workload<'a, 'b>,
+    /// Catalog used to prepare demands.
     catalog: CatalogService,
+    /// Reusable file tree.
     tree: FileTree<QuietKit>,
+    /// Per-worker symbol storage.
     symbols: Symbols,
+    /// Column buffers reused across fills.
     sink: BenchSink,
 }
 
-struct BenchRegistration<'a, 'b>(Option<BenchInputs<'a, 'b>>);
+/// Bind the selected symbol policy and consume the workload exactly once.
+struct BenchRegistration<'a, 'b, S>(Option<BenchInputs<'a, 'b>>, S);
+/// The workload and the concrete numbered walk supplied by the provider.
 struct PendingBench<'a, 'b, W>(Option<BenchInputs<'a, 'b>>, W);
 
-impl<'a, 'b> LanguageRegistration<QuietKit> for BenchRegistration<'a, 'b> {
+impl<'a, 'b, S> LanguageRegistration<QuietKit> for BenchRegistration<'a, 'b, S>
+where
+    S: SymbolTable + Clone + Send + Sync + 'static,
+{
+    type Table = S;
+
+    fn symbol_table(&self) -> Self::Table {
+        self.1.clone()
+    }
+
     type Registered = Option<()>;
     type Pending<'r, F, P, D>
-        = PendingBench<'a, 'b, NumberedWalk<F, QuietKit, D>>
+        = PendingBench<'a, 'b, NumberedWalk<F, QuietKit, D, S>>
     where
         Self: 'r,
         F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = QuietKit>>,
@@ -12493,24 +12987,26 @@ impl<'a, 'b> LanguageRegistration<QuietKit> for BenchRegistration<'a, 'b> {
         P: ProjectEngine + 'static;
 }
 
-type RegistrationInputs<'r, 'a, 'b, W, P> = (
-    &'r mut BenchRegistration<'a, 'b>,
+/// Inputs supplied by the language registration contract.
+type RegistrationInputs<'r, 'a, 'b, W, P, S> = (
+    &'r mut BenchRegistration<'a, 'b, S>,
     LanguageName,
     LanguageBuild,
     W,
     P,
 );
 
-impl<'a, 'b, W, P> From<RegistrationInputs<'_, 'a, 'b, W, P>> for PendingBench<'a, 'b, W> {
-    fn from((registrar, _, _, walk, _): RegistrationInputs<'_, 'a, 'b, W, P>) -> Self {
+impl<'a, 'b, W, P, S> From<RegistrationInputs<'_, 'a, 'b, W, P, S>> for PendingBench<'a, 'b, W> {
+    fn from((registrar, _, _, walk, _): RegistrationInputs<'_, 'a, 'b, W, P, S>) -> Self {
         Self(registrar.0.take(), walk)
     }
 }
 
-impl<F, D> RegistrationServicePort for PendingBench<'_, '_, NumberedWalk<F, QuietKit, D>>
+impl<F, D, S> RegistrationServicePort for PendingBench<'_, '_, NumberedWalk<F, QuietKit, D, S>>
 where
     F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = QuietKit>>,
     D: Dictionaries<Instruments = QuietKit>,
+    S: SymbolTable + Send + Sync + 'static,
 {
     type Registered = Option<()>;
 
@@ -12544,6 +13040,7 @@ where
     }
 }
 
+/// Choose the worker dependencies and run one workload.
 fn link_provider(workload: Workload<'_, '_>) {
     let kit = QuietKit;
     let files = ryo_language::author::concepts::files::factory::new(kit);
@@ -12554,7 +13051,7 @@ fn link_provider(workload: Workload<'_, '_>) {
         tree: FileTreeFactory::new(kit).empty(),
         symbols: Symbols::default(),
         sink: BenchSink(Vec::new()),
-    }));
+    }), SymbolTableService);
     let linked = ryo_demo::factory::new(kit, files, dictionaries, &mut registrar);
     assert!(
         matches!(linked, Ok(Some(()))),
@@ -12563,40 +13060,47 @@ fn link_provider(workload: Workload<'_, '_>) {
     assert!(registrar.0.is_none(), "provider must register the workload");
 }
 
+/// Build a representative source with the requested number of items.
 fn generated(count: usize) -> String {
-    let text: String = (0..count).map(|i| format!("def f{i}(): pass\n")).collect();
+    let text = "pass\n".repeat(count);
     assert!(!text.is_empty(), "generated workload must contain source");
     text
 }
 
+/// Compare the two generated sizes on one worker.
 fn complexity() {
     link_provider(Workload::Growth);
 }
 
+/// Read all supported relations at both generated sizes.
 #[divan::bench(args = [SIZE, 4 * SIZE])]
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, count: usize) {
     let inputs = vec![(GENERATED_PATH.to_owned(), generated(count))];
     link_provider(Workload::Replay(bencher, inputs));
 }
 
+/// Load the pinned samples outside the timing loop.
 fn pinned_inputs() -> std::io::Result<Vec<(String, String)>> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/allocation");
-    std::fs::read_dir(root)?
+    let mut inputs = std::fs::read_dir(root)?
         .map(|entry| {
             let entry = entry?;
-            let path = entry.file_name().into_string().map_err(|_| {
+            let path = entry.file_name().into_string().map_err(|name| {
                 std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
-                    "expected UTF-8 sample name",
+                    format!("expected UTF-8 sample name, found {}", name.to_string_lossy()),
                 )
             })?;
             let text = std::fs::read_to_string(entry.path())?;
             Ok((path, text))
         })
-        .collect()
+        .collect::<std::io::Result<Vec<_>>>()?;
+    inputs.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    Ok(inputs)
 }
 
-#[divan::bench]
+/// Read every pinned sample with one worker.
+#[divan::bench(name = CORPUS_NAME)]
 fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
     let loaded = pinned_inputs();
     assert!(
@@ -12604,7 +13108,7 @@ fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
         "read pinned samples: {:?}",
         loaded.as_ref().err()
     );
-    let Ok(mut inputs) = loaded else { return };
+    let Ok(inputs) = loaded else { return };
     assert!(
         inputs.iter().any(|(_, text)| !text.is_empty()),
         "supply at least one nonempty pinned allocation sample"
@@ -12615,10 +13119,10 @@ fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
     for path in EMPTY_SAMPLES {
         assert!(inputs.iter().any(|(name, _)| name == path), "missing empty sample {path}");
     }
-    inputs.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     link_provider(Workload::Replay(bencher, inputs));
 }
 
+/// Run the scaling check only when Divan is timing workloads.
 fn main() {
     if std::env::args().any(|argument| argument == BENCH_FLAG) {
         complexity();

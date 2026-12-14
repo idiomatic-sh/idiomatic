@@ -1,3 +1,7 @@
+## 0.2.16
+
+Pass the benchmark’s symbol table through typed registration. Keep the existing Divan workload names when binding the corpus replay.
+
 ## 0.2.15
 
 Enforce one factory per injectable component, static dispatch and caller-selected dependencies.

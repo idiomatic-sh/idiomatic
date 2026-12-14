@@ -1,3 +1,7 @@
+## 0.5.41
+
+Use benchmark 0.2.16 to register provider workloads with the selected symbol table.
+
 ## 0.5.40
 
 Bind worker-owned typed readers and keep catalog item dispatch on the existing shared language interface.
