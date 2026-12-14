@@ -9,11 +9,11 @@ use ryo_language::{
     Builders as _, ByteSlice, CellWord, Decoded as _, DecodedText, ElementReads as _, Elements,
     ExpansionId, ExpansionMarks as _, Files as _, Flag, FloatBits, FloatBuffer, Flow as _,
     FlowEdgeKind, FlowStepKind, Keys as _, KindBits, ManifestName, NO_FIELD, NO_SYMBOL, NameNote,
-    NameText, Names as _, Noted, Notes as _, ObservedEntries, Offset, PlaceLookup, Position,
-    PreparedShapes, PrimaryFileRole, ProjectContextServicePort as _, PropertyId, ReportText,
-    RetainedKeyIndex, ShapeClass, ShapeExtent, ShapeIndex, ShapeStep, ShapeWord, Shapes as _,
-    SourcePath, SymbolTable as _, SymbolText, Symbols, TableBuilder, TargetReach, Targets as _,
-    Trees as _, WrittenTarget,
+    NameText, Names as _, Noted, Notes as _, ObservedEntries, ObservedEntryState, Offset,
+    PlaceLookup, Position, PreparedShapes, PrimaryFileRole, ProjectContextServicePort as _,
+    PropertyId, ReportText, RetainedKeyIndex, ShapeClass, ShapeExtent, ShapeIndex, ShapeStep,
+    ShapeWord, Shapes as _, SourcePath, SymbolTable as _, SymbolText, Symbols, TableBuilder,
+    TargetReach, Targets as _, Trees as _, WrittenTarget,
 };
 use ryo_language::{Dictionaries as _, DictionaryFactory};
 use ryo_relations::{Name, PlaceNumber, TextHash};
@@ -410,13 +410,11 @@ fn exercise_author_contract_coverage(file: &FixtureFile) {
         "primary_role_from_manifests classifies manifest vs source role"
     );
     let observed_entries = ObservedEntries::default();
-    assert_eq!(project_ctx.receipt(&observed_entries), [], "empty receipt");
+    let receipt = project_ctx.receipt(&observed_entries);
+    assert_eq!(receipt, [], "empty receipt");
     let unobserved = ryo_language::FilePath::default();
-    assert_eq!(
-        project_ctx.state(&observed_entries, &unobserved),
-        ryo_language::ObservedEntryState::Unknown,
-        "no observation in an empty batch"
-    );
+    let state = project_ctx.state(&observed_entries, &unobserved);
+    assert_eq!(state, ObservedEntryState::Unknown, "absent path");
 
     let mut scratch_elements = Elements::default();
     let mut scratch_symbols = Symbols::default();
