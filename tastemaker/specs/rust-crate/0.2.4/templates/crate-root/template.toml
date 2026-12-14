@@ -58,7 +58,7 @@ pub mod inbound;
 mod outbound;
 {%- endif %}
 {%- endif %}
-{%- if present["domain-concepts"] | default(false) %}
+{%- if present["domain-concepts"] | default(false) or (present.entries | default(false) and present.domain | default(false)) %}
 
 mod domain;
 {%- endif %}

@@ -3,9 +3,14 @@ why = "Presents every answer in one small module, so a command returns its answe
 content = '''
 {% if scaffold | default(false) -%}
 //! Output formats, diagnostics and presentation.
+{%- if present["output-dry-run"] | default(false) %}
 pub mod dry_run;
+{%- endif %}
 mod pager;
 pub mod progress;
+{%- if present["output-render"] | default(false) %}
+pub(crate) mod render;
+{%- endif %}
 
 #[cfg(test)]
 #[path = "output_test.rs"]

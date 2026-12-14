@@ -4,6 +4,12 @@ content = '''
 {% if present["output-render"] | default(false) -%}
 //! What the user does next about each error a command can end with.
 #![deny(clippy::wildcard_enum_match_arm)]
+{%- if scaffold | default(false) %}
+
+#[cfg(test)]
+#[path = "remedy_test.rs"]
+mod tests;
+{%- endif %}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Next {

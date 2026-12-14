@@ -2,7 +2,9 @@ description = "One fixed implementation, data, contract or proof role of the CLI
 why = "The CLI spec selects the filename and the required work. Each role has its own unfinished input."
 content = '''
 //! {{ task }}.
+{% if scaffold | default(false) -%}
 compile_error!("TM: {{ task }}");
+{% endif -%}
 '''
 [params]
 task = { type = "text", description = "The work required by this role." }

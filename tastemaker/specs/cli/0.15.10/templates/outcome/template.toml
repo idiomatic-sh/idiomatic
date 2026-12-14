@@ -6,6 +6,12 @@ content = '''
 #![deny(clippy::wildcard_enum_match_arm)]
 
 pub(crate) mod remedy;
+{%- if scaffold | default(false) %}
+
+#[cfg(test)]
+#[path = "outcome_test.rs"]
+mod tests;
+{%- endif %}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[must_use = "propagate the command Outcome to the CLI exit status"]

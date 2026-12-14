@@ -1,7 +1,6 @@
 description = "A command's module file: the command, its connections, its composition, its schemas, and its test under #[cfg(test)]."
 why = "Declares a command and the files every command has beside it, each one primitive: the connections that open its stores, the composition that wires its service, the schemas that check its arguments, and its test, so each command directory compiles as one unit. A command's optional files (its fixtures) are declared by `module-declares`, which reads the directory: a template sees only its own instance, not the part's optional files."
 content = '''
-{% if present["output-render"] | default(false) -%}
 //! `{{ resource }} {{ command }}`.
 
 mod command;
@@ -18,29 +17,11 @@ mod command_test;
 
 #[cfg(test)]
 mod composition_test;
-{% else -%}
-//! `{{ resource }} {{ command }}`.
-
-mod command;
-pub(crate) mod factory;
-pub(crate) mod interface;
-pub(crate) mod composition;
-{%- if present["connections"] | default(false) %}
-pub(crate) mod connections;
-{%- endif %}
-pub(crate) mod schemas;
-
-#[cfg(test)]
-mod command_test;
-
-#[cfg(test)]
-mod composition_test;
-{%- if present["edge-fixtures"] | default(false) %}
+{%- if present["edge-fixtures"] | default(false) and (scaffold | default(false) or not (present["output-render"] | default(false))) %}
 
 #[cfg(test)]
 pub(crate) mod fixtures;
 {%- endif %}
-{% endif -%}
 '''
 
 [params]
