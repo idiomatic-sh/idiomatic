@@ -1,16 +1,16 @@
 //! Link or register this provider with caller-supplied dependencies.
 
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::TomlScratch;
+use crate::domain::file_view::types::{ParserScratch, TomlScratch};
 use crate::inbound::use_cases::walk::{self, readers::fills};
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::Instruments;
+use ryo_language::walk::interface::SyntaxOutboundPort;
 
 /// Bind the parser and its UTF-8 source reader to the provider's kit.
 pub(crate) fn build_syntax<I>(
     instruments: I,
     view: impl FileViewServicePort<I>,
-) -> impl SyntaxOutboundPort<I>
+) -> impl SyntaxOutboundPort<I, Scratch = ParserScratch>
 where
     I: Instruments,
 {

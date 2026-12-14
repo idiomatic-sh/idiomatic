@@ -538,27 +538,25 @@ impl<T: FileViewServicePort<PrefixLog>> FileViewServicePort<PrefixLog> for Count
 
 /// Parse the same nonempty document with a separately observed parser kit.
 fn parse_with(
-    reader: impl ryo_language::Trees + Send + Sync,
+    reader: impl ryo_language::Trees + Send + Sync + 'static,
     recording: impl FileViewServicePort<PrefixLog>,
 ) -> FileTree<PrefixLog> {
     use crate::domain::file_view::types::ParserScratch;
-    use crate::outbound::syntax::{interface::SyntaxOutboundPort as _, types::SyntaxSource};
+    use crate::outbound::syntax::fixtures::contract::{read, request};
     use ryo_language::{Count, FileTreeFactory, FileTrees as _, finished, writer};
 
     let parser = PrefixLog::default();
     let adapter = super::factory::new(parser.clone(), recording, reader);
     let mut tree = FileTreeFactory::new(parser.clone()).empty();
     let mut sink = writer(&mut tree, Count::from(64_usize));
-    let mut decodings = Decodings::default();
-    adapter
-        .read(
-            SyntaxSource(b"[package]\nname = \"demo\"\n"),
-            &mut decodings,
-            &mut ParserScratch::default(),
-            &mut sink,
-        )
-        .expect("valid TOML");
-    assert_eq!(decodings.text.0, "demo");
+    let mut scratch = ParserScratch::default();
+    read(
+        &adapter,
+        &mut sink,
+        &request(b"[package]\nname = \"demo\"\n"),
+        &mut scratch,
+    );
+    assert_eq!(scratch.decodings.text.0, "demo");
     let _finished = finished(&mut sink);
     assert_eq!(parser.0.load(Ordering::Relaxed), 0);
     tree

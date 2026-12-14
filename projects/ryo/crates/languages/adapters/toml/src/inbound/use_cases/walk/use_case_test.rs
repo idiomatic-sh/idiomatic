@@ -13,7 +13,6 @@ use crate::domain::syntax::service::{kind_bits, kinds};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contracts::{selected_walk, walk};
-use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
     AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldRequest, FileId,
@@ -204,7 +203,7 @@ fn probe_error_closes_span() -> &'static str {
     let bad = failing_walk_with(kit.clone());
     let result = FillProbe::new(&bad, kit.clone()).fill(
         SourcePath::from("Cargo.toml"),
-        SyntaxSource(b"a = 1\n"),
+        ByteSlice::from(b"a = 1\n".as_slice()),
         Relation::Entry,
         all_columns(Count::from(14_usize)),
     );
@@ -280,7 +279,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         Given::DemandColumns => {
             let summary = FillProbe::new(&instance, crate::fixtures::contract::QuietKit).fill(
                 SourcePath::from("sample.toml"),
-                SyntaxSource(b"alpha = 1\n"),
+                ByteSlice::from(b"alpha = 1\n".as_slice()),
                 Relation::Entry,
                 all_columns(Count::from(14_usize)),
             )?;
@@ -289,7 +288,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         Given::DemandExists => {
             let summary = FillProbe::new(&instance, crate::fixtures::contract::QuietKit).fill(
                 SourcePath::from("sample.toml"),
-                SyntaxSource(b"alpha = 1\n"),
+                ByteSlice::from(b"alpha = 1\n".as_slice()),
                 Relation::Entry,
                 Demand::Exists,
             )?;
@@ -334,7 +333,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             drop(
                 FillProbe::new(&bad, crate::fixtures::contract::QuietKit).fill(
                     SourcePath::from("Cargo.toml"),
-                    SyntaxSource(b"a = 1\n"),
+                    ByteSlice::from(b"a = 1\n".as_slice()),
                     Relation::Entry,
                     all_columns(Count::from(14_usize)),
                 )?,

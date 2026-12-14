@@ -143,7 +143,7 @@ fn check<I>(service: &impl WalkedValuesServicePort<I>, storage: I)
 where
     I: Instruments,
 {
-    use crate::outbound::syntax::{interface::SyntaxOutboundPort as _, types::SyntaxSource};
+    use crate::outbound::syntax::fixtures::contract::{read, request};
     let view = file_view::factory::new(storage.clone(), ryo_language::CellsService);
     let parser = crate::factory::build_syntax(storage.clone(), view.clone());
     let mut tree =
@@ -151,20 +151,8 @@ where
     let mut writer = ryo_language::writer(&mut tree, Count::from(32_usize));
     let mut scratch = file_view::types::TomlScratch::default();
     let source = br#"a=["x"]"#;
-    parser
-        .read(
-            SyntaxSource(source),
-            &mut scratch.decodings,
-            &mut scratch.parser,
-            &mut writer,
-        )
-        .expect("parse an array");
-    let request = ryo_language::WalkRequest {
-        path: ryo_language::SourcePath::from("a.toml"),
-        file: FileId::from(0_u32),
-        source: ByteSlice::from(source.as_slice()),
-        fields: ryo_language::FieldRequest::Wanted,
-    };
+    let request = request(source);
+    read(&parser, &mut writer, &request, &mut scratch.parser);
     let mut file = view.open(ryo_language::finished(&mut writer), &request, &mut scratch);
     let mut words = ryo_language::Dictionaries::layer(
         &ryo_language::DictionaryFactory::new(storage.clone()),

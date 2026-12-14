@@ -1,10 +1,9 @@
 //! Test support for the per-file `walk` use case: fake syntax port returning `WalkError::Library`
 //! and helper visitors for exercising `WalkUseCase::walk`.
 
-use crate::domain::file_view::types::{Decodings, ParserScratch, TomlScratch};
+use crate::domain::file_view::types::{ParserScratch, TomlScratch};
 use crate::fixtures::contract::{ColumnSink, QuietKit};
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use crate::outbound::syntax::types::SyntaxSource;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
     AbsenceCause, ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FactSource as _,
@@ -41,13 +40,33 @@ impl Instruments for CountingKit {
 pub(crate) struct FailingSyntax;
 
 impl<I: Instruments> SyntaxOutboundPort<I> for FailingSyntax {
-    fn read(
-        &self,
-        _text: SyntaxSource<'_>,
-        _decodings: &mut Decodings,
-        _scratch: &mut ParserScratch,
-        _builder: &mut FileTreeWriter<'_, I>,
-    ) -> Result<(), WalkError> {
+    type Scratch = ParserScratch;
+    type Reader<'a, 'tree: 'a> = FailingReader;
+}
+
+/// Reject a file before writing syntax or decoding any text.
+pub(crate) struct FailingReader;
+
+impl<I: Instruments>
+    From<(
+        &FailingSyntax,
+        &mut FileTreeWriter<'_, I>,
+        &mut ParserScratch,
+    )> for FailingReader
+{
+    fn from(
+        _: (
+            &FailingSyntax,
+            &mut FileTreeWriter<'_, I>,
+            &mut ParserScratch,
+        ),
+    ) -> Self {
+        Self
+    }
+}
+
+impl SyntaxReadServicePort for FailingReader {
+    fn read(&mut self, _request: &WalkRequest<'_>) -> Result<(), WalkError> {
         Err(WalkError::Library)
     }
 }
@@ -156,7 +175,7 @@ impl<'a, W: WalkProviderServicePort<Instruments = I>, I: Instruments> FillProbe<
     pub(crate) fn fill(
         mut self,
         path: SourcePath<'_>,
-        source: SyntaxSource<'_>,
+        source: ByteSlice<'_>,
         relation: Relation,
         demand: Demand,
     ) -> Result<FillSummary, WalkError> {
@@ -173,7 +192,7 @@ impl<'a, W: WalkProviderServicePort<Instruments = I>, I: Instruments> FillProbe<
         let request = WalkRequest {
             path,
             file: FileId::from(0_u32),
-            source: ByteSlice::from(source.0),
+            source,
             fields: FieldRequest::Wanted,
         };
         ryo_language::walk::factory::new(self.walk, &mut tree, &mut scratch, &mut visitor)

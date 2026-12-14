@@ -152,7 +152,7 @@ where
 {
     use crate::domain::key_slots::types::KeyText;
     use crate::domain::model::types::EntryFact;
-    use crate::outbound::syntax::{interface::SyntaxOutboundPort as _, types::SyntaxSource};
+    use crate::outbound::syntax::fixtures::contract::{read, request};
     use ryo_language::{Integer, Position};
     let view = file_view::factory::new(storage.clone(), ryo_language::CellsService);
     let syntax = crate::factory::build_syntax(storage.clone(), view.clone());
@@ -160,20 +160,8 @@ where
     let mut writer = ryo_language::writer(&mut tree, Count::from(32_usize));
     let mut scratch = file_view::types::TomlScratch::default();
     let source = b"a=1";
-    syntax
-        .read(
-            SyntaxSource(source),
-            &mut scratch.decodings,
-            &mut scratch.parser,
-            &mut writer,
-        )
-        .expect("parse assignment");
-    let request = ryo_language::WalkRequest {
-        path: ryo_language::SourcePath::from("a.toml"),
-        file: FileId::from(0_u32),
-        source: ByteSlice::from(source.as_slice()),
-        fields: ryo_language::FieldRequest::Wanted,
-    };
+    let request = request(source);
+    read(&syntax, &mut writer, &request, &mut scratch.parser);
     let mut file = view.open(ryo_language::finished(&mut writer), &request, &mut scratch);
     let key = Position::from(3_u32);
     assert_eq!(file.modelled, Modelled::Waiting);

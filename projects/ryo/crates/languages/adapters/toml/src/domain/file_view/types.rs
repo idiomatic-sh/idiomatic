@@ -92,6 +92,8 @@ pub(crate) struct DigitBuffer(pub(crate) String);
 /// Reusable traversal stacks and scratch text owned by `TomlScratch` and lent to the syntax adapter per file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ParserScratch {
+    /// What the library decoded of the tokens of the file in hand.
+    pub(crate) decodings: Decodings,
     /// Open constructs tracked by the event writer.
     pub(crate) writer_open: Vec<Kind>,
     /// Trivia held after a key part until the key continues or closes.
@@ -107,8 +109,6 @@ pub(crate) struct ParserScratch {
 /// The buffers a worker keeps from file to file: refilled for each file, never reallocated.
 #[derive(Debug, Default)]
 pub(crate) struct TomlScratch {
-    /// What the library decoded of the tokens of the file in hand.
-    pub(crate) decodings: Decodings,
     /// The model's tables.
     pub(crate) model: TomlModel,
     /// Reusable line-start offsets for `source_location`.

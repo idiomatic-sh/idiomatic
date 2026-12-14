@@ -4,7 +4,7 @@
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::{TomlFile, TomlScratch};
+use crate::domain::file_view::types::{ParserScratch, TomlFile, TomlScratch};
 use crate::domain::language::constants::SKIPS;
 use crate::domain::model::interface::Model;
 use crate::domain::nodes::types::Node;
@@ -12,10 +12,9 @@ use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::syntax::service::{field_name, fields, kind_names, kind_of};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use crate::outbound::syntax::types::SyntaxSource;
 use crate::types::TomlPoint;
 use ryo_language::walk::interface::LanguageServicePort;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkScratch, WalkUseCase};
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, FieldNames, FileCompleteness, Fill,
@@ -93,13 +92,17 @@ impl WalkScratch for TomlScratch {
     fn reset_after_file(&mut self) {
         let items_cap = Count::from(SOFT_CAP_ITEMS);
         let stack_cap = Count::from(SOFT_CAP_PARSER_STACK);
-        self.decodings.places.clear();
-        if self.decodings.places.capacity() > SOFT_CAP_ITEMS {
-            self.decodings.places.shrink_to(SOFT_CAP_ITEMS);
+        self.parser.decodings.places.clear();
+        if self.parser.decodings.places.capacity() > SOFT_CAP_ITEMS {
+            self.parser.decodings.places.shrink_to(SOFT_CAP_ITEMS);
         }
-        self.decodings.text.0.clear();
-        if self.decodings.text.0.capacity() > SOFT_CAP_DECODED_BYTES {
-            self.decodings.text.0.shrink_to(SOFT_CAP_DECODED_BYTES);
+        self.parser.decodings.text.0.clear();
+        if self.parser.decodings.text.0.capacity() > SOFT_CAP_DECODED_BYTES {
+            self.parser
+                .decodings
+                .text
+                .0
+                .shrink_to(SOFT_CAP_DECODED_BYTES);
         }
         clear_and_shrink_vec(&mut self.model.mappings, items_cap);
         clear_and_shrink_vec(&mut self.model.entries, items_cap);
@@ -131,7 +134,7 @@ where
     F: FileViewServicePort<I>,
     M: Model + Send + Sync + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
     I: Instruments,
 {
     type Scratch = TomlScratch;
@@ -307,7 +310,7 @@ where
     F: FileViewServicePort<I>,
     M: Model + Send + Sync + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
     I: Instruments,
     V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, R, F, M>>>,
 {
@@ -315,20 +318,14 @@ where
         let provider = self.provider;
         let tree = &mut *self.tree;
         let scratch = &mut *self.scratch;
-        let bytes: &[u8] = request.source.into();
-        scratch.decodings.places.clear();
-        scratch.decodings.text.0.clear();
         {
             let start = provider
                 .ports
                 .instruments
                 .enter(PointName::from(TomlPoint::WalkSyntax));
-            let syntax_result = provider.ports.syntax.read(
-                SyntaxSource(bytes),
-                &mut scratch.decodings,
-                &mut scratch.parser,
-                tree,
-            );
+            let syntax_result =
+                S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.parser))
+                    .read(&request);
             provider.ports.instruments.leave(start, &[]);
             syntax_result?;
         }
@@ -393,7 +390,7 @@ macro_rules! absent {
 impl<S, I, L, R, F, M> Fillers for WalkProviderService<WalkPorts<S, I, L, R, F, M>>
 where
     I: Instruments,
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
     L: LanguageServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
     F: FileViewServicePort<I>,

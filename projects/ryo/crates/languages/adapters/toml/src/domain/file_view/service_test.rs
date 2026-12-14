@@ -137,7 +137,7 @@ where
     service.record(&mut state, start, end, DecodedSlice(decoded_text));
     assert_eq!(state, expected);
     assert_eq!(state.places.get(&bounds), Some(&range));
-    scratch.decodings = state;
+    scratch.parser.decodings = state;
     let request = ryo_language::WalkRequest {
         source: ByteSlice::from(raw.as_bytes()),
         file: FileId::from(2_u32),
@@ -155,7 +155,7 @@ where
         table: &tree,
         text: request.source,
         file: request.file,
-        decodings: &scratch.decodings,
+        decodings: &scratch.parser.decodings,
     };
     let root = Position::from(0_u32);
     let token = Position::from(1_u32);
