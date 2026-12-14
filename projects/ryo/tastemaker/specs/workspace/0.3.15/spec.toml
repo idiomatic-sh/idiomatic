@@ -41,6 +41,7 @@ rules = [
     "crates/kernel/relations/src/catalog/collections/relations/*/item.rs",
     "crates/languages/adapters/*/src/domain/refinements/collections/refinements/*/item.rs",
   ], params = { contracts = [
+    { kind = "item", role = "relations", owner = "<Part>Item", trait = "FillItem", generator = "" },
     { kind = "item", role = "relations", owner = "<Part>Item", trait = "FillItem", generator = "ryo_language::fills" },
     { kind = "item", role = "manifests", owner = "<Part>Item", trait = "ManifestItem", generator = "ryo_language::reads" },
     { kind = "item", role = "links", owner = "<Part>Item", trait = "ManifestItem", generator = "ryo_language::reads" },
@@ -585,11 +586,16 @@ then.findings = [{ rule = "idiomatic.arch/single-factory", path = "crates/engine
 
 [[scenarios]]
 id = "provider-relation-contract"
-scenario = "A private provider marker cannot stand in for the common relation contract. Another provider that invokes the common generator passes."
+scenario = "The generator and a direct implementation bind the same contract. A private marker or an implementation for a different owner cannot satisfy the item."
 given.files."crates/languages/adapters/first/src/domain/relations/collections/relations/calls/item.rs" = "pub struct CallsItem; ryo_language::fills!(CallsItem);"
-given.files."crates/languages/adapters/second/src/domain/relations/collections/relations/calls/item.rs" = "pub struct CallsItem; impl RustFill for CallsItem {}"
+given.files."crates/languages/adapters/second/src/domain/relations/collections/relations/calls/item.rs" = "pub struct CallsItem; impl OtherItem for CallsItem {}"
+given.files."crates/languages/adapters/third/src/domain/relations/collections/relations/calls/item.rs" = "use ryo_language::FillItem; pub struct CallsItem<I>(I); impl<I> FillItem for CallsItem<I> where I: Instruments {}"
+given.files."crates/languages/adapters/fourth/src/domain/relations/collections/relations/calls/item.rs" = "pub struct CallsItem; struct OtherItem; impl ryo_language::FillItem for OtherItem {}"
 then.only = ["idiomatic.arch/executable-implements-role"]
-then.findings = [{ rule = "idiomatic.arch/executable-implements-role", path = "crates/languages/adapters/second/src/domain/relations/collections/relations/calls/item.rs" }]
+then.findings = [
+  { rule = "idiomatic.arch/executable-implements-role", path = "crates/languages/adapters/second/src/domain/relations/collections/relations/calls/item.rs" },
+  { rule = "idiomatic.arch/executable-implements-role", path = "crates/languages/adapters/fourth/src/domain/relations/collections/relations/calls/item.rs" },
+]
 
 [[scenarios]]
 id = "component-ownership"

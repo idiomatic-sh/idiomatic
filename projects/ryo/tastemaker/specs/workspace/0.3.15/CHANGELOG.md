@@ -1,3 +1,7 @@
+## 0.3.15
+
+Check both direct and generated implementations of the provider relation contract against the owning directory.
+
 ## 0.3.14
 
 Keep trait names in bounds distinct from unrelated concrete roles during workspace construction checks.
