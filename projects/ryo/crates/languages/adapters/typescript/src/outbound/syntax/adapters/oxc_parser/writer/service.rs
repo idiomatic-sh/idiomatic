@@ -9,8 +9,6 @@ use super::super::types::OxcPasses;
 use super::super::types::{
     FlatArena, LeafIndex, NodeIndex, PieceHandle, PieceRef, PropIndex, PropValue, ScratchHandles,
 };
-use crate::domain::fields::interface::Fields as _;
-use crate::domain::fields::service::FieldsService;
 use crate::domain::fields::types::{ChildFamily, ChildIndex};
 use crate::domain::file_view::types::{DecodedEntry, TokenOrdinal};
 use crate::domain::numbered_fields::interface::NumberedFields;
@@ -240,7 +238,7 @@ fn write_numbered(
                     .unwrap_or_default(),
                 source: state.source,
             };
-            FieldsService.field_bits(state.roles.field_of_child(&family, ChildIndex(at)))
+            FieldCode::from(state.roles.field_of_child(&family, ChildIndex(at)))
         };
         if let Some(&raw) = state.buffers.sibling_pieces.get(piece_base + at) {
             write_numbered(arena, PieceHandle(raw.0), role, state);

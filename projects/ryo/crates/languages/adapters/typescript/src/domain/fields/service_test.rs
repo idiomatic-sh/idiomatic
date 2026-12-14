@@ -1,10 +1,11 @@
 //! Unit cases for `FieldsService`.
 
-use super::interface::{Fields as _, OrderedFieldNames as _};
-use super::service::FieldsService;
+use super::interface::FieldsServicePort as _;
 use super::types::Field;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use ryo_language::FieldCode;
 use ryo_language::Fillers as _;
+use strum::IntoEnumIterator as _;
 
 /// Scenarios checking field numbering and names.
 #[derive(Clone, Copy, Debug)]
@@ -37,19 +38,17 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(scenario: Scenario) -> bool {
     match scenario {
         Scenario::SequentialCodes => {
-            let names =
-                super::factory::new(crate::fixtures::contract::QuietKit, FieldsService).names();
+            let names = super::factory::new(crate::fixtures::contract::QuietKit).names();
             let published = crate::fixtures::contracts::walk().vocabulary();
             published.fields == names
-                && names.0.len() == FieldsService.fields().count()
-                && FieldsService.fields().enumerate().all(|(idx, field)| {
-                    usize::from(u16::from(FieldsService.field_bits(field))) == idx
-                        && names.0.get(idx) == Some(&FieldsService.field_name(field))
+                && names.0.len() == Field::iter().count()
+                && Field::iter().enumerate().all(|(idx, field)| {
+                    usize::from(u16::from(FieldCode::from(field))) == idx
+                        && names.0.get(idx).copied().map(<&str>::from) == Some(<&str>::from(field))
                 })
         }
         Scenario::NoneField => {
-            u16::from(FieldsService.field_bits(Field::None)) == 0
-                && <&str>::from(FieldsService.field_name(Field::None)) == "none"
+            u16::from(FieldCode::from(Field::None)) == 0 && <&str>::from(Field::None) == "none"
         }
     }
 }

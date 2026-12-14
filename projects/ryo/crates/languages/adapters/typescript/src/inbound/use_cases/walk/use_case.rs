@@ -4,7 +4,7 @@
 
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;
-use crate::domain::fields::interface::OrderedFieldNames;
+use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::file_view::interface::{FileView, OpenFile as _};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{PassState, TypeScriptFile, TypeScriptWalkFile};
@@ -206,7 +206,7 @@ where
     S: SyntaxOutboundPort<I> + 'static,
     E: EmbeddedReaders,
     R: FillsServicePort<I>,
-    K: OrderedFieldNames + Send + Sync + 'static,
+    K: FieldsServicePort + Send + Sync + 'static,
     N: NotesPort + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
@@ -389,7 +389,7 @@ where
     S: SyntaxOutboundPort<I> + 'static,
     E: EmbeddedReaders,
     R: FillsServicePort<I>,
-    K: OrderedFieldNames + Send + Sync + 'static,
+    K: FieldsServicePort + Send + Sync + 'static,
     N: NotesPort + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
@@ -642,7 +642,7 @@ where
     S: SyntaxOutboundPort<I> + 'static,
     E: EmbeddedReaders,
     R: FillsServicePort<I>,
-    K: OrderedFieldNames + Send + Sync + 'static,
+    K: FieldsServicePort + Send + Sync + 'static,
     N: NotesPort + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,

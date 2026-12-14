@@ -1,13 +1,9 @@
-//! Bind the field vocabulary once when the provider opens a worker.
+//! Bind the field vocabulary at worker construction.
 
-use super::interface::{Fields, OrderedFieldNames};
+use super::interface::FieldsServicePort;
 use ryo_language::Instruments;
 
-/// Use the supplied grammar and the same recorder as the other walk services.
-pub(crate) fn new<I, F>(instruments: I, fields: F) -> impl OrderedFieldNames
-where
-    I: Instruments,
-    F: Fields,
-{
-    super::service::OrderedFields::new(instruments, fields)
+/// Publish names for the TypeScript grammar on the caller's recorder.
+pub(crate) fn new(instruments: impl Instruments) -> impl FieldsServicePort {
+    super::service::FieldsService::new(instruments)
 }

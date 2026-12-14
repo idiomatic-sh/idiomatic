@@ -47,7 +47,7 @@ impl EmbeddedReaders for EmptyEmbeddedReaders {
 /// Distinguishes the selected vocabulary from the native grammar.
 struct SelectedFields;
 
-impl crate::domain::fields::interface::OrderedFieldNames for SelectedFields {
+impl crate::domain::fields::interface::FieldsServicePort for SelectedFields {
     fn names(&self) -> ryo_language::FieldNames {
         ryo_language::FieldNames(vec![ryo_language::NameText::from("selected-field")])
     }

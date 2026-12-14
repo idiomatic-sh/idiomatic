@@ -239,10 +239,7 @@ where
     I: Instruments,
 {
     crate::inbound::use_cases::walk::factory::new(WalkPorts {
-        fields: crate::domain::fields::factory::new(
-            instruments.clone(),
-            crate::domain::fields::service::FieldsService,
-        ),
+        fields: crate::domain::fields::factory::new(instruments.clone()),
         fills: fills::factory::new(instruments.clone(), relation_readers(&instruments)),
         language,
         views: FileViewService.opener(instruments.clone()),
