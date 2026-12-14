@@ -28,10 +28,18 @@ pub trait Instruments: Clone + Send + Sync + 'static {
 
     /// Open a span now and close it without counts when the guard drops, even on unwind.
     /// Keep guards on the opening thread and drop nested guards in reverse order.
+    /// Drop any iterator that owns a guard before leaving its enclosing span.
+    /// Closing a span during unwinding reports the call without a success or failure outcome.
+    ///
+    /// ```
+    /// use instrumentation::{Instruments, Off, point_literal};
+    /// let guard = Off.span(point_literal(b"scan"));
+    /// drop(guard);
+    /// ```
     ///
     /// ```compile_fail,E0277
-    /// use instrumentation::{Instruments, Off};
-    /// let guard = Off.span("scan".into());
+    /// use instrumentation::{Instruments, Off, point_literal};
+    /// let guard = Off.span(point_literal(b"scan"));
     /// std::thread::spawn(move || drop(guard));
     /// ```
     #[must_use = "keep the guard alive for the duration of the span"]

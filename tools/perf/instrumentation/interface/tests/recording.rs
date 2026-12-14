@@ -183,3 +183,31 @@ fn fallible_calls_record_one_outcome_and_keep_their_results() {
         BTreeMap::from([("Succeeded", 1), ("Failed", 1)])
     );
 }
+
+#[test]
+fn nested_guards_close_in_reverse_order_during_unwind() {
+    let kit = Recorder::default();
+    let result = std::panic::catch_unwind(|| {
+        let _walk = kit.span(WALK);
+        let _file = kit.span(FILE);
+        panic!("interrupted scan");
+    });
+    assert!(result.is_err());
+    let snapshot = kit.snapshot().unwrap();
+    let points = &snapshot.threads[&thread::current().id()].points;
+    for name in ["scan.walk", "scan.file"] {
+        assert_eq!(points[name].calls, 1);
+        assert!(points[name].counts.is_empty());
+        assert!(points[name].outcomes.is_empty());
+    }
+}
+
+#[test]
+fn dropping_an_outer_guard_first_invalidates_the_recording() {
+    let kit = Recorder::default();
+    let walk = kit.span(WALK);
+    let file = kit.span(FILE);
+    drop(walk);
+    drop(file);
+    assert_eq!(kit.snapshot(), Err(RecordingError::OutOfOrder));
+}
