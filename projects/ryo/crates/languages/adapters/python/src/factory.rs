@@ -108,6 +108,7 @@ where
 fn build_walk<I, L>(
     instruments: I,
     language: impl Fn(I) -> L + Send + Sync + 'static,
+    nodes: impl Fn() -> <PythonSemantics as SemanticProvider<I>>::Nodes + Send + Sync + 'static,
     settings: crate::settings::Settings,
 ) -> impl ryo_language::WalkFactoryServicePort<
     Worker: ryo_language::walk::interface::WalkProviderServicePort<Instruments = I>,
@@ -116,13 +117,21 @@ where
     I: Instruments,
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
 {
-    move || build_worker(instruments.clone(), language(instruments.clone()), settings)
+    move || {
+        build_worker(
+            instruments.clone(),
+            language(instruments.clone()),
+            nodes(),
+            settings,
+        )
+    }
 }
 
 /// Bind the syntax worker and its semantic passes for both entry points.
 pub(crate) fn build_worker<I, A>(
     instruments: I,
     language: A,
+    nodes: <PythonSemantics as SemanticProvider<I>>::Nodes,
     settings: crate::settings::Settings,
 ) -> PythonWalk<
     WalkPorts<
@@ -140,7 +149,6 @@ where
     I: Instruments,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
 {
-    let nodes = crate::domain::node::service::NodeService;
     let builder = model_builder(instruments.clone());
     PythonWalk {
         ports: WalkPorts {
@@ -363,6 +371,7 @@ where
     let walk = build_walk(
         instruments.clone(),
         crate::domain::language::factory::new,
+        || crate::domain::node::service::NodeService,
         settings,
     );
     let project = build_project(instruments.clone(), dependencies);

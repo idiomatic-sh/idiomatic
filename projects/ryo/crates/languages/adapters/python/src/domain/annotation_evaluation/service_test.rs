@@ -147,6 +147,7 @@ impl Instruments for RowKit {
 
 /// Record both field selection and the position reads made inside annotation traversal.
 struct MeasuredIndex<'a> {
+    annotation: Field,
     fields: &'a RefCell<Vec<Field>>,
     reads: &'a RefCell<Vec<Position>>,
 }
@@ -159,7 +160,11 @@ impl NodeIndexServicePort for MeasuredIndex<'_> {
 
     fn field_code(&self, field: Field) -> FieldCode {
         self.fields.borrow_mut().push(field);
-        NodeService.field_code(field)
+        NodeService.field_code(if field == Field::Annotation {
+            self.annotation
+        } else {
+            field
+        })
     }
 }
 
@@ -170,6 +175,7 @@ fn check_node_index() -> Result<[EvaluationRow; 2], Failure> {
         let fields = RefCell::new(Vec::new());
         let reads = RefCell::new(Vec::new());
         let measured = MeasuredIndex {
+            annotation: Field::Annotation,
             fields: &fields,
             reads: &reads,
         };
@@ -197,6 +203,19 @@ fn check_node_index() -> Result<[EvaluationRow; 2], Failure> {
         );
         assert!(reads.borrow().contains(&Position::from(3)));
         assert!(reads.borrow().contains(&Position::from(7)));
+
+        // The input has no return annotation. Redirecting that single lookup
+        // must change both detection and traversal on the same parsed file.
+        let redirected = AnnotationEvaluationService::new(
+            MeasuredIndex {
+                annotation: Field::Returns,
+                fields: &fields,
+                reads: &reads,
+            },
+            QuietKit,
+        );
+        assert_eq!(redirected.has_annotation(file.table), Flag::Lowered);
+        assert!(rows(&redirected, file.table).is_empty());
     });
     actual.try_into().map_err(|_unexpected| ())
 }
