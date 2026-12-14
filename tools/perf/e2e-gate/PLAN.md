@@ -27,6 +27,18 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Restrict each manifest reader to its declared relation · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [46704ea78](https://github.com/idiomatic-sh/idiomatic/commit/46704ea78) on [#956](https://github.com/idiomatic-sh/idiomatic/pull/956). ManifestReader selects the typed row sink statically. A borrowed ManifestSink exposes only the row type declared by the registered item and forwards each write, partial and partial_at immediately. The single callback selecting the reader remains. No intermediate collection is needed. |
+| API | ManifestItem retains READER and gains a sink parameter defaulting to ProjectFileRows. Relation and Derived now belong to its Manifest supertrait. ManifestRoute takes a sink type too. The standard reads macro supplies the declarations. The declaration prerequisite alone does not seal that trait against all handwritten implementations. |
+| Regression | Opus identified that the production sink can accept several row types. A handwritten package-dependency reader writing a workspace member compiled before the correction. The same program now fails at out.write with E0308. Both the direct route replay check and measured run use ProjectFileRows. The expected row count is unchanged. |
+| Local | The full language suite passed 273 tests including the 30-case UI runner with Rust 1.100. All 107 focused project and manifest tests passed across language, Go, Python, Rust and TypeScript. Strict all-target Clippy and formatting passed across those five crates before the last replay preparation edit. The integrated run on local commit `0659e1d40` passed all 720 tests across those five packages, including the 30 UI cases. That tree contains this final manifest implementation plus the initial walk validation change. |
+| Workspace | TM found 9,062 violations (1 net cleared since #956, 6,189 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 1 findings and added 0. Suppressions moved from 32 to 31. The scan includes the final sink types and private fixture aliases. A TypeScript fixture now names the defining module directly. Strict Clippy passed on the corrected fixtures in all three affected adapters. |
+| Next | Keep the connection prototype local. Returning an opaque connector and converting it straight back to the private implementation still couples the caller to that implementation. Resolve heterogeneous worker and facts dispatch without moving dependency selection into operation arguments. |
+| Remote | [#956 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49396602877) is pending. Public boundaries, timings and workspace enforcement remain open. |
+
 ### Scaffold the bound parser call in every walk · 2026-12-14
 
 | Evidence | Result |
