@@ -1,7 +1,5 @@
 //! Unit cases for `crate::factory::tree_readers(QuietKit).1` and `WordSink`.
 
-use crate::domain::word_assembly::interface::WordAssemblyServicePort as _;
-
 use super::interface::SyntaxReadingServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
@@ -20,47 +18,45 @@ use ryo_language::{
 use ryo_language::{FileTrees as _, NodeId};
 use strum::EnumCount as _;
 
-/// Scenarios testing composite name assembly and lookup in `WordSink`.
-#[derive(Clone, Copy, Debug)]
-enum Scenario {
-    /// Building a composite name from text and span parts returns the joined string and truncates the buffer.
-    CompositeName,
+/// A two-argument call and the end of its callee.
+struct Input {
+    /// Source used for matching the callee as spelled.
+    source: &'static [u8],
+    /// Byte offset of the opening parenthesis.
+    end_of_name: u32,
 }
-
-type Input = Scenario;
-type Value = String;
+type Value = Flag;
 type Failure = ();
 
-const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("composite_name_assembles_and_truncates_buffer"),
-    word: Word::Succeeds,
-    input: || Scenario::CompositeName,
-    expect: Expect::Value(String::new()),
-}];
-
-fn subject(scenario: Scenario) -> String {
-    let service = super::factory::new(QuietKit, crate::domain::file_view::factory::new(QuietKit));
-    let assembly = crate::domain::word_assembly::factory::new(QuietKit);
-    match scenario {
-        Scenario::CompositeName => {
-            let mut words = ryo_language::Dictionaries::layer(
-                &ryo_language::DictionaryFactory::new(QuietKit),
-                &FrozenDictionary::default(),
-            );
-            let mut buf = WordBuffer::default();
-            let mut sink = service.word_sink(&mut words, &mut buf);
-            let src = ByteSlice::from(&b"alpha.beta"[..]);
-            let mark = assembly.begin_name(&mut sink);
-            assembly.push_text(&mut sink, NameText::from("pre:"));
-            assembly.push_span(&mut sink, src, Offset::from(0_u32), Offset::from(5_u32));
-            let sym = assembly.end_name(&mut sink, mark);
-            let got = service.text_of(&sink, sym).map(<&str>::from);
-            assert_eq!(got, Some("pre:alpha"), "composite name must match");
-            assert!(sink.built.0.is_empty(), "end_name must truncate buffer");
-            String::new()
-        }
-    }
-}
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("require_reads_the_first_argument_as_a_module_specifier"),
+        word: Word::Succeeds,
+        input: || Input {
+            source: b"require('dep','other')",
+            end_of_name: 7,
+        },
+        expect: Expect::Value(Flag::Raised),
+    },
+    Case {
+        name: CaseName("resolve_does_not_mark_module_specifiers"),
+        word: Word::Succeeds,
+        input: || Input {
+            source: b"resolve('dep','other')",
+            end_of_name: 7,
+        },
+        expect: Expect::Value(Flag::Lowered),
+    },
+    Case {
+        name: CaseName("escaped_callee_is_not_spelled_require"),
+        word: Word::Succeeds,
+        input: || Input {
+            source: br"\u0072equire('dep','other')",
+            end_of_name: 12,
+        },
+        expect: Expect::Value(Flag::Lowered),
+    },
+];
 
 #[test]
 fn succeeds() {
@@ -83,16 +79,12 @@ fn succeeds() {
             );
         })
         .expect("one projection recorded by the worker");
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
-    check_call_specifiers(b"require('dep','other')", 7, Flag::Raised);
-    check_call_specifiers(b"resolve('dep','other')", 7, Flag::Lowered);
-    check_call_specifiers(br"\u0072equire('dep','other')", 12, Flag::Lowered);
+    let service = super::factory::new(QuietKit, crate::domain::file_view::factory::new(QuietKit));
+    run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
     let mut words = ryo_language::Dictionaries::layer(
         &ryo_language::DictionaryFactory::new(QuietKit),
         &FrozenDictionary::default(),
     );
-    let service = super::factory::new(QuietKit, crate::domain::file_view::factory::new(QuietKit));
-    let assembly = crate::domain::word_assembly::factory::new(QuietKit);
     let bad = Symbol::from(u32::from(
         words.intern(TextBytes::from(b"part\xff".as_slice())),
     ));
@@ -101,13 +93,16 @@ fn succeeds() {
     let empty = service.derived(&mut sink, NameText::from(""));
     assert_eq!(service.text_of(&sink, empty), Some(NameText::from("")));
     assert_eq!(service.text_of(&sink, bad), None);
-    assembly.push_text(&mut sink, NameText::from("known"));
-    assembly.push_name(&mut sink, bad);
-    assert_eq!(sink.built.0, "known");
 }
 
 /// Only the first argument of a call spelled `require` is a module specifier.
-fn check_call_specifiers(source: &[u8], end_of_name: u32, expected: Flag) {
+fn subject(
+    service: &impl SyntaxReadingServicePort,
+    Input {
+        source,
+        end_of_name,
+    }: Input,
+) -> Value {
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
     let mut builder = writer(&mut tree, count);
@@ -136,11 +131,10 @@ fn check_call_specifiers(source: &[u8], end_of_name: u32, expected: Flag) {
         patterns: None,
         decoded: &TokenSpellings::default(),
     };
-    let service = super::factory::new(QuietKit, crate::domain::file_view::factory::new(QuietKit));
     let first = Position::from(2_u32);
     let second = Position::from(3_u32);
-    assert_eq!(service.specifier(&file, first), expected);
     assert_eq!(service.specifier(&file, second), Flag::Lowered);
+    service.specifier(&file, first)
 }
 
 /// Record the numeric value separately from the token's source spelling.
@@ -170,7 +164,6 @@ where
     I: ryo_language::Instruments,
 {
     use crate::domain::syntax::{constants::NUMERIC_VALUE, types::Leaf};
-    use crate::domain::word_assembly::types::NameMark;
     use ryo_language::ParameterKind;
     let mut table = ryo_language::FileTreeFactory::new(storage.clone()).empty();
     let mut builder = literal(&mut table);
@@ -238,13 +231,6 @@ where
     assert_eq!(
         service.text_of(&sink, Symbol::from(1_u32)),
         Some(NameText::from("10"))
-    );
-    let assembly = crate::domain::word_assembly::factory::new(QuietKit);
-    assert_eq!(assembly.begin_name(&mut sink), NameMark(0));
-    assembly.push_text(&mut sink, NameText::from("10"));
-    assert_eq!(
-        assembly.end_name(&mut sink, NameMark(0)),
-        Symbol::from(1_u32)
     );
     let mut out = Written {
         rows: Vec::new(),

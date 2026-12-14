@@ -157,6 +157,8 @@ enum Scenario {
 enum Answer {
     /// Language name published by the provider.
     Name(Cow<'static, str>),
+    /// Recorder labels in recognition, syntax and finalization order.
+    Points([&'static str; 3]),
     /// Number of observed names, registrations, differences, scripts or events.
     Count(usize),
 }
@@ -184,7 +186,11 @@ const CASES: &[Case<Scenario, Answer, ()>] = &[
         name: CaseName("typescript_point_maps_every_variant_to_distinct_point_name"),
         word: Word::Succeeds,
         input: || Scenario::Points,
-        expect: Expect::Value(Answer::Count(3)),
+        expect: Expect::Value(Answer::Points([
+            "typescript.walk.recognize",
+            "typescript.walk.syntax",
+            "typescript.walk.finished",
+        ])),
     },
     Case {
         name: CaseName("fixtures_bundle_covers_every_kind_and_reads_fixture_bytes"),
@@ -308,7 +314,7 @@ fn typescript_point_maps_every_variant_to_distinct_point_name() -> Answer {
             );
         }
     }
-    Answer::Count(names.len())
+    Answer::Points(names.map(<&str>::from))
 }
 
 /// Read the expected bundle and compare the parser oracle.

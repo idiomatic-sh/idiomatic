@@ -6,9 +6,18 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::WordBuffer;
 use crate::domain::syntax_reading::types::WordSink;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{ByteSlice, NameText, Symbol};
+use ryo_language::{ByteSlice, Intern as _, Lookup as _, NameText, Symbol, TextBytes, TextId};
 
-type Input = &'static str;
+/// A name prefix or a special input to the word buffer.
+#[derive(Clone, Copy, Debug)]
+enum Input {
+    /// Assemble a name from all three kinds of fragments.
+    Joined(&'static str),
+    /// Combine a literal prefix with a source fragment.
+    CompositeName,
+    /// Invalid UTF-8 is not appended.
+    InvalidName,
+}
 type Value = u32;
 type Failure = ();
 
@@ -16,26 +25,38 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("joined_name_matches_interned_text"),
         word: Word::Succeeds,
-        input: || "n=",
+        input: || Input::Joined("n="),
         expect: Expect::Value(1),
     },
     Case {
         name: CaseName("different_prefix_creates_a_distinct_name"),
         word: Word::Succeeds,
-        input: || "x=",
+        input: || Input::Joined("x="),
         expect: Expect::Value(2),
+    },
+    Case {
+        name: CaseName("composite_name_assembles_and_truncates_buffer"),
+        word: Word::Succeeds,
+        input: || Input::CompositeName,
+        expect: Expect::Value(0),
+    },
+    Case {
+        name: CaseName("invalid_utf8_does_not_replace_the_prefix"),
+        word: Word::Succeeds,
+        input: || Input::InvalidName,
+        expect: Expect::Value(1),
     },
 ];
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(QuietKit));
+    check(&super::factory::new(QuietKit), QuietKit);
     let point = ryo_replay::PointProbe::new(concat!(
         env!("CARGO_CRATE_NAME"),
         "::domain::word_assembly::service::WordAssemblyService.selection"
     ));
     point
-        .verify_once(|| check(&super::factory::new(point.worker())))
+        .verify_once(|| check(&super::factory::new(point.worker()), point.storage()))
         .expect("one dotted target recorded by the selected worker");
     let service = super::factory::new(QuietKit);
     run(CASES, Word::Succeeds, |prefix| {
@@ -44,7 +65,45 @@ fn succeeds() {
 }
 
 /// Intern a composite name against a dictionary with a known complete entry.
-fn subject(service: &impl WordAssemblyServicePort, prefix: Input) -> Value {
+fn subject(service: &impl WordAssemblyServicePort, input: Input) -> Value {
+    let prefix = match input {
+        Input::Joined(prefix) => prefix,
+        Input::CompositeName => {
+            let mut words = crate::fixtures::contracts::dictionary(QuietKit, &[]);
+            let mut buf = WordBuffer::default();
+            let mut sink = crate::fixtures::contracts::sink(&mut words, &mut buf);
+            let mark = service.begin_name(&mut sink);
+            service.push_text(&mut sink, NameText::from("pre:"));
+            service.push_span(
+                &mut sink,
+                ByteSlice::from(b"alpha.beta".as_slice()),
+                0_u32.into(),
+                5_u32.into(),
+            );
+            let symbol = service.end_name(&mut sink, mark);
+            let got = sink.words.text(TextId::from(u32::from(symbol)));
+            assert_eq!(
+                <&[u8]>::from(got),
+                b"pre:alpha",
+                "composite name must match"
+            );
+            assert!(sink.built.0.is_empty(), "end_name must truncate buffer");
+            return u32::from(symbol);
+        }
+        Input::InvalidName => {
+            let mut words = crate::fixtures::contracts::dictionary(QuietKit, &[]);
+            let bad = Symbol::from(u32::from(
+                words.intern(TextBytes::from(b"part\xff".as_slice())),
+            ));
+            let mut buf = WordBuffer::default();
+            let mut sink = crate::fixtures::contracts::sink(&mut words, &mut buf);
+            service.push_text(&mut sink, NameText::from("known"));
+            service.push_name(&mut sink, bad);
+            assert_eq!(sink.built.0, "known");
+            return u32::from(service.end_name(&mut sink, NameMark(0)));
+        }
+    };
+
     let mut parts = crate::fixtures::contracts::dictionary(QuietKit, &["10", "n=1_010"]);
     let mut buffer = WordBuffer::default();
     let mut sink = WordSink {
@@ -64,8 +123,11 @@ fn subject(service: &impl WordAssemblyServicePort, prefix: Input) -> Value {
 }
 
 /// Independently observe the pending text around each mutation.
-fn check(service: &impl WordAssemblyServicePort) {
-    let mut parts = crate::fixtures::contracts::dictionary(QuietKit, &["10", "n=1_010"]);
+fn check<I>(service: &impl WordAssemblyServicePort, storage: I)
+where
+    I: ryo_language::Instruments + std::fmt::Debug,
+{
+    let mut parts = crate::fixtures::contracts::dictionary(storage.clone(), &["10", "n=1_010"]);
     let mut buffer = WordBuffer::default();
     let mut assembly = WordSink {
         words: &mut parts,
@@ -92,7 +154,13 @@ fn check(service: &impl WordAssemblyServicePort) {
         Symbol::from(1_u32)
     );
     assert_eq!(assembly.built.0, "");
-    let mut names = crate::fixtures::contracts::dictionary(QuietKit, &["a", "b", "a.b"]);
+    assert_eq!(service.begin_name(&mut assembly), NameMark(0));
+    service.push_text(&mut assembly, NameText::from("10"));
+    assert_eq!(
+        service.end_name(&mut assembly, NameMark(0)),
+        Symbol::from(0_u32)
+    );
+    let mut names = crate::fixtures::contracts::dictionary(storage, &["a", "b"]);
     let mut outer = WordBuffer(String::from("keep:"));
     let mut joined = WordSink {
         words: &mut names,
@@ -102,6 +170,8 @@ fn check(service: &impl WordAssemblyServicePort) {
         service.selection(&mut joined, Symbol::from(0_u32), Symbol::from(1_u32)),
         Symbol::from(2_u32)
     );
+    let selected = joined.words.text(TextId::from(2_u32));
+    assert_eq!(<&[u8]>::from(selected), b"a.b");
     assert_eq!(joined.built.0, "keep:");
 }
 
