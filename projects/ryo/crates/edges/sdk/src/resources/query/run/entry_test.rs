@@ -1,10 +1,11 @@
-//! Unit tests for `query::run`, `Linter`, `WorkerPool`, `Measured`, `SdkRefusal`, `SdkHeadings`,
+//! Unit tests for `query::run`, `Linter`, `WorkerPool`, `LintEntryService`, `SdkRefusal`, `SdkHeadings`,
 //! `LanguageRegistrations`, and single-probe memory enforcement.
 
-use super::composition::{Measured, SdkCheckEnv, SdkLowerEnv, build_runner_with_memory};
+use super::composition::{LintEntryService, SdkCheckEnv, SdkLowerEnv, build_runner_with_memory};
 use super::connections::{connect, host_parallelism};
 use super::headings::{SdkHeadings, SdkRefusal, collect_named_declarations};
-use super::types::{LintBatch as _, Linter, Runner, WorkerPool};
+use super::interface::LintEntryServicePort as _;
+use super::types::{Linter, Runner, WorkerPool};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::capacity::types::Workers;
 use crate::domain::language::errors::RegistrationError;
@@ -188,7 +189,7 @@ impl QueryUseCase for ScriptedQueryUseCase {
     }
 }
 
-/// Panicking `QueryUseCase` double verifying `Measured`'s drop guard still leaves `sdk.linter.lint`.
+/// Panicking `QueryUseCase` double verifying `LintEntryService`'s drop guard still leaves `sdk.linter.lint`.
 struct PanickingQueryUseCase;
 
 impl QueryUseCase for PanickingQueryUseCase {
@@ -255,7 +256,7 @@ enum RunCase {
     /// `Linter::instrumented` with `WorkerPool::from(Workers(2))` re-binds the pool to `kit` so
     /// scheduler points are emitted (M6).
     InstrumentedRebindsWorkersPool,
-    /// `Measured::query` skips empty input, forwards one ordered batch with counts, and leaves its
+    /// `LintEntryService::lint` skips empty input, forwards one ordered batch with counts, and leaves its
     /// span even if the inner use case panics.
     MeasuredForwardingAndPanicGuard,
     /// `SdkRefusal` matches `fit.rs` for `Refused`, root vs external vs traced `Uncompilable`,
@@ -304,7 +305,7 @@ enum RunVerdict {
         /// Whether `scheduler.on_owner` was recorded on the session kit.
         saw_on_owner: bool,
     },
-    /// `Measured` forwarding and panic drop-guard check.
+    /// `LintEntryService` forwarding and panic drop-guard check.
     MeasuredCheck {
         /// Calls observed on inner `QueryUseCase`.
         inner_calls: usize,
@@ -398,7 +399,7 @@ type Value = RunVerdict;
 /// Failure type alias matching the `entry-test` template.
 type Failure = RunCaseError;
 
-/// Rows proving `query::run`, `Linter`, `WorkerPool`, `Measured`, `SdkRefusal`, `SdkHeadings`,
+/// Rows proving `query::run`, `Linter`, `WorkerPool`, `LintEntryService`, `SdkRefusal`, `SdkHeadings`,
 /// single memory probe, and `LanguageRegistrations`.
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
@@ -428,7 +429,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(RunVerdict::ReboundScheduler { saw_on_owner: true }),
     },
     Case {
-        name: CaseName("Measured forwards one ordered batch and leaves span on panic"),
+        name: CaseName("LintEntryService forwards one ordered batch and leaves span on panic"),
         word: Word::Succeeds,
         input: || RunCase::MeasuredForwardingAndPanicGuard,
         expect: Expect::Value(RunVerdict::MeasuredCheck {
@@ -687,11 +688,11 @@ fn check_lint_refuses_unknown_relation() -> Result<RunVerdict, RunCaseError> {
     Err(RunCaseError::Query)
 }
 
-/// Checks `Measured::query` empty bypass, ordered batch forwarding, and panic-safe leave guard.
+/// Checks `LintEntryService::lint` empty bypass, ordered batch forwarding, and panic-safe leave guard.
 fn check_measured_forwarding_and_panic_guard() -> RunVerdict {
     let calls = Arc::new(AtomicUsize::new(0_usize));
     let kit = RecordingKit::default();
-    let measured = Measured {
+    let measured = LintEntryService {
         inner: ScriptedQueryUseCase {
             calls: Arc::clone(&calls),
         },
@@ -723,7 +724,7 @@ fn check_measured_forwarding_and_panic_guard() -> RunVerdict {
     };
 
     let panic_kit = RecordingKit::default();
-    let panicking = Measured {
+    let panicking = LintEntryService {
         inner: PanickingQueryUseCase,
         kit: panic_kit.clone(),
     };

@@ -21,5 +21,3 @@ let report = validator.validate(request).unwrap();
 assert_eq!(report.relations.len(), 1);
 assert_eq!(report.relations[0].as_ref(), "filesystem.file");
 ```
-
-Constructors infer each handle’s implementation from the supplied dependencies. To pass a handle to a function, use `&Linter<impl LintBatch>`, `&Runner<impl RunQueries>` or `&Validator<impl ValidateQuery>`. All six names are available in `ryo::query`.

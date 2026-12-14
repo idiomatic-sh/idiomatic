@@ -1,10 +1,11 @@
 //! `query run` composed entries: inherent `impl Linter` and inherent `impl Runner`.
 
-use super::composition::{LintLeaveGuard, Measured, SdkRunPoint};
+use super::composition::{LintEntryService, LintLeaveGuard, SdkRunPoint};
 use super::composition::{build_linter, build_runner, build_silent_linter, build_silent_runner};
 use super::connections::connect;
+use super::interface::{LintEntryServicePort, RunEntryServicePort};
 use super::schemas::read as read_run_request;
-use super::types::{LintBatch, Linter, RunQueries, Runner, WorkerPool};
+use super::types::{Linter, Runner, WorkerPool};
 use crate::domain::cache::types::KeptRun;
 use crate::domain::language::types::LanguageRegistrations;
 use instrumentation::{CountAmount, PointName};
@@ -22,12 +23,15 @@ use ryo_query::outbound::session_report::interface::SessionReportPort;
 impl Linter<()> {
     /// Builds and wires every part of the linter once with silent instrumentation (`InstrumentsOff`)
     /// and a silent session report sink.
+    ///
+    /// Functions borrowing this handle can accept `&Linter<impl LintEntryServicePort>`
+    /// with both names imported from `ryo::query`.
     #[must_use = "invoke lint() on the constructed Linter"]
     pub fn new<C, S>(
         languages: LanguageRegistrations<InstrumentsOff>,
         pool: WorkerPool<S>,
         cache: C,
-    ) -> Linter<impl LintBatch>
+    ) -> Linter<impl LintEntryServicePort>
     where
         C: KeptRun + 'static,
         S: SchedulerPort + 'static,
@@ -43,7 +47,7 @@ impl Linter<()> {
         pool: WorkerPool<S>,
         cache: C,
         report: R,
-    ) -> Linter<impl LintBatch>
+    ) -> Linter<impl LintEntryServicePort>
     where
         C: KeptRun + 'static,
         K: Instruments,
@@ -54,7 +58,7 @@ impl Linter<()> {
     }
 }
 
-impl<U: LintBatch> Linter<U> {
+impl<U: LintEntryServicePort> Linter<U> {
     /// Executes every request in one round and returns one report or refusal per request in
     /// request order. An empty batch returns immediately without running any work or points.
     #[must_use = "inspect the returned query reports or errors"]
@@ -66,12 +70,15 @@ impl<U: LintBatch> Linter<U> {
 impl Runner<()> {
     /// Builds and wires a tabular query runner once over `languages`, `pool`, and `memory` with
     /// silent instrumentation (`InstrumentsOff`).
+    ///
+    /// Functions borrowing this handle can accept `&Runner<impl RunEntryServicePort>`
+    /// with both names imported from `ryo::query`.
     #[must_use = "invoke run() on the constructed Runner"]
     pub fn new<S>(
         languages: LanguageRegistrations<InstrumentsOff>,
         pool: WorkerPool<S>,
         memory: MemoryBudget,
-    ) -> Runner<impl RunQueries>
+    ) -> Runner<impl RunEntryServicePort>
     where
         S: SchedulerPort + 'static,
     {
@@ -85,7 +92,7 @@ impl Runner<()> {
         languages: LanguageRegistrations<K>,
         pool: WorkerPool<S>,
         memory: MemoryBudget,
-    ) -> Runner<impl RunQueries>
+    ) -> Runner<impl RunEntryServicePort>
     where
         K: Instruments,
         S: SchedulerPort + 'static,
@@ -94,7 +101,7 @@ impl Runner<()> {
     }
 }
 
-impl<U: RunQueries> Runner<U> {
+impl<U: RunEntryServicePort> Runner<U> {
     /// Runs one or more RyoQL queries over a repository held to the configured memory budget and
     /// returns the formatted tabular [`RunReport`].
     ///
@@ -109,7 +116,7 @@ impl<U: RunQueries> Runner<U> {
     }
 }
 
-impl<U: QueryUseCase, K: Instruments> Measured<U, K> {
+impl<U: QueryUseCase, K: Instruments> LintEntryService<U, K> {
     /// Time a nonempty round, including the inner dispatch. The guard balances unwinding.
     pub(super) fn lint_round(
         &self,

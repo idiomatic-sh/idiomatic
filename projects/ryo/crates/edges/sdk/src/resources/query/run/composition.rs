@@ -15,9 +15,10 @@ use super::corpus::{
 use super::headings::{
     FixedBudgetMemory, SdkHeadings, SdkRefusal, SharedMemory, collect_named_declarations,
 };
+use super::interface::{LintEntryServicePort, RunEntryServicePort};
 use super::openers::{RegisteredOpeners, SharedScan};
 use super::pool::PoolScheduler;
-use super::types::{LintBatch, Linter, RunQueries, Runner, WorkerPool};
+use super::types::{Linter, Runner, WorkerPool};
 use crate::domain::cache::types::{InProcessStore, KeptRun, SharedKeptRun};
 use crate::domain::capacity::types::ClosedSpreadScheduler;
 use crate::domain::language::types::{LanguageRegistrations, WorkerFactories};
@@ -211,17 +212,17 @@ impl<K: Instruments> Drop for LintLeaveGuard<'_, K> {
     }
 }
 
-/// Measuring wrapper implementing [`LintBatch`] for `Linter`: skips empty batches immediately
+/// Measuring wrapper implementing [`LintEntryServicePort`] for `Linter`: skips empty batches immediately
 /// and records `sdk.linter.lint` with `rows_in` and `rows_out` counts for every non-empty round.
 #[derive(Debug)]
-pub(super) struct Measured<U, K> {
+pub(super) struct LintEntryService<U, K> {
     /// Inner query use case receiving each non-empty round once.
     pub(super) inner: U,
     /// Measuring kit injected at `Linter::new` or `Linter::instrumented`.
     pub(super) kit: K,
 }
 
-impl<U: QueryUseCase, K: Instruments> LintBatch for Measured<U, K> {
+impl<U: QueryUseCase, K: Instruments> LintEntryServicePort for LintEntryService<U, K> {
     fn lint(&self, requests: Vec<QueryRequest>) -> Vec<Result<QueryReport, QueryError>> {
         if requests.is_empty() {
             return Vec::new();
@@ -1161,7 +1162,7 @@ impl<K: Instruments> RunComposer<K> {
         pool: WorkerPool<S>,
         cache: C,
         report: R,
-    ) -> Linter<impl LintBatch>
+    ) -> Linter<impl LintEntryServicePort>
     where
         C: KeptRun + 'static,
         R: SessionReportPort + 'static,
@@ -1233,7 +1234,7 @@ impl<K: Instruments> RunComposer<K> {
             shared_cache,
         );
         kit.leave(start, &[]);
-        let measured = Measured { inner: rooted, kit };
+        let measured = LintEntryService { inner: rooted, kit };
         Linter { inner: measured }
     }
 
@@ -1244,7 +1245,7 @@ impl<K: Instruments> RunComposer<K> {
         languages: LanguageRegistrations<K>,
         pool: WorkerPool<S>,
         memory_port: M,
-    ) -> Runner<impl RunQueries>
+    ) -> Runner<impl RunEntryServicePort>
     where
         S: SchedulerPort + 'static,
         M: MemoryPort + 'static,
@@ -1329,7 +1330,7 @@ impl<K: Instruments> RunComposer<K> {
         ));
 
         Runner {
-            inner: ComposedRunner {
+            inner: RunEntryService {
                 scan,
                 language,
                 load,
@@ -1356,7 +1357,7 @@ impl<K: Instruments> RunComposer<K> {
 
 /// Composed tabular query executor held inside [`Runner`], reusing all once-built services across
 /// repeated `run` invocations while probing the injected memory port once per call.
-struct ComposedRunner<K, S, M, D, F, Ld, Pg, C, R, Rf>
+struct RunEntryService<K, S, M, D, F, Ld, Pg, C, R, Rf>
 where
     K: Instruments,
     S: SchedulerPort + Clone,
@@ -1404,7 +1405,8 @@ where
     kit: K,
 }
 
-impl<K, S, M, D, F, Ld, Pg, C, R, Rf> RunQueries for ComposedRunner<K, S, M, D, F, Ld, Pg, C, R, Rf>
+impl<K, S, M, D, F, Ld, Pg, C, R, Rf> RunEntryServicePort
+    for RunEntryService<K, S, M, D, F, Ld, Pg, C, R, Rf>
 where
     K: Instruments,
     S: SchedulerPort + Clone + 'static,
@@ -1492,7 +1494,7 @@ pub(super) fn build_silent_linter<C, S>(
     languages: LanguageRegistrations<InstrumentsOff>,
     pool: WorkerPool<S>,
     cache: C,
-) -> Linter<impl LintBatch>
+) -> Linter<impl LintEntryServicePort>
 where
     C: KeptRun + 'static,
     S: SchedulerPort + 'static,
@@ -1513,7 +1515,7 @@ pub(super) fn build_linter<C, K, R, S>(
     pool: WorkerPool<S>,
     cache: C,
     report: R,
-) -> Linter<impl LintBatch>
+) -> Linter<impl LintEntryServicePort>
 where
     C: KeptRun + 'static,
     K: Instruments,
@@ -1530,7 +1532,7 @@ pub(super) fn build_silent_runner<S>(
     languages: LanguageRegistrations<InstrumentsOff>,
     pool: WorkerPool<S>,
     memory: MemoryBudget,
-) -> Runner<impl RunQueries>
+) -> Runner<impl RunEntryServicePort>
 where
     S: SchedulerPort + 'static,
 {
@@ -1549,7 +1551,7 @@ pub(super) fn build_runner<K, S>(
     languages: LanguageRegistrations<K>,
     pool: WorkerPool<S>,
     memory: MemoryBudget,
-) -> Runner<impl RunQueries>
+) -> Runner<impl RunEntryServicePort>
 where
     K: Instruments,
     S: SchedulerPort + 'static,
@@ -1565,7 +1567,7 @@ pub(super) fn build_runner_with_memory<K, S, M>(
     languages: LanguageRegistrations<K>,
     pool: WorkerPool<S>,
     memory_port: M,
-) -> Runner<impl RunQueries>
+) -> Runner<impl RunEntryServicePort>
 where
     K: Instruments,
     S: SchedulerPort + 'static,

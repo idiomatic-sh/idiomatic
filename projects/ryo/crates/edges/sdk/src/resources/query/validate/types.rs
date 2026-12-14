@@ -1,16 +1,6 @@
 //! Public `Validator` handle for `query validate`.
 
 use core::fmt;
-use ryo_validate::{ValidateError, ValidateReport, ValidateRequest};
-
-/// Executes validation with the SDK's instrumentation.
-pub trait ValidateQuery: Send + Sync {
-    /// Validate a checked request against the registered languages.
-    ///
-    /// # Errors
-    /// Returns the syntax, typing, lowering or kind-checking failure.
-    fn validate(&self, request: ValidateRequest) -> Result<ValidateReport, ValidateError>;
-}
 
 /// Composed RyoQL query validator wired once at construction and safe to share across threads.
 ///
@@ -45,7 +35,7 @@ impl<U> fmt::Debug for Validator<U> {
 }
 
 /// Attach SDK timing to the composed validation pipeline.
-pub(super) struct MeasuredValidation<V, I> {
+pub(super) struct ValidateEntryService<V, I> {
     /// Composed validation pipeline.
     pub(super) inner: V,
     /// Instrumentation selected by the SDK caller.

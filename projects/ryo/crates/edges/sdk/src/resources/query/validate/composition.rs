@@ -1,7 +1,8 @@
 //! Once-at-construction composition of [`Validator`] and catalog spelling lookup for
 //! `query::operator_word`.
 
-use super::types::{MeasuredValidation, ValidateQuery, Validator};
+use super::interface::ValidateEntryServicePort;
+use super::types::{ValidateEntryService, Validator};
 use crate::domain::language::types::LanguageRegistrations;
 use crate::domain::wiring::types::SharedSyntax;
 use core::marker::PhantomData;
@@ -110,7 +111,7 @@ where
 #[must_use = "invoke validate() on the returned Validator"]
 pub(super) fn build_silent_validator(
     languages: LanguageRegistrations<InstrumentsOff>,
-) -> Validator<impl ValidateQuery> {
+) -> Validator<impl ValidateEntryServicePort> {
     build_validator(languages)
 }
 
@@ -118,7 +119,7 @@ pub(super) fn build_silent_validator(
 #[must_use = "invoke validate() on the returned Validator"]
 pub(super) fn build_validator<I>(
     languages: LanguageRegistrations<I>,
-) -> Validator<impl ValidateQuery>
+) -> Validator<impl ValidateEntryServicePort>
 where
     I: Instruments,
 {
@@ -183,7 +184,7 @@ where
         >::new,
     );
     Validator {
-        inner: MeasuredValidation {
+        inner: ValidateEntryService {
             inner,
             instruments: kit,
         },

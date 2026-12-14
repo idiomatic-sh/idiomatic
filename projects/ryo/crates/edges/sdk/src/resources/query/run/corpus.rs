@@ -299,7 +299,7 @@ where
     B: Fn(RootPath) -> RootEntry<U, F> + Send + Sync,
 {
     /// Builds a [`RootedQuery`] over its given-only use case, per-root builder, and cache handle.
-    #[must_use = "wrap RootedQuery in Measured before placing inside Linter"]
+    #[must_use = "wrap RootedQuery in LintEntryService before placing inside Linter"]
     pub(super) fn new(given_use_case: G, build_root: B, cache: SharedKeptRun<C>) -> Self {
         Self {
             given_use_case,

@@ -9,10 +9,10 @@
 use instrumentation::Off as InstrumentsOff;
 use ryo::query::{
     CaseSource, ClosedInventory, Corpus, ExecutablePermission, FilePath, GivenProjectInventory,
-    LanguageName, LanguageRegistrations, LintBatch, Linter, NamedQuery, ProjectAuthorityInputs,
-    ProjectSearchScope, QueryApplicability, QueryRequest, QueryText, RepositorySource, RuleId,
-    RyoQlQuery, SourceLanguage, SourceText, ValidateRequest, Validator, WorkerPool, WrittenText,
-    cache,
+    LanguageName, LanguageRegistrations, LintEntryServicePort, Linter, NamedQuery,
+    ProjectAuthorityInputs, ProjectSearchScope, QueryApplicability, QueryRequest, QueryText,
+    RepositorySource, RuleId, RyoQlQuery, SourceLanguage, SourceText, ValidateRequest, Validator,
+    WorkerPool, WrittenText, cache,
 };
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
@@ -385,7 +385,7 @@ fn build_request(rule_prefix: &str, rule_count: usize, file_count: usize) -> Que
 
 /// Measures `linter.lint` heap allocations for one pre-built owned request.
 fn measure_owned_lint(
-    linter: &Linter<impl LintBatch>,
+    linter: &Linter<impl LintEntryServicePort>,
     request: QueryRequest,
     expected_rows: usize,
 ) -> HeapDelta {
@@ -408,7 +408,7 @@ fn measure_owned_lint(
 
 /// Measures net retained heap delta across constructing, linting, and dropping `requests`.
 fn measure_retained(
-    linter: &Linter<impl LintBatch>,
+    linter: &Linter<impl LintEntryServicePort>,
     make_requests: impl FnOnce() -> Vec<QueryRequest>,
 ) -> HeapDelta {
     let before = dhat::HeapStats::get();

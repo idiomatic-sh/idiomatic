@@ -14,15 +14,15 @@ use ryo::query::{
     ByteOffset, CaseSource, Cell, ClosedInventory, ColumnName, Corpus, CorpusListing,
     ExecutablePermission, FilePath, GivenProjectInventory, HostCell, HostColumnName, HostKind,
     HostNumber, HostRelation, HostRelationName, HostRow, HostText, HostedColumn, InstrumentsOff,
-    LanguageName, Line, LineColumn, LintBatch, Linter, MemoryBudget, MemoryBytes, NamedQuery,
-    ObservationBinding, ObservationName, OperatorName, PathList, Place, Port, ProducerSelection,
-    ProjectAuthorityInputs, ProjectSearchScope, QueryApplicability, QueryBundleError, QueryError,
-    QueryModuleCatalog, QueryModuleSource, QueryRequest, QuerySpan, QueryText, QueryView,
-    RefusedKind, RegistrationError, RepositorySource, RowLimit, RowsError, RuleId, RunRequest,
-    Runner, RyoQlQuery, SchedulerPort as _, SkipReason, Skipped, Slot, SourceLanguage, SourceText,
-    ValidateError, ValidateRequest, Validator, WorkerCount, WorkerPool, Workers, WrittenText,
-    cache, operator_word, query_module_catalog_try_new, query_module_source_try_new, report,
-    with_modules,
+    LanguageName, Line, LineColumn, LintEntryServicePort, Linter, MemoryBudget, MemoryBytes,
+    NamedQuery, ObservationBinding, ObservationName, OperatorName, PathList, Place, Port,
+    ProducerSelection, ProjectAuthorityInputs, ProjectSearchScope, QueryApplicability,
+    QueryBundleError, QueryError, QueryModuleCatalog, QueryModuleSource, QueryRequest, QuerySpan,
+    QueryText, QueryView, RefusedKind, RegistrationError, RepositorySource, RowLimit, RowsError,
+    RuleId, RunRequest, Runner, RyoQlQuery, SchedulerPort as _, SkipReason, Skipped, Slot,
+    SourceLanguage, SourceText, ValidateError, ValidateRequest, Validator, WorkerCount, WorkerPool,
+    Workers, WrittenText, cache, operator_word, query_module_catalog_try_new,
+    query_module_source_try_new, report, with_modules,
 };
 use ryo_language::LanguageBuild;
 use std::collections::BTreeMap;
@@ -463,7 +463,7 @@ fn assert_b1_create_delete_invalidation(
 }
 
 fn check_manifest_rounds(
-    linter: &Linter<impl LintBatch>,
+    linter: &Linter<impl LintEntryServicePort>,
     kit: &RecordingInstruments,
     manifest: &Path,
     pkg_req: &QueryRequest,

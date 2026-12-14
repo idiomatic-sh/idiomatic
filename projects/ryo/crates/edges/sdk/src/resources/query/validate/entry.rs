@@ -1,8 +1,9 @@
 //! Public [`Validator`] entry methods and `query::operator_word` lookup.
 
 use super::composition::{build_operator_word, build_silent_validator, build_validator};
+use super::interface::ValidateEntryServicePort;
 use super::schemas::read as read_validate_request;
-use super::types::{MeasuredValidation, ValidateQuery, ValidationPoint, Validator};
+use super::types::{ValidateEntryService, ValidationPoint, Validator};
 use crate::domain::language::types::LanguageRegistrations;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 // ignore: idiomatic.arch/no-concrete-collaborator-in-core - public SDK edge API names default uninstrumented type parameter
@@ -13,15 +14,22 @@ use ryo_validate::inbound::use_cases::validate::types::{ValidateReport, Validate
 
 impl Validator<()> {
     /// Builds and wires a validator once over `languages` with silent instrumentation.
+    ///
+    /// Functions borrowing this handle can accept `&Validator<impl ValidateEntryServicePort>`
+    /// with both names imported from `ryo::query`.
     #[must_use = "invoke validate() on the constructed Validator"]
-    pub fn new(languages: LanguageRegistrations<InstrumentsOff>) -> Validator<impl ValidateQuery> {
+    pub fn new(
+        languages: LanguageRegistrations<InstrumentsOff>,
+    ) -> Validator<impl ValidateEntryServicePort> {
         build_silent_validator(languages)
     }
 
     /// Builds and wires a validator once over `languages` while recording instrumentation points
     /// on the registration bundle's kit.
     #[must_use = "invoke validate() on the constructed Validator"]
-    pub fn instrumented<I>(languages: LanguageRegistrations<I>) -> Validator<impl ValidateQuery>
+    pub fn instrumented<I>(
+        languages: LanguageRegistrations<I>,
+    ) -> Validator<impl ValidateEntryServicePort>
     where
         I: Instruments,
     {
@@ -29,7 +37,7 @@ impl Validator<()> {
     }
 }
 
-impl<U: ValidateQuery> Validator<U> {
+impl<U: ValidateEntryServicePort> Validator<U> {
     /// Validates a RyoQL query against the registered languages without running it over a
     /// repository.
     ///
@@ -49,7 +57,7 @@ pub fn operator_word(name: OperatorName) -> OperatorWord<'static> {
     build_operator_word(name)
 }
 
-impl<V: ValidateUseCase, I: Instruments> ValidateQuery for MeasuredValidation<V, I> {
+impl<V: ValidateUseCase, I: Instruments> ValidateEntryServicePort for ValidateEntryService<V, I> {
     fn validate(&self, request: ValidateRequest) -> Result<ValidateReport, ValidateError> {
         self.instruments
             .measure(ValidationPoint::Dispatch.into(), || {

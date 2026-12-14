@@ -2,25 +2,8 @@
 
 use super::connections::{DefaultScheduler, PoolHandle};
 use core::fmt;
-use ryo_query::{
-    QueryError, QueryReport, QueryRequest, RowsError, RunReport, RunRequest, WorkerCount,
-};
+use ryo_query::WorkerCount;
 use std::sync::Arc;
-
-/// Executes a complete lint round with the SDK's instrumentation and root routing.
-pub trait LintBatch: Send + Sync {
-    /// Return one result per request, in input order.
-    fn lint(&self, requests: Vec<QueryRequest>) -> Vec<Result<QueryReport, QueryError>>;
-}
-
-/// Executes a tabular query under the caller's memory budget.
-pub trait RunQueries: Send + Sync {
-    /// Run the checked request.
-    ///
-    /// # Errors
-    /// Returns the path, query, budget or I/O failure reported during execution.
-    fn run(&self, request: RunRequest) -> Result<RunReport, RowsError>;
-}
 
 /// Worker pool and concurrency count chosen by the caller for query execution.
 ///
