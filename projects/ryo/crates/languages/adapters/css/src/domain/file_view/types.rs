@@ -143,3 +143,10 @@ pub(crate) struct CssScratch {
     /// Parser traversal and declaration-buffering scratch reused across walks.
     pub(crate) parser: ParserScratch,
 }
+
+/// Collaborators retained by a view worker between files.
+#[derive(Clone, Debug)]
+pub(super) struct ViewPorts<C> {
+    /// Encodes file-local positions as node identifiers.
+    pub(super) node_id: C,
+}

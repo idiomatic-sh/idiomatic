@@ -1,6 +1,7 @@
 //! The `file_view` service: implementation of `FileViewServicePort` over a finished HTML `FileTree`.
 
 use super::interface::{FileViewReadServicePort, FileViewServicePort};
+use super::types::ViewPorts;
 use super::types::{HtmlFile, HtmlScratch};
 use crate::domain::syntax::constants::{EMPTY, TARGET_PROPERTY};
 use crate::domain::syntax::service::{kind_of, property_id};
@@ -12,28 +13,28 @@ use ryo_language::{
 
 /// Reads the completed tree and converts node positions for a worker.
 #[derive(Clone, Debug)]
-pub(super) struct FileViewService<I, C> {
+pub(super) struct FileViewService<I, State> {
     /// Recorder for opening the completed tree.
     instruments: I,
-    /// Encode a file and position as a catalog node.
-    node_id: C,
+    /// The worker owns its ports. A file reader borrows only that file's buffers.
+    state: State,
 }
 
-impl<I: ryo_language::Instruments, C> FileViewService<I, C> {
+impl<I: ryo_language::Instruments, C> FileViewService<I, ViewPorts<C>> {
     /// Bind the worker's recorder and cell codec.
     pub(super) const fn new(instruments: I, node_id: C) -> Self {
         Self {
             instruments,
-            node_id,
+            state: ViewPorts { node_id },
         }
     }
 }
 
 impl<I: ryo_language::Instruments, C: Fn(FileId, Position) -> NodeId> FileViewServicePort<I>
-    for FileViewService<I, C>
+    for FileViewService<I, ViewPorts<C>>
 {
     type Reader<'worker, 'f>
-        = FileViewReadService<'worker, 'f, Self>
+        = FileViewService<&'worker I, &'f mut HtmlScratch>
     where
         Self: 'worker;
 
@@ -82,7 +83,7 @@ impl<I: ryo_language::Instruments, C: Fn(FileId, Position) -> NodeId> FileViewSe
     }
 
     fn node_cell(&self, file: FileId, at: Position) -> NodeId {
-        (self.node_id)(file, at)
+        (self.state.node_id)(file, at)
     }
 
     fn word(&self, words: &mut Dictionary<I>, text: NameText<'_>) -> Symbol {
@@ -91,40 +92,42 @@ impl<I: ryo_language::Instruments, C: Fn(FileId, Position) -> NodeId> FileViewSe
     }
 }
 
-/// A single borrow of the file view worker and its reusable buffers.
-#[derive(Debug)]
-pub(super) struct FileViewReadService<'worker, 'f, V> {
-    /// Worker selected by the provider.
-    worker: &'worker V,
-    /// Storage for this file.
-    scratch: &'f mut HtmlScratch,
-}
-
-impl<'worker, 'f, V> From<(&'worker V, &'f mut HtmlScratch)>
-    for FileViewReadService<'worker, 'f, V>
+impl<'worker, 'f, I, C>
+    From<(
+        &'worker FileViewService<I, ViewPorts<C>>,
+        &'f mut HtmlScratch,
+    )> for FileViewService<&'worker I, &'f mut HtmlScratch>
 {
-    fn from((worker, scratch): (&'worker V, &'f mut HtmlScratch)) -> Self {
-        Self { worker, scratch }
+    fn from(
+        (worker, scratch): (
+            &'worker FileViewService<I, ViewPorts<C>>,
+            &'f mut HtmlScratch,
+        ),
+    ) -> Self {
+        Self {
+            instruments: &worker.instruments,
+            state: scratch,
+        }
     }
 }
 
-impl<'f, I, C> FileViewReadServicePort<'f, I> for FileViewReadService<'_, 'f, FileViewService<I, C>>
-where
-    I: ryo_language::Instruments,
+impl<'f, I: ryo_language::Instruments> FileViewReadServicePort<'f, I>
+    for FileViewService<&I, &'f mut HtmlScratch>
 {
     fn open(
         self,
         tree: &'f FileTree<I>,
         request: &ryo_language::WalkRequest<'f>,
     ) -> HtmlFile<'f, I> {
-        let Self { worker, scratch } = self;
-        let _open = worker
-            .instruments
-            .span(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(FileViewService.open)
-            )));
+        let Self {
+            instruments,
+            state: scratch,
+        } = self;
+        let _open = instruments.span(ryo_language::PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(FileViewService.open)
+        )));
         HtmlFile {
             tree,
             source: request.source,

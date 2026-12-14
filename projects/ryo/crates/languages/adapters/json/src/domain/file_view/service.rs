@@ -1,6 +1,7 @@
 //! Worker service implementing `FileViewServicePort` over a walked JSON file tree.
 
 use super::interface::{FileViewReadServicePort, FileViewServicePort};
+use super::types::ViewPorts;
 use super::types::{
     ByteBounds, DecodedString, Decodings, ElementText, JsonFile, JsonScratch, JsonSyntax, Modelled,
     TextSliceBounds,
@@ -13,30 +14,30 @@ use ryo_language::{
 
 /// Opens the finished syntax tree and resolves its source text and relation cells.
 #[derive(Clone, Debug)]
-pub(super) struct FileViewService<I, C> {
+pub(super) struct FileViewService<I, State> {
     /// Measurements for the worker.
     instruments: I,
-    /// Node identity encoding for relation rows.
-    grammar: C,
+    /// The worker owns its ports. A file reader borrows only that file's buffers.
+    state: State,
 }
 
-impl<I: ryo_language::Instruments, C> FileViewService<I, C> {
+impl<I: ryo_language::Instruments, C> FileViewService<I, ViewPorts<C>> {
     /// Bind the collaborators selected by the provider.
     pub(super) const fn new(instruments: I, grammar: C) -> Self {
         Self {
             instruments,
-            grammar,
+            state: ViewPorts { grammar },
         }
     }
 }
 
-impl<I, C> FileViewServicePort<I> for FileViewService<I, C>
+impl<I, C> FileViewServicePort<I> for FileViewService<I, ViewPorts<C>>
 where
     I: ryo_language::Instruments,
     C: ryo_language::walk::interface::SyntaxServicePort + Clone + Send + Sync + 'static,
 {
     type Reader<'worker, 'f>
-        = FileViewReadService<'worker, 'f, Self>
+        = FileViewService<&'worker I, &'f mut JsonScratch>
     where
         Self: 'worker;
 
@@ -85,7 +86,7 @@ where
     }
 
     fn node_cell(&self, syntax: &JsonSyntax<'_, I>, at: Position) -> NodeId {
-        self.grammar.node(syntax.file, at)
+        self.state.grammar.node(syntax.file, at)
     }
 
     fn word(&self, words: &mut Dictionary<I>, text: ElementText<'_>) -> Symbol {
@@ -109,40 +110,42 @@ where
     }
 }
 
-/// A single borrow of the file view worker and its reusable buffers.
-#[derive(Debug)]
-pub(super) struct FileViewReadService<'worker, 'f, V> {
-    /// Worker selected by the provider.
-    worker: &'worker V,
-    /// Storage for this file.
-    scratch: &'f mut JsonScratch,
-}
-
-impl<'worker, 'f, V> From<(&'worker V, &'f mut JsonScratch)>
-    for FileViewReadService<'worker, 'f, V>
+impl<'worker, 'f, I, C>
+    From<(
+        &'worker FileViewService<I, ViewPorts<C>>,
+        &'f mut JsonScratch,
+    )> for FileViewService<&'worker I, &'f mut JsonScratch>
 {
-    fn from((worker, scratch): (&'worker V, &'f mut JsonScratch)) -> Self {
-        Self { worker, scratch }
+    fn from(
+        (worker, scratch): (
+            &'worker FileViewService<I, ViewPorts<C>>,
+            &'f mut JsonScratch,
+        ),
+    ) -> Self {
+        Self {
+            instruments: &worker.instruments,
+            state: scratch,
+        }
     }
 }
 
-impl<'f, I, C> FileViewReadServicePort<'f, I> for FileViewReadService<'_, 'f, FileViewService<I, C>>
-where
-    I: ryo_language::Instruments,
+impl<'f, I: ryo_language::Instruments> FileViewReadServicePort<'f, I>
+    for FileViewService<&I, &'f mut JsonScratch>
 {
     fn open(
         self,
         table: &'f ryo_language::FileTree<I>,
         request: &ryo_language::WalkRequest<'f>,
     ) -> JsonFile<'f, I> {
-        let Self { worker, scratch } = self;
-        let _open = worker
-            .instruments
-            .span(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(FileViewService.open)
-            )));
+        let Self {
+            instruments,
+            state: scratch,
+        } = self;
+        let _open = instruments.span(ryo_language::PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(FileViewService.open)
+        )));
         JsonFile {
             syntax: JsonSyntax {
                 table,

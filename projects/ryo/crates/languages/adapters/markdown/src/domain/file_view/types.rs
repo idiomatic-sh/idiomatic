@@ -195,3 +195,12 @@ pub(crate) struct SectionedFile<'a, I> {
     /// Reusable segment range buffer for relative target normalization.
     pub(crate) target_parts: &'a mut Vec<TextSlice>,
 }
+
+/// Collaborators retained by a view worker between files.
+#[derive(Clone, Debug)]
+pub(super) struct ViewPorts<C, T> {
+    /// The worker's encoding for node and owner columns.
+    pub(super) node_id: C,
+    /// Worker-bound targets operations.
+    pub(super) targets: T,
+}

@@ -138,3 +138,10 @@ pub(crate) struct JsonScratch {
     /// The model's reusable ordinal and line-start tables.
     pub(crate) model: JsonModel,
 }
+
+/// Collaborators retained by a view worker between files.
+#[derive(Clone, Debug)]
+pub(super) struct ViewPorts<C> {
+    /// Node identity encoding for relation rows.
+    pub(super) grammar: C,
+}

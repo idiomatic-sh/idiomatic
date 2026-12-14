@@ -29,3 +29,10 @@ pub(crate) struct HtmlFile<'f, I> {
     /// Reusable text assembly buffer for `defines` and `prose`.
     pub text_scratch: &'f mut TextBuffer,
 }
+
+/// Collaborators retained by a view worker between files.
+#[derive(Clone, Debug)]
+pub(super) struct ViewPorts<C> {
+    /// Encode a file and position as a catalog node.
+    pub(super) node_id: C,
+}

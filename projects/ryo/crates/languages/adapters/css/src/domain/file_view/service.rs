@@ -1,6 +1,7 @@
 //! Implementation of `FileViewServicePort` over a walked CSS file's `FileTree` and `Decodings`.
 
 use super::interface::{FileViewReadServicePort, FileViewServicePort};
+use super::types::ViewPorts;
 use super::types::{CssFile, CssScratch, Decodings, Syntax, TextIndex, TextRange};
 use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::Kind;
@@ -11,28 +12,28 @@ use ryo_language::{
 
 /// Read walked files using the worker's node codec and measuring kit.
 #[derive(Clone, Debug)]
-pub(super) struct FileViewService<I, C> {
+pub(super) struct FileViewService<I, State> {
     /// Measures file completion.
     instruments: I,
-    /// Encodes file-local positions as node identifiers.
-    node_id: C,
+    /// The worker owns its ports. A file reader borrows only that file's buffers.
+    state: State,
 }
 
-impl<I: ryo_language::Instruments, C> FileViewService<I, C> {
+impl<I: ryo_language::Instruments, C> FileViewService<I, ViewPorts<C>> {
     /// Keep the selected dependencies across files.
     pub(super) const fn new(instruments: I, node_id: C) -> Self {
         Self {
             instruments,
-            node_id,
+            state: ViewPorts { node_id },
         }
     }
 }
 
 impl<I: ryo_language::Instruments, C: Fn(FileId, Position) -> NodeId + Send + Sync + 'static>
-    FileViewServicePort<I> for FileViewService<I, C>
+    FileViewServicePort<I> for FileViewService<I, ViewPorts<C>>
 {
     type Reader<'worker, 'f>
-        = FileViewReadService<'worker, 'f, Self>
+        = FileViewService<&'worker I, &'f mut CssScratch>
     where
         Self: 'worker;
 
@@ -73,7 +74,7 @@ impl<I: ryo_language::Instruments, C: Fn(FileId, Position) -> NodeId + Send + Sy
     }
 
     fn node_cell(&self, syntax: &Syntax<'_, I>, at: Position) -> NodeId {
-        (self.node_id)(syntax.file, at)
+        (self.state.node_id)(syntax.file, at)
     }
 
     fn word(&self, words: &mut Dictionary<I>, text: NameText<'_>) -> Symbol {
@@ -95,40 +96,42 @@ impl<I: ryo_language::Instruments, C: Fn(FileId, Position) -> NodeId + Send + Sy
     }
 }
 
-/// A single borrow of the file view worker and its reusable buffers.
-#[derive(Debug)]
-pub(super) struct FileViewReadService<'worker, 'f, V> {
-    /// Worker selected by the provider.
-    worker: &'worker V,
-    /// Storage for this file.
-    scratch: &'f mut CssScratch,
-}
-
-impl<'worker, 'f, V> From<(&'worker V, &'f mut CssScratch)>
-    for FileViewReadService<'worker, 'f, V>
+impl<'worker, 'f, I, C>
+    From<(
+        &'worker FileViewService<I, ViewPorts<C>>,
+        &'f mut CssScratch,
+    )> for FileViewService<&'worker I, &'f mut CssScratch>
 {
-    fn from((worker, scratch): (&'worker V, &'f mut CssScratch)) -> Self {
-        Self { worker, scratch }
+    fn from(
+        (worker, scratch): (
+            &'worker FileViewService<I, ViewPorts<C>>,
+            &'f mut CssScratch,
+        ),
+    ) -> Self {
+        Self {
+            instruments: &worker.instruments,
+            state: scratch,
+        }
     }
 }
 
-impl<'f, I, C> FileViewReadServicePort<'f, I> for FileViewReadService<'_, 'f, FileViewService<I, C>>
-where
-    I: ryo_language::Instruments,
+impl<'f, I: ryo_language::Instruments> FileViewReadServicePort<'f, I>
+    for FileViewService<&I, &'f mut CssScratch>
 {
     fn open(
         self,
         table: &'f ryo_language::FileTree<I>,
         request: &ryo_language::WalkRequest<'f>,
     ) -> CssFile<'f, I> {
-        let Self { worker, scratch } = self;
-        let _open = worker
-            .instruments
-            .span(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(FileViewService.open)
-            )));
+        let Self {
+            instruments,
+            state: scratch,
+        } = self;
+        let _open = instruments.span(ryo_language::PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(FileViewService.open)
+        )));
         CssFile {
             syntax: Syntax {
                 table,

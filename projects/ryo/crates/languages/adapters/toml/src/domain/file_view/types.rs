@@ -140,3 +140,10 @@ pub(crate) struct Decodings {
     /// The decoded texts, one after another.
     pub(crate) text: DecodedArena,
 }
+
+/// Collaborators retained by a view worker between files.
+#[derive(Clone, Debug)]
+pub(super) struct ViewPorts<C> {
+    /// Node identity encoding for relation rows.
+    pub(super) cells: C,
+}
