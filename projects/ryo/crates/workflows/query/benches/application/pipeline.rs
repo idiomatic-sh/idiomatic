@@ -18,9 +18,10 @@ use ryo_operators::{
     CompareService, KernelsService, OperatorCall, OperatorCatalogService, Prepare as _,
     PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
 };
+use ryo_plan::factory::QuerySessions;
 use ryo_plan::{
     ArgumentsService, LowerEnv, OperatorsService, ParsersService, PartitionService, PassesService,
-    TextOpsService,
+    TextOpsService, TypingService,
 };
 use ryo_plan::{
     BindingNumber, BindingSlice, EmitSubject, Lower as _, LowerParts, LowerService, Plan, PlanEmit,
@@ -51,7 +52,10 @@ use ryo_query::outbound::scheduler::factory::sequential as sequential_scheduler;
 use ryo_query::outbound::scheduler::interface::SchedulerPort;
 use ryo_query::outbound::session_report::factory::off as off_report;
 use ryo_query::outbound::session_report::interface::SessionReportPort;
-use ryo_relations::{CatalogService, DescriptionService, Relation, RelationName, TermsService};
+use ryo_relations::{
+    CatalogService, DescriptionService, Relation, RelationName, TermsService,
+    cells::service::RowEncoder, form::service::FormService, row_writer::service::RowWriterService,
+};
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,
@@ -301,6 +305,9 @@ impl MissingContribution for ReplayMissing {
 /// Internal `CrossFileEnv` used by [`ReplayCrossFile::project_population`].
 struct CfEnv<I>(PhantomData<I>);
 
+/// Keep the replay and its backend on the same row representation.
+type ReplayProjector<I> = FormService<RowEncoder<I>, RowWriterService<I>, I>;
+
 impl<I: Instruments> CrossFileEnv for CfEnv<I> {
     type Trees = ryo_tree::FileTreeFactory<I>;
     type Dictionaries = ryo_symbols::DictionaryFactory<I>;
@@ -323,11 +330,7 @@ impl<I: Instruments> CrossFileEnv for CfEnv<I> {
         >,
     >;
     type Symbols = SymbolTableService;
-    type Projector = ryo_relations::form::service::FormService<
-        ryo_relations::cells::service::RowEncoder<Self::Instruments>,
-        ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
-        Self::Instruments,
-    >;
+    type Projector = ReplayProjector<I>;
     type Run = RunService<KernelsService<CompareService<I>, I>, StopsService<I>, I>;
     type Locate = LocateService<I>;
     type Spread = SerialSpread<I>;
@@ -366,9 +369,9 @@ impl<I: Instruments> ReplayCrossFile<I> {
             spread: SerialSpread::new(self.0.clone()),
             budget: UnboundedBudget::new(self.0.clone()),
             missing: ReplayMissing,
-            projector: ryo_relations::form::service::FormService::new(
-                ryo_relations::cells::service::RowEncoder::new(self.0.clone()),
-                ryo_relations::row_writer::service::RowWriterService::new(self.0.clone()),
+            projector: FormService::new(
+                RowEncoder::new(self.0.clone()),
+                RowWriterService::new(self.0.clone()),
                 self.0.clone(),
             ),
             trees: ryo_tree::FileTreeFactory::new(self.0.clone()),
@@ -383,11 +386,7 @@ impl<I: Instruments> CrossFile for ReplayCrossFile<I> {
     type Host = RequestHosts;
     type Instruments = I;
     type Symbols = SymbolTableService;
-    type Projector = ryo_relations::form::service::FormService<
-        ryo_relations::cells::service::RowEncoder<Self::Instruments>,
-        ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
-        Self::Instruments,
-    >;
+    type Projector = ReplayProjector<I>;
 
     fn project_population<O>(
         &self,
@@ -473,12 +472,8 @@ impl LowerEnv for ReplayLowerEnv {
     type Expand =
         ryo_plan::ExpansionService<Self::Catalog, Self::Operators, Arguments, Calls, InnerOff>;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<InnerOff>, InnerOff>;
-    type Typing = ryo_plan::TypingService<
-        CatalogService,
-        DescriptionService,
-        TermsService,
-        ryo_plan::factory::QuerySessions<InnerOff>,
-    >;
+    type Typing =
+        TypingService<Self::Catalog, DescriptionService, TermsService, QuerySessions<InnerOff>>;
     type Passes = PassesService<InnerOff>;
     type Partition = PartitionService<InnerOff>;
     type Instruments = InnerOff;
@@ -536,7 +531,7 @@ fn admit_replay_rules(
             CatalogService,
             DescriptionService,
             TermsService,
-            ryo_plan::factory::QuerySessions(InnerOff),
+            QuerySessions(InnerOff),
         ),
         passes: PassesService::new(InnerOff),
         partition: PartitionService::new(InnerOff),

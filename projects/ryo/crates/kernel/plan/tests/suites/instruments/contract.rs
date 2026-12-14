@@ -150,44 +150,47 @@ fn assert_recorded_plan_events(events: &[Event]) {
     assert_eq!(judge_outcomes, vec!["accepted", "refused"]);
 }
 
+use ryo_plan::factory::{QuerySessions, new};
+use ryo_plan::typing::interface::{StatementTypingServicePort, TypingSessionsServicePort};
+use ryo_plan::typing::types::{PreparedTyping, TypingRefusal};
+use ryo_plan::{LocatedFault, TypedQuery, Typing as _, TypingError};
+use ryo_relations::{CatalogService, DescriptionService, TermsService};
+use ryo_ryoql::Attribution;
+
+/// Decorate the real session with a refusal after output checking.
+struct RefuseOutput<S>(S);
+
+/// Select the decorator while keeping the recorder owned by the standard session.
+struct RefusingSessions(QuerySessions<IsolatedRecorder>);
+
+impl TypingSessionsServicePort for RefusingSessions {
+    type Instruments = IsolatedRecorder;
+
+    fn instruments(&self) -> &Self::Instruments {
+        self.0.instruments()
+    }
+
+    fn session(&self) -> impl StatementTypingServicePort {
+        RefuseOutput(self.0.session())
+    }
+}
+
+impl<S: StatementTypingServicePort> StatementTypingServicePort for RefuseOutput<S> {
+    fn run_typing(&self, prepared: PreparedTyping<'_>) -> Result<TypedQuery, TypingRefusal> {
+        let span = prepared.as_ref().linked.emit.span;
+        let typed = self.0.run_typing(prepared)?;
+        Err(TypingRefusal {
+            steps: typed.steps,
+            fault: Box::new(LocatedFault {
+                origin: Attribution::Unlocated,
+                error: TypingError::KindMismatch { span },
+            }),
+        })
+    }
+}
+
 #[test]
 fn caller_selects_the_statement_session_and_its_recorder() {
-    use ryo_plan::factory::{QuerySessions, new};
-    use ryo_plan::typing::interface::{StatementTypingServicePort, TypingSessionsServicePort};
-    use ryo_plan::typing::types::{PreparedTyping, TypingRefusal};
-    use ryo_plan::{LocatedFault, TypedQuery, Typing as _, TypingError};
-    use ryo_relations::{CatalogService, DescriptionService, TermsService};
-    use ryo_ryoql::Attribution;
-
-    struct RefuseOutput<S>(S);
-    struct RefusingSessions(QuerySessions<IsolatedRecorder>);
-
-    impl TypingSessionsServicePort for RefusingSessions {
-        type Instruments = IsolatedRecorder;
-
-        fn instruments(&self) -> &Self::Instruments {
-            self.0.instruments()
-        }
-
-        fn session(&self) -> impl StatementTypingServicePort {
-            RefuseOutput(self.0.session())
-        }
-    }
-
-    impl<S: StatementTypingServicePort> StatementTypingServicePort for RefuseOutput<S> {
-        fn run_typing(&self, prepared: PreparedTyping<'_>) -> Result<TypedQuery, TypingRefusal> {
-            let span = prepared.as_ref().linked.emit.span;
-            let typed = self.0.run_typing(prepared)?;
-            Err(TypingRefusal {
-                steps: typed.steps,
-                fault: Box::new(LocatedFault {
-                    origin: Attribution::Unlocated,
-                    error: TypingError::KindMismatch { span },
-                }),
-            })
-        }
-    }
-
     let query = check_query(
         "let n = select id, file, span from \"syntax-tree\";\nemit n subject file key(span);",
     );
@@ -240,11 +243,9 @@ fn caller_selects_the_statement_session_and_its_recorder() {
 
 #[test]
 fn typing_counts_only_steps_completed_before_a_refusal() {
-    use ryo_plan::Typing as _;
-    use ryo_plan::factory::{QuerySessions, new};
-    use ryo_relations::{CatalogService, DescriptionService, TermsService};
+    use ryo_relations::{HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation};
 
-    let query = check_query(
+    let mut query = check_query(
         "let n = select id, file, span, kind from \"syntax-tree\";\n\
          let bad = select file, span from n where kind = 1;\n\
          emit bad subject file key(span);",
@@ -257,15 +258,32 @@ fn typing_counts_only_steps_completed_before_a_refusal() {
         QuerySessions(log.clone()),
     );
     let fault = standard.check(&query).expect_err("invalid second step");
-    assert!(matches!(
-        fault.error,
-        ryo_plan::TypingError::KindMismatch { .. }
-    ));
+    assert!(matches!(fault.error, TypingError::KindMismatch { .. }));
     assert_eq!(
         log.events().last(),
         Some(&Event::Leave {
             point: String::from("plan.typing"),
             counts: vec![(String::from("rows_in"), 1)],
+        })
+    );
+
+    // A hosted input is already complete when statement checking starts.
+    query.hosted.push(HostedRelation {
+        name: HostRelationName::from(String::from("tags")),
+        columns: vec![HostedColumn {
+            name: HostColumnName::from(String::from("tag")),
+            kind: HostKind::Text,
+        }],
+    });
+    let hosted_fault = standard
+        .check(&query)
+        .expect_err("same invalid second step");
+    assert_eq!(hosted_fault, fault);
+    assert_eq!(
+        log.events().last(),
+        Some(&Event::Leave {
+            point: String::from("plan.typing"),
+            counts: vec![(String::from("rows_in"), 2)],
         })
     );
 }
