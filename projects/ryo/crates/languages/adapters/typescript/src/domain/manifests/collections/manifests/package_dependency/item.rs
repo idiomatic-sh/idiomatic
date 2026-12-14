@@ -3,7 +3,7 @@
 use crate::domain::catalogs::interface::Catalogs as _;
 use crate::domain::catalogs::service::CatalogsService;
 use crate::domain::links::types::Linked;
-use crate::domain::packages::interface::PackageRowsServicePort as _;
+use crate::domain::packages::types::PackageView;
 use crate::domain::packages::types::{Dependency, PackageProjection};
 use ryo_language::{ByteSlice, NameText, SymbolTable as _, SymbolTableService};
 
@@ -12,7 +12,7 @@ pub(crate) struct PackageDependencyItem;
 
 ryo_language::reads! {
     PackageDependencyItem => ryo_language::PackageDependency, manifests(Linked) |input, symbols|
-    model projection: PackageProjection<Dependency> = (Some(input.derived.dependencies(input.request.files))) {
+    model projection: PackageProjection<Dependency> = (Some(PackageProjection::from(PackageView::from(input)))) {
         each (&projection.refused) as refused {
             partial refused.reason.as_ref() => ryo_language::Missing::Any;
         }

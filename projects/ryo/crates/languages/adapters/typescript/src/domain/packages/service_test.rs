@@ -1,9 +1,19 @@
 //! Relative configuration paths normalize segments before package ownership.
 
-use super::interface::{PackagesServicePort as _, RelativePathsServicePort as _};
-use super::types::{Declared, Fact, ManifestPath, Package, PackageName};
+mod classification;
+mod paths;
+
+use super::interface::{PackagesServicePort, RelativePathsServicePort as _};
+use super::types::{
+    Declared, Dependency, Diagnosed, Fact, ManifestPath, Package, PackageName, PackageProjection,
+    PackageSet, PackageView, ReadAs, Requirement, Stage, Version,
+};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
+use ryo_language::{
+    DependencyKind, DependencyOrigin, FileId, FilePackageRow, FilePath, Optionality, Refused,
+    ToolMessage, WorkspaceMemberRow,
+};
 
 #[derive(Clone)]
 struct KeepPrimary;
@@ -60,9 +70,17 @@ fn subject((base, path, expected): Input) -> Value {
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 
+    check(&super::factory::new(
+        QuietKit,
+        crate::domain::manifests::factory::new(QuietKit),
+    ));
+    project_uses_the_selected_declaration_policy();
+}
+
+/// Check assembly and the borrowed projections consumed by manifest readers.
+fn check(service: &impl PackagesServicePort) {
     // Secondary configuration can precede its package. A configuration alone
     // must never create a package for a missing manifest.
-    let assembler = super::factory::new(QuietKit, crate::domain::manifests::factory::new(QuietKit));
     let manifest = ManifestPath("app/package.json".into());
     let reference = ManifestPath("lib/tsconfig.json".into());
     let name = PackageName("app".into());
@@ -74,7 +92,7 @@ fn succeeds() {
             ..Declared::default()
         },
     };
-    assert_eq!(assembler.assembled(vec![config.clone()]), []);
+    assert_eq!(service.assembled(vec![config.clone()]), []);
     let own = Fact {
         manifest: manifest.clone(),
         about: manifest.clone(),
@@ -91,17 +109,16 @@ fn succeeds() {
             declared: own.declared.clone(),
         }]
     );
-    assert_eq!(
-        assembler.assembled(vec![config, own]),
-        [Package {
-            manifest,
-            declared: Declared {
-                name: Some(name),
-                references: vec![reference],
-                ..Declared::default()
-            }
-        }]
-    );
+    let expected = [Package {
+        manifest,
+        declared: Declared {
+            name: Some(name),
+            references: vec![reference],
+            ..Declared::default()
+        },
+    }];
+    assert_eq!(service.assembled(vec![config, own]), expected);
+    check_projections(service);
 }
 
 /// Published assembly point shared with manifest replay.
@@ -144,7 +161,7 @@ fn workspace_members(
     use ryo_language::project::interface::ProjectUseCase as _;
 
     let trace = AssemblyTrace::default();
-    let project = crate::factory::build_project(
+    let project = crate::factory::project_reader(
         trace.clone(),
         ryo_language::ProjectDependencies {
             files: ryo_language::factory::new(trace.clone()).files(),
@@ -182,11 +199,108 @@ fn workspace_members(
         .members
 }
 
-#[test]
+/// Changing the merge policy changes exactly which workspace members survive.
 fn project_uses_the_selected_declaration_policy() {
     assert_eq!(
         workspace_members(crate::domain::manifests::factory::new(QuietKit)),
         [ManifestPath("packages/a/package.json".into())]
     );
     assert_eq!(workspace_members(KeepPrimary), []);
+}
+
+/// Compare all four projections on one resolved workspace containing a refusal.
+fn check_projections(service: &impl PackagesServicePort) {
+    let files = ["package.json", "lib/package.json", "bad/package.json"]
+        .map(|path| FilePath::from(path.to_owned()));
+    let root = ManifestPath("package.json".into());
+    let lib = ManifestPath("lib/package.json".into());
+    let name = PackageName("library".into());
+    let refused = Refused {
+        path: files[2].clone(),
+        reason: ToolMessage::from("unexpected token".to_owned()),
+    };
+    let packages = PackageSet {
+        entries: service.assembled(vec![
+            Fact {
+                manifest: root.clone(),
+                about: root,
+                declared: Declared {
+                    members: vec![lib.clone()],
+                    references: vec![lib.clone()],
+                    ..Declared::default()
+                },
+            },
+            Fact {
+                manifest: lib.clone(),
+                about: lib,
+                declared: Declared {
+                    name: Some(name.clone()),
+                    ..Declared::default()
+                },
+            },
+        ]),
+        refused: vec![refused.clone()],
+    };
+    let view = PackageView {
+        packages: &packages,
+        files: &files,
+    };
+    let root_id = FileId::from(0_u32);
+    let lib_id = FileId::from(1_u32);
+    let bad_id = FileId::from(2_u32);
+    assert_eq!(
+        Vec::<WorkspaceMemberRow>::from(view),
+        [WorkspaceMemberRow {
+            workspace: root_id,
+            package: lib_id
+        }]
+    );
+    assert_eq!(
+        Vec::<FilePackageRow>::from(view),
+        [
+            FilePackageRow {
+                path: root_id,
+                package: root_id
+            },
+            FilePackageRow {
+                path: lib_id,
+                package: lib_id
+            },
+            FilePackageRow {
+                path: bad_id,
+                package: root_id
+            },
+        ]
+    );
+    assert_eq!(
+        Vec::<Diagnosed>::from(view),
+        [Diagnosed {
+            file: bad_id,
+            read_as: ReadAs("package.json".into()),
+            stage: Stage::Parse,
+            reason: refused.reason.clone(),
+        }]
+    );
+    assert_eq!(
+        PackageProjection::from(view),
+        PackageProjection {
+            refused: vec![refused],
+            rows: vec![Dependency {
+                source: root_id,
+                target: lib_id,
+                replacement: Version("".into()),
+                requirement: Requirement {
+                    binding: name.clone(),
+                    package: name,
+                    target: None,
+                    kind: DependencyKind::Normal,
+                    optional: Optionality::Required,
+                    origin: DependencyOrigin::Path,
+                    catalog: None,
+                    spec: Version("".into()),
+                    written_catalog: Version("".into()),
+                },
+            }],
+        }
+    );
 }

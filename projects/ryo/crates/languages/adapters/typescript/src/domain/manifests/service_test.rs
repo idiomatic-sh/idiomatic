@@ -1,7 +1,9 @@
 //! Unit cases for `ManifestsService`.
 
-use super::interface::{LinksDemand, ManifestsServicePort as _};
+use super::interface::{LinksDemand, ManifestsServicePort};
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::packages::interface::CombineDeclarationsServicePort;
+use crate::domain::packages::types::{Declared, ManifestPath, PackageName};
 use ryo_language::Relation;
 
 type Input = &'static [Relation];
@@ -35,5 +37,40 @@ fn subject(wanted: Input) -> Value {
 
 #[test]
 fn succeeds() {
+    check(&super::factory::new(crate::fixtures::contract::QuietKit));
     run(CASES, Word::Succeeds, |wanted| Ok(subject(wanted)));
+}
+
+/// Both manifest policy operations use the same project service.
+fn check(service: &(impl ManifestsServicePort + CombineDeclarationsServicePort)) {
+    assert_eq!(
+        service.links_demand(&[Relation::SourceDependency]),
+        LinksDemand::Needed
+    );
+    assert_eq!(
+        service.links_demand(&[Relation::WorkspaceMember]),
+        LinksDemand::Unneeded
+    );
+    let left = Declared {
+        name: Some(PackageName("app".into())),
+        members: vec![ManifestPath("b/package.json".into())],
+        ..Declared::default()
+    };
+    let right = Declared {
+        name: Some(PackageName("secondary".into())),
+        members: vec![
+            ManifestPath("a/package.json".into()),
+            ManifestPath("b/package.json".into()),
+        ],
+        ..Declared::default()
+    };
+    let expected = Declared {
+        name: Some(PackageName("app".into())),
+        members: vec![
+            ManifestPath("a/package.json".into()),
+            ManifestPath("b/package.json".into()),
+        ],
+        ..Declared::default()
+    };
+    assert_eq!(service.combined(left, right), expected);
 }

@@ -13,13 +13,17 @@ use super::types::{
 use crate::domain::fact_notes::types::{Note, Specifier};
 use crate::domain::packages::interface::PackageLocationsServicePort;
 use crate::domain::packages::types::{
-    AliasPattern, Directory, ManifestPath, Package, PackageSet, PathAlias, RepositoryPath,
+    AliasPattern, Directory, ManifestPath, Package, PackageSet, PackageView, PathAlias,
+    RepositoryPath,
 };
 use ryo_language::{ByteSpan, FileId, FilePath, ManifestInput};
 
-impl AsRef<PackageSet> for Linked {
-    fn as_ref(&self) -> &PackageSet {
-        &self.packages
+impl<'a> From<&ManifestInput<'a, Linked>> for PackageView<'a> {
+    fn from(input: &ManifestInput<'a, Linked>) -> Self {
+        Self {
+            packages: &input.derived.packages,
+            files: input.request.files,
+        }
     }
 }
 

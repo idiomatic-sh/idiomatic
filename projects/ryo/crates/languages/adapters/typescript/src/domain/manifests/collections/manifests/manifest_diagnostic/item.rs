@@ -5,7 +5,7 @@ use super::constants::{
     FILE_ORIGIN, PARSE, UNREADABLE_MANIFEST, UNRESOLVED_CATALOG_ENTRY, VALIDATION,
 };
 use crate::domain::links::types::Linked;
-use crate::domain::packages::interface::PackageRowsServicePort as _;
+use crate::domain::packages::types::PackageView;
 use crate::domain::packages::types::{Diagnosed, Stage};
 use ryo_language::{ByteSlice, ByteSpan, NameText, Offset, SymbolTable as _, SymbolTableService};
 
@@ -15,7 +15,7 @@ pub(crate) struct ManifestDiagnosticItem;
 // The reader says a refusal as text, with no place in it a byte span could be made of, so the row is at the origin of the file.
 ryo_language::reads! {
     ManifestDiagnosticItem => ryo_language::ManifestDiagnostic, manifests(Linked) |input, symbols|
-    model diagnosed: Vec<Diagnosed> = (Some(input.derived.diagnoses_in(input.request.files))) {
+    model diagnosed: Vec<Diagnosed> = (Some(Vec::<Diagnosed>::from(PackageView::from(input)))) {
         each (diagnosed) as diagnosis {
             row {
                 file: value(diagnosis.file),

@@ -127,6 +127,15 @@ pub(crate) struct PackageSet {
     pub refused: Vec<ryo_language::Refused>,
 }
 
+/// Borrow the resolved declarations and file numbering for a single manifest relation.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PackageView<'a> {
+    /// Resolved declarations and refusals.
+    pub packages: &'a PackageSet,
+    /// Repository paths in file number order.
+    pub files: &'a [ryo_language::FilePath],
+}
+
 /// The stage at which a manifest was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Stage {

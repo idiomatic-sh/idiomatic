@@ -3,12 +3,12 @@
 use super::constants::{CURRENT, EMPTY, PACKAGE, PARENT, SEPARATOR, UNRESOLVED_CATALOG};
 use super::interface::{
     CombineDeclarationsServicePort, ManifestPathsServicePort, PackageLocationsServicePort,
-    PackageRowsServicePort, PackagesServicePort, RelativePathsServicePort,
+    PackagesServicePort, RelativePathsServicePort,
 };
 use super::types::{
     Containment, Dependency, Diagnosed, Directory, Fact, ManifestKind, ManifestPath, Package,
-    PackageName, PackageProjection, PackageSet, ReadAs, RepositoryPath, Requirement, Stage,
-    Version,
+    PackageName, PackageProjection, PackageSet, PackageView, ReadAs, RepositoryPath, Requirement,
+    Stage, Version,
 };
 use ryo_language::{
     DependencyKind, DependencyOrigin, FileId, FilePackageRow, FilePath, NO_FILE, Optionality,
@@ -149,11 +149,10 @@ fn file(files: &[FilePath], path: &ManifestPath) -> Option<FileId> {
     }
 }
 
-// Manifest items read from the resolved project by reference. Requiring only this
-// view keeps projections independent of the project's source links and notes.
-impl<Model: AsRef<PackageSet>> PackageRowsServicePort for Model {
-    fn diagnoses_in(&self, files: &[FilePath]) -> Vec<Diagnosed> {
-        self.as_ref()
+impl From<PackageView<'_>> for Vec<Diagnosed> {
+    fn from(view: PackageView<'_>) -> Self {
+        let PackageView { packages, files } = view;
+        packages
             .refused
             .iter()
             .filter_map(|refused| {
@@ -171,9 +170,11 @@ impl<Model: AsRef<PackageSet>> PackageRowsServicePort for Model {
             })
             .collect()
     }
+}
 
-    fn dependencies(&self, files: &[FilePath]) -> PackageProjection<Dependency> {
-        let packages = self.as_ref();
+impl From<PackageView<'_>> for PackageProjection<Dependency> {
+    fn from(view: PackageView<'_>) -> Self {
+        let PackageView { packages, files } = view;
         let mut rows = Vec::new();
         let mut refused = packages.refused.clone();
         for package in &packages.entries {
@@ -260,9 +261,11 @@ impl<Model: AsRef<PackageSet>> PackageRowsServicePort for Model {
         }
         PackageProjection { rows, refused }
     }
+}
 
-    fn members(&self, files: &[FilePath]) -> Vec<WorkspaceMemberRow> {
-        let packages = self.as_ref();
+impl From<PackageView<'_>> for Vec<WorkspaceMemberRow> {
+    fn from(view: PackageView<'_>) -> Self {
+        let PackageView { packages, files } = view;
         packages
             .entries
             .iter()
@@ -283,13 +286,16 @@ impl<Model: AsRef<PackageSet>> PackageRowsServicePort for Model {
             })
             .collect()
     }
+}
 
-    fn ownership(&self, files: &[FilePath]) -> Vec<FilePackageRow> {
+impl From<PackageView<'_>> for Vec<FilePackageRow> {
+    fn from(view: PackageView<'_>) -> Self {
+        let PackageView { packages, files } = view;
         files
             .iter()
             .enumerate()
             .filter_map(|(index, path)| {
-                let package = owner(self.as_ref(), RepositoryPath(path.as_ref()))?;
+                let package = owner(packages, RepositoryPath(path.as_ref()))?;
                 let Ok(number) = u32::try_from(index) else {
                     return None;
                 };
@@ -306,6 +312,7 @@ impl<I: ryo_language::Instruments, D: CombineDeclarationsServicePort> PackagesSe
     for PackagesService<I, D>
 {
     type Instruments = I;
+    type Declarations = D;
 
     fn assembled(&self, facts: Vec<Fact>) -> Vec<Package> {
         let start = self

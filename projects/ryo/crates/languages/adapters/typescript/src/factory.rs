@@ -8,7 +8,7 @@ use crate::domain::catalogs::{
 use crate::domain::language::constants::NAME;
 use crate::domain::links::{interface::Links, service::LinksService, types::LinkResolver};
 use crate::domain::manifests::interface::ManifestsServicePort;
-use crate::domain::packages::interface::{ManifestPathsServicePort, PackagesServicePort};
+use crate::domain::packages::interface::PackagesServicePort;
 use crate::inbound::use_cases::project;
 use crate::inbound::use_cases::walk::readers::fills;
 use crate::inbound::use_cases::walk::readers::fills::interface::{
@@ -205,8 +205,26 @@ where
 pub(crate) fn build_project<I, F, C>(
     instruments: I,
     dependencies: ryo_language::ProjectDependencies<F, C>,
+) -> impl ryo_language::project::interface::ProjectUseCase<
+    Derived = crate::domain::links::types::Linked,
+    PerFile = ryo_language::NoPerFileProject,
+>
+where
+    I: Instruments,
+    F: ryo_language::FilesServicePort + Send + Sync + 'static,
+    C: ryo_language::ProjectContextServicePort + Send + Sync + 'static,
+{
+    let manifests = crate::domain::manifests::factory::new(instruments.clone());
+    let packages = crate::domain::packages::factory::new(instruments.clone(), manifests.clone());
+    project_reader(instruments, dependencies, manifests, packages)
+}
+
+/// Bind the selected manifest policies to all adapters and the project use case.
+pub(crate) fn project_reader<I, F, C>(
+    instruments: I,
+    dependencies: ryo_language::ProjectDependencies<F, C>,
     manifests: impl ManifestsServicePort<Instruments = I>,
-    packages: impl PackagesServicePort<Instruments = I> + ManifestPathsServicePort,
+    packages: impl PackagesServicePort<Instruments = I>,
 ) -> impl ryo_language::project::interface::ProjectUseCase<
     Derived = crate::domain::links::types::Linked,
     PerFile = ryo_language::NoPerFileProject,
@@ -274,9 +292,7 @@ where
         crate::domain::language::factory::new,
         tree_readers,
     );
-    let manifests = crate::domain::manifests::factory::new(instruments.clone());
-    let packages = crate::domain::packages::factory::new(instruments.clone(), manifests.clone());
-    let project = build_project(instruments.clone(), dependencies, manifests, packages);
+    let project = build_project(instruments.clone(), dependencies);
     ryo_language::link!(
         NAME,
         walk: walk,

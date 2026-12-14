@@ -49,16 +49,12 @@ pub(crate) fn walk()
 /// Builds the concrete `ProjectUseCase` with all four TypeScript manifest adapters.
 #[must_use = "caller resolves TypeScript project manifests through this use case"]
 pub(crate) fn project() -> impl ProjectUseCase<Derived = Linked> {
-    let manifests = crate::domain::manifests::factory::new(QuietKit);
-    let packages = crate::domain::packages::factory::new(QuietKit, manifests.clone());
     crate::factory::build_project(
         QuietKit,
         ryo_language::ProjectDependencies {
             files: ryo_language::factory::new(QuietKit).files(),
             context: ryo_language::factory::new(QuietKit).context(),
         },
-        manifests,
-        packages,
     )
 }
 
