@@ -38,13 +38,9 @@ where
     /// Check the entire provider catalog against the dispatch implementation.
     macro_rules! supported {
         ($( $method:ident: $relation:ident $(=> $view:path)?; )*) => {
-            $(
-                assert_eq!(
-                    service.coverage(Relation::$relation),
-                    Coverage::Answers,
-                    stringify!($method),
-                );
-            )*
+            for relation in [$(Relation::$relation),*] {
+                assert_eq!(service.coverage(relation), Coverage::Answers, "{relation:?}");
+            }
         };
     }
     super::interface::each_reader!(supported);
