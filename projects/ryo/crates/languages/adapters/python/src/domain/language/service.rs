@@ -57,3 +57,20 @@ impl<I: ryo_language::Instruments> LanguageServicePort for LanguageService<I> {
         answer
     }
 }
+
+/// Select stubs by a non-empty stem with the exact lowercase extension.
+impl From<SourcePath<'_>> for super::types::PythonSourceKind {
+    fn from(path: SourcePath<'_>) -> Self {
+        let name = <&str>::from(path)
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or_default();
+        if name.rsplit_once('.').is_some_and(|(stem, extension)| {
+            !stem.is_empty() && extension == super::constants::STUB_EXTENSION
+        }) {
+            Self::Stub
+        } else {
+            Self::Python
+        }
+    }
+}

@@ -1,26 +1,41 @@
 //! Parse native source, report frontend diagnostics, and schedule embedded expression writing.
 
-use crate::domain::node::types::WalkBuffers;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use crate::outbound::syntax::types::{SyntaxSource, WalkOptions};
+use crate::domain::language::types::PythonSourceKind;
+use crate::domain::model_lexical::types::TypedTree;
+use crate::domain::model_view::types::{Built, PythonScratch};
+use crate::domain::node::interface::{NodeServicePort, ParsedModuleServicePort};
+use crate::domain::node::types::{ParsedModule, WalkedAst, WalkedTree};
+use crate::domain::node_fields::interface::NodeFields;
+use crate::domain::string_annotations::interface::StringAnnotationsServicePort;
+use crate::domain::string_annotations::types::FormSource;
 use crate::settings::Settings;
-use ryo_language::{FileTreeWriter, Position};
+use crate::types::PythonPoint;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
+use ryo_language::{
+    CountName, FileTreeWriter, Instruments, MeasurementCount, PointName, Position, WalkError,
+    WalkRequest,
+};
 
 /// The `ruff_python_parser` syntax adapter.
 #[derive(Debug)]
-pub(super) struct SyntaxRuffPythonParserAdapter<I, N, G> {
+pub(super) struct SyntaxRuffPythonParserAdapter<I, N, G, H> {
     /// All native passes share one configured measuring kit.
     passes: super::types::RuffPasses<I, N, G>,
+    /// Selects embedded expressions using the same model as the visitor.
+    annotations: H,
 }
 
-impl<
-    I: ryo_language::Instruments,
-    N: crate::domain::node_fields::interface::NodeFields + Send + Sync,
-    G: crate::domain::node::interface::NodeServicePort + Send + Sync,
-> SyntaxRuffPythonParserAdapter<I, N, G>
+impl<I: Instruments, N, G, H: StringAnnotationsServicePort>
+    SyntaxRuffPythonParserAdapter<I, N, G, H>
 {
-    /// Binds the native passes to the provider's settings and measuring kit.
-    pub(super) const fn new(settings: Settings, instruments: I, node_fields: N, nodes: G) -> Self {
+    /// Bind native passes and the language's annotation policy once.
+    pub(super) const fn new(
+        settings: Settings,
+        instruments: I,
+        node_fields: N,
+        nodes: G,
+        annotations: H,
+    ) -> Self {
         Self {
             passes: super::types::RuffPasses {
                 node_fields,
@@ -28,42 +43,178 @@ impl<
                 instruments,
                 settings,
             },
+            annotations,
+        }
+    }
+    /// The places of the strings the walk met since it last asked that the language reads as type expressions.
+    fn type_hosts(
+        &self,
+        scratch: &mut PythonScratch,
+        built: &mut Built,
+        tree: &WalkedTree<'_>,
+        hosts: &mut Vec<Position>,
+    ) {
+        *built = Built::default();
+        hosts.clear();
+        if tree.strings.is_empty() {
+            return;
+        }
+        let strings_examined = u64::try_from(tree.strings.len()).unwrap_or(u64::MAX);
+        let model_mark = self
+            .passes
+            .instruments
+            .enter(PointName::from(PythonPoint::WalkModel));
+        let typed = TypedTree {
+            segments: &tree.segments,
+            parents: &tree.parents,
+            ends: &tree.ends,
+            nodes: &tree.nodes,
+            annotations: tree.annotations,
+            declarations: tree.declarations,
+        };
+        self.annotations
+            .form_imports(typed, &tree.imports, &mut scratch.forms);
+        self.annotations.type_strings(
+            &mut FormSource {
+                tree: typed,
+                imports: &scratch.forms,
+                model: &mut scratch.model,
+                built,
+                path: &mut scratch.path,
+            },
+            &tree.strings,
+            hosts,
+        );
+        self.passes.instruments.leave(
+            model_mark,
+            &[MeasurementCount {
+                name: CountName::from(crate::domain::language::constants::COUNT_STRINGS),
+                value: strings_examined.into(),
+            }],
+        );
+    }
+}
+
+impl<I, N, G, H> SyntaxOutboundPort<I> for SyntaxRuffPythonParserAdapter<I, N, G, H>
+where
+    I: Instruments,
+    N: NodeFields + Send + Sync + 'static,
+    G: NodeServicePort + Send + Sync + 'static,
+    H: StringAnnotationsServicePort + Send + Sync + 'static,
+{
+    type Scratch = PythonScratch;
+    type Reader<'a, 'tree: 'a> = SyntaxRuffPythonParserReader<'a, 'tree, I, N, G, H>;
+}
+
+/// Own the module and keep the parser timing open until the borrowed visit ends.
+pub(super) struct SyntaxRuffPythonParserReader<'a, 'tree, I: Instruments, N, G, H> {
+    /// Parser configuration selected by the worker.
+    worker: &'a SyntaxRuffPythonParserAdapter<I, N, G, H>,
+    /// Engine destination for this file.
+    writer: &'a mut FileTreeWriter<'tree, I>,
+    /// Buffers shared with annotation expansion.
+    scratch: &'a mut PythonScratch,
+    /// Native module after dropping the token streams.
+    ast: Option<WalkedAst>,
+    /// Model sections already computed for this file.
+    built: Built,
+    /// The span includes the visitor's lazy reads of this module.
+    mark: Option<I::Start>,
+}
+
+impl<'a, 'tree, I: Instruments, N, G, H>
+    From<(
+        &'a SyntaxRuffPythonParserAdapter<I, N, G, H>,
+        &'a mut FileTreeWriter<'tree, I>,
+        &'a mut PythonScratch,
+    )> for SyntaxRuffPythonParserReader<'a, 'tree, I, N, G, H>
+{
+    fn from(
+        (worker, writer, scratch): (
+            &'a SyntaxRuffPythonParserAdapter<I, N, G, H>,
+            &'a mut FileTreeWriter<'tree, I>,
+            &'a mut PythonScratch,
+        ),
+    ) -> Self {
+        Self {
+            worker,
+            writer,
+            scratch,
+            ast: None,
+            built: Built::default(),
+            mark: None,
         }
     }
 }
 
-impl<
-    I: ryo_language::Instruments,
-    N: crate::domain::node_fields::interface::NodeFields + Send + Sync,
-    G: crate::domain::node::interface::NodeServicePort + Send + Sync,
-> SyntaxOutboundPort<I> for SyntaxRuffPythonParserAdapter<I, N, G>
+impl<I: Instruments, N, G, H> Drop for SyntaxRuffPythonParserReader<'_, '_, I, N, G, H> {
+    fn drop(&mut self) {
+        use super::walk::service::return_bounded;
+        if let Some(ast) = self.ast.take() {
+            self.scratch.walk.parents = return_bounded(ast.parents);
+            self.scratch.walk.ends = return_bounded(ast.ends);
+            self.scratch.walk.segments = return_bounded(ast.segments);
+        }
+        if let Some(mark) = self.mark.take() {
+            self.worker.passes.instruments.leave(mark, &[]);
+        }
+    }
+}
+
+impl<I: Instruments, N: NodeFields, G: NodeServicePort, H: StringAnnotationsServicePort>
+    SyntaxReadServicePort for SyntaxRuffPythonParserReader<'_, '_, I, N, G, H>
 {
-    fn read(
-        &self,
-        text: SyntaxSource<'_>,
-        options: WalkOptions,
-        builder: &mut FileTreeWriter<'_, I>,
-        buffers: WalkBuffers,
-        on_walked: &mut impl FnMut(
-            crate::domain::node::types::Walked<'_, '_, '_, I>,
-            &mut Vec<Position>,
-        ),
-    ) -> WalkBuffers {
-        let mark = self
-            .passes
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(SyntaxRuffPythonParserAdapter.read)
-            )));
+    fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
+        if self.mark.is_some() {
+            return Err(WalkError::Library);
+        }
+        let worker = self.worker;
+        self.mark = Some(worker.passes.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(SyntaxRuffPythonParserAdapter.read)
+        ))));
         let input = super::walk::service::WalkInput {
-            text,
-            source_kind: options.source_kind,
-            emit_fields: options.emit_fields,
+            text: request.source,
+            source_kind: PythonSourceKind::from(request.path),
+            emit_fields: request.fields,
         };
-        let walked = self.passes.walked(&input, builder, buffers, on_walked);
-        self.passes.instruments.leave(mark, &[]);
-        walked
+        let scratch = &mut *self.scratch;
+        let buffers = std::mem::take(&mut scratch.walk);
+        let (ast, returned) =
+            worker
+                .passes
+                .walked(&input, self.writer, buffers, &mut |tree, hosts| {
+                    worker.type_hosts(scratch, &mut self.built, tree, hosts);
+                });
+        scratch.walk = returned;
+        self.ast = Some(ast);
+        Ok(())
+    }
+}
+
+impl<I, N, G, H> ParsedModuleServicePort<I> for SyntaxRuffPythonParserAdapter<I, N, G, H>
+where
+    I: Instruments,
+    N: NodeFields + Send + Sync + 'static,
+    G: NodeServicePort + Send + Sync + 'static,
+    H: StringAnnotationsServicePort + Send + Sync + 'static,
+{
+    fn parsed<'r>(reader: &'r mut Self::Reader<'_, '_>) -> Result<ParsedModule<'r, I>, WalkError> {
+        let ast = reader.ast.as_ref().ok_or(WalkError::Library)?;
+        let instruments = &reader.worker.passes.instruments;
+        let mark = instruments.enter(PointName::from(PythonPoint::WalkFinished));
+        let table = ryo_language::finished(reader.writer);
+        instruments.leave(mark, &[]);
+        Ok(ParsedModule {
+            table,
+            ast,
+            model: &mut reader.scratch.model,
+            built: if ast.segments.is_empty() {
+                reader.built
+            } else {
+                Built::default()
+            },
+        })
     }
 }

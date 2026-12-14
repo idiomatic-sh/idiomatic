@@ -350,7 +350,7 @@ impl NodeServicePort for NodeService {
         }
     }
 
-    fn index_ast<'t>(&self, ast: &'t WalkedAst<'_>) -> TypedIndex<'t> {
+    fn index_ast<'t>(&self, ast: &'t WalkedAst) -> TypedIndex<'t> {
         let mut nodes = Vec::with_capacity(usize::from(ast.node_count));
         let mut collector = NodeCollector { nodes: &mut nodes };
         if let Some(module) = &ast.module {

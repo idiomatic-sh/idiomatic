@@ -3,7 +3,7 @@ use super::super::constants::UNREADABLE;
 use super::super::types::{
     ByteIndex, DelimiterEof, LexicallyComplete, Readable, Strings, UnclosedDelimiter,
 };
-use crate::outbound::syntax::types::SyntaxSource;
+
 use ruff_python_ast::Mod;
 use ruff_python_ast::NodeKind as RuffNode;
 use ruff_python_ast::token::{Token, TokenKind};
@@ -120,12 +120,13 @@ pub(crate) fn covered(
 
 /// The text the library reads for `bytes`: the bytes themselves when they are UTF-8, or else each byte that is not part of a
 /// character replaced by one the lexer cannot read, so every offset is the file's.
-pub(crate) fn readable(bytes: SyntaxSource<'_>) -> Readable<'_> {
-    if let Ok(text) = std::str::from_utf8(bytes.0) {
+pub(crate) fn readable(bytes: ryo_language::ByteSlice<'_>) -> Readable<'_> {
+    let bytes: &[u8] = bytes.into();
+    if let Ok(text) = std::str::from_utf8(bytes) {
         return Readable(Cow::Borrowed(text));
     }
-    let mut text = String::with_capacity(bytes.0.len());
-    for chunk in bytes.0.utf8_chunks() {
+    let mut text = String::with_capacity(bytes.len());
+    for chunk in bytes.utf8_chunks() {
         text.push_str(chunk.valid());
         text.extend(chunk.invalid().iter().map(|_| UNREADABLE));
     }

@@ -8,3 +8,12 @@ pub(crate) enum PythonFileKind {
     /// A path with no Python source extension.
     Other,
 }
+
+/// The Python source form inferred from a path by the Python parse contract.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PythonSourceKind {
+    /// An executable Python module (`.py`).
+    Python,
+    /// A type stub (`.pyi`).
+    Stub,
+}

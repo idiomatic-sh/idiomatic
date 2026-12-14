@@ -138,8 +138,12 @@ pub(crate) struct Analysed {
 pub(crate) struct PythonScratch {
     /// The semantic model's buffers.
     pub(crate) model: SemanticModel,
-    /// The fillers' buffers.
-    pub(crate) buffers: FillBuffers,
+    /// Imports naming typing forms during annotation expansion.
+    pub(crate) forms: crate::domain::string_annotations::types::FormImports,
+    /// Name assembled while resolving annotation hosts.
+    pub(crate) path: QualifiedPath,
+    /// Reusable syntax traversal buffers.
+    pub(crate) walk: crate::domain::node::types::WalkBuffers,
 }
 
 /// The buffers the fillers of a file write through: kept by the worker from file to file, so a fill allocates none of its own.

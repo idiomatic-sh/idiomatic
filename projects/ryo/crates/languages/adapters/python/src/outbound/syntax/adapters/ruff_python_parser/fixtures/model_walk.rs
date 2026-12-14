@@ -2,6 +2,7 @@
 //! order into a node table (nodes only: the model reads no token), with the library's node of each id. The production walk is
 //! the provider's `node` concept; this one exists so the model is tested without it.
 
+use crate::domain::language::types::PythonSourceKind;
 use crate::domain::syntax::constants::{
     MODULE_FUTURE_ANNOTATIONS, MODULE_FUTURE_ANNOTATIONS_DISABLED,
     MODULE_FUTURE_ANNOTATIONS_ENABLED,
@@ -13,7 +14,6 @@ use crate::outbound::syntax::adapters::ruff_python_parser::future::service::{
 use crate::outbound::syntax::adapters::ruff_python_parser::options::service::options;
 use crate::outbound::syntax::adapters::ruff_python_parser::schemas::concrete_node_kind;
 use crate::outbound::syntax::adapters::ruff_python_parser::types::Strings;
-use crate::outbound::syntax::types::PythonSourceKind;
 use crate::settings::Settings;
 use ruff_python_ast::visitor::source_order::{SourceOrderVisitor, TraversalSignal};
 use ruff_python_ast::{AnyNodeRef, HasNodeIndex as _, Mod, NodeIndex};

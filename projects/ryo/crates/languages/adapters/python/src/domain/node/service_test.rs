@@ -185,7 +185,7 @@ fn check(service: &impl NodeServicePort) {
         segments: Vec::new(),
         annotations: file.tree.annotations,
         declarations: file.tree.declarations,
-        text: file.text,
+        recovered: None,
         completeness: file.completeness,
     };
     assert_eq!(service.index_ast(&ast).nodes, expected);

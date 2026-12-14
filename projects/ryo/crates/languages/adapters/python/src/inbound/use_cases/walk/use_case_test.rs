@@ -3,7 +3,7 @@
 //! keyed-fill equivalence, `uses_project`, ordered `render`, and ordered `named` fills.
 
 use super::fixtures::{absent, fixed, flow_incomplete, growth, keys, render_named};
-use super::use_case::{PythonWalkScratch, is_identifier, source_kind};
+use super::use_case::{PythonWalkScratch, is_identifier};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::labels::interface::Labels as _;
 use crate::domain::labels::service::LabelsService;
@@ -771,7 +771,7 @@ fn subject(asked: Input) -> Result<Value, Failure> {
             Ok(mismatches.join("\n"))
         }
         Given::SourceKindEdgeCases => {
-            use crate::outbound::syntax::types::PythonSourceKind;
+            use crate::domain::language::types::PythonSourceKind;
             let mut mismatches = Vec::new();
             let cases = [
                 ("pkg/mod.pyi", PythonSourceKind::Stub),
@@ -781,7 +781,7 @@ fn subject(asked: Input) -> Result<Value, Failure> {
                 ("pkg/mod.py", PythonSourceKind::Python),
             ];
             for (path, want) in cases {
-                let got = source_kind(SourcePath::from(path));
+                let got = PythonSourceKind::from(SourcePath::from(path));
                 if got != want {
                     mismatches.push(format!("{path}: got {got:?}, want {want:?}"));
                 }
@@ -1062,7 +1062,7 @@ fn projected_demands_and_selected_import_reader() {
                 model: &mut scratch.file.model,
                 built: Built::default(),
                 analysed: Analysed::default(),
-                buffers: &mut scratch.file.buffers,
+                buffers: &mut scratch.buffers,
             },
         };
         let Ok(mut words) = crate::fixtures::walking::walk_words(&walk) else {

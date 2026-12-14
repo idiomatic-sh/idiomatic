@@ -9,7 +9,6 @@ use crate::domain::indent_region::constants::INDENT_REGION;
 use crate::domain::indent_region::interface::IndentRegionServicePort;
 use crate::domain::labels::interface::{Labels as _, OrderedFieldNames as _};
 use crate::domain::labels::service::LabelsService;
-use crate::domain::language::constants::STUB_EXTENSION;
 use crate::domain::lexical_facts::constants::{BUILTIN_ATTRIBUTES, MODULE_GLOBALS};
 use crate::domain::literal_expression_parsing::interface::LiteralExpressionParsingServicePort;
 use crate::domain::model::interface::Model as _;
@@ -17,10 +16,11 @@ use crate::domain::model::service::ModelService;
 use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::model_view::interface::{BuildModel, SemanticsAccess};
 use crate::domain::model_view::types::{
-    Analysed, Built, ModelPart, ModelRead, PythonScratch, QualifiedPath, SemanticModel,
+    Analysed, Built, FillBuffers, ModelPart, ModelRead, PythonScratch, SemanticModel,
 };
 use crate::domain::node::interface::NodeServicePort as _;
-use crate::domain::node::types::{SyntaxFile, WalkBuffers, Walked, WalkedTree, Wholeness};
+use crate::domain::node::interface::ParsedModuleServicePort;
+use crate::domain::node::types::{ParsedModule, SyntaxFile, Wholeness};
 use crate::domain::nodes::types::Node;
 use crate::domain::qualification::constants::{
     AMBIGUOUS, BUILTIN, BUILTIN_NAMES, LOCAL, UNRESOLVED,
@@ -33,8 +33,6 @@ use crate::domain::standard_library::service::StandardLibraryService;
 use crate::domain::standard_library::types::{
     ModulePath, StandardLibraryMembership, TargetVersion,
 };
-use crate::domain::string_annotations::interface::StringAnnotationsServicePort;
-use crate::domain::string_annotations::types::{FormImports, FormSource};
 use crate::domain::syntax::service::{kind_names, kind_of};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
@@ -47,10 +45,9 @@ use crate::outbound::brace_format::interface::BraceFormatPort;
 use crate::outbound::format_syntax::interface::FormatSyntaxPort;
 use crate::outbound::literal_expression::interface::LiteralExpressionPort;
 use crate::outbound::notes::interface::NotesPort;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use crate::outbound::syntax::types::{PythonSourceKind, SyntaxSource, WalkOptions};
 use crate::settings::Settings;
 use crate::types::{IndexedFile, PythonPoint, PythonSemantics, PythonWalk, SemanticProvider};
+use ryo_language::walk::interface::SyntaxReadServicePort as _;
 
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkScratch, WalkUseCase};
 use ryo_language::{
@@ -61,9 +58,9 @@ use ryo_language::{
 use ryo_language::{
     Count, CountName, Expansions, FieldRequest, FileRelation, FileTreeWriter, FixedNames,
     IdentifierTest, Instruments, MeasurementCount, NameText, OptionalCapability,
-    ParseConfigurationIdentity, ParsedFile, ParsedVisitServicePort, PointName, Position,
-    ProjectUse, Recognition, Relation, SkippedDirectory, SourcePath, SourceWords, TreeRead as _,
-    UnknownName, WalkError, WalkRequest, WordForm, count_from_le_bytes, finished,
+    ParseConfigurationIdentity, ParsedFile, ParsedVisitServicePort, PointName, ProjectUse,
+    Recognition, Relation, SkippedDirectory, SourcePath, SourceWords, TreeRead as _, UnknownName,
+    WalkError, WalkRequest, WordForm, count_from_le_bytes,
 };
 use std::collections::HashSet;
 use strum::EnumCount as _;
@@ -97,23 +94,6 @@ impl IdentifierTest for PythonIdentifierTest {
     }
 }
 
-/// Select stubs by a non-empty stem with the exact lowercase `.pyi` suffix.
-#[must_use = "returns a value that should be used by the caller"]
-pub(crate) fn source_kind(path: SourcePath<'_>) -> PythonSourceKind {
-    let name = <&str>::from(path)
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or_default();
-    if name
-        .rsplit_once('.')
-        .is_some_and(|(stem, extension)| !stem.is_empty() && extension == STUB_EXTENSION)
-    {
-        PythonSourceKind::Stub
-    } else {
-        PythonSourceKind::Python
-    }
-}
-
 /// Collaborators lent together when a walk is asked for project notes.
 #[derive(Debug)]
 pub(crate) struct WalkNotes<N, E> {
@@ -137,7 +117,7 @@ impl<P> WalkProviderService<P> {
 }
 
 /// The ports the walk calls, which the edge injects.
-pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, A, E, H, R, D, P, T, U> {
+pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, A, E, R, D, P, T, U> {
     /// Worker projection for formats.
     pub(crate) formats: D,
     /// Worker projection for raw fields.
@@ -169,8 +149,6 @@ pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, A, E, H, R, D, P, T, 
     >,
     /// Native file recognition, bound at provider construction.
     pub(crate) language: A,
-    /// Classifies type expressions for each batch of string hosts.
-    pub(crate) annotations: H,
     /// The settings the files are read under.
     pub(crate) settings: Settings,
     /// The parser adapter.
@@ -190,14 +168,10 @@ pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, A, E, H, R, D, P, T, 
 /// The buffers a worker's walk keeps from file to file: the file view's, and what it decides the type expressions through.
 #[derive(Debug)]
 pub(crate) struct PythonWalkScratch {
-    /// The model's and the fillers' buffers.
+    /// Syntax buffers and the model shared with annotation resolution.
     pub(crate) file: PythonScratch,
-    /// The imports of the file in hand that can name a typing form.
-    pub(crate) forms: FormImports,
-    /// The qualified name in hand while the walk asks what a name is.
-    pub(crate) path: QualifiedPath,
-    /// Reusable syntax-walk buffers handed to the syntax adapter and returned from file to file.
-    pub(crate) walk: WalkBuffers,
+    /// Fill-only buffers never lent to the parser.
+    pub(crate) buffers: FillBuffers,
 }
 
 impl Default for PythonWalkScratch {
@@ -208,9 +182,7 @@ impl Default for PythonWalkScratch {
         file.model.words.get_mut().fixed.declared = fixed_names().0;
         Self {
             file,
-            forms: FormImports::default(),
-            path: QualifiedPath::default(),
-            walk: WalkBuffers::default(),
+            buffers: FillBuffers::default(),
         }
     }
 }
@@ -241,21 +213,21 @@ impl WalkScratch for PythonWalkScratch {
     fn reset_after_file(&mut self) {
         let elem_cap = Count::from(SOFT_CAP_ELEMENTS);
         let aux_cap = Count::from(SOFT_CAP_AUX);
-        clear_and_shrink_vec(&mut self.walk.parents, elem_cap);
-        clear_and_shrink_vec(&mut self.walk.ends, elem_cap);
-        clear_and_shrink_vec(&mut self.walk.strings, aux_cap);
-        clear_and_shrink_vec(&mut self.walk.imports, aux_cap);
-        clear_and_shrink_vec(&mut self.walk.segments, aux_cap);
-        clear_and_shrink_vec(&mut self.walk.open_ends, aux_cap);
-        clear_and_shrink_vec(&mut self.walk.hosts, aux_cap);
-        clear_and_shrink_vec(&mut self.forms.typing, aux_cap);
-        clear_and_shrink_vec(&mut self.forms.generic, aux_cap);
-        self.path.0.clear();
-        if self.path.0.capacity() > SOFT_CAP_TEXT_BYTES {
-            self.path.0.shrink_to(SOFT_CAP_TEXT_BYTES);
+        clear_and_shrink_vec(&mut self.file.walk.parents, elem_cap);
+        clear_and_shrink_vec(&mut self.file.walk.ends, elem_cap);
+        clear_and_shrink_vec(&mut self.file.walk.strings, aux_cap);
+        clear_and_shrink_vec(&mut self.file.walk.imports, aux_cap);
+        clear_and_shrink_vec(&mut self.file.walk.segments, aux_cap);
+        clear_and_shrink_vec(&mut self.file.walk.open_ends, aux_cap);
+        clear_and_shrink_vec(&mut self.file.walk.hosts, aux_cap);
+        clear_and_shrink_vec(&mut self.file.forms.typing, aux_cap);
+        clear_and_shrink_vec(&mut self.file.forms.generic, aux_cap);
+        self.file.path.0.clear();
+        if self.file.path.0.capacity() > SOFT_CAP_TEXT_BYTES {
+            self.file.path.0.shrink_to(SOFT_CAP_TEXT_BYTES);
         }
 
-        let buffers = &mut self.file.buffers;
+        let buffers = &mut self.buffers;
         buffers.text.0.clear();
         if buffers.text.0.capacity() > SOFT_CAP_TEXT_BYTES {
             buffers.text.0.shrink_to(SOFT_CAP_TEXT_BYTES);
@@ -313,7 +285,6 @@ impl<
     A,
     E,
     U: IndentRegionServicePort + Send + Sync + 'static,
-    H: StringAnnotationsServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
     D: FormatSyntaxServicePort<Nodes = <PythonSemantics as SemanticProvider<I>>::Nodes>
         + Send
@@ -327,12 +298,11 @@ impl<
         + Send
         + Sync
         + 'static,
-> WalkProviderServicePort
-    for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T, U>>
+> WalkProviderServicePort for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U>>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxOutboundPort<I> + 'static,
+    S: ParsedModuleServicePort<I>,
     N: NotesPort + 'static,
     I: Instruments,
     B: BraceFormatPort,
@@ -516,7 +486,6 @@ impl<
     A,
     E,
     U: IndentRegionServicePort + Send + Sync + 'static,
-    H: StringAnnotationsServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
     D: FormatSyntaxServicePort<Nodes = <PythonSemantics as SemanticProvider<I>>::Nodes>
         + Send
@@ -535,20 +504,20 @@ impl<
     for WalkUseCaseImpl<
         '_,
         '_,
-        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T, U>>,
+        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U>>,
         V,
     >
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxOutboundPort<I> + 'static,
+    S: ParsedModuleServicePort<I>,
     N: NotesPort + 'static,
     I: Instruments,
     B: BraceFormatPort,
     F: FormatSyntaxPort,
     L: LiteralExpressionPort,
     V: ParsedVisitServicePort<
-        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T, U>>,
+        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U>>,
     >,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
@@ -561,69 +530,57 @@ where
             .instruments
             .enter(PointName::from(PythonPoint::WalkSyntax));
         scratch.file.model.target = TargetVersion::from(provider.ports.settings.target_version());
-        let buffers = std::mem::take(&mut scratch.walk);
-        let emit_fields = FieldRequest::Wanted;
-        let mut built = Built::default();
-        let mut consume = |walked: Walked<'_, '_, '_, I>, hosts: &mut Vec<Position>| match walked {
-            Walked::Strings(walked_tree) => {
-                provider.type_hosts(scratch, &mut built, walked_tree, hosts);
-            }
-            Walked::Whole(written, walked_ast) => {
-                let finish_mark = provider
-                    .ports
-                    .instruments
-                    .enter(PointName::from(PythonPoint::WalkFinished));
-                let finalized = finished(written);
-                provider.ports.instruments.leave(finish_mark, &[]);
-                elements_written =
-                    u64::try_from(usize::from(finalized.element_count())).unwrap_or(u64::MAX);
-                let target = scratch.file.model.target;
-                let file_built = if walked_ast.segments.is_empty() {
-                    built
-                } else {
-                    Built::default()
-                };
-                let mut walk_file = PythonWalkFile {
-                    table: finalized,
-                    ast: walked_ast,
-                    file_id: request.file,
-                    target,
-                    model: &mut scratch.file.model,
-                    built: file_built,
-                    analysed: Analysed::default(),
-                    buffers: &mut scratch.file.buffers,
-                    nodes: &provider.ports.direct.nodes,
-                    typed: std::cell::OnceCell::new(),
-                    builder: &provider.ports.builder,
-                    terminals: &provider.ports.terminals,
-                    shapes: &provider.ports.shapes,
-                    renderer: &provider.ports.renderer,
-                    types: &provider.ports.types,
-                    indentation: &provider.ports.direct.indentation,
-                    notes: &provider.ports.notes,
-                    brace_format: &provider.ports.brace_format,
-                    format_syntax: &provider.ports.format_syntax,
-                    literal_expression: &provider.ports.literal_expression,
-                };
-                self.visit.visit(ParsedFile {
-                    tree: finalized,
-                    request,
-                    model: &mut walk_file,
-                });
-            }
-        };
-        let source = SyntaxSource(<&[u8]>::from(request.source));
-        let kind = source_kind(request.path);
-        scratch.walk = provider.ports.syntax.read(
-            source,
-            WalkOptions {
-                source_kind: kind,
-                emit_fields,
-            },
-            tree,
-            buffers,
-            &mut consume,
-        );
+        let result = (|| {
+            let mut reader = S::Reader::from((&provider.ports.syntax, tree, &mut scratch.file));
+            // Python relation readers use grammar fields even when the caller omits them.
+            reader.read(&WalkRequest {
+                fields: FieldRequest::Wanted,
+                ..request
+            })?;
+            let ParsedModule {
+                table: finalized,
+                ast: walked_ast,
+                model,
+                built: file_built,
+            } = S::parsed(&mut reader)?;
+            elements_written =
+                u64::try_from(usize::from(finalized.element_count())).unwrap_or(u64::MAX);
+            let target = model.target;
+            let text = match walked_ast.recovered.as_deref() {
+                Some(text) => text,
+                None => std::str::from_utf8(request.source.into())
+                    .map_err(|_invalid_utf8| WalkError::Library)?,
+            };
+            let mut walk_file = PythonWalkFile {
+                table: finalized,
+                ast: walked_ast,
+                text: NameText::from(text),
+                file_id: request.file,
+                target,
+                model,
+                built: file_built,
+                analysed: Analysed::default(),
+                buffers: &mut scratch.buffers,
+                nodes: &provider.ports.direct.nodes,
+                typed: std::cell::OnceCell::new(),
+                builder: &provider.ports.builder,
+                terminals: &provider.ports.terminals,
+                shapes: &provider.ports.shapes,
+                renderer: &provider.ports.renderer,
+                types: &provider.ports.types,
+                indentation: &provider.ports.direct.indentation,
+                notes: &provider.ports.notes,
+                brace_format: &provider.ports.brace_format,
+                format_syntax: &provider.ports.format_syntax,
+                literal_expression: &provider.ports.literal_expression,
+            };
+            self.visit.visit(ParsedFile {
+                tree: finalized,
+                request,
+                model: &mut walk_file,
+            });
+            Ok(())
+        })();
         provider.ports.instruments.leave(
             syntax_mark,
             &[MeasurementCount {
@@ -631,7 +588,7 @@ where
                 value: elements_written.into(),
             }],
         );
-        Ok(())
+        result
     }
 }
 
@@ -680,91 +637,6 @@ pub(crate) fn fixed_names() -> FixedNames {
             })
             .collect(),
     )
-}
-
-impl<
-    S,
-    N,
-    I,
-    B,
-    F,
-    L,
-    A,
-    E,
-    U: IndentRegionServicePort + Send + Sync + 'static,
-    H: StringAnnotationsServicePort + Send + Sync + 'static,
-    R: FillsServicePort<I>,
-    D: FormatSyntaxServicePort<Nodes = <PythonSemantics as SemanticProvider<I>>::Nodes>
-        + Send
-        + Sync
-        + 'static,
-    P: RawFormatServicePort<Nodes = <PythonSemantics as SemanticProvider<I>>::Nodes>
-        + Send
-        + Sync
-        + 'static,
-    T: LiteralExpressionParsingServicePort<Nodes = <PythonSemantics as SemanticProvider<I>>::Nodes>
-        + Send
-        + Sync
-        + 'static,
-> WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T, U>>
-where
-    E: crate::domain::fact_notes::interface::FactNotesServicePort,
-    A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxOutboundPort<I>,
-    N: NotesPort,
-    I: Instruments,
-    B: BraceFormatPort,
-    F: FormatSyntaxPort,
-    L: LiteralExpressionPort,
-{
-    /// The places of the strings the walk met since it last asked that the language reads as type expressions.
-    fn type_hosts(
-        &self,
-        scratch: &mut PythonWalkScratch,
-        built: &mut Built,
-        tree: &WalkedTree<'_>,
-        hosts: &mut Vec<Position>,
-    ) {
-        *built = Built::default();
-        hosts.clear();
-        if tree.strings.is_empty() {
-            return;
-        }
-        let strings_examined = u64::try_from(tree.strings.len()).unwrap_or(u64::MAX);
-        let model_mark = self
-            .ports
-            .instruments
-            .enter(PointName::from(PythonPoint::WalkModel));
-        let typed = TypedTree {
-            segments: &tree.segments,
-            parents: &tree.parents,
-            ends: &tree.ends,
-            nodes: &tree.nodes,
-            annotations: tree.annotations,
-            declarations: tree.declarations,
-        };
-        self.ports
-            .annotations
-            .form_imports(typed, &tree.imports, &mut scratch.forms);
-        self.ports.annotations.type_strings(
-            &mut FormSource {
-                tree: typed,
-                imports: &scratch.forms,
-                model: &mut scratch.file.model,
-                built,
-                path: &mut scratch.path,
-            },
-            &tree.strings,
-            hosts,
-        );
-        self.ports.instruments.leave(
-            model_mark,
-            &[MeasurementCount {
-                name: CountName::from(crate::domain::language::constants::COUNT_STRINGS),
-                value: strings_examined.into(),
-            }],
-        );
-    }
 }
 
 impl<I: Instruments, M: BuildModel<Instruments = I>, G> SemanticsAccess
@@ -875,7 +747,7 @@ where
                     annotations: source.ast.annotations,
                     declarations: source.ast.declarations,
                 },
-                text: source.ast.text,
+                text: source.text,
                 file: source.file_id,
                 completeness: source.ast.completeness,
             },
@@ -1051,8 +923,8 @@ impl<I: Instruments, R: FillsServicePort<I>, U: IndentRegionServicePort + Send +
         self
     }
 }
-impl<S, N, I: Instruments, B, F, L, A, E, H, R, D, P, T, U>
-    WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T, U>>
+impl<S, N, I: Instruments, B, F, L, A, E, R, D, P, T, U>
+    WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U>>
 {
     /// Readers shared by lazy and direct views.
     const fn direct(&self) -> &PythonWalk<I, R, U> {
@@ -1184,7 +1056,6 @@ impl<
     A,
     E,
     U: IndentRegionServicePort + Send + Sync + 'static,
-    H: StringAnnotationsServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
     D: FormatSyntaxServicePort<Nodes = <PythonSemantics as SemanticProvider<I>>::Nodes>
         + Send
@@ -1200,12 +1071,12 @@ impl<
         + 'static,
 >
     ryo_language::SyntaxRenderer<
-        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T, U>>,
-    > for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T, U>>
+        WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U>>,
+    > for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U>>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxOutboundPort<I> + 'static,
+    S: ParsedModuleServicePort<I>,
     N: NotesPort + 'static,
     I: Instruments,
     B: BraceFormatPort,
@@ -1244,7 +1115,6 @@ impl<
     A,
     E,
     U: IndentRegionServicePort + Send + Sync + 'static,
-    H: StringAnnotationsServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
     D: FormatSyntaxServicePort<Nodes = <PythonSemantics as SemanticProvider<I>>::Nodes>
         + Send
@@ -1258,11 +1128,11 @@ impl<
         + Send
         + Sync
         + 'static,
-> Fillers for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, H, R, D, P, T, U>>
+> Fillers for WalkProviderService<WalkPorts<S, N, I, B, F, L, A, E, R, D, P, T, U>>
 where
     E: crate::domain::fact_notes::interface::FactNotesServicePort,
     A: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxOutboundPort<I> + 'static,
+    S: ParsedModuleServicePort<I>,
     N: NotesPort + 'static,
     I: Instruments,
     B: BraceFormatPort,

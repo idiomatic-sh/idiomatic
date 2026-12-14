@@ -1,68 +1,138 @@
-//! The fake of the `syntax` port: what tests stand in for it with.
+//! Independent syntax reader for module and comment fixtures.
 
-use super::super::interface::SyntaxOutboundPort;
-use super::super::types::{SyntaxSource, WalkOptions};
+use crate::domain::language::types::PythonSourceKind;
 use crate::domain::model::types::{AnnotatedDeclarations, BindingAnnotationTiming};
-use crate::domain::node::types::{WalkBuffers, Walked, WalkedAst, Wholeness};
+use crate::domain::model_view::types::{Built, PythonScratch};
+use crate::domain::node::interface::ParsedModuleServicePort;
+use crate::domain::node::types::{ParsedModule, WalkedAst, Wholeness};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
 use ryo_language::{
-    FieldCode, FileTreeWriter, NameText, Offset, Position, SyntaxCompleteness, TreeWrite as _,
+    FieldCode, FileTreeWriter, Instruments, Offset, Position, SyntaxCompleteness, TreeWrite as _,
+    WalkError, WalkRequest,
 };
 
-/// Test double for `SyntaxOutboundPort` writing a module root and optional single token.
-#[derive(Debug, Default)]
+/// Test double writing a module root and optional single token.
 pub(crate) struct SyntaxFake;
 
-impl SyntaxOutboundPort<crate::fixtures::contract::QuietKit> for SyntaxFake {
-    fn read(
-        &self,
-        text: SyntaxSource<'_>,
-        _options: WalkOptions,
-        builder: &mut FileTreeWriter<'_, crate::fixtures::contract::QuietKit>,
-        mut buffers: WalkBuffers,
-        on_walked: &mut impl FnMut(
-            Walked<'_, '_, '_, crate::fixtures::contract::QuietKit>,
-            &mut Vec<Position>,
+impl SyntaxFake {
+    /// Select the independent syntax reader.
+    pub(crate) const fn new() -> Self {
+        Self
+    }
+}
+
+impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake {
+    type Scratch = PythonScratch;
+    type Reader<'a, 'tree: 'a> = SyntaxFakeReader<'a, 'tree, I>;
+}
+
+/// Borrow one destination and retain the completed module for the visitor.
+pub(crate) struct SyntaxFakeReader<'a, 'tree, I> {
+    /// File tree under construction.
+    builder: &'a mut FileTreeWriter<'tree, I>,
+    /// Shared language model.
+    scratch: &'a mut PythonScratch,
+    /// The module once read.
+    ast: Option<WalkedAst>,
+}
+
+impl<'a, 'tree, I>
+    From<(
+        &'a SyntaxFake,
+        &'a mut FileTreeWriter<'tree, I>,
+        &'a mut PythonScratch,
+    )> for SyntaxFakeReader<'a, 'tree, I>
+{
+    fn from(
+        (SyntaxFake, builder, scratch): (
+            &'a SyntaxFake,
+            &'a mut FileTreeWriter<'tree, I>,
+            &'a mut PythonScratch,
         ),
-    ) -> WalkBuffers {
-        let end = Offset::from(u32::try_from(text.0.len()).unwrap_or(u32::MAX));
+    ) -> Self {
+        Self {
+            builder,
+            scratch,
+            ast: None,
+        }
+    }
+}
+
+impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
+    fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
+        if self.ast.is_some() {
+            return Err(WalkError::Library);
+        }
+        let builder = &mut *self.builder;
+        let bytes: &[u8] = request.source.into();
+        let end = Offset::from(u32::try_from(bytes.len()).expect("short source"));
         let start = Offset::from(0_u32);
-        let no_field = FieldCode::from(0_u16);
-        builder.enter_node(kind_bits(Kind::Node(Node::Module)), no_field, start);
-        if !text.0.is_empty() {
-            builder.token(kind_bits(Kind::Token(Token::Name)), no_field, start, end);
+        let none = FieldCode::from(0_u16);
+        builder.enter_node(kind_bits(Kind::Node(Node::Module)), none, start);
+        if !bytes.is_empty() {
+            let token = if bytes.starts_with(b"#") {
+                Token::Comment
+            } else {
+                Token::Name
+            };
+            builder.token(kind_bits(Kind::Token(token)), none, start, end);
         }
         builder.leave_node(end);
-        let source_text = std::str::from_utf8(text.0).unwrap_or_default();
-        buffers.segments.clear();
-        buffers.parents.clear();
-        buffers.ends.clear();
-        buffers.imports.clear();
-        buffers.strings.clear();
-        buffers.hosts.clear();
-        let walked = WalkedAst {
+        let recovered = std::str::from_utf8(bytes).err().map(|error| {
+            builder.diagnose(
+                Offset::from(u32::try_from(error.valid_up_to()).expect("short source")),
+                end,
+                "invalid UTF-8".into(),
+            );
+            String::from_utf8_lossy(bytes).replace('�', "$")
+        });
+        let status = if recovered.is_some() {
+            SyntaxCompleteness::Incomplete
+        } else {
+            SyntaxCompleteness::Complete
+        };
+        let (annotations, declarations) = match PythonSourceKind::from(request.path) {
+            PythonSourceKind::Python => (
+                BindingAnnotationTiming::Immediate,
+                AnnotatedDeclarations::Unbound,
+            ),
+            PythonSourceKind::Stub => (
+                BindingAnnotationTiming::Deferred,
+                AnnotatedDeclarations::Declared,
+            ),
+        };
+        self.ast = Some(WalkedAst {
             module: None,
             embedded: Vec::new(),
-            node_count: ryo_language::Count::from(0_usize),
-            parents: std::mem::take(&mut buffers.parents),
-            ends: std::mem::take(&mut buffers.ends),
-            segments: std::mem::take(&mut buffers.segments),
-            annotations: BindingAnnotationTiming::Immediate,
-            declarations: AnnotatedDeclarations::Unbound,
-            text: NameText::from(source_text),
+            node_count: ryo_language::Count::from(1_usize),
+            parents: vec![Position::from(0_u32)],
+            ends: vec![Position::from(1_u32)],
+            segments: Vec::new(),
+            annotations,
+            declarations,
+            recovered,
             completeness: Wholeness {
-                syntax: SyntaxCompleteness::Complete,
-                lexical: SyntaxCompleteness::Complete,
+                syntax: status,
+                lexical: status,
             },
-        };
-        on_walked(Walked::Whole(builder, &walked), &mut buffers.hosts);
-        buffers.parents = walked.parents;
-        buffers.ends = walked.ends;
-        buffers.segments = walked.segments;
-        buffers
+        });
+        Ok(())
+    }
+}
+
+impl<I: Instruments> ParsedModuleServicePort<I> for SyntaxFake {
+    fn parsed<'r>(reader: &'r mut Self::Reader<'_, '_>) -> Result<ParsedModule<'r, I>, WalkError> {
+        let ast = reader.ast.as_ref().ok_or(WalkError::Library)?;
+        Ok(ParsedModule {
+            table: ryo_language::finished(reader.builder),
+            ast,
+            model: &mut reader.scratch.model,
+            built: Built::default(),
+        })
     }
 }
 

@@ -222,7 +222,7 @@ pub(super) struct EmbeddedDone {
     pub declarations: crate::domain::model::types::AnnotatedDeclarations,
     /// Syntax and lexical completeness of the walked file.
     pub completeness: crate::domain::node::types::Wholeness,
-    /// Bounded reusable buffers to return to the caller after `Walked::Whole`.
+    /// Bounded reusable buffers to return to the caller after the visit.
     pub buffers: crate::domain::node::types::WalkBuffers,
 }
 

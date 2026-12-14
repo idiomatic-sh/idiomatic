@@ -6,7 +6,7 @@ use crate::domain::labels::types::Field;
 use crate::domain::model::types::BindingAnnotationTiming;
 use crate::domain::model_lexical::types::{EmbeddedSite, TypedTree};
 use ruff_python_ast::AnyNodeRef;
-use ryo_language::{FileId, FileTree, FileTreeWriter, NameText, Position, SyntaxCompleteness};
+use ryo_language::{FileId, FileTree, NameText, Position, SyntaxCompleteness};
 
 /// Whether the parser read the whole file, and whether its lexer did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,21 +132,22 @@ pub(crate) struct WalkBuffers {
     pub(crate) hosts: Vec<Position>,
 }
 
-/// What a walk hands its caller, and what it asks of it.
-#[derive(Debug)]
-pub(crate) enum Walked<'b, 'w, 't, I> {
-    /// The tree so far, with the strings the walk met since it last asked: the caller answers the places of those the language
-    /// reads as type expressions, and the walk embeds the expression of each that parses as one.
-    Strings(&'b WalkedTree<'t>),
-    /// The whole syntax AST, whose table the builder holds, lent after token streams and walk
-    /// temporaries have been dropped: the caller reads it and answers nothing.
-    Whole(&'b mut FileTreeWriter<'w, I>, &'b WalkedAst<'t>),
+/// Tree and Python model lent by the bound reader for one visit.
+pub(crate) struct ParsedModule<'a, I> {
+    /// Published engine tree.
+    pub(crate) table: &'a FileTree<I>,
+    /// Token-free module and embedded expressions.
+    pub(crate) ast: &'a WalkedAst,
+    /// Semantic buffers shared with string annotation resolution.
+    pub(crate) model: &'a mut crate::domain::model_view::types::SemanticModel,
+    /// Parts of the model already computed for this tree.
+    pub(crate) built: crate::domain::model_view::types::Built,
 }
 
 /// Completed syntax AST lent after walking a file, with token streams and temporary walk buffers
 /// already dropped so typed node indexing can be materialized lazily on demand.
 #[derive(Debug)]
-pub(crate) struct WalkedAst<'t> {
+pub(crate) struct WalkedAst {
     /// Parsed module syntax (tokens already dropped); `None` only in syntax-port fakes.
     pub(crate) module: Option<ruff_python_ast::Mod>,
     /// Parsed embedded string-annotation expressions in segment order (tokens already dropped).
@@ -163,8 +164,8 @@ pub(crate) struct WalkedAst<'t> {
     pub(crate) annotations: BindingAnnotationTiming,
     /// What a declaration without a value does to its name: binds it in a stub.
     pub(crate) declarations: crate::domain::model::types::AnnotatedDeclarations,
-    /// The text the parser read: the file's own bytes when they are UTF-8.
-    pub(crate) text: NameText<'t>,
+    /// Byte-preserving replacement text only for malformed UTF-8. Valid input stays borrowed from the request.
+    pub(crate) recovered: Option<String>,
     /// Whether the file was read whole.
     pub(crate) completeness: Wholeness,
 }

@@ -373,7 +373,7 @@ pub(crate) fn worker_ports<I, A, G>(
     nodes: G,
     settings: crate::settings::Settings,
 ) -> WalkPorts<
-    impl crate::outbound::syntax::interface::SyntaxOutboundPort<I>,
+    impl crate::domain::node::interface::ParsedModuleServicePort<I>,
     impl crate::outbound::notes::interface::NotesPort,
     I,
     impl crate::outbound::brace_format::interface::BraceFormatPort,
@@ -381,10 +381,6 @@ pub(crate) fn worker_ports<I, A, G>(
     impl crate::outbound::literal_expression::interface::LiteralExpressionPort,
     A,
     impl crate::domain::fact_notes::interface::FactNotesServicePort,
-    impl crate::domain::string_annotations::interface::StringAnnotationsServicePort
-    + Send
-    + Sync
-    + 'static,
     impl FillsServicePort<I>,
     impl FormatSyntaxServicePort<Nodes = G> + Send + Sync + 'static,
     impl RawFormatServicePort<Nodes = G> + Send + Sync + 'static,
@@ -422,14 +418,6 @@ where
             nodes,
             instruments.clone(),
         ),
-        annotations: crate::domain::string_annotations::factory::new(
-            builder.clone(),
-            ModelLexicalService,
-            lexical,
-            crate::domain::semantic_syntax::factory::new(nodes, instruments.clone()),
-            instruments.clone(),
-        ),
-        builder,
         language,
         settings,
         syntax: crate::outbound::syntax::adapters::ruff_python_parser::factory::new(
@@ -437,7 +425,15 @@ where
             instruments.clone(),
             node_fields(instruments.clone()),
             nodes,
+            crate::domain::string_annotations::factory::new(
+                builder.clone(),
+                ModelLexicalService,
+                lexical,
+                crate::domain::semantic_syntax::factory::new(nodes, instruments.clone()),
+                instruments.clone(),
+            ),
         ),
+        builder,
         notes: WalkNotes {
             facts: crate::domain::fact_notes::factory::new(nodes, instruments.clone()),
             codec: postcard(instruments.clone()),

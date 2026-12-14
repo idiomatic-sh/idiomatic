@@ -1,6 +1,6 @@
 //! The parser options a run's settings and a file's kind select.
 
-use crate::outbound::syntax::types::PythonSourceKind;
+use crate::domain::language::types::PythonSourceKind;
 use crate::settings::{PythonTargetVersion, Settings};
 use ruff_python_ast::{PySourceType, PythonVersion};
 use ruff_python_parser::ParseOptions;

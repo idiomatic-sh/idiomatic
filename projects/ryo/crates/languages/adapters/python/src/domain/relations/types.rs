@@ -51,7 +51,9 @@ pub(crate) struct PythonWalkFile<'f, N, B, F, L, I, M, G, U> {
     /// Finalized engine node table.
     pub(crate) table: &'f FileTree<I>,
     /// Stripped syntax AST lent for the duration of the visit.
-    pub(crate) ast: &'f WalkedAst<'f>,
+    pub(crate) ast: &'f WalkedAst,
+    /// Valid request text or the recovered parser text.
+    pub(crate) text: ryo_language::NameText<'f>,
     /// File identifier for the run.
     pub(crate) file_id: FileId,
     /// Language version the file is read under.

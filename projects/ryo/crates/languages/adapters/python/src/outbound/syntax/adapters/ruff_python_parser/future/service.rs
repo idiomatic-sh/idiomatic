@@ -9,7 +9,7 @@ use super::super::types::{
     DiagnosticMessage, FutureAnnotations, FutureValidity, ParserRefusal, Said,
     SemanticSyntaxDiagnostic,
 };
-use crate::outbound::syntax::types::PythonSourceKind;
+use crate::domain::language::types::PythonSourceKind;
 use ruff_python_ast::Stmt;
 use ruff_python_ast::token::{TokenKind, Tokens};
 use ruff_python_ast::visitor::{Visitor, walk_stmt};

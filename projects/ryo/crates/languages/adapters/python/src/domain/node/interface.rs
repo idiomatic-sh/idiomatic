@@ -183,7 +183,7 @@ pub(crate) trait NodeServicePort: NodeIndexServicePort {
 
     /// Materializes `TypedIndex` in exact `Walker` pre-order from `ast`.
     #[must_use = "returns the materialized typed node index"]
-    fn index_ast<'t>(&self, ast: &'t WalkedAst<'_>) -> TypedIndex<'t>;
+    fn index_ast<'t>(&self, ast: &'t WalkedAst) -> TypedIndex<'t>;
 }
 
 /// Stream the requested facts in syntax order.
@@ -195,4 +195,17 @@ pub(crate) trait WriteNode {
         words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::IdentifierRow>,
     );
+}
+
+/// Python readers also lend their native module for lazy semantic queries.
+pub(crate) trait ParsedModuleServicePort<I: ryo_language::Instruments>:
+    ryo_language::walk::interface::SyntaxOutboundPort<
+        I,
+        Scratch = crate::domain::model_view::types::PythonScratch,
+    >
+{
+    /// Borrow the finished tree and its model while the reader owns the parse.
+    fn parsed<'r>(
+        reader: &'r mut Self::Reader<'_, '_>,
+    ) -> Result<super::types::ParsedModule<'r, I>, ryo_language::WalkError>;
 }

@@ -1,17 +1,13 @@
 //! The `ruff_python_parser` adapter of the syntax port: runs the port contract and standard checks.
 
-use crate::domain::extras::types::Extra;
-use crate::domain::node::types::{ChildField, Placed, WalkBuffers, Walked};
+use crate::domain::node::types::{ChildField, Placed};
 use crate::domain::node_fields::interface::NodeFields;
-use crate::domain::nodes::types::Node;
-use crate::domain::tokens::types::Token;
+
+use crate::domain::language::types::PythonSourceKind;
 use crate::fixtures::contract::QuietKit;
-use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
-use crate::outbound::syntax::types::{PythonSourceKind, SyntaxSource, WalkOptions};
 use ruff_python_ast::AnyNodeRef;
-use ryo_language::{Count, FieldRequest, FileTreeFactory, FileTrees as _, writer};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use strum::EnumCount as _;
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::service::kind_name;
@@ -96,7 +92,7 @@ fn diff_root(actual_root: &str, dump: &str) -> Option<String> {
 
 /// Count completed whole-file parses at the production measurement point.
 #[derive(Clone, Default)]
-struct ParseLog(std::sync::Arc<AtomicUsize>);
+struct ParseLog(Arc<AtomicUsize>);
 
 impl Instruments for ParseLog {
     type Start = PointName;
@@ -117,12 +113,7 @@ impl Instruments for ParseLog {
 
 /// Evaluates one `Ask` case against `SyntaxRuffPythonParserAdapter`.
 fn subject(ask: Input) -> Value {
-    let adapter = super::factory::new(
-        Settings::default(),
-        QuietKit,
-        crate::factory::node_fields(QuietKit),
-        crate::domain::node::service::NodeService,
-    );
+    let adapter = default_parser();
     let standard = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/standard");
     match ask {
         Ask::SelectedProjection => check_selected_projection(),
@@ -138,7 +129,8 @@ fn subject(ask: Input) -> Value {
                     Settings::new(target),
                     QuietKit,
                     crate::factory::node_fields(QuietKit),
-                    crate::domain::node::service::NodeService,
+                    crate::domain::node::factory::new(),
+                    annotations(QuietKit),
                 );
                 for kind in [PythonSourceKind::Python, PythonSourceKind::Stub] {
                     let selected = options(kind, Settings::new(target));
@@ -160,7 +152,8 @@ fn subject(ask: Input) -> Value {
                 Settings::default(),
                 log.clone(),
                 crate::factory::node_fields(log.clone()),
-                crate::domain::node::service::NodeService,
+                crate::domain::node::factory::new(),
+                annotations(log.clone()),
             );
             let (parsed, _) = observations(
                 &measured,
@@ -220,12 +213,7 @@ fn subject(ask: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    let adapter = super::factory::new(
-        Settings::default(),
-        QuietKit,
-        crate::factory::node_fields(QuietKit),
-        crate::domain::node::service::NodeService,
-    );
+    let adapter = default_parser();
     check(&adapter);
     assert_eq!(
         ruff_python_ast::PythonVersion::latest(),
@@ -243,7 +231,7 @@ struct Projection {
     attributes: AtomicUsize,
 }
 
-impl NodeFields for &Projection {
+impl NodeFields for Arc<Projection> {
     fn module_body<'t>(
         &self,
         _module: &'t ruff_python_ast::ModModule,
@@ -264,35 +252,24 @@ impl NodeFields for &Projection {
 
 /// Only the expanded annotation contains an attribute.
 fn check_selected_projection() -> String {
-    let fields = Projection {
+    let fields = Arc::new(Projection {
         modules: AtomicUsize::new(0),
         attributes: AtomicUsize::new(0),
-    };
+    });
     let parser = super::factory::new(
         Settings::default(),
         QuietKit,
-        &fields,
-        crate::domain::node::service::NodeService,
+        Arc::clone(&fields),
+        crate::domain::node::factory::new(),
+        annotations(QuietKit),
     );
-    let mut tree = FileTreeFactory::new(QuietKit).empty();
-    let mut builder = writer(
-        &mut tree,
-        Count::from(Node::COUNT + Token::COUNT + Extra::COUNT),
+    let (_, diagnostics) = observations(
+        &parser,
+        QuietKit,
+        PythonSourceKind::Python,
+        "value: 'pkg.Type'\n",
     );
-    let _buffers = parser.read(
-        SyntaxSource(b"value: 'pkg.Type'\n"),
-        WalkOptions {
-            source_kind: PythonSourceKind::Python,
-            emit_fields: FieldRequest::Wanted,
-        },
-        &mut builder,
-        WalkBuffers::default(),
-        &mut |walked, hosts| {
-            if let Walked::Strings(walked_tree) = walked {
-                hosts.extend(walked_tree.strings.iter().map(|site| site.at));
-            }
-        },
-    );
+    assert_eq!(diagnostics, 0);
     let modules = fields.modules.load(Ordering::Relaxed);
     let attributes = fields.attributes.load(Ordering::Relaxed);
     if (modules, attributes) == (1, 1) {
@@ -300,4 +277,32 @@ fn check_selected_projection() -> String {
     } else {
         format!("expected one module and one embedded attribute, saw {modules} and {attributes}")
     }
+}
+
+/// Compose annotation selection with the same model and recorder as the production parser.
+fn annotations(
+    kit: impl Instruments,
+) -> impl crate::domain::string_annotations::interface::StringAnnotationsServicePort
++ Send
++ Sync
++ 'static {
+    let nodes = crate::domain::node::factory::new();
+    crate::domain::string_annotations::factory::new(
+        crate::factory::model_builder(kit.clone()),
+        crate::domain::model_lexical::service::ModelLexicalService,
+        crate::factory::lexical_facts(nodes, kit.clone()),
+        crate::domain::semantic_syntax::factory::new(nodes, kit.clone()),
+        kit,
+    )
+}
+
+/// Bind the standard parser for the module and projection cases.
+fn default_parser() -> impl crate::domain::node::interface::ParsedModuleServicePort<QuietKit> {
+    super::factory::new(
+        Settings::default(),
+        QuietKit,
+        crate::factory::node_fields(QuietKit),
+        crate::domain::node::factory::new(),
+        annotations(QuietKit),
+    )
 }

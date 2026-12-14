@@ -3,13 +3,13 @@
 use super::contract::QuietKit;
 use crate::domain::format_syntax::interface::FormatSyntaxServicePort;
 use crate::domain::literal_expression_parsing::interface::LiteralExpressionParsingServicePort;
+use crate::domain::node::interface::ParsedModuleServicePort;
 use crate::domain::raw_format::interface::RawFormatServicePort;
 use crate::inbound::use_cases::walk::use_case::{WalkPorts, WalkProviderService};
 use crate::outbound::brace_format::interface::BraceFormatPort;
 use crate::outbound::format_syntax::interface::FormatSyntaxPort;
 use crate::outbound::literal_expression::interface::LiteralExpressionPort;
 use crate::outbound::notes::interface::NotesPort;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::settings::Settings;
 use crate::types::{PythonSemantics, SemanticProvider};
 use ryo_language::ProjectInputsServicePort as _;
@@ -38,8 +38,8 @@ where
 }
 
 /// Keep the worker's selected ports visible to tests of indexed file views.
-type FixtureWalk<S, N, B, F, L, A, E, H, R, D, P, T, U> =
-    WalkProviderService<WalkPorts<S, N, QuietKit, B, F, L, A, E, H, R, D, P, T, U>>;
+type FixtureWalk<S, N, B, F, L, A, E, R, D, P, T, U> =
+    WalkProviderService<WalkPorts<S, N, QuietKit, B, F, L, A, E, R, D, P, T, U>>;
 
 /// Builds the concrete `WalkProviderServicePort` over Python's default parser settings and quiet instruments.
 #[must_use = "caller walks Python files through this use case"]
@@ -54,17 +54,13 @@ pub(crate) fn walk() -> impl ryo_language::walk::interface::WalkProviderServiceP
 pub(crate) fn walk_with_nodes<G>(
     nodes: G,
 ) -> FixtureWalk<
-    impl SyntaxOutboundPort<QuietKit>,
+    impl ParsedModuleServicePort<QuietKit>,
     impl NotesPort,
     impl BraceFormatPort,
     impl FormatSyntaxPort,
     impl LiteralExpressionPort,
     impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     impl crate::domain::fact_notes::interface::FactNotesServicePort,
-    impl crate::domain::string_annotations::interface::StringAnnotationsServicePort
-    + Send
-    + Sync
-    + 'static,
     impl crate::inbound::use_cases::walk::readers::fills::interface::FillsServicePort<QuietKit>,
     impl FormatSyntaxServicePort<Nodes = G> + Send + Sync + 'static,
     impl RawFormatServicePort<Nodes = G> + Send + Sync + 'static,
