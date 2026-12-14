@@ -1,10 +1,7 @@
 //! Cross-rule multi-query CSE: projection-widening scan sharing.
 
-use crate::lower::concepts::bases::types::OwnedInput;
-use crate::lower::concepts::canonical::service::{
-    all_expr_columns, all_select_columns, canonical_alias, canonicalize_expr, rewrite_expr_aliases,
-    select_has_canonical_aliases,
-};
+use crate::lower::concepts::bases::types::{OwnedInput, ResolvedWorkerBase};
+use crate::lower::concepts::canonical::interface::ScanConditionServicePort;
 use crate::lower::concepts::cse::types::{
     CostBucket, ExtractedProjection, GroupBucket, ProjectedPair, ProjectionSignature,
     ResolvedCandidate, RuleIndex, RuleStepKey, TreeColumnInfo, WidenCandidate, WidenGroupIndex,
@@ -25,7 +22,7 @@ use ryo_operators::{
     RowCondition, SelectArguments, SelectItem, SelectSource, SelectedColumns, Side, SourceAlias,
     StepNumber, TreeForm,
 };
-use ryo_table::{ColumnName, ColumnNumber, Count, Shape};
+use ryo_table::{ColumnName, ColumnNumber, Shape};
 use ryo_tree::Presence;
 
 /// Resolve physical native column ordinal for `col_name` in `base` + `base_shape`.
@@ -140,220 +137,6 @@ fn preserves_tree_unique_key(
     }
 }
 
-/// Checks whether a `Select` consumer safely ignores extra columns on `scan_step`.
-fn select_consumer_is_widen_safe(
-    select: &SelectArguments,
-    scan_step: StepNumber,
-    orig_projected: &[ColumnName],
-    base: &OwnedInput,
-    base_shape: &Shape,
-) -> Presence {
-    if !select.sources.iter().any(|src| src.step == scan_step) {
-        return Presence::Present;
-    }
-    let SelectedColumns::Items(shared) = &select.columns else {
-        return Presence::Absent;
-    };
-    if select.sources.len() == 1_usize {
-        // Every referenced column must already exist in `orig_projected`; otherwise an unqualified
-        // literal fallback (e.g. `"text" as "tag"`) could be silently captured by a widened column.
-        if all_select_columns(select, &|col| {
-            if orig_projected.contains(&col.column) {
-                Presence::Present
-            } else {
-                Presence::Absent
-            }
-        }) == Presence::Absent
-        {
-            return Presence::Absent;
-        }
-        let consumer_items = select_items(shared);
-        if consumer_items.len() < orig_projected.len() {
-            return Presence::Present;
-        }
-        let consumer_src_cols: Vec<ColumnName> = consumer_items
-            .iter()
-            .filter_map(|item| {
-                if let PlanExpression::Column(col) = &item.value {
-                    Some(col.column.clone())
-                } else {
-                    None
-                }
-            })
-            .collect();
-        return preserves_tree_unique_key(base, base_shape, &consumer_src_cols);
-    }
-    let mut seen_aliases: FxHashSet<&AliasName> = FxHashSet::default();
-    for src in &select.sources {
-        let SourceAlias::Written(name) = &src.alias else {
-            return Presence::Absent;
-        };
-        if !seen_aliases.insert(name) {
-            return Presence::Absent;
-        }
-    }
-    all_select_columns(select, &|col| {
-        if !matches!(col.alias, SourceAlias::Written(_)) {
-            return Presence::Absent;
-        }
-        let targets_scan = select
-            .sources
-            .iter()
-            .any(|src| src.step == scan_step && src.alias == col.alias);
-        if targets_scan && !orig_projected.contains(&col.column) {
-            Presence::Absent
-        } else {
-            Presence::Present
-        }
-    })
-}
-
-/// Checks whether a consumer step inside `planned` safely ignores extra columns on `scan_step`
-/// and only references column names already present in `orig_projected`.
-fn consumer_is_widen_safe(
-    call: &OperatorCall,
-    scan_step: StepNumber,
-    orig_projected: &[ColumnName],
-    base: &OwnedInput,
-    base_shape: &Shape,
-) -> Presence {
-    let has_col = |name: &ColumnName| orig_projected.contains(name);
-    let safe = match call {
-        OperatorCall::Select(select) => {
-            return select_consumer_is_widen_safe(
-                select,
-                scan_step,
-                orig_projected,
-                base,
-                base_shape,
-            );
-        }
-        OperatorCall::Antijoin(args) => args.left != scan_step,
-        OperatorCall::Axis(args) => args.from != scan_step,
-        OperatorCall::SubtreeClass(args) => args.from != scan_step,
-        OperatorCall::Project(args) => args.columns.iter().all(has_col),
-        OperatorCall::GroupCount(args) => {
-            args.keys.iter().all(has_col)
-                && match &args.distinct {
-                    CountedRows::Every => true,
-                    CountedRows::Distinct(col) => has_col(col),
-                }
-        }
-        OperatorCall::GroupDigest(args) => args.keys.iter().all(has_col) && has_col(&args.distinct),
-        OperatorCall::AsOf(args) => {
-            let left_ok = args.left != scan_step
-                || (args.left_on.iter().all(has_col)
-                    && has_col(&args.left_order)
-                    && args
-                        .output
-                        .iter()
-                        .filter(|out| out.side == Side::Left)
-                        .all(|out| has_col(&out.column)));
-            let right_ok = args.right != scan_step
-                || (args.right_on.iter().all(has_col)
-                    && has_col(&args.right_order)
-                    && args
-                        .output
-                        .iter()
-                        .filter(|out| out.side == Side::Right)
-                        .all(|out| has_col(&out.column)));
-            left_ok && right_ok
-        }
-        OperatorCall::OrderedMatch(args) => {
-            let left_ok = args.left != scan_step
-                || (args.left_on.iter().all(has_col)
-                    && has_col(&args.left_order)
-                    && args
-                        .output
-                        .iter()
-                        .filter(|out| out.side == Side::Left)
-                        .all(|out| has_col(&out.column)));
-            let right_ok = args.right != scan_step
-                || (args.right_on.iter().all(has_col)
-                    && has_col(&args.right_order)
-                    && args
-                        .output
-                        .iter()
-                        .filter(|out| out.side == Side::Right)
-                        .all(|out| has_col(&out.column)));
-            left_ok && right_ok
-        }
-        OperatorCall::Base(_)
-        | OperatorCall::Rows(_)
-        | OperatorCall::Union(_)
-        | OperatorCall::Closure(_)
-        | OperatorCall::Follow(_)
-        | OperatorCall::Cycles(_)
-        | OperatorCall::OrderedDfs(_)
-        | OperatorCall::Worklist(_)
-        | OperatorCall::GroupMin(_)
-        | OperatorCall::GroupMax(_)
-        | OperatorCall::GroupOrdinal(_)
-        | OperatorCall::Order(_)
-        | OperatorCall::Extend(_)
-        | OperatorCall::Difference(_)
-        | OperatorCall::Intersection(_)
-        | OperatorCall::Rank(_)
-        | OperatorCall::Words(_)
-        | OperatorCall::SpanBounds(_)
-        | OperatorCall::SpanBetween(_)
-        | OperatorCall::Replace(_)
-        | OperatorCall::Capture(_)
-        | OperatorCall::SourceMatches(_)
-        | OperatorCall::FitsRendered(_)
-        | OperatorCall::RenderSyntax(_)
-        | OperatorCall::Prefixes(_) => false,
-    };
-    if safe {
-        Presence::Present
-    } else {
-        Presence::Absent
-    }
-}
-
-/// Checks whether `step_num` in `planned` can directly reuse a widened scan without a wrapper.
-fn direct_reuse_safe(
-    consumers_of: &[Vec<StepNumber>],
-    planned: &PlannedRule,
-    step_num: StepNumber,
-    items: &[SelectItem],
-    base: &OwnedInput,
-    base_shape: &Shape,
-    projected_sources: &[ColumnName],
-) -> Presence {
-    if let RuleEmit::Written(written) = &planned.emit
-        && written.step == step_num
-    {
-        return Presence::Absent;
-    }
-    if let RuleCut::Split(cut) = &planned.cut
-        && cut.crossing.iter().any(|cross| cross.step == step_num)
-    {
-        return Presence::Absent;
-    }
-    let keeps_original_names = items
-        .iter()
-        .zip(projected_sources.iter())
-        .all(|(item, src)| item.name == *src);
-    if !keeps_original_names {
-        return Presence::Absent;
-    }
-    if preserves_tree_unique_key(base, base_shape, projected_sources) == Presence::Absent {
-        return Presence::Absent;
-    }
-    if let Some(consumers) = consumers_of.get(usize::from(step_num)) {
-        for &other_step in consumers {
-            if let Some(other_call) = planned.steps.get(usize::from(other_step))
-                && consumer_is_widen_safe(other_call, step_num, projected_sources, base, base_shape)
-                    == Presence::Absent
-            {
-                return Presence::Absent;
-            }
-        }
-    }
-    Presence::Present
-}
-
 /// Insert one widening candidate into the bucket matching `key`.
 fn record_widen_candidate(
     key: WidenGroupKey,
@@ -384,132 +167,6 @@ fn record_widen_candidate(
             let _col_ins = bucket.union_set.insert(col_name.clone());
         }
         bucket.candidates.push(candidate);
-    }
-}
-
-/// Canonicalize `cond_expr` for a single-source scan, rewriting its alias to `canon_zero`.
-fn canonicalize_scan_condition(
-    select: &SelectArguments,
-    cond_expr: &PlanExpression,
-    orig_alias: &SourceAlias,
-    canon_zero: &SourceAlias,
-) -> PlanExpression {
-    if select_has_canonical_aliases(select) == Presence::Present {
-        cond_expr.clone()
-    } else {
-        canonicalize_expr(&rewrite_expr_aliases(cond_expr, &|alias| {
-            if *alias == SourceAlias::Unwritten || *alias == *orig_alias {
-                canon_zero.clone()
-            } else {
-                alias.clone()
-            }
-        }))
-    }
-}
-
-/// Inspect one step of `planned` and record it into `buckets` if eligible for projection widening.
-fn collect_rule_widen_candidates(
-    rule_index: RuleIndex,
-    planned: &PlannedRule,
-    meta: &WidenedRuleMeta,
-    canon_zero: &SourceAlias,
-    buckets: &mut Vec<GroupBucket>,
-    group_index: &mut FxHashMap<WidenGroupKey, WidenGroupIndex>,
-) {
-    for (step_pos, call) in planned.steps.iter().enumerate() {
-        let OperatorCall::Select(select) = call else {
-            continue;
-        };
-        if select.sources.len() != 1_usize
-            || select.probe != ProbeMark::Unmarked
-            || select.count != CountMark::Unmarked
-        {
-            continue;
-        }
-        let (RowCondition::Tested(cond), SelectedColumns::Items(shared_items)) =
-            (&select.condition, &select.columns)
-        else {
-            continue;
-        };
-        let items = select_items(shared_items);
-        let Some(src) = select.sources.first().filter(|_| !items.is_empty()) else {
-            continue;
-        };
-        let Some(resolved) = meta.bases.get(&src.step) else {
-            continue;
-        };
-        if !matches!(
-            resolved.owned,
-            OwnedInput::Tree { .. } | OwnedInput::Catalog { .. }
-        ) {
-            continue;
-        }
-        let orig_alias = &src.alias;
-        let cond_expr = expression(cond);
-        let shape_cols = ryo_table::table::service::columns(&resolved.shape);
-        let matches_alias = |col: &ExpressionColumn| {
-            if (col.alias == SourceAlias::Unwritten || col.alias == *orig_alias)
-                && shape_cols
-                    .iter()
-                    .any(|shape_col| shape_col.name == col.column)
-            {
-                Presence::Present
-            } else {
-                Presence::Absent
-            }
-        };
-        if all_expr_columns(cond_expr, &matches_alias) == Presence::Absent {
-            continue;
-        }
-        let Some(ExtractedProjection {
-            sources: projected_sources,
-            signature,
-        }) = extract_projection_columns(items, orig_alias)
-        else {
-            continue;
-        };
-        if !projected_sources
-            .iter()
-            .all(|col_name| shape_cols.iter().any(|col| col.name == *col_name))
-        {
-            continue;
-        }
-        let canon_cond = canonicalize_scan_condition(select, cond_expr, orig_alias, canon_zero);
-        let cost_bucket = scan_cost_bucket(
-            &resolved.owned,
-            &resolved.shape,
-            &projected_sources,
-            &canon_cond,
-        );
-        let step_num = StepNumber::from(step_pos);
-        let reuse = if direct_reuse_safe(
-            &meta.consumers,
-            planned,
-            step_num,
-            items,
-            &resolved.owned,
-            &resolved.shape,
-            &projected_sources,
-        ) == Presence::Present
-        {
-            WidenReuse::Direct
-        } else {
-            WidenReuse::Project
-        };
-        let key = WidenGroupKey {
-            base: resolved.owned.clone(),
-            condition: canon_cond,
-            cost_bucket,
-        };
-        let candidate = WidenCandidate {
-            rule_index,
-            step_index: step_num,
-            base_step: src.step,
-            reuse,
-            projected_sources,
-            signature,
-        };
-        record_widen_candidate(key, &resolved.shape, candidate, buckets, group_index);
     }
 }
 
@@ -545,15 +202,331 @@ fn extract_projection_columns(
 
 /// Identify scans that can share a wider projection across worker rules.
 #[derive(Debug)]
-pub(crate) struct ScanWidening<I> {
-    /// Shared with the worker graph merger.
-    instruments: I,
+pub(crate) struct ScanWidening<'i, I, N> {
+    /// Shared with the lowering service.
+    instruments: &'i I,
+    /// Normalization operations required by this pass.
+    normalization: N,
 }
 
-impl<I: Instruments> ScanWidening<I> {
-    /// Bind the measuring adapter once per planner.
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+impl<'i, I: Instruments, N: ScanConditionServicePort> ScanWidening<'i, I, N> {
+    /// Bind the recorder and normalization contract for this pass.
+    pub(crate) const fn new(instruments: &'i I, normalization: N) -> Self {
+        Self {
+            instruments,
+            normalization,
+        }
+    }
+
+    /// Checks whether a `Select` consumer safely ignores extra columns on `scan_step`.
+    fn select_consumer_is_widen_safe(
+        &self,
+        select: &SelectArguments,
+        scan_step: StepNumber,
+        orig_projected: &[ColumnName],
+        base: &OwnedInput,
+        base_shape: &Shape,
+    ) -> Presence {
+        if !select.sources.iter().any(|src| src.step == scan_step) {
+            return Presence::Present;
+        }
+        let SelectedColumns::Items(shared) = &select.columns else {
+            return Presence::Absent;
+        };
+        if select.sources.len() == 1_usize {
+            // Every referenced column must already exist in `orig_projected`; otherwise an unqualified
+            // literal fallback (e.g. `"text" as "tag"`) could be silently captured by a widened column.
+            if self
+                .normalization
+                .references_projected_columns(select, scan_step, orig_projected)
+                == Presence::Absent
+            {
+                return Presence::Absent;
+            }
+            let consumer_items = select_items(shared);
+            if consumer_items.len() < orig_projected.len() {
+                return Presence::Present;
+            }
+            let consumer_src_cols: Vec<ColumnName> = consumer_items
+                .iter()
+                .filter_map(|item| {
+                    if let PlanExpression::Column(col) = &item.value {
+                        Some(col.column.clone())
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            return preserves_tree_unique_key(base, base_shape, &consumer_src_cols);
+        }
+        let mut seen_aliases: FxHashSet<&AliasName> = FxHashSet::default();
+        for src in &select.sources {
+            let SourceAlias::Written(name) = &src.alias else {
+                return Presence::Absent;
+            };
+            if !seen_aliases.insert(name) {
+                return Presence::Absent;
+            }
+        }
+        self.normalization
+            .references_projected_columns(select, scan_step, orig_projected)
+    }
+
+    /// Checks whether a consumer step inside `planned` safely ignores extra columns on `scan_step`
+    /// and only references column names already present in `orig_projected`.
+    fn consumer_is_widen_safe(
+        &self,
+        call: &OperatorCall,
+        scan_step: StepNumber,
+        orig_projected: &[ColumnName],
+        base: &OwnedInput,
+        base_shape: &Shape,
+    ) -> Presence {
+        let has_col = |name: &ColumnName| orig_projected.contains(name);
+        let safe = match call {
+            OperatorCall::Select(select) => {
+                return self.select_consumer_is_widen_safe(
+                    select,
+                    scan_step,
+                    orig_projected,
+                    base,
+                    base_shape,
+                );
+            }
+            OperatorCall::Antijoin(args) => args.left != scan_step,
+            OperatorCall::Axis(args) => args.from != scan_step,
+            OperatorCall::SubtreeClass(args) => args.from != scan_step,
+            OperatorCall::Project(args) => args.columns.iter().all(has_col),
+            OperatorCall::GroupCount(args) => {
+                args.keys.iter().all(has_col)
+                    && match &args.distinct {
+                        CountedRows::Every => true,
+                        CountedRows::Distinct(col) => has_col(col),
+                    }
+            }
+            OperatorCall::GroupDigest(args) => {
+                args.keys.iter().all(has_col) && has_col(&args.distinct)
+            }
+            OperatorCall::AsOf(args) => {
+                let left_ok = args.left != scan_step
+                    || (args.left_on.iter().all(has_col)
+                        && has_col(&args.left_order)
+                        && args
+                            .output
+                            .iter()
+                            .filter(|out| out.side == Side::Left)
+                            .all(|out| has_col(&out.column)));
+                let right_ok = args.right != scan_step
+                    || (args.right_on.iter().all(has_col)
+                        && has_col(&args.right_order)
+                        && args
+                            .output
+                            .iter()
+                            .filter(|out| out.side == Side::Right)
+                            .all(|out| has_col(&out.column)));
+                left_ok && right_ok
+            }
+            OperatorCall::OrderedMatch(args) => {
+                let left_ok = args.left != scan_step
+                    || (args.left_on.iter().all(has_col)
+                        && has_col(&args.left_order)
+                        && args
+                            .output
+                            .iter()
+                            .filter(|out| out.side == Side::Left)
+                            .all(|out| has_col(&out.column)));
+                let right_ok = args.right != scan_step
+                    || (args.right_on.iter().all(has_col)
+                        && has_col(&args.right_order)
+                        && args
+                            .output
+                            .iter()
+                            .filter(|out| out.side == Side::Right)
+                            .all(|out| has_col(&out.column)));
+                left_ok && right_ok
+            }
+            OperatorCall::Base(_)
+            | OperatorCall::Rows(_)
+            | OperatorCall::Union(_)
+            | OperatorCall::Closure(_)
+            | OperatorCall::Follow(_)
+            | OperatorCall::Cycles(_)
+            | OperatorCall::OrderedDfs(_)
+            | OperatorCall::Worklist(_)
+            | OperatorCall::GroupMin(_)
+            | OperatorCall::GroupMax(_)
+            | OperatorCall::GroupOrdinal(_)
+            | OperatorCall::Order(_)
+            | OperatorCall::Extend(_)
+            | OperatorCall::Difference(_)
+            | OperatorCall::Intersection(_)
+            | OperatorCall::Rank(_)
+            | OperatorCall::Words(_)
+            | OperatorCall::SpanBounds(_)
+            | OperatorCall::SpanBetween(_)
+            | OperatorCall::Replace(_)
+            | OperatorCall::Capture(_)
+            | OperatorCall::SourceMatches(_)
+            | OperatorCall::FitsRendered(_)
+            | OperatorCall::RenderSyntax(_)
+            | OperatorCall::Prefixes(_) => false,
+        };
+        if safe {
+            Presence::Present
+        } else {
+            Presence::Absent
+        }
+    }
+
+    /// Checks whether `step_num` in `planned` can directly reuse a widened scan without a wrapper.
+    fn direct_reuse_safe(
+        &self,
+        consumers_of: &[Vec<StepNumber>],
+        planned: &PlannedRule,
+        step_num: StepNumber,
+        items: &[SelectItem],
+        resolved: &ResolvedWorkerBase,
+        projected_sources: &[ColumnName],
+    ) -> Presence {
+        let base = &resolved.owned;
+        let base_shape = &resolved.shape;
+        if let RuleEmit::Written(written) = &planned.emit
+            && written.step == step_num
+        {
+            return Presence::Absent;
+        }
+        if let RuleCut::Split(cut) = &planned.cut
+            && cut.crossing.iter().any(|cross| cross.step == step_num)
+        {
+            return Presence::Absent;
+        }
+        let keeps_original_names = items
+            .iter()
+            .zip(projected_sources.iter())
+            .all(|(item, src)| item.name == *src);
+        if !keeps_original_names {
+            return Presence::Absent;
+        }
+        if preserves_tree_unique_key(base, base_shape, projected_sources) == Presence::Absent {
+            return Presence::Absent;
+        }
+        if let Some(consumers) = consumers_of.get(usize::from(step_num)) {
+            for &other_step in consumers {
+                if let Some(other_call) = planned.steps.get(usize::from(other_step))
+                    && self.consumer_is_widen_safe(
+                        other_call,
+                        step_num,
+                        projected_sources,
+                        base,
+                        base_shape,
+                    ) == Presence::Absent
+                {
+                    return Presence::Absent;
+                }
+            }
+        }
+        Presence::Present
+    }
+
+    /// Inspect one step of `planned` and record it into `buckets` if eligible for projection widening.
+    fn collect_rule_widen_candidates(
+        &self,
+        rule_index: RuleIndex,
+        planned: &PlannedRule,
+        meta: &WidenedRuleMeta,
+        canon_zero: &SourceAlias,
+        buckets: &mut Vec<GroupBucket>,
+        group_index: &mut FxHashMap<WidenGroupKey, WidenGroupIndex>,
+    ) {
+        for (step_pos, call) in planned.steps.iter().enumerate() {
+            let OperatorCall::Select(select) = call else {
+                continue;
+            };
+            if select.sources.len() != 1_usize
+                || select.probe != ProbeMark::Unmarked
+                || select.count != CountMark::Unmarked
+            {
+                continue;
+            }
+            let (RowCondition::Tested(cond), SelectedColumns::Items(shared_items)) =
+                (&select.condition, &select.columns)
+            else {
+                continue;
+            };
+            let items = select_items(shared_items);
+            let Some(src) = select.sources.first().filter(|_| !items.is_empty()) else {
+                continue;
+            };
+            let Some(resolved) = meta.bases.get(&src.step) else {
+                continue;
+            };
+            if !matches!(
+                resolved.owned,
+                OwnedInput::Tree { .. } | OwnedInput::Catalog { .. }
+            ) {
+                continue;
+            }
+            let orig_alias = &src.alias;
+            let cond_expr = expression(cond);
+            let shape_cols = ryo_table::table::service::columns(&resolved.shape);
+            if self
+                .normalization
+                .resolves_condition(cond_expr, orig_alias, shape_cols)
+                == Presence::Absent
+            {
+                continue;
+            }
+            let Some(ExtractedProjection {
+                sources: projected_sources,
+                signature,
+            }) = extract_projection_columns(items, orig_alias)
+            else {
+                continue;
+            };
+            if !projected_sources
+                .iter()
+                .all(|col_name| shape_cols.iter().any(|col| col.name == *col_name))
+            {
+                continue;
+            }
+            let canon_cond = self
+                .normalization
+                .scan_condition(select, cond_expr, orig_alias, canon_zero);
+            let cost_bucket = scan_cost_bucket(
+                &resolved.owned,
+                &resolved.shape,
+                &projected_sources,
+                &canon_cond,
+            );
+            let step_num = StepNumber::from(step_pos);
+            let reuse = if self.direct_reuse_safe(
+                &meta.consumers,
+                planned,
+                step_num,
+                items,
+                resolved,
+                &projected_sources,
+            ) == Presence::Present
+            {
+                WidenReuse::Direct
+            } else {
+                WidenReuse::Project
+            };
+            let key = WidenGroupKey {
+                base: resolved.owned.clone(),
+                condition: canon_cond,
+                cost_bucket,
+            };
+            let candidate = WidenCandidate {
+                rule_index,
+                step_index: step_num,
+                base_step: src.step,
+                reuse,
+                projected_sources,
+                signature,
+            };
+            record_widen_candidate(key, &resolved.shape, candidate, buckets, group_index);
+        }
     }
 
     /// Precompute cross-rule projection-widening groups across all `rules` in `build_logical_plan`.
@@ -567,7 +540,7 @@ impl<I: Instruments> ScanWidening<I> {
         self.instruments.measure(point, || {
             let mut buckets: Vec<GroupBucket> = Vec::new();
             let mut group_index: FxHashMap<WidenGroupKey, WidenGroupIndex> = FxHashMap::default();
-            let canon_zero = canonical_alias(Count::from(0_usize));
+            let canon_zero = self.normalization.scan_alias();
 
             for (rule_pos, worker_rule) in rules.iter().enumerate() {
                 let Some(meta) = rule_metas.get(rule_pos) else {
@@ -579,7 +552,7 @@ impl<I: Instruments> ScanWidening<I> {
                 let Some(planned) = plan.rules.get(usize::from(plan_idx)) else {
                     continue;
                 };
-                collect_rule_widen_candidates(
+                self.collect_rule_widen_candidates(
                     RuleIndex(rule_pos),
                     planned,
                     meta,

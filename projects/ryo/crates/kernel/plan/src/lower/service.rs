@@ -12,7 +12,8 @@ use crate::lower::concepts::intern::service::{
 use crate::lower::concepts::intern::types::{RelationKey, SharedPlanData};
 use crate::lower::concepts::judge::service::QueryPacks;
 use crate::lower::concepts::judge::types::JudgePack;
-use crate::lower::concepts::merge::service::LogicalMerge;
+use crate::lower::concepts::merge::interface::MergeSessionsServicePort as _;
+use crate::lower::concepts::merge::service::MergeSessions;
 use crate::lower::concepts::merge::types::PreparedLogical;
 use crate::lower::concepts::split::service::{
     StepReachability, compact_disconnected, split_rule_steps,
@@ -100,7 +101,7 @@ struct PackFinishInput<'a> {
 #[derive(Debug)]
 pub struct LowerService<E: LowerEnv> {
     /// Resolve catalog inputs and merge worker bindings.
-    merge: LogicalMerge<E::Catalog, E::Operators, E::Instruments>,
+    merge: MergeSessions<E::Catalog, E::Operators, E::Instruments>,
     /// Pack expansion seam.
     expand: E::Expand,
     /// Syntax kind check seam.
@@ -137,7 +138,7 @@ impl<E: LowerEnv> LowerService<E> {
         }: LowerParts<E>,
     ) -> Self {
         Self {
-            merge: LogicalMerge::new(catalog, operators, instruments.clone()),
+            merge: MergeSessions::new(catalog, operators, instruments.clone()),
             expand,
             kind_check,
             typing,
@@ -231,8 +232,12 @@ impl<E: LowerEnv> LowerService<E> {
                 .pushdown_cut_filters(&mut rule_steps, rule.ordinal, &mut rule_emit)
                 == ryo_tree::Presence::Present
             {
-                self.merge
-                    .normalize_steps(&mut rule_steps, plan, unique_keys, shared_data);
+                self.merge.session().normalize_steps(
+                    &mut rule_steps,
+                    plan,
+                    unique_keys,
+                    shared_data,
+                );
                 let compacted = split_rule_steps(&rule_steps, rule.ordinal, &rule_emit);
                 rule_steps = compacted.steps;
                 rule_emit = compacted.emit;
@@ -336,6 +341,7 @@ impl<E: LowerEnv> Lower for LowerService<E> {
             self.passes.mark(&mut expanded.steps);
             let unique_keys =
                 self.merge
+                    .session()
                     .normalize_pack(&mut expanded.steps, &plan, &mut shared_data);
             {
                 let inner = expanded.steps.as_mut();
@@ -423,7 +429,7 @@ impl<E: LowerEnv> Lower for LowerService<E> {
             bindings,
             emits,
             subjects,
-        } = self.merge.build_logical_plan(plan, rules);
+        } = self.merge.session().build_logical_plan(plan, rules);
         let node_count = nodes.len();
         let borrowed_lists: Vec<Vec<PlanInput<'_>>> = nodes
             .iter()

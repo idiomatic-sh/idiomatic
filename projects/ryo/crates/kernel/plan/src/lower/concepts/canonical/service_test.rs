@@ -1,14 +1,13 @@
 //! Unit tests for predicate canonicalization and alpha-equivalence.
 
+use super::interface::{
+    CanonicalServicePort, MergeKeyServicePort, ProjectionColumnsServicePort,
+    ScanConditionServicePort,
+};
 use crate::cases::{TestEventLog, count_enters, count_leaves};
 use crate::lower::concepts::bases::types::OwnedInput;
-use crate::lower::concepts::canonical::service::{
-    SelectNormalization, canonicalize_expr, canonicalize_select_in_place,
-};
-use crate::lower::concepts::canonical::types::UnwrittenMode;
-use crate::lower::concepts::merge::service::{
-    canonicalize_call_for_key, finish_logical_builder, intern_merged_node, new_logical_builder,
-};
+use crate::lower::concepts::merge::interface::MergeSessionsServicePort as _;
+use crate::lower::concepts::merge::service::{finish_logical_builder, new_logical_builder};
 use ryo_operators::{
     AliasName, Comparator, CountMark, ExpressionColumn, ExpressionPair, LiteralText, OperatorCall,
     PlanConstant, PlanExpression, PlanNodeId, ProbeMark, RowComparison, RowCondition,
@@ -45,6 +44,7 @@ fn neq_text(alias: SourceAlias, col: &str, val: &str) -> PlanExpression {
 
 #[test]
 fn predicate_canonicalization_merges_or_into_in_and_preserves_not_equal_null_semantics() {
+    let owner = super::factory::new(&instrumentation::Off);
     let or_form = PlanExpression::Or(ExpressionPair {
         left: Box::new(eq_text(SourceAlias::Unwritten, "kind", "alpha-item")),
         right: Box::new(eq_text(SourceAlias::Unwritten, "kind", "alpha-root")),
@@ -58,8 +58,8 @@ fn predicate_canonicalization_merges_or_into_in_and_preserves_not_equal_null_sem
         ])),
     });
     assert_eq!(
-        canonicalize_expr(&or_form),
-        canonicalize_expr(&in_form),
+        owner.canonicalize_expr(&or_form),
+        owner.canonicalize_expr(&in_form),
         "kind = a or kind = b must canonicalize identically to kind in [b, a, b]"
     );
 
@@ -75,12 +75,12 @@ fn predicate_canonicalization_merges_or_into_in_and_preserves_not_equal_null_sem
             text_lit("alpha-root"),
         ])),
     });
-    let canon_neq = canonicalize_expr(&neq_and);
+    let canon_neq = owner.canonicalize_expr(&neq_and);
     assert!(
         matches!(canon_neq, PlanExpression::And(_)),
         "!= and != must remain an And expression to preserve NULL rejection"
     );
-    assert_ne!(canon_neq, canonicalize_expr(&not_in));
+    assert_ne!(canon_neq, owner.canonicalize_expr(&not_in));
 }
 
 #[test]
@@ -112,11 +112,20 @@ fn alpha_equivalence_merges_distinct_source_aliases_but_not_mismatched_unknown_a
     let call_n = make_select(alias_n.clone(), alias_n);
     let call_unwritten = make_select(SourceAlias::Unwritten, SourceAlias::Unwritten);
 
+    let sessions = crate::lower::concepts::merge::service::MergeSessions::new(
+        ryo_relations::CatalogService,
+        ryo_operators::OperatorCatalogService::new(
+            ryo_operators::OperatorItems::all(),
+            instrumentation::Off,
+        ),
+        instrumentation::Off,
+    );
+    let merge = sessions.session();
     let mut builder = new_logical_builder();
     let base_inputs = || vec![OwnedInput::Node(PlanNodeId::from(0_u32))];
-    let id_a = intern_merged_node(&mut builder, &call_a, base_inputs(), StepScope::PerFile);
-    let id_n = intern_merged_node(&mut builder, &call_n, base_inputs(), StepScope::PerFile);
-    let id_u = intern_merged_node(
+    let id_a = merge.intern_merged_node(&mut builder, &call_a, base_inputs(), StepScope::PerFile);
+    let id_n = merge.intern_merged_node(&mut builder, &call_n, base_inputs(), StepScope::PerFile);
+    let id_u = merge.intern_merged_node(
         &mut builder,
         &call_unwritten,
         base_inputs(),
@@ -128,8 +137,8 @@ fn alpha_equivalence_merges_distinct_source_aliases_but_not_mismatched_unknown_a
     let fallback_valid = make_select(SourceAlias::Unwritten, alias_bogus.clone());
     let mismatch_fault = make_select(alias_a, alias_bogus);
     assert_ne!(
-        canonicalize_call_for_key(&fallback_valid),
-        canonicalize_call_for_key(&mismatch_fault),
+        merge.canonicalize_call_for_key(&fallback_valid),
+        merge.canonicalize_call_for_key(&mismatch_fault),
         "single-source unwritten fallback must not merge with mismatched written alias"
     );
 
@@ -174,7 +183,7 @@ fn single_source_canonicalization_preserves_unwritten_literal_fallback() {
 
     let mut preserve_copy = select.clone();
     let log = TestEventLog::default();
-    let owner = SelectNormalization::new(log.clone());
+    let owner = super::factory::new(&log);
     let point = "ryo_plan::lower::concepts::canonical::service::normalize_select";
     assert_eq!(count_enters(&log.events(), point), 0);
     owner.normalize_select(&mut select, std::slice::from_ref(&source_shape));
@@ -207,7 +216,7 @@ fn single_source_canonicalization_preserves_unwritten_literal_fallback() {
         "real condition columns normalize to $0"
     );
 
-    canonicalize_select_in_place(&mut preserve_copy, UnwrittenMode::PreserveAll);
+    owner.normalize_select(&mut preserve_copy, &[]);
     assert_eq!(preserve_copy.sources[0].alias, canon_zero);
     let SelectedColumns::Items(preserved_shared) = &preserve_copy.columns else {
         panic!("expected listed columns");
@@ -222,5 +231,153 @@ fn single_source_canonicalization_preserves_unwritten_literal_fallback() {
     assert_eq!(
         preserved_items[1].value,
         col_expr(SourceAlias::Unwritten, "off"),
+    );
+}
+
+#[test]
+fn canonical_contract() {
+    check(&super::factory::new(&instrumentation::Off));
+}
+
+fn check(
+    service: &(
+         impl CanonicalServicePort
+         + MergeKeyServicePort
+         + ProjectionColumnsServicePort
+         + ScanConditionServicePort
+     ),
+) {
+    use ryo_tree::Presence;
+    let alias = SourceAlias::Written(AliasName::from("s".to_owned()));
+    let zero = SourceAlias::Written(AliasName::from("$0".to_owned()));
+    let step = StepNumber::from(0_usize);
+    let kind = ColumnName::from("kind".to_owned());
+    let shape = ryo_table::Shape::from(vec![ryo_table::ShapeColumn {
+        name: kind.clone(),
+        kind: ryo_table::CellKind::Symbol,
+    }]);
+    let select = |source: SourceAlias, column: SourceAlias| SelectArguments {
+        sources: vec![SelectSource {
+            step,
+            alias: source,
+        }],
+        columns: SelectedColumns::All,
+        condition: RowCondition::Tested(eq_text(column, "kind", "root").into()),
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
+    };
+    let mut original = select(alias.clone(), SourceAlias::Unwritten);
+    let expected = select(zero.clone(), zero.clone());
+    let mut key = original.clone();
+    assert_ne!(original, expected);
+    service.normalize_select(&mut original, std::slice::from_ref(&shape));
+    assert_eq!(original, expected);
+    assert_ne!(key, expected);
+    service.normalize_key(&mut key);
+    assert_eq!(key, expected);
+    assert_eq!(service.has_canonical_aliases(&original), Presence::Present);
+    let predicate = eq_text(alias.clone(), "kind", "root");
+    let repeated = PlanExpression::And(ExpressionPair {
+        left: Box::new(predicate.clone()),
+        right: Box::new(predicate.clone()),
+    });
+    assert_eq!(service.canonicalize_expr(&repeated), predicate);
+    let named = select(alias.clone(), alias.clone());
+    let mut projection = rustc_hash::FxHashMap::default();
+    let _previous = projection.insert(kind.clone(), ColumnName::from("category".to_owned()));
+    assert_eq!(
+        service.projected_columns(&named, &projection),
+        Presence::Present
+    );
+    assert_eq!(
+        service.rewrite_expr_columns(&predicate, &projection),
+        eq_text(alias.clone(), "category", "root")
+    );
+    assert_eq!(service.scan_alias(), zero);
+    assert_eq!(
+        service.references_projected_columns(&named, step, &[kind]),
+        Presence::Present
+    );
+    assert_eq!(
+        service.references_projected_columns(&named, step, &[]),
+        Presence::Absent
+    );
+    assert_eq!(
+        service.resolves_condition(
+            &predicate,
+            &alias,
+            ryo_table::table::service::columns(&shape)
+        ),
+        Presence::Present
+    );
+    assert_eq!(
+        service.resolves_condition(
+            &predicate,
+            &zero,
+            ryo_table::table::service::columns(&shape)
+        ),
+        Presence::Absent
+    );
+    assert_eq!(
+        service.scan_condition(&named, &repeated, &alias, &zero),
+        eq_text(zero.clone(), "kind", "root")
+    );
+}
+
+#[test]
+fn helper_projection_requires_one_matching_source_in_every_reference() {
+    use ryo_tree::Presence;
+    let service = super::factory::new(&instrumentation::Off);
+    let alias = SourceAlias::Written(AliasName::from("helper".to_owned()));
+    let second = SourceAlias::Written(AliasName::from("other".to_owned()));
+    let mut columns = rustc_hash::FxHashMap::default();
+    let _previous = columns.insert(
+        ColumnName::from("kind".to_owned()),
+        ColumnName::from("category".to_owned()),
+    );
+    let predicate = eq_text(SourceAlias::Unwritten, "kind", "root");
+    let mut select = SelectArguments {
+        sources: vec![SelectSource {
+            step: StepNumber::from(0_usize),
+            alias: alias.clone(),
+        }],
+        columns: SelectedColumns::Items(
+            vec![SelectItem {
+                name: ColumnName::from("name".to_owned()),
+                value: col_expr(alias, "kind"),
+            }]
+            .into(),
+        ),
+        condition: RowCondition::Tested(predicate.clone().into()),
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
+    };
+    assert_eq!(
+        service.projected_columns(&select, &columns),
+        Presence::Present
+    );
+    assert_eq!(
+        service.rewrite_expr_columns(&predicate, &columns),
+        eq_text(SourceAlias::Unwritten, "category", "root")
+    );
+    select.condition = RowCondition::Tested(eq_text(second.clone(), "kind", "root").into());
+    assert_eq!(
+        service.projected_columns(&select, &columns),
+        Presence::Absent
+    );
+    select.condition =
+        RowCondition::Tested(eq_text(SourceAlias::Unwritten, "missing", "root").into());
+    assert_eq!(
+        service.projected_columns(&select, &columns),
+        Presence::Absent
+    );
+    select.condition = RowCondition::Tested(predicate.into());
+    select.sources.push(SelectSource {
+        step: StepNumber::from(1_usize),
+        alias: second,
+    });
+    assert_eq!(
+        service.projected_columns(&select, &columns),
+        Presence::Absent
     );
 }

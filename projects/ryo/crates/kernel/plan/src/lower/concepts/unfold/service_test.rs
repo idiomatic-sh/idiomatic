@@ -73,7 +73,7 @@ fn unfold_base_projections_no_ops_on_empty_steps() {
         file_inventory: None,
     });
     let log = TestEventLog::default();
-    let owner = BaseProjections::new(log.clone());
+    let owner = BaseProjections::new(&log, crate::lower::concepts::canonical::factory::new(&log));
     let point = "ryo_plan::lower::concepts::unfold::service::unfold_base_projections";
     assert_eq!(count_enters(&log.events(), point), 0);
     owner.unfold_base_projections(&mut empty, &[], &[]);

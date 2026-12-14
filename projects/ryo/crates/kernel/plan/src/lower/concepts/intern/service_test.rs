@@ -26,7 +26,7 @@ fn intern_steps_fills_default_capture_separator_and_placeholders() {
         separator: CaptureSeparator::Unwritten,
     })];
     let log = TestEventLog::default();
-    let owner = StepInterner::new(log.clone());
+    let owner = StepInterner::new(&log, crate::lower::concepts::canonical::factory::new(&log));
     let point = "ryo_plan::lower::concepts::intern::service::intern_steps";
     assert_eq!(count_enters(&log.events(), point), 0);
     owner.intern_steps(&mut shared, &mut calls, &[]);
@@ -49,4 +49,61 @@ fn intern_steps_fills_default_capture_separator_and_placeholders() {
         PlanError::Unplanned(PlanLoweringError::UnnamedColumn)
     ));
     assert_eq!(WrittenText::from(String::from("x")).as_ref(), "x");
+}
+
+#[test]
+fn interning_uses_the_injected_normalizer_and_its_recorder() {
+    use crate::lower::concepts::canonical::interface::CanonicalServicePort;
+    use ryo_operators::{
+        CountMark, ProbeMark, RowCondition, SelectArguments, SelectSource, SelectedColumns,
+        SourceAlias,
+    };
+
+    struct MarkSelect;
+    impl CanonicalServicePort for MarkSelect {
+        fn normalize_select(&self, select: &mut SelectArguments, shapes: &[ryo_table::Shape]) {
+            assert_eq!(shapes, []);
+            select.sources[0].alias =
+                SourceAlias::Written(ryo_operators::AliasName::from("marked".to_owned()));
+        }
+    }
+
+    let step = StepNumber::from(0_usize);
+    let call = OperatorCall::Select(SelectArguments {
+        sources: vec![SelectSource {
+            step,
+            alias: SourceAlias::Unwritten,
+        }],
+        columns: SelectedColumns::All,
+        condition: RowCondition::Every,
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
+    });
+    let mut calls = [call.clone()];
+    let mut shared = SharedPlanData::default();
+    let log = TestEventLog::default();
+    let normalizer_log = TestEventLog::default();
+    let normalizer = crate::lower::concepts::canonical::factory::new(&normalizer_log);
+    StepInterner::new(&log, normalizer).intern_steps(&mut shared, &mut calls, &[]);
+    let point = "ryo_plan::lower::concepts::canonical::service::normalize_select";
+    assert_eq!(count_enters(&normalizer_log.events(), point), 1);
+    assert_eq!(count_leaves(&normalizer_log.events(), point), 1);
+    assert_eq!(count_enters(&log.events(), point), 0);
+    let OperatorCall::Select(executable) = &calls[0] else {
+        panic!("expected select")
+    };
+    assert_eq!(
+        executable.sources[0].alias,
+        SourceAlias::Written(ryo_operators::AliasName::from("$0".to_owned()))
+    );
+    calls[0] = call;
+    StepInterner::new(&log, MarkSelect).intern_steps(&mut shared, &mut calls, &[]);
+    let OperatorCall::Select(marked) = &calls[0] else {
+        panic!("expected select")
+    };
+    assert_eq!(
+        marked.sources[0].alias,
+        SourceAlias::Written(ryo_operators::AliasName::from("marked".to_owned()))
+    );
+    assert_eq!(count_enters(&normalizer_log.events(), point), 1);
 }

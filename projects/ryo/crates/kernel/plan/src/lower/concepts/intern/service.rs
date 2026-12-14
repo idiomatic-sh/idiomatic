@@ -1,7 +1,7 @@
 //! Load-wide literal interning, relation remapping, and refusal formatting helpers.
 
 use crate::expansion::types::{ExpandedFailure, ExpandedPack};
-use crate::lower::concepts::canonical::service::SelectNormalization;
+use crate::lower::concepts::canonical::interface::CanonicalServicePort;
 use crate::lower::concepts::intern::types::{RelationKey, SharedPlanData};
 use crate::lower::constants::{
     CAPTURE_SEPARATOR, PLACEHOLDER_TRUE, PRODUCER_ALIAS_PREFIX, QUERY_PACK_ALIAS,
@@ -22,19 +22,19 @@ use ryo_table::{Count, Shape};
 
 /// Intern literals and normalize select aliases for a batch of steps.
 #[derive(Debug)]
-pub(crate) struct StepInterner<I> {
-    /// Normalize select aliases and predicates before interning their storage.
-    normalization: SelectNormalization<I>,
-    /// Shared with the enclosing lowering service.
-    instruments: I,
+pub(crate) struct StepInterner<'i, I, N> {
+    /// Shared with the lowering service.
+    instruments: &'i I,
+    /// Normalization operations required by this pass.
+    normalization: N,
 }
 
-impl<I: Instruments> StepInterner<I> {
-    /// Bind the adapter once at construction.
-    pub(crate) fn new(instruments: I) -> Self {
+impl<'i, I: Instruments, N: CanonicalServicePort> StepInterner<'i, I, N> {
+    /// Bind the recorder and normalization contract for this pass.
+    pub(crate) const fn new(instruments: &'i I, normalization: N) -> Self {
         Self {
-            normalization: SelectNormalization::new(instruments.clone()),
             instruments,
+            normalization,
         }
     }
 

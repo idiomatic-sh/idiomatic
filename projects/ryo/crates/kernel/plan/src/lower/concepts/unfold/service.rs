@@ -1,7 +1,7 @@
 //! Unfolding of 1-to-1 unfiltered `Select(Base, ..., Every)` projections directly onto `Base`.
 
 use crate::expansion::types::Steps;
-use crate::lower::concepts::canonical::service::{all_select_columns, rewrite_expr_columns};
+use crate::lower::concepts::canonical::interface::ProjectionColumnsServicePort;
 use crate::lower::concepts::unfold::types::BaseProj;
 use crate::lower::types::PlanRelation;
 use instrumentation::Instruments;
@@ -110,15 +110,20 @@ fn collect_base_projections(
 
 /// Unfold one-to-one projections before interning each batch of steps.
 #[derive(Debug)]
-pub(crate) struct BaseProjections<I> {
-    /// Shared with the enclosing lowering service.
-    instruments: I,
+pub(crate) struct BaseProjections<'i, I, N> {
+    /// Shared with the lowering service.
+    instruments: &'i I,
+    /// Normalization operations required by this pass.
+    normalization: N,
 }
 
-impl<I: Instruments> BaseProjections<I> {
-    /// Bind the adapter once at construction.
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+impl<'i, I: Instruments, N: ProjectionColumnsServicePort> BaseProjections<'i, I, N> {
+    /// Bind the recorder and normalization contract for this pass.
+    pub(crate) const fn new(instruments: &'i I, normalization: N) -> Self {
+        Self {
+            instruments,
+            normalization,
+        }
     }
 
     /// Unfold single-source `Select` steps reading an unfiltered 1-to-1 `Select(Base, ..., Every)`
@@ -160,16 +165,7 @@ impl<I: Instruments> BaseProjections<I> {
                     continue;
                 };
                 let items = select_items(shared);
-                let orig_alias = &src.alias;
-                let cols_valid = all_select_columns(select, &|col| {
-                    if (col.alias == SourceAlias::Unwritten || col.alias == *orig_alias)
-                        && proj.col_map.contains_key(&col.column)
-                    {
-                        Presence::Present
-                    } else {
-                        Presence::Absent
-                    }
-                });
+                let cols_valid = self.normalization.projected_columns(select, &proj.col_map);
                 if cols_valid == Presence::Absent {
                     continue;
                 }
@@ -197,13 +193,17 @@ impl<I: Instruments> BaseProjections<I> {
                     .iter()
                     .map(|item| SelectItem {
                         name: item.name.clone(),
-                        value: rewrite_expr_columns(&item.value, &proj.col_map),
+                        value: self
+                            .normalization
+                            .rewrite_expr_columns(&item.value, &proj.col_map),
                     })
                     .collect();
                 let new_condition = match &select.condition {
                     RowCondition::Every => RowCondition::Every,
                     RowCondition::Tested(cond) => RowCondition::Tested(
-                        rewrite_expr_columns(expression(cond), &proj.col_map).into(),
+                        self.normalization
+                            .rewrite_expr_columns(expression(cond), &proj.col_map)
+                            .into(),
                     ),
                 };
                 let mut updated = select.clone();

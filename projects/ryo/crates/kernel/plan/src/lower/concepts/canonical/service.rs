@@ -1,23 +1,26 @@
 //! Predicate canonicalization and source-alias alpha-normalization for cross-rule CSE.
 
-use crate::lower::concepts::canonical::types::{
-    ColTextDisjunct, ColTextGroup, ExprRank, UnwrittenMode,
+use super::interface::{
+    CanonicalServicePort, MergeKeyServicePort, ProjectionColumnsServicePort,
+    ScanConditionServicePort,
 };
+use super::schema::CanonicalOrder;
+use super::types::{ColTextDisjunct, ColTextGroup, ColumnRewrite, ColumnScope, UnwrittenMode};
 use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
 use ryo_operators::compare::service::expression;
 use ryo_operators::operator_catalog::service::items as select_items;
 use ryo_operators::{
-    AliasName, Comparator, ConstantEntry, ExpressionColumn, ExpressionPair, FunctionCall,
-    LiteralText, PlanConstant, PlanExpression, PlanNumber, ProbeMark, RowComparison, RowCondition,
-    SelectArguments, SelectItem, SelectedColumns, SourceAlias,
+    AliasName, Comparator, ExpressionColumn, ExpressionPair, FunctionCall, LiteralText,
+    PlanConstant, PlanExpression, PlanNumber, ProbeMark, RowComparison, RowCondition,
+    SelectArguments, SelectItem, SelectedColumns, SourceAlias, StepNumber,
 };
 use ryo_table::{ColumnName, Count, Shape};
 use ryo_tree::Presence;
 use std::cmp::Ordering;
 
 /// Canonical alias string assigned to source `index` during alpha-normalization.
-pub(crate) fn canonical_alias(index: Count) -> SourceAlias {
+fn canonical_alias(index: Count) -> SourceAlias {
     let raw = usize::from(index);
     SourceAlias::Written(AliasName::from(format!("${raw}")))
 }
@@ -36,7 +39,7 @@ fn is_canonical_alias(alias: &SourceAlias, index: Count) -> Presence {
 }
 
 /// Reports whether `select` already has canonical positional `$0..$k` aliases.
-pub(crate) fn select_has_canonical_aliases(select: &SelectArguments) -> Presence {
+fn select_has_canonical_aliases(select: &SelectArguments) -> Presence {
     let all_canon = !select.sources.is_empty()
         && select.sources.iter().enumerate().all(|(idx, src)| {
             is_canonical_alias(&src.alias, Count::from(idx)) == Presence::Present
@@ -91,119 +94,6 @@ fn is_pure_expr(expr: &PlanExpression) -> Presence {
     } else {
         Presence::Absent
     }
-}
-
-/// Deterministic total ordering over [`SourceAlias`].
-fn cmp_alias(left: &SourceAlias, right: &SourceAlias) -> Ordering {
-    match (left, right) {
-        (SourceAlias::Unwritten, SourceAlias::Unwritten) => Ordering::Equal,
-        (SourceAlias::Unwritten, SourceAlias::Written(_)) => Ordering::Less,
-        (SourceAlias::Written(_), SourceAlias::Unwritten) => Ordering::Greater,
-        (SourceAlias::Written(lhs), SourceAlias::Written(rhs)) => lhs.as_ref().cmp(rhs.as_ref()),
-    }
-}
-
-/// Deterministic total ordering over [`ExpressionColumn`].
-fn cmp_col(left: &ExpressionColumn, right: &ExpressionColumn) -> Ordering {
-    cmp_alias(&left.alias, &right.alias)
-        .then_with(|| left.column.as_ref().cmp(right.column.as_ref()))
-}
-
-/// Deterministic total ordering over [`PlanNumber`].
-fn cmp_number(left: PlanNumber, right: PlanNumber) -> Ordering {
-    match (left, right) {
-        (PlanNumber::Whole(lhs), PlanNumber::Whole(rhs)) => lhs.cmp(&rhs),
-        (PlanNumber::Whole(_), PlanNumber::Fraction(_)) => Ordering::Less,
-        (PlanNumber::Fraction(_), PlanNumber::Whole(_)) => Ordering::Greater,
-        (PlanNumber::Fraction(lhs), PlanNumber::Fraction(rhs)) => lhs.cmp(&rhs),
-    }
-}
-
-/// Deterministic total ordering over [`ConstantEntry`].
-fn cmp_const_entry(left: &ConstantEntry, right: &ConstantEntry) -> Ordering {
-    left.key
-        .as_ref()
-        .cmp(right.key.as_ref())
-        .then_with(|| cmp_constant(&left.value, &right.value))
-}
-
-/// Deterministic total ordering over [`PlanConstant`].
-fn cmp_constant(left: &PlanConstant, right: &PlanConstant) -> Ordering {
-    let rank = |constant: &PlanConstant| match constant {
-        PlanConstant::Absent => 0_u8,
-        PlanConstant::Number(_) => 1_u8,
-        PlanConstant::Text(_) => 2_u8,
-        PlanConstant::List(_) => 3_u8,
-        PlanConstant::Map(_) => 4_u8,
-    };
-    rank(left)
-        .cmp(&rank(right))
-        .then_with(|| match (left, right) {
-            (PlanConstant::Number(lhs), PlanConstant::Number(rhs)) => cmp_number(*lhs, *rhs),
-            (PlanConstant::Text(lhs), PlanConstant::Text(rhs)) => lhs.as_ref().cmp(rhs.as_ref()),
-            (PlanConstant::List(lhs), PlanConstant::List(rhs)) => cmp_slice(lhs, rhs, cmp_constant),
-            (PlanConstant::Map(lhs), PlanConstant::Map(rhs)) => {
-                cmp_slice(lhs, rhs, cmp_const_entry)
-            }
-            _ => Ordering::Equal,
-        })
-}
-
-/// Lexicographic slice comparison using comparator `cmp_item`.
-fn cmp_slice<T>(left: &[T], right: &[T], cmp_item: fn(&T, &T) -> Ordering) -> Ordering {
-    for (lhs, rhs) in left.iter().zip(right.iter()) {
-        let ord = cmp_item(lhs, rhs);
-        if ord != Ordering::Equal {
-            return ord;
-        }
-    }
-    left.len().cmp(&right.len())
-}
-
-/// Variant rank for [`PlanExpression`].
-fn expr_rank(expr: &PlanExpression) -> ExprRank {
-    ExprRank(match expr {
-        PlanExpression::Column(_) => 0_u8,
-        PlanExpression::Literal(_) => 1_u8,
-        PlanExpression::Number(_) => 2_u8,
-        PlanExpression::List(_) => 3_u8,
-        PlanExpression::Compare(_) => 4_u8,
-        PlanExpression::In(_) => 5_u8,
-        PlanExpression::NotIn(_) => 6_u8,
-        PlanExpression::Call(_) => 7_u8,
-        PlanExpression::Not(_) => 8_u8,
-        PlanExpression::And(_) => 9_u8,
-        PlanExpression::Or(_) => 10_u8,
-    })
-}
-
-/// Deterministic total ordering over [`PlanExpression`].
-fn cmp_expr(left: &PlanExpression, right: &PlanExpression) -> Ordering {
-    expr_rank(left)
-        .cmp(&expr_rank(right))
-        .then_with(|| match (left, right) {
-            (PlanExpression::Column(lhs), PlanExpression::Column(rhs)) => cmp_col(lhs, rhs),
-            (PlanExpression::Literal(lhs), PlanExpression::Literal(rhs)) => cmp_constant(lhs, rhs),
-            (PlanExpression::Number(lhs), PlanExpression::Number(rhs)) => cmp_number(*lhs, *rhs),
-            (PlanExpression::List(lhs), PlanExpression::List(rhs)) => cmp_slice(lhs, rhs, cmp_expr),
-            (PlanExpression::Compare(lhs), PlanExpression::Compare(rhs)) => lhs
-                .comparator
-                .cmp(&rhs.comparator)
-                .then_with(|| cmp_expr(&lhs.left, &rhs.left))
-                .then_with(|| cmp_expr(&lhs.right, &rhs.right)),
-            (PlanExpression::In(lhs), PlanExpression::In(rhs))
-            | (PlanExpression::NotIn(lhs), PlanExpression::NotIn(rhs))
-            | (PlanExpression::And(lhs), PlanExpression::And(rhs))
-            | (PlanExpression::Or(lhs), PlanExpression::Or(rhs)) => {
-                cmp_expr(&lhs.left, &rhs.left).then_with(|| cmp_expr(&lhs.right, &rhs.right))
-            }
-            (PlanExpression::Call(lhs), PlanExpression::Call(rhs)) => lhs
-                .function
-                .cmp(&rhs.function)
-                .then_with(|| cmp_slice(&lhs.arguments, &rhs.arguments, cmp_expr)),
-            (PlanExpression::Not(lhs), PlanExpression::Not(rhs)) => cmp_expr(lhs, rhs),
-            _ => Ordering::Equal,
-        })
 }
 
 /// Sort and deduplicate homogeneous `Text` or `Whole` literal lists inside `In` / `NotIn`.
@@ -383,7 +273,7 @@ fn canonicalize_pure_or(disjuncts: Vec<PlanExpression>) -> PlanExpression {
         }
     }
 
-    rebuilt.sort_by(cmp_expr);
+    rebuilt.sort_by(CanonicalOrder::compare);
     rebuilt.dedup();
     fold_left_or(rebuilt)
 }
@@ -427,7 +317,7 @@ fn canonicalize_membership_rhs(right: &PlanExpression) -> PlanExpression {
 }
 
 /// Canonicalize a boolean/scalar [`PlanExpression`] while preserving exact RyoQL NULL and fault semantics.
-pub(crate) fn canonicalize_expr(expr: &PlanExpression) -> PlanExpression {
+fn canonicalize_expr(expr: &PlanExpression) -> PlanExpression {
     match expr {
         PlanExpression::Column(col) => PlanExpression::Column(col.clone()),
         PlanExpression::Literal(constant) => PlanExpression::Literal(constant.clone()),
@@ -448,7 +338,7 @@ pub(crate) fn canonicalize_expr(expr: &PlanExpression) -> PlanExpression {
                     && is_constant_expr(&right) == Presence::Absent)
                     || (matches!(left, PlanExpression::Column(_))
                         && matches!(right, PlanExpression::Column(_))
-                        && cmp_expr(&left, &right) == Ordering::Greater);
+                        && left.compare(&right) == Ordering::Greater);
                 if swap {
                     std::mem::swap(&mut left, &mut right);
                 }
@@ -495,7 +385,7 @@ pub(crate) fn canonicalize_expr(expr: &PlanExpression) -> PlanExpression {
                     pure_run.push(item);
                 } else {
                     if !pure_run.is_empty() {
-                        pure_run.sort_by(cmp_expr);
+                        pure_run.sort_by(CanonicalOrder::compare);
                         pure_run.dedup();
                         out.append(&mut pure_run);
                     }
@@ -503,7 +393,7 @@ pub(crate) fn canonicalize_expr(expr: &PlanExpression) -> PlanExpression {
                 }
             }
             if !pure_run.is_empty() {
-                pure_run.sort_by(cmp_expr);
+                pure_run.sort_by(CanonicalOrder::compare);
                 pure_run.dedup();
                 out.append(&mut pure_run);
             }
@@ -512,33 +402,61 @@ pub(crate) fn canonicalize_expr(expr: &PlanExpression) -> PlanExpression {
     }
 }
 
-/// Checks whether every [`ExpressionColumn`] inside `expr` satisfies `pred`.
-pub(crate) fn all_expr_columns(
-    expr: &PlanExpression,
-    pred: &impl Fn(&ExpressionColumn) -> Presence,
-) -> Presence {
+/// Accept a column only when it is visible in this scope.
+fn in_scope(col: &ExpressionColumn, scope: &ColumnScope<'_>) -> Presence {
+    let matches_source =
+        |alias: &SourceAlias| col.alias == SourceAlias::Unwritten || col.alias == *alias;
+    let visible = match scope {
+        ColumnScope::Source(alias) => matches_source(alias),
+        ColumnScope::Shape(alias, shape) => {
+            matches_source(alias) && shape.iter().any(|field| field.name == col.column)
+        }
+        ColumnScope::Projection(alias, columns) => {
+            matches_source(alias) && columns.contains_key(&col.column)
+        }
+        ColumnScope::Scan(select, _, columns) if select.sources.len() == 1 => {
+            columns.contains(&col.column)
+        }
+        ColumnScope::Scan(select, step, columns) => {
+            matches!(col.alias, SourceAlias::Written(_))
+                && (columns.contains(&col.column)
+                    || !select
+                        .sources
+                        .iter()
+                        .any(|src| src.step == *step && src.alias == col.alias))
+        }
+    };
+    if visible {
+        Presence::Present
+    } else {
+        Presence::Absent
+    }
+}
+
+/// Check all column references in an expression.
+fn all_expr_columns(expr: &PlanExpression, scope: &ColumnScope<'_>) -> Presence {
     let ok = match expr {
-        PlanExpression::Column(col) => pred(col) == Presence::Present,
+        PlanExpression::Column(col) => return in_scope(col, scope),
         PlanExpression::Literal(_) | PlanExpression::Number(_) => true,
-        PlanExpression::Not(inner) => all_expr_columns(inner, pred) == Presence::Present,
+        PlanExpression::Not(inner) => all_expr_columns(inner, scope) == Presence::Present,
         PlanExpression::And(pair)
         | PlanExpression::Or(pair)
         | PlanExpression::In(pair)
         | PlanExpression::NotIn(pair) => {
-            all_expr_columns(&pair.left, pred) == Presence::Present
-                && all_expr_columns(&pair.right, pred) == Presence::Present
+            all_expr_columns(&pair.left, scope) == Presence::Present
+                && all_expr_columns(&pair.right, scope) == Presence::Present
         }
         PlanExpression::Compare(cmp) => {
-            all_expr_columns(&cmp.left, pred) == Presence::Present
-                && all_expr_columns(&cmp.right, pred) == Presence::Present
+            all_expr_columns(&cmp.left, scope) == Presence::Present
+                && all_expr_columns(&cmp.right, scope) == Presence::Present
         }
         PlanExpression::List(items) => items
             .iter()
-            .all(|item| all_expr_columns(item, pred) == Presence::Present),
+            .all(|item| all_expr_columns(item, scope) == Presence::Present),
         PlanExpression::Call(call) => call
             .arguments
             .iter()
-            .all(|arg| all_expr_columns(arg, pred) == Presence::Present),
+            .all(|arg| all_expr_columns(arg, scope) == Presence::Present),
     };
     if ok {
         Presence::Present
@@ -547,43 +465,74 @@ pub(crate) fn all_expr_columns(
     }
 }
 
-/// Maps every [`ExpressionColumn`] inside `expr` using `map_col`.
-fn map_expr_columns(
-    expr: &PlanExpression,
-    map_col: &impl Fn(&ExpressionColumn) -> ExpressionColumn,
-) -> PlanExpression {
+/// Substitute a column name or source alias.
+fn rewrite_column(col: &ExpressionColumn, rewrite: &ColumnRewrite<'_>) -> ExpressionColumn {
+    let alias = match rewrite {
+        ColumnRewrite::Names(names) => {
+            return ExpressionColumn {
+                column: names.get(&col.column).unwrap_or(&col.column).clone(),
+                alias: col.alias.clone(),
+            };
+        }
+        ColumnRewrite::Single(original, canon, mode) => {
+            let rewritable = (col.alias == **original && **original != SourceAlias::Unwritten)
+                || (col.alias == SourceAlias::Unwritten
+                    && match mode {
+                        UnwrittenMode::CheckedShape(shape) => {
+                            ryo_table::table::service::columns(shape)
+                                .iter()
+                                .any(|field| field.name == col.column)
+                        }
+                        UnwrittenMode::PreserveAll => false,
+                        UnwrittenMode::NormalizeForKey => true,
+                    });
+            if rewritable { *canon } else { &col.alias }
+        }
+        ColumnRewrite::Join(aliases) => match &col.alias {
+            SourceAlias::Written(name) => aliases.get(name).unwrap_or(&col.alias),
+            SourceAlias::Unwritten => &col.alias,
+        },
+    };
+    ExpressionColumn {
+        column: col.column.clone(),
+        alias: alias.clone(),
+    }
+}
+
+/// Apply a substitution throughout the expression.
+fn map_expr_columns(expr: &PlanExpression, rewrite: &ColumnRewrite<'_>) -> PlanExpression {
     match expr {
-        PlanExpression::Column(col) => PlanExpression::Column(map_col(col)),
+        PlanExpression::Column(col) => PlanExpression::Column(rewrite_column(col, rewrite)),
         PlanExpression::Literal(constant) => PlanExpression::Literal(constant.clone()),
         PlanExpression::Number(num) => PlanExpression::Number(*num),
         PlanExpression::Not(inner) => {
-            PlanExpression::Not(Box::new(map_expr_columns(inner, map_col)))
+            PlanExpression::Not(Box::new(map_expr_columns(inner, rewrite)))
         }
         PlanExpression::And(pair) => PlanExpression::And(ExpressionPair {
-            left: Box::new(map_expr_columns(&pair.left, map_col)),
-            right: Box::new(map_expr_columns(&pair.right, map_col)),
+            left: Box::new(map_expr_columns(&pair.left, rewrite)),
+            right: Box::new(map_expr_columns(&pair.right, rewrite)),
         }),
         PlanExpression::Or(pair) => PlanExpression::Or(ExpressionPair {
-            left: Box::new(map_expr_columns(&pair.left, map_col)),
-            right: Box::new(map_expr_columns(&pair.right, map_col)),
+            left: Box::new(map_expr_columns(&pair.left, rewrite)),
+            right: Box::new(map_expr_columns(&pair.right, rewrite)),
         }),
         PlanExpression::In(pair) => PlanExpression::In(ExpressionPair {
-            left: Box::new(map_expr_columns(&pair.left, map_col)),
-            right: Box::new(map_expr_columns(&pair.right, map_col)),
+            left: Box::new(map_expr_columns(&pair.left, rewrite)),
+            right: Box::new(map_expr_columns(&pair.right, rewrite)),
         }),
         PlanExpression::NotIn(pair) => PlanExpression::NotIn(ExpressionPair {
-            left: Box::new(map_expr_columns(&pair.left, map_col)),
-            right: Box::new(map_expr_columns(&pair.right, map_col)),
+            left: Box::new(map_expr_columns(&pair.left, rewrite)),
+            right: Box::new(map_expr_columns(&pair.right, rewrite)),
         }),
         PlanExpression::Compare(cmp) => PlanExpression::Compare(RowComparison {
             comparator: cmp.comparator,
-            left: Box::new(map_expr_columns(&cmp.left, map_col)),
-            right: Box::new(map_expr_columns(&cmp.right, map_col)),
+            left: Box::new(map_expr_columns(&cmp.left, rewrite)),
+            right: Box::new(map_expr_columns(&cmp.right, rewrite)),
         }),
         PlanExpression::List(items) => PlanExpression::List(
             items
                 .iter()
-                .map(|item| map_expr_columns(item, map_col))
+                .map(|item| map_expr_columns(item, rewrite))
                 .collect(),
         ),
         PlanExpression::Call(call) => PlanExpression::Call(FunctionCall {
@@ -591,55 +540,29 @@ fn map_expr_columns(
             arguments: call
                 .arguments
                 .iter()
-                .map(|arg| map_expr_columns(arg, map_col))
+                .map(|arg| map_expr_columns(arg, rewrite))
                 .collect(),
         }),
     }
 }
 
-/// Rewrites every [`ExpressionColumn`] alias inside `expr` using `rewrite_alias`.
-pub(crate) fn rewrite_expr_aliases(
-    expr: &PlanExpression,
-    rewrite_alias: &impl Fn(&SourceAlias) -> SourceAlias,
-) -> PlanExpression {
-    map_expr_columns(expr, &|col| ExpressionColumn {
-        column: col.column.clone(),
-        alias: rewrite_alias(&col.alias),
-    })
-}
-
-/// Rewrites every [`ExpressionColumn`] column name inside `expr` using `col_map`.
-pub(crate) fn rewrite_expr_columns(
-    expr: &PlanExpression,
-    col_map: &FxHashMap<ColumnName, ColumnName>,
-) -> PlanExpression {
-    map_expr_columns(expr, &|col| ExpressionColumn {
-        column: col_map
-            .get(&col.column)
-            .cloned()
-            .unwrap_or_else(|| col.column.clone()),
-        alias: col.alias.clone(),
-    })
-}
-
-/// Checks whether every column in a `Select`'s items, condition, and probe satisfies `pred`.
-pub(crate) fn all_select_columns(
-    select: &SelectArguments,
-    pred: &impl Fn(&ExpressionColumn) -> Presence,
-) -> Presence {
+/// Checks whether every column in a `Select`'s items, condition, and probe is in scope.
+fn all_select_columns(select: &SelectArguments, scope: &ColumnScope<'_>) -> Presence {
     let cols_ok = match &select.columns {
         SelectedColumns::All => true,
         SelectedColumns::Items(shared) => select_items(shared)
             .iter()
-            .all(|item| all_expr_columns(&item.value, pred) == Presence::Present),
+            .all(|item| all_expr_columns(&item.value, scope) == Presence::Present),
     };
     let cond_ok = match &select.condition {
         RowCondition::Every => true,
-        RowCondition::Tested(cond) => all_expr_columns(expression(cond), pred) == Presence::Present,
+        RowCondition::Tested(cond) => {
+            all_expr_columns(expression(cond), scope) == Presence::Present
+        }
     };
     let probe_ok = match &select.probe {
         ProbeMark::Unmarked | ProbeMark::Probed(_) => true,
-        ProbeMark::Filtered(expr) => all_expr_columns(expr, pred) == Presence::Present,
+        ProbeMark::Filtered(expr) => all_expr_columns(expr, scope) == Presence::Present,
     };
     if cols_ok && cond_ok && probe_ok {
         Presence::Present
@@ -649,68 +572,38 @@ pub(crate) fn all_select_columns(
 }
 
 /// Rewrite aliases across `select`'s items, condition, and probe, canonicalizing predicate trees.
-fn rewrite_select_body(
-    select: &mut SelectArguments,
-    rewrite: &impl Fn(&ExpressionColumn) -> SourceAlias,
-) {
-    let map_col = |col: &ExpressionColumn| ExpressionColumn {
-        column: col.column.clone(),
-        alias: rewrite(col),
-    };
+fn rewrite_select_body(select: &mut SelectArguments, rewrite: &ColumnRewrite<'_>) {
     if let SelectedColumns::Items(shared) = &select.columns {
         let items: Vec<SelectItem> = select_items(shared)
             .iter()
             .map(|item| SelectItem {
                 name: item.name.clone(),
-                value: map_expr_columns(&item.value, &map_col),
+                value: map_expr_columns(&item.value, rewrite),
             })
             .collect();
         select.columns = SelectedColumns::Items(items.into());
     }
     if let RowCondition::Tested(cond) = &select.condition {
-        let rewritten = map_expr_columns(expression(cond), &map_col);
+        let rewritten = map_expr_columns(expression(cond), rewrite);
         select.condition = RowCondition::Tested(canonicalize_expr(&rewritten).into());
     }
     if let ProbeMark::Filtered(expr) = &select.probe {
-        let rewritten = map_expr_columns(expr, &map_col);
+        let rewritten = map_expr_columns(expr, rewrite);
         select.probe = ProbeMark::Filtered(Box::new(canonicalize_expr(&rewritten)));
     }
 }
 
 /// Alpha-normalize source aliases and canonicalize predicates in place according to `mode`.
-pub(crate) fn canonicalize_select_in_place(select: &mut SelectArguments, mode: UnwrittenMode<'_>) {
+fn canonicalize_select_in_place(select: &mut SelectArguments, mode: UnwrittenMode<'_>) {
     if let [first_src] = select.sources.as_slice() {
         let orig_alias = first_src.alias.clone();
-        let valid_aliases = all_select_columns(select, &|col| {
-            if col.alias == SourceAlias::Unwritten || col.alias == orig_alias {
-                Presence::Present
-            } else {
-                Presence::Absent
-            }
-        });
+        let valid_aliases = all_select_columns(select, &ColumnScope::Source(&orig_alias));
         if valid_aliases == Presence::Present {
             let canon = canonical_alias(Count::from(0_usize));
             if let [src] = select.sources.as_mut_slice() {
                 src.alias = canon.clone();
             }
-            rewrite_select_body(select, &|col| {
-                let rewritable = (col.alias == orig_alias && orig_alias != SourceAlias::Unwritten)
-                    || (col.alias == SourceAlias::Unwritten
-                        && match mode {
-                            UnwrittenMode::CheckedShape(shape) => {
-                                ryo_table::table::service::columns(shape)
-                                    .iter()
-                                    .any(|field| field.name == col.column)
-                            }
-                            UnwrittenMode::PreserveAll => false,
-                            UnwrittenMode::NormalizeForKey => true,
-                        });
-                if rewritable {
-                    canon.clone()
-                } else {
-                    col.alias.clone()
-                }
-            });
+            rewrite_select_body(select, &ColumnRewrite::Single(&orig_alias, &canon, mode));
             return;
         }
     } else if select.sources.len() >= 2_usize {
@@ -734,13 +627,7 @@ pub(crate) fn canonicalize_select_in_place(select: &mut SelectArguments, mode: U
             for (idx, src) in select.sources.iter_mut().enumerate() {
                 src.alias = canonical_alias(Count::from(idx));
             }
-            rewrite_select_body(select, &|col| match &col.alias {
-                SourceAlias::Written(name) => alias_map
-                    .get(name)
-                    .cloned()
-                    .unwrap_or_else(|| col.alias.clone()),
-                SourceAlias::Unwritten => SourceAlias::Unwritten,
-            });
+            rewrite_select_body(select, &ColumnRewrite::Join(&alias_map));
             return;
         }
     } else {
@@ -763,20 +650,22 @@ pub(crate) fn canonicalize_select_in_place(select: &mut SelectArguments, mode: U
 }
 
 /// Resolve unwritten source aliases and normalize predicates before interning.
-#[derive(Debug)]
-pub(crate) struct SelectNormalization<I> {
+#[derive(Clone, Debug)]
+pub(super) struct CanonicalService<'i, I> {
     /// Shared with the step interner.
-    instruments: I,
+    instruments: &'i I,
 }
 
-impl<I: Instruments> SelectNormalization<I> {
+impl<'i, I: Instruments> CanonicalService<'i, I> {
     /// Bind the measuring adapter.
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: &'i I) -> Self {
         Self { instruments }
     }
+}
 
+impl<I: Instruments> CanonicalServicePort for CanonicalService<'_, I> {
     /// Normalize each select against the shape of its sole source when available.
-    pub(crate) fn normalize_select(&self, select: &mut SelectArguments, shapes: &[Shape]) {
+    fn normalize_select(&self, select: &mut SelectArguments, shapes: &[Shape]) {
         let point = concat!(module_path!(), stringify!(::normalize_select)).into();
         self.instruments.measure(point, || {
             let mode = if let [src] = select.sources.as_slice()
@@ -788,5 +677,83 @@ impl<I: Instruments> SelectNormalization<I> {
             };
             canonicalize_select_in_place(select, mode);
         });
+    }
+}
+
+impl<I: Instruments> MergeKeyServicePort for CanonicalService<'_, I> {
+    fn normalize_key(&self, select: &mut SelectArguments) {
+        if select_has_canonical_aliases(select) == Presence::Absent {
+            canonicalize_select_in_place(select, UnwrittenMode::NormalizeForKey);
+        }
+    }
+
+    fn has_canonical_aliases(&self, select: &SelectArguments) -> Presence {
+        select_has_canonical_aliases(select)
+    }
+
+    fn canonicalize_expr(&self, expr: &PlanExpression) -> PlanExpression {
+        canonicalize_expr(expr)
+    }
+}
+
+impl<I: Instruments> ProjectionColumnsServicePort for CanonicalService<'_, I> {
+    fn projected_columns(
+        &self,
+        select: &SelectArguments,
+        columns: &FxHashMap<ColumnName, ColumnName>,
+    ) -> Presence {
+        let [source] = select.sources.as_slice() else {
+            return Presence::Absent;
+        };
+        all_select_columns(select, &ColumnScope::Projection(&source.alias, columns))
+    }
+
+    fn rewrite_expr_columns(
+        &self,
+        expr: &PlanExpression,
+        columns: &FxHashMap<ColumnName, ColumnName>,
+    ) -> PlanExpression {
+        map_expr_columns(expr, &ColumnRewrite::Names(columns))
+    }
+}
+
+impl<I: Instruments> ScanConditionServicePort for CanonicalService<'_, I> {
+    fn scan_alias(&self) -> SourceAlias {
+        canonical_alias(Count::from(0_usize))
+    }
+
+    fn references_projected_columns(
+        &self,
+        select: &SelectArguments,
+        step: StepNumber,
+        columns: &[ColumnName],
+    ) -> Presence {
+        all_select_columns(select, &ColumnScope::Scan(select, step, columns))
+    }
+
+    fn resolves_condition(
+        &self,
+        expr: &PlanExpression,
+        alias: &SourceAlias,
+        shape: &[ryo_table::ShapeColumn],
+    ) -> Presence {
+        all_expr_columns(expr, &ColumnScope::Shape(alias, shape))
+    }
+
+    fn scan_condition(
+        &self,
+        select: &SelectArguments,
+        expr: &PlanExpression,
+        alias: &SourceAlias,
+        canonical: &SourceAlias,
+    ) -> PlanExpression {
+        if select_has_canonical_aliases(select) == Presence::Present {
+            expr.clone()
+        } else {
+            canonicalize_expr(&map_expr_columns(
+                expr,
+                &ColumnRewrite::Single(alias, canonical, UnwrittenMode::NormalizeForKey),
+            ))
+        }
     }
 }
