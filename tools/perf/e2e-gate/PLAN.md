@@ -27,6 +27,16 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Case runners for Python and TypeScript · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [16c150f4e](https://github.com/idiomatic-sh/idiomatic/commit/16c150f4e) on [#917](https://github.com/idiomatic-sh/idiomatic/pull/917). Each active runner invokes its case table directly. The TypeScript row collector lives with the contract fixtures so it no longer imports project fixtures. The fixture uses the permitted element path. No changes to production entry points, capture selection or expected answers. |
+| Review | Opus confirmed all checks and cases remain reachable. The direct factory assertion and case runner in TypeScript build separate test subjects with the same quiet readers. Their inputs, dictionaries and output rows belong to each case. Python probes use fresh recorders but share a test name, so a panic can stop later probes in that runner. The individual component replays remain selectable. |
+| Local | Strict provider Clippy and package tests passed. Integration passed 887 library tests, 45 provider suite invocations, 22 SDK tests and the runner build. Python consolidated 11 test entry points into case runners. Asymptote 0.2.4 passed formatting, PR Clippy, component replays, wrong-answer audits, port and collection contracts and memory allocation. All 12 allocation comparisons held. |
+| Workspace | TM found 10,860 violations (43 net cleared since #917, 4,391 since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 43 findings and added 0. All 50 suppressions remain. The changes resolved 22 test shape findings, 18 runner findings, two fixture cycle findings and one import finding. All five outstanding shared proof findings from the parent remain visible. |
+| Remote | [#917](https://github.com/idiomatic-sh/idiomatic/actions/runs/49326018112) passed root and started Ryo. Check this PR separately. The shared proof obligations for word assembly, callback and row outputs still need work. |
+
 ### Worker-owned syntax and declaration readers · 2026-12-14
 
 | Evidence | Result |
