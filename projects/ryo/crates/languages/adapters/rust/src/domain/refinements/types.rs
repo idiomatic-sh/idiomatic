@@ -2,6 +2,7 @@
 
 /// What a declaration is, in Rust's own words: each has a refinement name and a shared kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(strum::EnumIter))]
 pub(crate) enum Declared {
     /// A free function.
     Function,

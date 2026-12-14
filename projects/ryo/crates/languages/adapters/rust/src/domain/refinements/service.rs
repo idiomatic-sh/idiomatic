@@ -1,81 +1,54 @@
-//! What Rust declares keeps its own
-//! distinction in a row beside the shared kind, and this says which word it is.
+//! Resolve the Rust spelling of a declaration on the selected worker.
 
-use super::collections::refinements::associated_function::item::AssociatedFunctionItem;
-use super::collections::refinements::const_::item::ConstItem;
-use super::collections::refinements::const_parameter::item::ConstParameterItem;
-use super::collections::refinements::enum_::item::EnumItem;
-use super::collections::refinements::extern_crate::item::ExternCrateItem;
-use super::collections::refinements::field::item::FieldItem;
-use super::collections::refinements::function::item::FunctionItem;
-use super::collections::refinements::impl_::item::ImplItem;
-use super::collections::refinements::interface::RefinementsItem as _;
-use super::collections::refinements::label::item::LabelItem;
-use super::collections::refinements::lifetime_parameter::item::LifetimeParameterItem;
-use super::collections::refinements::macro_::item::MacroItem;
-use super::collections::refinements::macro_rules::item::MacroRulesItem;
-use super::collections::refinements::method::item::MethodItem;
-use super::collections::refinements::module::item::ModuleItem;
-use super::collections::refinements::static_::item::StaticItem;
-use super::collections::refinements::struct_::item::StructItem;
-use super::collections::refinements::trait_::item::TraitItem;
-use super::collections::refinements::tuple_field::item::TupleFieldItem;
-use super::collections::refinements::type_alias::item::TypeAliasItem;
-use super::collections::refinements::type_parameter::item::TypeParameterItem;
-use super::collections::refinements::union::item::UnionItem;
-use super::collections::refinements::use_::item::UseItem;
-use super::collections::refinements::variable::item::VariableItem;
-use super::collections::refinements::variant::item::VariantItem;
-use crate::domain::refinements::types::Declared;
+use super::interface::RefinementsServicePort;
+use super::types::Declared;
 
 /// What a declaration is in Rust's own words: text that leaves the engine.
 #[must_use = "discarding the returned value drops computed data"]
 fn refinement_name(declared: Declared) -> ryo_language::NameText<'static> {
     ryo_language::NameText::from(match declared {
-        Declared::Function => FunctionItem::TEXT,
-        Declared::Struct => StructItem::TEXT,
-        Declared::Enum => EnumItem::TEXT,
-        Declared::Trait => TraitItem::TEXT,
-        Declared::Variable => VariableItem::TEXT,
-        Declared::Const => ConstItem::TEXT,
-        Declared::Static => StaticItem::TEXT,
-        Declared::Module => ModuleItem::TEXT,
-        Declared::TypeAlias => TypeAliasItem::TEXT,
-        Declared::Union => UnionItem::TEXT,
-        Declared::MacroRules => MacroRulesItem::TEXT,
-        Declared::Macro => MacroItem::TEXT,
-        Declared::Method => MethodItem::TEXT,
-        Declared::AssociatedFunction => AssociatedFunctionItem::TEXT,
-        Declared::Variant => VariantItem::TEXT,
-        Declared::Field => FieldItem::TEXT,
-        Declared::TupleField => TupleFieldItem::TEXT,
-        Declared::TypeParameter => TypeParameterItem::TEXT,
-        Declared::LifetimeParameter => LifetimeParameterItem::TEXT,
-        Declared::ConstParameter => ConstParameterItem::TEXT,
-        Declared::Use => UseItem::TEXT,
-        Declared::ExternCrate => ExternCrateItem::TEXT,
-        Declared::Implementation => ImplItem::TEXT,
-        Declared::Label => LabelItem::TEXT,
+        Declared::Function => "function",
+        Declared::Struct => "struct",
+        Declared::Enum => "enum",
+        Declared::Trait => "trait",
+        Declared::Variable => "variable",
+        Declared::Const => "const",
+        Declared::Static => "static",
+        Declared::Module => "module",
+        Declared::TypeAlias => "type-alias",
+        Declared::Union => "union",
+        Declared::MacroRules => "macro-rules",
+        Declared::Macro => "macro",
+        Declared::Method => "method",
+        Declared::AssociatedFunction => "associated-function",
+        Declared::Variant => "variant",
+        Declared::Field => "field",
+        Declared::TupleField => "tuple-field",
+        Declared::TypeParameter => "type-parameter",
+        Declared::LifetimeParameter => "lifetime-parameter",
+        Declared::ConstParameter => "const-parameter",
+        Declared::Use => "use",
+        Declared::ExternCrate => "extern-crate",
+        Declared::Implementation => "impl",
+        Declared::Label => "label",
     })
 }
 
 /// Resolve each declaration through its writer's worker.
 #[derive(Clone, Debug)]
-pub(crate) struct RefinementsService<I> {
+pub(super) struct RefinementsService<I> {
     /// The worker selected at the composition root.
     instruments: I,
 }
 
-impl<I> RefinementsService<I> {
+impl<I: ryo_language::Instruments> RefinementsService<I> {
     /// Bind the recorder once at worker construction.
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::RefinementsServicePort
-    for RefinementsService<I>
-{
+impl<I: ryo_language::Instruments> RefinementsServicePort for RefinementsService<I> {
     type Instruments = I;
 
     #[inline]

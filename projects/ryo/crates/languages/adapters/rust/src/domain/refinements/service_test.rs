@@ -5,6 +5,7 @@ use super::interface::RefinementsServicePort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::refinements::types::Declared;
 use std::borrow::Cow;
+use strum::IntoEnumIterator as _;
 
 /// What a row of the cases asks of the refinements.
 #[derive(Clone, Copy)]
@@ -73,35 +74,9 @@ fn subject(scenario: Input) -> Value {
     let log = LeafLog::default();
     let reader = super::factory::new(log.clone());
     let words: Vec<&'static str> = match scenario {
-        Scenario::Declarations => [
-            Declared::Function,
-            Declared::Struct,
-            Declared::Enum,
-            Declared::Trait,
-            Declared::Variable,
-            Declared::Const,
-            Declared::Static,
-            Declared::Module,
-            Declared::TypeAlias,
-            Declared::Union,
-            Declared::MacroRules,
-            Declared::Macro,
-            Declared::Method,
-            Declared::AssociatedFunction,
-            Declared::Variant,
-            Declared::Field,
-            Declared::TupleField,
-            Declared::TypeParameter,
-            Declared::LifetimeParameter,
-            Declared::ConstParameter,
-            Declared::Use,
-            Declared::ExternCrate,
-            Declared::Implementation,
-            Declared::Label,
-        ]
-        .into_iter()
-        .map(|declared| <&str>::from(reader.refinement_name(declared)))
-        .collect(),
+        Scenario::Declarations => Declared::iter()
+            .map(|declared| <&str>::from(reader.refinement_name(declared)))
+            .collect(),
         Scenario::Parameters => [RECEIVER, POSITIONAL, VARIADIC]
             .into_iter()
             .flat_map(|(kind, word)| [<&str>::from(kind), word])
@@ -124,6 +99,43 @@ fn check(service: &impl RefinementsServicePort) {
         service.refinement_name(Declared::ExternCrate),
         ryo_language::NameText::from("extern-crate")
     );
+    let spellings = [
+        (Declared::Function, "function"),
+        (Declared::Struct, "struct"),
+        (Declared::Enum, "enum"),
+        (Declared::Trait, "trait"),
+        (Declared::Variable, "variable"),
+        (Declared::Const, "const"),
+        (Declared::Static, "static"),
+        (Declared::Module, "module"),
+        (Declared::TypeAlias, "type-alias"),
+        (Declared::Union, "union"),
+        (Declared::MacroRules, "macro-rules"),
+        (Declared::Macro, "macro"),
+        (Declared::Method, "method"),
+        (Declared::AssociatedFunction, "associated-function"),
+        (Declared::Variant, "variant"),
+        (Declared::Field, "field"),
+        (Declared::TupleField, "tuple-field"),
+        (Declared::TypeParameter, "type-parameter"),
+        (Declared::LifetimeParameter, "lifetime-parameter"),
+        (Declared::ConstParameter, "const-parameter"),
+        (Declared::Use, "use"),
+        (Declared::ExternCrate, "extern-crate"),
+        (Declared::Implementation, "impl"),
+        (Declared::Label, "label"),
+    ];
+    assert_eq!(spellings.len(), Declared::iter().count());
+    for (declared, expected) in spellings {
+        assert_eq!(
+            service.refinement_name(declared),
+            ryo_language::NameText::from(expected),
+            "{declared:?}"
+        );
+    }
+    assert_eq!(POSITIONAL.1, "positional");
+    assert_eq!(RECEIVER.1, "receiver");
+    assert_eq!(VARIADIC.1, "variadic");
 }
 
 #[test]
