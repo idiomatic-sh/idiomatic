@@ -90,8 +90,8 @@ fn measure_size(
 
 /// Verifies linear row and syntax-element scaling between `N = 32` and `4N = 128`.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
-    let linked = ryo_typescript::linked(QuietKit)
-        .map_err(|err| format!("ryo_typescript::linked failed: {err}"))?;
+    let linked = super::contract::provider(QuietKit)
+        .map_err(|err| format!("ryo_typescript::factory::new failed: {err}"))?;
     let (small_elems, small_rows) = measure_size(&linked, 32)?;
     let (large_elems, large_rows) = measure_size(&linked, 128)?;
     assert!(

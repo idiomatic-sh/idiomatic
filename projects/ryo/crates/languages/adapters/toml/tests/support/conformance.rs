@@ -421,7 +421,7 @@ fn walk_pinned_dir(
 /// Runs the full TOML conformance suite.
 pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
     let linked = crate::support::contract::FixtureLanguage::linked(QuietKit)
-        .map_err(|err| format!("ryo_toml::linked failed: {err}"))?;
+        .map_err(|err| format!("ryo_toml::factory::new failed: {err}"))?;
     check_coverage(&linked);
 
     let fixtures_root = Path::new(manifest_dir).join("tests/fixtures");

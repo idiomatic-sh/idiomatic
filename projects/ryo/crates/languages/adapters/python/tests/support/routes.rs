@@ -1083,7 +1083,7 @@ pub(crate) fn run() {
     let fixtures = manifest_dir.join("tests/fixtures");
     let frozen_dir = manifest_dir.join("tests/frozen");
 
-    let language = ryo_python::linked(QuietKit);
+    let language = super::contract::provider(QuietKit);
     assert!(
         language.is_ok(),
         "python language should link cleanly: {:?}",

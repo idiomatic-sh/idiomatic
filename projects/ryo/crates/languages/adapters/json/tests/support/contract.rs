@@ -478,4 +478,18 @@ pub(crate) fn verify_all_spelled_kinds_seen(
     Ok(())
 }
 
-ryo_replay::provider_fixture!(ryo_json::linked);
+/// Build the provider with the same instrumentation for files and dictionaries.
+pub(crate) fn provider<I: Instruments>(
+    kit: I,
+) -> Result<LanguageConnection<I>, ryo_language::FixedNamesError> {
+    let files = ryo_language::author::concepts::files::factory::new(kit.clone());
+    let dictionaries = ryo_language::DictionaryFactory::new(kit.clone());
+    ryo_json::factory::new(
+        kit,
+        files,
+        dictionaries,
+        &mut ryo_language::OrdinaryRegistration,
+    )
+}
+
+ryo_replay::provider_fixture!(provider);

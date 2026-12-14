@@ -402,7 +402,7 @@ impl RowProvider for Python37 {
         };
         let settings = PythonParserSettings::new(PythonTargetVersion::Py37);
         crate::support::contract::FixtureLanguage::with(kit, |kit| {
-            ryo_python::linked_with_settings(settings, kit)
+            super::contract::configured_provider(kit, settings)
         })
         .map_err(|error| ReplayError::new(error.to_string()))
     }

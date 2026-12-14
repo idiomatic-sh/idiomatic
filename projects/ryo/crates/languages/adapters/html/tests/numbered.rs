@@ -1,5 +1,4 @@
-//! Numbered walk integration test: verifies `ryo_html::linked` and `ryo_html::register`
-//! both produce a valid numbered walk over an HTML file.
+//! Checks ordinary and custom registration with a numbered walk over an HTML file.
 
 /// Test support owned by this provider.
 mod support;

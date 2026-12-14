@@ -20,7 +20,15 @@ impl Instruments for Quiet {
 }
 
 fn main() -> Result<(), FixedNamesError> {
-    let provider = ryo_css::linked(Quiet)?;
+    let kit = Quiet;
+    let files = ryo_language::author::concepts::files::factory::new(kit.clone());
+    let dictionaries = ryo_language::DictionaryFactory::new(kit.clone());
+    let provider = ryo_css::factory::new(
+        kit,
+        files,
+        dictionaries,
+        &mut ryo_language::OrdinaryRegistration,
+    )?;
     let path = "assets/theme.css".into();
     assert_eq!(provider.walk().recognizes(path), Recognition::Reads);
     Ok(())

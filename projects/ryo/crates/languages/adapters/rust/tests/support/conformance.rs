@@ -1063,7 +1063,7 @@ fn check_suite_and_corpus(
 /// Runs the full Rust conformance suite.
 pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
     let linked = crate::support::contract::FixtureLanguage::linked(QuietKit)
-        .map_err(|err| format!("ryo_rust::linked failed: {err}"))?;
+        .map_err(|err| format!("ryo_rust::factory::new failed: {err}"))?;
     assert_eq!(
         linked.name().as_ref(),
         "rust",

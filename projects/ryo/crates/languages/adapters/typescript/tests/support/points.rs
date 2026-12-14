@@ -227,7 +227,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     check_writer_rounds()?;
     let log = PointLog::default();
     let linked = crate::support::contract::FixtureLanguage::linked(log.clone())
-        .map_err(|err| format!("ryo_typescript::linked failed: {err}"))?;
+        .map_err(|err| format!("ryo_typescript::factory::new failed: {err}"))?;
 
     let mut reader = linked.walk().open();
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));

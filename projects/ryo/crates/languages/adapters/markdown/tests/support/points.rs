@@ -1,4 +1,4 @@
-//! Instrumentation points integration test: verifies `ryo_markdown::linked(log)` enters and leaves
+//! Verifies that the instrumented provider enters and leaves
 //! every Markdown point (`markdown.walk.syntax`, `markdown.walk.finished`) in LIFO pairs.
 
 use ryo_language::{
@@ -105,8 +105,8 @@ fn assert_lifo_and_paired(events: &[Event], expected_files: usize) {
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     check_writer_rounds()?;
     let log = PointLog::default();
-    let linked = ryo_markdown::linked(log.clone())
-        .map_err(|err| format!("ryo_markdown::linked failed: {err}"))?;
+    let linked = super::contract::provider(log.clone())
+        .map_err(|err| format!("ryo_markdown::factory::new failed: {err}"))?;
 
     let mut reader = linked.walk().open();
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
@@ -188,7 +188,7 @@ fn check_writer_rounds() -> Result<(), String> {
     for (source, expected) in cases {
         let log = PointLog::default();
         let linked =
-            ryo_markdown::linked(log.clone()).map_err(|err| format!("writer link: {err}"))?;
+            super::contract::provider(log.clone()).map_err(|err| format!("writer link: {err}"))?;
         let request = VisitRequest {
             request: WalkRequest {
                 path: SourcePath::from("text.md"),

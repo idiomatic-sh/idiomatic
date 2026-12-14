@@ -1,5 +1,5 @@
 //! Telemetry contract for `ryo_python`: every `PythonPoint` enters and leaves paired and records
-//! its associated measurement counts when exercised through `linked(kit)`.
+//! its associated measurement counts when exercised through the provider factory.
 
 /// Test support owned by this provider.
 mod support;
@@ -76,7 +76,7 @@ fn parser_target_controls_the_captured_diagnostic() -> Result<(), ryo_replay::Re
     ] {
         let linked = support::contract::FixtureLanguage::with(
             ryo_replay::RecordingKit::default().component(),
-            |kit| ryo_python::linked_with_settings(PythonParserSettings::new(target), kit),
+            |kit| support::contract::configured_provider(kit, PythonParserSettings::new(target)),
         )
         .map_err(|error| ryo_replay::ReplayError::new(error.to_string()))?;
         assert_eq!(

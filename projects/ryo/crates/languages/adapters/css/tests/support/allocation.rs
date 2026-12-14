@@ -738,8 +738,8 @@ const PARSE_MEMORY_MAX_MULTIPLIER: u32 = 38;
 /// Enforces the uniform syntax-only parse-memory multiplier contract on a ~250 KB CSS stylesheet.
 fn check_parse_memory_budget() -> Result<(), String> {
     let source = generated_stylesheet(1_000);
-    let linked =
-        ryo_css::linked(QuietKit).map_err(|err| format!("ryo_css::linked failed: {err}"))?;
+    let linked = super::contract::provider(QuietKit)
+        .map_err(|err| format!("ryo_css::factory::new failed: {err}"))?;
     let report = {
         let _peak_profiler = dhat::Profiler::builder().testing().build();
         check_parse_memory_multiplier(
@@ -768,8 +768,8 @@ const SCRATCH_SHRINK_MAX_RETAINED_BYTES: usize = 512 * 1024;
 fn check_scratch_shrink_and_naming() -> Result<(), String> {
     let large_source = generated_stylesheet(1_000);
     let tiny_source = b"body { color: red; margin: 0; padding: 1px; }\n";
-    let linked =
-        ryo_css::linked(QuietKit).map_err(|err| format!("ryo_css::linked failed: {err}"))?;
+    let linked = super::contract::provider(QuietKit)
+        .map_err(|err| format!("ryo_css::factory::new failed: {err}"))?;
     check_naming_routing(
         &linked,
         ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
@@ -811,8 +811,8 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
     let samples = allocation_samples(&fixtures_dir)?;
 
     {
-        let linked =
-            ryo_css::linked(QuietKit).map_err(|err| format!("ryo_css::linked failed: {err}"))?;
+        let linked = super::contract::provider(QuietKit)
+            .map_err(|err| format!("ryo_css::factory::new failed: {err}"))?;
         a_second_files_fill_allocates_no_column(&linked)?;
         a_fill_crosses_once_per_column_and_never_per_row(&linked)?;
         paired_allocation_comparison(&linked, &samples)?;
@@ -820,8 +820,8 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
 
     let before_lifecycle = dhat::HeapStats::get();
     {
-        let linked =
-            ryo_css::linked(QuietKit).map_err(|err| format!("ryo_css::linked failed: {err}"))?;
+        let linked = super::contract::provider(QuietKit)
+            .map_err(|err| format!("ryo_css::factory::new failed: {err}"))?;
         let walk = linked.walk();
         let answered = non_tree_answered(&linked);
         let small_source = generated_stylesheet(32);

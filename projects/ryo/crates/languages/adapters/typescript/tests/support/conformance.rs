@@ -1012,7 +1012,7 @@ fn walk_pinned_directories(
 /// Runs the full TypeScript conformance suite.
 pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
     let linked = crate::support::contract::FixtureLanguage::linked(QuietKit)
-        .map_err(|err| format!("ryo_typescript::linked failed: {err}"))?;
+        .map_err(|err| format!("ryo_typescript::factory::new failed: {err}"))?;
     check_catalog_coverage(&linked);
 
     let fixtures_root = Path::new(manifest_dir).join("tests/fixtures");

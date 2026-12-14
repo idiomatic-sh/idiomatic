@@ -1,5 +1,5 @@
-//! Numbered walk integration check: verifies `ryo_html::linked` and `ryo_html::register`
-//! both produce a valid numbered walk over an HTML file, with populated vocabulary and token words.
+//! Checks ordinary and custom registration, then verifies vocabulary and token words
+//! in a numbered walk over an HTML file.
 
 use super::contract::QuietKit;
 use ryo_language::walk::interface::WalkUseCase;
@@ -59,12 +59,13 @@ where
 /// Runs the numbered visit integration check.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let mut registrar = CaptureRegistration;
-    let (reg_name, reg_kinds) = ryo_html::register(
+    let (reg_name, reg_kinds) = ryo_html::factory::new(
         QuietKit,
+        ryo_language::author::concepts::files::factory::new(QuietKit),
         ryo_language::DictionaryFactory::new(QuietKit),
         &mut registrar,
     )
-    .map_err(|err| format!("ryo_html::register failed: {err}"))?;
+    .map_err(|err| format!("ryo_html::factory::new failed: {err}"))?;
     assert_eq!(
         reg_name.as_ref(),
         "html",
@@ -72,8 +73,8 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     );
     assert_eq!(reg_kinds, 21, "registered HTML kind count must be 21");
 
-    let language =
-        ryo_html::linked(QuietKit).map_err(|err| format!("ryo_html::linked failed: {err}"))?;
+    let language = super::contract::provider(QuietKit)
+        .map_err(|err| format!("ryo_html::factory::new failed: {err}"))?;
     let walk = language.walk();
     assert_eq!(
         usize::from(walk.kind_count()),

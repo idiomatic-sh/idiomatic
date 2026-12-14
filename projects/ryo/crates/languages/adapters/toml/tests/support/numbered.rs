@@ -1,5 +1,5 @@
-//! Numbered walk integration check: verifies `ryo_toml::linked` and `ryo_toml::register`
-//! both produce a valid numbered walk over a TOML file, with populated vocabulary and token words.
+//! Checks ordinary and custom registration, then verifies vocabulary and token words
+//! in a numbered walk over a TOML file.
 
 use super::contract::QuietKit;
 use ryo_language::walk::interface::WalkUseCase;
@@ -59,12 +59,13 @@ where
 /// Runs the numbered visit integration check.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let mut registrar = CaptureRegistration;
-    let (reg_name, reg_kinds) = ryo_toml::register(
+    let (reg_name, reg_kinds) = ryo_toml::factory::new(
         QuietKit,
+        ryo_language::author::concepts::files::factory::new(QuietKit),
         ryo_language::DictionaryFactory::new(QuietKit),
         &mut registrar,
     )
-    .map_err(|err| format!("ryo_toml::register failed: {err}"))?;
+    .map_err(|err| format!("ryo_toml::factory::new failed: {err}"))?;
     assert_eq!(
         reg_name.as_ref(),
         "toml",
@@ -72,8 +73,8 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     );
     assert_eq!(reg_kinds, 32, "registered TOML kind count must be 32");
 
-    let language =
-        ryo_toml::linked(QuietKit).map_err(|err| format!("ryo_toml::linked failed: {err}"))?;
+    let language = super::contract::provider(QuietKit)
+        .map_err(|err| format!("ryo_toml::factory::new failed: {err}"))?;
     let walk = language.walk();
     assert_eq!(
         usize::from(walk.kind_count()),

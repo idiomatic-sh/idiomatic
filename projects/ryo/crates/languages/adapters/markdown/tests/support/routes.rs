@@ -521,8 +521,8 @@ fn check_sample_row_digests(
 
 /// Runs the complete frozen routes verification for Markdown.
 pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
-    let linked = ryo_markdown::linked(QuietKit)
-        .map_err(|err| format!("ryo_markdown::linked failed: {err}"))?;
+    let linked = super::contract::provider(QuietKit)
+        .map_err(|err| format!("ryo_markdown::factory::new failed: {err}"))?;
     let fixtures_root = Path::new(manifest_dir).join("tests/fixtures");
     let frozen_root = Path::new(manifest_dir).join("tests/frozen");
     let tables = load_frozen_tables(&frozen_root)?;

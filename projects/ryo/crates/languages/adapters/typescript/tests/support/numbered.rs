@@ -9,7 +9,7 @@ use ryo_language::{
     TreeRead as _, VisitRequest, WalkEngine as _, WalkRequest, WordRequest,
 };
 
-/// Captures registrations handed to `ryo_typescript::register`.
+/// Captures registrations handed to `ryo_typescript::factory::new`.
 #[derive(Default)]
 struct RecordingRegistrar {
     /// Registered language names.
@@ -66,8 +66,8 @@ where
 
 /// Runs the numbered visit and registration integration checks.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
-    let language = ryo_typescript::linked(QuietKit)
-        .map_err(|err| format!("ryo_typescript::linked failed: {err}"))?;
+    let language = super::contract::provider(QuietKit)
+        .map_err(|err| format!("ryo_typescript::factory::new failed: {err}"))?;
     let mut reader = language.walk().open();
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut symbols = Symbols::default();
@@ -97,12 +97,13 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     );
 
     let mut registrar = RecordingRegistrar::default();
-    let registered = ryo_typescript::register(
+    let registered = ryo_typescript::factory::new(
         QuietKit,
+        ryo_language::author::concepts::files::factory::new(QuietKit),
         ryo_language::DictionaryFactory::new(QuietKit),
         &mut registrar,
     )
-    .map_err(|err| format!("ryo_typescript::register failed: {err}"))?;
+    .map_err(|err| format!("ryo_typescript::factory::new failed: {err}"))?;
     assert_eq!(
         registrar.names,
         vec![registered],

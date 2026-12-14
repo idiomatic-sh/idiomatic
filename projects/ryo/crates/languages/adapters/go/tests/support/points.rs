@@ -1,4 +1,4 @@
-//! Instrumentation points integration test: verifies `ryo_go::linked(log)` enters and leaves
+//! Verifies that the instrumented provider enters and leaves
 //! every `GoPoint` variant (`WalkSyntax`, `WalkTree`, `WalkFinished`) in strict LIFO pairs across
 //! Go source walks, `go.mod` walks, and declined walks.
 
@@ -283,7 +283,7 @@ fn check_batches<const N: usize>(
     };
 
     let log = PointLog::default();
-    let linked = ryo_go::linked(log.clone()).map_err(|err| err.to_string())?;
+    let linked = super::contract::provider(log.clone()).map_err(|err| err.to_string())?;
     let request = VisitRequest {
         request: WalkRequest {
             path: SourcePath::from("definitions.go"),
@@ -374,8 +374,8 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     check_file_demands()?;
     check_shape_productions()?;
     let log = PointLog::default();
-    let linked =
-        ryo_go::linked(log.clone()).map_err(|err| format!("ryo_go::linked failed: {err}"))?;
+    let linked = super::contract::provider(log.clone())
+        .map_err(|err| format!("ryo_go::factory::new failed: {err}"))?;
 
     let mut reader = linked.walk().open();
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
@@ -463,7 +463,7 @@ fn check_link_demand(
         (Relation::AnalyzedSource, &[DEMAND, LINK][..]),
     ] {
         let log = PointLog::default();
-        let linked = ryo_go::linked(log.clone()).map_err(|err| err.to_string())?;
+        let linked = super::contract::provider(log.clone()).map_err(|err| err.to_string())?;
         let req = ProjectRequest {
             wanted: &[relation],
             manifests: std::slice::from_ref(&manifest),
@@ -529,7 +529,7 @@ fn check_shape_productions() -> Result<(), String> {
     const INTERFACE: &str = "ryo_go::domain::expressions::service::ExpressionsService.interface";
     const SWITCH: &str = "ryo_go::domain::statements::service::StatementsService.type_switch";
     let log = PointLog::default();
-    let linked = ryo_go::linked(log.clone()).map_err(|err| err.to_string())?;
+    let linked = super::contract::provider(log.clone()).map_err(|err| err.to_string())?;
     let mut worker = linked.walk().open();
     let sources = [
         &b"package p\nvar x, /* second */ y int = 3, 4\n"[..],

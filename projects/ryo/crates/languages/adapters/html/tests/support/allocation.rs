@@ -658,8 +658,8 @@ fn assert_leak_free_and_linear(
 /// Warms SWC's process-global `swc_atoms` interning table on `source` before measuring full
 /// provider create/walk/drop lifecycle leak freedom.
 fn prewarm_atom_table(source: &[u8]) -> Result<(), String> {
-    let linked =
-        ryo_html::linked(QuietKit).map_err(|err| format!("ryo_html::linked failed: {err}"))?;
+    let linked = super::contract::provider(QuietKit)
+        .map_err(|err| format!("ryo_html::factory::new failed: {err}"))?;
     let walk = linked.walk();
     let answered = non_tree_answered(&linked);
     let mut reader = walk.open();
@@ -685,8 +685,8 @@ const PARSE_MEMORY_MAX_MULTIPLIER: u32 = 65;
 /// Enforces the uniform syntax-only parse-memory multiplier contract on a ~250 KB HTML document.
 fn check_parse_memory_budget() -> Result<(), String> {
     let source = generated_document(1_250);
-    let linked =
-        ryo_html::linked(QuietKit).map_err(|err| format!("ryo_html::linked failed: {err}"))?;
+    let linked = super::contract::provider(QuietKit)
+        .map_err(|err| format!("ryo_html::factory::new failed: {err}"))?;
     let report = {
         let _peak_profiler = dhat::Profiler::builder().testing().build();
         check_parse_memory_multiplier(
@@ -715,8 +715,8 @@ const SCRATCH_SHRINK_MAX_RETAINED_BYTES: usize = 512 * 1024;
 fn check_scratch_shrink_and_naming() -> Result<(), String> {
     let large_source = generated_document(1_250);
     let tiny_source = b"<!doctype html><html><body><p>hi</p></body></html>\n";
-    let linked =
-        ryo_html::linked(QuietKit).map_err(|err| format!("ryo_html::linked failed: {err}"))?;
+    let linked = super::contract::provider(QuietKit)
+        .map_err(|err| format!("ryo_html::factory::new failed: {err}"))?;
     check_naming_routing(
         &linked,
         ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
@@ -758,8 +758,8 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
     let samples = allocation_samples(&fixtures_dir)?;
 
     {
-        let linked =
-            ryo_html::linked(QuietKit).map_err(|err| format!("ryo_html::linked failed: {err}"))?;
+        let linked = super::contract::provider(QuietKit)
+            .map_err(|err| format!("ryo_html::factory::new failed: {err}"))?;
         paired_allocation_comparison(&linked, &samples)?;
         a_second_files_fill_allocates_no_column(&linked)?;
         a_fill_crosses_once_per_column_and_never_per_row(&linked)?;
@@ -771,8 +771,8 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
 
     let before_lifecycle = dhat::HeapStats::get();
     {
-        let linked =
-            ryo_html::linked(QuietKit).map_err(|err| format!("ryo_html::linked failed: {err}"))?;
+        let linked = super::contract::provider(QuietKit)
+            .map_err(|err| format!("ryo_html::factory::new failed: {err}"))?;
         let walk = linked.walk();
         let answered = non_tree_answered(&linked);
         let mut reader = walk.open();

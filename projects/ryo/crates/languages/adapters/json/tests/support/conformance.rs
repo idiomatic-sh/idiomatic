@@ -562,7 +562,7 @@ fn check_suite_and_corpus(
 /// Runs the complete JSON conformance check suite.
 pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
     let linked = crate::support::contract::FixtureLanguage::linked(QuietKit)
-        .map_err(|err| format!("ryo_json::linked failed: {err}"))?;
+        .map_err(|err| format!("ryo_json::factory::new failed: {err}"))?;
     let fixtures_root = Path::new(manifest_dir).join("tests/fixtures");
     let relations_root = fixtures_root.join("relations");
 

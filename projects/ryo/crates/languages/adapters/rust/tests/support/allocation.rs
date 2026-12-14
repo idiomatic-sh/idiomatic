@@ -700,7 +700,8 @@ const PARSE_MEMORY_MAX_MULTIPLIER: u32 = 60;
 fn check_parse_memory_budget() -> Result<(), String> {
     let source = generated_module(480);
     let kit = QuietKit;
-    let linked = ryo_rust::linked(kit).map_err(|err| format!("ryo_rust::linked failed: {err}"))?;
+    let linked = super::contract::provider(kit)
+        .map_err(|err| format!("ryo_rust::factory::new failed: {err}"))?;
     let report = {
         let _peak_profiler = dhat::Profiler::builder().testing().build();
         ParseMemoryService::new(ryo_language::FileTreeFactory::new(kit), &kit).check_multiplier(
@@ -728,8 +729,8 @@ const SCRATCH_SHRINK_MAX_RETAINED_BYTES: usize = 512 * 1024;
 fn check_scratch_shrink_and_naming() -> Result<(), String> {
     let large_source = generated_module(480);
     let tiny_source = b"pub fn add(a: i32, b: i32) -> i32 { a + b }\n";
-    let linked =
-        ryo_rust::linked(QuietKit).map_err(|err| format!("ryo_rust::linked failed: {err}"))?;
+    let linked = super::contract::provider(QuietKit)
+        .map_err(|err| format!("ryo_rust::factory::new failed: {err}"))?;
     check_naming_routing(
         &linked,
         ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
@@ -770,8 +771,8 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
     // `ra_ap_syntax::SourceFile::parse` lazily spawns a global `ParseNodeDropper` background
     // thread on drop whose 100ms wakeups otherwise race with exact zero-allocation checks.
     {
-        let linked =
-            ryo_rust::linked(QuietKit).map_err(|err| format!("ryo_rust::linked failed: {err}"))?;
+        let linked = super::contract::provider(QuietKit)
+            .map_err(|err| format!("ryo_rust::factory::new failed: {err}"))?;
         a_second_files_fill_allocates_no_column(&linked)?;
         a_fill_crosses_once_per_column_and_never_per_row(&linked)?;
     }
@@ -780,8 +781,8 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
     // exercising, and dropping a full provider + reader + buffers must retain zero live blocks.
     let before_lifecycle = dhat::HeapStats::get();
     {
-        let linked =
-            ryo_rust::linked(QuietKit).map_err(|err| format!("ryo_rust::linked failed: {err}"))?;
+        let linked = super::contract::provider(QuietKit)
+            .map_err(|err| format!("ryo_rust::factory::new failed: {err}"))?;
         let walk = linked.walk();
         let answered = non_tree_answered(&linked);
         let small_source = generated_module(32);
@@ -861,8 +862,8 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
 
     {
         let _paired_profiler = dhat::Profiler::builder().testing().build();
-        let linked =
-            ryo_rust::linked(QuietKit).map_err(|err| format!("ryo_rust::linked failed: {err}"))?;
+        let linked = super::contract::provider(QuietKit)
+            .map_err(|err| format!("ryo_rust::factory::new failed: {err}"))?;
         paired_allocation_comparison(&linked, &samples)?;
     }
     Ok(())

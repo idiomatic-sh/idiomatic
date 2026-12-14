@@ -1,6 +1,5 @@
-//! Numbered walk integration check: verifies `ryo_go::linked` and `ryo_go::register`
-//! both produce a valid numbered walk over Go source and `go.mod` files, with populated vocabulary
-//! and token words.
+//! Checks ordinary and custom registration, then verifies vocabulary and token words
+//! in a numbered walk over Go source and `go.mod` files.
 
 use super::contract::QuietKit;
 use ryo_language::walk::interface::WalkUseCase;
@@ -60,12 +59,13 @@ where
 /// Runs the numbered visit integration check.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let mut registrar = CaptureRegistration;
-    let (reg_name, reg_kinds) = ryo_go::register(
+    let (reg_name, reg_kinds) = ryo_go::factory::new(
         QuietKit,
+        ryo_language::author::concepts::files::factory::new(QuietKit),
         ryo_language::DictionaryFactory::new(QuietKit),
         &mut registrar,
     )
-    .map_err(|err| format!("ryo_go::register failed: {err}"))?;
+    .map_err(|err| format!("ryo_go::factory::new failed: {err}"))?;
     assert_eq!(
         reg_name.as_ref(),
         "go",
@@ -73,8 +73,8 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     );
     assert!(reg_kinds > 0, "registered kind count must be positive");
 
-    let language =
-        ryo_go::linked(QuietKit).map_err(|err| format!("ryo_go::linked failed: {err}"))?;
+    let language = super::contract::provider(QuietKit)
+        .map_err(|err| format!("ryo_go::factory::new failed: {err}"))?;
     let walk = language.walk();
     assert_eq!(
         usize::from(walk.kind_count()),

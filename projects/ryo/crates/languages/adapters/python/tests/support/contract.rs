@@ -3,10 +3,11 @@
 use super::table_fill::ColumnSink;
 use ryo_language::{
     ByteSlice, CellKind, CellWord, Cells as _, CellsService, FileTree, Flag, FrozenDictionary,
-    Integer, Lookup as _, NO_FILE, NO_SPAN, NO_SYMBOL, NameText, Offset, Position, Symbol,
-    SymbolTable as _, SymbolTableService, SymbolText, Symbols, Terms as _, TermsService, TextId,
-    TreeRead as _, UnknownName, Value,
+    Instruments, Integer, LanguageConnection, Lookup as _, NO_FILE, NO_SPAN, NO_SYMBOL, NameText,
+    Offset, Position, Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols,
+    Terms as _, TermsService, TextId, TreeRead as _, UnknownName, Value,
 };
+use ryo_python::settings::parser_settings::value::PythonParserSettings;
 
 /// One-based line and column coordinate matching build-139 `expected.rs` spans.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -605,7 +606,29 @@ pub(crate) fn project_tree_relation(
     rows
 }
 
-ryo_replay::provider_fixture!(ryo_python::linked);
+/// Build the provider with the same instrumentation for files and dictionaries.
+pub(crate) fn provider<I: Instruments>(
+    kit: I,
+) -> Result<LanguageConnection<I>, ryo_language::FixedNamesError> {
+    configured_provider(kit, PythonParserSettings::default())
+}
+
+/// Exercise a selected target through the production parser.
+pub(crate) fn configured_provider<I: Instruments>(
+    kit: I,
+    settings: PythonParserSettings,
+) -> Result<LanguageConnection<I>, ryo_language::FixedNamesError> {
+    let files = ryo_language::author::concepts::files::factory::new(kit.clone());
+    let dictionaries = ryo_language::DictionaryFactory::new(kit.clone());
+    ryo_python::factory::new(
+        kit,
+        (settings, files),
+        dictionaries,
+        &mut ryo_language::OrdinaryRegistration,
+    )
+}
+
+ryo_replay::provider_fixture!(provider);
 
 /// Silent `Instruments` kit shared by integration test binaries.
 #[derive(Clone, Copy, Debug, Default)]

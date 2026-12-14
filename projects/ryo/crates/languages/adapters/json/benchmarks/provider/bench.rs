@@ -37,6 +37,18 @@ impl Instruments for QuietKit {
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
+/// Build the measured provider with quiet instrumentation.
+fn provider() -> Result<LanguageConnection<QuietKit>, ryo_language::FixedNamesError> {
+    let files = ryo_language::author::concepts::files::factory::new(QuietKit);
+    let dictionaries = ryo_language::DictionaryFactory::new(QuietKit);
+    ryo_json::factory::new(
+        QuietKit,
+        files,
+        dictionaries,
+        &mut ryo_language::OrdinaryRegistration,
+    )
+}
+
 /// Reusable columnar sink for benchmark fills.
 #[derive(Debug, Default)]
 struct BenchSink {
@@ -174,10 +186,10 @@ fn read<R>(
 
 /// Fastest elapsed duration of `ROUNDS` reads of `text`.
 fn timed(text: &str) -> std::time::Duration {
-    let linked_result = ryo_json::linked(QuietKit);
+    let linked_result = provider();
     assert!(
         linked_result.is_ok(),
-        "ryo_json::linked failed: {:?}",
+        "ryo_json::factory::new failed: {:?}",
         linked_result.as_ref().err()
     );
     let Ok(linked) = linked_result else {
@@ -226,10 +238,10 @@ fn complexity() {
 #[divan::bench(args = [SIZE, 4 * SIZE])]
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, entries: usize) {
     let text = generated(entries);
-    let linked_result = ryo_json::linked(QuietKit);
+    let linked_result = provider();
     assert!(
         linked_result.is_ok(),
-        "ryo_json::linked failed: {:?}",
+        "ryo_json::factory::new failed: {:?}",
         linked_result.as_ref().err()
     );
     let Ok(linked) = linked_result else {
@@ -330,10 +342,10 @@ const CORPUS_FILES: &[(&str, &str)] = &[
 /// language, asking for every answered catalog relation.
 #[divan::bench]
 fn corpus_every_relation(bencher: divan::Bencher<'_, '_>) {
-    let linked_result = ryo_json::linked(QuietKit);
+    let linked_result = provider();
     assert!(
         linked_result.is_ok(),
-        "ryo_json::linked failed: {:?}",
+        "ryo_json::factory::new failed: {:?}",
         linked_result.as_ref().err()
     );
     let Ok(linked) = linked_result else {

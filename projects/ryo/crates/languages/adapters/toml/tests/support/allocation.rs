@@ -556,8 +556,8 @@ const PARSE_MEMORY_MAX_MULTIPLIER: u32 = 53;
 /// Enforces the uniform syntax-only parse-memory multiplier contract on a ~250 KB TOML lockfile.
 fn check_parse_memory_budget() -> Result<(), String> {
     let source = generated_lockfile(1_050);
-    let linked =
-        ryo_toml::linked(QuietKit).map_err(|err| format!("ryo_toml::linked failed: {err}"))?;
+    let linked = super::contract::provider(QuietKit)
+        .map_err(|err| format!("ryo_toml::factory::new failed: {err}"))?;
     let report = {
         let _peak_profiler = dhat::Profiler::builder().testing().build();
         check_parse_memory_multiplier(
@@ -586,8 +586,8 @@ const SCRATCH_SHRINK_MAX_RETAINED_BYTES: usize = 512 * 1024;
 fn check_scratch_shrink_and_naming() -> Result<(), String> {
     let large_source = generated_lockfile(1_050);
     let tiny_source = b"[package]\nname = \"ryo\"\nversion = \"0.1.0\"\n";
-    let linked =
-        ryo_toml::linked(QuietKit).map_err(|err| format!("ryo_toml::linked failed: {err}"))?;
+    let linked = super::contract::provider(QuietKit)
+        .map_err(|err| format!("ryo_toml::factory::new failed: {err}"))?;
     check_naming_routing(
         &linked,
         ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
@@ -628,16 +628,16 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
     let fixtures_dir = Path::new(manifest_dir).join("tests/fixtures/allocation");
     let samples = allocation_samples(&fixtures_dir)?;
     {
-        let linked =
-            ryo_toml::linked(QuietKit).map_err(|err| format!("ryo_toml::linked failed: {err}"))?;
+        let linked = super::contract::provider(QuietKit)
+            .map_err(|err| format!("ryo_toml::factory::new failed: {err}"))?;
         a_second_files_fill_allocates_no_column(&linked)?;
         a_fill_crosses_once_per_column_and_never_per_row(&linked)?;
     }
 
     let before_lifecycle = dhat::HeapStats::get();
     {
-        let linked =
-            ryo_toml::linked(QuietKit).map_err(|err| format!("ryo_toml::linked failed: {err}"))?;
+        let linked = super::contract::provider(QuietKit)
+            .map_err(|err| format!("ryo_toml::factory::new failed: {err}"))?;
         let walk = linked.walk();
         let answered = non_tree_answered(&linked);
         let small_source = generated_lockfile(32);
@@ -717,8 +717,8 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
             .saturating_sub(before_lifecycle.curr_bytes)
     );
 
-    let linked =
-        ryo_toml::linked(QuietKit).map_err(|err| format!("ryo_toml::linked failed: {err}"))?;
+    let linked = super::contract::provider(QuietKit)
+        .map_err(|err| format!("ryo_toml::factory::new failed: {err}"))?;
     paired_allocation_comparison(&linked, &samples)?;
     drop(profiler);
     check_parse_memory_budget()?;

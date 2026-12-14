@@ -7,8 +7,7 @@
 //!   `ModuleIdentity`, `PackageDependency`, `ProjectNamespaceMembership`, `SourceDependency`,
 //!   `WorkspaceMember`) are decoded and verified against `tests/fixtures/manifests/{workspace,invalid-project}`
 //!   plus a two-root `ProjectNamespaceMembership` fixture preserving membership across roots.
-//! - `linked_with_settings` / `register` / `register_with_settings` accept every `PythonTargetVersion`
-//!   and tie `Latest` to Ruff's resolved version (`python-target=3.15`).
+//! - The factory accepts every `PythonTargetVersion` and ties `Latest` to Ruff's resolved version (`python-target=3.15`).
 
 use super::contract::{
     Cell, TreeRelation, TreeView, decode_columns, dfs_order_map, project_tree_relation, remap_nodes,
@@ -1069,8 +1068,7 @@ fn check_manifest_fixtures(
     check_invalid_manifest_fixture(language, fixtures);
 }
 
-/// Verifies public entrypoints (`linked`, `linked_with_settings`, `register`, `register_with_settings`)
-/// and target version configuration identity.
+/// Checks registration and the configuration identity of each target version.
 fn check_public_api_and_settings() {
     let default_lang = crate::support::contract::FixtureLanguage::linked(QuietKit);
     assert!(
@@ -1106,10 +1104,10 @@ fn check_public_api_and_settings() {
     ];
     for (version, expected_identity) in versions {
         let settings = PythonParserSettings::new(version);
-        let configured = ryo_python::linked_with_settings(settings, QuietKit);
+        let configured = super::contract::configured_provider(QuietKit, settings);
         assert!(
             configured.is_ok(),
-            "linked_with_settings({version:?}) failed: {:?}",
+            "factory failed for {version:?}: {:?}",
             configured.err()
         );
         if let Ok(configured) = configured {
@@ -1122,21 +1120,28 @@ fn check_public_api_and_settings() {
     }
 
     let mut registrar = CapturingRegistrar::default();
-    let reg1 = ryo_python::register(
+    let reg1 = ryo_python::factory::new(
         QuietKit,
+        (
+            PythonParserSettings::default(),
+            ryo_language::author::concepts::files::factory::new(QuietKit),
+        ),
         ryo_language::DictionaryFactory::new(QuietKit),
         &mut registrar,
     );
     assert!(reg1.is_ok(), "register failed: {:?}", reg1.err());
-    let reg2 = ryo_python::register_with_settings(
-        PythonParserSettings::new(PythonTargetVersion::Py312),
+    let reg2 = ryo_python::factory::new(
         QuietKit,
+        (
+            PythonParserSettings::new(PythonTargetVersion::Py312),
+            ryo_language::author::concepts::files::factory::new(QuietKit),
+        ),
         ryo_language::DictionaryFactory::new(QuietKit),
         &mut registrar,
     );
     assert!(
         reg2.is_ok(),
-        "register_with_settings failed: {:?}",
+        "registration with Python 3.12 failed: {:?}",
         reg2.err()
     );
     if let (Ok(reg1), Ok(reg2)) = (reg1, reg2) {

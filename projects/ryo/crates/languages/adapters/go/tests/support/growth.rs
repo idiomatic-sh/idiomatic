@@ -139,7 +139,8 @@ fn assert_linear_band(
 /// Verifies row and element counts scale linearly between N and 4N generated Go modules and
 /// `go.mod` manifests, with every non-error catalog relation producing positive rows.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
-    let linked = ryo_go::linked(QuietKit).map_err(|err| format!("ryo_go::linked failed: {err}"))?;
+    let linked = super::contract::provider(QuietKit)
+        .map_err(|err| format!("ryo_go::factory::new failed: {err}"))?;
     let walk = linked.walk();
     let go_relations: Vec<Relation> = CatalogService
         .all()

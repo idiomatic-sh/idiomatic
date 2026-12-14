@@ -1,4 +1,4 @@
-//! Instrumentation points integration test: verifies `ryo_css::linked(log)` enters and leaves
+//! Verifies that the instrumented provider enters and leaves
 //! every CSS point (`css.walk.syntax`, `css.walk.finished`) in strict LIFO pairs.
 
 use ryo_language::{
@@ -102,8 +102,8 @@ fn assert_lifo_and_points_paired(events: &[Event], min_expected: usize) {
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     check_writer_rounds()?;
     let log = PointLog::default();
-    let linked =
-        ryo_css::linked(log.clone()).map_err(|err| format!("ryo_css::linked failed: {err}"))?;
+    let linked = super::contract::provider(log.clone())
+        .map_err(|err| format!("ryo_css::factory::new failed: {err}"))?;
 
     let mut reader = linked.walk().open();
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
@@ -205,7 +205,8 @@ fn check_writer_rounds() -> Result<(), String> {
     ];
     for (source, expected) in cases {
         let log = PointLog::default();
-        let linked = ryo_css::linked(log.clone()).map_err(|err| format!("writer link: {err}"))?;
+        let linked =
+            super::contract::provider(log.clone()).map_err(|err| format!("writer link: {err}"))?;
         let request = VisitRequest {
             request: WalkRequest {
                 path: SourcePath::from("text.css"),

@@ -1,4 +1,4 @@
-//! Instrumentation points integration test: verifies `ryo_json::linked(log)` enters and leaves
+//! Verifies that the instrumented provider enters and leaves
 //! every `JsonPoint` variant (`WalkSyntax`, `WalkFinished`) in strict LIFO pairs, including on
 //! declined paths.
 
@@ -100,8 +100,8 @@ fn assert_all_points_lifo_balanced(events: &[Event]) {
 /// Runs the `JsonPoint` instrumentation check across valid, JSONC, syntax-error, and declined walks.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let log = PointLog::default();
-    let linked =
-        ryo_json::linked(log.clone()).map_err(|err| format!("ryo_json::linked failed: {err}"))?;
+    let linked = super::contract::provider(log.clone())
+        .map_err(|err| format!("ryo_json::factory::new failed: {err}"))?;
     let mut reader = linked.walk().open();
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
     let mut symbols = Symbols::default();

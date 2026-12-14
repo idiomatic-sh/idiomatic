@@ -1,5 +1,5 @@
 //! TypeScript provider workloads and linear-growth check: generated TypeScript source walked
-//! through `ryo_typescript::linked`, exercising every answered catalog relation and checking N vs
+//! through `ryo_typescript::factory::new`, exercising every answered catalog relation and checking N vs
 //! 4N time scaling, plus the pinned corpus replay bench.
 
 use ryo_language::{
@@ -36,6 +36,18 @@ impl Instruments for QuietKit {
     fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
 
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
+}
+
+/// Build the measured provider with quiet instrumentation.
+fn provider() -> Result<LanguageConnection<QuietKit>, ryo_language::FixedNamesError> {
+    let files = ryo_language::author::concepts::files::factory::new(QuietKit);
+    let dictionaries = ryo_language::DictionaryFactory::new(QuietKit);
+    ryo_typescript::factory::new(
+        QuietKit,
+        files,
+        dictionaries,
+        &mut ryo_language::OrdinaryRegistration,
+    )
 }
 
 /// Column sink recycling buffers across fills and counting total rows written.
@@ -212,7 +224,7 @@ fn timed(
 
 /// Asserts that 4x input scales within `GROWTH_LIMIT` when invoked under `--bench`.
 fn complexity() {
-    let linked = ryo_typescript::linked(QuietKit);
+    let linked = provider();
     assert!(
         linked.is_ok(),
         "typescript language should link cleanly: {:?}",
@@ -246,7 +258,7 @@ fn main() {
 #[divan::bench(args = [SIZE, 4 * SIZE])]
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, functions: usize) {
     let text = generated(functions);
-    let linked = ryo_typescript::linked(QuietKit);
+    let linked = provider();
     assert!(
         linked.is_ok(),
         "typescript language should link cleanly: {:?}",
@@ -305,7 +317,7 @@ fn pinned_corpus_every_relation(bencher: divan::Bencher<'_, '_>) {
         };
         loaded.push((*name, text));
     }
-    let linked = ryo_typescript::linked(QuietKit);
+    let linked = provider();
     assert!(
         linked.is_ok(),
         "typescript language should link cleanly: {:?}",

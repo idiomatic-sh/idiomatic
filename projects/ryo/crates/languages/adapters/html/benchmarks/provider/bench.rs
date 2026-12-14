@@ -35,6 +35,18 @@ impl Instruments for QuietKit {
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
+/// Build the measured provider with quiet instrumentation.
+fn provider() -> Result<LanguageConnection<QuietKit>, ryo_language::FixedNamesError> {
+    let files = ryo_language::author::concepts::files::factory::new(QuietKit);
+    let dictionaries = ryo_language::DictionaryFactory::new(QuietKit);
+    ryo_html::factory::new(
+        QuietKit,
+        files,
+        dictionaries,
+        &mut ryo_language::OrdinaryRegistration,
+    )
+}
+
 /// Reusable columnar sink for benchmark fills.
 #[derive(Debug, Default)]
 struct BenchSink {
@@ -172,10 +184,10 @@ fn read<R>(
 
 /// Measures the fastest of `ROUNDS` reads of `text`.
 fn timed(text: &str) -> std::time::Duration {
-    let linked_result = ryo_html::linked(QuietKit);
+    let linked_result = provider();
     assert!(
         linked_result.is_ok(),
-        "ryo_html::linked failed: {:?}",
+        "ryo_html::factory::new failed: {:?}",
         linked_result.as_ref().err()
     );
     let Ok(linked) = linked_result else {
@@ -224,10 +236,10 @@ fn complexity() {
 #[divan::bench(args = [SIZE, 4 * SIZE])]
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, sections: usize) {
     let text = generated(sections);
-    let linked_result = ryo_html::linked(QuietKit);
+    let linked_result = provider();
     assert!(
         linked_result.is_ok(),
-        "ryo_html::linked failed: {:?}",
+        "ryo_html::factory::new failed: {:?}",
         linked_result.as_ref().err()
     );
     let Ok(linked) = linked_result else {
@@ -270,10 +282,10 @@ const CORPUS_FILES: &[(&str, &str)] = &[(
 /// asking for every answered catalog relation.
 #[divan::bench]
 fn corpus_every_relation(bencher: divan::Bencher<'_, '_>) {
-    let linked_result = ryo_html::linked(QuietKit);
+    let linked_result = provider();
     assert!(
         linked_result.is_ok(),
-        "ryo_html::linked failed: {:?}",
+        "ryo_html::factory::new failed: {:?}",
         linked_result.as_ref().err()
     );
     let Ok(linked) = linked_result else {

@@ -1,4 +1,4 @@
-//! Instrumentation points integration test: verifies `ryo_rust::linked(log)` enters and leaves
+//! Verifies that the instrumented provider enters and leaves
 //! every `RustPoint` variant (`WalkSyntax`, `WalkTree`, `WalkFinished`, `ProjectSpread`) in pairs.
 
 use super::tables_fake::Collect;
@@ -164,8 +164,8 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     check_relation_writers()?;
     check_line_index_lifetime()?;
     let log = PointLog::default();
-    let linked =
-        ryo_rust::linked(log.clone()).map_err(|err| format!("ryo_rust::linked failed: {err}"))?;
+    let linked = super::contract::provider(log.clone())
+        .map_err(|err| format!("ryo_rust::factory::new failed: {err}"))?;
 
     let mut reader = linked.walk().open();
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
@@ -316,7 +316,8 @@ fn check_writer_cases<const N: usize, const M: usize>(
         "ryo_language::author::concepts::notes::service::NoteAssignmentService.set_note";
     for (source, counts, builds) in cases {
         let log = PointLog::default();
-        let linked = ryo_rust::linked(log.clone()).map_err(|err| format!("writer link: {err}"))?;
+        let linked =
+            super::contract::provider(log.clone()).map_err(|err| format!("writer link: {err}"))?;
         let request = VisitRequest {
             request: WalkRequest {
                 path: SourcePath::from("src/lib.rs"),
@@ -548,7 +549,8 @@ fn check_line_index_lifetime() -> Result<(), String> {
     const INDEX: &str = "ryo_rust::domain::model::service::RustLineIndex.line_starts";
     const ITEM: &str = "ryo_rust::inbound::use_cases::walk::readers::source_location::composition::SourceLocationItem.fill";
     let log = PointLog::default();
-    let linked = ryo_rust::linked(log.clone()).map_err(|err| format!("line reader link: {err}"))?;
+    let linked =
+        super::contract::provider(log.clone()).map_err(|err| format!("line reader link: {err}"))?;
     let mut reader = linked.walk().open();
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
     let mut symbols = Symbols::default();
@@ -688,8 +690,8 @@ fn check_project_selection(request: ProjectRequest<'_>) -> Result<(), String> {
         ),
     ] {
         let log = PointLog::default();
-        let linked =
-            ryo_rust::linked(log.clone()).map_err(|err| format!("project selector: {err}"))?;
+        let linked = super::contract::provider(log.clone())
+            .map_err(|err| format!("project selector: {err}"))?;
         let req = ProjectRequest {
             manifests,
             wanted,
@@ -750,7 +752,7 @@ fn check_manifest_roles() -> Result<(), String> {
     const FILES: &str =
         "ryo_language::author::concepts::files::service::FilesService.primary_role_from_manifests";
     let log = PointLog::default();
-    let linked = ryo_rust::linked(log.clone()).map_err(|err| err.to_string())?;
+    let linked = super::contract::provider(log.clone()).map_err(|err| err.to_string())?;
     for (path, expected) in [
         ("app/Cargo.toml", PrimaryFileRole::Configuration),
         ("src/main.rs", PrimaryFileRole::Source),
@@ -781,7 +783,7 @@ fn check_field_names() -> Result<(), String> {
     const KINDS: &str = "ryo_rust::domain::syntax::service::kind_names";
     const FIELDS: &str = "ryo_rust::domain::labels::service::OrderedLabels.names";
     let log = PointLog::default();
-    let linked = ryo_rust::linked(log.clone()).map_err(|err| err.to_string())?;
+    let linked = super::contract::provider(log.clone()).map_err(|err| err.to_string())?;
     for _ in 0_usize..2 {
         let offset = log.snapshot()?.len();
         let names = linked.walk().vocabulary().fields;

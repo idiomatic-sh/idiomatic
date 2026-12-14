@@ -1,5 +1,5 @@
 //! Python provider workloads and linear-growth check: generated Python source walked through
-//! `ryo_python::linked`, exercising every answered catalog relation (whole and keyed fills) and
+//! `ryo_python::factory::new`, exercising every answered catalog relation (whole and keyed fills) and
 //! checking N vs 4N time scaling, plus the pinned allocation corpus replay bench.
 
 use ryo_language::{
@@ -8,6 +8,7 @@ use ryo_language::{
     MeasurementCount, NoteRequest, NumberedReader, OutcomeName, PointName, Relation, SourcePath,
     Symbols, TableFill, VisitRequest, WalkRequest, WordRequest,
 };
+use ryo_python::settings::parser_settings::value::PythonParserSettings;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -36,6 +37,19 @@ impl Instruments for QuietKit {
     fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
 
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
+}
+
+/// Build the measured provider with quiet instrumentation.
+fn provider() -> Result<LanguageConnection<QuietKit>, ryo_language::FixedNamesError> {
+    let settings = PythonParserSettings::default();
+    let files = ryo_language::author::concepts::files::factory::new(QuietKit);
+    let dictionaries = ryo_language::DictionaryFactory::new(QuietKit);
+    ryo_python::factory::new(
+        QuietKit,
+        (settings, files),
+        dictionaries,
+        &mut ryo_language::OrdinaryRegistration,
+    )
 }
 
 /// Column sink recycling buffers across fills and counting total rows written.
@@ -231,7 +245,7 @@ fn timed(
 
 /// Checks that 4x larger input does not exceed `GROWTH_LIMIT` times the smaller input's wall time.
 fn complexity() {
-    let linked = ryo_python::linked(QuietKit);
+    let linked = provider();
     assert!(
         linked.is_ok(),
         "python language should link cleanly: {:?}",
@@ -255,7 +269,7 @@ fn complexity() {
 #[divan::bench(args = [SIZE, 4 * SIZE])]
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, functions: usize) {
     let text = generated(functions);
-    let linked = ryo_python::linked(QuietKit);
+    let linked = provider();
     assert!(
         linked.is_ok(),
         "python language should link cleanly: {:?}",
@@ -277,7 +291,7 @@ fn generated_every_relation(bencher: divan::Bencher<'_, '_>, functions: usize) {
 #[divan::bench(args = [2_000_usize, 8_000_usize])]
 fn fillers_whole_and_by_key(bencher: divan::Bencher<'_, '_>, functions: usize) {
     let text = generated(functions);
-    let linked = ryo_python::linked(QuietKit);
+    let linked = provider();
     assert!(
         linked.is_ok(),
         "python language should link cleanly: {:?}",
@@ -375,7 +389,7 @@ fn pinned_allocation_corpus(bencher: divan::Bencher<'_, '_>) {
     let Ok(text) = text else {
         return;
     };
-    let linked = ryo_python::linked(QuietKit);
+    let linked = provider();
     assert!(
         linked.is_ok(),
         "python language should link cleanly: {:?}",

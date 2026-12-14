@@ -719,8 +719,8 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
         empty_digest, refused_digest,
         "Refused digest must be distinct from empty Answered digest"
     );
-    let linked =
-        ryo_json::linked(QuietKit).map_err(|err| format!("ryo_json::linked failed: {err}"))?;
+    let linked = super::contract::provider(QuietKit)
+        .map_err(|err| format!("ryo_json::factory::new failed: {err}"))?;
     let root = Path::new(manifest_dir);
     let fixtures_root = root.join("tests/fixtures");
     let frozen_root = root.join("tests/frozen");

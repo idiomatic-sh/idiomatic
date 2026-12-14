@@ -91,8 +91,8 @@ fn walk_all_rows(
 /// Verifies row and element counts scale linearly between N and 4N generated documents, with every
 /// non-error catalog relation producing positive rows.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
-    let linked = ryo_markdown::linked(QuietKit)
-        .map_err(|err| format!("ryo_markdown::linked failed: {err}"))?;
+    let linked = super::contract::provider(QuietKit)
+        .map_err(|err| format!("ryo_markdown::factory::new failed: {err}"))?;
     let small_src = generated_document(32);
     let large_src = generated_document(128);
     let (small_elems, small_by_rel) = walk_all_rows(&linked, &small_src)?;

@@ -1,5 +1,5 @@
-//! Numbered walk integration check: verifies `ryo_markdown::linked` and `ryo_markdown::register`
-//! both produce a valid numbered walk over a Markdown file, with populated vocabulary and token words.
+//! Checks ordinary and custom registration, then verifies vocabulary and token words
+//! in a numbered walk over a Markdown file.
 
 use super::contract::QuietKit;
 use ryo_language::walk::interface::WalkUseCase;
@@ -59,12 +59,13 @@ where
 /// Runs the numbered visit integration check.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let mut registrar = CaptureRegistration;
-    let (reg_name, reg_kinds) = ryo_markdown::register(
+    let (reg_name, reg_kinds) = ryo_markdown::factory::new(
         QuietKit,
+        ryo_language::author::concepts::files::factory::new(QuietKit),
         ryo_language::DictionaryFactory::new(QuietKit),
         &mut registrar,
     )
-    .map_err(|err| format!("ryo_markdown::register failed: {err}"))?;
+    .map_err(|err| format!("ryo_markdown::factory::new failed: {err}"))?;
     assert_eq!(
         reg_name.as_ref(),
         "markdown",
@@ -75,8 +76,8 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
         "registered markdown kind count must be 43 (25 nodes + 4 tokens + 14 extras)"
     );
 
-    let language = ryo_markdown::linked(QuietKit)
-        .map_err(|err| format!("ryo_markdown::linked failed: {err}"))?;
+    let language = super::contract::provider(QuietKit)
+        .map_err(|err| format!("ryo_markdown::factory::new failed: {err}"))?;
     let walk = language.walk();
     assert_eq!(
         usize::from(walk.kind_count()),

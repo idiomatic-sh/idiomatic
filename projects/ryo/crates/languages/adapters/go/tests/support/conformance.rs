@@ -890,7 +890,7 @@ fn check_corpus_suite_and_spelled(
 /// Runs the complete Go conformance suite.
 pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
     let linked = crate::support::contract::FixtureLanguage::linked(QuietKit)
-        .map_err(|err| format!("ryo_go::linked failed: {err}"))?;
+        .map_err(|err| format!("ryo_go::factory::new failed: {err}"))?;
     let fixtures_root = Path::new(manifest_dir).join("tests/fixtures");
     let mut seen_spelled = BTreeSet::new();
     check_catalog_coverage(&linked);

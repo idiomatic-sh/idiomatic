@@ -700,8 +700,8 @@ fn check_frozen_metadata(
 
 /// Runs the frozen routes verification suite.
 pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
-    let linked =
-        ryo_html::linked(QuietKit).map_err(|err| format!("ryo_html::linked failed: {err}"))?;
+    let linked = super::contract::provider(QuietKit)
+        .map_err(|err| format!("ryo_html::factory::new failed: {err}"))?;
     let fixtures_root = Path::new(manifest_dir).join("tests/fixtures");
     let frozen_root = Path::new(manifest_dir).join("tests/frozen");
     check_frozen_samples(&linked, &fixtures_root, &frozen_root)?;

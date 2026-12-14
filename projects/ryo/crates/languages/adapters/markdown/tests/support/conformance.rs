@@ -476,7 +476,7 @@ fn walk_pinned_files(
 /// Runs the full Markdown conformance suite.
 pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
     let linked = crate::support::contract::FixtureLanguage::linked(QuietKit)
-        .map_err(|err| format!("ryo_markdown::linked failed: {err}"))?;
+        .map_err(|err| format!("ryo_markdown::factory::new failed: {err}"))?;
     let fixtures_root = Path::new(manifest_dir).join("tests/fixtures");
     check_catalog_coverage(&linked);
 

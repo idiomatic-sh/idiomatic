@@ -526,7 +526,7 @@ fn walk_directory(
 /// Runs the full CSS conformance suite.
 pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
     let linked = crate::support::contract::FixtureLanguage::linked(QuietKit)
-        .map_err(|err| format!("ryo_css::linked failed: {err}"))?;
+        .map_err(|err| format!("ryo_css::factory::new failed: {err}"))?;
     let fixtures_root = Path::new(manifest_dir).join("tests/fixtures");
     let fixtures = catalog_fixtures();
     let covered: Vec<Relation> = fixtures.iter().map(|entry| entry.relation).collect();

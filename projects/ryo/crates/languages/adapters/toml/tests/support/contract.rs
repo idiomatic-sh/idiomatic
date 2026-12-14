@@ -478,4 +478,18 @@ pub(crate) fn verify_spelled_kind_coverage(
     Ok(())
 }
 
-ryo_replay::provider_fixture!(ryo_toml::linked);
+/// Build the provider with the same instrumentation for files and dictionaries.
+pub(crate) fn provider<I: Instruments>(
+    kit: I,
+) -> Result<LanguageConnection<I>, ryo_language::FixedNamesError> {
+    let files = ryo_language::author::concepts::files::factory::new(kit.clone());
+    let dictionaries = ryo_language::DictionaryFactory::new(kit.clone());
+    ryo_toml::factory::new(
+        kit,
+        files,
+        dictionaries,
+        &mut ryo_language::OrdinaryRegistration,
+    )
+}
+
+ryo_replay::provider_fixture!(provider);

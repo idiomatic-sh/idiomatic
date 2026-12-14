@@ -23,7 +23,7 @@ impl Instruments for QuietKit {
 
 /// Verifies a Python file is lent through a numbered visit.
 pub(crate) fn run() {
-    let language = ryo_python::linked(QuietKit);
+    let language = super::contract::provider(QuietKit);
     assert!(
         language.is_ok(),
         "python language should link cleanly: {:?}",
