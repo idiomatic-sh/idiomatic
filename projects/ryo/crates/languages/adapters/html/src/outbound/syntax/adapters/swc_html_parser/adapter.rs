@@ -21,9 +21,9 @@ use crate::domain::{
     },
     tokens::types::Token,
 };
-use crate::outbound::syntax::{interface::SyntaxOutboundPort, types::SyntaxSource};
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
 use ryo_language::{
-    ByteSlice, ByteSpan, FileTreeWriter, NO_SPAN, NameText, Offset, SourcePath, Trees, WalkError,
+    ByteSpan, FileTreeWriter, NO_SPAN, NameText, Offset, Trees, WalkError, WalkRequest,
     WrittenTarget,
 };
 use std::collections::HashSet;
@@ -337,11 +337,58 @@ fn child(out: &mut impl Output, value: &Child, at: &Targeting<'_>, url_scratch: 
     }
 }
 
-impl<I: ryo_language::Instruments, T: Trees> SyntaxSwcHtmlParserAdapter<I, T> {
-    /// Reads `text` as the library does and writes what it finds through `out`: the tree, what the library said of the file, and the
-    /// tokens its tokenizer delivered.
-    fn reading(&self, out: &mut impl Output, text: SyntaxSource<'_>, at: SourcePath<'_>) {
-        let source = <&str>::from(self.source.readable_text(ByteSlice::from(text.0)).0);
+impl<I: ryo_language::Instruments, T: Trees + Send + Sync + 'static> SyntaxOutboundPort<I>
+    for SyntaxSwcHtmlParserAdapter<I, T>
+{
+    type Scratch = ();
+    type Reader<'a, 'tree: 'a> = SyntaxSwcHtmlParserReader<'a, 'tree, I, T>;
+}
+
+/// The worker and its destination for one HTML file. SWC keeps no buffers across visits.
+pub(super) struct SyntaxSwcHtmlParserReader<'a, 'tree, I, T> {
+    /// The source, base URL and lexical readers configured at the edge.
+    worker: &'a SyntaxSwcHtmlParserAdapter<I, T>,
+    /// The numbered file tree for this visit.
+    writer: Numbered<'a, 'tree, I>,
+}
+
+impl<'a, 'tree, I, T>
+    From<(
+        &'a SyntaxSwcHtmlParserAdapter<I, T>,
+        &'a mut FileTreeWriter<'tree, I>,
+        &'a mut (),
+    )> for SyntaxSwcHtmlParserReader<'a, 'tree, I, T>
+{
+    fn from(
+        (worker, writer, ()): (
+            &'a SyntaxSwcHtmlParserAdapter<I, T>,
+            &'a mut FileTreeWriter<'tree, I>,
+            &'a mut (),
+        ),
+    ) -> Self {
+        Self {
+            worker,
+            writer: Numbered(writer),
+        }
+    }
+}
+
+impl<I: ryo_language::Instruments, T: Trees> SyntaxReadServicePort
+    for SyntaxSwcHtmlParserReader<'_, '_, I, T>
+{
+    fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
+        let worker = self.worker;
+        let mark = worker
+            .writer
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(SyntaxSwcHtmlParserAdapter.read)
+            )));
+        let out = &mut self.writer;
+        let text: &[u8] = request.source.into();
+        let source = <&str>::from(worker.source.readable_text(request.source).0);
         let readable = source.len();
         let lexer = Lexer::new(StringInput::new(
             source,
@@ -373,7 +420,9 @@ impl<I: ryo_language::Instruments, T: Trees> SyntaxSwcHtmlParserAdapter<I, T> {
                         value: NameText::from(document.mode.as_str()),
                     }],
                 );
-                let targeting = self.bases.based(at, base_href(&document.children));
+                let targeting = worker
+                    .bases
+                    .based(request.path, base_href(&document.children));
                 let mut url_scratch = UrlBuffer::default();
                 for item in &document.children {
                     child(out, item, &targeting, &mut url_scratch);
@@ -399,42 +448,23 @@ impl<I: ryo_language::Instruments, T: Trees> SyntaxSwcHtmlParserAdapter<I, T> {
                 location.end,
             );
         }
-        self.writer
+        worker
+            .writer
             .lexical(out, &tokens, offset(SourceLength(readable)));
-        if readable < text.0.len() {
+        if readable < text.len() {
             out.token(
                 Kind::Extra(Extra::Error),
                 offset(SourceLength(readable)),
-                offset(SourceLength(text.0.len())),
+                offset(SourceLength(text.len())),
             );
             out.diagnose(
                 NameText::from(NOT_UTF8),
                 offset(SourceLength(readable)),
-                offset(SourceLength(text.0.len())),
+                offset(SourceLength(text.len())),
             );
         }
-        out.leave(offset(SourceLength(text.0.len())));
-    }
-}
-impl<I: ryo_language::Instruments, T: Trees + Send + Sync> SyntaxOutboundPort
-    for SyntaxSwcHtmlParserAdapter<I, T>
-{
-    fn read(
-        &self,
-        text: SyntaxSource<'_>,
-        at: SourcePath<'_>,
-        builder: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
-    ) -> Result<(), WalkError> {
-        let mark = self
-            .writer
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(SyntaxSwcHtmlParserAdapter.read)
-            )));
-        self.reading(&mut Numbered(builder), text, at);
-        self.writer.instruments.leave(mark, &[]);
+        out.leave(offset(SourceLength(text.len())));
+        worker.writer.instruments.leave(mark, &[]);
         Ok(())
     }
 }

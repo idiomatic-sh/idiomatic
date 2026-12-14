@@ -10,8 +10,7 @@ use crate::domain::file_view::{
 use crate::domain::syntax::types::{Kind, Property};
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::syntax;
-use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
-use crate::outbound::syntax::types::SyntaxSource;
+use crate::outbound::syntax::fixtures::contract::read;
 use ryo_language::{
     ByteSlice, Count, FieldRequest, FileId, FrozenDictionary, Lookup as _, Missing, ReportText,
     Rows, SourcePath, Symbol, TextId, WalkRequest,
@@ -63,9 +62,7 @@ fn check(service: &impl WalkedValuesServicePort<QuietKit>, probe: &ViewProbe) {
         source: ByteSlice::from(source),
         fields: FieldRequest::Wanted,
     };
-    syntax()
-        .read(SyntaxSource(source), request.path, &mut writer)
-        .expect("HTML syntax");
+    read(&syntax(), &mut writer, &request).expect("HTML syntax");
     let mut scratch = HtmlScratch::default();
     let view = file_view::factory::new(QuietKit, |file, at| {
         ryo_language::Cells::node_id(&ryo_language::CellsService, file, at)
@@ -159,9 +156,7 @@ fn direct_readers_use_the_injected_view() {
     };
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut writer = ryo_language::writer(&mut tree, Count::from(32_usize));
-    syntax()
-        .read(SyntaxSource(source), request.path, &mut writer)
-        .expect("HTML syntax");
+    read(&syntax(), &mut writer, &request).expect("HTML syntax");
     let mut scratch = HtmlScratch::default();
     let probe = ViewProbe::default();
     let marker = NodeId::from(901_u64);

@@ -11,10 +11,9 @@ use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::syntax::service::{field_name, fields, kind_names, kind_of};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use crate::outbound::syntax::types::SyntaxSource;
 use crate::types::HtmlPoint;
 use ryo_language::walk::interface::LanguageServicePort;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkScratch, WalkUseCase};
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, FieldNames, FileCompleteness, Fill,
@@ -89,7 +88,7 @@ where
     R: FillsServicePort<I>,
     F: FileViewServicePort<I> + Send + Sync + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxOutboundPort + 'static,
+    S: SyntaxOutboundPort<I, Scratch = ()>,
     I: Instruments,
 {
     type Scratch = HtmlScratch;
@@ -263,7 +262,7 @@ where
     R: FillsServicePort<I>,
     F: FileViewServicePort<I> + Send + Sync + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxOutboundPort + 'static,
+    S: SyntaxOutboundPort<I, Scratch = ()>,
     I: Instruments,
     V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, R, F>>>,
 {
@@ -271,16 +270,13 @@ where
         let provider = self.provider;
         let tree = &mut *self.tree;
         let scratch = &mut *self.scratch;
-        let bytes = <&[u8]>::from(request.source);
         {
             let start = provider
                 .ports
                 .instruments
                 .enter(PointName::from(HtmlPoint::WalkSyntax));
-            let syntax_result = provider
-                .ports
-                .syntax
-                .read(SyntaxSource(bytes), request.path, tree);
+            let syntax_result =
+                S::Reader::from((&provider.ports.syntax, tree, &mut ())).read(&request);
             provider.ports.instruments.leave(start, &[]);
             syntax_result?;
         }
@@ -338,7 +334,7 @@ macro_rules! absent {
 impl<S, I, L, R, F> Fillers for WalkProviderService<WalkPorts<S, I, L, R, F>>
 where
     I: Instruments,
-    S: SyntaxOutboundPort + 'static,
+    S: SyntaxOutboundPort<I, Scratch = ()>,
     L: LanguageServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
     F: FileViewServicePort<I> + Send + Sync + 'static,

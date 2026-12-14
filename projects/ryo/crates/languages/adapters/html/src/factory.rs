@@ -6,6 +6,20 @@ use crate::domain::file_view::types::HtmlScratch;
 use crate::inbound::use_cases::walk::{self, readers::fills};
 use ryo_language::Instruments;
 
+/// Bind the parser and its source and base URL readers to the worker's instruments.
+pub(crate) fn build_syntax<I>(
+    instruments: I,
+) -> impl ryo_language::walk::interface::SyntaxOutboundPort<I, Scratch = ()>
+where
+    I: Instruments,
+{
+    crate::outbound::syntax::adapters::swc_html_parser::factory::new(
+        instruments.clone(),
+        BasesService.reader(instruments.clone()),
+        ryo_language::SourceTextService::owned(instruments),
+    )
+}
+
 /// Bind the selected inputs once and construct a walk for each reader.
 fn build_walk<I, L>(
     instruments: I,
@@ -58,11 +72,7 @@ where
     });
     let readers = build_readers(instruments.clone(), views.clone());
     let fills = fills::factory::new(instruments.clone(), readers);
-    let syntax = crate::outbound::syntax::adapters::swc_html_parser::factory::new(
-        instruments.clone(),
-        BasesService.reader(instruments.clone()),
-        ryo_language::SourceTextService::owned(instruments.clone()),
-    );
+    let syntax = build_syntax(instruments.clone());
     walk::factory::new(instruments, syntax, language, views, fills)
 }
 

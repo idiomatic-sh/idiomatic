@@ -3,8 +3,7 @@
 
 use crate::domain::file_view::types::HtmlScratch;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use crate::outbound::syntax::types::SyntaxSource;
+use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
     AbsenceCause, ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FactSource as _,
@@ -48,13 +47,22 @@ impl Instruments for CountingKit {
 /// Syntax port double that always fails with `WalkError::Library`.
 pub(crate) struct FailingSyntax;
 
-impl SyntaxOutboundPort for FailingSyntax {
-    fn read(
-        &self,
-        _text: SyntaxSource<'_>,
-        _at: SourcePath<'_>,
-        _builder: &mut FileTreeWriter<'_, impl Instruments>,
-    ) -> Result<(), WalkError> {
+impl<I: Instruments> SyntaxOutboundPort<I> for FailingSyntax {
+    type Scratch = ();
+    type Reader<'a, 'tree: 'a> = FailingReader;
+}
+
+/// Simulates a library failure before any tree events can be written.
+pub(crate) struct FailingReader;
+
+impl<I> From<(&FailingSyntax, &mut FileTreeWriter<'_, I>, &mut ())> for FailingReader {
+    fn from(_: (&FailingSyntax, &mut FileTreeWriter<'_, I>, &mut ())) -> Self {
+        Self
+    }
+}
+
+impl SyntaxReadServicePort for FailingReader {
+    fn read(&mut self, _request: &WalkRequest<'_>) -> Result<(), WalkError> {
         Err(WalkError::Library)
     }
 }
@@ -157,7 +165,7 @@ impl<'a, W: WalkProviderServicePort<Instruments = I>, I: Instruments> FillProbe<
     pub(crate) fn fill(
         mut self,
         path: SourcePath<'_>,
-        source: SyntaxSource<'_>,
+        source: ByteSlice<'_>,
         relation: Relation,
         demand: Demand,
     ) -> Result<FillSummary, WalkError> {
@@ -174,7 +182,7 @@ impl<'a, W: WalkProviderServicePort<Instruments = I>, I: Instruments> FillProbe<
         let request = WalkRequest {
             path,
             file: FileId::from(0_u32),
-            source: ByteSlice::from(source.0),
+            source,
             fields: FieldRequest::Wanted,
         };
         ryo_language::walk::factory::new(self.walk, &mut tree, &mut scratch, &mut visitor)

@@ -2,15 +2,14 @@
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::service::{kind_bits, kind_name, kind_of};
-use crate::fixtures::contract::{Cell, OracleRows, RelationRows};
+use crate::fixtures::contract::{Cell, OracleRows, QuietKit, RelationRows};
 use crate::fixtures::contracts::{syntax, walk};
-use crate::outbound::syntax::fixtures::contract::{check, elements_of};
+use crate::outbound::syntax::fixtures::contract::read;
+use crate::outbound::syntax::fixtures::contract::{check, elements_of, request};
 use crate::outbound::syntax::fixtures::library;
-use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
-use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{
-    Count, ElementForm, Fillers as _, Integer, Position, Relation, SourcePath, TextCarriage,
-    TokenText, TreeRead as _, TreeText as _,
+    Count, ElementForm, Fillers as _, Integer, Position, Relation, TextCarriage, TokenText,
+    TreeRead as _, TreeText as _,
 };
 use serde_json::Value as JsonValue;
 
@@ -66,7 +65,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(input: Input) -> Result<Value, Failure> {
     let (actual, expected) = match input {
         Given::Empty => {
-            let shown = elements_of(&syntax(), "")
+            let shown = elements_of(&syntax(), QuietKit, "")
                 .map_err(|err| format!("walk failed: {err:?}"))?
                 .iter()
                 .map(|(kind, _)| <&str>::from(kind_name(*kind)))
@@ -78,7 +77,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
             )
         }
         Given::Text => {
-            let shown = elements_of(&syntax(), "a")
+            let shown = elements_of(&syntax(), QuietKit, "a")
                 .map_err(|err| format!("walk failed: {err:?}"))?
                 .iter()
                 .map(|(kind, _)| <&str>::from(kind_name(*kind)))
@@ -104,17 +103,14 @@ fn succeeds() {
     parser_uses_the_selected_source_reader();
     check(&syntax());
     run(CASES, Word::Succeeds, subject);
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-        crate::fixtures::contract::QuietKit,
-    ));
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut builder = ryo_language::writer(&mut tree, Count::from(64_usize));
-    syntax()
-        .read(
-            SyntaxSource(b"<p>\xc3\xa9\xfftail"),
-            SourcePath::from("bad.html"),
-            &mut builder,
-        )
-        .expect("the valid prefix is parsed");
+    read(
+        &syntax(),
+        &mut builder,
+        &request("bad.html", b"<p>\xc3\xa9\xfftail"),
+    )
+    .expect("the valid prefix is parsed");
     let built = ryo_language::finished(&mut builder);
     let names = (0..u32::try_from(usize::from(built.element_count())).expect("small test tree"))
         .map(|at| <&str>::from(kind_name(kind_of(built.kind_of(Position::from(at))))))
@@ -132,17 +128,14 @@ fn succeeds() {
 
 /// Projects `syntax_tree` and `syntax_child` rows directly from the `FileTree` built by `SyntaxSwcHtmlParserAdapter`.
 fn runtime_rows(source: &str) -> Result<OracleRows, String> {
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-        crate::fixtures::contract::QuietKit,
-    ));
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut builder = ryo_language::writer(&mut tree, Count::from(64_usize));
-    syntax()
-        .read(
-            SyntaxSource(source.as_bytes()),
-            SourcePath::from("a.html"),
-            &mut builder,
-        )
-        .map_err(|err| format!("adapter walk failed: {err:?}"))?;
+    read(
+        &syntax(),
+        &mut builder,
+        &request("a.html", source.as_bytes()),
+    )
+    .map_err(|err| format!("adapter walk failed: {err:?}"))?;
     let finished = ryo_language::finished(&mut builder);
     let count = u32::try_from(usize::from(finished.element_count())).unwrap_or(u32::MAX);
     let mut tree_rows = Vec::new();
@@ -256,6 +249,8 @@ fn every_reference() -> Result<String, String> {
 /// Verify the injected reader independently of the parser timer.
 fn parser_uses_the_selected_source_reader() {
     use crate::domain::bases::{interface::Bases as _, service::BasesService};
+    use crate::domain::syntax::types::Kind;
+    use crate::domain::tokens::types::Token;
     use crate::inbound::use_cases::walk::fixtures::CountingKit;
     use std::sync::atomic::Ordering;
 
@@ -269,7 +264,26 @@ fn parser_uses_the_selected_source_reader() {
         ryo_language::TreesService,
     );
     let input = "<p>café</p>";
-    let expected = elements_of(&plain, input).expect("parse with plain source reader");
+    let expected = [
+        (Token::StartTag, "<p>"),
+        (Token::Characters, "café"),
+        (Token::EndTag, "</p>"),
+    ];
+    let tokens = |elements: &[(Kind, String)]| {
+        let actual = elements
+            .iter()
+            .filter_map(|(kind, text)| {
+                if let Kind::Token(token) = kind {
+                    Some((*token, text.as_str()))
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(actual, expected);
+    };
+    let baseline = elements_of(&plain, kit.clone(), input).expect("parse with plain source reader");
+    tokens(&baseline);
     assert_eq!(kit.enters.load(Ordering::Relaxed), 0);
     assert_eq!(kit.leaves.load(Ordering::Relaxed), 0);
 
@@ -278,8 +292,10 @@ fn parser_uses_the_selected_source_reader() {
         BasesService.reader(kit.clone()),
         ryo_language::SourceTextService::owned(kit.clone()),
     );
-    let actual = elements_of(&measured, input).expect("parse with measured source reader");
-    assert_eq!(actual, expected);
+    let actual =
+        elements_of(&measured, kit.clone(), input).expect("parse with measured source reader");
+    tokens(&actual);
+    assert_eq!(actual, baseline);
     assert_eq!(kit.enters.load(Ordering::Relaxed), 1);
     assert_eq!(kit.leaves.load(Ordering::Relaxed), 1);
 }

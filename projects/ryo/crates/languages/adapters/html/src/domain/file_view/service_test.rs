@@ -7,8 +7,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{Kind, Property};
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::syntax;
-use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
-use crate::outbound::syntax::types::SyntaxSource;
+use crate::outbound::syntax::fixtures::contract::read;
 use ryo_language::{
     ByteSlice, ByteSpan, Count, FieldRequest, FileId, FrozenDictionary, Lookup as _, NameText,
     NodeId, Offset, Position, SourcePath, Symbol, TextId, TreeRead as _, TreeWrite as _,
@@ -62,9 +61,7 @@ fn check(service: &impl FileViewServicePort<QuietKit>) {
     };
     let mut storage = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut writer = ryo_language::writer(&mut storage, Count::from(32_usize));
-    syntax()
-        .read(SyntaxSource(source), request.path, &mut writer)
-        .expect("HTML syntax");
+    read(&syntax(), &mut writer, &request).expect("HTML syntax");
     let mut scratch = HtmlScratch::default();
     assert_eq!(
         service

@@ -16,7 +16,6 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::{selected_walk, walk};
-use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
 use ryo_language::{
     AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldRequest, FileId,
@@ -254,7 +253,7 @@ fn probe_error_closes_span() -> &'static str {
     let bad = failing_walk_with(kit.clone());
     let result = FillProbe::new(&bad, kit.clone()).fill(
         SourcePath::from("sample.html"),
-        SyntaxSource(b"<!-- hi -->"),
+        ByteSlice::from(b"<!-- hi -->".as_slice()),
         Relation::Comment,
         all_columns(Count::from(5_usize)),
     );
@@ -369,7 +368,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             )
             .fill(
                 SourcePath::from("sample.html"),
-                SyntaxSource(b"<!-- note -->"),
+                ByteSlice::from(b"<!-- note -->".as_slice()),
                 Relation::Comment,
                 all_columns(Count::from(5_usize)),
             )?;
@@ -380,7 +379,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         Given::DemandExists => {
             let summary = FillProbe::new(&instance, QuietKit).fill(
                 SourcePath::from("sample.html"),
-                SyntaxSource(b"<!-- note -->"),
+                ByteSlice::from(b"<!-- note -->".as_slice()),
                 Relation::Comment,
                 Demand::Exists,
             )?;
@@ -398,7 +397,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             let bad = failing_walk();
             drop(FillProbe::new(&bad, QuietKit).fill(
                 SourcePath::from("sample.html"),
-                SyntaxSource(b"<!-- note -->"),
+                ByteSlice::from(b"<!-- note -->".as_slice()),
                 Relation::Comment,
                 all_columns(Count::from(5_usize)),
             )?);

@@ -1,11 +1,9 @@
 //! The contracts of the language over its own ports, for this crate's unit tests.
 
-use crate::domain::bases::{interface::Bases as _, service::BasesService};
 use crate::domain::file_view::types::HtmlScratch;
 use crate::fixtures::contract::QuietKit;
-use crate::outbound::syntax::adapters::swc_html_parser;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::ProjectInputsServicePort as _;
+use ryo_language::walk::interface::SyntaxOutboundPort;
 
 /// Use the production factory with quiet instruments for policy and reader checks.
 pub(crate) fn linked()
@@ -46,12 +44,8 @@ pub(crate) fn project() -> impl ryo_language::project::interface::ProjectUseCase
 }
 
 /// Real parser with both document and token readers bound to the quiet fixture kit.
-pub(crate) fn syntax() -> impl SyntaxOutboundPort {
-    swc_html_parser::factory::new(
-        QuietKit,
-        BasesService.reader(QuietKit),
-        ryo_language::SourceTextService::owned(QuietKit),
-    )
+pub(crate) fn syntax() -> impl SyntaxOutboundPort<QuietKit, Scratch = ()> {
+    crate::factory::build_syntax(QuietKit)
 }
 
 /// A caller that selects a single file outside the native extension set.
