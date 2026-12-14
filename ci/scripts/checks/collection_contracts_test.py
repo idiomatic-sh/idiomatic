@@ -68,6 +68,34 @@ def test_unknown_empty_unowned_and_repeated_collections_fail(tmp_path):
         placements(tmp_path, [directory], [SPEC, SPEC])
 
 
+@pytest.mark.parametrize("shape", ["function", "method"])
+def test_borrowed_member_matches_its_exact_checker_instantiation(shape):
+    borrowed = f"{SUBJECT}<'_>"
+    contract = Contract("cases::exercise", f"{BASE}::group_min::item", shape)
+
+    def evidence(checked, reported):
+        checker = (
+            f"{CHECKER}<{checked}>"
+            if shape == "function"
+            else f"demo::cases<{checked}>::exercise"
+        )
+        return f"CONTRACT\t{TEST}\t{checker}\t{reported}\n"
+
+    verify("demo", {TEST: contract}, PASSED, evidence(borrowed, borrowed), SUBJECTS)
+    for actual, claimed in [(borrowed, SUBJECT), (SUBJECT, borrowed)]:
+        with pytest.raises(ValueError, match="unexpected demo::cases"):
+            verify("demo", {TEST: contract}, PASSED, evidence(actual, claimed), SUBJECTS)
+
+
+@pytest.mark.parametrize(
+    "suffix", ["<'static>", "<'a>", "<'_, Other>", "<'_>>", "<'_", "<'_::Type>"]
+)
+def test_malformed_or_unexpected_lifetime_is_not_a_member(suffix):
+    invalid = f"{SUBJECT}{suffix}"
+    with pytest.raises(ValueError, match="unexpected generic subject"):
+        verify("demo", EXPECTED, PASSED, receipt(subject=invalid), SUBJECTS)
+
+
 @pytest.mark.parametrize(
     "evidence",
     [

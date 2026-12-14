@@ -400,11 +400,11 @@ def verify(library, expected, stdout, stderr, subjects):
         if test not in missing or test not in passed:
             raise ValueError(f"expected one receipt from a passing member test: {test}")
         contract = expected[test]
-        # A concrete member may carry a qualified kit type. Keep the full
-        # subject when matching the checker, including its type argument.
+        # Admit either an anonymous lifetime or a qualified kit type.
+        # Match the full subject in the checker, including that argument.
         outer, separator, argument = subject.partition("<")
         module, _, member = outer.rpartition("::")
-        if separator and not re.fullmatch(r"\w+(?:::\w+)+>", argument):
+        if separator and not re.fullmatch(r"(?:'_|\w+(?:::\w+)+)>", argument):
             raise ValueError(f"{test}: unexpected generic subject {subject}")
         if contract.shape == "method":
             owner, _, method = contract.checker.rpartition("::")
