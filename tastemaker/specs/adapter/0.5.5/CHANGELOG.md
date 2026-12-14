@@ -1,5 +1,7 @@
 ## 0.5.5
 
+Keep optional adapter test support in the test-only fixtures.rs. Each private concept requires its own directory.
+
 Connect the port module and adapter list to each implementation using the owning port name.
 
 ## 0.5.4

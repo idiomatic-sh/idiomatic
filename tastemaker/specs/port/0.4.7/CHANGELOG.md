@@ -1,5 +1,7 @@
 ## 0.4.7
 
+The port fixture directory holds the contract, fake and fake test. Adapter module declarations require a matching implementation directory.
+
 Connect the port module and adapter list to each implementation using the owning port name.
 
 ## 0.4.6

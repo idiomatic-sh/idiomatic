@@ -11,8 +11,7 @@ templates = [
   { template = "idiomatic.arch/types@0.1.0", file = "types.rs", count = { min = 0 }, params = { kind = "concept" }, description = "Only data owned by this operation." },
   { template = "idiomatic.arch/errors@0.1.0", file = "errors.rs", count = { min = 0 }, params = { kind = "concept" }, description = "Failures owned by this operation." },
   { template = "idiomatic.arch/constants@0.1.0", file = "constants.rs", count = { min = 0 }, description = "Constants of this operation." },
-  { template = "fixtures", file = "fixtures.rs", count = { min = 0 }, description = "Behavioral test support under the fixtures gate." },
-  { alias = "fixture-files", template = "fixtures", file = "fixtures/{*fixture}", count = { min = 0 }, description = "A file of the operation's test support beneath `fixtures/`." },
+  { template = "fixtures", file = "fixtures.rs", count = { min = 0 }, description = "Shared test data for the operation. Tests with inline inputs omit this file." },
   { alias = "concepts-module", template = "idiomatic.arch/part-module@0.1.0", file = "concepts.rs", count = { min = 0 }, description = "Declares private sub-concepts of this operation." },
   { alias = "subconcept-module", template = "idiomatic.arch/part-module@0.1.0", file = "concepts/{subconcept:dir}.rs", count = { min = 0 }, description = "Module file of one private sub-concept." },
 ]
@@ -187,4 +186,21 @@ then.only = ["idiomatic.arch/service-interface(interface)#count", "idiomatic.arc
 then.findings = [
   { rule = "idiomatic.arch/service-interface(interface)#count", path = "src/other" },
   { rule = "idiomatic.arch/component-constructor(component-construction)#count", path = "src/other" },
+]
+
+[[scenarios]]
+id = "closed-operation-support"
+scenario = "An operation can have one test support file. A second module needs a declared concept and fixed role."
+given.files."src/short/fixtures.rs" = '''
+#![cfg(test)]
+pub(super) const SAMPLE: u32 = 3;
+'''
+given.files."src/short/fixtures/normalize.rs" = "pub fn normalize(value: u32) -> u32 { value / 2 }"
+given.files."src/short/fixtures/nested/rows.txt" = "pub fn rows() -> usize { 2 }"
+given.files."src/short/concepts/measure.rs" = "pub(crate) mod types;"
+then.only = ["idiomatic.arch/application-service#closed", "fixtures#template"]
+then.findings = [
+  { rule = "idiomatic.arch/application-service#closed", path = "src/short/fixtures/normalize.rs" },
+  { rule = "idiomatic.arch/application-service#closed", path = "src/short/fixtures/nested/rows.txt" },
+  { rule = "idiomatic.arch/application-service#closed", path = "src/short/concepts/measure.rs" },
 ]

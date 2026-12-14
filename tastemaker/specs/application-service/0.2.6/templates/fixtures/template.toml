@@ -1,23 +1,33 @@
 description = "Test support for an application operation."
-why = "Tests share meaningful inputs and port fakes here; production code never reads fixtures."
-content = "//! Test support for `{{ part }}`.\n"
+why = "The operation keeps shared inputs and port fakes together in its test build."
+content = '''
+//! Test support for {{ part }}.
+#![cfg(test)]
+compile_error!("TM: provide shared test inputs for {{ part }}");
+'''
+
 [params]
 part = { type = "identifier", from = "directory-name", description = "The operation name." }
 
 [given]
-file = 'fixtures.rs'
-params = { part = 'short' }
+file = "fixtures.rs"
+params = { part = "weigh" }
 
 [[scenarios]]
-id = 'fixtures-file-names-its-operation'
-scenario = 'The test support file of an operation says which operation it supports.'
-given.files.'fixtures.rs' = '''
-//! Test support for `short`.
+id = "shared-input"
+scenario = "A test build provides a shared sample."
+given.files."fixtures.rs" = '''
+#![cfg(test)]
+pub(super) const SAMPLE: u32 = 8;
 '''
 
 [[scenarios]]
-id = 'fixtures-file-missing'
-scenario = 'A fixtures file the operation places and the project lacks is reported.'
-then.findings = [
-  { rule = 'fixtures#count', path = '.' },
-]
+id = "ungated-input"
+scenario = "A test input needs the test gate."
+given.files."fixtures.rs" = "pub(super) const SAMPLE: u32 = 8;"
+then.findings = [{ rule = "fixtures#template", path = "fixtures.rs" }]
+
+[[scenarios]]
+id = "fixtures-file-missing"
+scenario = "A requested operation fixture file must exist."
+then.findings = [{ rule = "fixtures#count", path = "." }]

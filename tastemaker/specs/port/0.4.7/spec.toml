@@ -5,11 +5,10 @@ specs = [
 ]
 templates = [
   { template = "adapters", file = "adapters.rs", description = "Declares the port's adapters." },
-  { template = "idiomatic.arch/adapter-module@0.2.2", file = "adapters/{implementation}.rs", description = "Module file for one adapter." },
+  { template = "idiomatic.arch/adapter-module@0.2.2", file = "adapters/{implementation:dir}.rs", description = "Module file for one adapter." },
   { template = "interface", file = "interface.rs", description = "The port's trait `<Part>OutboundPort`." },
   { template = "fixtures", file = "fixtures.rs", description = "Declares contract and fake under #[cfg(test)]." },
   { template = "contract", file = "fixtures/contract.rs", description = "Shared contract check run by the fake and every adapter." },
-  { template = "port-fixture", file = "fixtures/{name}.rs", count = { min = 0 }, description = "Additional port test fixture." },
   { template = "fake-test", file = "fixtures/fake_test.rs", description = "Plain #[test] running contract::check(&Fake)." },
   { template = "fake", file = "fixtures/fake.rs", description = "Test fake of the port." },
   { template = "types", file = "types.rs", count = { min = 0 }, description = "Plain port types." },
@@ -19,6 +18,7 @@ templates = [
   { template = "idiomatic.arch/schemas-test@0.1.0", file = "schemas_test.rs", count = { min = 0 }, params = { kind = "port" }, description = "Plain #[test] proofs for schemas.rs." },
 ]
 rules = [
+  { rule = "idiomatic.arch/test-group-namespace@0.1.0", params = { case-table = "refused" }, include = [{ placed-by = "adapters" }, { placed-by = "adapter-module" }, { placed-by = "fixtures" }], description = "Adapter and fixture module files contain declarations only." },
   { rule = "idiomatic.arch/component-module@0.1.0", params = { implementation = "adapter" }, include = ["adapters/*.rs"], description = "Keep the implementation private behind its crate-visible factory." },
   { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["*.rs", "fixtures/*.rs", "adapters/*.rs"], description = "Report each missing Rust input in files owned by this role." },
   { rule = "idiomatic.arch/no-vacuous-tests@0.1.0", include = ["*_test.rs", "fixtures/*_test.rs"], description = "Proofs execute a real subject." },
@@ -308,3 +308,50 @@ mod adapter_test;
 '''
 then.only = ["idiomatic.arch/component-module"]
 then.findings = [{ rule = "idiomatic.arch/component-module", path = "src/outbound/names/adapters/memory.rs", line = 1 }]
+
+[[scenarios]]
+id = "closed-port-children"
+scenario = "A port cannot add a fixture helper or place a standalone adapter with no implementation directory."
+given.at = "src/outbound/{port}"
+given.files."src/outbound/names/fixtures.rs" = '''
+pub(crate) mod contract;
+pub(crate) mod fake;
+pub(crate) mod labels;
+'''
+given.files."src/outbound/names/fixtures/labels.rs" = 'pub(crate) fn normalize(value: &str) -> String { value.trim().to_owned() }'
+given.files."src/outbound/names/fixtures/labels/sample.txt" = 'pub fn sample() -> u32 { 1 }'
+given.files."src/outbound/names/adapters/files.rs" = 'mod adapter; pub(crate) mod factory; #[cfg(test)] mod adapter_test;'
+then.only = ["idiomatic.arch/port#closed"]
+then.findings = [
+  { rule = "idiomatic.arch/port#closed", path = "src/outbound/names/fixtures/labels.rs" },
+  { rule = "idiomatic.arch/port#closed", path = "src/outbound/names/fixtures/labels/sample.txt" },
+  { rule = "idiomatic.arch/port#closed", path = "src/outbound/names/adapters/files.rs" },
+]
+
+[[scenarios]]
+id = "executable-namespace"
+scenario = "Even with a matching implementation directory the module declarations cannot host helper functions."
+given.at = "src/outbound/{port}"
+given.files."src/outbound/names/adapters.rs" = '''
+pub(crate) mod files;
+fn extra() -> u32 { 2 }
+'''
+given.files."src/outbound/names/adapters/files.rs" = '''
+mod adapter;
+pub(crate) mod factory;
+#[cfg(test)]
+mod adapter_test;
+fn extra() -> u32 { 3 }
+'''
+given.files."src/outbound/names/adapters/files/adapter.rs" = 'pub(super) struct NamesFilesAdapter;'
+given.files."src/outbound/names/fixtures.rs" = '''
+pub(crate) mod contract;
+pub(crate) mod fake;
+fn extra() -> u32 { 1 }
+'''
+then.only = ["idiomatic.arch/test-group-namespace"]
+then.findings = [
+  { rule = "idiomatic.arch/test-group-namespace", path = "src/outbound/names/adapters.rs", line = 2 },
+  { rule = "idiomatic.arch/test-group-namespace", path = "src/outbound/names/adapters/files.rs", line = 5 },
+  { rule = "idiomatic.arch/test-group-namespace", path = "src/outbound/names/fixtures.rs", line = 3 },
+]

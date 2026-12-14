@@ -1,7 +1,6 @@
-description = "The local contract suite or a supporting file in the fixtures directory."
+description = "The use case contract shared by its implementations."
 why = "The crate’s shared runner compares each response with its expected value or error. The contract exercises the injected implementation through its inbound trait."
 content = '''
-{% if fixture == "contract" -%}
 //! What every implementation of the `{{ part }}` use case's trait must pass.
 
 {#- Tastemaker renders list<table> parameters as canonical TOML text. -#}
@@ -51,21 +50,16 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 pub(crate) fn check(subject: &impl {{ ns.contract }}, request: Input) -> Result<Value, Failure> {
     subject.{{ part }}(request)
 }
-{%- else -%}
-//! A file of the `{{ part }}` contract's test support.
-{%- endif %}
 '''
 
 [params]
 implements = { type = "list<table>", description = "Use cases implementing a contract defined in another crate." }
 part = { type = "identifier", from = "directory-name", description = "The part's directory name: the stem of every name in it." }
-fixture = { type = "string", description = "The file's path beneath `fixtures/` with its extension, captured from its path: `contract` holds the rows its own tests exercise, any other (`expected_rows/function.rs`, a file in a directory of its own, as much as `rows`) is the contract's own test support." }
-
 [[scenarios]]
 id = 'rendered-template-passes'
 scenario = 'The rendered template passes.'
 given.file = 'fixtures/contract.rs'
-given.params = { implements = [], part = 'names', fixture = 'contract' }
+given.params = { implements = [], part = 'names' }
 given.files.'fixtures/contract.rs' = '''
 //! What every implementation of the `names` use case's trait must pass.
 
@@ -93,43 +87,16 @@ pub(crate) fn check(subject: &impl NamesUseCase, request: Input) -> Result<Value
 id = 'file-missing'
 scenario = 'The file is missing.'
 given.file = 'fixtures/contract.rs'
-given.params = { implements = [], part = 'names', fixture = 'contract' }
+given.params = { implements = [], part = 'names' }
 then.findings = [
   { rule = 'use-case-fixture#count', path = '.' },
 ]
-
-[[scenarios]]
-id = 'support-file'
-scenario = 'A support file of the contract needs only its doc comment.'
-given.file = 'fixtures/rows.rs'
-given.params = { implements = [], part = 'names', fixture = 'rows' }
-given.files.'fixtures/rows.rs' = '''
-//! A file of the `names` contract's test support.
-'''
-
-[[scenarios]]
-id = 'support-file-missing'
-scenario = 'A support file is missing.'
-given.file = 'fixtures/rows.rs'
-given.params = { implements = [], part = 'names', fixture = 'rows' }
-then.findings = [
-  { rule = 'use-case-fixture#count', path = '.' },
-]
-
-[[scenarios]]
-id = 'nested-support-file'
-scenario = 'A support file in a directory of fixtures needs only its doc comment.'
-given.file = 'fixtures/rows/detail.rs'
-given.params = { implements = [], part = 'names', fixture = 'rows/detail.rs' }
-given.files.'fixtures/rows/detail.rs' = '''
-//! A file of the `names` contract's test support.
-'''
 
 [[scenarios]]
 id = 'external-owner'
 scenario = 'The checker accepts the trait declared by the external owner.'
 given.file = 'fixtures/contract.rs'
-given.params = { implements = [{ use_case = 'read', crate = 'example_api', interface = 'reading::Reader' }], part = 'read', fixture = 'contract' }
+given.params = { implements = [{ use_case = 'read', crate = 'example_api', interface = 'reading::Reader' }], part = 'read' }
 given.files.'fixtures/contract.rs' = '''
 use crate::cases::{Case, CaseName, Expect, Word};
 use example_api::reading::{ReadRequest, ReadReport, ReadError};

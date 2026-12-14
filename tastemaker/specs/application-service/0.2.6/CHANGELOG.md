@@ -1,5 +1,7 @@
 ## 0.2.6
 
+Keep optional test support in the test-only fixtures.rs. Each private concept requires its own directory.
+
 Keep component signatures and generated test modules consistent with their owners.
 
 ## 0.2.5

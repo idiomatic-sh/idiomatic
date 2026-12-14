@@ -9,8 +9,7 @@ templates = [
   { template = "use-case", file = "use_case.rs", params = { implements = { param = "implements" } }, description = "The use case struct and its `<Part>Env` / `<Part>Ports` collaborators." },
   { template = "use-case-test", file = "use_case_test.rs", params = { implements = { param = "implements" } }, description = "Plain #[test] behavioral proof run against fakes." },
   { template = "use-case-fixtures", file = "fixtures.rs", description = "Test support module." },
-  { template = "use-case-fixture", file = "fixtures/{*fixture}", count = { min = 0 }, params = { implements = { param = "implements" } }, description = "Optional files beneath `fixtures/`." },
-  { alias = "use-case-contract", template = "use-case-fixture", file = "fixtures/contract.rs", params = { fixture = "contract", implements = { param = "implements" } }, description = "Exercise the inbound contract with independent expectations." },
+  { alias = "use-case-contract", template = "use-case-fixture", file = "fixtures/contract.rs", params = { implements = { param = "implements" } }, description = "Exercise the inbound contract with independent expectations." },
   { template = "idiomatic.arch/constants@0.1.0", file = "constants.rs", count = { min = 0 }, description = "Use case constants." },
   { template = "types", file = "types.rs", count = { when = { condition = "implemented" }, then = 0, else = 1 }, description = "The request and report owned by this use case." },
   { template = "errors", file = "errors.rs", count = { when = { condition = "implemented" }, then = 0, else = 1 }, description = "Failures the caller can handle." },
@@ -284,3 +283,16 @@ fn refuses() { run(CASES, Word::Refuses, subject); }
 '''
 then.only = ['idiomatic.arch/use-case/shared-behavior']
 then.findings = [{ rule = 'idiomatic.arch/use-case/shared-behavior', path = 'src/inbound/use_cases/greet/use_case_test.rs' }]
+
+[[scenarios]]
+id = "contract-only-fixture-directory"
+scenario = "A use case keeps its contract in fixtures/contract.rs and cannot add arbitrary helpers beneath it."
+given.files."src/inbound/use_cases/greet/fixtures/generation.rs" = "pub fn greet(name: &str) -> String { name.to_uppercase() }"
+given.files."src/inbound/use_cases/greet/fixtures/data/helper.rs" = "pub fn sample() -> u32 { 1 }"
+given.files."src/inbound/use_cases/greet/fixtures/expected.txt" = "pub fn answer() -> u32 { 42 }"
+then.only = ["idiomatic.arch/use-case#closed"]
+then.findings = [
+  { rule = "idiomatic.arch/use-case#closed", path = "src/inbound/use_cases/greet/fixtures/generation.rs" },
+  { rule = "idiomatic.arch/use-case#closed", path = "src/inbound/use_cases/greet/fixtures/data/helper.rs" },
+  { rule = "idiomatic.arch/use-case#closed", path = "src/inbound/use_cases/greet/fixtures/expected.txt" },
+]

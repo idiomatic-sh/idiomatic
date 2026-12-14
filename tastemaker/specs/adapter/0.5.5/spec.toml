@@ -9,8 +9,7 @@ templates = [
   { template = "idiomatic.arch/adapter-connection@0.1.0", alias = "connection", file = "connection.rs", count = { min = 0 }, description = "Optional adapter-owned external resource handle injected through the factory." },
   { template = "adapter", file = "adapter.rs", params = { port = { param = "port" }, core = { param = "core" } }, description = "One implementation `<Port><Part>Adapter` of the outbound port." },
   { template = "adapter-test", file = "adapter_test.rs", params = { port = { param = "port" }, core = { param = "core" } }, description = "Plain #[test] proof running the port's shared contract check plus adapter-specific tests." },
-  { template = "adapter-fixture", file = "fixtures/{*fixture}", count = { min = 0 }, description = "One file of the adapter's `fixtures/` tree." },
-  { alias = "adapter-fixtures-module", template = "adapter-fixture", file = "fixtures.rs", count = { min = 0 }, params = { fixture = "fixtures.rs" }, description = "Declares the adapter's `fixtures/` files." },
+  { alias = "adapter-fixtures-module", template = "adapter-fixture", file = "fixtures.rs", count = { min = 0, max = 1 }, description = "Shared input for adapter tests. Tests with inline inputs omit this file." },
   { template = "idiomatic.arch/constants@0.1.0", file = "constants.rs", count = { min = 0 }, description = "Constants of this adapter." },
   { template = "settings", file = "settings.rs", count = { min = 0 }, params = { port = { param = "port" } }, description = "Configuration struct `<Port><Dir>Settings`." },
   { template = "idiomatic.arch/types@0.1.0", file = "types.rs", count = { min = 0 }, params = { kind = "adapter" }, description = "Plain data types of this adapter." },
@@ -209,4 +208,21 @@ then.findings = [
   { rule = 'idiomatic.arch/unfilled-scaffold', path = 'src/archive/adapters/disk/adapter_test.rs', line = 8 },
   { rule = 'idiomatic.arch/unfilled-scaffold', path = 'src/archive/adapters/disk/adapter_test.rs', line = 9 },
   { rule = 'idiomatic.arch/unfilled-scaffold', path = 'src/archive/adapters/disk/settings.rs', line = 7 },
+]
+
+[[scenarios]]
+id = "closed-adapter-support"
+scenario = "The optional test-only fixture file cannot expand into a tree of helpers or unpaired concept files."
+given.files."src/names/adapters/memory/fixtures.rs" = '''
+#![cfg(test)]
+pub(super) const SAMPLE: &str = "Ada";
+'''
+given.files."src/names/adapters/memory/fixtures/normalize.rs" = 'pub fn normalize(name: &str) -> String { name.to_lowercase() }'
+given.files."src/names/adapters/memory/fixtures/nested/sample.txt" = 'fn sample() -> u32 { 1 }'
+given.files."src/names/adapters/memory/concepts/lookup.rs" = 'pub(crate) mod types;'
+then.only = ["idiomatic.arch/adapter#closed", "adapter-fixture(adapter-fixtures-module)#template"]
+then.findings = [
+  { rule = "idiomatic.arch/adapter#closed", path = "src/names/adapters/memory/fixtures/normalize.rs" },
+  { rule = "idiomatic.arch/adapter#closed", path = "src/names/adapters/memory/fixtures/nested/sample.txt" },
+  { rule = "idiomatic.arch/adapter#closed", path = "src/names/adapters/memory/concepts/lookup.rs" },
 ]

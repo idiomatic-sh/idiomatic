@@ -1,5 +1,7 @@
 ## 0.3.3
 
+Keep test support in fixtures.rs and the required shared contract in fixtures/contract.rs.
+
 Keep component signatures and generated test modules consistent with their owners.
 Identify local contract ownership through explicit direct or grouped imports of `super::interface`. Factory visibility and other sibling modules do not establish ownership.
 

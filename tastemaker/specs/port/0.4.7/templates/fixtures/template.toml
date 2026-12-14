@@ -1,5 +1,5 @@
 description = "One port's fixtures module file: its contract and its fake, the test support the port keeps beside its interface."
-why = "Declares the two files of a port's `fixtures/` directory: the local contract checks and the fake the core's tests use. The port's module file declares this module under the gate of test support, `#[cfg(test)]`, so the gate is stated once for both files (`module-declares`)."
+why = "The port declares the local contract and the fake. The fake declares its own test. The port's module file declares this module under the gate of test support, `#[cfg(test)]`, so the gate is stated once for both files (`module-declares`)."
 content = '''
 //! The test support of the `{{ part }}` port: its contract and its fake.
 
@@ -22,19 +22,6 @@ given.files.'fixtures.rs' = '''
 
 pub(crate) mod contract;
 pub(crate) mod fake;
-'''
-
-[[scenarios]]
-id = 'extra-content'
-scenario = 'A file may carry more than its template.'
-given.files.'fixtures.rs' = '''
-//! The test support of the `names` port: its contract and its fake.
-
-pub(crate) mod contract;
-pub(crate) mod fake;
-
-/// How many rows the contract has.
-pub const ROWS: usize = 2;
 '''
 
 [[scenarios]]
