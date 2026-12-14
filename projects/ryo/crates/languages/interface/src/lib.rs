@@ -116,7 +116,8 @@ pub use project::interface::{NoPerFileProject, PerFileHandle, PerFileProject, Pr
 pub use project::service::{absent, reads_manifests};
 
 pub use walk::concepts::numbered::interface::{LanguageRegistration, RegistrationServicePort};
-pub use walk::concepts::numbered::types::{NumberedWalk, OrdinaryRegistration, TypedWalkReader};
+pub use walk::concepts::numbered::schema::NumberedWalk;
+pub use walk::concepts::numbered::types::{OrdinaryRegistration, TypedWalkReader};
 pub use walk::concepts::parse_memory::constants::MIN_PARSE_MEMORY_SAMPLE_BYTES;
 pub use walk::concepts::parse_memory::errors::{
     NamingContractError, ParseMemoryError, ProjectContractError, RenderContractError,

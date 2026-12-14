@@ -959,24 +959,24 @@ fn check_headings_spec_parity() -> RunVerdict {
     let conn_a = ryo_language::LanguageConnection::new(
         LanguageName::from(String::from("lang-a")),
         LanguageBuild::from(String::from("1.0")),
-        NumberedWalk::new(
+        NumberedWalk::try_from((
             || NamedWalkA,
             ryo_language::DictionaryFactory::new(InstrumentsOff),
-            &ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
+            || ryo_language::SymbolTableService,
             InstrumentsOff,
-        )
+        ))
         .expect("walk a"),
         MiniProjectEngine,
     );
     let conn_b = ryo_language::LanguageConnection::new(
         LanguageName::from(String::from("lang-b")),
         LanguageBuild::from(String::from("1.0")),
-        NumberedWalk::new(
+        NumberedWalk::try_from((
             || NamedWalkB,
             ryo_language::DictionaryFactory::new(InstrumentsOff),
-            &ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
+            || ryo_language::SymbolTableService,
             InstrumentsOff,
-        )
+        ))
         .expect("walk b"),
         MiniProjectEngine,
     );
@@ -1479,15 +1479,15 @@ where
     let _ordinal =
         languages
             .register_provider(|worker, dictionaries, registrar| {
-                let numbered = NumberedWalk::new(
+                let numbered = NumberedWalk::try_from((
                     {
                         let selected = worker.clone();
                         move || MiniWalk(selected.clone())
                     },
                     dictionaries,
-                    registrar,
+                    || ryo_language::LanguageRegistration::<K>::symbol_table(&*registrar),
                     worker,
-                )?;
+                ))?;
                 Ok(ryo_language::RegistrationServicePort::register(
                     <ryo_language::OrdinaryRegistration<_> as ryo_language::LanguageRegistration<
                         K,

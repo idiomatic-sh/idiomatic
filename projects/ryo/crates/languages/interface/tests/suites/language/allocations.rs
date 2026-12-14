@@ -325,12 +325,12 @@ fn run_baseline(tree: &mut FileTree<Off>, source: ByteSlice<'_>) -> bool {
 /// Runs the allocation row over `language` and returns whether reading allocates no more blocks than the library parse.
 fn held(language: AllocatingLanguage) -> bool {
     let _profiler = dhat::Profiler::builder().testing().build();
-    let Ok(numbered) = NumberedWalk::new(
+    let Ok(numbered) = NumberedWalk::try_from((
         move || language,
         DictionaryFactory::new(Off),
-        &ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
+        || ryo_language::SymbolTableService,
         Off,
-    ) else {
+    )) else {
         return false;
     };
     let mut reader = numbered.open_typed();

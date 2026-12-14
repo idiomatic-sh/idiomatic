@@ -183,12 +183,12 @@ where
 /// Renders sorted SHA-256 digests of `fixture_tag` named rows across `samples` in canonical path order.
 fn render_named_corpus(samples: &[(&str, &[u8])]) -> String {
     let kit = PointLog::default();
-    let walk = NumberedWalk::new(
+    let walk = NumberedWalk::try_from((
         FixtureWalk::factory(kit.clone()),
         DictionaryFactory::new(kit.clone()),
-        &ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
+        || ryo_language::SymbolTableService,
         kit.clone(),
-    )
+    ))
     .expect("links");
     let (mut reader, mut store) = (walk.open_typed(), open_worker(Off));
     let tag = fixture_tag();

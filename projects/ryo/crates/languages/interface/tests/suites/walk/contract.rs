@@ -333,12 +333,12 @@ where
 #[test]
 fn numbered_adapter_matches_local_expected_rows() {
     let kit = PointLog::default();
-    let numbered = NumberedWalk::new(
+    let numbered = NumberedWalk::try_from((
         FixtureWalk::factory(kit.clone()),
         DictionaryFactory::new(kit.clone()),
-        &ryo_language::OrdinaryRegistration(SymbolTableService),
+        || SymbolTableService,
         kit.clone(),
-    )
+    ))
     .expect("fixture");
     let (mut reader, mut store) = (numbered.open_typed(), open_worker(Off));
 
@@ -369,12 +369,12 @@ fn walk_refusals_and_partial_fills() {
         (WalkError::Library, "library propagates intact"),
         (WalkError::Unsupported, "unsupported stays Unsupported"),
     ] {
-        let walk = NumberedWalk::new(
+        let walk = NumberedWalk::try_from((
             FixtureWalk::refusing(error, kit.clone()),
             DictionaryFactory::new(kit.clone()),
-            &ryo_language::OrdinaryRegistration(SymbolTableService),
+            || SymbolTableService,
             kit.clone(),
-        )
+        ))
         .expect("refusing walk links");
         let mut reader = walk.open_typed();
         let res = visit_walk(&kit, &mut reader, req, &mut NeverConsume);
@@ -384,12 +384,12 @@ fn walk_refusals_and_partial_fills() {
     let got = kit.outcomes(point_literal(b"language.walk"));
     assert_eq!(got, want, "walk outcomes distinguish failure modes");
 
-    let partial = NumberedWalk::new(
+    let partial = NumberedWalk::try_from((
         FixtureWalk::factory(kit.clone()),
         DictionaryFactory::new(kit.clone()),
-        &ryo_language::OrdinaryRegistration(SymbolTableService),
+        || SymbolTableService,
         kit.clone(),
-    )
+    ))
     .expect("partial");
     let mut store = open_worker(Off);
     let fn_shape = store.prepare(&catalog_shape(Relation::Function));
@@ -464,12 +464,12 @@ impl NumberedConsumer for TokenBatch {
 fn check_registered_table(table: impl SymbolTable + Clone + Send + Sync + 'static) {
     let kit = PointLog::default();
     let registrar = ryo_language::OrdinaryRegistration(table);
-    let numbered = NumberedWalk::new(
+    let numbered = NumberedWalk::try_from((
         FixtureWalk::factory(kit.clone()),
         DictionaryFactory::new(kit.clone()),
-        &registrar,
+        || ryo_language::LanguageRegistration::<PointLog>::symbol_table(&registrar),
         kit.clone(),
-    )
+    ))
     .expect("fixture");
     let mut reader = numbered.open_typed();
     let mut tree = FileTreeFactory::new(kit).empty();

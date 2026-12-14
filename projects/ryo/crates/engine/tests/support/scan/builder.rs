@@ -95,12 +95,12 @@ impl<I: Instruments> DemoOpeners<I> {
     pub(crate) fn new(kit: I) -> Self {
         Self {
             walk: Arc::new(
-                NumberedWalk::new(
+                NumberedWalk::try_from((
                     DemoWalkFactory(kit.clone()),
                     ryo_symbols::DictionaryFactory::new(kit.clone()),
-                    &ryo_language::OrdinaryRegistration(SymbolTableService),
+                    || SymbolTableService,
                     kit,
-                )
+                ))
                 .expect("demo walk links"),
             ),
         }

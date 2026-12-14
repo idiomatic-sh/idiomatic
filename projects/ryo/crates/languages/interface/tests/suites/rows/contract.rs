@@ -57,12 +57,12 @@ fn observe_spelling_coverage(samples: &[(&str, &[u8])]) -> (BTreeSet<String>, BT
         })
         .collect();
 
-    let walk = NumberedWalk::new(
+    let walk = NumberedWalk::try_from((
         factory,
         DictionaryFactory::new(kit.clone()),
-        &ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
+        || ryo_language::SymbolTableService,
         kit.clone(),
-    )
+    ))
     .expect("links");
     let (mut reader, mut tree, mut symbols) = (
         walk.open_typed(),

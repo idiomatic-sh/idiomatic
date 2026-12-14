@@ -1,15 +1,15 @@
 //! Storage types for `NumberedWalk`, its per-worker reader, and internal visit bridges.
 
+use super::schema::NumberedWalk;
 use crate::author::concepts::symbol_table::interface::SymbolTable;
 use crate::author::concepts::symbol_table::interface::TokenWordWorkers;
 use crate::author::types::Bytes;
-use crate::connection::concepts::vocabulary::types::WalkVocabulary;
 use crate::connection::errors::WalkError;
 use crate::walk::interface::{WalkFactoryServicePort, WalkProviderServicePort};
 use core::fmt;
 use instrumentation::Instruments;
 use ryo_relations::Symbol;
-use ryo_symbols::{Dictionary, FrozenDictionary};
+use ryo_symbols::Dictionary;
 
 /// Request a connection that can be placed in the ordinary language registry.
 #[derive(Clone, Copy, Debug)]
@@ -17,28 +17,6 @@ pub struct OrdinaryRegistration<S>(
     /// Symbol policy selected by the caller for each registered language.
     pub S,
 );
-
-/// Wraps a `WalkProviderServicePort` and measuring kit as the `WalkEngine` the engine drives.
-pub struct NumberedWalk<W, I, D, S>
-where
-    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-    I: Instruments,
-{
-    /// Factory selected by the provider for every reader.
-    pub(super) workers: W,
-    /// Registration instance used exclusively for metadata.
-    pub(super) walk: W::Worker,
-    /// Shared spelling policy supplied at registration.
-    pub(super) table: S,
-    /// Factory for per-worker dictionaries.
-    pub(super) dictionaries: D,
-    /// Grammar and fixed names validated once before the language was published.
-    pub(super) vocabulary: WalkVocabulary,
-    /// Frozen base dictionary containing `""` at slot 0 followed by checked fixed names.
-    pub(super) base: FrozenDictionary,
-    /// Measuring adapter injected at link time.
-    pub(super) instruments: I,
-}
 
 impl<W, I, D, S> fmt::Debug for NumberedWalk<W, I, D, S>
 where

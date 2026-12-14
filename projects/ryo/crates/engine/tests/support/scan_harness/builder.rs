@@ -347,12 +347,12 @@ pub(crate) fn build_host_scan_service() -> ScanService<HostScanEnv> {
         symbols: SymbolTableService,
         openers: HostOpeners {
             walk: Arc::new(
-                NumberedWalk::new(
+                NumberedWalk::try_from((
                     DemoWalkFactory(Off),
                     ryo_symbols::DictionaryFactory::new(Off),
-                    &ryo_language::OrdinaryRegistration(SymbolTableService),
+                    || SymbolTableService,
                     Off,
-                )
+                ))
                 .expect("demo walk links"),
             ),
         },

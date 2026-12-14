@@ -375,12 +375,12 @@ where
     I: Instruments,
 {
     let mut registrar = ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService);
-    let walk = NumberedWalk::new(
+    let walk = NumberedWalk::try_from((
         DemoWalkFactory(kit.clone()),
         ryo_symbols::DictionaryFactory::new(kit.clone()),
-        &registrar,
+        || ryo_language::LanguageRegistration::<I>::symbol_table(&registrar),
         kit,
-    )
+    ))
     .expect("demo walk links");
     let pending = <ryo_language::OrdinaryRegistration<_> as ryo_language::LanguageRegistration<
         I,

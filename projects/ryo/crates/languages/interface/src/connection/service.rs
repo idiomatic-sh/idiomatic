@@ -260,7 +260,10 @@ macro_rules! file_source_answers {
 
 ryo_relations::each_relation!(file_source_answers);
 
-/// Links a language's walk and project engines into a `LanguageConnection` or custom registrar.
+/// Checks the worker vocabulary before linking the walk and project engines.
+///
+/// Empty or duplicate fixed names return a [`FixedNamesError`](crate::FixedNamesError)
+/// before the registrar selects a symbol table or receives the project.
 #[macro_export]
 macro_rules! link {
     (@project $project:expr, $instruments:expr) => { $crate::LinkedProject::new($project, $instruments) };
@@ -291,7 +294,21 @@ macro_rules! link {
             let dictionaries = $dictionaries;
             let instruments = $instruments;
             let registrar = &mut *$registrar;
-            $crate::NumberedWalk::new($walk, dictionaries, registrar, ::core::clone::Clone::clone(&instruments)).map(
+            <$crate::NumberedWalk<_, _, _, _> as ::core::convert::TryFrom<_>>::try_from((
+                $walk,
+                dictionaries,
+                || {
+                    fn select_table<I, R>(registrar: &R, _: &I) -> R::Table
+                    where
+                        I: $crate::Instruments,
+                        R: $crate::LanguageRegistration<I>,
+                    {
+                        $crate::LanguageRegistration::<I>::symbol_table(registrar)
+                    }
+                    select_table(&*registrar, &instruments)
+                },
+                ::core::clone::Clone::clone(&instruments),
+            )).map(
                 |walk| {
                     $crate::RegistrationServicePort::register(prepare(
                         registrar,

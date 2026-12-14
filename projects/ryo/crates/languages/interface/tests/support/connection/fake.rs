@@ -644,12 +644,12 @@ pub(crate) fn registration(
         return Err(ReplayError::new("expected registration name and build"));
     };
     let factory = ConnFactory(kit.clone());
-    let walk = NumberedWalk::new(
+    let walk = NumberedWalk::try_from((
         factory,
         DictionaryFactory::new(kit.clone()),
-        &ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService),
+        || ryo_language::SymbolTableService,
         kit.clone(),
-    )
+    ))
     .map_err(|error| ReplayError::new(error.to_string()))?;
     let project = LinkedProject::new(ConnProject, kit);
     let expected = str::from_utf8(capture.file("connection.txt")?)

@@ -1,0 +1,84 @@
+//! Registration rejects invalid names before selecting the symbol table.
+
+use super::schema::NumberedWalk;
+use super::service_test::{DuplicateFixedWalk, EmptyFixedWalk, SpelledWalk};
+use crate::DictionaryFactory;
+use crate::author::errors::FixedNamesError;
+use crate::author::types::FixedWord;
+use instrumentation::Off;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+
+#[test]
+fn construction_keeps_the_worker_that_supplied_the_vocabulary() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&calls);
+    let workers = move || {
+        let _previous = observed.fetch_add(1, Ordering::Relaxed);
+        SpelledWalk
+    };
+    let walk = NumberedWalk::try_from((
+        workers,
+        DictionaryFactory::new(Off),
+        || crate::SymbolTableService,
+        Off,
+    ))
+    .expect("unique vocabulary");
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        walk.vocabulary.fixed.0,
+        [ryo_table::NameText::from("alpha")]
+    );
+}
+
+#[test]
+fn a_language_whose_fixed_names_repeat_is_refused_at_link() {
+    let result = NumberedWalk::try_from((
+        || DuplicateFixedWalk,
+        DictionaryFactory::new(Off),
+        || crate::SymbolTableService,
+        Off,
+    ));
+    assert_eq!(
+        result.err(),
+        Some(FixedNamesError::Twice {
+            first: FixedWord::from(0_u32),
+            again: FixedWord::from(2_u32),
+        }),
+        "duplicate fixed names are refused with Twice"
+    );
+}
+
+#[test]
+fn a_vocabulary_that_states_a_fixed_name_twice_is_refused_naming_it() {
+    let result = NumberedWalk::try_from((
+        || DuplicateFixedWalk,
+        DictionaryFactory::new(Off),
+        || crate::SymbolTableService,
+        Off,
+    ));
+    assert_eq!(
+        result.err().map(|error| error.to_string()),
+        Some("the fixed name at place 2 is stated before, at place 0".to_owned()),
+        "duplicate fixed name prints build 139 error text"
+    );
+}
+
+#[test]
+fn an_empty_fixed_name_is_refused_at_link() {
+    let result = NumberedWalk::try_from((
+        || EmptyFixedWalk,
+        DictionaryFactory::new(Off),
+        || crate::SymbolTableService,
+        Off,
+    ));
+    assert_eq!(
+        result.err(),
+        Some(FixedNamesError::Empty {
+            place: FixedWord::from(1_u32),
+        }),
+        "empty fixed name is refused with Empty"
+    );
+}

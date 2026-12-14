@@ -554,12 +554,12 @@ pub(crate) struct ExtLanguagePort {
 
 impl ExtLanguagePort {
     pub(crate) fn new() -> Self {
-        let walk = NumberedWalk::new(
+        let walk = NumberedWalk::try_from((
             ExtWalkFactory,
             ryo_symbols::DictionaryFactory::new(Off),
-            &ryo_language::OrdinaryRegistration(SymbolTableService),
+            || SymbolTableService,
             Off,
-        )
+        ))
         .expect("ext walk links");
         let conn = LanguageConnection::new(
             LanguageName::from("ext".to_owned()),
@@ -789,12 +789,12 @@ impl FullOpeners {
     fn new() -> Self {
         Self {
             walk: Arc::new(
-                NumberedWalk::new(
+                NumberedWalk::try_from((
                     ExtWalkFactory,
                     ryo_symbols::DictionaryFactory::new(Off),
-                    &ryo_language::OrdinaryRegistration(SymbolTableService),
+                    || SymbolTableService,
                     Off,
-                )
+                ))
                 .expect("ext walk links"),
             ),
         }

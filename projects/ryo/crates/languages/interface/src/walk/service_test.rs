@@ -1,7 +1,7 @@
 //! Unit tests for `WalkUseCase`, `NumberedWalk` single-parse visits, `LanguageRegistration`, and `link!`.
 
 use super::concepts::numbered::interface::LanguageRegistration;
-use super::concepts::numbered::types::NumberedWalk;
+use super::concepts::numbered::schema::NumberedWalk;
 use super::constants::{NO_CONFIGURATION, UNAVAILABLE_CAPABILITY};
 use super::interface::{
     LanguageServicePort, SyntaxOutboundPort, SyntaxReadServicePort, WalkProviderServicePort,
@@ -287,13 +287,17 @@ impl ProjectUseCase for StubProjectUseCase {
 }
 
 #[derive(Default)]
-struct RecordingRegistrar(Arc<AtomicUsize>);
+struct RecordingRegistrar {
+    tables: AtomicUsize,
+    registrations: Arc<AtomicUsize>,
+}
 
 struct RecordedLanguage(LanguageName, LanguageBuild, Arc<AtomicUsize>);
 
 impl<I: Instruments> LanguageRegistration<I> for RecordingRegistrar {
     type Table = SymbolTableService;
     fn symbol_table(&self) -> Self::Table {
+        let _previous = self.tables.fetch_add(1, Ordering::SeqCst);
         SymbolTableService
     }
     type Registered = (LanguageName, LanguageBuild);
@@ -327,7 +331,7 @@ where
             P,
         ),
     ) -> Self {
-        Self(name, build, Arc::clone(&registrar.0))
+        Self(name, build, Arc::clone(&registrar.registrations))
     }
 }
 
@@ -366,16 +370,16 @@ fn visit_parses_once_per_file() {
     let storage = instrumentation::recording::Recorder::default();
     let parses = Arc::new(AtomicUsize::new(0_usize));
     let observed = Arc::clone(&parses);
-    let walk = NumberedWalk::new(
+    let walk = NumberedWalk::try_from((
         move || CountingWalk {
             language: NativeExtension(".src"),
             parses: Arc::clone(&observed),
             recorder: chosen.clone(),
         },
         DictionaryFactory::new(storage.clone()),
-        &crate::OrdinaryRegistration(SymbolTableService),
+        || SymbolTableService,
         registered.clone(),
-    );
+    ));
     let Ok(walk) = walk else {
         panic!("CountingWalk constructs NumberedWalk");
     };
@@ -497,12 +501,12 @@ fn detected_visits_use_the_same_recognition_policy_as_registration() {
         parses: Arc::default(),
         recorder: Off,
     };
-    let walk = NumberedWalk::new(
+    let walk = NumberedWalk::try_from((
         factory,
         DictionaryFactory::new(Off),
-        &crate::OrdinaryRegistration(SymbolTableService),
+        || SymbolTableService,
         Off,
-    )
+    ))
     .expect("checked provider");
     let mut reader = walk.open();
     let mut tree = FileTreeFactory::new(Off).empty();
@@ -543,16 +547,16 @@ fn word_request_controls_token_word_population() {
     let storage = instrumentation::recording::Recorder::default();
     let chosen = kit.clone();
     let parses = Arc::new(AtomicUsize::new(0_usize));
-    let Ok(walk) = NumberedWalk::new(
+    let Ok(walk) = NumberedWalk::try_from((
         move || CountingWalk {
             language: NativeExtension(".src"),
             parses: Arc::clone(&parses),
             recorder: chosen.clone(),
         },
         DictionaryFactory::new(storage.clone()),
-        &crate::OrdinaryRegistration(SymbolTableService),
+        || SymbolTableService,
         kit.clone(),
-    ) else {
+    )) else {
         panic!("CountingWalk constructs NumberedWalk");
     };
     let mut reader = walk.open();
@@ -646,7 +650,47 @@ fn link_resolves_input_functions_in_the_callers_scope() {
     )
     .expect("link using the caller's name");
     assert_eq!(name.as_ref(), "caller-selected");
-    assert_eq!(registrar.0.load(Ordering::SeqCst), 1);
+    assert_eq!(registrar.registrations.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn link_rejects_invalid_vocabulary_before_selecting_a_table_or_registering() {
+    use super::concepts::numbered::service_test::{DuplicateFixedWalk, EmptyFixedWalk};
+    use crate::{FixedNamesError, FixedWord};
+
+    let mut registrar = RecordingRegistrar::default();
+    let empty = crate::link!(
+        "empty",
+        walk: || EmptyFixedWalk,
+        project: StubProjectUseCase,
+        dictionaries: DictionaryFactory::new(Off),
+        instruments: Off,
+        register: &mut registrar,
+    );
+    assert_eq!(
+        empty,
+        Err(FixedNamesError::Empty {
+            place: FixedWord::from(1_u32)
+        })
+    );
+
+    let duplicate = crate::link!(
+        "duplicate",
+        walk: || DuplicateFixedWalk,
+        project: StubProjectUseCase,
+        dictionaries: DictionaryFactory::new(Off),
+        instruments: Off,
+        register: &mut registrar,
+    );
+    assert_eq!(
+        duplicate,
+        Err(FixedNamesError::Twice {
+            first: FixedWord::from(0_u32),
+            again: FixedWord::from(2_u32),
+        })
+    );
+    assert_eq!(registrar.tables.load(Ordering::SeqCst), 0);
+    assert_eq!(registrar.registrations.load(Ordering::SeqCst), 0);
 }
 
 #[test]
@@ -661,7 +705,8 @@ fn link_macro_and_unavailable_capability_constant() {
         register: &mut registrar,
     )
     .expect("link! registers through custom LanguageRegistration");
-    assert_eq!(registrar.0.load(Ordering::SeqCst), 1);
+    assert_eq!(registrar.tables.load(Ordering::SeqCst), 1);
+    assert_eq!(registrar.registrations.load(Ordering::SeqCst), 1);
     assert_eq!(
         name.as_ref(),
         "sample",
@@ -864,16 +909,16 @@ impl crate::Dictionaries for RegistrationDictionaries {
 #[test]
 fn preparing_a_custom_registration_defers_the_selected_policy() {
     let mut registrar = RecordingRegistrar::default();
-    let walk = NumberedWalk::new(
+    let walk = NumberedWalk::try_from((
         || CountingWalk {
             language: NativeExtension(".src"),
             parses: Arc::new(AtomicUsize::new(0)),
             recorder: Off,
         },
         DictionaryFactory::new(Off),
-        &registrar,
+        || LanguageRegistration::<Off>::symbol_table(&registrar),
         Off,
-    )
+    ))
     .expect("checked walk");
     let pending = RecordedLanguage::from((
         &mut registrar,
@@ -882,9 +927,9 @@ fn preparing_a_custom_registration_defers_the_selected_policy() {
         walk,
         crate::LinkedProject::new(StubProjectUseCase, Off),
     ));
-    assert_eq!(registrar.0.load(Ordering::SeqCst), 0);
+    assert_eq!(registrar.registrations.load(Ordering::SeqCst), 0);
     let (name, build) = crate::RegistrationServicePort::register(pending);
-    assert_eq!(registrar.0.load(Ordering::SeqCst), 1);
+    assert_eq!(registrar.registrations.load(Ordering::SeqCst), 1);
     assert_eq!(name.as_ref(), "custom");
     assert_eq!(build.as_ref(), "caller");
 }
@@ -894,16 +939,16 @@ fn binding_a_language_does_not_publish_it_before_registration() {
     let kit = RegistrationProbe::default();
     let chosen = kit.clone();
     let mut registrar = crate::OrdinaryRegistration(SymbolTableService);
-    let walk = NumberedWalk::new(
+    let walk = NumberedWalk::try_from((
         move || CountingWalk {
             language: NativeExtension(".src"),
             parses: Arc::new(AtomicUsize::new(0)),
             recorder: chosen.clone(),
         },
         DictionaryFactory::new(kit.clone()),
-        &registrar,
+        || LanguageRegistration::<RegistrationProbe>::symbol_table(&registrar),
         kit.clone(),
-    )
+    ))
     .expect("checked walk");
     let pending =
         <crate::OrdinaryRegistration<_> as LanguageRegistration<RegistrationProbe>>::Pending::from(

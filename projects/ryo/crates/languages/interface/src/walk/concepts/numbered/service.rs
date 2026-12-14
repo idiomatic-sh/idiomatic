@@ -4,12 +4,11 @@ use super::constants::{
     PROJECTIONS, RETAIN_NOTES_BYTES, RETAIN_WORDS, TRIGGER_NOTES_BYTES, TRIGGER_WORDS,
 };
 use super::interface::{LanguageRegistration, RegistrationServicePort};
-use super::types::{ClosureConsumer, NumberedWalk, OrdinaryRegistration, TypedWalkReader};
+use super::schema::{CheckedVocabulary, NumberedWalk};
+use super::types::{ClosureConsumer, OrdinaryRegistration, TypedWalkReader};
 use crate::author::concepts::symbol_table::interface::SymbolTable;
 use crate::author::concepts::symbol_table::types::Symbols;
-use crate::author::errors::FixedNamesError;
-use crate::author::service::FixedVocabulary;
-use crate::author::types::{Bytes, CheckedNames, SourcePath};
+use crate::author::types::{Bytes, SourcePath};
 use crate::connection::concepts::file_visit::types::NumberedVisitState;
 use crate::connection::concepts::language_connection::interface::{NumberedReader, WalkEngine};
 use crate::connection::concepts::language_connection::service::ConnectionBuilder;
@@ -122,41 +121,25 @@ where
     D: ryo_symbols::Dictionaries<Instruments = I>,
     I: Instruments,
 {
-    /// Wraps a language's `WalkProviderServicePort` and measuring kit, validating and freezing its fixed names.
-    ///
-    /// The registrar selects the symbol table shared by this walk's readers.
-    /// The root supplies the same recorder to the walk, dictionary factory and this wrapper.
-    /// The wrapper measures the vocabulary request and the walk measures its nested work.
-    ///
-    /// # Errors
-    ///
-    /// Returns `FixedNamesError::Empty` if any fixed name is empty, or `FixedNamesError::Twice`
-    /// if a fixed name appears more than once in the fixed vocabulary.
-    // ignore: idiomatic.arch/validation-at-edges - canonical public kernel checked-value constructor invoked by ryo_language::link!
-    pub fn new(
+    /// Bind the registrar's symbol policy to an already checked walk.
+    #[must_use = "the numbered walk owns the checked registration worker"]
+    pub(super) fn new(
         workers: W,
+        walk: W::Worker,
         dictionaries: D,
-        registrar: &impl LanguageRegistration<I, Table = S>,
+        table: S,
         instruments: I,
-    ) -> Result<Self, FixedNamesError> {
-        let vocab_start = instruments.enter(PointName::from(LanguagePoint::Vocabulary));
-        let walk = workers.worker();
-        let vocabulary = walk.vocabulary();
-        instruments.leave(vocab_start, &[]);
-
-        let checked = CheckedNames::try_from(vocabulary.fixed.0.as_slice())?;
-
-        let base = FixedVocabulary::new(&dictionaries, &instruments).freeze(checked);
-
-        Ok(Self {
+        checked: CheckedVocabulary,
+    ) -> Self {
+        Self {
             workers,
-            table: registrar.symbol_table(),
+            table,
             walk,
             dictionaries,
-            vocabulary,
-            base,
+            vocabulary: checked.vocabulary,
+            base: checked.base,
             instruments,
-        })
+        }
     }
 
     /// Construct a reader's language worker against the registered grammar.

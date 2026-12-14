@@ -158,12 +158,12 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
             inputs.push((file.path.clone(), file.source.clone()));
             let _prev = files_map.insert(ordinal, file);
         }
-        let walk = NumberedWalk::new(
+        let walk = NumberedWalk::try_from((
             BatchWalkFactory::new(kit.clone(), files_map),
             DictionaryFactory::new(kit.clone()),
-            &ryo_language::OrdinaryRegistration(SymbolTableService),
+            || SymbolTableService,
             kit.clone(),
-        )
+        ))
         .map_err(|error| ReplayError::new(error.to_string()))?;
         Ok(Preparation {
             prepared: WalkPrepared {
@@ -308,12 +308,12 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
         inputs.push((file.path.clone(), file.source.clone()));
         let _prev = files_map.insert(idx, file);
     }
-    let Ok(walk) = NumberedWalk::new(
+    let Ok(walk) = NumberedWalk::try_from((
         BatchWalkFactory::new(Off, files_map),
         DictionaryFactory::new(Off),
-        &ryo_language::OrdinaryRegistration(SymbolTableService),
+        || SymbolTableService,
         Off,
-    ) else {
+    )) else {
         return;
     };
     let mut store = open_worker(Off);
@@ -563,12 +563,12 @@ impl SingleVisit {
             return Err(ReplayError::new("missing first file elements"));
         }
         let kit = kit.at_point(operation.into());
-        let walk = NumberedWalk::new(
+        let walk = NumberedWalk::try_from((
             BatchWalkFactory::new(kit.clone(), HashMap::from([(0_u32, record)])),
             DictionaryFactory::new(kit.clone()),
-            &ryo_language::OrdinaryRegistration(SymbolTableService),
+            || SymbolTableService,
             kit.clone(),
-        )
+        ))
         .map_err(|error| ReplayError::new(error.to_string()))?;
         let observed = NumberedObservation {
             words: Vec::with_capacity(elements.len()),
@@ -673,12 +673,12 @@ impl ReplayCase<RecordingKit> for VocabularyReplay {
         })
     }
     fn run((factory, kit, path, source): &mut Self::Prepared) -> Self::Output<'_> {
-        let walk = NumberedWalk::new(
+        let walk = NumberedWalk::try_from((
             factory.clone(),
             DictionaryFactory::new(kit.clone()),
-            &ryo_language::OrdinaryRegistration(SymbolTableService),
+            || SymbolTableService,
             kit.clone(),
-        )
+        ))
         .map_err(|error| ReplayError::new(error.to_string()))?;
         let request = WalkRequest {
             path: SourcePath::from(path.as_str()),

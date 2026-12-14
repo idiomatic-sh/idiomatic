@@ -117,12 +117,12 @@ impl<K: Instruments> LanguageRegistrations<K> {
     {
         let workers = make_factory(self.kit.clone());
         let mut registrar = ProviderRegistrar(ryo_language::SymbolTableService);
-        let numbered = NumberedWalk::new(
+        let numbered = NumberedWalk::try_from((
             workers,
             self.workers.dictionaries.clone(),
-            &registrar,
+            || ryo_language::LanguageRegistration::<K>::symbol_table(&registrar),
             self.kit.clone(),
-        )?;
+        ))?;
         let project = make_project(self.kit.clone());
         let pending =
             <ProviderRegistrar<_> as ryo_language::LanguageRegistration<K>>::Pending::from((

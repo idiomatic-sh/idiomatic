@@ -1,9 +1,8 @@
 //! Unit tests for `NumberedWalk` validation and walk error mapping.
 
-use super::types::NumberedWalk;
+use super::schema::NumberedWalk;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::symbol_table::types::Symbols;
-use crate::author::errors::FixedNamesError;
 use crate::author::types::{ByteSlice, FixedNames, FixedWord, SourcePath};
 use crate::connection::concepts::file_visit::interface::ParsedVisitServicePort;
 use crate::connection::concepts::file_visit::types::ParsedFile;
@@ -148,12 +147,12 @@ macro_rules! stub_walk {
 
 stub_walk!(pub(crate) SpelledWalk, fixed: vec![NameText::from("alpha")], outcome: Err(WalkError::Library));
 stub_walk!(
-    DuplicateFixedWalk,
+    pub(in crate::walk) DuplicateFixedWalk,
     fixed: vec![NameText::from("alpha"), NameText::from("beta"), NameText::from("alpha")],
     outcome: Err(WalkError::Unsupported)
 );
 stub_walk!(
-    EmptyFixedWalk,
+    pub(in crate::walk) EmptyFixedWalk,
     fixed: vec![NameText::from("alpha"), NameText::from("")],
     outcome: Err(WalkError::Unsupported)
 );
@@ -164,63 +163,13 @@ stub_walk!(
 );
 
 #[test]
-fn a_language_whose_fixed_names_repeat_is_refused_at_link() {
-    let result = NumberedWalk::new(
-        || DuplicateFixedWalk,
-        DictionaryFactory::new(Off),
-        &crate::OrdinaryRegistration(crate::SymbolTableService),
-        Off,
-    );
-    assert_eq!(
-        result.err(),
-        Some(FixedNamesError::Twice {
-            first: FixedWord::from(0_u32),
-            again: FixedWord::from(2_u32),
-        }),
-        "duplicate fixed names are refused with Twice"
-    );
-}
-
-#[test]
-fn a_vocabulary_that_states_a_fixed_name_twice_is_refused_naming_it() {
-    let result = NumberedWalk::new(
-        || DuplicateFixedWalk,
-        DictionaryFactory::new(Off),
-        &crate::OrdinaryRegistration(crate::SymbolTableService),
-        Off,
-    );
-    assert_eq!(
-        result.err().map(|error| error.to_string()),
-        Some("the fixed name at place 2 is stated before, at place 0".to_owned()),
-        "duplicate fixed name prints build 139 error text"
-    );
-}
-
-#[test]
-fn an_empty_fixed_name_is_refused_at_link() {
-    let result = NumberedWalk::new(
-        || EmptyFixedWalk,
-        DictionaryFactory::new(Off),
-        &crate::OrdinaryRegistration(crate::SymbolTableService),
-        Off,
-    );
-    assert_eq!(
-        result.err(),
-        Some(FixedNamesError::Empty {
-            place: FixedWord::from(1_u32),
-        }),
-        "empty fixed name is refused with Empty"
-    );
-}
-
-#[test]
 fn a_parser_failure_propagates_library_error_through_numbered_walk() {
-    let walk = NumberedWalk::new(
+    let walk = NumberedWalk::try_from((
         || SpelledWalk,
         DictionaryFactory::new(Off),
-        &crate::OrdinaryRegistration(crate::SymbolTableService),
+        || crate::SymbolTableService,
         Off,
-    )
+    ))
     .expect("valid vocabulary constructs NumberedWalk");
     let mut reader = walk.open();
     let mut tree = FileTreeFactory::new(Off).empty();
@@ -256,12 +205,12 @@ fn a_parser_failure_propagates_library_error_through_numbered_walk() {
 
 #[test]
 fn a_walk_that_returns_ok_without_calling_visit_is_refused_as_unsupported() {
-    let walk = NumberedWalk::new(
+    let walk = NumberedWalk::try_from((
         || ZeroVisitWalk,
         DictionaryFactory::new(Off),
-        &crate::OrdinaryRegistration(crate::SymbolTableService),
+        || crate::SymbolTableService,
         Off,
-    )
+    ))
     .expect("valid vocabulary constructs NumberedWalk");
     let mut reader = walk.open();
     let mut tree = FileTreeFactory::new(Off).empty();
@@ -504,7 +453,7 @@ fn rejects_duplicate_visit_and_reuses_the_reader() {
     let chosen = kit.clone();
     let resets = Arc::new(AtomicUsize::new(usize::MAX));
     let seen = Arc::clone(&resets);
-    let walk = NumberedWalk::new(
+    let walk = NumberedWalk::try_from((
         move || GatedWalk {
             recorder: chosen.clone(),
             metadata: Metadata::Words,
@@ -514,9 +463,9 @@ fn rejects_duplicate_visit_and_reuses_the_reader() {
             observed_buf_cap_before_walk: Arc::default(),
         },
         DictionaryFactory::new(kit.clone()),
-        &crate::OrdinaryRegistration(crate::SymbolTableService),
+        || crate::SymbolTableService,
         kit.clone(),
-    )
+    ))
     .expect("register");
     let mut reader = walk.open();
     let mut tree = FileTreeFactory::new(kit.clone()).empty();
@@ -566,7 +515,7 @@ fn each_open_owns_one_worker_and_reuses_it_across_files() {
     let count = Arc::clone(&created);
     let resets = [(); 3].map(|()| Arc::new(AtomicUsize::new(usize::MAX)));
     let seen = resets.clone();
-    let walk = NumberedWalk::new(
+    let walk = NumberedWalk::try_from((
         move || {
             let slot = count.fetch_add(1, Ordering::SeqCst);
             GatedWalk {
@@ -579,9 +528,9 @@ fn each_open_owns_one_worker_and_reuses_it_across_files() {
             }
         },
         DictionaryFactory::new(kit.clone()),
-        &crate::OrdinaryRegistration(crate::SymbolTableService),
+        || crate::SymbolTableService,
         kit.clone(),
-    )
+    ))
     .expect("register");
     assert_eq!(created.load(Ordering::SeqCst), 1, "one metadata instance");
     let mut first = walk.open();
@@ -631,7 +580,7 @@ fn changed_worker_vocabulary_or_configuration_cannot_reach_a_file() {
         let calls = AtomicUsize::new(0);
         let observed = Arc::new(AtomicUsize::new(usize::MAX));
         let parsed = Arc::clone(&observed);
-        let walk = NumberedWalk::new(
+        let walk = NumberedWalk::try_from((
             move || {
                 let first = calls.fetch_add(1, Ordering::SeqCst) == 0;
                 GatedWalk {
@@ -648,9 +597,9 @@ fn changed_worker_vocabulary_or_configuration_cannot_reach_a_file() {
                 }
             },
             DictionaryFactory::new(kit.clone()),
-            &crate::OrdinaryRegistration(crate::SymbolTableService),
+            || crate::SymbolTableService,
             kit.clone(),
-        )
+        ))
         .expect("initial metadata valid");
         assert!(matches!(walk.try_worker(), Err(WalkError::WorkerMismatch)));
         let mut reader = walk.open();
@@ -674,7 +623,7 @@ fn changed_worker_vocabulary_or_configuration_cannot_reach_a_file() {
 fn explicit_vocabulary_reads_still_execute_the_registered_provider() {
     let kit = Recorder::default();
     let chosen = kit.clone();
-    let walk = NumberedWalk::new(
+    let walk = NumberedWalk::try_from((
         move || GatedWalk {
             recorder: chosen.clone(),
             metadata: Metadata::Words,
@@ -684,9 +633,9 @@ fn explicit_vocabulary_reads_still_execute_the_registered_provider() {
             observed_buf_cap_before_walk: Arc::default(),
         },
         DictionaryFactory::new(kit.clone()),
-        &crate::OrdinaryRegistration(crate::SymbolTableService),
+        || crate::SymbolTableService,
         kit,
-    )
+    ))
     .expect("register");
     let _reader = walk.open_typed();
     assert_eq!(walk.walk.vocabulary_reads.load(Ordering::SeqCst), 1);
@@ -701,7 +650,7 @@ fn numbered_metadata_belongs_to_the_selected_walk_instance() {
     let make = |metadata| {
         let kit = Recorder::default();
         let chosen = kit.clone();
-        NumberedWalk::new(
+        NumberedWalk::try_from((
             move || GatedWalk {
                 recorder: chosen.clone(),
                 configuration: NO_CONFIGURATION,
@@ -711,9 +660,9 @@ fn numbered_metadata_belongs_to_the_selected_walk_instance() {
                 observed_buf_cap_before_walk: Arc::default(),
             },
             DictionaryFactory::new(kit.clone()),
-            &crate::OrdinaryRegistration(crate::SymbolTableService),
+            || crate::SymbolTableService,
             kit,
-        )
+        ))
         .expect("construct walk")
     };
     let plain = make(Metadata::Deferred);
@@ -770,7 +719,7 @@ fn wrapper_gates_detected_by_recognizes_and_resets_scratch_after_every_file() {
     let cap_seen = Arc::new(AtomicUsize::new(0_usize));
     let resets = Arc::clone(&resets_seen);
     let capacity = Arc::clone(&cap_seen);
-    let walk = NumberedWalk::new(
+    let walk = NumberedWalk::try_from((
         move || GatedWalk {
             recorder: chosen.clone(),
             configuration: NO_CONFIGURATION,
@@ -780,9 +729,9 @@ fn wrapper_gates_detected_by_recognizes_and_resets_scratch_after_every_file() {
             observed_buf_cap_before_walk: Arc::clone(&capacity),
         },
         DictionaryFactory::new(kit.clone()),
-        &crate::OrdinaryRegistration(crate::SymbolTableService),
+        || crate::SymbolTableService,
         kit.clone(),
-    )
+    ))
     .expect("construct walk");
     let mut reader = walk.open();
     let (mut tree, mut symbols) = (

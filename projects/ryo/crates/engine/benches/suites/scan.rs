@@ -205,20 +205,20 @@ where
     }
     let shared_map = Arc::new(map);
     let walk_arc = Arc::new(
-        NumberedWalk::new(
+        NumberedWalk::try_from((
             ScanWalkFactory(Arc::clone(&shared_map), kit.clone()),
             ryo_symbols::DictionaryFactory::new(kit.clone()),
-            &ryo_language::OrdinaryRegistration(SymbolTableService),
+            || SymbolTableService,
             kit.clone(),
-        )
+        ))
         .map_err(|err| ReplayError::new(err.to_string()))?,
     );
-    let conn_walk = NumberedWalk::new(
+    let conn_walk = NumberedWalk::try_from((
         ScanWalkFactory(shared_map, kit.clone()),
         ryo_symbols::DictionaryFactory::new(kit.clone()),
-        &ryo_language::OrdinaryRegistration(SymbolTableService),
+        || SymbolTableService,
         kit.clone(),
-    )
+    ))
     .map_err(|err| ReplayError::new(err.to_string()))?;
     let conn = LanguageConnection::new(
         LanguageName::from("corpus".to_owned()),

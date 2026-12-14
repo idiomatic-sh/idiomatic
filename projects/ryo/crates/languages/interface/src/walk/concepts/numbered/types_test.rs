@@ -1,6 +1,6 @@
 //! Unit tests for `NumberedWalk` storage accessors and `Debug`.
 
-use super::types::NumberedWalk;
+use super::schema::NumberedWalk;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::types::SourcePath;
 use crate::connection::concepts::file_visit::interface::ParsedVisitServicePort;
@@ -19,7 +19,6 @@ use crate::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use instrumentation::Off;
 use ryo_operators::TextCarriage;
 use ryo_relations::{AbsenceCause, Expansions, OptionalCapability, Relation, UnknownName};
-use ryo_symbols::FrozenDictionary;
 use ryo_table::Count;
 use ryo_tree::{FileTreeWriter, KindBits};
 
@@ -123,15 +122,13 @@ impl<V: ParsedVisitServicePort<StubWalk>> WalkUseCase
 
 #[test]
 fn numbered_walk_accessors_and_debug() {
-    let numbered = NumberedWalk {
-        workers: || StubWalk,
-        table: crate::SymbolTableService,
-        walk: StubWalk,
-        dictionaries: crate::DictionaryFactory::new(Off),
-        vocabulary: WalkVocabulary::default(),
-        base: FrozenDictionary::default(),
-        instruments: Off,
-    };
+    let numbered = NumberedWalk::try_from((
+        || StubWalk,
+        crate::DictionaryFactory::new(Off),
+        || crate::SymbolTableService,
+        Off,
+    ))
+    .expect("the empty vocabulary is valid");
     assert_eq!(
         numbered.walk.uses_project(),
         ProjectUse::Ignores,
