@@ -414,7 +414,7 @@ then.findings = [
 
 [[scenarios]]
 id = "item-names-in-data"
-scenario = "Operator items do not reserve the same name for generic inputs or enum variants in other components."
+scenario = "A generic parameter and a same-module enum variant can share an operator item name. A qualified item dependency remains visible."
 given.files.'crates/kernel/demo/src/catalog/item.rs' = 'impl OperatorsItem for Entry {}'
 given.files.'crates/kernel/demo/src/model/service.rs' = '''
 enum Event { Entry }

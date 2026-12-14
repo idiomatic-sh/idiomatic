@@ -62,7 +62,7 @@ let associated-lists = select r.parent as item, l.id as list from nodes as l joi
 let associated-items = select l.item as item, r.child as member from associated-lists as l join "syntax-child" as r on l.list = r.parent;
 let inherited = select r.member as item, l.param as param, l.name as name from type-parameters as l join associated-items as r on l.item = r.item;
 let scoped = union(left=type-parameters, right=inherited);
-let generic-types = select l.occurrence as id from "resolves" as l join scoped as r on l.owner = r.item and l.definition = r.param;
+let resolved-parameters = select l.occurrence as id from "resolves" as l join scoped as r on l.owner = r.item and l.definition = r.param;
 
 let expressions = select id from nodes where glob_any(kind, "{path-expr,record-expr}");
 let uses = select l.child as id from "syntax-child" as l join expressions as r on l.parent = r.id;
@@ -127,7 +127,16 @@ let local-types = select id, name from "defines" where glob_any(kind, "{enum,str
 let shadows = union(left=imported-names, right=local-types);
 let block-bindings = axis(from=shadows, relation="syntax-child", direction=nearest-ancestor, domain=blocks);
 let enclosing-blocks = axis(from=generic-candidates, relation="syntax-child", direction=ancestor, domain=blocks);
-let uncertain = select l.id as id from enclosing-blocks as l join block-bindings as r on l.related = r.related and l.name = r.name;
+let stars = select id from tree where text = "*";
+let wildcard-parents = select r.parent as id from stars as l join "syntax-child" as r on l.id = r.child;
+let wildcard-imports = select l.id as id from wildcard-parents as l join nodes as r on l.id = r.id where r.kind = "use-tree";
+let wildcard-blocks = axis(from=wildcard-imports, relation="syntax-child", direction=nearest-ancestor, domain=blocks);
+let glob-scopes = select related as id from wildcard-blocks;
+let obscured-types = axis(from=resolved-parameters, relation="syntax-child", direction=ancestor, domain=glob-scopes);
+let generic-types = antijoin(left=resolved-parameters, right=obscured-types, left-on=["id"], right-on=["id"]);
+let glob-shadows = select l.id as id from enclosing-blocks as l join glob-scopes as r on l.related = r.id;
+let named-shadows = select l.id as id from enclosing-blocks as l join block-bindings as r on l.related = r.related and l.name = r.name;
+let uncertain = union(left=named-shadows, right=glob-shadows);
 let generic-owners = antijoin(left=declared-owners, right=uncertain, left-on=["id"], right-on=["id"]);
 let concrete-owners = antijoin(left=selections, right=generic-owners, left-on=["id"], right-on=["id"]);
 let calls = select id, file, span, target from concrete-owners;
@@ -160,7 +169,8 @@ let self-sites = select id, variant, related as scope from sites where target = 
 let self-items = axis(from=self-sites, relation="syntax-child", direction=nearest-ancestor, domain=items);
 let member-impls = select l.id as id, l.variant as variant, l.scope as scope, r.item as impl from self-items as l join associated-items as r on l.related = r.member;
 let owner-types = select l.impl as impl, l.ty as ty from headers as l join owners as r on l.impl = r.impl and l.pos = r.pos;
-let resolved-impls = select l.impl as impl, r.definition as declaration from owner-types as l join "resolves" as r on l.ty = r.occurrence;
+let module-impls = select l.impl as impl, l.ty as ty from owner-types as l join module-items as r on l.impl = r.id;
+let resolved-impls = select l.impl as impl, r.definition as declaration from module-impls as l join "resolves" as r on l.ty = r.occurrence;
 let self-owners = select l.id as id, l.variant as variant, l.scope as scope, r.declaration as declaration from member-impls as l join resolved-impls as r on l.impl = r.impl;
 let self-variants = select l.id as id from self-owners as l join declared-variants as r on l.declaration = r.declaration and l.scope = r.scope and l.variant = r.leaf;
 let explicit-variants = union(left=local-variants, right=inline-variants);
@@ -974,4 +984,58 @@ then.findings = [
   { path = "crates/client/src/service.rs", line = 6 },
   { path = "crates/client/src/service.rs", line = 12 },
   { path = "crates/client/src/service.rs", line = 17 },
+]
+
+[[scenarios]]
+id = "block-type-bindings"
+scenario = "Local unions and wildcard imports prevent a generic or enum spelling from proving which type owns a selection."
+given.files.'crates/provider/src/service.rs' = 'impl ReadPort for Stream {}'
+given.files.'crates/client/src/service.rs' = '''
+enum Status { Stream }
+fn local<Stream>() {
+    union Stream { bits: u32 }
+    let _ = Stream::new();
+}
+fn glob<Stream>() {
+    use provider::*;
+    let _ = Stream::new();
+    let _ = Status::Stream;
+}
+fn nested<Stream: Default>() {
+    { use provider::{nested::*}; let _ = Stream::new(); }
+    let _ = Stream::default();
+    { use provider::*; let value: Stream = get(); }
+}
+'''
+then.findings = [
+  { path = "crates/client/src/service.rs", line = 4 },
+  { path = "crates/client/src/service.rs", line = 8 },
+  { path = "crates/client/src/service.rs", line = 9 },
+  { path = "crates/client/src/service.rs", line = 12 },
+  { path = "crates/client/src/service.rs", line = 14 },
+]
+
+[[scenarios]]
+id = "uncertain-self"
+scenario = "A block-local impl, a trait default and a generic impl cannot borrow a module enum's Self proof."
+given.files.'crates/provider/src/service.rs' = 'impl ReadPort for Stream {}'
+given.files.'crates/client/src/service.rs' = '''
+enum Status { Stream }
+fn outer() {
+    use other::Status;
+    impl Status { fn read() -> Self { Self::Stream } }
+}
+trait Source { fn read() -> Self { Self::Stream } }
+impl<Status> Source for Status { fn read() -> Self { Self::Stream } }
+fn glob() {
+    use other::*;
+    impl Status { fn get() -> Self { Self::Stream } }
+}
+impl Status { fn local() -> Self { Self::Stream } }
+'''
+then.findings = [
+  { path = "crates/client/src/service.rs", line = 4 },
+  { path = "crates/client/src/service.rs", line = 6 },
+  { path = "crates/client/src/service.rs", line = 7 },
+  { path = "crates/client/src/service.rs", line = 10 },
 ]
