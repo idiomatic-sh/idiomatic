@@ -49,6 +49,7 @@ impl EmbeddedReaders for EmptyEmbeddedReaders {
 pub(crate) fn fake_walk()
 -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = WalkQuietInstruments> {
     super::factory::new(WalkPorts {
+        fields: crate::domain::fields::service::FieldsService,
         fills: super::readers::fills::factory::new(
             WalkQuietInstruments,
             crate::factory::relation_readers(&WalkQuietInstruments),

@@ -4,8 +4,7 @@
 
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;
-use crate::domain::fields::interface::{Fields as _, OrderedFieldNames as _};
-use crate::domain::fields::service::FieldsService;
+use crate::domain::fields::interface::{Fields, OrderedFieldNames as _};
 use crate::domain::file_view::interface::{FileView, OpenFile as _};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{PassState, TypeScriptFile, TypeScriptWalkFile};
@@ -86,10 +85,12 @@ pub(crate) struct WalkNotes<N, F> {
 
 /// Collaborators injected into the TypeScript walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, E, N, I, L, F, R>
+pub(crate) struct WalkPorts<S, E, N, I, L, F, R, K>
 where
     I: Instruments,
 {
+    /// Grammar vocabulary selected when the provider opens.
+    pub(crate) fields: K,
     /// Relation readers bound when the worker opens.
     pub(crate) fills: R,
     /// Native file recognition, bound at provider construction.
@@ -198,13 +199,14 @@ impl<P> WalkProviderService<P> {
 }
 
 /// Walk provider for TypeScript.
-impl<S, E, N, I, L, F, R> WalkProviderServicePort
-    for WalkProviderService<WalkPorts<S, E, N, I, L, F, R>>
+impl<S, E, N, I, L, F, R, K> WalkProviderServicePort
+    for WalkProviderService<WalkPorts<S, E, N, I, L, F, R, K>>
 where
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,
     E: EmbeddedReaders,
     R: FillsServicePort<I>,
+    K: Fields + Send + Sync + 'static,
     N: NotesPort + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
@@ -380,17 +382,18 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, E, N, I, L, F, R, V> WalkUseCase
-    for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, E, N, I, L, F, R>>, V>
+impl<S, E, N, I, L, F, R, K, V> WalkUseCase
+    for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, E, N, I, L, F, R, K>>, V>
 where
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,
     E: EmbeddedReaders,
     R: FillsServicePort<I>,
+    K: Fields + Send + Sync + 'static,
     N: NotesPort + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
-    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, E, N, I, L, F, R>>>,
+    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, E, N, I, L, F, R, K>>>,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;
@@ -633,12 +636,13 @@ fn vocabulary_of(kinds: ryo_language::WalkKinds, fields: FieldNames) -> WalkVoca
     }
 }
 
-impl<S, E, N, I, L, F, R> Fillers for WalkProviderService<WalkPorts<S, E, N, I, L, F, R>>
+impl<S, E, N, I, L, F, R, K> Fillers for WalkProviderService<WalkPorts<S, E, N, I, L, F, R, K>>
 where
     L: Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,
     E: EmbeddedReaders,
     R: FillsServicePort<I>,
+    K: Fields + Send + Sync + 'static,
     N: NotesPort + 'static,
     F: crate::domain::fact_notes::interface::FactNotesServicePort,
     I: Instruments,
@@ -692,7 +696,10 @@ where
     fn vocabulary(&self) -> WalkVocabulary {
         vocabulary_of(
             kind_names(&self.ports.instruments),
-            FieldsService.vocabulary(&self.ports.instruments).names(),
+            self.ports
+                .fields
+                .vocabulary(&self.ports.instruments)
+                .names(),
         )
     }
 }

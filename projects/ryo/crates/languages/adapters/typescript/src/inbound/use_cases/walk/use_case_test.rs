@@ -600,6 +600,7 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
         counts: Arc::clone(&counts),
     };
     let walk = super::factory::new(WalkPorts {
+        fields: crate::domain::fields::service::FieldsService,
         fills: super::readers::fills::factory::new(
             QuietKit,
             crate::factory::relation_readers(&QuietKit),
