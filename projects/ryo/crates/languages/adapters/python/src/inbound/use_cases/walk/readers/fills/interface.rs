@@ -7,8 +7,9 @@ use ryo_language::{
 
 /// Declare each supported reader once for construction, dispatch and forwarding.
 macro_rules! each_reader {
-    ($emit:ident) => {
+    ($emit:ident $(, $view:ty)?) => {
         $emit! {
+            $($view;)?
             annotates: Annotates => FillItem;
             annotation_evaluation: AnnotationEvaluation => FillItem;
             assigns: Assigns => FillItem;
@@ -111,35 +112,20 @@ macro_rules! bundle {
 
 each_reader!(bundle);
 
-/// Lend a file view to the selected reader inside the dispatch measurement.
-pub(crate) trait IndexedFileServicePort<I>
-where
-    I: Instruments,
-{
-    /// Borrow the indexed file for a single operation.
-    type View<'a>: std::ops::DerefMut
-    where
-        Self: 'a;
-
-    /// Materialize the typed AST only when a relation needs it.
-    fn indexed(&mut self) -> Self::View<'_>;
-}
-
 /// Declare one operation per relation, preserving its row type.
 macro_rules! declare_fill {
     ($( $method:ident: $relation:ident => $contract:ident; )*) => {
         $(
             /// Fill the requested rows for one open file.
-            fn $method<'a, 'f, V>(
+            fn $method<'f, V>(
                 &self,
-                file: &'a mut V,
+                file: impl Into<V>,
                 words: &mut Dictionary<I>,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill
             where
-                V: IndexedFileServicePort<I>,
-                V::View<'a>: std::ops::DerefMut<Target = IndexedFile<'f, I>>;
+                V: std::ops::DerefMut<Target = IndexedFile<'f, I>>;
         )*
     };
 }

@@ -2,7 +2,7 @@
 //! and lends the parsed file to `ParsedVisitServicePort`.
 
 use super::constants::PYTHON_SOURCE_WORD_COLUMNS;
-use super::readers::fills::interface::{FillsServicePort, IndexedFileServicePort};
+use super::readers::fills::interface::FillsServicePort;
 use crate::domain::extras::types::Extra;
 use crate::domain::indent_region::constants::INDENT_REGION;
 use crate::domain::indent_region::interface::IndentRegion as _;
@@ -739,17 +739,6 @@ impl<I: Instruments, M: BuildModel<Instruments = I>, G> SemanticsAccess
     }
 }
 
-impl<'f, I: Instruments> IndexedFileServicePort<I> for IndexedFile<'f, I> {
-    type View<'a>
-        = &'a mut IndexedFile<'f, I>
-    where
-        Self: 'a;
-
-    fn indexed(&mut self) -> Self::View<'_> {
-        self
-    }
-}
-
 /// Reborrow the walk's model and buffers while a reader uses its indexed file.
 pub(crate) struct IndexedGuard<'a, I: Instruments> {
     /// Indexed projection for the current request.
@@ -784,28 +773,38 @@ impl<I: Instruments> Drop for IndexedGuard<'_, I> {
     }
 }
 
-impl<N, B, F, L, I> IndexedFileServicePort<I>
-    for PythonWalkFile<
-        '_,
-        N,
-        B,
-        F,
-        L,
-        I,
-        <PythonSemantics as SemanticProvider<I>>::Builder,
-        <PythonSemantics as SemanticProvider<I>>::Nodes,
-    >
+impl<'a, N, B, F, L, I>
+    From<
+        &'a mut PythonWalkFile<
+            '_,
+            N,
+            B,
+            F,
+            L,
+            I,
+            <PythonSemantics as SemanticProvider<I>>::Builder,
+            <PythonSemantics as SemanticProvider<I>>::Nodes,
+        >,
+    > for IndexedGuard<'a, I>
 where
     I: Instruments,
 {
-    type View<'a>
-        = IndexedGuard<'a, I>
-    where
-        Self: 'a;
-
-    fn indexed(&mut self) -> Self::View<'_> {
-        let index = self.typed.get_or_init(|| self.nodes.index_ast(self.ast));
-        let own = self
+    fn from(
+        source: &'a mut PythonWalkFile<
+            '_,
+            N,
+            B,
+            F,
+            L,
+            I,
+            <PythonSemantics as SemanticProvider<I>>::Builder,
+            <PythonSemantics as SemanticProvider<I>>::Nodes,
+        >,
+    ) -> Self {
+        let index = source
+            .typed
+            .get_or_init(|| source.nodes.index_ast(source.ast));
+        let own = source
             .ast
             .segments
             .first()
@@ -813,50 +812,50 @@ where
                 usize::try_from(u32::from(segment.first)).unwrap_or(usize::MAX)
             });
         let file = PythonFile {
-            bindings: self.bindings,
-            lexical: self.lexical,
-            keyed: self.keyed,
-            builder: self.builder,
-            evaluations: self.evaluations,
-            terminals: self.terminals,
-            shapes: self.shapes,
-            keys: self.keys,
-            renderer: self.renderer,
-            types: self.types,
-            layout: self.layout,
-            indentation: self.indentation,
+            bindings: source.bindings,
+            lexical: source.lexical,
+            keyed: source.keyed,
+            builder: source.builder,
+            evaluations: source.evaluations,
+            terminals: source.terminals,
+            shapes: source.shapes,
+            keys: source.keys,
+            renderer: source.renderer,
+            types: source.types,
+            layout: source.layout,
+            indentation: source.indentation,
             syntax: SyntaxFile {
-                table: self.table,
+                table: source.table,
                 nodes: index.nodes.get(..own).unwrap_or_default(),
                 tree: TypedTree {
-                    segments: &self.ast.segments,
-                    parents: &self.ast.parents,
-                    ends: &self.ast.ends,
+                    segments: &source.ast.segments,
+                    parents: &source.ast.parents,
+                    ends: &source.ast.ends,
                     nodes: &index.nodes,
-                    annotations: self.ast.annotations,
-                    declarations: self.ast.declarations,
+                    annotations: source.ast.annotations,
+                    declarations: source.ast.declarations,
                 },
-                text: self.ast.text,
-                file: self.file_id,
-                completeness: self.ast.completeness,
+                text: source.ast.text,
+                file: source.file_id,
+                completeness: source.ast.completeness,
             },
-            target: self.target,
-            model: self.model,
-            built: self.built,
-            analysed: self.analysed,
-            buffers: self.buffers,
+            target: source.target,
+            model: source.model,
+            built: source.built,
+            analysed: source.analysed,
+            buffers: source.buffers,
         };
-        IndexedGuard {
+        Self {
             file,
-            built: &mut self.built,
-            analysed: &mut self.analysed,
+            built: &mut source.built,
+            analysed: &mut source.analysed,
         }
     }
 }
 
 /// Delegate each relation request to its worker-bound reader.
 macro_rules! forward {
-    ($( $module:ident: $relation:ident => $contract:ident; )*) => {
+    ($view:ty; $( $module:ident: $relation:ident => $contract:ident; )*) => {
         $(
             fn $module(
                 &self,
@@ -865,7 +864,7 @@ macro_rules! forward {
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
-                self.direct().fills.$module(file, words, demand, rows)
+                self.direct().fills.$module::<$view>(file, words, demand, rows)
             }
         )*
     };
@@ -1031,7 +1030,7 @@ impl<I: Instruments, R: FillsServicePort<I>> Fillers for PythonWalk<I, R> {
 
     type Renderer = Self;
 
-    each_reader!(forward);
+    each_reader!(forward, &mut IndexedFile<'_, I>);
     each_absent!(absent);
 
     absent! {
@@ -1143,7 +1142,7 @@ where
         request: RenderRequest<'_>,
         words: &mut Dictionary<I>,
     ) -> Result<RenderOutcome, WalkError> {
-        let target = file.indexed();
+        let target = IndexedGuard::from(file);
         Ok(target.renderer.render_file(&target.syntax, &request, words))
     }
 }
@@ -1180,7 +1179,7 @@ where
 
     type Renderer = Self;
 
-    each_reader!(forward);
+    each_reader!(forward, IndexedGuard<'_, I>);
     each_absent!(absent);
 
     fn brace_format_parse(
@@ -1195,7 +1194,7 @@ where
             port,
             nodes: &self.direct().nodes,
         }
-        .fill_parse(&mut file.indexed(), words, rows);
+        .fill_parse(&mut IndexedGuard::from(file), words, rows);
         Fill::Written(FillExtent::Whole)
     }
 
@@ -1211,7 +1210,7 @@ where
             port,
             nodes: &self.direct().nodes,
         }
-        .fill_field(&mut file.indexed(), words, rows);
+        .fill_field(&mut IndexedGuard::from(file), words, rows);
         Fill::Written(FillExtent::Whole)
     }
 
@@ -1227,7 +1226,7 @@ where
             &self.ports.instruments,
             &self.direct().nodes,
         );
-        reader.fill_parse(&mut file.indexed(), words, rows);
+        reader.fill_parse(&mut IndexedGuard::from(file), words, rows);
         Fill::Written(FillExtent::Whole)
     }
 
@@ -1243,7 +1242,7 @@ where
             &self.ports.instruments,
             &self.direct().nodes,
         );
-        reader.fill_field(&mut file.indexed(), words, rows);
+        reader.fill_field(&mut IndexedGuard::from(file), words, rows);
         Fill::Written(FillExtent::Whole)
     }
 
@@ -1260,7 +1259,7 @@ where
             port,
             writer: &self.ports.fstrings,
         }
-        .fill_spec(&mut file.indexed(), words, rows);
+        .fill_spec(&mut IndexedGuard::from(file), words, rows);
         Fill::Written(FillExtent::Whole)
     }
 
@@ -1277,7 +1276,7 @@ where
             &self.direct().nodes,
             &self.direct().literals,
         );
-        reader.fill_parse(&mut file.indexed(), words, rows);
+        reader.fill_parse(&mut IndexedGuard::from(file), words, rows);
         Fill::Written(FillExtent::Whole)
     }
 
@@ -1294,7 +1293,7 @@ where
             nodes: &self.direct().nodes,
             literals: &self.direct().literals,
         }
-        .fill_segment(&mut file.indexed(), words, demand, rows)
+        .fill_segment(&mut IndexedGuard::from(file), words, demand, rows)
     }
 
     fn raw_format_field(
@@ -1311,7 +1310,7 @@ where
             port,
             instruments: &self.ports.instruments,
         }
-        .fill_field(&mut file.indexed(), words, rows);
+        .fill_field(&mut IndexedGuard::from(file), words, rows);
         Fill::Written(FillExtent::Whole)
     }
 
@@ -1340,7 +1339,7 @@ where
                     .collect();
             }
             let indentation = file.indentation;
-            let target = &mut *file.indexed();
+            let target = &mut *IndexedGuard::from(file);
             let mut results = Vec::with_capacity(request.relations.len());
             for (idx, relation) in request.relations.iter().enumerate() {
                 if **relation == INDENT_REGION {
@@ -1366,7 +1365,7 @@ where
     fn notes() -> ryo_language::FileNotes<Self> {
         ryo_language::FileNotes::FromSource(|file, tree, bytes, out| {
             let notes = file.notes;
-            let target = file.indexed();
+            let target = IndexedGuard::from(file);
             let note = notes.facts.noted_walk(&target.syntax, tree, bytes);
             notes.codec.write(&note, out);
         })

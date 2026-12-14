@@ -1,6 +1,6 @@
 //! Dispatch each demand through the typed reader selected for this worker.
 
-use super::interface::{FillsServicePort, IndexedFileServicePort, RelationReadersServicePort};
+use super::interface::{FillsServicePort, RelationReadersServicePort};
 use crate::types::IndexedFile;
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, Fill, FillDispatch as _, Instruments,
@@ -38,21 +38,20 @@ macro_rules! dispatch {
     };
     ($( $method:ident: $relation:ident => $contract:ident; )*) => {
         $(
-            fn $method<'a, 'f, V>(
+            fn $method<'f, V>(
                 &self,
-                file: &'a mut V,
+                file: impl Into<V>,
                 words: &mut Dictionary<I>,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill
             where
-                V: IndexedFileServicePort<I>,
-                V::View<'a>: std::ops::DerefMut<Target = IndexedFile<'f, I>> {
+                V: std::ops::DerefMut<Target = IndexedFile<'f, I>> {
                 let start = self.instruments.enter(PointName::from(concat!(
                     module_path!(), stringify!(::), stringify!($method)
                 )));
                 let answer = {
-                    let mut view = file.indexed();
+                    let mut view = file.into();
                     dispatch!(@call $contract, self.readers.$method(), &mut view, words, demand, rows)
                 };
                 self.instruments.leave(start, &[]);

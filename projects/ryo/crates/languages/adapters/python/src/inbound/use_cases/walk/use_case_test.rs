@@ -67,6 +67,10 @@ enum Given {
     SourceKindEdgeCases,
     /// `fills_are_complete` leaves deferred lexical and flow models unbuilt.
     NonEagerCompleteness,
+    /// Direct and lazy projections share state only after a successful read.
+    IndexedViews,
+    /// The direct worker delegates each projected demand to its selected reader.
+    ProjectedDemands,
     /// `fills_are_complete` is flow-independent while flow-dependent fills report `Partial` under `FlowState::Incomplete`.
     FlowIncompletePartial,
     /// Every declared `SourceWords` column's emitted identifiers appear in Python's token words.
@@ -114,6 +118,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("fills_are_complete_leaves_deferred_semantic_parts_unbuilt"),
         word: Word::Succeeds,
         input: || Given::NonEagerCompleteness,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("indexed_views_share_analysis_and_materialize_once"),
+        word: Word::Succeeds,
+        input: || Given::IndexedViews,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("projected_demands_and_selected_import_reader"),
+        word: Word::Succeeds,
+        input: || Given::ProjectedDemands,
         expect: Expect::Value(String::new()),
     },
     Case {
@@ -769,6 +785,11 @@ fn subject(asked: Input) -> Result<Value, Failure> {
             Ok(mismatches.join("\n"))
         }
         Given::NonEagerCompleteness => check_non_eager_completeness(),
+        Given::IndexedViews => indexed_views_share_analysis_and_materialize_once(),
+        Given::ProjectedDemands => {
+            projected_demands_and_selected_import_reader();
+            Ok(String::new())
+        }
         Given::FlowIncompletePartial => Ok(flow_incomplete::check_flow_incomplete_partial()),
         Given::SourceWordsDeclaredColumns => {
             check_source_words_declared_columns();
@@ -1006,7 +1027,6 @@ fn check_projection<R>(
 }
 
 /// All worker projections write their complete ordered result for an undeclared key.
-#[test]
 fn projected_demands_and_selected_import_reader() {
     use crate::domain::model_view::types::{Analysed, Built};
     use crate::domain::node::service::NodeService;
@@ -1128,9 +1148,8 @@ fn check_import_targets(
 }
 
 /// Lazy fills reuse the index and publish progress only when a projection finishes normally.
-#[test]
-fn indexed_views_share_analysis_and_materialize_once() {
-    use super::readers::fills::interface::IndexedFileServicePort as _;
+fn indexed_views_share_analysis_and_materialize_once() -> Result<Value, Failure> {
+    use super::use_case::IndexedGuard;
     use crate::domain::model_view::types::PartState;
     use crate::domain::relations::types::PythonWalkFile;
     use crate::types::{PythonSemantics, SemanticProvider};
@@ -1162,7 +1181,7 @@ fn indexed_views_share_analysis_and_materialize_once() {
             self.0 = self.0.saturating_add(1);
             assert!(file.model.typed.get().is_none());
             let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let mut view = file.model.indexed();
+                let mut view = IndexedGuard::from(&mut *file.model);
                 view.built.flow = PartState::Ready;
                 view.analysed.links = PartState::Ready;
                 panic!("interrupted projection");
@@ -1176,8 +1195,8 @@ fn indexed_views_share_analysis_and_materialize_once() {
             assert_eq!(file.model.analysed.links, PartState::Pending);
 
             let nodes = {
-                let mut view = file.model.indexed();
-                let direct = view.indexed();
+                let mut view = IndexedGuard::from(&mut *file.model);
+                let direct = &mut *view;
                 assert_eq!(direct.built.flow, PartState::Pending);
                 assert_eq!(direct.analysed.links, PartState::Pending);
                 direct.built.flow = PartState::Ready;
@@ -1195,7 +1214,7 @@ fn indexed_views_share_analysis_and_materialize_once() {
                 .get()
                 .expect("the first projection indexed the file");
             assert_eq!(index.nodes.as_ptr().addr(), nodes);
-            let next = file.model.indexed();
+            let next = IndexedGuard::from(&mut *file.model);
             assert_eq!(next.syntax.nodes.as_ptr().addr(), nodes);
             assert_eq!(next.built.flow, PartState::Ready);
             assert_eq!(next.analysed.links, PartState::Ready);
@@ -1210,7 +1229,7 @@ fn indexed_views_share_analysis_and_materialize_once() {
         &mut ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
         &mut PythonWalkScratch::default(),
         &mut probe,
-    )
-    .expect("visit the parsed file");
+    )?;
     assert_eq!(probe.0, 1);
+    Ok(String::new())
 }
