@@ -39,11 +39,11 @@ impl Instruments for DispatchLog {
     fn enter(&self, point: PointName) -> PointName {
         point
     }
-    fn leave(&self, point: PointName, _: &[MeasurementCount]) {
+    fn leave(&self, start: PointName, _: &[MeasurementCount]) {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push(point.into());
+            .push(start.into());
     }
     fn outcome(&self, _: PointName, _: OutcomeName) {}
 }
