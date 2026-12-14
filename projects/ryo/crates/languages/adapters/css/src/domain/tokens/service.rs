@@ -1,6 +1,7 @@
 //! CSS token pairing and decoding of plain and functional URL tokens.
 
 use super::types::Token;
+use super::types::UrlWriter;
 use ryo_language::{Instruments, PointName, ReferenceRow, Rows};
 
 /// The mirror of an opening token (§5.3): the `)-token` of a `(-token` or a `function-token`, the `]-token` of a `[-token`, the
@@ -35,36 +36,20 @@ pub(crate) const fn mirror(token: Token) -> Option<Token> {
     }
 }
 
-/// Executes one streamed batch with the enclosing worker's recorder.
-pub(crate) struct UrlBatch<'a, I, C, R> {
-    /// Worker recorder for this batch.
-    instruments: &'a I,
-    /// Decoded candidates in syntax order.
-    candidates: C,
-    /// Destination for complete rows.
-    rows: &'a mut R,
-}
-
-impl<'a, I: Instruments, C: Iterator<Item = Option<ReferenceRow>>, R: Rows<ReferenceRow>>
-    UrlBatch<'a, I, C, R>
-{
-    /// Bind the row stream to the selected recorder and output.
-    pub(crate) const fn new(instruments: &'a I, candidates: C, rows: &'a mut R) -> Self {
-        Self {
-            instruments,
-            candidates,
-            rows,
-        }
-    }
-
+impl<I: Instruments> UrlWriter<I> {
     /// Measure traversal and emission together, skipping undecodable candidates.
-    pub(crate) fn emit_url_rows(self) {
-        let mark = self
-            .instruments
-            .enter(PointName::from(concat!(module_path!(), "::emit_url_rows")));
-        for row in self.candidates.flatten() {
-            self.rows.write(row);
+    pub(in crate::domain) fn emit_url_rows(
+        &self,
+        candidates: impl Iterator<Item = Option<ReferenceRow>>,
+        rows: &mut impl Rows<ReferenceRow>,
+    ) {
+        let _span = self.instruments.span(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(emit_url_rows)
+        )));
+        for row in candidates.flatten() {
+            rows.write(row);
         }
-        self.instruments.leave(mark, &[]);
     }
 }

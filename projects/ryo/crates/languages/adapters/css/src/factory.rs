@@ -5,14 +5,16 @@ use crate::domain::file_view::{self, interface::FileViewServicePort};
 use crate::domain::walked_targets::{self, interface::WalkedTargetsServicePort};
 use crate::inbound::use_cases::walk::{self, readers::fills};
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use ryo_language::Instruments;
+use ryo_language::{Cells as _, Instruments, Terms as _};
 
 /// Select the worker's file view.
 pub(crate) fn build_view<I>(instruments: I) -> impl FileViewServicePort<I> + Clone
 where
     I: Instruments,
 {
-    file_view::factory::new(instruments, ryo_language::CellsService)
+    file_view::factory::new(instruments, |file, at| {
+        ryo_language::CellsService.node_id(file, at)
+    })
 }
 
 /// Share the selected view between the parser and target readers.
@@ -23,12 +25,9 @@ pub(crate) fn build_targets<I>(
 where
     I: Instruments,
 {
-    walked_targets::factory::new(
-        instruments,
-        view,
-        ryo_language::TargetsService,
-        ryo_language::TermsService,
-    )
+    walked_targets::factory::new(instruments, view, ryo_language::TargetsService, |reason| {
+        ryo_language::TermsService.unknown_symbol(reason)
+    })
 }
 
 /// Bind the parser and its UTF-8 source reader to the provider's kit.

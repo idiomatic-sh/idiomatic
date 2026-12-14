@@ -5,7 +5,7 @@ use super::types::{CssFile, CssScratch, Decodings, Syntax, TextIndex, TextRange}
 use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::Kind;
 use ryo_language::{
-    ByteSpan, Cells, Dictionary, Intern as _, NameText, NodeId, Offset, Position, Symbol,
+    ByteSpan, Dictionary, FileId, Intern as _, NameText, NodeId, Offset, Position, Symbol,
     TextBytes, TreeRead as _,
 };
 
@@ -15,18 +15,21 @@ pub(super) struct FileViewService<I, C> {
     /// Measures file completion.
     instruments: I,
     /// Encodes file-local positions as node identifiers.
-    cells: C,
+    node_id: C,
 }
 
 impl<I: ryo_language::Instruments, C> FileViewService<I, C> {
     /// Keep the selected dependencies across files.
-    pub(super) const fn new(instruments: I, cells: C) -> Self {
-        Self { instruments, cells }
+    pub(super) const fn new(instruments: I, node_id: C) -> Self {
+        Self {
+            instruments,
+            node_id,
+        }
     }
 }
 
-impl<I: ryo_language::Instruments, C: Cells + Send + Sync + 'static> FileViewServicePort<I>
-    for FileViewService<I, C>
+impl<I: ryo_language::Instruments, C: Fn(FileId, Position) -> NodeId + Send + Sync + 'static>
+    FileViewServicePort<I> for FileViewService<I, C>
 {
     fn kind(&self, syntax: &Syntax<'_, I>, at: Position) -> Kind {
         kind_of(syntax.table.kind_of(at))
@@ -65,7 +68,7 @@ impl<I: ryo_language::Instruments, C: Cells + Send + Sync + 'static> FileViewSer
     }
 
     fn node_cell(&self, syntax: &Syntax<'_, I>, at: Position) -> NodeId {
-        self.cells.node_id(syntax.file, at)
+        (self.node_id)(syntax.file, at)
     }
 
     fn word(&self, words: &mut Dictionary<I>, text: NameText<'_>) -> Symbol {

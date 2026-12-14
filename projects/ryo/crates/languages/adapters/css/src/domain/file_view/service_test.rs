@@ -97,7 +97,7 @@ fn check(view: &impl FileViewServicePort<QuietKit>) {
     let child = Position::from(1_u32);
     assert_eq!(
         view.node_cell(&syntax, child),
-        ryo_language::NodeId::from(1_u64)
+        ryo_language::NodeId::from(701_u64)
     );
     assert_eq!(
         view.between(&syntax, span.start, span.end),
@@ -151,7 +151,11 @@ fn succeeds() {
     crate::domain::relations::collections::relations::fixtures::contract::check::<
         ryo_language::Comment,
     >(&answer);
-    check(&super::factory::new(QuietKit, ryo_language::CellsService));
+    check(&super::factory::new(QuietKit, |file, at| {
+        assert_eq!(file, FileId::from(0_u32));
+        assert_eq!(at, Position::from(1_u32));
+        ryo_language::NodeId::from(701_u64)
+    }));
 }
 
 #[test]

@@ -132,6 +132,8 @@ impl ryo_language::Targets for Probe {
 /// Check classification and real typed rows independently of the parser's own instruments.
 fn check(service: &impl WalkedTargetsServicePort<Probe>, probe: &Probe) {
     let mut out = TextBuffer::default();
+    assert_eq!(probe.classifications(), 0);
+    // The service contract brackets each command with the same expected observer value.
     assert_ne!(probe.classifications(), 1);
     service.resolve_target_into(
         SourcePath::from("src/styles/main.css"),
@@ -145,7 +147,13 @@ fn check(service: &impl WalkedTargetsServicePort<Probe>, probe: &Probe) {
 
     let storage = Probe::default();
     let view = crate::factory::build_view(storage.clone());
-    let targets = crate::factory::build_targets(storage.clone(), view.clone());
+    let parser_probe = Probe::default();
+    let targets = super::factory::new(
+        storage.clone(),
+        view.clone(),
+        parser_probe.clone(),
+        |reason| ryo_language::Terms::unknown_symbol(&ryo_language::TermsService, reason),
+    );
     let adapter = crate::factory::build_syntax(storage.clone(), view, targets);
     let mut tree =
         ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(storage.clone()));
@@ -159,6 +167,7 @@ fn check(service: &impl WalkedTargetsServicePort<Probe>, probe: &Probe) {
         &mut scratch,
         &mut sink,
     );
+    assert_eq!(parser_probe.classifications(), 4);
     let syntax = Syntax {
         table: finished(&mut sink),
         text: ByteSlice::from(source.as_slice()),
@@ -172,6 +181,10 @@ fn check(service: &impl WalkedTargetsServicePort<Probe>, probe: &Probe) {
     let mut imports = Captured(Vec::new());
     let mut strings = Captured(Vec::new());
     let mut refs = Captured(Vec::new());
+    assert_eq!(
+        (probe.imports(), probe.strings(), probe.references()),
+        (0, 0, 0)
+    );
     assert_ne!(probe.imports(), 1);
     service.static_import_rows(syntax, &mut words, &mut imports);
     assert_eq!(probe.imports(), 1);
@@ -188,6 +201,9 @@ fn check(service: &impl WalkedTargetsServicePort<Probe>, probe: &Probe) {
     let [import] = imports.0.as_slice() else {
         panic!("expected one import")
     };
+    assert_eq!(import.binding, ryo_language::Symbol::from(907_u32));
+    assert_eq!(import.occurrence, ryo_language::NodeId::from(701_u64));
+    assert_eq!(import.owner, ryo_language::NodeId::from(700_u64));
     assert_eq!(name(import.target), b"a.css");
     let [specifier, overlay] = strings.0.as_slice() else {
         panic!("expected two string literals")
@@ -216,24 +232,22 @@ fn subject(service: &impl WalkedTargetsServicePort<QuietKit>, input: Input) -> V
 #[test]
 fn succeeds() {
     let probe = Probe::default();
-    let view = crate::domain::file_view::factory::new(probe.clone(), ryo_language::CellsService);
+    let view = crate::domain::file_view::factory::new(probe.clone(), |file, at| {
+        assert_eq!(file, FileId::from(0_u32));
+        ryo_language::NodeId::from(700_u64 + u64::from(u32::from(at)))
+    });
     check(
-        &super::factory::new(
-            Probe::clone(&probe),
-            view,
-            probe.clone(),
-            ryo_language::TermsService,
-        ),
+        &super::factory::new(Probe::clone(&probe), view, probe.clone(), |reason| {
+            assert_eq!(reason, super::constants::EVERY_RULE);
+            ryo_language::Symbol::from(907_u32)
+        }),
         &probe,
     );
     let plain_view = crate::factory::build_view(QuietKit);
     let standard = crate::factory::build_targets(QuietKit, plain_view.clone());
-    let observed = super::factory::new(
-        QuietKit,
-        plain_view,
-        probe.clone(),
-        ryo_language::TermsService,
-    );
+    let observed = super::factory::new(QuietKit, plain_view, probe.clone(), |reason| {
+        ryo_language::Terms::unknown_symbol(&ryo_language::TermsService, reason)
+    });
     run(CASES, Word::Succeeds, |input| Ok(subject(&standard, input)));
     run(CASES, Word::Succeeds, |input| Ok(subject(&observed, input)));
     assert_eq!(probe.classifications(), 1 + CASES.len());
@@ -250,5 +264,33 @@ fn measured_reference_rows() {
             reader.read_at::<ryo_language::Reference>("site.css", b"a{background:url(bg.png)}")
         })
         .expect("one reference batch");
+    assert_eq!(summary.row_count, 1);
+}
+
+#[test]
+fn measured_url_rows() {
+    let point = ryo_replay::PointProbe::new("ryo_css::domain::tokens::service::emit_url_rows");
+    let reader = crate::fixtures::reading::new(point.worker(), point.storage());
+    let summary = point
+        .verify_once(|| {
+            reader.read_at::<ryo_language::Reference>(
+                "site.css",
+                br#"a{background:url(bg.png),url("overlay.png")}"#,
+            )
+        })
+        .expect("one URL batch");
+    assert_eq!(summary.row_count, 2);
+}
+
+#[test]
+fn measured_owned_string_rows() {
+    let point =
+        ryo_replay::PointProbe::new("ryo_css::domain::nodes::service::emit_owned_string_rows");
+    let reader = crate::fixtures::reading::new(point.worker(), point.storage());
+    let summary = point
+        .verify_once(|| {
+            reader.read_at::<ryo_language::StringLiteral>("site.css", br#"a{content:"hi"}"#)
+        })
+        .expect("one string batch");
     assert_eq!(summary.row_count, 1);
 }

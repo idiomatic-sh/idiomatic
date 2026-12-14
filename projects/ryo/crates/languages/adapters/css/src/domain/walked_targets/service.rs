@@ -5,14 +5,14 @@ use super::interface::WalkedTargetsServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{Syntax, TextBuffer, TextIndex, TextRange};
 use crate::domain::nodes::service as nodes;
-use crate::domain::nodes::types::{Category, Node};
+use crate::domain::nodes::types::{Category, Node, StringWriter};
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
-use crate::domain::tokens::{service as tokens, types::Token};
+use crate::domain::tokens::types::{Token, UrlWriter};
 use ryo_language::{
     Flag, NameText, Position, SourcePath, TargetReach, Targets, TreeRead as _, WrittenTarget,
 };
-use ryo_language::{ReferenceRow, StaticImportRow, StringLiteralRow, Terms};
+use ryo_language::{ReferenceRow, StaticImportRow, StringLiteralRow, Symbol, UnknownReason};
 
 /// Normalizes `.` and `..` path segments of `path` into `out`, reusing `parts` with zero allocations.
 fn normalize_into(path: NameText<'_>, out: &mut TextBuffer, parts: &mut Vec<TextRange>) {
@@ -53,24 +53,37 @@ fn normalize_into(path: NameText<'_>, out: &mut TextBuffer, parts: &mut Vec<Text
 pub(super) struct WalkedTargetsService<I, V, T, S> {
     /// Measures each batch of target rows.
     instruments: I,
+    /// Streams decoded URLs.
+    urls: UrlWriter<I>,
+    /// Streams owned strings.
+    strings: StringWriter<I>,
     /// Decodes tokens and maps positions to nodes.
     view: V,
     /// Classifies external targets.
     targets: T,
     /// Supplies the unknown import binding.
-    terms: S,
+    unknown_symbol: S,
 }
 
 impl<I: ryo_language::Instruments, V: FileViewServicePort<I>, T, S>
     WalkedTargetsService<I, V, T, S>
 {
     /// Retain the selected ports for this worker.
-    pub(super) const fn new(instruments: I, view: V, targets: T, terms: S) -> Self {
+    pub(super) const fn new(
+        instruments: I,
+        urls: UrlWriter<I>,
+        strings: StringWriter<I>,
+        view: V,
+        targets: T,
+        unknown_symbol: S,
+    ) -> Self {
         Self {
             instruments,
+            urls,
+            strings,
             view,
             targets,
-            terms,
+            unknown_symbol,
         }
     }
 
@@ -89,47 +102,39 @@ impl<I: ryo_language::Instruments, V: FileViewServicePort<I>, T, S>
         place
     }
 
-    /// Find the decoded keyword of an import rule.
-    fn import_token(&self, syntax: &Syntax<'_, I>, at: Position) -> Option<Position> {
-        if self.view.kind(syntax, at) != Kind::Node(Node::AtRule) {
-            return None;
-        }
-        let keyword = self
-            .view
-            .children(syntax, at)
+    /// Find the keyword of an at-rule.
+    fn keyword(&self, syntax: &Syntax<'_, I>, rule: Position) -> Option<Position> {
+        self.view
+            .children(syntax, rule)
             .iter()
             .copied()
-            .find(|child| self.view.kind(syntax, *child) == Kind::Token(Token::AtKeyword))?;
-        self.view.decoded(syntax, keyword).map(|_| keyword)
+            .find(|child| self.view.kind(syntax, *child) == Kind::Token(Token::AtKeyword))
     }
 
     /// Exclude URLs in import and namespace rules.
     fn reference(&self, syntax: &Syntax<'_, I>, at: Position) -> Option<Position> {
         let mut place = self.view.parent(syntax, at);
-        while self.view.kind(syntax, place) != Kind::Node(Node::AtRule)
-            && self.view.parent(syntax, place) != place
-        {
-            place = self.view.parent(syntax, place);
+        while self.view.kind(syntax, place) != Kind::Node(Node::AtRule) {
+            let parent = self.view.parent(syntax, place);
+            if parent == place {
+                return Some(at);
+            }
+            place = parent;
         }
-        let keyword = (self.view.kind(syntax, place) == Kind::Node(Node::AtRule))
-            .then(|| {
-                self.view
-                    .children(syntax, place)
-                    .iter()
-                    .copied()
-                    .find(|child| self.view.kind(syntax, *child) == Kind::Token(Token::AtKeyword))
-            })
-            .flatten();
-        let excluded = keyword.is_some_and(|kw| {
-            let written: &str = self.view.written(syntax, kw).into();
-            self.import_token(syntax, place).is_some() || written.eq_ignore_ascii_case(NAMESPACE)
+        let excluded = self.keyword(syntax, place).is_some_and(|kw| {
+            self.view.decoded(syntax, kw).is_some()
+                || <&str>::from(self.view.written(syntax, kw)).eq_ignore_ascii_case(NAMESPACE)
         });
         if excluded { None } else { Some(at) }
     }
 
     /// Mark the first string of an import as its specifier.
     fn specifier(&self, syntax: &Syntax<'_, I>, at: Position, rule: Position) -> Flag {
-        let is_import = self.import_token(syntax, rule).is_some();
+        let is_import = self.view.kind(syntax, rule) == Kind::Node(Node::AtRule)
+            && self
+                .keyword(syntax, rule)
+                .and_then(|kw| self.view.decoded(syntax, kw))
+                .is_some();
         let first = !is_import
             || !syntax
                 .table
@@ -153,7 +158,7 @@ where
     I: ryo_language::Instruments,
     V: FileViewServicePort<I>,
     T: Targets + Send + Sync + 'static,
-    S: Terms + Send + Sync + 'static,
+    S: Fn(UnknownReason) -> Symbol + Send + Sync + 'static,
 {
     fn resolve_target_into(
         &self,
@@ -200,27 +205,26 @@ where
         words: &mut ryo_language::Dictionary<I>,
         rows: &mut impl ryo_language::Rows<ReferenceRow>,
     ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(TargetWriter.reference_rows)
-            )));
+        let _span = self.instruments.span(ryo_language::PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(TargetWriter.reference_rows)
+        )));
         let plain = syntax.table.ids_of_kind(kind_bits(Kind::Token(Token::Url)));
         let functions = syntax
             .table
             .ids_of_kind(kind_bits(Kind::Node(Node::Function)));
-        let candidates = plain.iter().chain(functions).map(|&at| {
-            let token = if self.view.kind(&syntax, at) == Kind::Token(Token::Url) {
-                at
-            } else {
-                self.view
-                    .children(&syntax, at)
-                    .iter()
-                    .copied()
-                    .find(|&child| self.view.kind(&syntax, child) == Kind::Token(Token::Function))?
-            };
+        let urls = plain.iter().map(|&at| (at, at));
+        let calls = functions.iter().filter_map(|&at| {
+            let token = self
+                .view
+                .children(&syntax, at)
+                .iter()
+                .copied()
+                .find(|&child| self.view.kind(&syntax, child) == Kind::Token(Token::Function))?;
+            Some((at, token))
+        });
+        let candidates = urls.chain(calls).map(|(at, token)| {
             let target = self.view.decoded(&syntax, token)?;
             let url = self.reference(&syntax, at)?;
             Some(ReferenceRow {
@@ -231,8 +235,7 @@ where
                 span: self.view.span_at(&syntax, url),
             })
         });
-        tokens::UrlBatch::new(&self.instruments, candidates, rows).emit_url_rows();
-        self.instruments.leave(start, &[]);
+        self.urls.emit_url_rows(candidates, rows);
     }
     fn static_import_rows(
         &self,
@@ -240,18 +243,16 @@ where
         words: &mut ryo_language::Dictionary<I>,
         rows: &mut impl ryo_language::Rows<StaticImportRow>,
     ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(TargetWriter.static_import_rows)
-            )));
+        let _span = self.instruments.span(ryo_language::PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(TargetWriter.static_import_rows)
+        )));
         for &at in syntax
             .table
             .ids_of_kind(kind_bits(Kind::Node(Node::AtRule)))
         {
-            let Some(token) = self.import_token(&syntax, at) else {
+            let Some(token) = self.keyword(&syntax, at) else {
                 continue;
             };
             let Some(target) = self.view.decoded(&syntax, token) else {
@@ -260,13 +261,12 @@ where
             rows.write(StaticImportRow {
                 occurrence: self.view.node_cell(&syntax, at),
                 owner: self.view.node_cell(&syntax, self.owner(&syntax, at)),
-                binding: self.terms.unknown_symbol(EVERY_RULE),
+                binding: (self.unknown_symbol)(EVERY_RULE),
                 target: self.view.word(words, target),
                 file: syntax.file,
                 span: self.view.span_at(&syntax, at),
             });
         }
-        self.instruments.leave(start, &[]);
     }
     fn string_literal_rows(
         &self,
@@ -274,13 +274,11 @@ where
         words: &mut ryo_language::Dictionary<I>,
         rows: &mut impl ryo_language::Rows<StringLiteralRow>,
     ) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(TargetWriter.string_literal_rows)
-            )));
+        let _span = self.instruments.span(ryo_language::PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(TargetWriter.string_literal_rows)
+        )));
         let selected = syntax
             .table
             .ids_of_kind(kind_bits(Kind::Token(Token::String)));
@@ -296,7 +294,6 @@ where
                 import: self.specifier(&syntax, id, rule),
             })
         });
-        nodes::StringBatch::new(&self.instruments, candidates, rows).emit_owned_string_rows();
-        self.instruments.leave(start, &[]);
+        self.strings.emit_owned_string_rows(candidates, rows);
     }
 }
