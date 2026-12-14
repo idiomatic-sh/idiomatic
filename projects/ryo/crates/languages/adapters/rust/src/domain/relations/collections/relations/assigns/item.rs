@@ -1,22 +1,47 @@
 //! The `assigns` relation of the language: the string literal a single-name `let` binds, linked to the binding and the literal.
 
-use crate::domain::bindings::interface::{Bindings as _, WriteBindings as _};
-use crate::domain::bindings::service::BindingsService;
-use crate::domain::file_view::interface::{FileView as _, RustFill};
-use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::RustFile;
+use crate::domain::bindings::interface::WriteBindings;
+use crate::domain::file_view::interface::RustFill;
+use crate::domain::file_view::types::FileParts;
 use ryo_language::{Assigns, AssignsRow, Dictionary, Rows};
 
 /// The reader implementing the `assigns` relation's rows.
-pub(crate) struct AssignsItem;
+pub(crate) struct AssignsItem<I, W> {
+    /// Recorder selected by the worker.
+    instruments: I,
+    /// Writer for this relation.
+    writer: W,
+}
 
-impl RustFill for AssignsItem {
+impl<I, W> AssignsItem<I, W> {
+    /// Bind the direct inputs for this reader at worker construction.
+    pub(crate) const fn new(instruments: I, writer: W) -> Self {
+        Self {
+            instruments,
+            writer,
+        }
+    }
+}
+
+impl<I: ryo_language::Instruments, W: WriteBindings> RustFill for AssignsItem<I, W> {
     type Relation = Assigns;
 
-    ryo_language::fills! {
-        method AssignsItem, kit;
-        fn fill(file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>, words: &mut Dictionary<impl ryo_language::Instruments>, rows: &mut impl Rows<AssignsRow>) {
-            BindingsService.writer(kit).assigns_rows(FileViewService.split(file), words, rows);
-        }
+    fn fill(
+        &self,
+        file: FileParts<'_>,
+        _words: &mut Dictionary<impl ryo_language::Instruments>,
+        rows: &mut impl Rows<AssignsRow>,
+    ) {
+        self.instruments.measure_component(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(AssignsItem.fill)
+            )),
+            &[],
+            || {
+                self.writer.assigns_rows(file, rows);
+            },
+        );
     }
 }

@@ -4,7 +4,7 @@ use super::types::PathExtent;
 use ryo_language::{Position, Tree};
 
 /// Operations provided by the `attribute_paths` domain concept.
-pub(crate) trait AttributePaths {
+pub(crate) trait AttributePathsServicePort {
     /// Stream attribute paths in the order in which they are written.
     fn attribute_path_rows(
         &self,

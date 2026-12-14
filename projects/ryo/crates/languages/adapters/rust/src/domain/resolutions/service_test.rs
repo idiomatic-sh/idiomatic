@@ -1,7 +1,6 @@
 //! Unit tests for the `resolutions` domain service.
 
-use super::interface::Resolutions as _;
-use super::service::ResolutionsService;
+use super::interface::ResolutionsServicePort as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind;
@@ -60,7 +59,12 @@ fn subject(scenario: Input) -> Value {
                 source: ByteSlice::from(text.as_bytes()),
                 file: FileId::from(0_u32),
             };
-            let resolutions = ResolutionsService::new(&crate::fixtures::contract::QuietKit);
+            let resolutions = super::factory::new(
+                crate::fixtures::contract::QuietKit,
+                crate::factory::file_view(crate::fixtures::contract::QuietKit),
+                ElementReadsService,
+                ryo_language::CellsService,
+            );
             let resolved = ElementReadsService
                 .positions(&elements)
                 .find(|at| kind(&tree, *at) == Kind::Node(Node::PathType))

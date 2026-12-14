@@ -1,7 +1,7 @@
 //! Implementation of `Model`: maintains reusable per-file indexes.
 
 use super::interface::Model;
-use super::types::{ReadIndexes, RustLineIndex};
+use super::types::ReadIndexes;
 use ryo_language::{ByteSlice, Offset, Shapes as _, ShapesService};
 
 /// Stateless service implementing `Model`.
@@ -9,22 +9,27 @@ use ryo_language::{ByteSlice, Offset, Shapes as _, ShapesService};
 pub(crate) struct ModelService;
 
 impl Model for ModelService {
-    type Lines<'i, I: ryo_language::Instruments + 'i> = RustLineIndex<'i, I>;
-
-    fn lines<'i, I>(&self, instruments: &'i I) -> Self::Lines<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        RustLineIndex { instruments }
-    }
-
     fn clear(&self, indexes: &mut ReadIndexes) {
         ShapesService.clear_shapes(&mut indexes.shapes);
         indexes.line_starts.clear();
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::ReadLines for RustLineIndex<'_, I> {
+/// Build a line index the first time source locations are requested.
+#[derive(Debug)]
+pub(crate) struct RustLineIndex<I> {
+    /// Recorder bound at worker construction.
+    instruments: I,
+}
+
+impl<I: ryo_language::Instruments> RustLineIndex<I> {
+    /// Bind this worker's recorder.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::ReadLines for RustLineIndex<I> {
     fn line_starts<'a>(&self, source: ByteSlice<'_>, indexes: &'a mut ReadIndexes) -> &'a [Offset] {
         let starts = &mut indexes.line_starts;
         if starts.is_empty() {

@@ -22,7 +22,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 /// Read the index, clear it, and reuse its storage for an empty file.
 fn subject(source: Input) -> Result<Value, Failure> {
     let mut indexes = ReadIndexes::default();
-    let reader = ModelService.lines(&crate::fixtures::contract::QuietKit);
+    let reader = super::service::RustLineIndex::new(crate::fixtures::contract::QuietKit);
     let starts = reader.line_starts(ryo_language::ByteSlice::from(source), &mut indexes);
     let &[initial, after_pair, after_cr, after_lf] = starts else {
         return Err(starts.len());

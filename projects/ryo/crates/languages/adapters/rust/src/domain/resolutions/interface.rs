@@ -3,7 +3,7 @@
 use ryo_language::Tree;
 
 /// Operations provided by the `resolutions` domain concept.
-pub(crate) trait Resolutions {
+pub(crate) trait ResolutionsServicePort {
     /// Resolve unqualified type names in the current file.
     fn resolves_rows(
         &self,

@@ -3,7 +3,7 @@
 use ryo_language::Tree;
 
 /// Operations provided by the `visibilities` domain concept.
-pub(crate) trait Visibilities {
+pub(crate) trait VisibilitiesServicePort {
     /// Emit each explicit visibility for the declarations that it governs.
     fn visibility_rows(
         &self,

@@ -8,10 +8,3 @@ pub(crate) enum Namelessness {
     /// Anything else.
     Named,
 }
-
-/// Streams scopes for a file using the requesting worker's instrumentation.
-#[derive(Debug)]
-pub(crate) struct ScopeWriter<'i, I> {
-    /// Kit selected when linking the provider.
-    pub(crate) instruments: &'i I,
-}

@@ -1,12 +1,11 @@
 //! Unit tests for the `file_view` domain service.
 
-use super::interface::FileView as _;
-use super::service::FileViewService;
+use super::interface::FileViewServicePort;
 use super::types::{FileParts, RustFile, VisitScope};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::ReadIndexes;
-use crate::domain::relations::collections::relations::fixtures::contract::check;
-use crate::domain::relations::collections::relations::function::item::FunctionItem;
+use crate::domain::relations::collections::relations::fixtures::contract::check as check_rows;
+use crate::fixtures::contract::QuietKit;
 use crate::fixtures::reading::reading;
 use crate::outbound::syntax::fixtures::script::table_of;
 use crate::outbound::syntax::fixtures::trees::tree_of;
@@ -46,6 +45,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Runs one `file_view` test scenario.
 fn subject(scenario: Scenario) -> &'static str {
+    let view = crate::factory::file_view(QuietKit);
     match scenario {
         Scenario::SplitAndVisit => {
             let piece =
@@ -53,19 +53,16 @@ fn subject(scenario: Scenario) -> &'static str {
             let (mut elements, mut symbols, text) = table_of(&piece);
             let mut model = ReadIndexes::default();
             let mut file = RustFile {
-                shapes: &crate::factory::rust_shapes(crate::fixtures::contract::QuietKit),
                 elements: &mut elements,
                 source: ByteSlice::from(text.as_bytes()),
                 file: FileId::from(0_u32),
                 symbols: &mut symbols,
                 model: &mut model,
             };
-            let FileParts { tree, .. } = FileViewService.split(&mut file);
-            let count = FileViewService
-                .visited(tree.elements, VisitScope::OwnOnly)
-                .count();
-            let result = reading::<FunctionItem>("fn f() {}");
-            check::<FunctionItem>(
+            let FileParts { tree, .. } = view.split(&mut file);
+            let count = view.visited(tree.elements, VisitScope::OwnOnly).count();
+            let result = reading::<ryo_language::Function>("fn f() {}");
+            check_rows::<ryo_language::Function>(
                 &result.answer,
                 result.columns,
                 result.rows,
@@ -76,10 +73,10 @@ fn subject(scenario: Scenario) -> &'static str {
         Scenario::UnreadableSymbolBecomesNull => {
             let symbols = Symbols::default();
             let mut words = ryo_language::Dictionaries::layer(
-                &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
+                &ryo_language::DictionaryFactory::new(QuietKit),
                 &ryo_language::FrozenDictionary::default(),
             );
-            let out_of_range = FileViewService.cell(
+            let out_of_range = view.cell(
                 Symbol::from(42_u32),
                 &symbols,
                 ByteSlice::from(&b"fn f() {}"[..]),
@@ -94,7 +91,58 @@ fn subject(scenario: Scenario) -> &'static str {
     }
 }
 
+/// The same file identity and traversal order must survive a measured relation borrow.
+fn check(service: &impl FileViewServicePort) {
+    let piece = crate::scripted_tree!(SourceFile { Ident("hello") });
+    let (mut elements, mut symbols, text) = table_of(&piece);
+    let mut model = ReadIndexes::default();
+    let mut file = RustFile {
+        elements: &mut elements,
+        source: ByteSlice::from(text.as_bytes()),
+        file: FileId::from(9_u32),
+        symbols: &mut symbols,
+        model: &mut model,
+    };
+    assert_eq!(service.split(&mut file).tree.file, FileId::from(9_u32));
+    let (parts, _span) = service.fill_relation(&mut file);
+    assert_eq!(parts.tree.file, FileId::from(9_u32));
+    assert_eq!(
+        service
+            .visited(parts.tree.elements, VisitScope::OwnOnly)
+            .map(u32::from)
+            .collect::<Vec<_>>(),
+        [0, 1]
+    );
+    let mut words = ryo_language::Dictionaries::layer(
+        &ryo_language::DictionaryFactory::new(QuietKit),
+        &ryo_language::FrozenDictionary::default(),
+    );
+    let name = ryo_language::ElementReads::text_at(
+        &ryo_language::ElementReadsService,
+        parts.tree.elements,
+        ryo_language::Position::from(1_u32),
+    );
+    assert_ne!(
+        service.cell(name, parts.symbols, parts.tree.source, &mut words),
+        NO_SYMBOL
+    );
+    assert_eq!(
+        service.cell(
+            Symbol::from(42_u32),
+            parts.symbols,
+            parts.tree.source,
+            &mut words
+        ),
+        NO_SYMBOL
+    );
+}
+
 #[test]
 fn succeeds() {
+    check(&super::factory::new(
+        QuietKit,
+        ryo_language::ElementReadsService,
+        ryo_language::SymbolTableService,
+    ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

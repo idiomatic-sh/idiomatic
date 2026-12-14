@@ -1,7 +1,7 @@
 //! Implementation of the `mention` named relation filler.
 
-use super::interface::Mention;
-use crate::domain::file_view::interface::FileView;
+use super::interface::MentionServicePort;
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::Scopes;
@@ -12,7 +12,7 @@ use ryo_language::{ByteSpan, Cells, Dictionary, ElementReads, FileRows, TableFil
 
 /// Fills the named mention relation for one walked Rust file.
 #[derive(Debug)]
-pub(crate) struct MentionService<I, V, E, C, S> {
+pub(super) struct MentionService<I, V, E, C, S> {
     /// Split a walked file and traverse its elements.
     view: V,
     /// Read identifiers and source offsets.
@@ -28,7 +28,7 @@ pub(crate) struct MentionService<I, V, E, C, S> {
 impl<I: ryo_language::Instruments, V, E, C, S> MentionService<I, V, E, C, S> {
     /// Binds the measuring kit once at provider construction.
     #[must_use = "returns the mention reader"]
-    pub(crate) const fn new(view: V, elements: E, cells: C, scopes: S, instruments: I) -> Self {
+    pub(super) const fn new(view: V, elements: E, cells: C, scopes: S, instruments: I) -> Self {
         Self {
             view,
             elements,
@@ -39,12 +39,12 @@ impl<I: ryo_language::Instruments, V, E, C, S> MentionService<I, V, E, C, S> {
     }
 }
 
-impl<I: ryo_language::Instruments, V: FileView, E: ElementReads, C: Cells, S: Scopes> Mention
-    for MentionService<I, V, E, C, S>
+impl<I: ryo_language::Instruments, V: FileViewServicePort, E: ElementReads, C: Cells, S: Scopes>
+    MentionServicePort for MentionService<I, V, E, C, S>
 {
     fn fill(
         &self,
-        file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
+        file: &mut RustFile<'_>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         sink: &mut (impl TableFill + ?Sized),
     ) -> FileRows {

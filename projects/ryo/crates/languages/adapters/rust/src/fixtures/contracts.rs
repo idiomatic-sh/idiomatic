@@ -29,6 +29,9 @@ pub(crate) fn walk() -> RustWalk<
         impl NotesPort,
         QuietKit,
         impl ryo_language::walk::interface::LanguageServicePort,
+        impl crate::domain::file_view::interface::FileViewServicePort + Send + Sync,
+        impl crate::domain::mention::interface::MentionServicePort + Send + Sync,
+        impl crate::domain::file_view::interface::RelationReadersServicePort + Send + Sync,
     >,
 > {
     walk_with(QuietKit)
@@ -44,6 +47,9 @@ pub(crate) fn walk_with<I>(
         impl NotesPort,
         I,
         impl ryo_language::walk::interface::LanguageServicePort,
+        impl crate::domain::file_view::interface::FileViewServicePort + Send + Sync,
+        impl crate::domain::mention::interface::MentionServicePort + Send + Sync,
+        impl crate::domain::file_view::interface::RelationReadersServicePort + Send + Sync,
     >,
 >
 where
@@ -51,7 +57,8 @@ where
 {
     crate::factory::build_worker(
         instruments.clone(),
-        crate::domain::language::factory::new(instruments),
+        crate::domain::language::factory::new(instruments.clone()),
+        crate::factory::file_view(instruments),
     )
 }
 

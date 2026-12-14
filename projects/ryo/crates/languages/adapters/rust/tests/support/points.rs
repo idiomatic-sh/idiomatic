@@ -10,6 +10,9 @@ use ryo_language::{
 };
 use std::sync::{Arc, Mutex};
 
+/// Each relation must keep its worker's file view open until the item returns.
+const FILE_VIEW: &str = "ryo_rust::domain::file_view::service::FileViewService.fill_relation";
+
 /// Expected Rust measurement point names.
 const EXPECTED_POINTS: &[&str] = &[
     "rust.walk.syntax",
@@ -162,6 +165,7 @@ where
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     check_field_names()?;
     check_manifest_roles()?;
+    check_direct_readers()?;
     check_relation_writers()?;
     check_line_index_lifetime()?;
     let log = PointLog::default();
@@ -363,7 +367,7 @@ fn check_writer_cases<const N: usize, const M: usize>(
             )
             .map_err(|err| format!("writer walk failed: {err:?}"))?;
         let actual = log.selected(0, |name| {
-            matches!(name, INDEX | NOTE | TOKEN)
+            matches!(name, FILE_VIEW | INDEX | NOTE | TOKEN)
                 || writers
                     .iter()
                     .any(|(_, item, point)| name == *item || name == *point)
@@ -371,7 +375,11 @@ fn check_writer_cases<const N: usize, const M: usize>(
         let mut expected = Vec::new();
         for ((relation, item, point), count) in writers.into_iter().zip(counts) {
             for attempt in 0..2 {
-                expected.extend([Event::Enter(item), Event::Enter(point)]);
+                expected.extend([
+                    Event::Enter(FILE_VIEW),
+                    Event::Enter(item),
+                    Event::Enter(point),
+                ]);
                 if relation == Relation::Function {
                     for _ in 0..count {
                         expected.extend([Event::Enter(TOKEN), Event::Leave(TOKEN, 0)]);
@@ -386,7 +394,11 @@ fn check_writer_cases<const N: usize, const M: usize>(
                         Event::Leave(INDEX, 0),
                     ]);
                 }
-                expected.extend([Event::Leave(point, 0), Event::Leave(item, 0)]);
+                expected.extend([
+                    Event::Leave(point, 0),
+                    Event::Leave(item, 0),
+                    Event::Leave(FILE_VIEW, 0),
+                ]);
             }
         }
         assert_eq!(actual, expected, "one batch per request for {source}");
@@ -528,6 +540,71 @@ fn check_definition_batches() -> Result<(), String> {
             ("", [0, 0], 0),
         ],
     )
+}
+
+/// Direct item readers must enter inside the registered worker's file-view span.
+fn check_direct_readers() -> Result<(), String> {
+    const SHAPES: &str = "ryo_rust::domain::rust_shapes::service::RustShapesService.prepare";
+    const LINES: &str = "ryo_rust::domain::model::service::RustLineIndex.line_starts";
+    let cases = [
+        (
+            Relation::Comment,
+            "comment/input.rs",
+            include_bytes!("../fixtures/relations/comment/input.rs").as_slice(),
+            "ryo_rust::domain::relations::collections::relations::comment::item::CommentItem.fill",
+            None,
+        ),
+        (
+            Relation::ExpressionShape,
+            "expression_shape/input.rs",
+            include_bytes!("../fixtures/relations/expression_shape/input.rs").as_slice(),
+            "ryo_rust::domain::relations::collections::relations::expression_shape::item::ExpressionShapeItem.fill",
+            Some(SHAPES),
+        ),
+        (
+            Relation::SyntaxError,
+            "syntax_error/input.rs",
+            include_bytes!("../fixtures/relations/syntax_error/input.rs").as_slice(),
+            "ryo_rust::domain::relations::collections::relations::syntax_error::item::SyntaxErrorItem.fill",
+            None,
+        ),
+        (
+            Relation::SourceLocation,
+            "source_location/input.rs",
+            include_bytes!("../fixtures/relations/source_location/input.rs").as_slice(),
+            "ryo_rust::inbound::use_cases::walk::readers::source_location::composition::SourceLocationItem.fill",
+            Some(LINES),
+        ),
+    ];
+    let log = PointLog::default();
+    let linked = super::contract::FixtureLanguage::linked(log.clone())
+        .map_err(|error| format!("link direct readers: {error}"))?;
+    let fixtures = super::relations::catalog_fixtures();
+    for (relation, shown, source, item, child) in cases {
+        let offset = log.snapshot()?.len();
+        let rows = super::conformance::read_catalog_fixture(
+            &linked,
+            relation,
+            shown,
+            source,
+            &mut std::collections::BTreeSet::new(),
+        )?;
+        let fixture = fixtures
+            .iter()
+            .find(|case| case.relation == relation)
+            .ok_or_else(|| format!("no typed fixture for {relation:?}"))?;
+        assert_eq!(rows, fixture.expected.rows, "{relation:?}");
+        let actual = log.selected(offset, |name| {
+            matches!(name, FILE_VIEW | SHAPES | LINES) || name.ends_with("Item.fill")
+        })?;
+        let mut expected = vec![Event::Enter(FILE_VIEW), Event::Enter(item)];
+        if let Some(child) = child {
+            expected.extend([Event::Enter(child), Event::Leave(child, 0)]);
+        }
+        expected.extend([Event::Leave(item, 0), Event::Leave(FILE_VIEW, 0)]);
+        assert_eq!(actual, expected, "registered recorder for {relation:?}");
+    }
+    Ok(())
 }
 
 /// Exercise every measured row writer on both the cold and repeated request.

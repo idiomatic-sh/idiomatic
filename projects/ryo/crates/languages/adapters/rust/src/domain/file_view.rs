@@ -1,7 +1,8 @@
-//! The `file_view` domain concept: walked file view, scratch buffers, and row-filling macros.
+//! Walked file data and access to typed relation readers.
 
+pub(crate) mod factory;
 pub(crate) mod interface;
-pub(crate) mod service;
+mod service;
 pub(crate) mod types;
 
 #[cfg(test)]

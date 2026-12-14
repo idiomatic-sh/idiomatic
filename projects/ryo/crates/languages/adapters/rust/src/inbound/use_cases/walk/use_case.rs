@@ -111,7 +111,7 @@ impl WalkScratch for RustScratch {
 /// Walked file lent to `Fillers`, pairing the finished `FileTree` with lazily hydrated `RustFile`
 /// buffers and the worker collaborators used during deferred hydration.
 #[derive(Debug)]
-pub(crate) struct WalkFile<'f, P, I, H> {
+pub(crate) struct WalkFile<'f, P, I> {
     /// Worker collaborators available to deferred hydration and relation fills.
     pub(crate) ports: &'f P,
     /// Finished syntax tree written during the walk.
@@ -123,7 +123,7 @@ pub(crate) struct WalkFile<'f, P, I, H> {
     /// Whether `view.elements` and `view.symbols` have been hydrated for the current file.
     pub(crate) elements_ready: Flag,
     /// Domain view over the walked file's elements, symbols, and reusable indexes.
-    pub(crate) view: RustFile<'f, H>,
+    pub(crate) view: RustFile<'f>,
 }
 
 /// Writes parser steps directly into `FileTreeWriter`, recording a 1-bit token mask per element
@@ -306,7 +306,7 @@ where
     }
 }
 impl<S, N, I, F, H, M, B, X, R, V, D, L, A>
-    WalkFile<'_, WalkPorts<S, N, I, F, H, M, B, X, R, V, D, L, A>, I, H>
+    WalkFile<'_, WalkPorts<S, N, I, F, H, M, B, X, R, V, D, L, A>, I>
 where
     B: ryo_language::Builders,
     X: ryo_language::ExpansionMarks,
@@ -408,8 +408,8 @@ where
     pub(crate) model: D,
     /// Reads named mentions from macro token trees.
     pub(crate) mentions: M,
-    /// Prepares the structural index on demand.
-    pub(crate) shapes: H,
+    /// Reads each relation with its configured worker dependencies.
+    pub(crate) readers: H,
     /// Assigns grammar roles once the complete tree is available.
     pub(crate) fields: A,
     /// Native file recognition, bound at provider construction.
@@ -428,13 +428,13 @@ where
     B: ryo_language::Builders + Send + Sync + 'static,
     X: ryo_language::ExpansionMarks + Send + Sync + 'static,
     R: crate::domain::fields::interface::Fields + Send + Sync + 'static,
-    View: crate::domain::file_view::interface::FileView + Send + Sync + 'static,
+    View: crate::domain::file_view::interface::FileViewServicePort + Send + Sync + 'static,
     D: crate::domain::model::interface::Model + Send + Sync + 'static,
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     A: crate::domain::fields::interface::ClassifyFields + Send + Sync + 'static,
     F: crate::domain::fact_extraction::interface::FactExtraction + Send + Sync + 'static,
-    H: crate::domain::rust_shapes::interface::RustShapes + Send + Sync + 'static,
-    M: crate::domain::mention::interface::Mention + Send + Sync + 'static,
+    H: crate::domain::file_view::interface::RelationReadersServicePort + Send + Sync + 'static,
+    M: crate::domain::mention::interface::MentionServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort + 'static,
     N: NotesPort + 'static,
     I: Instruments,
@@ -611,13 +611,13 @@ where
     B: ryo_language::Builders + Send + Sync + 'static,
     X: ryo_language::ExpansionMarks + Send + Sync + 'static,
     R: crate::domain::fields::interface::Fields + Send + Sync + 'static,
-    View: crate::domain::file_view::interface::FileView + Send + Sync + 'static,
+    View: crate::domain::file_view::interface::FileViewServicePort + Send + Sync + 'static,
     D: crate::domain::model::interface::Model + Send + Sync + 'static,
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     A: crate::domain::fields::interface::ClassifyFields + Send + Sync + 'static,
     F: crate::domain::fact_extraction::interface::FactExtraction + Send + Sync + 'static,
-    H: crate::domain::rust_shapes::interface::RustShapes + Send + Sync + 'static,
-    M: crate::domain::mention::interface::Mention + Send + Sync + 'static,
+    H: crate::domain::file_view::interface::RelationReadersServicePort + Send + Sync + 'static,
+    M: crate::domain::mention::interface::MentionServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort + 'static,
     N: NotesPort + 'static,
     I: Instruments,
@@ -685,7 +685,6 @@ where
             elements_ready: Flag::Lowered,
 
             view: RustFile {
-                shapes: &provider.ports.shapes,
                 elements: &mut scratch.elements,
                 source: request.source,
                 file: request.file,

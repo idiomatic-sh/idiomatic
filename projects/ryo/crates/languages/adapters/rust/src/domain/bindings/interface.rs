@@ -6,14 +6,6 @@ use ryo_language::{AnnotatesRow, AssignsRow, Dictionary, ParameterRow, Rows, Tre
 
 /// Operations provided by the `bindings` domain concept.
 pub(crate) trait Bindings {
-    /// File writer sharing these syntax readers.
-    type Writer<'i, I: ryo_language::Instruments + 'i>: WriteBindings;
-
-    /// Borrow the enclosing worker's kit for one requested batch.
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments;
-
     /// The `NAME` node a `let` or a parameter at `owner` binds: its pattern is one name, and not a
     /// destructuring or a wildcard.
     fn bound_name(
@@ -83,10 +75,5 @@ pub(crate) trait WriteBindings {
         rows: &mut impl Rows<AnnotatesRow>,
     );
     /// Direct assignments of string literals to names.
-    fn assigns_rows(
-        &self,
-        file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
-        rows: &mut impl Rows<AssignsRow>,
-    );
+    fn assigns_rows(&self, file: FileParts<'_>, rows: &mut impl Rows<AssignsRow>);
 }

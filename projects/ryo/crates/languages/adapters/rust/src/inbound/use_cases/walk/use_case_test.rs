@@ -6,6 +6,8 @@ use super::fixtures::{
     failing_walk, failing_walk_with,
 };
 use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
+use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
 use crate::domain::mention::constants::MENTION;
 use crate::domain::syntax::service::{kind_bits, kinds};
 use crate::domain::syntax::types::Kind;
@@ -18,7 +20,9 @@ use ryo_language::{
     FileRelation, FillExtent, Fillers, Flag, LanguageNaming, NoteRequest, Recognition, Relation,
     SourcePath, TextCarriage, WalkError, WalkRequest,
 };
-use std::sync::atomic::Ordering;
+use ryo_language::{Dictionary, Elements, Instruments, Position, Symbol, Symbols};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Scenarios exercised against `WalkUseCase` and `Fillers`.
 #[derive(Clone, Copy)]
@@ -31,6 +35,8 @@ enum Given {
     Recognition,
     /// A selected recognizer can decline a native Rust path.
     SelectedRecognition,
+    /// The same file view reaches direct readers and nested row writers.
+    SelectedView,
     /// Verifies `token_link` and `annotation_evaluation` report `Absent(NotYetRead)`.
     CoverageAbsent,
     /// Verifies `Demand::Columns` fills all 4 columns of `function` and answers `Answered(Asked)`.
@@ -85,6 +91,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || Given::SelectedRecognition,
         expect: Expect::Value("declines"),
+    },
+    Case {
+        name: CaseName("selected_file_view_reaches_direct_and_nested_readers"),
+        word: Word::Succeeds,
+        input: || Given::SelectedView,
+        expect: Expect::Value("observed"),
     },
     Case {
         name: CaseName("token_link_and_annotation_evaluation_are_absent_not_yet_read"),
@@ -230,7 +242,7 @@ fn probe_accepts_named() -> Result<&'static str, WalkError> {
         ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
             crate::fixtures::contract::QuietKit,
         )),
-        ryo_language::Symbols::default(),
+        Symbols::default(),
     );
     let mut visited = false;
     reader.visit(
@@ -331,6 +343,115 @@ fn probe_shape_demand() -> Result<&'static str, WalkError> {
     Ok("ok")
 }
 
+/// Count file access independently of the worker's instrumentation.
+#[derive(Clone)]
+struct ObservedView<V> {
+    /// Production traversal to which this test delegates.
+    view: V,
+    /// Visits of unexpanded syntax.
+    own: Arc<AtomicUsize>,
+    /// Visits including adopted expansions.
+    expanded: Arc<AtomicUsize>,
+    /// Conversions of source text into row cells.
+    cells: Arc<AtomicUsize>,
+}
+
+impl<V: FileViewServicePort> FileViewServicePort for ObservedView<V> {
+    fn split<'a>(&self, file: &'a mut RustFile<'_>) -> FileParts<'a> {
+        self.view.split(file)
+    }
+
+    fn visited(&self, elements: &Elements, scope: VisitScope) -> impl Iterator<Item = Position> {
+        let seen = match scope {
+            VisitScope::OwnOnly => &self.own,
+            VisitScope::WithExpansions => &self.expanded,
+        };
+        let _previous = seen.fetch_add(1, Ordering::Relaxed);
+        self.view.visited(elements, scope)
+    }
+
+    fn cell(
+        &self,
+        value: Symbol,
+        symbols: &Symbols,
+        source: ByteSlice<'_>,
+        words: &mut Dictionary<impl Instruments>,
+    ) -> Symbol {
+        let _previous = self.cells.fetch_add(1, Ordering::Relaxed);
+        self.view.cell(value, symbols, source, words)
+    }
+
+    fn fill_relation<'a>(&self, file: &'a mut RustFile<'_>) -> (FileParts<'a>, impl Drop + '_) {
+        self.view.fill_relation(file)
+    }
+}
+
+/// Exercise a direct reader and two nested writers through the same worker.
+fn probe_selected_view() -> Result<&'static str, WalkError> {
+    use crate::fixtures::contract::QuietKit;
+    use ryo_language::RelationsItem as _;
+
+    let selected = ObservedView {
+        view: crate::factory::file_view(QuietKit),
+        own: Arc::default(),
+        expanded: Arc::default(),
+        cells: Arc::default(),
+    };
+    let worker = crate::factory::build_worker(
+        QuietKit,
+        crate::domain::language::factory::new(QuietKit),
+        selected.clone(),
+    );
+    let ordinary = walk();
+    for (relation, columns, own, expanded, cells) in [
+        (
+            Relation::Comment,
+            ryo_language::Comment::columns().len(),
+            1,
+            0,
+            1,
+        ),
+        (
+            Relation::Function,
+            ryo_language::Function::columns().len(),
+            2,
+            0,
+            2,
+        ),
+        (
+            Relation::NumericLiteral,
+            ryo_language::NumericLiteral::columns().len(),
+            2,
+            1,
+            4,
+        ),
+    ] {
+        let path = SourcePath::from("sample.rs");
+        let source = SyntaxSource(b"// heading\nfn sample() { let n = 123; }");
+        let expected = FillProbe::new(&ordinary, QuietKit).fill(
+            path,
+            source,
+            relation,
+            all_columns(Count::from(columns)),
+        )?;
+        let actual = FillProbe::new(&worker, QuietKit).fill(
+            path,
+            source,
+            relation,
+            all_columns(Count::from(columns)),
+        )?;
+        for answer in [expected, actual] {
+            assert_eq!(answer.answer, FactAnswer::Answered(FillExtent::Asked));
+            assert_eq!(usize::from(answer.rows), 1);
+            assert_eq!(usize::from(answer.columns), columns);
+        }
+        assert_eq!(selected.own.load(Ordering::Relaxed), own);
+        assert_eq!(selected.expanded.load(Ordering::Relaxed), expanded);
+        assert_eq!(selected.cells.load(Ordering::Relaxed), cells);
+    }
+    Ok("observed")
+}
+
 /// Executes one `walk` behavioral scenario.
 fn subject(given: Given) -> Result<&'static str, WalkError> {
     let instance = walk();
@@ -381,6 +502,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             };
             Ok(label)
         }
+        Given::SelectedView => probe_selected_view(),
         Given::ShapeDemand => probe_shape_demand(),
         Given::DemandColumns => probe_demand_columns(),
         Given::DemandExists => {
@@ -439,7 +561,7 @@ fn refuses() {
 
 fn verify_rust_declared_columns(
     file: &mut ryo_language::NumberedFile<'_, crate::fixtures::contract::QuietKit>,
-    syms: &ryo_language::Symbols,
+    syms: &Symbols,
     src_bytes: ByteSlice<'_>,
     identifier: ryo_language::IdentifierClassifier,
     columns: &[ryo_language::DeclaredColumn],
@@ -551,7 +673,7 @@ fn check_source_words_declared_columns() {
     let mut reader = linked.walk().open();
     let (mut tree, mut symbols) = (
         ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
-        ryo_language::Symbols::default(),
+        Symbols::default(),
     );
     let mut checked_rows = 0_usize;
     let src_bytes = ByteSlice::from(source.as_bytes());

@@ -29,7 +29,7 @@ impl ryo_language::walk::interface::LanguageServicePort for DeclineFiles {
 
 /// Keep the production walk's exact collaborators except for the source selection policy.
 pub(crate) fn declining_walk() -> impl WalkProviderServicePort {
-    crate::factory::build_worker(QuietKit, DeclineFiles)
+    crate::factory::build_worker(QuietKit, DeclineFiles, crate::factory::file_view(QuietKit))
 }
 
 /// Thread-safe `Instruments` spy counting enter/leave pairs for error-path span-balance tests.
@@ -72,6 +72,9 @@ pub(crate) fn failing_walk_with<I>(
         impl NotesPort,
         I,
         impl ryo_language::walk::interface::LanguageServicePort,
+        impl crate::domain::file_view::interface::FileViewServicePort + Send + Sync,
+        impl crate::domain::mention::interface::MentionServicePort + Send + Sync,
+        impl crate::domain::file_view::interface::RelationReadersServicePort + Send + Sync,
     >,
 >
 where
@@ -79,7 +82,8 @@ where
 {
     let selected = crate::factory::build_worker(
         instruments.clone(),
-        crate::domain::language::factory::new(instruments),
+        crate::domain::language::factory::new(instruments.clone()),
+        crate::factory::file_view(instruments),
     )
     .ports;
     RustWalk {
@@ -92,7 +96,7 @@ where
             model: selected.model,
             fields: selected.fields,
             mentions: selected.mentions,
-            shapes: selected.shapes,
+            readers: selected.readers,
             syntax: FailingSyntax,
             notes: selected.notes,
             instruments: selected.instruments,
@@ -121,6 +125,9 @@ pub(crate) fn failing_walk() -> RustWalk<
         impl NotesPort,
         QuietKit,
         impl ryo_language::walk::interface::LanguageServicePort,
+        impl crate::domain::file_view::interface::FileViewServicePort + Send + Sync,
+        impl crate::domain::mention::interface::MentionServicePort + Send + Sync,
+        impl crate::domain::file_view::interface::RelationReadersServicePort + Send + Sync,
     >,
 > {
     failing_walk_with(QuietKit)

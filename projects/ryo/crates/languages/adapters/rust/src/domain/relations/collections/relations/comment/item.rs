@@ -1,44 +1,74 @@
 //! The `comment` relation of the language: every comment's content without its delimiters, and whether rustdoc reads it.
 
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::interface::RustFill;
-use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
+use crate::domain::file_view::interface::{FileViewServicePort, RustFill};
+use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::syntax::service::{comment_text, documentation, end, kind_bits, start};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{
-    ByteSpan, Cells as _, CellsService, Comment, CommentRow, Dictionary, ElementReads as _,
-    ElementReadsService, Rows,
-};
+use ryo_language::{ByteSpan, Cells, Comment, CommentRow, Dictionary, ElementReads, Rows};
 
 /// The reader implementing the `comment` relation's rows.
-pub(crate) struct CommentItem;
+pub(crate) struct CommentItem<I, V, E, C> {
+    /// Recorder selected by the worker.
+    instruments: I,
+    /// Traversal and dictionary access for this file.
+    view: V,
+    /// Read syntax elements.
+    elements: E,
+    /// Encode node identifiers.
+    cells: C,
+}
 
-impl RustFill for CommentItem {
+impl<I, V, E, C> CommentItem<I, V, E, C> {
+    /// Bind the direct inputs for this reader at worker construction.
+    pub(crate) const fn new(instruments: I, view: V, elements: E, cells: C) -> Self {
+        Self {
+            instruments,
+            view,
+            elements,
+            cells,
+        }
+    }
+}
+
+impl<I: ryo_language::Instruments, V: FileViewServicePort, E: ElementReads, C: Cells> RustFill
+    for CommentItem<I, V, E, C>
+{
     type Relation = Comment;
 
-    ryo_language::fills! {
-        method CommentItem;
-        fn fill(file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>, words: &mut Dictionary<impl ryo_language::Instruments>, rows: &mut impl Rows<CommentRow>) {
-            let FileParts { tree, symbols, .. } = FileViewService.split(file);
-            let comment_kind = kind_bits(Kind::Token(Token::Comment));
-            for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
-                if ElementReadsService.kind_at(tree.elements, at) != comment_kind {
-                    continue;
+    fn fill(
+        &self,
+        file: FileParts<'_>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
+        rows: &mut impl Rows<CommentRow>,
+    ) {
+        self.instruments.measure_component(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(CommentItem.fill)
+            )),
+            &[],
+            || {
+                let FileParts { tree, symbols, .. } = file;
+                let comment_kind = kind_bits(Kind::Token(Token::Comment));
+                for at in self.view.visited(tree.elements, VisitScope::OwnOnly) {
+                    if self.elements.kind_at(tree.elements, at) != comment_kind {
+                        continue;
+                    }
+                    let text = comment_text(&tree, symbols, at);
+                    rows.write(CommentRow {
+                        id: self.cells.node_id(tree.file, at),
+                        text: self.view.cell(text, symbols, tree.source, words),
+                        file: tree.file,
+                        span: ByteSpan {
+                            start: start(&tree, at),
+                            end: end(&tree, at),
+                        },
+                        doc: documentation(&tree, at),
+                    });
                 }
-                let text = comment_text(&tree, symbols, at);
-                rows.write(CommentRow {
-                    id: CellsService.node_id(tree.file, at),
-                    text: FileViewService.cell(text, symbols, tree.source, words),
-                    file: tree.file,
-                    span: ByteSpan {
-                        start: start(&tree, at),
-                        end: end(&tree, at),
-                    },
-                    doc: documentation(&tree, at),
-                });
-            }
-        }
+            },
+        );
     }
 }

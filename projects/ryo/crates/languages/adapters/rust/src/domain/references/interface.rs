@@ -8,14 +8,6 @@ use ryo_language::{
 
 /// Operations provided by the `references` domain concept.
 pub(crate) trait References {
-    /// File writer for the same reference semantics.
-    type Writer<'i, I: ryo_language::Instruments + 'i>: WriteReferences;
-
-    /// Bind a batch writer to the worker that requested these rows.
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments;
-
     /// Gives `each` the text of every segment of the path at `path`, in source order: the qualifier's
     /// first. A segment that is no name (`<T as Trait>`) has none.
     fn segments(

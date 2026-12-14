@@ -1,19 +1,39 @@
 //! The filler of `source-location`: where every element of a walked file is, by its lines, its columns and its bytes. A line ends at
 //! `\n`, at `\r` and at `\r\n`; a column is the bytes from the start of its line; a line is numbered from one.
 
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::interface::RustFill;
-use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
-use crate::domain::model::interface::{Model as _, ReadLines as _};
-use crate::domain::model::service::ModelService;
+use crate::domain::file_view::interface::{FileViewServicePort, RustFill};
+use crate::domain::file_view::types::{FileParts, VisitScope};
+use crate::domain::model::interface::ReadLines;
 use ryo_language::{
-    ByteSpan, Cells as _, CellsService, Dictionary, ElementReads as _, ElementReadsService,
-    Integer, Offset, RelationsItem, Rows, SourceLocation,
+    ByteSpan, Cells, Dictionary, ElementReads, Integer, Offset, RelationsItem, Rows, SourceLocation,
 };
 
 /// Fills the `source-location` rows of one Rust file from its elements.
-pub(crate) struct SourceLocationItem;
+pub(crate) struct SourceLocationItem<I, V, L, E, C> {
+    /// Recorder selected by the worker.
+    instruments: I,
+    /// Traversal and dictionary access for this file.
+    view: V,
+    /// Lazy line index.
+    lines: L,
+    /// Read syntax elements.
+    elements: E,
+    /// Encode node identifiers.
+    cells: C,
+}
+
+impl<I, V, L, E, C> SourceLocationItem<I, V, L, E, C> {
+    /// Bind the direct inputs for this reader at worker construction.
+    pub(crate) const fn new(instruments: I, view: V, lines: L, elements: E, cells: C) -> Self {
+        Self {
+            instruments,
+            view,
+            lines,
+            elements,
+            cells,
+        }
+    }
+}
 
 /// One-based line and zero-based byte column for a single offset in a file.
 #[derive(Clone, Copy, Debug)]
@@ -40,47 +60,58 @@ fn place(starts: &[Offset], offset: Offset) -> LineColumn {
     }
 }
 
-impl RustFill for SourceLocationItem {
+impl<I: ryo_language::Instruments, V: FileViewServicePort, L: ReadLines, E: ElementReads, C: Cells>
+    RustFill for SourceLocationItem<I, V, L, E, C>
+{
     type Relation = SourceLocation;
 
-    ryo_language::fills! {
-        method SourceLocationItem, kit;
-        fn fill(
-            file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
-            _words: &mut Dictionary<impl ryo_language::Instruments>,
-            rows: &mut impl Rows<<SourceLocation as RelationsItem>::Row>,
-        ) {
-            /// One row of the relation.
-            type Row = <SourceLocation as RelationsItem>::Row;
-            let FileParts {
-                tree: owned, model, ..
-            } = FileViewService.split(file);
-            let tree = &owned;
-            let source_bytes: &[u8] = tree.source.into();
-            let starts = ModelService.lines(kit).line_starts(tree.source, model);
-            for position in FileViewService.visited(tree.elements, VisitScope::WithExpansions) {
-                let start = ElementReadsService.start_at(tree.elements, position);
-                let end = ElementReadsService.end_at(tree.elements, position);
-                let span = ByteSpan { start, end };
-                if span.start > span.end
-                    || usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX) > source_bytes.len()
-                {
-                    continue;
+    fn fill(
+        &self,
+        file: FileParts<'_>,
+        _words: &mut Dictionary<impl ryo_language::Instruments>,
+        rows: &mut impl Rows<<SourceLocation as RelationsItem>::Row>,
+    ) {
+        self.instruments.measure_component(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(SourceLocationItem.fill)
+            )),
+            &[],
+            || {
+                /// One row of the relation.
+                type Row = <SourceLocation as RelationsItem>::Row;
+                let FileParts {
+                    tree: owned, model, ..
+                } = file;
+                let tree = &owned;
+                let source_bytes: &[u8] = tree.source.into();
+                let starts = self.lines.line_starts(tree.source, model);
+                for position in self.view.visited(tree.elements, VisitScope::WithExpansions) {
+                    let start = self.elements.start_at(tree.elements, position);
+                    let end = self.elements.end_at(tree.elements, position);
+                    let span = ByteSpan { start, end };
+                    if span.start > span.end
+                        || usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX)
+                            > source_bytes.len()
+                    {
+                        continue;
+                    }
+                    let begin = place(starts, span.start);
+                    let finish = place(starts, span.end);
+                    rows.write(Row {
+                        id: self.cells.node_id(tree.file, position),
+                        file: tree.file,
+                        span,
+                        start_line: begin.line,
+                        end_line: finish.line,
+                        start_byte: Integer::from(i64::from(u32::from(span.start))),
+                        end_byte: Integer::from(i64::from(u32::from(span.end))),
+                        start_column: begin.column,
+                        end_column: finish.column,
+                    });
                 }
-                let begin = place(starts, span.start);
-                let finish = place(starts, span.end);
-                rows.write(Row {
-                    id: CellsService.node_id(tree.file, position),
-                    file: tree.file,
-                    span,
-                    start_line: begin.line,
-                    end_line: finish.line,
-                    start_byte: Integer::from(i64::from(u32::from(span.start))),
-                    end_byte: Integer::from(i64::from(u32::from(span.end))),
-                    start_column: begin.column,
-                    end_column: finish.column,
-                });
-            }
-        }
+            },
+        );
     }
 }

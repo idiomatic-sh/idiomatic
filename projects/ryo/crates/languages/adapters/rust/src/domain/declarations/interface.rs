@@ -8,14 +8,6 @@ use ryo_language::{DefinesRow, Dictionary, InheritsRow, Rows, Tree};
 
 /// Operations provided by the `declarations` domain concept.
 pub(crate) trait Declarations {
-    /// File writer sharing these syntax readers.
-    type Writer<'i, I: ryo_language::Instruments + 'i>: WriteDeclarations;
-
-    /// Borrow the enclosing worker's kit for one requested batch.
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments;
-
     /// What a declaration is under the shared closed set of kinds every language answers in.
     fn declaration_kind(&self, declared: Declared) -> ryo_language::DeclarationKind;
 

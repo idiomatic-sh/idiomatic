@@ -1,37 +1,55 @@
 //! Write decoded strings with their owners and import roles.
 
-use super::interface::StringLiterals;
+use super::interface::StringLiteralsServicePort;
 use crate::domain::fact_extraction::constants::PATH_ATTRIBUTE;
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
-use crate::domain::scopes::interface::Scopes as _;
-use crate::domain::scopes::service::ScopesService;
 use crate::domain::syntax::service::{child, end, is_inside, kind, kind_bits, parent, start};
 use crate::domain::syntax::types::{Containment, Kind};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
-    ByteSpan, Cells as _, CellsService, Decoded as _, DecodedService, DecodedText,
-    ElementReads as _, StringLiteralRow, SymbolTable as _, SymbolTableService,
+    ByteSpan, Decoded as _, DecodedService, DecodedText, StringLiteralRow, SymbolTable as _,
+    SymbolTableService,
 };
 use ryo_language::{Position, Tree};
 
 /// Reads string literal rows for one requested file.
 #[derive(Debug)]
-pub(crate) struct StringLiteralsService<'i, I> {
+pub(super) struct StringLiteralsService<I, V, E, C, S> {
     /// Kit selected when linking the provider.
-    instruments: &'i I,
+    instruments: I,
+    /// Walked file traversal and cell conversion.
+    view: V,
+    /// Read visited syntax elements.
+    elements: E,
+    /// Encode node identifiers.
+    cells: C,
+    /// Find the lexical owner.
+    scopes: S,
 }
 
-impl<'i, I> StringLiteralsService<'i, I> {
-    /// Borrow the worker kit for a requested file batch.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+impl<I: ryo_language::Instruments, V, E, C, S> StringLiteralsService<I, V, E, C, S> {
+    /// Bind the worker kit and file access once.
+    pub(super) const fn new(instruments: I, view: V, elements: E, cells: C, scopes: S) -> Self {
+        Self {
+            instruments,
+            view,
+            elements,
+            cells,
+            scopes,
+        }
     }
 }
 
-impl<I: ryo_language::Instruments> StringLiterals for StringLiteralsService<'_, I> {
+impl<
+    I: ryo_language::Instruments,
+    V: FileViewServicePort,
+    E: ryo_language::ElementReads,
+    C: ryo_language::Cells,
+    S: crate::domain::scopes::interface::Scopes,
+> StringLiteralsServicePort for StringLiteralsService<I, V, E, C, S>
+{
     fn string_literal_rows(
         &self,
         file: FileParts<'_>,
@@ -50,8 +68,8 @@ impl<I: ryo_language::Instruments> StringLiterals for StringLiteralsService<'_, 
             kind_bits(Kind::Node(Node::Literal)),
             kind_bits(Kind::Token(Token::String)),
         ];
-        for at in FileViewService.visited(tree.elements, VisitScope::WithExpansions) {
-            if !wanted.contains(&ryo_language::ElementReadsService.kind_at(tree.elements, at)) {
+        for at in self.view.visited(tree.elements, VisitScope::WithExpansions) {
+            if !wanted.contains(&self.elements.kind_at(tree.elements, at)) {
                 continue;
             }
             let Some(string) = self.string_token(&tree, at) else {
@@ -62,11 +80,11 @@ impl<I: ryo_language::Instruments> StringLiterals for StringLiteralsService<'_, 
                 continue;
             };
             let value = SymbolTableService.intern_derived(symbols, tree.source, decoded);
-            let owner = ScopesService.owner(&tree, at);
+            let owner = self.scopes.owner(&tree, at);
             rows.write(StringLiteralRow {
-                occurrence: CellsService.node_id(tree.file, at),
-                owner: FileViewService.cell(owner, symbols, tree.source, words),
-                value: FileViewService.cell(value, symbols, tree.source, words),
+                occurrence: self.cells.node_id(tree.file, at),
+                owner,
+                value: self.view.cell(value, symbols, tree.source, words),
                 file: tree.file,
                 span: ByteSpan {
                     start: start(&tree, at),

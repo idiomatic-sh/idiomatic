@@ -1,7 +1,6 @@
 //! Unit tests for the `attribute_paths` domain service.
 
-use super::interface::AttributePaths as _;
-use super::service::AttributePathsService;
+use super::interface::AttributePathsServicePort as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::scripted_tree;
 use ryo_language::{
@@ -33,7 +32,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 /// Extracts attribute meta path names from `tree`.
 fn collect_attr_names(tree: &Tree<'_>, symbols: &mut ryo_language::Symbols) -> Vec<String> {
-    let paths = AttributePathsService::new(&crate::fixtures::contract::QuietKit);
+    let paths = super::factory::new(
+        crate::fixtures::contract::QuietKit,
+        crate::factory::file_view(crate::fixtures::contract::QuietKit),
+        ElementReadsService,
+        ryo_language::CellsService,
+    );
     let mut names = Vec::new();
     for pos in ElementReadsService.positions(tree.elements) {
         for path in paths.written_paths(tree, pos) {

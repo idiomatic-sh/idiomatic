@@ -4,7 +4,7 @@ use super::types::Import;
 use ryo_language::Tree;
 
 /// Operations provided by the `imports` domain concept.
-pub(crate) trait Imports {
+pub(crate) trait ImportsServicePort {
     /// Write each binding from a use tree in leaf order.
     fn static_import_rows(
         &self,

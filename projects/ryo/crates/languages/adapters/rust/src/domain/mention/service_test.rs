@@ -357,16 +357,14 @@ impl ryo_language::ElementReads for Detached {
 }
 
 fn detached_identifiers_do_not_produce_mentions() -> Value {
-    use super::interface::Mention as _;
+    use super::interface::MentionServicePort as _;
     use crate::fixtures::contract::QuietKit;
     use ryo_language::Dictionaries as _;
     let piece =
         crate::scripted_tree!(SourceFile { TokenTree { LParen("("),Ident("target"),RParen(")") } });
     let (mut elements, mut symbols, text) =
         crate::outbound::syntax::fixtures::script::table_of(&piece);
-    let shapes = crate::factory::rust_shapes(QuietKit);
     let mut file = crate::domain::file_view::types::RustFile {
-        shapes: &shapes,
         elements: &mut elements,
         source: ByteSlice::from(text.as_bytes()),
         file: FileId::from(0_u32),
@@ -377,15 +375,19 @@ fn detached_identifiers_do_not_produce_mentions() -> Value {
         .layer(&ryo_language::FrozenDictionary::default());
     let mut baseline = ColumnSink::default();
     let mut swapped = ColumnSink::default();
-    let selected = super::service::MentionService::new(
-        crate::domain::file_view::service::FileViewService,
+    let selected = super::factory::new(
+        QuietKit,
+        crate::factory::file_view(QuietKit),
         Detached(ryo_language::ElementReadsService),
         ryo_language::CellsService,
         crate::domain::scopes::service::ScopesService,
-        QuietKit,
     );
     assert!(matches!(
-        crate::factory::mentions(QuietKit).fill(&mut file, &mut words, &mut baseline),
+        crate::factory::mentions(QuietKit, crate::factory::file_view(QuietKit)).fill(
+            &mut file,
+            &mut words,
+            &mut baseline
+        ),
         FileRows::Complete
     ));
     assert!(matches!(

@@ -1,7 +1,6 @@
 //! Unit tests for the `visibilities` domain service.
 
-use super::interface::Visibilities as _;
-use super::service::VisibilitiesService;
+use super::interface::VisibilitiesServicePort as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind;
@@ -57,9 +56,14 @@ fn subject(scenario: Input) -> Value {
                 .positions(&elements)
                 .find(|at| kind(&tree, *at) == Kind::Node(Node::Visibility))
                 .and_then(|at| {
-                    VisibilitiesService::new(&crate::fixtures::contract::QuietKit)
-                        .visible(&tree, at)
-                        .next()
+                    super::factory::new(
+                        crate::fixtures::contract::QuietKit,
+                        crate::factory::file_view(crate::fixtures::contract::QuietKit),
+                        ElementReadsService,
+                        ryo_language::CellsService,
+                    )
+                    .visible(&tree, at)
+                    .next()
                 })
                 .is_some_and(|decl| kind(&tree, decl) == Kind::Node(Node::Fn));
             if found { "fn" } else { "none" }

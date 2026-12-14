@@ -1,22 +1,47 @@
 //! The `function` relation of the language: every `fn` item with a name, free or associated, nested or not, is a row.
 
-use crate::domain::file_view::interface::{FileView as _, RustFill};
-use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::RustFile;
-use crate::domain::scopes::interface::{Scopes as _, WriteScopes as _};
-use crate::domain::scopes::service::ScopesService;
+use crate::domain::file_view::interface::RustFill;
+use crate::domain::file_view::types::FileParts;
+use crate::domain::scopes::interface::WriteScopes;
 use ryo_language::{Dictionary, Function, FunctionRow, Rows};
 
 /// The reader implementing the `function` relation's rows.
-pub(crate) struct FunctionItem;
+pub(crate) struct FunctionItem<I, W> {
+    /// Recorder selected by the worker.
+    instruments: I,
+    /// Writer for this relation.
+    writer: W,
+}
 
-impl RustFill for FunctionItem {
+impl<I, W> FunctionItem<I, W> {
+    /// Bind the direct inputs for this reader at worker construction.
+    pub(crate) const fn new(instruments: I, writer: W) -> Self {
+        Self {
+            instruments,
+            writer,
+        }
+    }
+}
+
+impl<I: ryo_language::Instruments, W: WriteScopes> RustFill for FunctionItem<I, W> {
     type Relation = Function;
 
-    ryo_language::fills! {
-        method FunctionItem, kit;
-        fn fill(file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>, words: &mut Dictionary<impl ryo_language::Instruments>, rows: &mut impl Rows<FunctionRow>) {
-            ScopesService.writer(kit).function_rows(FileViewService.split(file), words, rows);
-        }
+    fn fill(
+        &self,
+        file: FileParts<'_>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
+        rows: &mut impl Rows<FunctionRow>,
+    ) {
+        self.instruments.measure_component(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(FunctionItem.fill)
+            )),
+            &[],
+            || {
+                self.writer.function_rows(file, words, rows);
+            },
+        );
     }
 }

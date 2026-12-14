@@ -6,14 +6,6 @@ use ryo_language::{Dictionary, FunctionRow, Rows, ScopeRow, Tree};
 
 /// Operations provided by the `scopes` domain concept.
 pub(crate) trait Scopes {
-    /// File writer sharing these syntax readers.
-    type Writer<'i, I: ryo_language::Instruments + 'i>: WriteScopes;
-
-    /// Borrow the enclosing worker's kit for one requested batch.
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments;
-
     /// The nearest function that encloses the element at `at`, itself not counted.
     #[cfg(test)]
     fn enclosing_function(

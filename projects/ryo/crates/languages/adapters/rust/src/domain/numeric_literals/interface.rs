@@ -6,14 +6,6 @@ use ryo_language::{Position, Tree};
 
 /// Operations reading stored numeric properties and decoding raw Rust numeric literal tokens.
 pub(crate) trait NumericLiterals {
-    /// Batch writer bound to the selected worker.
-    type Writer<'i, I: ryo_language::Instruments + 'i>: WriteNumbers;
-
-    /// Borrow the kit only when reading numeric rows.
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments;
-
     /// Reads the stored kind, value, and exactness of a literal node at `at`.
     fn stored<'a>(&self, tree: &Tree<'a>, at: Position) -> LiteralNumber<'a>;
 

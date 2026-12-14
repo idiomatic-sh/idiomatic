@@ -3,7 +3,7 @@
 use ryo_language::{Position, Tree};
 
 /// Locates readable string literal tokens in a Rust file.
-pub(crate) trait StringLiterals {
+pub(crate) trait StringLiteralsServicePort {
     /// Write decoded strings with their owners and import roles.
     fn string_literal_rows(
         &self,

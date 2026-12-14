@@ -1,19 +1,41 @@
 //! Link or register this provider with caller-supplied dependencies.
 
+use crate::domain::bindings::service::BindingsService;
 use crate::domain::conditions::service::ConditionsService;
+use crate::domain::declarations::service::DeclarationsService;
 use crate::domain::dependencies::interface::ReadDeclarations as _;
 use crate::domain::fields::{interface::Fields as _, service::FieldsService};
 use crate::domain::file_view::types::RustWalk;
 use crate::domain::links::interface::MergeLinks as _;
 use crate::domain::links::{service::LinksService, types::LinkMerger};
+use crate::domain::numeric_literals::service::NumericLiteralsService;
 use crate::domain::package_index::service::PackageIndexService;
 use crate::domain::packages::interface::ReadPackages as _;
 use crate::domain::packages::service::PackagesService;
 use crate::domain::packages::types::PackageReader;
 use crate::domain::paths::{interface::SelectProject as _, service::PathsService};
+use crate::domain::references::service::ReferencesService;
+use crate::domain::relations::collections::relations::{
+    annotates::item::AnnotatesItem, assigns::item::AssignsItem,
+    attribute_path::item::AttributePathItem, call_argument::item::CallArgumentItem,
+    comment::item::CommentItem, decorates::item::DecoratesItem, defines::item::DefinesItem,
+    expression_shape::item::ExpressionShapeItem, function::item::FunctionItem,
+    inherits::item::InheritsItem, numeric_literal::item::NumericLiteralItem,
+    parameter::item::ParameterItem, reference::item::ReferenceItem, resolves::item::ResolvesItem,
+    scope::item::ScopeItem, static_call::item::StaticCallItem,
+    static_import::item::StaticImportItem, string_literal::item::StringLiteralItem,
+    syntax_error::item::SyntaxErrorItem, visibility::item::VisibilityItem,
+};
 use crate::domain::rust_targets::interface::DiscoverTargets as _;
 use crate::domain::syntax::constants::OPAQUE_MACROS;
+use crate::domain::{attribute_paths, imports, resolutions, string_literals, visibilities};
+use crate::domain::{
+    bindings::service::BindingWriter, declarations::service::DeclarationWriter,
+    numeric_literals::service::NumberWriter, references::service::ReferenceWriter,
+    scopes::service::ScopeWriter,
+};
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
+use crate::inbound::use_cases::walk::readers::source_location::composition::SourceLocationItem;
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::conditions::factory::cargo_platform;
@@ -34,28 +56,20 @@ use ryo_language::ProjectContextService;
 use ryo_language::{Instruments, RootPath};
 
 /// Walk collaborators selected by the Rust provider.
-pub(crate) type RustWalkPorts<S, N, I, L> = WalkPorts<
+pub(crate) type RustWalkPorts<S, N, I, L, V, M, H> = WalkPorts<
     S,
     N,
     I,
     RustExtractor<I>,
-    RustShapeReader<I>,
-    RustMentions<I>,
+    H,
+    M,
     ryo_language::BuildersService,
     ryo_language::ExpansionMarksService,
     FieldsService,
-    crate::domain::file_view::service::FileViewService,
+    V,
     crate::domain::model::service::ModelService,
     L,
     crate::domain::fields::types::FieldClassifier<I>,
->;
-/// Macro mention readers for one worker.
-type RustMentions<I> = crate::domain::mention::service::MentionService<
-    I,
-    crate::domain::file_view::service::FileViewService,
-    ryo_language::ElementReadsService,
-    ryo_language::CellsService,
-    crate::domain::scopes::service::ScopesService,
 >;
 /// Structural shape readers for one worker.
 type RustShapeReader<I> = crate::domain::rust_shapes::service::RustShapesService<
@@ -72,19 +86,183 @@ type RustExtractor<I> = crate::domain::fact_extraction::service::FactExtractionS
     ryo_language::DecodedService,
 >;
 
+/// Select preorder traversal for a Rust worker.
+pub(crate) fn file_view(
+    instruments: impl Instruments,
+) -> impl crate::domain::file_view::interface::FileViewServicePort + Clone + Send + Sync {
+    crate::domain::file_view::factory::new(
+        instruments,
+        ryo_language::ElementReadsService,
+        ryo_language::SymbolTableService,
+    )
+}
+
 /// Bind the mention traversal to its file and element readers.
-pub(crate) fn mentions<I>(kit: I) -> RustMentions<I>
-where
-    I: Instruments,
-{
-    RustMentions::new(
-        crate::domain::file_view::service::FileViewService,
+pub(crate) fn mentions(
+    kit: impl Instruments,
+    view: impl crate::domain::file_view::interface::FileViewServicePort + Send + Sync,
+) -> impl crate::domain::mention::interface::MentionServicePort + Send + Sync {
+    crate::domain::mention::factory::new(
+        kit,
+        view,
         ryo_language::ElementReadsService,
         ryo_language::CellsService,
         crate::domain::scopes::service::ScopesService,
-        kit,
     )
 }
+
+/// Keep each typed reader on the worker. Each getter borrows its selected implementation.
+macro_rules! relation_readers {
+    ($($name:ident: $relation:ident;)+) => {
+        /// Typed readers owned by a Rust worker.
+        struct RustReaders<$($relation),+> {
+            $(
+                #[doc = stringify!($relation)]
+                $name: $relation,
+            )+
+        }
+
+        impl<$($relation),+> crate::domain::file_view::interface::RelationReadersServicePort for RustReaders<$($relation),+>
+        where
+            $($relation: crate::domain::file_view::interface::RustFill<Relation = ryo_language::$relation>),+
+        {
+            $(
+                fn $name(&self) -> &impl crate::domain::file_view::interface::RustFill<Relation = ryo_language::$relation> {
+                    &self.$name
+                }
+            )+
+        }
+    };
+}
+
+relation_readers! {
+    annotates: Annotates;
+    assigns: Assigns;
+    attribute_path: AttributePath;
+    call_argument: CallArgument;
+    comment: Comment;
+    decorates: Decorates;
+    defines: Defines;
+    expression_shape: ExpressionShape;
+    function: Function;
+    inherits: Inherits;
+    numeric_literal: NumericLiteral;
+    parameter: Parameter;
+    reference: Reference;
+    resolves: Resolves;
+    scope: Scope;
+    source_location: SourceLocation;
+    static_call: StaticCall;
+    static_import: StaticImport;
+    string_literal: StringLiteral;
+    syntax_error: SyntaxError;
+    visibility: Visibility;
+}
+
+/// Build all readers once, before a worker visits any files.
+fn relation_readers(
+    instruments: impl Instruments,
+    view: impl crate::domain::file_view::interface::FileViewServicePort + Clone + Send + Sync,
+) -> impl crate::domain::file_view::interface::RelationReadersServicePort + Send + Sync {
+    let elements = ryo_language::ElementReadsService;
+    let cells = ryo_language::CellsService;
+    let scopes = crate::domain::scopes::service::ScopesService;
+    let bindings = BindingWriter::new(
+        instruments.clone(),
+        view.clone(),
+        elements,
+        cells,
+        BindingsService,
+        scopes,
+    );
+    let declarations = DeclarationWriter::new(
+        instruments.clone(),
+        view.clone(),
+        elements,
+        cells,
+        DeclarationsService,
+        scopes,
+    );
+    let scope_rows = ScopeWriter::new(instruments.clone(), view.clone(), elements, cells, scopes);
+    let references = ReferenceWriter::new(
+        instruments.clone(),
+        view.clone(),
+        elements,
+        cells,
+        ReferencesService,
+        scopes,
+    );
+    let numbers = NumberWriter::new(
+        instruments.clone(),
+        view.clone(),
+        elements,
+        cells,
+        NumericLiteralsService,
+    );
+    RustReaders {
+        annotates: AnnotatesItem::new(instruments.clone(), bindings.clone()),
+        assigns: AssignsItem::new(instruments.clone(), bindings.clone()),
+        attribute_path: AttributePathItem::new(
+            instruments.clone(),
+            attribute_paths::factory::new(instruments.clone(), view.clone(), elements, cells),
+        ),
+        call_argument: CallArgumentItem::new(instruments.clone(), references.clone()),
+        comment: CommentItem::new(instruments.clone(), view.clone(), elements, cells),
+        decorates: DecoratesItem::new(instruments.clone(), references.clone()),
+        defines: DefinesItem::new(instruments.clone(), declarations.clone()),
+        expression_shape: ExpressionShapeItem::new(
+            instruments.clone(),
+            view.clone(),
+            rust_shapes(instruments.clone()),
+            elements,
+            cells,
+            ryo_language::ShapesService,
+        ),
+        function: FunctionItem::new(instruments.clone(), scope_rows.clone()),
+        inherits: InheritsItem::new(instruments.clone(), declarations),
+        numeric_literal: NumericLiteralItem::new(instruments.clone(), numbers),
+        parameter: ParameterItem::new(instruments.clone(), bindings),
+        reference: ReferenceItem::new(instruments.clone(), references.clone()),
+        resolves: ResolvesItem::new(
+            instruments.clone(),
+            resolutions::factory::new(instruments.clone(), view.clone(), elements, cells),
+        ),
+        scope: ScopeItem::new(instruments.clone(), scope_rows),
+        source_location: SourceLocationItem::new(
+            instruments.clone(),
+            view.clone(),
+            crate::domain::model::service::RustLineIndex::new(instruments.clone()),
+            elements,
+            cells,
+        ),
+        static_call: StaticCallItem::new(instruments.clone(), references),
+        static_import: StaticImportItem::new(
+            instruments.clone(),
+            imports::factory::new(instruments.clone(), view.clone(), elements, cells, scopes),
+        ),
+        string_literal: StringLiteralItem::new(
+            instruments.clone(),
+            string_literals::factory::new(
+                instruments.clone(),
+                view.clone(),
+                elements,
+                cells,
+                scopes,
+            ),
+        ),
+        syntax_error: SyntaxErrorItem::new(
+            instruments.clone(),
+            view.clone(),
+            elements,
+            ryo_language::SymbolTableService,
+        ),
+        visibility: VisibilityItem::new(
+            instruments.clone(),
+            visibilities::factory::new(instruments, view, elements, cells),
+        ),
+    }
+}
+
 /// Bind shape preparation and symbol decoding for this worker.
 pub(crate) fn rust_shapes<I>(kit: I) -> RustShapeReader<I>
 where
@@ -364,19 +542,29 @@ where
     I: Instruments,
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
 {
-    move || build_worker(instruments.clone(), language(instruments.clone()))
+    move || {
+        build_worker(
+            instruments.clone(),
+            language(instruments.clone()),
+            file_view(instruments.clone()),
+        )
+    }
 }
 
 /// Builds the concrete Rust walk wired with its parser, notes codec, and measuring kit.
 pub(crate) fn build_worker<I>(
     instruments: I,
     language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+    view: impl crate::domain::file_view::interface::FileViewServicePort + Clone + Send + Sync + 'static,
 ) -> RustWalk<
     RustWalkPorts<
         impl SyntaxOutboundPort,
         impl NotesPort,
         I,
         impl ryo_language::walk::interface::LanguageServicePort,
+        impl crate::domain::file_view::interface::FileViewServicePort + Send + Sync,
+        impl crate::domain::mention::interface::MentionServicePort + Send + Sync,
+        impl crate::domain::file_view::interface::RelationReadersServicePort + Send + Sync,
     >,
 >
 where
@@ -387,11 +575,11 @@ where
             builders: ryo_language::BuildersService,
             expansion_marks: ryo_language::ExpansionMarksService,
             roles: FieldsService,
-            files: crate::domain::file_view::service::FileViewService,
+            files: view.clone(),
             model: crate::domain::model::service::ModelService,
             fields: FieldsService.classifier(instruments.clone()),
-            mentions: mentions(instruments.clone()),
-            shapes: rust_shapes(instruments.clone()),
+            mentions: mentions(instruments.clone(), view.clone()),
+            readers: relation_readers(instruments.clone(), view),
             language,
             syntax: crate::outbound::syntax::adapters::ra_ap_syntax::factory::new(
                 OpaqueMacros(&OPAQUE_MACROS),

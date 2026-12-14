@@ -1,23 +1,48 @@
 //! The `scope` relation of the language: the module of a file, the modules, `impl`s, traits and functions in it, each with the scope that
 //! encloses it; the module of the file encloses itself.
 
-use crate::domain::file_view::interface::{FileView as _, RustFill};
-use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::RustFile;
-use crate::domain::scopes::interface::{Scopes as _, WriteScopes as _};
-use crate::domain::scopes::service::ScopesService;
+use crate::domain::file_view::interface::RustFill;
+use crate::domain::file_view::types::FileParts;
+use crate::domain::scopes::interface::WriteScopes;
 use ryo_language::{Dictionary, Rows, Scope, ScopeRow};
 
 /// The reader implementing the `scope` relation's rows.
-pub(crate) struct ScopeItem;
+pub(crate) struct ScopeItem<I, W> {
+    /// Recorder selected by the worker.
+    instruments: I,
+    /// Writer for this relation.
+    writer: W,
+}
 
-impl RustFill for ScopeItem {
+impl<I, W> ScopeItem<I, W> {
+    /// Bind the direct inputs for this reader at worker construction.
+    pub(crate) const fn new(instruments: I, writer: W) -> Self {
+        Self {
+            instruments,
+            writer,
+        }
+    }
+}
+
+impl<I: ryo_language::Instruments, W: WriteScopes> RustFill for ScopeItem<I, W> {
     type Relation = Scope;
 
-    ryo_language::fills! {
-        method ScopeItem, kit;
-        fn fill(file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>, _words: &mut Dictionary<impl ryo_language::Instruments>, rows: &mut impl Rows<ScopeRow>) {
-            ScopesService.writer(kit).scope_rows(FileViewService.split(file), rows);
-        }
+    fn fill(
+        &self,
+        file: FileParts<'_>,
+        _words: &mut Dictionary<impl ryo_language::Instruments>,
+        rows: &mut impl Rows<ScopeRow>,
+    ) {
+        self.instruments.measure_component(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ScopeItem.fill)
+            )),
+            &[],
+            || {
+                self.writer.scope_rows(file, rows);
+            },
+        );
     }
 }

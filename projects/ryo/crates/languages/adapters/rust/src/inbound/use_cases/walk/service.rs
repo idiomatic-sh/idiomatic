@@ -2,24 +2,12 @@
 //! Rust fills it from a walked file, or why it is absent; the language's named `mention` relation;
 //! and the vocabulary Rust states for the whole run.
 
-use super::readers::source_location::composition::SourceLocationItem;
 use super::use_case::{WalkFile, WalkPorts};
-
+use crate::domain::file_view::interface::RustFill as _;
 use crate::domain::file_view::types::{FileParts, RustWalk};
 use crate::domain::labels::interface::{Labels as _, Vocabulary as _};
 use crate::domain::labels::service::LabelsService;
 use crate::domain::mention::constants::MENTION;
-use crate::domain::relations::collections::relations::{
-    annotates::item::AnnotatesItem, assigns::item::AssignsItem,
-    attribute_path::item::AttributePathItem, call_argument::item::CallArgumentItem,
-    comment::item::CommentItem, decorates::item::DecoratesItem, defines::item::DefinesItem,
-    expression_shape::item::ExpressionShapeItem, function::item::FunctionItem,
-    inherits::item::InheritsItem, numeric_literal::item::NumericLiteralItem,
-    parameter::item::ParameterItem, reference::item::ReferenceItem, resolves::item::ResolvesItem,
-    scope::item::ScopeItem, static_call::item::StaticCallItem,
-    static_import::item::StaticImportItem, string_literal::item::StringLiteralItem,
-    syntax_error::item::SyntaxErrorItem, visibility::item::VisibilityItem,
-};
 use crate::domain::syntax::service::{kind_names, kind_of};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
@@ -30,9 +18,9 @@ use ryo_language::{
     Rows, SyntaxCompleteness, TextCarriage, TreeText as _, WalkError, WalkVocabulary,
 };
 
-/// Generates whole-relation `Fillers` methods delegating to `RustFillItem::fill`.
+/// Generates whole-relation `Fillers` methods delegating to `RustFill::fill`.
 macro_rules! written {
-    ($( $module:ident: $relation:ident => $item:path; )*) => {
+    ($( $module:ident: $relation:ident; )*) => {
         $(
             fn $module(
                 instruments: &impl ryo_language::Instruments,
@@ -45,7 +33,10 @@ macro_rules! written {
                     module_path!(), stringify!(::), stringify!($module)
                 )));
                 file.ensure_elements();
-                file.ports.files.fill_relation::<$item>(instruments, &mut file.view, words, rows);
+                {
+                    let (parts, _span) = file.ports.files.fill_relation(&mut file.view);
+                    file.ports.readers.$module().fill(parts, words, rows);
+                }
                 let answer = Fill::Written(match demand {
                     Demand::Columns(_) | Demand::Exists => FillExtent::Asked,
                     Demand::Key { .. } => FillExtent::Whole,
@@ -80,47 +71,47 @@ where
     B: ryo_language::Builders + Send + Sync + 'static,
     X: ryo_language::ExpansionMarks + Send + Sync + 'static,
     R: crate::domain::fields::interface::Fields + Send + Sync + 'static,
-    V: crate::domain::file_view::interface::FileView + Send + Sync + 'static,
+    V: crate::domain::file_view::interface::FileViewServicePort + Send + Sync + 'static,
     D: crate::domain::model::interface::Model + Send + Sync + 'static,
     L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
     A: crate::domain::fields::interface::ClassifyFields + Send + Sync + 'static,
     F: crate::domain::fact_extraction::interface::FactExtraction + Send + Sync + 'static,
-    H: crate::domain::rust_shapes::interface::RustShapes + Send + Sync + 'static,
-    M: crate::domain::mention::interface::Mention + Send + Sync + 'static,
+    H: crate::domain::file_view::interface::RelationReadersServicePort + Send + Sync + 'static,
+    M: crate::domain::mention::interface::MentionServicePort + Send + Sync + 'static,
     S: Send + Sync + 'static,
     N: NotesPort + 'static,
     I: ryo_language::Instruments,
 {
     type Instruments = I;
     type File<'f>
-        = WalkFile<'f, WalkPorts<S, N, I, F, H, M, B, X, R, V, D, L, A>, I, H>
+        = WalkFile<'f, WalkPorts<S, N, I, F, H, M, B, X, R, V, D, L, A>, I>
     where
         Self: 'f;
 
     type Renderer = NoSyntaxRenderer;
 
     written! {
-        annotates: Annotates => AnnotatesItem;
-        assigns: Assigns => AssignsItem;
-        attribute_path: AttributePath => AttributePathItem;
-        call_argument: CallArgument => CallArgumentItem;
-        comment: Comment => CommentItem;
-        decorates: Decorates => DecoratesItem;
-        defines: Defines => DefinesItem;
-        expression_shape: ExpressionShape => ExpressionShapeItem;
-        function: Function => FunctionItem;
-        inherits: Inherits => InheritsItem;
-        numeric_literal: NumericLiteral => NumericLiteralItem;
-        parameter: Parameter => ParameterItem;
-        reference: Reference => ReferenceItem;
-        resolves: Resolves => ResolvesItem;
-        scope: Scope => ScopeItem;
-        source_location: SourceLocation => SourceLocationItem;
-        static_call: StaticCall => StaticCallItem;
-        static_import: StaticImport => StaticImportItem;
-        string_literal: StringLiteral => StringLiteralItem;
-        syntax_error: SyntaxError => SyntaxErrorItem;
-        visibility: Visibility => VisibilityItem;
+        annotates: Annotates;
+        assigns: Assigns;
+        attribute_path: AttributePath;
+        call_argument: CallArgument;
+        comment: Comment;
+        decorates: Decorates;
+        defines: Defines;
+        expression_shape: ExpressionShape;
+        function: Function;
+        inherits: Inherits;
+        numeric_literal: NumericLiteral;
+        parameter: Parameter;
+        reference: Reference;
+        resolves: Resolves;
+        scope: Scope;
+        source_location: SourceLocation;
+        static_call: StaticCall;
+        static_import: StaticImport;
+        string_literal: StringLiteral;
+        syntax_error: SyntaxError;
+        visibility: Visibility;
     }
 
     absent! {

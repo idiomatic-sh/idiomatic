@@ -2,13 +2,12 @@
 
 use crate::domain::declarations::interface::Declarations as _;
 use crate::domain::declarations::service::DeclarationsService;
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::references::interface::References as _;
 use crate::domain::references::service::ReferencesService;
-use ryo_language::{ByteSpan, Cells as _, ElementReads as _, ResolvesRow};
+use ryo_language::{ByteSpan, ResolvesRow};
 
 use crate::domain::syntax::service::{
     ancestors, child, end, kind, kind_bits, last_descendant, name_text, start,
@@ -96,46 +95,59 @@ fn binding_of(
 
 /// What holds the element at `at`: the nearest item it is written in, else the file.
 #[must_use = "discarding the returned value drops computed data"]
-fn holder(tree: &Tree<'_>, at: ryo_language::Position) -> ryo_language::NodeId {
-    ryo_language::Cells::node_id(
-        &ryo_language::CellsService,
-        tree.file,
-        ancestors(tree, at)
-            .find(|each| {
-                matches!(
-                    kind(tree, *each),
-                    Kind::Node(
-                        Node::Struct
-                            | Node::Enum
-                            | Node::Union
-                            | Node::TypeAlias
-                            | Node::Fn
-                            | Node::Trait
-                            | Node::Impl
-                            | Node::Const
-                            | Node::Static
-                    )
+fn holder(tree: &Tree<'_>, at: ryo_language::Position) -> ryo_language::Position {
+    ancestors(tree, at)
+        .find(|each| {
+            matches!(
+                kind(tree, *each),
+                Kind::Node(
+                    Node::Struct
+                        | Node::Enum
+                        | Node::Union
+                        | Node::TypeAlias
+                        | Node::Fn
+                        | Node::Trait
+                        | Node::Impl
+                        | Node::Const
+                        | Node::Static
                 )
-            })
-            .unwrap_or(ryo_language::Position::from(0)),
-    )
+            )
+        })
+        .unwrap_or(ryo_language::Position::from(0))
 }
 
 /// Reads resolves rows for one requested file.
 #[derive(Debug)]
-pub(crate) struct ResolutionsService<'i, I> {
+pub(super) struct ResolutionsService<I, V, E, C> {
     /// Kit selected when linking the provider.
-    instruments: &'i I,
+    instruments: I,
+    /// Walked file traversal and cell conversion.
+    view: V,
+    /// Read visited syntax elements.
+    elements: E,
+    /// Encode node identifiers.
+    cells: C,
 }
 
-impl<'i, I> ResolutionsService<'i, I> {
-    /// Borrow the worker kit for a requested file batch.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+impl<I: ryo_language::Instruments, V, E, C> ResolutionsService<I, V, E, C> {
+    /// Bind the worker kit and file access once.
+    pub(super) const fn new(instruments: I, view: V, elements: E, cells: C) -> Self {
+        Self {
+            instruments,
+            view,
+            elements,
+            cells,
+        }
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::Resolutions for ResolutionsService<'_, I> {
+impl<
+    I: ryo_language::Instruments,
+    V: FileViewServicePort,
+    E: ryo_language::ElementReads,
+    C: ryo_language::Cells,
+> super::interface::ResolutionsServicePort for ResolutionsService<I, V, E, C>
+{
     fn resolves_rows(
         &self,
         file: FileParts<'_>,
@@ -151,8 +163,8 @@ impl<I: ryo_language::Instruments> super::interface::Resolutions for Resolutions
             )));
         let FileParts { tree, symbols, .. } = file;
         let path_type_kind = kind_bits(Kind::Node(Node::PathType));
-        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
-            if ryo_language::ElementReadsService.kind_at(tree.elements, at) != path_type_kind {
+        for at in self.view.visited(tree.elements, VisitScope::OwnOnly) {
+            if self.elements.kind_at(tree.elements, at) != path_type_kind {
                 continue;
             }
             let Some(name) = self.plain_type_name(&tree, at) else {
@@ -163,10 +175,10 @@ impl<I: ryo_language::Instruments> super::interface::Resolutions for Resolutions
             };
             let owner = self.holder(&tree, at);
             rows.write(ResolvesRow {
-                occurrence: ryo_language::CellsService.node_id(tree.file, at),
-                owner: FileViewService.cell(owner, symbols, tree.source, words),
-                name: FileViewService.cell(name, symbols, tree.source, words),
-                definition: ryo_language::CellsService.node_id(tree.file, definition),
+                occurrence: self.cells.node_id(tree.file, at),
+                owner,
+                name: self.view.cell(name, symbols, tree.source, words),
+                definition: self.cells.node_id(tree.file, definition),
                 file: tree.file,
                 span: ByteSpan {
                     start: start(&tree, at),
@@ -195,6 +207,6 @@ impl<I: ryo_language::Instruments> super::interface::Resolutions for Resolutions
     }
 
     fn holder(&self, tree: &Tree<'_>, at: ryo_language::Position) -> ryo_language::NodeId {
-        holder(tree, at)
+        self.cells.node_id(tree.file, holder(tree, at))
     }
 }

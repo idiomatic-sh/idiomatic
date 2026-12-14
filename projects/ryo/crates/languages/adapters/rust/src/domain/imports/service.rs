@@ -2,16 +2,13 @@
 
 use super::constants::{GLOB, ROOT, SELF_SEGMENT, UNDERSCORE};
 use super::types::{Ending, Import, Imported, Rooting};
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::references::constants::SEPARATOR;
 use crate::domain::references::interface::References as _;
 use crate::domain::references::service::ReferencesService;
-use crate::domain::scopes::interface::Scopes as _;
-use crate::domain::scopes::service::ScopesService;
-use ryo_language::{ByteSpan, Cells as _, CellsService, ElementReads as _, StaticImportRow};
+use ryo_language::{ByteSpan, StaticImportRow};
 
 use crate::domain::syntax::service::{
     child, end, kind, kind_bits, last_descendant, name_text, parent, start,
@@ -233,19 +230,40 @@ fn import_of(
 
 /// Reads static import rows for one requested file.
 #[derive(Debug)]
-pub(crate) struct ImportsService<'i, I> {
+pub(super) struct ImportsService<I, V, E, C, S> {
     /// Kit selected when linking the provider.
-    instruments: &'i I,
+    instruments: I,
+    /// Walked file traversal and cell conversion.
+    view: V,
+    /// Read visited syntax elements.
+    elements: E,
+    /// Encode node identifiers.
+    cells: C,
+    /// Find the lexical owner.
+    scopes: S,
 }
 
-impl<'i, I> ImportsService<'i, I> {
-    /// Borrow the worker kit for a requested file batch.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+impl<I: ryo_language::Instruments, V, E, C, S> ImportsService<I, V, E, C, S> {
+    /// Bind the worker kit and file access once.
+    pub(super) const fn new(instruments: I, view: V, elements: E, cells: C, scopes: S) -> Self {
+        Self {
+            instruments,
+            view,
+            elements,
+            cells,
+            scopes,
+        }
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::Imports for ImportsService<'_, I> {
+impl<
+    I: ryo_language::Instruments,
+    V: FileViewServicePort,
+    E: ryo_language::ElementReads,
+    C: ryo_language::Cells,
+    S: crate::domain::scopes::interface::Scopes,
+> super::interface::ImportsServicePort for ImportsService<I, V, E, C, S>
+{
     fn static_import_rows(
         &self,
         file: FileParts<'_>,
@@ -261,8 +279,8 @@ impl<I: ryo_language::Instruments> super::interface::Imports for ImportsService<
             )));
         let FileParts { tree, symbols, .. } = file;
         let use_kind = kind_bits(Kind::Node(Node::Use));
-        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
-            if ryo_language::ElementReadsService.kind_at(tree.elements, at) != use_kind {
+        for at in self.view.visited(tree.elements, VisitScope::OwnOnly) {
+            if self.elements.kind_at(tree.elements, at) != use_kind {
                 continue;
             }
             let Some(use_tree) = child(&tree, at, Kind::Node(Node::UseTree)) else {
@@ -272,12 +290,12 @@ impl<I: ryo_language::Instruments> super::interface::Imports for ImportsService<
                 let Some(import) = self.import_of(&tree, symbols, leaf) else {
                     continue;
                 };
-                let owner = ScopesService.owner(&tree, at);
+                let owner = self.scopes.owner(&tree, at);
                 rows.write(StaticImportRow {
-                    occurrence: CellsService.node_id(tree.file, leaf),
-                    owner: FileViewService.cell(owner, symbols, tree.source, words),
-                    binding: FileViewService.cell(import.binding, symbols, tree.source, words),
-                    target: FileViewService.cell(import.target, symbols, tree.source, words),
+                    occurrence: self.cells.node_id(tree.file, leaf),
+                    owner,
+                    binding: self.view.cell(import.binding, symbols, tree.source, words),
+                    target: self.view.cell(import.target, symbols, tree.source, words),
                     file: tree.file,
                     span: ByteSpan {
                         start: start(&tree, leaf),
