@@ -123,7 +123,7 @@ fn check_reader_selection() {
         }],
     };
     assert_eq!(read_note(&ordinary, source), expected);
-    assert!(read_note(&missing, source).imports.is_empty());
+    assert_eq!(read_note(&missing, source), Note::default());
 
     let raw = "package p\nimport . `net/http`\n";
     let dot = Note {
@@ -135,7 +135,7 @@ fn check_reader_selection() {
         }],
     };
     assert_eq!(read_note(&ordinary, raw), dot);
-    assert!(read_note(&missing, raw).imports.is_empty());
+    assert_eq!(read_note(&missing, raw), Note::default());
 }
 
 #[test]
