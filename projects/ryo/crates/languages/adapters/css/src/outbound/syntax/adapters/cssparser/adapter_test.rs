@@ -190,7 +190,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
         Given::Tree(text) => {
             let shown = elements_of(
                 crate::fixtures::contract::QuietKit,
-                &crate::fixtures::contracts::walk().ports.syntax,
+                &crate::fixtures::contracts::syntax(),
                 text,
             )
             .iter()
@@ -283,6 +283,6 @@ fn check_source_reader() {
 #[test]
 fn succeeds() {
     check_source_reader();
-    check(&crate::fixtures::contracts::walk().ports.syntax);
+    check(&crate::fixtures::contracts::syntax());
     run(CASES, Word::Succeeds, subject);
 }

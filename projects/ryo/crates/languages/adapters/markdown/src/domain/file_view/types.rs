@@ -6,17 +6,6 @@ use crate::domain::syntax::types::{Kind, Level};
 use ryo_language::{ByteSlice, Count, FileId, FileTree, Offset, SourcePath};
 use std::collections::HashMap;
 
-/// The worker owns its ports, file views and relation readers across visits.
-#[derive(Debug)]
-pub(crate) struct MarkdownWalk<P, I, R> {
-    /// Readers selected by the provider root.
-    pub(crate) readers: R,
-    /// Bound file operations shared across visits.
-    pub(crate) views: FileViews<I>,
-    /// The ports the walk calls.
-    pub(crate) ports: P,
-}
-
 /// Reusable text buffer formatted by relation fillers for one row.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RowText(pub(crate) String);

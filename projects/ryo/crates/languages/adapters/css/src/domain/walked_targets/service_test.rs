@@ -45,7 +45,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Runs one `walked_targets` scenario through the cssparser adapter.
 fn subject(scenario: Input) -> Value {
-    let adapter = crate::fixtures::contracts::walk().ports.syntax;
+    let adapter = crate::fixtures::contracts::syntax();
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
         crate::fixtures::contract::QuietKit,
     ));

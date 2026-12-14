@@ -268,7 +268,7 @@ pub(in super::super) fn projected(text: &str) -> Option<Shape> {
     ));
     let mut scratch = CssScratch::default();
     let mut builder = writer(&mut table, Count::from(64_usize));
-    crate::fixtures::contracts::walk().ports.syntax.read(
+    crate::fixtures::contracts::syntax().read(
         SyntaxSource(text.as_bytes()),
         SourcePath::from("a.css"),
         &mut scratch,

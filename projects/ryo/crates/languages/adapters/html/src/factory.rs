@@ -3,10 +3,9 @@
 use crate::domain::bases::{interface::Bases as _, service::BasesService};
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::HtmlWalk;
+use crate::domain::file_view::types::HtmlScratch;
 use crate::inbound::use_cases::project::use_case::ProjectContract;
-use crate::inbound::use_cases::walk::use_case::WalkPorts;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
+use crate::inbound::use_cases::walk::{self, readers::fills};
 use ryo_language::Instruments;
 
 /// Bind the selected inputs once and construct a walk for each reader.
@@ -26,12 +25,12 @@ where
 /// Bind every reader to the worker's measuring kit.
 pub(crate) fn build_readers<I>(
     instruments: I,
-) -> impl crate::inbound::use_cases::walk::service::RelationReaders<I>
+) -> impl fills::interface::RelationReadersServicePort<I>
 where
     I: Instruments,
 {
     use crate::domain::relations::collections::relations;
-    crate::inbound::use_cases::walk::service::Readers {
+    fills::interface::Readers {
         comment: relations::comment::factory::new(instruments.clone()),
         defines: relations::defines::factory::new(instruments.clone()),
         prose: relations::prose::factory::new(instruments.clone()),
@@ -47,27 +46,19 @@ where
 pub(crate) fn build_worker<I>(
     instruments: I,
     language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-) -> HtmlWalk<
-    WalkPorts<impl SyntaxOutboundPort, I, impl ryo_language::walk::interface::LanguageServicePort>,
-    I,
-    impl crate::inbound::use_cases::walk::service::RelationReaders<I>,
->
+) -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = I, Scratch = HtmlScratch>
 where
     I: Instruments,
 {
-    HtmlWalk {
-        readers: build_readers(instruments.clone()),
-        views: FileViewService.opener(instruments.clone()),
-        ports: WalkPorts {
-            language,
-            syntax: crate::outbound::syntax::adapters::swc_html_parser::factory::new(
-                instruments.clone(),
-                BasesService.reader(instruments.clone()),
-                ryo_language::SourceTextService::owned(instruments.clone()),
-            ),
-            instruments,
-        },
-    }
+    let readers = build_readers(instruments.clone());
+    let fills = fills::factory::new(instruments.clone(), readers);
+    let syntax = crate::outbound::syntax::adapters::swc_html_parser::factory::new(
+        instruments.clone(),
+        BasesService.reader(instruments.clone()),
+        ryo_language::SourceTextService::owned(instruments.clone()),
+    );
+    let views = FileViewService.opener(instruments.clone());
+    walk::factory::new(instruments, syntax, language, views, fills)
 }
 
 /// Builds the concrete HTML project reader.

@@ -53,7 +53,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         "ryo_html::domain::language::service::LanguageService.recognizes",
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
-        Comment at "ryo_html::inbound::use_cases::walk::service::comment" => ("walk.comment", "comment", "input.html"),
+        Comment at "ryo_html::inbound::use_cases::walk::readers::fills::service::comment" => ("walk.comment", "comment", "input.html"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         Reference at "ryo_html::domain::bases::service::BaseReader.based" => ("bases.document", "reference", "input.html"),

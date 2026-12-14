@@ -1,8 +1,9 @@
 //! The `walk` use case: per-file Markdown tree building and catalog relation fillers.
 
-pub(crate) mod service;
-pub(crate) mod use_case;
+pub(crate) mod readers;
+mod use_case;
 
+pub(crate) mod factory;
 #[cfg(test)]
 pub(crate) mod fixtures;
 

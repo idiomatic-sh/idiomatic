@@ -1,9 +1,8 @@
 //! The contracts of the JSON language over its own ports, for this crate's unit tests.
 
-use crate::domain::file_view::types::JsonWalk;
+use crate::domain::file_view::types::JsonScratch;
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::project::use_case::ProjectContract;
-use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 
 /// Use the production factory with quiet instruments for policy and reader checks.
@@ -22,14 +21,9 @@ pub(crate) fn linked()
 
 /// The `walk` use case over JSON's real `jsonc_parser` syntax adapter.
 #[must_use = "builds the concrete JSON walk for crate unit tests"]
-pub(crate) fn walk() -> JsonWalk<
-    WalkPorts<
-        impl SyntaxOutboundPort<QuietKit>,
-        QuietKit,
-        impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    >,
-    QuietKit,
-    impl crate::inbound::use_cases::walk::service::RelationReaders<QuietKit>,
+pub(crate) fn walk() -> impl ryo_language::walk::interface::WalkProviderServicePort<
+    Instruments = QuietKit,
+    Scratch = JsonScratch,
 > {
     crate::factory::build_worker(QuietKit, crate::domain::language::factory::new(QuietKit))
 }
@@ -45,7 +39,7 @@ pub(crate) fn project() -> ProjectContract<QuietKit, impl ryo_language::Files + 
 
 /// Real JSON parser with the fixture kit bound to its source reader.
 pub(crate) fn syntax() -> impl SyntaxOutboundPort<QuietKit> {
-    walk().ports.syntax
+    crate::factory::build_syntax(QuietKit)
 }
 
 /// A caller that selects a single file outside the native extension set.
@@ -64,7 +58,7 @@ impl ryo_language::walk::interface::LanguageServicePort for SelectedFile {
 /// Keep the production walk's parser, file views and instruments while replacing recognition.
 pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkProviderServicePort<
     Instruments = QuietKit,
-    Scratch = crate::domain::file_view::types::JsonScratch,
+    Scratch = JsonScratch,
 > {
     crate::factory::build_worker(QuietKit, SelectedFile)
 }

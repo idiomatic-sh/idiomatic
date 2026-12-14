@@ -53,7 +53,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         "ryo_json::domain::language::service::LanguageService.recognizes",
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
-        Comment at "ryo_json::inbound::use_cases::walk::service::comment" => ("walk.comment", "comment", "input.jsonc"),
+        Comment at "ryo_json::inbound::use_cases::walk::readers::fills::service::comment" => ("walk.comment", "comment", "input.jsonc"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         SourceLocation at "ryo_json::domain::model::service::ModelService.clear" => ("model.clear_lines", "source_location", "input.json"),

@@ -6,17 +6,6 @@ use crate::domain::syntax::types::Kind;
 use ryo_language::{ByteSlice, ByteSpan, Count, FileId, FileTree, Offset};
 use std::collections::HashMap;
 
-/// The worker owns its ports, file views and relation readers across visits.
-#[derive(Debug)]
-pub(crate) struct TomlWalk<P, I, R> {
-    /// Readers selected by the provider root.
-    pub(crate) readers: R,
-    /// Bound file operations shared across visits.
-    pub(crate) views: FileViews<I>,
-    /// The ports the walk calls.
-    pub(crate) ports: P,
-}
-
 /// A walked file's syntax: its file tree in place, and its text.
 #[derive(Debug)]
 pub(crate) struct TomlSyntax<'f, I> {

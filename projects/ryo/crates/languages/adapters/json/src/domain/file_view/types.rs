@@ -7,17 +7,6 @@ use crate::domain::syntax::types::Kind;
 use ryo_language::{ByteSlice, Count, FileId, FileTree, Offset};
 use std::collections::HashMap;
 
-/// The worker owns its ports, file views and relation readers across visits.
-#[derive(Debug)]
-pub(crate) struct JsonWalk<P, I, R> {
-    /// Readers selected by the provider root.
-    pub(crate) readers: R,
-    /// Bound file operations shared across visits.
-    pub(crate) views: FileViews<I>,
-    /// The ports the walk calls.
-    pub(crate) ports: P,
-}
-
 /// Text slice belonging to one syntax element or source span.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ElementText<'f>(pub(crate) &'f str);

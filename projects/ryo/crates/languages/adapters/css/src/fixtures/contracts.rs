@@ -1,8 +1,7 @@
 //! The contracts of the language over its own ports, for this crate's unit tests.
 
-use crate::domain::file_view::types::CssWalk;
+use crate::domain::file_view::types::CssScratch;
 use crate::fixtures::contract::QuietKit;
-use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 
 /// Use the production factory with quiet instruments for policy and reader checks.
@@ -21,14 +20,9 @@ pub(crate) fn linked()
 
 /// The `walk` use case over the language's real `cssparser` adapter.
 #[must_use = "builds the concrete CSS walk for crate unit tests"]
-pub(crate) fn walk() -> CssWalk<
-    WalkPorts<
-        impl SyntaxOutboundPort<QuietKit>,
-        QuietKit,
-        impl ryo_language::walk::interface::LanguageServicePort,
-    >,
-    QuietKit,
-    impl crate::inbound::use_cases::walk::service::RelationReaders<QuietKit>,
+pub(crate) fn walk() -> impl ryo_language::walk::interface::WalkProviderServicePort<
+    Instruments = QuietKit,
+    Scratch = CssScratch,
 > {
     crate::factory::build_worker(QuietKit, crate::domain::language::factory::new(QuietKit))
 }
@@ -49,4 +43,9 @@ impl ryo_language::walk::interface::LanguageServicePort for SelectedFile {
 /// Keep the production walk's parser, file views and instruments while replacing recognition.
 pub(crate) fn selected_walk() -> impl ryo_language::walk::interface::WalkProviderServicePort {
     crate::factory::build_worker(QuietKit, SelectedFile)
+}
+
+/// The same parser used by the production worker.
+pub(crate) fn syntax() -> impl SyntaxOutboundPort<QuietKit> {
+    crate::factory::build_syntax(QuietKit)
 }

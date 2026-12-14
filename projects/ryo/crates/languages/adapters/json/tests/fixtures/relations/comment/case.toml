@@ -13,7 +13,7 @@ roles = ["expected"]
 sha256 = "ac14434b37b85e9184a0362c70ef961fb3e17bcc08a861121f767d03abeb4489"
 
 [components]
-"walk.comment" = "src/inbound/use_cases/walk/service.rs"
+"walk.comment" = "src/inbound/use_cases/walk/readers/fills/service.rs"
 "syntax.read" = "src/outbound/syntax/adapters/jsonc_parser/adapter.rs"
 "walk.syntax" = "src/inbound/use_cases/walk/use_case.rs"
 "walk.finished" = "src/domain/file_view/service.rs"
@@ -33,7 +33,7 @@ calls = 1
 counts = {}
 
 [entry_clocks]
-"walk.comment" = "ryo_json::inbound::use_cases::walk::service::comment"
+"walk.comment" = "ryo_json::inbound::use_cases::walk::readers::fills::service::comment"
 "syntax.read" = "ryo_json::outbound::syntax::adapters::jsonc_parser::adapter::SyntaxJsoncParserAdapter.read"
 "walk.syntax" = "json.walk.syntax"
 "walk.finished" = "json.walk.finished"
@@ -52,7 +52,7 @@ counts = {}
 
 [[points]]
 operation = "walk.comment"
-point = "ryo_json::inbound::use_cases::walk::service::comment"
+point = "ryo_json::inbound::use_cases::walk::readers::fills::service::comment"
 calls = 1
 counts = {}
 

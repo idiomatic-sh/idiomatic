@@ -1,10 +1,9 @@
 //! The contracts of the language over its own ports, for this crate's unit tests.
 
 use crate::domain::bases::{interface::Bases as _, service::BasesService};
-use crate::domain::file_view::types::HtmlWalk;
+use crate::domain::file_view::types::HtmlScratch;
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::project::use_case::ProjectContract;
-use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::syntax::adapters::swc_html_parser;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 
@@ -24,14 +23,9 @@ pub(crate) fn linked()
 
 /// The `walk` use case over the language's real syntax adapter.
 #[must_use = "returns the HTML walk use case wired with the real SWC adapter"]
-pub(crate) fn walk() -> HtmlWalk<
-    WalkPorts<
-        impl SyntaxOutboundPort,
-        QuietKit,
-        impl ryo_language::walk::interface::LanguageServicePort,
-    >,
-    QuietKit,
-    impl crate::inbound::use_cases::walk::service::RelationReaders<QuietKit>,
+pub(crate) fn walk() -> impl ryo_language::walk::interface::WalkProviderServicePort<
+    Instruments = QuietKit,
+    Scratch = HtmlScratch,
 > {
     crate::factory::build_worker(QuietKit, crate::domain::language::factory::new(QuietKit))
 }

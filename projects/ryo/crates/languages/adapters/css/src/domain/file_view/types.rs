@@ -27,17 +27,6 @@ pub(crate) struct OpIndex(pub(crate) usize);
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TextBuffer(pub(crate) String);
 
-/// The worker owns its ports, file views and relation readers across visits.
-#[derive(Debug)]
-pub(crate) struct CssWalk<P, I, R> {
-    /// Readers selected by the provider root.
-    pub(crate) readers: R,
-    /// The ports the walk calls.
-    pub(crate) ports: P,
-    /// Opens files with the instruments selected at link time.
-    pub(crate) views: FileViews<I>,
-}
-
 /// A walked file's syntax: its finished file tree, raw bytes, file identifier, and decoded tokens.
 #[derive(Debug)]
 pub(crate) struct Syntax<'f, I> {

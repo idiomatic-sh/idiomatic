@@ -13,7 +13,7 @@ roles = ["expected"]
 sha256 = "ed14310976915a05f83651befdbb1be20cfd8d6751023c9236887bdfc76703fa"
 
 [components]
-"walk.comment" = "src/inbound/use_cases/walk/service.rs"
+"walk.comment" = "src/inbound/use_cases/walk/readers/fills/service.rs"
 "syntax.read" = "src/outbound/syntax/adapters/pulldown_cmark/adapter.rs"
 "walk.syntax" = "src/inbound/use_cases/walk/use_case.rs"
 "walk.finished" = "src/domain/file_view/service.rs"
@@ -33,7 +33,7 @@ calls = 1
 counts = {}
 
 [entry_clocks]
-"walk.comment" = "ryo_markdown::inbound::use_cases::walk::service::comment"
+"walk.comment" = "ryo_markdown::inbound::use_cases::walk::readers::fills::service::comment"
 "syntax.read" = "ryo_markdown::outbound::syntax::adapters::pulldown_cmark::adapter::SyntaxPulldownCmarkAdapter.read"
 "walk.syntax" = "markdown.walk.syntax"
 "walk.finished" = "markdown.walk.finished"
@@ -52,7 +52,7 @@ counts = {}
 
 [[points]]
 operation = "walk.comment"
-point = "ryo_markdown::inbound::use_cases::walk::service::comment"
+point = "ryo_markdown::inbound::use_cases::walk::readers::fills::service::comment"
 calls = 1
 counts = {}
 

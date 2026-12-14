@@ -2,17 +2,6 @@
 
 use ryo_language::{ByteSlice, FileId, FileTree, Offset};
 
-/// The worker owns its ports, file views and relation readers across visits.
-#[derive(Debug)]
-pub(crate) struct HtmlWalk<P, I, R> {
-    /// Readers selected by the provider root.
-    pub(crate) readers: R,
-    /// The ports the walk calls.
-    pub(crate) ports: P,
-    /// Opens files with the instruments selected at link time.
-    pub(crate) views: FileViews<I>,
-}
-
 /// Reusable text buffer for assembling section titles (`defines`) and prose runs (`prose`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TextBuffer(pub String);

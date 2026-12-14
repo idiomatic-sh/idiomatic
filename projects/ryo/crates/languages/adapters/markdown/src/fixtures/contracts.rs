@@ -1,10 +1,8 @@
 //! The contracts of the language over its own ports, for this crate's unit tests.
 
-use crate::domain::file_view::types::MarkdownWalk;
+use crate::domain::file_view::types::MarkdownScratch;
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::project::use_case::ProjectContract;
-use crate::inbound::use_cases::walk::use_case::WalkPorts;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
 
 /// Use the production factory with quiet instruments for policy and reader checks.
 pub(crate) fn linked()
@@ -22,14 +20,9 @@ pub(crate) fn linked()
 
 /// The `walk` use case over the language's real `pulldown_cmark` adapter.
 #[must_use = "builds the concrete Markdown walk for crate unit tests"]
-pub(crate) fn walk() -> MarkdownWalk<
-    WalkPorts<
-        impl SyntaxOutboundPort<QuietKit>,
-        QuietKit,
-        impl ryo_language::walk::interface::LanguageServicePort,
-    >,
-    QuietKit,
-    impl crate::inbound::use_cases::walk::service::RelationReaders<QuietKit>,
+pub(crate) fn walk() -> impl ryo_language::walk::interface::WalkProviderServicePort<
+    Instruments = QuietKit,
+    Scratch = MarkdownScratch,
 > {
     crate::factory::build_worker(QuietKit, crate::domain::language::factory::new(QuietKit))
 }

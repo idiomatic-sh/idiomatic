@@ -1,9 +1,7 @@
 //! The contracts of the language over its own ports, for this crate's unit tests.
 
-use crate::domain::file_view::types::TomlWalk;
+use crate::domain::file_view::types::TomlScratch;
 use crate::fixtures::contract::QuietKit;
-use crate::inbound::use_cases::walk::use_case::WalkPorts;
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
 
 /// Use the production factory with quiet instruments for policy and reader checks.
 pub(crate) fn linked()
@@ -21,14 +19,9 @@ pub(crate) fn linked()
 
 /// The `walk` use case over the language's real `toml_parser` syntax adapter.
 #[must_use = "builds the concrete TOML walk for crate unit tests"]
-pub(crate) fn walk() -> TomlWalk<
-    WalkPorts<
-        impl SyntaxOutboundPort<QuietKit>,
-        QuietKit,
-        impl ryo_language::walk::interface::LanguageServicePort,
-    >,
-    QuietKit,
-    impl crate::inbound::use_cases::walk::service::RelationReaders<QuietKit>,
+pub(crate) fn walk() -> impl ryo_language::walk::interface::WalkProviderServicePort<
+    Instruments = QuietKit,
+    Scratch = TomlScratch,
 > {
     crate::factory::build_worker(QuietKit, crate::domain::language::factory::new(QuietKit))
 }

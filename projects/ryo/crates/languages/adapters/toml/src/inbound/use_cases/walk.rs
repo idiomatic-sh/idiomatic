@@ -1,8 +1,9 @@
 //! The `walk` use case: one-pass file parsing, tree writing, and per-relation filling.
 
-pub(crate) mod service;
-pub(crate) mod use_case;
+pub(crate) mod readers;
+mod use_case;
 
+pub(crate) mod factory;
 #[cfg(test)]
 pub(crate) mod fixtures;
 #[cfg(test)]

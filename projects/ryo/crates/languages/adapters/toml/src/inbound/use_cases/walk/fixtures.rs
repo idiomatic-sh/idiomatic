@@ -3,9 +3,8 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{Decodings, ParserScratch, TomlWalk};
+use crate::domain::file_view::types::{Decodings, ParserScratch, TomlScratch};
 use crate::fixtures::contract::{ColumnSink, QuietKit};
-use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
@@ -59,41 +58,22 @@ impl<I: Instruments> SyntaxOutboundPort<I> for FailingSyntax {
 #[must_use = "constructs a walk wired with a failing syntax double and measuring kit"]
 pub(crate) fn failing_walk_with<I>(
     instruments: I,
-) -> TomlWalk<
-    WalkPorts<FailingSyntax, I, impl ryo_language::walk::interface::LanguageServicePort>,
-    I,
-    impl crate::inbound::use_cases::walk::service::RelationReaders<I>,
->
+) -> impl WalkProviderServicePort<Instruments = I, Scratch = TomlScratch>
 where
     I: Instruments,
 {
-    TomlWalk {
-        readers: crate::factory::build_readers(instruments.clone()),
-        views: FileViewService.opener(instruments.clone()),
-        ports: WalkPorts {
-            language: crate::domain::language::factory::new(instruments.clone()),
-            syntax: FailingSyntax,
-            instruments,
-        },
-    }
+    let readers = crate::factory::build_readers(instruments.clone());
+    let fills = super::readers::fills::factory::new(instruments.clone(), readers);
+    let views = FileViewService.opener(instruments.clone());
+    let language = crate::domain::language::factory::new(instruments.clone());
+    super::factory::new(instruments, FailingSyntax, language, views, fills)
 }
 
 /// Builds a walk wired with `FailingSyntax` to test `WalkError::Library` propagation.
 #[must_use = "constructs a walk wired with a failing syntax double for unit tests"]
-pub(crate) fn failing_walk() -> TomlWalk<
-    WalkPorts<FailingSyntax, QuietKit, impl ryo_language::walk::interface::LanguageServicePort>,
-    QuietKit,
-    impl crate::inbound::use_cases::walk::service::RelationReaders<QuietKit>,
-> {
-    TomlWalk {
-        readers: crate::factory::build_readers(QuietKit),
-        views: FileViewService.opener(QuietKit),
-        ports: WalkPorts {
-            language: crate::domain::language::factory::new(QuietKit),
-            syntax: FailingSyntax,
-            instruments: QuietKit,
-        },
-    }
+pub(crate) fn failing_walk()
+-> impl WalkProviderServicePort<Instruments = QuietKit, Scratch = TomlScratch> {
+    failing_walk_with(QuietKit)
 }
 
 /// Summary of one relation fill produced by `FillProbe`.

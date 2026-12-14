@@ -1,19 +1,27 @@
 //! The provider recognizes TOML files. The walk use case builds the syntax tree
 //! and lends the parsed file to `ParsedVisitServicePort`.
 
+use super::readers::fills::interface::{FillsServicePort, each_reader};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::OpenFile as _;
-use crate::domain::file_view::types::{TomlScratch, TomlWalk};
+use crate::domain::file_view::types::{FileViews, TomlFile, TomlScratch};
 use crate::domain::language::constants::SKIPS;
 use crate::domain::model::interface::Model as _;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
+use crate::domain::syntax::service::{field_name, fields, kind_names, kind_of};
+use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use crate::types::TomlPoint;
 use ryo_language::walk::interface::LanguageServicePort;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkScratch, WalkUseCase};
+use ryo_language::{
+    AbsenceCause, Coverage, Demand, Dictionary, FieldNames, FileCompleteness, Fill,
+    FillCompleteness, Fillers, FixedNames, KindBits, NameText, NoSyntaxRenderer, RelationsItem,
+    Rows, SyntaxCompleteness, TextCarriage, TreeText as _, WalkVocabulary,
+};
 use ryo_language::{
     Count, Expansions, FileRelation, FileTreeWriter, Instruments, OptionalCapability,
     ParseConfigurationIdentity, ParsedFile, ParsedVisitServicePort, PointName, ProjectUse,
@@ -24,16 +32,34 @@ use strum::EnumCount as _;
 
 /// Collaborators injected into the TOML walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, I, L>
+pub(super) struct WalkPorts<S, I, L, R>
 where
     I: Instruments,
 {
     /// Native file recognition, bound at provider construction.
-    pub(crate) language: L,
+    pub(super) language: L,
     /// Syntax parser adapter.
-    pub(crate) syntax: S,
+    pub(super) syntax: S,
     /// Measuring kit injected at link time.
-    pub(crate) instruments: I,
+    pub(super) instruments: I,
+    /// File views selected by the provider.
+    pub(super) views: FileViews<I>,
+    /// Coverage and dispatch for the worker's typed relation readers.
+    pub(super) fills: R,
+}
+
+/// Worker shared by the visits of one reader.
+pub(super) struct WalkProviderService<P> {
+    /// Parser, language policy, file views and fills selected at construction.
+    ports: P,
+}
+
+impl<P> WalkProviderService<P> {
+    /// Retain the selected worker dependencies across files.
+    #[must_use = "the worker owns its bound ports"]
+    pub(super) const fn new(ports: P) -> Self {
+        Self { ports }
+    }
 }
 
 /// Maximum decoded-token map and model capacity retained in `TomlScratch` across files.
@@ -97,9 +123,9 @@ impl WalkScratch for TomlScratch {
     }
 }
 
-impl<S, I, L, R> WalkProviderServicePort for TomlWalk<WalkPorts<S, I, L>, I, R>
+impl<S, I, L, R> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, R>>
 where
-    R: super::service::RelationReaders<I>,
+    R: FillsServicePort<I>,
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,
     I: Instruments,
@@ -234,7 +260,7 @@ where
 }
 
 /// Walks a file with the provider and the caller's borrowed state.
-pub(crate) struct WalkUseCaseImpl<'a, 'tree, W: WalkProviderServicePort, V> {
+pub(super) struct WalkUseCaseImpl<'a, 'tree, W: WalkProviderServicePort, V> {
     /// Language services shared across files.
     provider: &'a W,
     /// Destination for the file's syntax tree.
@@ -270,13 +296,14 @@ impl<'a, 'tree, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, I, L, R, V> WalkUseCase for WalkUseCaseImpl<'_, '_, TomlWalk<WalkPorts<S, I, L>, I, R>, V>
+impl<S, I, L, R, V> WalkUseCase
+    for WalkUseCaseImpl<'_, '_, WalkProviderService<WalkPorts<S, I, L, R>>, V>
 where
-    R: super::service::RelationReaders<I>,
+    R: FillsServicePort<I>,
     L: LanguageServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I> + 'static,
     I: Instruments,
-    V: ParsedVisitServicePort<TomlWalk<WalkPorts<S, I, L>, I, R>>,
+    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, R>>>,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;
@@ -300,7 +327,7 @@ where
             syntax_result?;
         }
         {
-            let mut file = provider.views.open(tree, &request, scratch);
+            let mut file = provider.ports.views.open(tree, &request, scratch);
             let finished_tree = file.syntax.table;
             self.visit.visit(ParsedFile {
                 tree: finished_tree,
@@ -309,7 +336,187 @@ where
             });
         }
         // Release the document after the final fill, before the reader trims oversized buffers.
-        provider.views.model.clear(&mut scratch.model);
+        provider.ports.views.model.clear(&mut scratch.model);
         Ok(())
+    }
+}
+
+/// Forward supported catalog requests through the typed readers selected for this worker.
+macro_rules! forward {
+    ($( $module:ident: $relation:ident; )*) => {
+        $(
+            fn $module(
+                &self,
+                file: &mut Self::File<'_>,
+                words: &mut ryo_language::Dictionary<I>,
+                demand: &ryo_language::Demand,
+                rows: &mut impl ryo_language::Rows<<ryo_language::$relation as ryo_language::RelationsItem>::Row>,
+            ) -> ryo_language::Fill {
+                self.ports.fills.$module(file, words, demand, rows)
+            }
+        )*
+    };
+}
+
+/// Generates absent `Fillers` methods returning the relation's static `AbsenceCause`.
+macro_rules! absent {
+    ($( $module:ident: $relation:ident => $cause:ident; )*) => {
+        $(
+            fn $module(
+                &self,
+                _file: &mut Self::File<'_>,
+                _words: &mut Dictionary<I>,
+                _demand: &Demand,
+                _rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
+            ) -> Fill {
+                Fill::Absent(AbsenceCause::$cause)
+            }
+        )*
+    };
+}
+
+impl<S, I, L, R> Fillers for WalkProviderService<WalkPorts<S, I, L, R>>
+where
+    I: Instruments,
+    S: SyntaxOutboundPort<I> + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
+    R: FillsServicePort<I>,
+{
+    type Instruments = I;
+    fn instruments(&self) -> &Self::Instruments {
+        &self.ports.instruments
+    }
+    type File<'f>
+        = TomlFile<'f, FileViews<I>, I>
+    where
+        Self: 'f;
+
+    type Renderer = NoSyntaxRenderer;
+
+    each_reader!(forward);
+
+    absent! {
+        analyzed_source: AnalyzedSource => NotYetRead;
+        annotates: Annotates => NotCode;
+        annotation_evaluation: AnnotationEvaluation => NotYetRead;
+        assigns: Assigns => NotCode;
+        attribute_path: AttributePath => NotCode;
+        binding_event: BindingEvent => NotYetRead;
+        binding_read: BindingRead => NotYetRead;
+        binding_resolution: BindingResolution => NotYetRead;
+        binding_shadow: BindingShadow => NotYetRead;
+        binding_use: BindingUse => NotYetRead;
+        brace_format_field: BraceFormatField => NotYetRead;
+        brace_format_parse: BraceFormatParse => NotYetRead;
+        bytes_literal: BytesLiteral => NotYetRead;
+        call_argument: CallArgument => NotCode;
+        compiler_feature: CompilerFeature => NotYetRead;
+        constant_key: ConstantKey => NotYetRead;
+        decorates: Decorates => NotCode;
+        defines: Defines => NotCode;
+        directive: Directive => NoSuchConstruct;
+        document_link: DocumentLink => NotYetRead;
+        embedded_expression: EmbeddedExpression => NotYetRead;
+        expression_shape: ExpressionShape => NotYetRead;
+        expression_type: ExpressionType => NotYetRead;
+        file_package: FilePackage => NotYetRead;
+        filesystem_executable: FilesystemExecutable => NotYetRead;
+        filesystem_file: FilesystemFile => NotYetRead;
+        filesystem_line: FilesystemLine => NotYetRead;
+        filesystem_line_count: FilesystemLineCount => NotYetRead;
+        filesystem_read_failure: FilesystemReadFailure => NotYetRead;
+        flow_block: FlowBlock => NotYetRead;
+        flow_edge: FlowEdge => NotYetRead;
+        flow_member: FlowMember => NotYetRead;
+        flow_step: FlowStep => NotYetRead;
+        format_field: FormatField => NotYetRead;
+        format_parse: FormatParse => NotYetRead;
+        format_specification: FormatSpecification => NotYetRead;
+        function: Function => NotCode;
+        function_terminal: FunctionTerminal => NotYetRead;
+        identifier: Identifier => NotCode;
+        impl_block: ImplBlock => NotYetRead;
+        implicit_symbol: ImplicitSymbol => NotYetRead;
+        inherits: Inherits => NotCode;
+        interpolated_string_literal: InterpolatedStringLiteral => NotYetRead;
+        language_target: LanguageTarget => NotYetRead;
+        literal_expression_parse: LiteralExpressionParse => NotYetRead;
+        literal_properties: LiteralProperties => NotYetRead;
+        lookup_scope: LookupScope => NotYetRead;
+        manifest_diagnostic: ManifestDiagnostic => NotYetRead;
+        module_identity: ModuleIdentity => NotYetRead;
+        numeric_literal: NumericLiteral => NotYetRead;
+        package_dependency: PackageDependency => NotYetRead;
+        parameter: Parameter => NotCode;
+        pattern_child: PatternChild => NotYetRead;
+        pattern_parse: PatternParse => NotYetRead;
+        pattern_syntax: PatternSyntax => NotYetRead;
+        project_namespace_membership: ProjectNamespaceMembership => NotYetRead;
+        prose: Prose => NotADocument;
+        qualified_name: QualifiedName => NotCode;
+        raw_format_field: RawFormatField => NotYetRead;
+        raw_format_segment: RawFormatSegment => NotYetRead;
+        reference: Reference => NotCode;
+        resolves: Resolves => NotCode;
+        scope: Scope => NotCode;
+        source_dependency: SourceDependency => NotYetRead;
+        standard_library_import: StandardLibraryImport => NotYetRead;
+        static_call: StaticCall => NotCode;
+        static_import: StaticImport => NotCode;
+        token_link: TokenLink => NotYetRead;
+        type_bound: TypeBound => NotYetRead;
+        visibility: Visibility => NotCode;
+        workspace_member: WorkspaceMember => NotYetRead;
+    }
+
+    fn completeness(file: &Self::File<'_>) -> FileCompleteness {
+        let whole = if usize::from(file.syntax.table.syntax_error_count()) == 0 {
+            SyntaxCompleteness::Complete
+        } else {
+            SyntaxCompleteness::Incomplete
+        };
+        FileCompleteness {
+            syntax: whole,
+            lexical: whole,
+        }
+    }
+
+    fn coverage(&self, relation: Relation) -> Coverage {
+        self.ports.fills.coverage(relation)
+    }
+
+    fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
+        if Self::completeness(file).syntax == SyntaxCompleteness::Complete {
+            FillCompleteness::Complete
+        } else {
+            FillCompleteness::Incomplete
+        }
+    }
+
+    fn named<Sink>() -> ryo_language::NamedFills<Self, Sink>
+    where
+        Sink: ryo_language::TableFill + ?Sized,
+    {
+        ryo_language::NamedFills::Unsupported
+    }
+
+    fn notes() -> ryo_language::FileNotes<Self> {
+        ryo_language::FileNotes::Absent
+    }
+
+    fn spells(&self, kind: KindBits) -> TextCarriage {
+        if matches!(kind_of(kind), Kind::Token(_) | Kind::Extra(_)) {
+            TextCarriage::Carries
+        } else {
+            TextCarriage::Omitted
+        }
+    }
+
+    fn vocabulary(&self) -> WalkVocabulary {
+        WalkVocabulary {
+            kinds: kind_names(&self.ports.instruments),
+            fields: FieldNames(fields().map(field_name).collect()),
+            fixed: FixedNames(Vec::<NameText<'static>>::new()),
+        }
     }
 }

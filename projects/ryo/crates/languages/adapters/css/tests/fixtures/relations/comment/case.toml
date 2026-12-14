@@ -13,7 +13,7 @@ roles = ["expected"]
 sha256 = "d41de6a2f45c260abed8e46a31a3029f31767a39cef6c8a964846fe6c1556d22"
 
 [components]
-"walk.comment" = "src/inbound/use_cases/walk/service.rs"
+"walk.comment" = "src/inbound/use_cases/walk/readers/fills/service.rs"
 "syntax.read" = "src/outbound/syntax/adapters/cssparser/adapter.rs"
 "css.sheet" = "src/outbound/syntax/adapters/cssparser/writer/service.rs"
 "walk.syntax" = "src/inbound/use_cases/walk/use_case.rs"
@@ -35,7 +35,7 @@ calls = 1
 counts = {}
 
 [entry_clocks]
-"walk.comment" = "ryo_css::inbound::use_cases::walk::service::comment"
+"walk.comment" = "ryo_css::inbound::use_cases::walk::readers::fills::service::comment"
 "syntax.read" = "ryo_css::outbound::syntax::adapters::cssparser::adapter::SyntaxCssparserAdapter.read"
 "css.sheet" = "ryo_css::outbound::syntax::adapters::cssparser::writer::service::SheetWriter.sheet_into"
 "walk.syntax" = "css.walk.syntax"
@@ -55,7 +55,7 @@ counts = {}
 
 [[points]]
 operation = "walk.comment"
-point = "ryo_css::inbound::use_cases::walk::service::comment"
+point = "ryo_css::inbound::use_cases::walk::readers::fills::service::comment"
 calls = 1
 counts = {}
 

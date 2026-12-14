@@ -14,7 +14,7 @@ sha256 = "624bc34e16bfe27a725583ffe707c6286db770f3c272cb2275e52b04e8c8000e"
 
 [components]
 "toml.events" = "src/outbound/syntax/adapters/toml_parser/writer/service.rs"
-"walk.comment" = "src/inbound/use_cases/walk/service.rs"
+"walk.comment" = "src/inbound/use_cases/walk/readers/fills/service.rs"
 "syntax.read" = "src/outbound/syntax/adapters/toml_parser/adapter.rs"
 "walk.syntax" = "src/inbound/use_cases/walk/use_case.rs"
 "walk.finished" = "src/domain/file_view/service.rs"
@@ -36,7 +36,7 @@ counts = {}
 
 [entry_clocks]
 "toml.events" = "ryo_toml::outbound::syntax::adapters::toml_parser::writer::service::TomlPasses.parse_events"
-"walk.comment" = "ryo_toml::inbound::use_cases::walk::service::comment"
+"walk.comment" = "ryo_toml::inbound::use_cases::walk::readers::fills::service::comment"
 "syntax.read" = "ryo_toml::outbound::syntax::adapters::toml_parser::adapter::SyntaxTomlParserAdapter.read"
 "walk.syntax" = "toml.walk.syntax"
 "walk.finished" = "toml.walk.finished"
@@ -55,7 +55,7 @@ counts = {}
 
 [[points]]
 operation = "walk.comment"
-point = "ryo_toml::inbound::use_cases::walk::service::comment"
+point = "ryo_toml::inbound::use_cases::walk::readers::fills::service::comment"
 calls = 1
 counts = {}
 

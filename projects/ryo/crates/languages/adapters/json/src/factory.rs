@@ -2,11 +2,22 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::JsonWalk;
+use crate::domain::file_view::types::JsonScratch;
 use crate::inbound::use_cases::project::use_case::ProjectContract;
-use crate::inbound::use_cases::walk::use_case::WalkPorts;
+use crate::inbound::use_cases::walk::{self, readers::fills};
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::Instruments;
+
+/// Bind the parser and its UTF-8 source reader to the provider's kit.
+pub(crate) fn build_syntax<I>(instruments: I) -> impl SyntaxOutboundPort<I>
+where
+    I: Instruments,
+{
+    crate::outbound::syntax::adapters::jsonc_parser::factory::new(
+        instruments.clone(),
+        ryo_language::SourceTextService::owned(instruments),
+    )
+}
 
 /// Bind the selected inputs once and construct a walk for each reader.
 fn build_walk<I, L>(
@@ -23,14 +34,14 @@ where
 }
 
 /// Bind every reader to the worker's measuring kit.
-fn build_readers<I>(
+pub(crate) fn build_readers<I>(
     instruments: I,
-) -> impl crate::inbound::use_cases::walk::service::RelationReaders<I>
+) -> impl fills::interface::RelationReadersServicePort<I>
 where
     I: Instruments,
 {
     use crate::domain::relations::collections::relations;
-    crate::inbound::use_cases::walk::service::Readers {
+    fills::interface::Readers {
         comment: relations::comment::factory::new(instruments.clone()),
         entry: relations::entry::factory::new(instruments.clone()),
         mapping: relations::mapping::factory::new(instruments.clone()),
@@ -45,31 +56,16 @@ where
 pub(crate) fn build_worker<I>(
     instruments: I,
     language: impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-) -> JsonWalk<
-    WalkPorts<
-        impl SyntaxOutboundPort<I>,
-        I,
-        impl ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
-    >,
-    I,
-    impl crate::inbound::use_cases::walk::service::RelationReaders<I>,
->
+) -> impl ryo_language::walk::interface::WalkProviderServicePort<Instruments = I, Scratch = JsonScratch>
 where
     I: Instruments,
 {
-    JsonWalk {
-        readers: build_readers(instruments.clone()),
-        views: FileViewService.opener(instruments.clone()),
-        ports: WalkPorts {
-            language,
-            model: crate::domain::model::service::ModelService::new(instruments.clone()),
-            syntax: crate::outbound::syntax::adapters::jsonc_parser::factory::new(
-                instruments.clone(),
-                ryo_language::SourceTextService::owned(instruments.clone()),
-            ),
-            instruments,
-        },
-    }
+    let readers = build_readers(instruments.clone());
+    let fills = fills::factory::new(instruments.clone(), readers);
+    let syntax = build_syntax(instruments.clone());
+    let views = FileViewService.opener(instruments.clone());
+    let model = crate::domain::model::service::ModelService::new(instruments.clone());
+    walk::factory::new(instruments, syntax, language, views, model, fills)
 }
 
 /// Bind the project use case for both linking and registration.
