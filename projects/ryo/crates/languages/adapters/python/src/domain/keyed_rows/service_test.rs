@@ -77,16 +77,6 @@ fn subject(source: Input) -> usize {
     count
 }
 
-#[test]
-fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
-    let scan = LinearIndex::default();
-    check_index(ModelNamesService);
-    assert_eq!(scan.0.load(Ordering::SeqCst), 0);
-    check_index(scan.clone());
-    assert_eq!(scan.0.load(Ordering::SeqCst), 1);
-}
-
 /// Look up the spelling in source order without consulting the production hash index.
 #[derive(Clone, Default)]
 struct LinearIndex(Arc<AtomicUsize>);
@@ -194,7 +184,7 @@ fn check(service: &impl KeyedRowsServicePort) {
 }
 
 #[test]
-fn semantic_rows() {
+fn succeeds() {
     let facts = crate::factory::lexical_facts(NodeService, QuietKit);
     let lookup = Arc::new(crate::domain::lookup_path::factory::new(
         ModelLexicalService,
@@ -220,4 +210,10 @@ fn semantic_rows() {
         crate::domain::model_view::service::ModelViewService,
         QuietKit,
     ));
+    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let scan = LinearIndex::default();
+    check_index(ModelNamesService);
+    assert_eq!(scan.0.load(Ordering::SeqCst), 0);
+    check_index(scan.clone());
+    assert_eq!(scan.0.load(Ordering::SeqCst), 1);
 }

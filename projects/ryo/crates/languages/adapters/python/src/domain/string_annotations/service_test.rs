@@ -107,11 +107,6 @@ fn subject(asked: Input) -> &'static str {
     Box::leak(shown.join("|").into_boxed_str())
 }
 
-#[test]
-fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
-}
-
 fn check(service: &impl StringAnnotationsServicePort) {
     use crate::outbound::syntax::fixtures::model_view::{IndexedModel, ModelFixture, module};
     let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(
@@ -162,7 +157,7 @@ fn check(service: &impl StringAnnotationsServicePort) {
 }
 
 #[test]
-fn typing_import() {
+fn succeeds() {
     use crate::fixtures::contract::QuietKit;
     check(&super::factory::new(
         crate::factory::model_builder(QuietKit),
@@ -171,4 +166,5 @@ fn typing_import() {
         crate::domain::semantic_syntax::service::SemanticSyntaxService,
         QuietKit,
     ));
+    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

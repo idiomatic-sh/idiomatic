@@ -60,13 +60,7 @@ fn subject(source: Input) -> usize {
     count
 }
 
-#[test]
-fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
-}
-
 /// The qualified-name writer and its label batch run on the selected worker.
-#[test]
 fn qualified_names_use_the_worker_recorder() {
     use crate::domain::relations::collections::relations::fixtures::contract::{self, Source};
     use crate::fixtures::contracts::probe;
@@ -225,7 +219,7 @@ fn check(service: &impl LexicalFactsServicePort) {
 }
 
 #[test]
-fn semantic_rows() {
+fn succeeds() {
     let vocabulary = super::interface::LexicalVocabulary {
         batch: crate::domain::model_names::factory::new(ModelNamesService, QuietKit),
         origins: crate::domain::unresolved_names::factory::new(
@@ -246,10 +240,13 @@ fn semantic_rows() {
         vocabulary,
         QuietKit,
     ));
+    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    qualified_names_use_the_worker_recorder();
+    unknown_path_in_the_qualified_name_reader();
+    single_resolution_works_before_the_resolution_pass();
 }
 
 /// A selected leaf is timed once for the unresolved expression and never for the builtin.
-#[test]
 fn unknown_path_in_the_qualified_name_reader() {
     const POINT: &str = "ryo_python::domain::unresolved_names::service::OriginSymbols.unknown_path";
     let point = ryo_replay::PointProbe::new(POINT);
@@ -270,7 +267,6 @@ fn unknown_path_in_the_qualified_name_reader() {
 }
 
 /// A keyed lookup does not require the whole-file resolution pass.
-#[test]
 fn single_resolution_works_before_the_resolution_pass() {
     let service = crate::factory::lexical_facts(NodeService, QuietKit);
     let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit));

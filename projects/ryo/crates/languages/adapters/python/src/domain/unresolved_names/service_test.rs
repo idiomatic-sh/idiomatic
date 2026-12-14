@@ -47,11 +47,6 @@ fn subject((): Input) -> Result<Value, Failure> {
     Ok(true)
 }
 
-#[test]
-fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
-}
-
 /// Qualified paths use the reserved origin reason.
 fn check(service: &impl OriginSymbolsServicePort) {
     let expected = ryo_language::Terms::unknown_symbol(
@@ -61,16 +56,22 @@ fn check(service: &impl OriginSymbolsServicePort) {
     assert_eq!(service.unknown_path(), expected);
 }
 
-#[test]
+/// Measure the fine-grained operation with its leaf clock selected.
 fn qualified_origin() {
     const POINT: &str = "ryo_python::domain::unresolved_names::service::OriginSymbols.unknown_path";
     let point = ryo_replay::PointProbe::new(POINT);
-    check(&super::factory::new(
-        UnresolvedNamesService,
-        crate::fixtures::contract::QuietKit,
-    ));
     let service = super::factory::new(UnresolvedNamesService, point.worker().at_point(POINT));
     point
         .verify_once(|| check(&service))
         .expect("one selected leaf clock");
+}
+
+#[test]
+fn succeeds() {
+    check(&super::factory::new(
+        UnresolvedNamesService,
+        crate::fixtures::contract::QuietKit,
+    ));
+    run(CASES, Word::Succeeds, subject);
+    qualified_origin();
 }

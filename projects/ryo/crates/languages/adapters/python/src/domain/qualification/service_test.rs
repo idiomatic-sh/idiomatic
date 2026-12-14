@@ -34,11 +34,6 @@ fn subject(name: Input) -> bool {
         .is_some()
 }
 
-#[test]
-fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
-}
-
 /// All public builtin names in declaration order.
 #[derive(Default, Debug, PartialEq, Eq)]
 struct Catalog(Vec<&'static str>);
@@ -62,9 +57,10 @@ fn check(service: &impl super::interface::BuiltinWriterServicePort) {
 }
 
 #[test]
-fn catalog() {
+fn succeeds() {
     check(&super::factory::new(
         QualificationService,
         crate::fixtures::contract::QuietKit,
     ));
+    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

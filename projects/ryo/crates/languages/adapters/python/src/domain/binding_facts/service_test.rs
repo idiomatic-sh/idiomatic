@@ -77,11 +77,6 @@ fn subject(ask: Input) -> &'static str {
     <&str>::from(text)
 }
 
-#[test]
-fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
-}
-
 /// Check the second definition, its predecessor and the read following both assignments.
 fn check(service: &impl BindingFactsServicePort) {
     let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit));
@@ -164,7 +159,7 @@ fn check(service: &impl BindingFactsServicePort) {
 }
 
 #[test]
-fn semantic_rows() {
+fn succeeds() {
     let facts = crate::factory::lexical_facts(NodeService, QuietKit);
     let lookup = std::sync::Arc::new(crate::domain::lookup_path::factory::new(
         ModelLexicalService,
@@ -181,4 +176,5 @@ fn semantic_rows() {
         lookup,
         QuietKit,
     ));
+    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

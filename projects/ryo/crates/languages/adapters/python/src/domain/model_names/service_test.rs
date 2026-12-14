@@ -69,11 +69,6 @@ fn subject((names, asked): Input) -> Value {
     ))
 }
 
-#[test]
-fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
-}
-
 fn check(service: &impl super::interface::NameBatchServicePort) {
     let mut words = ryo_language::Dictionaries::layer(
         &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
@@ -95,9 +90,10 @@ fn check(service: &impl super::interface::NameBatchServicePort) {
 }
 
 #[test]
-fn ordered_batch() {
+fn succeeds() {
     check(&super::factory::new(
         ModelNamesService,
         crate::fixtures::contract::QuietKit,
     ));
+    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

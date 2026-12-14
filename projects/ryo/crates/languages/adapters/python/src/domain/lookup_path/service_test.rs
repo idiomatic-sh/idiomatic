@@ -188,12 +188,6 @@ const MODELLED: &[Case<Input, Value, Failure>] = &[Case {
     expect: Expect::Value("d0 deletion scope=[2:def f():]"),
 }];
 
-#[test]
-fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
-    run(MODELLED, Word::Succeeds, |input| Ok(subject(input)));
-}
-
 /// Check the second definition, its predecessor and the read following both assignments.
 fn check(service: &impl LookupPathServicePort) {
     let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit));
@@ -230,7 +224,7 @@ fn check(service: &impl LookupPathServicePort) {
 }
 
 #[test]
-fn semantic_rows() {
+fn succeeds() {
     let facts = crate::factory::lexical_facts(NodeService, QuietKit);
     check(&super::factory::new(
         ModelLexicalService,
@@ -240,4 +234,6 @@ fn semantic_rows() {
         crate::domain::model_definitions::service::ModelDefinitionsService,
         QuietKit,
     ));
+    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    run(MODELLED, Word::Succeeds, |input| Ok(subject(input)));
 }
