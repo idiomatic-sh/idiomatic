@@ -96,6 +96,23 @@ const CASES: &[Case<Scenario, &'static str, FixedNamesError>] = &[
     },
 ];
 
+/// Compare every decoded cell against the hand-written rows for this fixture.
+fn check_lookup<R>(expected: &[crate::fixtures::contract::Expected], path: &str, source: &str)
+where
+    R: ryo_language::RelationsItem,
+    ryo_language::CatalogMembership: From<[R; 0]>,
+{
+    use crate::fixtures::reading;
+    let sample = reading::new(QuietKit, QuietKit).reading::<R>(path, source);
+    let rows = reading::reading::<R>(&sample, path, source);
+    let file = crate::fixtures::decode::Cell::File(path.to_owned());
+    let reference = expected
+        .iter()
+        .find(|fixture| fixture.rows.iter().any(|row| row.contains(&file)))
+        .expect("missing lookup fixture");
+    assert_eq!(rows, reference.rows, "{path}");
+}
+
 /// Runs one crate-boundary scenario without leaking heap allocations.
 fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
     match scenario {
@@ -132,6 +149,31 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
         }
         Scenario::Fixtures => {
             let fixtures = crate::fixtures::expected();
+            check_lookup::<ryo_language::Defines>(
+                &fixtures.relations,
+                "fields/input.go",
+                include_str!("../tests/fixtures/relations/fields/input.go"),
+            );
+            check_lookup::<ryo_language::Scope>(
+                &fixtures.relations,
+                "scope_lookup/input.go",
+                include_str!("../tests/fixtures/relations/scope_lookup/input.go"),
+            );
+            check_lookup::<ryo_language::Function>(
+                &fixtures.relations,
+                "signature_lookup/input.go",
+                include_str!("../tests/fixtures/relations/signature_lookup/input.go"),
+            );
+            check_lookup::<ryo_language::Resolves>(
+                &fixtures.relations,
+                "spec_lookup/input.go",
+                include_str!("../tests/fixtures/relations/spec_lookup/input.go"),
+            );
+            check_lookup::<ryo_language::StringLiteral>(
+                &fixtures.relations,
+                "string_token/input.go",
+                include_str!("../tests/fixtures/relations/string_token/input.go"),
+            );
             let sample = std::fs::read_to_string(
                 std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                     .join("tests/fixtures/relations/function/input.go"),
@@ -151,7 +193,14 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
                 && !fixtures.kinds.is_empty()
                 && !fixtures.manifests.is_empty()
                 && !fixtures.unfilled.is_empty()
-                && fixtures.relations.len() == 23;
+                && fixtures.relations.len() == 28
+                && fixtures
+                    .relations
+                    .iter()
+                    .map(|fixture| fixture.relation)
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len()
+                    == 23;
             Ok(if valid { "23" } else { "other" })
         }
     }

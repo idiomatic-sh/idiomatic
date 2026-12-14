@@ -9,6 +9,7 @@ mod comment;
 mod defines;
 mod directive;
 mod entry;
+mod fields;
 mod function;
 mod inherits;
 mod mapping;
@@ -16,12 +17,16 @@ mod parameter;
 mod reference;
 mod resolves;
 mod scope;
+mod scope_lookup;
 mod semantic_child;
 mod semantic_syntax;
+mod signature_lookup;
 mod source_location;
+mod spec_lookup;
 mod static_call;
 mod static_import;
 mod string_literal;
+mod string_token;
 mod syntax_child;
 mod syntax_error;
 mod syntax_tree;
@@ -52,6 +57,11 @@ pub(super) fn expected() -> Vec<Expected> {
         syntax_tree::expected(),
         semantic_syntax::expected(),
         source_location::expected(),
+        string_token::expected(),
+        spec_lookup::expected(),
+        signature_lookup::expected(),
+        scope_lookup::expected(),
+        fields::expected(),
     ]
 }
 
