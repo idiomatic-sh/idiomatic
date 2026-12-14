@@ -2,11 +2,14 @@
 //! thread-pool handles once for the edge.
 
 use crate::domain::cache::types::normalize_path_with;
-use instrumentation::{Instruments, Off as InstrumentsOff};
+use instrumentation::Instruments;
 use ryo_language::RootPath;
 use ryo_query::outbound::scheduler::factory::SharedPoolConnection;
 use ryo_query::outbound::scheduler::types::WorkersAsked;
 use std::path::Path;
+
+/// Select silent instrumentation for SDK connections and language providers.
+pub use instrumentation::Off as InstrumentsOff;
 
 /// Opaque shareable handle to a constructed Rayon thread-pool connection.
 #[derive(Clone, Debug)]

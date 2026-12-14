@@ -1,9 +1,9 @@
 //! Once-at-construction composition of [`Validator`] and catalog spelling lookup for
 //! `query::operator_word`.
 
+use super::super::types::LanguageRegistrations;
 use super::interface::ValidateEntryServicePort;
 use super::types::{ValidateEntryService, Validator};
-use crate::domain::language::types::LanguageRegistrations;
 use crate::domain::wiring::types::SharedSyntax;
 use core::marker::PhantomData;
 use instrumentation::{Instruments, Off as InstrumentsOff};

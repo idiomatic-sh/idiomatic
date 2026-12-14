@@ -1,8 +1,10 @@
 //! Edge-side language registration methods attaching `WalkUseCase` providers to
 //! [`LanguageRegistrations`].
 
+use super::InstrumentsOff;
 use crate::domain::language::errors::RegistrationError;
-use crate::domain::language::types::{LanguageRegistrations, WorkerFactories};
+use crate::domain::language::types::WorkerFactories;
+use core::fmt;
 use instrumentation::Instruments;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
@@ -16,6 +18,25 @@ use ryo_ryoql::{
     query_module_source_try_new as build_module_source, with_modules as bind_query_modules,
 };
 use ryo_table::{ColumnName, ShapeColumn};
+
+/// Ordered bundle of registered language providers passed into SDK lint, run, and validate calls.
+#[derive(Clone)]
+pub struct LanguageRegistrations<K: Instruments = InstrumentsOff> {
+    /// The caller's instruments shared by language providers and query execution.
+    pub(crate) kit: K,
+    /// Factories retaining this bundle's instruments.
+    pub(crate) workers: WorkerFactories<K>,
+    /// Registered language connections in registration order.
+    pub(crate) connections: Vec<LanguageConnection<K>>,
+}
+
+impl<K: Instruments> fmt::Debug for LanguageRegistrations<K> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(stringify!(LanguageRegistrations))
+            .field(stringify!(connections), &self.connections.len())
+            .finish_non_exhaustive()
+    }
+}
 
 /// Extracts the column schema of a [`ryo_language::FileRelation`] for conflict comparison.
 fn relation_columns(relation: &ryo_language::FileRelation) -> Vec<ShapeColumn> {

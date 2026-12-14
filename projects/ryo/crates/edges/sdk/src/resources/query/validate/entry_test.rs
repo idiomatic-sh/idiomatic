@@ -1,10 +1,10 @@
 //! Unit tests for `query::validate`, `query::validate_with`, `ValidateRequestSchema`, and
 //! `query::operator_word`.
 
+use super::super::types::LanguageRegistrations;
 use super::entry::operator_word;
 use super::types::Validator;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::language::types::LanguageRegistrations;
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_operators::OperatorName;
 use ryo_ryoql::{QueryText, RefusedKind, RyoQlQuery};
@@ -193,7 +193,7 @@ fn subject(input: ValidateInput) -> Result<ValidateVerdict, ValidateFailure> {
                 .map_err(|_err| ValidateFailure::Refused(RefusedKind::Invalid))
         }
         ValidateInput::Query(text) => {
-            let languages = LanguageRegistrations::default();
+            let languages: LanguageRegistrations = LanguageRegistrations::default();
             let query =
                 RyoQlQuery::try_from(QueryText::from(String::from(text))).expect("non-blank query");
             let request = ValidateRequest {

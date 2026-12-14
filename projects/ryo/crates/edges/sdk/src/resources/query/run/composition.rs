@@ -4,6 +4,7 @@
 //! `Runner::new`, and `Runner::instrumented` with once-built shared services and zero-erasure
 //! static wiring.
 
+use super::super::types::LanguageRegistrations;
 use super::connections::{
     DefaultScheduler, QueryRunConnections, SequentialScheduler, canonical_root_key,
 };
@@ -21,7 +22,7 @@ use super::pool::PoolScheduler;
 use super::types::{Linter, Runner, WorkerPool};
 use crate::domain::cache::types::{InProcessStore, KeptRun, SharedKeptRun};
 use crate::domain::capacity::types::ClosedSpreadScheduler;
-use crate::domain::language::types::{LanguageRegistrations, WorkerFactories};
+use crate::domain::language::types::WorkerFactories;
 use crate::domain::wiring::types::{SdkSyntaxEnv, SharedCheck, SharedLower, SharedSyntax};
 use core::marker::PhantomData;
 use instrumentation::{
@@ -76,6 +77,12 @@ use ryo_table::PackTables;
 use ryo_tree::LocateService;
 use ryo_validate::inbound::use_cases::validate::service::ValidationLanguagesService;
 use std::sync::Arc;
+
+impl Default for LanguageRegistrations<InstrumentsOff> {
+    fn default() -> Self {
+        Self::instrumented(InstrumentsOff)
+    }
+}
 
 impl<I: Instruments> SchedulerPort for DefaultScheduler<I> {
     fn spread<J, T, F>(&self, jobs: Vec<J>, work: F) -> Result<Spread<T>, SchedulerError>

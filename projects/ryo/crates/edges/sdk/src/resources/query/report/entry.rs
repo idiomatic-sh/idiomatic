@@ -1,13 +1,13 @@
 //! Public session report sink constructors for [`crate::resources::query::run::types::Linter`].
 
+use super::super::InstrumentsOff;
 use super::composition::{
     build_check_session_line, build_check_session_line_silent, build_node_counters_event,
     build_node_counters_event_silent, build_off,
 };
 use super::connections::connect;
 use super::types::{CheckSessionLineReport, NodeCountersEventReport, OffReport, ReportPoint};
-// ignore: idiomatic.arch/no-concrete-collaborator-in-core - public SDK edge API names default uninstrumented type parameter
-use instrumentation::{Instruments, Off as InstrumentsOff};
+use instrumentation::Instruments;
 use ryo_query::outbound::session_report::interface::SessionReportPort;
 use std::io::{self, Write};
 

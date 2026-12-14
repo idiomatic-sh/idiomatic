@@ -1,9 +1,9 @@
 //! Public report sink handle types for `query report`.
 
+use super::super::InstrumentsOff;
 use super::connections::SessionLineConnection;
 use core::marker::PhantomData;
-// ignore: idiomatic.arch/no-concrete-collaborator-in-core - public SDK edge API names default uninstrumented type parameter
-use instrumentation::{Instruments, Off as InstrumentsOff};
+use instrumentation::Instruments;
 use ryo_query::{RoundTally, SessionReportPort};
 
 /// Decoded result of checking a round count through [`super::schemas::RoundCountSchema`].

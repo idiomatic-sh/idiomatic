@@ -1,19 +1,17 @@
 //! `query run` composed entries: inherent `impl Linter` and inherent `impl Runner`.
 
+use super::super::types::LanguageRegistrations;
 use super::composition::{LintEntryService, LintLeaveGuard, SdkRunPoint};
 use super::composition::{build_linter, build_runner, build_silent_linter, build_silent_runner};
-use super::connections::connect;
+use super::connections::{InstrumentsOff, connect};
 use super::interface::{LintEntryServicePort, RunEntryServicePort};
 use super::schemas::read as read_run_request;
 use super::types::{Linter, Runner, WorkerPool};
 use crate::domain::cache::types::KeptRun;
-use crate::domain::language::types::LanguageRegistrations;
-use instrumentation::{CountAmount, PointName};
-use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
-// ignore: idiomatic.arch/no-concrete-collaborator-in-core - public SDK edge API names default uninstrumented type parameter
-use instrumentation::{Instruments, Off as InstrumentsOff};
+use instrumentation::{CountAmount, Instruments, PointName};
 use ryo_query::application::pipeline::types::{CorpusQueryRequest as QueryRequest, QueryReport};
 use ryo_query::inbound::use_cases::query::errors::QueryError;
+use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::rows::errors::RowsError;
 use ryo_query::inbound::use_cases::rows::types::{RunReport, RunRequest};
 use ryo_query::outbound::memory::types::MemoryBudget;

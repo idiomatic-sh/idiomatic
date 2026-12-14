@@ -1,11 +1,10 @@
-//! Refusal variants returned when registering a language into [`super::types::LanguageRegistrations`].
+//! Errors returned by language registration.
 
 use ryo_language::LanguageName;
 use ryo_relations::RelationName;
 use thiserror::Error;
 
-/// Refusal returned when registering a language into [`super::types::LanguageRegistrations`] violates
-/// uniqueness or capacity invariants.
+/// A language registration violated a naming, schema or capacity constraint.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum RegistrationError {
     /// A provider declared an empty or duplicate fixed name.

@@ -1,10 +1,10 @@
 //! Composition tests for `store_skip` (all 8 baseline cases plus sibling-prefix, trailing-slash,
 //! empty-path, and real symlink canonicalization cases) and REQ-SDK-9 unidentified-build semantics.
 
+use super::super::types::LanguageRegistrations;
 use super::composition::{build_at, build_at_with_build, store_skip};
 use super::connections::connect;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::language::types::LanguageRegistrations;
 use crate::resources::query::run::types::{Linter, WorkerPool};
 use instrumentation::{
     Instruments, MeasurementCount, Off as InstrumentsOff, OutcomeName, PointName,

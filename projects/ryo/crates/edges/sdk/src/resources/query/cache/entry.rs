@@ -1,12 +1,12 @@
 //! Public cache store selectors for [`crate::resources::query::run::types::Linter`].
 
+use super::super::InstrumentsOff;
 use super::composition::{
     build_at, build_at_silent, build_memory, build_memory_silent, build_off, build_off_with,
 };
 use super::connections::connect;
 use super::types::{CachePoint, FileCache, MemoryCache, OffCache};
-// ignore: idiomatic.arch/no-concrete-collaborator-in-core - public SDK edge API names default uninstrumented type parameter
-use instrumentation::{Instruments, Off as InstrumentsOff};
+use instrumentation::Instruments;
 use ryo_query::outbound::cache::interface::CachePort;
 use std::path::PathBuf;
 

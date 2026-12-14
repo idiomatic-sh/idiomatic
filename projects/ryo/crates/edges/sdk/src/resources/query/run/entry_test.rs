@@ -1,6 +1,7 @@
 //! Unit tests for `query::run`, `Linter`, `WorkerPool`, `LintEntryService`, `SdkRefusal`, `SdkHeadings`,
 //! `LanguageRegistrations`, and single-probe memory enforcement.
 
+use super::super::types::LanguageRegistrations;
 use super::composition::{LintEntryService, SdkCheckEnv, SdkLowerEnv, build_runner_with_memory};
 use super::connections::{connect, host_parallelism};
 use super::headings::{SdkHeadings, SdkRefusal, collect_named_declarations};
@@ -9,7 +10,6 @@ use super::types::{Linter, Runner, WorkerPool};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::capacity::types::Workers;
 use crate::domain::language::errors::RegistrationError;
-use crate::domain::language::types::LanguageRegistrations;
 use crate::domain::wiring::types::{SharedCheck, SharedLower, SharedSyntax};
 use core::num::NonZeroUsize;
 use instrumentation::{

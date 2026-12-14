@@ -149,7 +149,7 @@ fn subject(choice: ReportChoice) -> Result<ReportOutcome, &'static str> {
             Ok(ReportOutcome::Accepted)
         }
         ReportChoice::CheckSessionLine => {
-            let report = check_session_line();
+            let report: super::types::CheckSessionLineReport = check_session_line();
             let sink = report.clone();
             sink.round(&one_call);
             let mut out = Vec::new();
