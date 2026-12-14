@@ -27,6 +27,18 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Bind parser readers and grammar operations in the language contract · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [76e052353](https://github.com/idiomatic-sh/idiomatic/commit/76e052353) on [#950](https://github.com/idiomatic-sh/idiomatic/pull/950). JSON implements the shared syntax and parser contracts. The worker keeps the configured parser and encoder. Each short-lived reader borrows the writer and reusable parser buffers. Only a borrowed WalkRequest reaches read. [Code and examples](specs/language.md#syntax-adapter). |
+| Enforcement | Language 0.5.47 and language-crate 0.4.37 passed TM validation with no cached proofs. A fresh scaffold generated 106 files including real and fake bound readers and three measured vocabulary operations. A missing read, missing associated reader or missing schema on a data-bearing bound reader fails validation. A scaffold still requires its domain blanks to be filled. |
+| Corrections | Opus reviewed the parser and follow-up. The production writer cleared its stack at the start of each file but left the file frame there on close. Both parsers now prove an empty stack after each read, including malformed input. The worker reset test covers large capacities. JSON probes select node, kind and token_text explicitly. The storage recorder stays separate. A pointer check verifies borrowed bytes. The new checks failed before the fixes. |
+| Local | Strict Clippy, 24 JSON tests, 250 language tests and both doc tests passed. The combined run with Python and Rust passed 522 unit tests. Asymptote 0.2.4 passed formatting, workspace Clippy, operator baseline, port and collection contracts, component replays, wrong-answer audit and allocation checks. All 12 allocation comparisons held. This run did not test component timing. |
+| Replay | The inventory includes 938 component and 61 workflow operations in 24 packages, 1,592 component and capture pairs and 3,680 positive point expectations. No fixture files changed since #947. This declaration count does not establish that every operation is independently measured in an end-to-end run. |
+| Workspace | TM found 9,191 violations (78 net added since #950, 6,060 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 49 findings and added 127. Suppressions moved from 33 to 33. JSON removed 33 findings and added 12. The other eight providers removed 16 obsolete declarations from the report and gained 108 missing reader declarations. The remaining seven new reports concern WalkVocabulary ownership, nested test functions, and SyntaxService names in the CLI, SDK and query crate. Across the four changes since #947, 176 findings disappeared and 155 appeared. Migrate the other eight providers and resolve the placement and checker conflicts before tuning. |
+| Remote | [#950 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49382156664) started. Checks on the latest migration PRs are pending. [TM maintenance CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49373384930) passed. [Ryo maintenance CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49372322725) was running. Neither maintenance patch is installed in this migration. Scans used released TM 0.1.7 with fresh caches. Keep architecture, API, allocation and timing checks enabled. Resolve the provider timing failure in #942 before claiming a speed improvement. |
+
 ### Bind Rust references and stream relation rows · 2026-12-14
 
 | Evidence | Result |
