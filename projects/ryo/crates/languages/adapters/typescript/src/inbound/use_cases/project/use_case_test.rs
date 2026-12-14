@@ -26,6 +26,9 @@ type Input = (&'static [(&'static str, &'static str)], Asked);
 type Value = (usize, usize, usize, usize);
 type Failure = ryo_language::ProjectError;
 
+/// Only the second path is claimed. Both the fake and real reader must refuse its contents.
+const BASENAMES: &[(&str, &str)] = &[("otherpackage.json", "{}"), ("app/package.json", "invalid")];
+
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("npm_manifests_and_configs"),
@@ -38,6 +41,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || (WORKSPACE, Asked::Links),
         expect: Expect::Value((3, 6, 0, 2)),
+    },
+    Case {
+        name: CaseName("only_the_exact_basename_is_claimed"),
+        word: Word::Succeeds,
+        input: || (BASENAMES, Asked::PackagesOnly),
+        expect: Expect::Value((3, 0, 1, 0)),
     },
     Case {
         name: CaseName("broken_manifest_is_reported"),
@@ -74,6 +83,9 @@ fn succeeds() {
     let owned = request(&[("package.json", "{}")], vec![Relation::PackageDependency]);
     let counts = owned.with_request(|req| fake_resolve_counts(ManifestReadingFake::default(), req));
     assert_eq!(counts, Ok((1, 0)));
+    let mixed = request(BASENAMES, vec![Relation::PackageDependency]);
+    let counts = mixed.with_request(|req| fake_resolve_counts(ManifestReadingFake::default(), req));
+    assert_eq!(counts, Ok((0, 1)));
     let custom = super::fixtures::fake_project(ManifestReadingFake::default(), SelectedContext);
     let result = owned
         .with_request(|req| custom.resolve(req))
@@ -85,16 +97,6 @@ fn succeeds() {
             state: ObservedEntryState::Directory
         }]
     );
-}
-
-#[test]
-fn injected_reader_declines_unclaimed_basenames_and_refuses_invalid_input() {
-    let owned = request(
-        &[("otherpackage.json", "{}"), ("app/package.json", "invalid")],
-        vec![Relation::PackageDependency],
-    );
-    let counts = owned.with_request(|req| fake_resolve_counts(ManifestReadingFake::default(), req));
-    assert_eq!(counts, Ok((0, 1)));
 }
 
 /// Supply a distinct receipt through the project's injected observation policy.
