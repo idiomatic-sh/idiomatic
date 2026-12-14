@@ -27,6 +27,16 @@ The integration owner coordinates shared contracts, workspace files, edge wiring
 
 ## Enforcement checkpoint
 
+### Scaffold passive relation declarations separately · 2026-12-14
+
+| Evidence | Result |
+|---|---|
+| Stack | [3df6eb56d](https://github.com/idiomatic-sh/idiomatic/commit/3df6eb56d) on [#971](https://github.com/idiomatic-sh/idiomatic/pull/971). Domain-structure supplies concept and file placement checks. Standalone domain adds executable collections. The Ryo domain crate places relation declarations separately and still discovers executable collections including vocabularies. No new project settings. |
+| Scaffold | A new catalog entry gets private descriptors, column names and a row proof. Scaffolding two siblings reported eight unfilled slots and no unrelated errors. A repeat preserved existing content. All 82 real declarations passed in isolation. Changing a callback, removing a proof or adding a factory failed. Ordinary executable items still require factories. |
+| Review | Opus questioned standalone coverage, stale pins and executable members. All eight relevant spec versions validated, including standalone domain 0.4.10. Ryo only locks what its own placements consume. The lock and table resolve all 57 versions. No old TOML pin remains. Taplo passed. |
+| Workspace | TM found 8,713 violations (0 net cleared since #971, 6,538 cleared since the 15,251 baseline). Comparing rule, path, message and multiplicity removed 5 findings and added 5. Suppressions moved from 30 to 30. The five renamed diagnostics match exactly by location, wording and multiplicity after accounting for the new domain-structure namespace. The scan preceded two whitespace-only TOML corrections and documentation edits. Both parsed definitions were checked for equality. |
+| Remote | [#971 CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49421721802) was in progress when this checkpoint was written. Workspace public contracts and component timings remain open. |
+
 ### Bind scalar implementations and verify selected items · 2026-12-14
 
 | Evidence | Result |
