@@ -31,8 +31,13 @@ impl LowerEnv for PlanEnv {
     type Operators = OperatorCatalogService<Off>;
     type Expand = FixtureExpansion<EventLog>;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, EventLog>;
-    type Typing =
-        ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, EventLog>;
+    type Typing = ryo_plan::TypingService<
+        CatalogService,
+        DescriptionService,
+        TermsService,
+        ryo_plan::factory::QuerySessions<EventLog>,
+        EventLog,
+    >;
     type Passes = PassesService<EventLog>;
     type Partition = PartitionService<EventLog>;
     type Instruments = EventLog;
@@ -86,10 +91,11 @@ pub(crate) fn plan_service(log: EventLog) -> LowerService<PlanEnv> {
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
             log.clone(),
         ),
-        typing: ryo_plan::TypingService::new(
+        typing: ryo_plan::factory::new(
             CatalogService,
             DescriptionService,
             TermsService,
+            ryo_plan::factory::QuerySessions(log.clone()),
             log.clone(),
         ),
         passes: PassesService::new(log.clone()),

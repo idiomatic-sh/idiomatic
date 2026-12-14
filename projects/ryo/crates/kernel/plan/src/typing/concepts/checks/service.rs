@@ -1,5 +1,6 @@
 //! Argument extraction, schema lookup, scope guards, and argument-fault builders for typing.
 
+use super::interface::ChecksServicePort;
 use crate::lower::types::WrittenText;
 use crate::typing::constants::{
     FAULT_EXPECTED_BOUND, FAULT_EXPECTED_DIRECTION, FAULT_EXPECTED_INPUT, FAULT_EXPECTED_MAP,
@@ -27,21 +28,23 @@ use ryo_ryoql::syntax::service::{
 use ryo_ryoql::{Argument, ArgumentValue, Call, ColumnReference, QuerySpan};
 use ryo_table::{CellKind, ColumnName};
 
-/// Check the emitted subject and row identity against a typed step.
+/// Validate the emitted subject and keys against the output columns.
 #[derive(Debug)]
-pub(crate) struct OutputChecks<'i, I> {
+pub(super) struct ChecksService<'i, I> {
     /// Shared with the typing service.
     instruments: &'i I,
 }
 
-impl<'i, I: Instruments> OutputChecks<'i, I> {
-    /// Bind emitted column checks to the selected instruments.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
+impl<'i, I: Instruments> ChecksService<'i, I> {
+    /// Bind the query's recorder and direct dependencies.
+    pub(super) const fn new(instruments: &'i I) -> Self {
         Self { instruments }
     }
+}
 
+impl<I: Instruments> ChecksServicePort for ChecksService<'_, I> {
     /// Return headings in declaration order after all referenced columns resolve.
-    pub(crate) fn output_headings(
+    fn output_headings(
         &self,
         fields: &[ColumnDescription],
         subject: &ColumnName,

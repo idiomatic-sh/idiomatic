@@ -42,7 +42,13 @@ impl LowerEnv for AlwaysFileLocalEnv {
     type Operators = OperatorCatalogService<Off>;
     type Expand = <crate::cases::TestEnv as LowerEnv>::Expand;
     type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Typing = crate::TypingService<CatalogService, DescriptionService, TermsService, Off>;
+    type Typing = crate::TypingService<
+        CatalogService,
+        DescriptionService,
+        TermsService,
+        crate::factory::QuerySessions<Off>,
+        Off,
+    >;
     type Passes = PassesService<Off>;
     type Partition = AlwaysFileLocal;
     type Instruments = Off;
@@ -56,7 +62,13 @@ impl LowerEnv for RecordingPartitionEnv {
     type Operators = OperatorCatalogService<Off>;
     type Expand = <crate::cases::TestEnv as LowerEnv>::Expand;
     type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Typing = crate::TypingService<CatalogService, DescriptionService, TermsService, Off>;
+    type Typing = crate::TypingService<
+        CatalogService,
+        DescriptionService,
+        TermsService,
+        crate::factory::QuerySessions<Off>,
+        Off,
+    >;
     type Passes = PassesService<Off>;
     type Partition = PartitionService<TestEventLog>;
     type Instruments = Off;
@@ -250,7 +262,13 @@ fn fixture_partition_is_carried() {
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),
-        typing: crate::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
+        typing: crate::factory::new(
+            CatalogService,
+            DescriptionService,
+            TermsService,
+            crate::factory::QuerySessions(Off),
+            Off,
+        ),
         passes: PassesService::new(Off),
         partition: AlwaysFileLocal,
         instruments: Off,
@@ -286,7 +304,13 @@ fn cut_distinguishes_base_scope_and_records_partition_point() {
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),
-        typing: crate::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
+        typing: crate::factory::new(
+            CatalogService,
+            DescriptionService,
+            TermsService,
+            crate::factory::QuerySessions(Off),
+            Off,
+        ),
         passes: PassesService::new(Off),
         partition: PartitionService::new(log.clone()),
         instruments: Off,
@@ -371,7 +395,13 @@ impl LowerEnv for ProvenanceEnv {
     type Operators = OperatorCatalogService<Off>;
     type Expand = <crate::cases::TestEnv as LowerEnv>::Expand;
     type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Typing = crate::TypingService<CatalogService, DescriptionService, TermsService, Off>;
+    type Typing = crate::TypingService<
+        CatalogService,
+        DescriptionService,
+        TermsService,
+        crate::factory::QuerySessions<Off>,
+        Off,
+    >;
     type Passes = PassesService<Off>;
     type Partition = ProvenanceCheck;
     type Instruments = Off;
@@ -406,7 +436,13 @@ fn cut_provenance_inspects_bases_and_emits() {
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),
-        typing: crate::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
+        typing: crate::factory::new(
+            CatalogService,
+            DescriptionService,
+            TermsService,
+            crate::factory::QuerySessions(Off),
+            Off,
+        ),
         passes: PassesService::new(Off),
         partition: ProvenanceCheck,
         instruments: Off,

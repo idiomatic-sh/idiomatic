@@ -78,7 +78,13 @@ impl LowerEnv for CaptureEnv {
     type Operators = OperatorCatalogService<Off>;
     type Expand = <crate::fixtures::Environment<Off> as LowerEnv>::Expand;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Typing = ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, Off>;
+    type Typing = ryo_plan::TypingService<
+        CatalogService,
+        DescriptionService,
+        TermsService,
+        ryo_plan::factory::QuerySessions<Off>,
+        Off,
+    >;
     type Passes = CapturePasses;
     type Partition = CapturePartition;
     type Instruments = Off;
@@ -101,7 +107,13 @@ pub(crate) fn capture_steps(inputs: &CorpusInputs) -> Result<CapturedSteps, Repl
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),
-        typing: ryo_plan::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
+        typing: ryo_plan::factory::new(
+            CatalogService,
+            DescriptionService,
+            TermsService,
+            ryo_plan::factory::QuerySessions(Off),
+            Off,
+        ),
         passes: CapturePasses {
             saved: Arc::clone(&saved_pack),
             inner: PassesService::new(Off),

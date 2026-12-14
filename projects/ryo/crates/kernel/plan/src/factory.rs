@@ -1,0 +1,69 @@
+//! Compose one statement checker borrowing the caller's recorder for the query.
+
+use crate::typing;
+use crate::typing::concepts::calls::interface::CallsServicePort;
+use crate::typing::concepts::select::interface::SelectServicePort;
+use crate::typing::concepts::{
+    calls, checks, conditions, graph, grouping, patterns, reshape, resolve, select,
+};
+use crate::typing::interface::{StatementTypingServicePort, TypingSessionsServicePort};
+use crate::typing::service::TypingService;
+use instrumentation::Instruments;
+
+use ryo_relations::Terms;
+use ryo_relations::catalog::interface::ResolveCatalog;
+use ryo_relations::description::interface::DescribeColumns;
+
+/// Bind catalog lookup, vocabulary checks, the selected statement sessions and the query recorder.
+#[must_use = "The typing service must be used to validate a query."]
+pub const fn new<C, D, T, S, I>(
+    catalog: C,
+    description: D,
+    terms: T,
+    sessions: S,
+    instruments: I,
+) -> TypingService<C, D, T, S, I>
+where
+    C: ResolveCatalog + Send + Sync,
+    D: DescribeColumns + Send + Sync,
+    T: Terms + Send + Sync,
+    S: TypingSessionsServicePort,
+    I: Instruments,
+{
+    TypingService::new(catalog, description, terms, sessions, instruments)
+}
+
+/// Use the standard RyoQL statement checks with the supplied recorder.
+#[derive(Debug)]
+pub struct QuerySessions<I>(pub I);
+
+impl<I: Instruments> TypingSessionsServicePort for QuerySessions<I> {
+    fn session(&self) -> impl StatementTypingServicePort {
+        let instruments = &self.0;
+        typing::factory::new(
+            select(instruments),
+            calls(instruments),
+            checks::factory::new(instruments),
+        )
+    }
+}
+
+/// Bind select source resolution and condition typing to the same recorder.
+pub(crate) fn select(instruments: &impl Instruments) -> impl SelectServicePort {
+    select::factory::new(
+        instruments,
+        resolve::factory::new(instruments),
+        conditions::factory::new(instruments),
+    )
+}
+
+/// Bind all operator families for one dispatch table.
+pub(crate) fn calls(instruments: &impl Instruments) -> impl CallsServicePort {
+    calls::factory::new(
+        instruments,
+        graph::factory::new(instruments),
+        grouping::factory::new(instruments),
+        patterns::factory::new(instruments),
+        reshape::factory::new(instruments),
+    )
+}

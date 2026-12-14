@@ -56,8 +56,13 @@ impl LowerEnv for ContractLowerEnv {
         CompareService<NoopInstruments>,
         NoopInstruments,
     >;
-    type Typing =
-        ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, NoopInstruments>;
+    type Typing = ryo_plan::TypingService<
+        CatalogService,
+        DescriptionService,
+        TermsService,
+        ryo_plan::factory::QuerySessions<NoopInstruments>,
+        NoopInstruments,
+    >;
     type Passes = PassesService<NoopInstruments>;
     type Partition = PartitionService<NoopInstruments>;
     type Instruments = NoopInstruments;
@@ -89,10 +94,11 @@ pub(crate) fn real_lower_service() -> LowerService<ContractLowerEnv> {
             CompareService::new(ryo_operators::FunctionItems::all(), NoopInstruments),
             NoopInstruments,
         ),
-        typing: ryo_plan::TypingService::new(
+        typing: ryo_plan::factory::new(
             CatalogService,
             DescriptionService,
             TermsService,
+            ryo_plan::factory::QuerySessions(NoopInstruments),
             NoopInstruments,
         ),
         passes: PassesService::new(NoopInstruments),

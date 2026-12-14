@@ -1,5 +1,6 @@
 //! Filter conditions, scalar operand typing, function arity, and closed vocabulary checks.
 
+use super::interface::ConditionsServicePort;
 use crate::expansion::constants::TRUTH_WORDS;
 use crate::lower::types::WrittenText;
 use crate::typing::concepts::checks::service::resolve_col_ref;
@@ -22,21 +23,132 @@ use ryo_ryoql::{
 };
 use ryo_table::{CellKind, Count};
 
-/// Check all filters of a select against its resolved inputs.
+/// Validate filters and infer scalar operand kinds.
 #[derive(Debug)]
-pub(crate) struct ConditionTypes<'i, I> {
+pub(super) struct ConditionsService<'i, I> {
     /// Shared with the typing service.
     instruments: &'i I,
 }
 
-impl<'i, I: Instruments> ConditionTypes<'i, I> {
-    /// Bind type checking to the selected instruments.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
+impl<'i, I: Instruments> ConditionsService<'i, I> {
+    /// Bind the query's recorder and direct dependencies.
+    pub(super) const fn new(instruments: &'i I) -> Self {
         Self { instruments }
     }
 
+    /// Check a conjunction, recursively handling alternatives within the same observation.
+    fn check_branch(
+        &self,
+        state: &TypingState<'_>,
+        conditions: &[Condition],
+        fields: &[ColumnDescription],
+        sides: &[SideColumn<'_>],
+        known_aliases: &[JoinSideAlias<'_>],
+    ) -> Result<(), TypingError> {
+        for condition in conditions {
+            match condition {
+                Condition::Test(filter) => {
+                    self.check_filter(state, filter, fields, sides, known_aliases)?;
+                }
+                Condition::Not(_) => {
+                    return Err(TypingError::NegatedCondition { span: state.span });
+                }
+                Condition::Any(branches) => {
+                    for branch in branches {
+                        self.check_branch(state, branch, fields, sides, known_aliases)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Type one `Filter` comparison (including closed vocabulary words and literal regex parsing).
+    fn check_filter(
+        &self,
+        state: &TypingState<'_>,
+        filter: &Filter,
+        fields: &[ColumnDescription],
+        sides: &[SideColumn<'_>],
+        known_aliases: &[JoinSideAlias<'_>],
+    ) -> Result<(), TypingError> {
+        let left_kind = self.type_operand(state, &filter.left, fields, sides, known_aliases)?;
+        let right_kind = self.type_operand(state, &filter.right, fields, sides, known_aliases)?;
+        if let Some(place) = [left_kind, right_kind]
+            .iter()
+            .position(|&kind| is_text_operand(kind) == OperandMatch::Differs)
+        {
+            let argument = Count::from(place + 1);
+            match filter.test {
+                WrittenTest::NaturalLessThan => {
+                    return Err(TypingError::NaturalLtNotText {
+                        argument,
+                        span: filter.span,
+                    });
+                }
+                WrittenTest::StartsWith => {
+                    return Err(TypingError::StartsWithNotText {
+                        argument,
+                        span: filter.span,
+                    });
+                }
+                WrittenTest::Matches => {
+                    return Err(TypingError::NotText {
+                        function: WrittenText::from(TEST_MATCHES.to_owned()),
+                        argument,
+                        span: filter.span,
+                    });
+                }
+                WrittenTest::EndsWith => {
+                    return Err(TypingError::EndsWithNotText {
+                        argument,
+                        span: filter.span,
+                    });
+                }
+                WrittenTest::Equal
+                | WrittenTest::NotEqual
+                | WrittenTest::LessThan
+                | WrittenTest::LessThanOrEqual
+                | WrittenTest::GreaterThan
+                | WrittenTest::GreaterThanOrEqual
+                | WrittenTest::FloatTextGreaterThanOrEqual
+                | WrittenTest::NumericGreaterThanOrEqual
+                | WrittenTest::IntegerSuccessor
+                | WrittenTest::In
+                | WrittenTest::NotIn
+                | WrittenTest::GlobAny
+                | WrittenTest::NotGlobAny => {}
+            }
+        }
+        let flag_word = matches!(filter.test, WrittenTest::Equal | WrittenTest::NotEqual)
+            && (is_flag_literal_pair(left_kind, &filter.right) == OperandMatch::Matches
+                || is_flag_literal_pair(right_kind, &filter.left) == OperandMatch::Matches);
+        if operands_compatible(filter.test, left_kind, right_kind) == KindCompat::Incompatible
+            && !flag_word
+        {
+            return Err(TypingError::KindMismatch { span: filter.span });
+        }
+        if matches!(filter.test, WrittenTest::Equal | WrittenTest::NotEqual) {
+            check_closed_word(state, filter, fields, sides, known_aliases)?;
+        }
+        if filter.test == WrittenTest::Matches
+            && let WrittenOperand::Text(pattern) = &filter.right
+        {
+            let pat: &str = written_literal_text(pattern).into();
+            drop(regex_automata::util::syntax::parse(pat).map_err(|err| {
+                TypingError::InvalidRegex {
+                    reason: WrittenText::from(err.to_string()),
+                    span: filter.span,
+                }
+            })?);
+        }
+        Ok(())
+    }
+}
+
+impl<I: Instruments> ConditionsServicePort for ConditionsService<'_, I> {
     /// Type every condition in a `where` clause (preserving `NegatedCondition` on judge).
-    pub(crate) fn check_conditions(
+    fn check_conditions(
         &self,
         state: &TypingState<'_>,
         conditions: &[Condition],
@@ -49,116 +161,88 @@ impl<'i, I: Instruments> ConditionTypes<'i, I> {
         }
         let point = concat!(module_path!(), stringify!(::check_conditions)).into();
         self.instruments.measure(point, || {
-            check_branch(state, conditions, fields, sides, known_aliases)
+            self.check_branch(state, conditions, fields, sides, known_aliases)
         })
     }
-}
 
-/// Check a conjunction, recursively handling alternatives within the same observation.
-fn check_branch(
-    state: &TypingState<'_>,
-    conditions: &[Condition],
-    fields: &[ColumnDescription],
-    sides: &[SideColumn<'_>],
-    known_aliases: &[JoinSideAlias<'_>],
-) -> Result<(), TypingError> {
-    for condition in conditions {
-        match condition {
-            Condition::Test(filter) => {
-                check_filter(state, filter, fields, sides, known_aliases)?;
-            }
-            Condition::Not(_) => {
-                return Err(TypingError::NegatedCondition { span: state.span });
-            }
-            Condition::Any(branches) => {
-                for branch in branches {
-                    check_branch(state, branch, fields, sides, known_aliases)?;
+    /// Resolve an operand's kind.
+    fn type_operand(
+        &self,
+        state: &TypingState<'_>,
+        operand: &WrittenOperand,
+        fields: &[ColumnDescription],
+        sides: &[SideColumn<'_>],
+        known_aliases: &[JoinSideAlias<'_>],
+    ) -> Result<OperandKind, TypingError> {
+        match operand {
+            WrittenOperand::Column(col_ref) => {
+                if col_ref.alias == SourceAlias::Unwritten
+                    && TRUTH_WORDS.contains(&col_ref.column.as_ref())
+                {
+                    return Ok(OperandKind::Text);
                 }
+                let column = resolve_col_ref(state.span, col_ref, fields, sides, known_aliases)?;
+                Ok(OperandKind::Column(column.kind))
+            }
+            WrittenOperand::Parameter(param) => {
+                let param_name: &str = written_parameter_text(param).into();
+                let declared = state
+                    .query
+                    .parameters
+                    .iter()
+                    .find(|decl| decl.name.as_ref() == param_name)
+                    .ok_or_else(|| TypingError::UnknownColumn {
+                        name: WrittenText::from(param_name.to_owned()),
+                        span: state.span,
+                    })?;
+                Ok(OperandKind::Parameter(declared.kind))
+            }
+            WrittenOperand::Text(_) => Ok(OperandKind::Text),
+            WrittenOperand::Number(_) => Ok(OperandKind::Number),
+            WrittenOperand::Function(applied) => {
+                self.type_applied(state, applied, fields, sides, known_aliases)
             }
         }
     }
-    Ok(())
-}
 
-/// Type one `Filter` comparison (including closed vocabulary words and literal regex parsing).
-fn check_filter(
-    state: &TypingState<'_>,
-    filter: &Filter,
-    fields: &[ColumnDescription],
-    sides: &[SideColumn<'_>],
-    known_aliases: &[JoinSideAlias<'_>],
-) -> Result<(), TypingError> {
-    let left_kind = type_operand(state, &filter.left, fields, sides, known_aliases)?;
-    let right_kind = type_operand(state, &filter.right, fields, sides, known_aliases)?;
-    if let Some(place) = [left_kind, right_kind]
-        .iter()
-        .position(|&kind| is_text_operand(kind) == OperandMatch::Differs)
-    {
-        let argument = Count::from(place + 1);
-        match filter.test {
-            WrittenTest::NaturalLessThan => {
-                return Err(TypingError::NaturalLtNotText {
-                    argument,
-                    span: filter.span,
-                });
+    /// Validate function arity and text-typed arguments.
+    fn type_applied(
+        &self,
+        state: &TypingState<'_>,
+        applied: &WrittenApplied,
+        fields: &[ColumnDescription],
+        sides: &[SideColumn<'_>],
+        known_aliases: &[JoinSideAlias<'_>],
+    ) -> Result<OperandKind, TypingError> {
+        let (name, takes, fits) = match applied.function {
+            WrittenFunction::Concat => {
+                (FN_CONCAT, ARITY_AT_LEAST_TWO, applied.arguments.len() >= 2)
             }
-            WrittenTest::StartsWith => {
-                return Err(TypingError::StartsWithNotText {
-                    argument,
-                    span: filter.span,
-                });
-            }
-            WrittenTest::Matches => {
-                return Err(TypingError::NotText {
-                    function: WrittenText::from(TEST_MATCHES.to_owned()),
-                    argument,
-                    span: filter.span,
-                });
-            }
-            WrittenTest::EndsWith => {
-                return Err(TypingError::EndsWithNotText {
-                    argument,
-                    span: filter.span,
-                });
-            }
-            WrittenTest::Equal
-            | WrittenTest::NotEqual
-            | WrittenTest::LessThan
-            | WrittenTest::LessThanOrEqual
-            | WrittenTest::GreaterThan
-            | WrittenTest::GreaterThanOrEqual
-            | WrittenTest::FloatTextGreaterThanOrEqual
-            | WrittenTest::NumericGreaterThanOrEqual
-            | WrittenTest::IntegerSuccessor
-            | WrittenTest::In
-            | WrittenTest::NotIn
-            | WrittenTest::GlobAny
-            | WrittenTest::NotGlobAny => {}
+            WrittenFunction::Pascal => (FN_PASCAL, ARITY_ONE, applied.arguments.len() == 1),
+            WrittenFunction::Camel => (FN_CAMEL, ARITY_ONE, applied.arguments.len() == 1),
+            WrittenFunction::Snake => (FN_SNAKE, ARITY_ONE, applied.arguments.len() == 1),
+            WrittenFunction::Kebab => (FN_KEBAB, ARITY_ONE, applied.arguments.len() == 1),
+            WrittenFunction::Lower => (FN_LOWER, ARITY_ONE, applied.arguments.len() == 1),
+        };
+        if !fits {
+            return Err(TypingError::FunctionArity {
+                function: WrittenText::from(name.to_owned()),
+                takes: WrittenText::from(takes.to_owned()),
+                span: applied.span,
+            });
         }
-    }
-    let flag_word = matches!(filter.test, WrittenTest::Equal | WrittenTest::NotEqual)
-        && (is_flag_literal_pair(left_kind, &filter.right) == OperandMatch::Matches
-            || is_flag_literal_pair(right_kind, &filter.left) == OperandMatch::Matches);
-    if operands_compatible(filter.test, left_kind, right_kind) == KindCompat::Incompatible
-        && !flag_word
-    {
-        return Err(TypingError::KindMismatch { span: filter.span });
-    }
-    if matches!(filter.test, WrittenTest::Equal | WrittenTest::NotEqual) {
-        check_closed_word(state, filter, fields, sides, known_aliases)?;
-    }
-    if filter.test == WrittenTest::Matches
-        && let WrittenOperand::Text(pattern) = &filter.right
-    {
-        let pat: &str = written_literal_text(pattern).into();
-        drop(regex_automata::util::syntax::parse(pat).map_err(|err| {
-            TypingError::InvalidRegex {
-                reason: WrittenText::from(err.to_string()),
-                span: filter.span,
+        for (place, arg) in applied.arguments.iter().enumerate() {
+            let kind = self.type_operand(state, arg, fields, sides, known_aliases)?;
+            if is_text_operand(kind) == OperandMatch::Differs {
+                return Err(TypingError::NotText {
+                    function: WrittenText::from(name.to_owned()),
+                    argument: Count::from(place + 1),
+                    span: applied.span,
+                });
             }
-        })?);
+        }
+        Ok(OperandKind::Text)
     }
-    Ok(())
 }
 
 /// Check closed vocabulary membership for `col = "word"` or `"word" = col`.
@@ -205,81 +289,6 @@ fn check_closed_word(
         )),
         span: filter.span,
     })
-}
-
-/// Resolve an operand's kind.
-pub(crate) fn type_operand(
-    state: &TypingState<'_>,
-    operand: &WrittenOperand,
-    fields: &[ColumnDescription],
-    sides: &[SideColumn<'_>],
-    known_aliases: &[JoinSideAlias<'_>],
-) -> Result<OperandKind, TypingError> {
-    match operand {
-        WrittenOperand::Column(col_ref) => {
-            if col_ref.alias == SourceAlias::Unwritten
-                && TRUTH_WORDS.contains(&col_ref.column.as_ref())
-            {
-                return Ok(OperandKind::Text);
-            }
-            let column = resolve_col_ref(state.span, col_ref, fields, sides, known_aliases)?;
-            Ok(OperandKind::Column(column.kind))
-        }
-        WrittenOperand::Parameter(param) => {
-            let param_name: &str = written_parameter_text(param).into();
-            let declared = state
-                .query
-                .parameters
-                .iter()
-                .find(|decl| decl.name.as_ref() == param_name)
-                .ok_or_else(|| TypingError::UnknownColumn {
-                    name: WrittenText::from(param_name.to_owned()),
-                    span: state.span,
-                })?;
-            Ok(OperandKind::Parameter(declared.kind))
-        }
-        WrittenOperand::Text(_) => Ok(OperandKind::Text),
-        WrittenOperand::Number(_) => Ok(OperandKind::Number),
-        WrittenOperand::Function(applied) => {
-            type_applied(state, applied, fields, sides, known_aliases)
-        }
-    }
-}
-
-/// Validate function arity and text-typed arguments.
-pub(crate) fn type_applied(
-    state: &TypingState<'_>,
-    applied: &WrittenApplied,
-    fields: &[ColumnDescription],
-    sides: &[SideColumn<'_>],
-    known_aliases: &[JoinSideAlias<'_>],
-) -> Result<OperandKind, TypingError> {
-    let (name, takes, fits) = match applied.function {
-        WrittenFunction::Concat => (FN_CONCAT, ARITY_AT_LEAST_TWO, applied.arguments.len() >= 2),
-        WrittenFunction::Pascal => (FN_PASCAL, ARITY_ONE, applied.arguments.len() == 1),
-        WrittenFunction::Camel => (FN_CAMEL, ARITY_ONE, applied.arguments.len() == 1),
-        WrittenFunction::Snake => (FN_SNAKE, ARITY_ONE, applied.arguments.len() == 1),
-        WrittenFunction::Kebab => (FN_KEBAB, ARITY_ONE, applied.arguments.len() == 1),
-        WrittenFunction::Lower => (FN_LOWER, ARITY_ONE, applied.arguments.len() == 1),
-    };
-    if !fits {
-        return Err(TypingError::FunctionArity {
-            function: WrittenText::from(name.to_owned()),
-            takes: WrittenText::from(takes.to_owned()),
-            span: applied.span,
-        });
-    }
-    for (place, arg) in applied.arguments.iter().enumerate() {
-        let kind = type_operand(state, arg, fields, sides, known_aliases)?;
-        if is_text_operand(kind) == OperandMatch::Differs {
-            return Err(TypingError::NotText {
-                function: WrittenText::from(name.to_owned()),
-                argument: Count::from(place + 1),
-                span: applied.span,
-            });
-        }
-    }
-    Ok(OperandKind::Text)
 }
 
 /// Report whether an operand kind is text-compatible.

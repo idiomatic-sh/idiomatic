@@ -35,7 +35,13 @@ impl LowerEnv for NoopPassesEnv {
     type Operators = OperatorCatalogService<Off>;
     type Expand = <crate::cases::TestEnv as LowerEnv>::Expand;
     type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Typing = crate::TypingService<CatalogService, DescriptionService, TermsService, Off>;
+    type Typing = crate::TypingService<
+        CatalogService,
+        DescriptionService,
+        TermsService,
+        crate::factory::QuerySessions<Off>,
+        Off,
+    >;
     type Passes = NoopPasses;
     type Partition = PartitionService<Off>;
     type Instruments = Off;
@@ -82,7 +88,13 @@ impl LowerEnv for InspectingEnv {
     type Operators = OperatorCatalogService<Off>;
     type Expand = <crate::cases::TestEnv as LowerEnv>::Expand;
     type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Typing = crate::TypingService<CatalogService, DescriptionService, TermsService, Off>;
+    type Typing = crate::TypingService<
+        CatalogService,
+        DescriptionService,
+        TermsService,
+        crate::factory::QuerySessions<Off>,
+        Off,
+    >;
     type Passes = InspectingPasses;
     type Partition = PartitionService<Off>;
     type Instruments = Off;
@@ -190,7 +202,13 @@ emit j subject \"file\" key(\"span\");";
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),
-        typing: crate::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
+        typing: crate::factory::new(
+            CatalogService,
+            DescriptionService,
+            TermsService,
+            crate::factory::QuerySessions(Off),
+            Off,
+        ),
         passes: NoopPasses,
         partition: PartitionService::new(Off),
         instruments: Off,
@@ -244,7 +262,13 @@ emit filtered subject \"file\" key(\"span\");";
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),
-        typing: crate::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
+        typing: crate::factory::new(
+            CatalogService,
+            DescriptionService,
+            TermsService,
+            crate::factory::QuerySessions(Off),
+            Off,
+        ),
         passes: InspectingPasses {
             inner: PassesService::new(log.clone()),
             snapshot: Arc::clone(&snapshot),

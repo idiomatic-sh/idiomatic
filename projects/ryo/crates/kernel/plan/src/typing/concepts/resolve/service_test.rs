@@ -1,5 +1,6 @@
 //! Unit tests for typing state initialization and step/relation resolution.
 
+use super::interface::ResolveServicePort as _;
 use crate::cases::{ALPHA_ROOT_QUERY, check_query, typing_state};
 use crate::typing::concepts::resolve::service::{resolve_relation_step, step_identity};
 use crate::typing::types::RelationLookupKey;
@@ -21,14 +22,13 @@ fn typing_resolve_initializes_state_and_resolves_catalog_relation() {
 
 #[test]
 fn source_resolves_catalog_columns_and_reports_a_missing_prior_step() {
-    use crate::typing::concepts::resolve::service::SourceTypes;
     use ryo_ryoql::Expression;
     let checked = check_query(
         "let n = select * from \"syntax-tree\";\nlet m = select * from n;\nemit m subject file key(span);",
     );
     let state = typing_state(&checked);
     let log = crate::cases::TestEventLog::default();
-    let owner = SourceTypes::new(&log);
+    let owner = super::factory::new(&log);
     let point = "ryo_plan::typing::concepts::resolve::service::resolve_source";
     let Expression::Select(first) = &checked.linked.steps[0].expression else {
         panic!("expected catalog select")

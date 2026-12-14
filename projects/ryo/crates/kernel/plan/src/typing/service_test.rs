@@ -248,8 +248,19 @@ fn const_typing_service_accepts_a_query_with_select_and_call() {
     use crate::{Typing as _, TypingService};
     use instrumentation::Off;
     use ryo_relations::{CatalogService, DescriptionService, TermsService};
-    const SERVICE: TypingService<CatalogService, DescriptionService, TermsService, Off> =
-        TypingService::new(CatalogService, DescriptionService, TermsService, Off);
+    const SERVICE: TypingService<
+        CatalogService,
+        DescriptionService,
+        TermsService,
+        crate::factory::QuerySessions<Off>,
+        Off,
+    > = crate::factory::new(
+        CatalogService,
+        DescriptionService,
+        TermsService,
+        crate::factory::QuerySessions(Off),
+        Off,
+    );
     let checked = check_query(
         "let n = select id, file, span from \"syntax-tree\";\nlet kept = project(from=n, columns=[\"span\",\"file\"]);\nemit kept subject file key(span);",
     );

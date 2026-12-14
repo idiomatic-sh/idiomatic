@@ -42,7 +42,13 @@ impl LowerEnv for TestEnv {
     type Operators = OperatorCatalogService<Off>;
     type Expand = FixtureExpansion<Off>;
     type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Typing = crate::TypingService<CatalogService, DescriptionService, TermsService, Off>;
+    type Typing = crate::TypingService<
+        CatalogService,
+        DescriptionService,
+        TermsService,
+        crate::factory::QuerySessions<Off>,
+        Off,
+    >;
     type Passes = PassesService<Off>;
     type Partition = PartitionService<Off>;
     type Instruments = Off;
@@ -56,8 +62,13 @@ impl LowerEnv for RecordingEnv {
     type Operators = OperatorCatalogService<Off>;
     type Expand = FixtureExpansion<TestEventLog>;
     type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, TestEventLog>;
-    type Typing =
-        crate::TypingService<CatalogService, DescriptionService, TermsService, TestEventLog>;
+    type Typing = crate::TypingService<
+        CatalogService,
+        DescriptionService,
+        TermsService,
+        crate::factory::QuerySessions<TestEventLog>,
+        TestEventLog,
+    >;
     type Passes = PassesService<TestEventLog>;
     type Partition = PartitionService<TestEventLog>;
     type Instruments = TestEventLog;
@@ -185,7 +196,13 @@ pub(crate) fn lower_service() -> LowerService<TestEnv> {
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),
-        typing: crate::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
+        typing: crate::factory::new(
+            CatalogService,
+            DescriptionService,
+            TermsService,
+            crate::factory::QuerySessions(Off),
+            Off,
+        ),
         passes: PassesService::new(Off),
         partition: PartitionService::new(Off),
         instruments: Off,
@@ -207,10 +224,11 @@ pub(crate) fn recording_lower_service(log: TestEventLog) -> LowerService<Recordi
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
             log.clone(),
         ),
-        typing: crate::TypingService::new(
+        typing: crate::factory::new(
             CatalogService,
             DescriptionService,
             TermsService,
+            crate::factory::QuerySessions(log.clone()),
             log.clone(),
         ),
         passes: PassesService::new(log.clone()),

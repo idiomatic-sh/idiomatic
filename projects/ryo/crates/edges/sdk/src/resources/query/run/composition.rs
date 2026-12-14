@@ -1040,10 +1040,11 @@ impl<K: Instruments> RunComposer<K> {
                 compare.clone(),
                 self.kit.clone(),
             ),
-            typing: ryo_plan::TypingService::new(
+            typing: ryo_plan::factory::new(
                 CatalogReader::new(CatalogService, self.kit.clone()),
                 DescriptionReader::new(DescriptionService, self.kit.clone()),
                 VocabularyReader::new(self.kit.clone()),
+                ryo_plan::factory::QuerySessions(self.kit.clone()),
                 self.kit.clone(),
             ),
             passes: PassesService::new(self.kit.clone()),
@@ -1653,6 +1654,7 @@ impl<K: Instruments> LowerEnv for SdkLowerEnv<K> {
         CatalogReader<CatalogService, K>,
         DescriptionReader<DescriptionService, K>,
         VocabularyReader<K>,
+        ryo_plan::factory::QuerySessions<K>,
         K,
     >;
     type Passes = PassesService<K>;

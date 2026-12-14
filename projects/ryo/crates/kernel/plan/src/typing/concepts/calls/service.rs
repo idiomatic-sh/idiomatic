@@ -1,5 +1,6 @@
 //! Call operator dispatch plus set operations, `antijoin`, `as-of`, `ordered-match`, and `join`.
 
+use super::interface::CallsServicePort;
 use crate::expansion::constants::{
     ARG_BOUND, ARG_LEFT, ARG_LEFT_ON, ARG_LEFT_ORDER, ARG_OUTPUT, ARG_RIGHT, ARG_RIGHT_ON,
     ARG_RIGHT_ORDER, BOUND_AFTER, BOUND_AT_OR_AFTER, BOUND_AT_OR_BEFORE, BOUND_BEFORE, OP_ANTIJOIN,
@@ -14,15 +15,10 @@ use crate::typing::concepts::checks::service::{
     arg_word, arg_words, bad_arg, bad_op_arg, check_span_only_key, find_arg, find_column,
     join_scopes, kinds_equal_compatible, scope_from_keys, value_word,
 };
-use crate::typing::concepts::graph::service::{
-    AxisTypes, type_edge_walk, type_ordered_dfs, type_worklist,
-};
-use crate::typing::concepts::grouping::service::type_group_or_order;
-use crate::typing::concepts::grouping::service::{
-    BoundsTypes, type_fits_rendered, type_render_syntax, type_span_between,
-};
-use crate::typing::concepts::patterns::service::{ReplaceTypes, type_source_matches};
-use crate::typing::concepts::reshape::service::ReshapeTypes;
+use crate::typing::concepts::graph::interface::GraphServicePort;
+use crate::typing::concepts::grouping::interface::GroupingServicePort;
+use crate::typing::concepts::patterns::interface::PatternsServicePort;
+use crate::typing::concepts::reshape::interface::ReshapeServicePort;
 use crate::typing::concepts::resolve::service::call_input;
 use crate::typing::constants::OP_SELECT;
 use crate::typing::errors::TypingError;
@@ -36,35 +32,58 @@ use ryo_ryoql::syntax::service::{argument_name_text, operation_name_text};
 use ryo_ryoql::{ArgumentValue, Call, StepName};
 use ryo_table::{CellKind, ColumnName};
 
-/// Dispatch typed operator calls to their specialized checks.
+/// Dispatch operator calls and report their output columns.
 #[derive(Debug)]
-pub(crate) struct CallTypes<'i, I> {
+pub(super) struct CallsService<'i, I, G, B, P, R> {
     /// Shared with the typing service.
     instruments: &'i I,
-    /// Check regex replacement typing and its appended text column.
-    replace: ReplaceTypes<'i, I>,
-    /// Validate tree axis arguments and derive the related node heading.
-    axis: AxisTypes<'i, I>,
-    /// Check both numeric columns produced by a span projection.
-    bounds: BoundsTypes<'i, I>,
+    /// Validate pattern matching and replacement calls.
+    patterns: P,
+    /// Validate tree axes and graph traversals.
+    graph: G,
+    /// Check grouping, ordering, rendering and span calls.
+    grouping: B,
     /// Derive column types and order for table reshaping operators.
-    reshape: ReshapeTypes<'i, I>,
+    reshape: R,
 }
 
-impl<'i, I: Instruments> CallTypes<'i, I> {
-    /// Bind type checking to the selected instruments.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
+impl<
+    'i,
+    I: Instruments,
+    G: GraphServicePort,
+    B: GroupingServicePort,
+    P: PatternsServicePort,
+    R: ReshapeServicePort,
+> CallsService<'i, I, G, B, P, R>
+{
+    /// Bind the query's recorder and direct dependencies.
+    pub(super) const fn new(
+        instruments: &'i I,
+        graph: G,
+        grouping: B,
+        patterns: P,
+        reshape: R,
+    ) -> Self {
         Self {
-            reshape: ReshapeTypes::new(instruments),
-            bounds: BoundsTypes::new(instruments),
-            axis: AxisTypes::new(instruments),
-            replace: ReplaceTypes::new(instruments),
             instruments,
+            patterns,
+            graph,
+            grouping,
+            reshape,
         }
     }
+}
 
+impl<
+    I: Instruments,
+    G: GraphServicePort,
+    B: GroupingServicePort,
+    P: PatternsServicePort,
+    R: ReshapeServicePort,
+> CallsServicePort for CallsService<'_, I, G, B, P, R>
+{
     /// Type an operator [`Call`] statement.
-    pub(crate) fn type_call(
+    fn type_call(
         &self,
         state: &TypingState<'_>,
         name: &StepName,
@@ -74,23 +93,28 @@ impl<'i, I: Instruments> CallTypes<'i, I> {
         self.instruments.measure(point, || {
             let op: &str = operation_name_text(&call.name).into();
             match op {
-                OP_RENDER_SYNTAX => type_render_syntax(state, name, call),
-                OP_FITS_RENDERED => type_fits_rendered(state, name, call),
-                OP_SPAN_BETWEEN => type_span_between(state, name, call),
-                OP_SPAN_BOUNDS => self.bounds.type_span_bounds(state, name, call),
-                OP_SOURCE_MATCHES => type_source_matches(state, name, call),
-                OP_REPLACE => self.replace.type_replace(state, name, call),
+                OP_RENDER_SYNTAX => self.grouping.type_render_syntax(state, name, call),
+                OP_FITS_RENDERED => self.grouping.type_fits_rendered(state, name, call),
+                OP_SPAN_BETWEEN => self.grouping.type_span_between(state, name, call),
+                OP_SPAN_BOUNDS => self.grouping.type_span_bounds(state, name, call),
+                OP_SOURCE_MATCHES => self.patterns.type_source_matches(state, name, call),
+                OP_REPLACE => self.patterns.type_replace(state, name, call),
                 OP_UNION | OP_INTERSECTION | OP_DIFFERENCE => type_set_op(state, name, call),
                 OP_ANTIJOIN => type_antijoin(state, name, call),
                 OP_AS_OF | OP_ORDERED_MATCH | OP_JOIN => {
                     type_ordered_or_join(state, name, OpName(op), call)
                 }
-                OP_AXIS => self.axis.type_axis(state, name, call),
-                OP_CLOSURE | OP_FOLLOW | OP_CYCLES => type_edge_walk(state, name, OpName(op), call),
-                OP_ORDERED_DFS => type_ordered_dfs(state, name, call),
-                OP_WORKLIST => type_worklist(state, name, call),
+                OP_AXIS => self.graph.type_axis(state, name, call),
+                OP_CLOSURE | OP_FOLLOW | OP_CYCLES => {
+                    self.graph.type_edge_walk(state, name, OpName(op), call)
+                }
+                OP_ORDERED_DFS => self.graph.type_ordered_dfs(state, name, call),
+                OP_WORKLIST => self.graph.type_worklist(state, name, call),
                 OP_GROUP_COUNT | OP_GROUP_DIGEST | OP_GROUP_MIN | OP_GROUP_MAX
-                | OP_GROUP_ORDINAL | OP_ORDER => type_group_or_order(state, name, OpName(op), call),
+                | OP_GROUP_ORDINAL | OP_ORDER => {
+                    self.grouping
+                        .type_group_or_order(state, name, OpName(op), call)
+                }
                 OP_PROJECT | OP_EXTEND | OP_ROWS | OP_RANK | OP_WORDS | OP_PREFIXES
                 | OP_CAPTURE | OP_SUBTREE_CLASS => {
                     self.reshape.type_reshape(state, name, OpName(op), call)

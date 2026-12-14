@@ -155,6 +155,7 @@ impl<I: Instruments> ReplayCase<I> for CheckTypingReplay {
             CatalogService,
             ryo_relations::DescriptionService,
             ryo_relations::TermsService,
+            ryo_plan::factory::QuerySessions<I>,
             I,
         >,
         Vec<CheckedQuery>,
@@ -178,10 +179,11 @@ impl<I: Instruments> ReplayCase<I> for CheckTypingReplay {
                 "typing corpus and control count differ from reference",
             ));
         }
-        let service = ryo_plan::TypingService::new(
+        let service = ryo_plan::factory::new(
             CatalogService,
             ryo_relations::DescriptionService,
             ryo_relations::TermsService,
+            ryo_plan::factory::QuerySessions(kit.clone()),
             kit,
         );
         Ok(Preparation {
@@ -223,6 +225,7 @@ pub(crate) struct TypedControl {
         CatalogService,
         ryo_relations::DescriptionService,
         ryo_relations::TermsService,
+        ryo_plan::factory::QuerySessions<ryo_replay::ComponentKit>,
         ryo_replay::ComponentKit,
     >,
     /// Front-checked outside measurement.
@@ -248,10 +251,11 @@ fn prepare_typed(
     })?;
     Ok(Preparation {
         prepared: TypedControl {
-            service: ryo_plan::TypingService::new(
+            service: ryo_plan::factory::new(
                 CatalogService,
                 ryo_relations::DescriptionService,
                 ryo_relations::TermsService,
+                ryo_plan::factory::QuerySessions(kit.clone()),
                 kit,
             ),
             query,

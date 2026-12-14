@@ -72,7 +72,13 @@ impl ryo_plan::lower::service::LowerEnv for TestEnv {
         Off,
     >;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Typing = ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, Off>;
+    type Typing = ryo_plan::TypingService<
+        CatalogService,
+        DescriptionService,
+        TermsService,
+        ryo_plan::factory::QuerySessions<Off>,
+        Off,
+    >;
     type Passes = ryo_plan::passes::service::PassesService<Off>;
     type Partition = ryo_plan::partition::service::PartitionService<Off>;
     type Instruments = Off;
@@ -313,10 +319,11 @@ impl Lower for MockLower {
                 CompareService::new(ryo_operators::FunctionItems::all(), Off),
                 Off,
             ),
-            typing: ryo_plan::TypingService::new(
+            typing: ryo_plan::factory::new(
                 CatalogService,
                 DescriptionService,
                 TermsService,
+                ryo_plan::factory::QuerySessions(Off),
                 Off,
             ),
             passes: ryo_plan::passes::service::PassesService::new(Off),

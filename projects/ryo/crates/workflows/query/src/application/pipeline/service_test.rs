@@ -571,8 +571,13 @@ impl LowerEnv for MatrixLowerEnv {
         Recorder,
     >;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Recorder>, Recorder>;
-    type Typing =
-        ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, Recorder>;
+    type Typing = ryo_plan::TypingService<
+        CatalogService,
+        DescriptionService,
+        TermsService,
+        ryo_plan::factory::QuerySessions<Recorder>,
+        Recorder,
+    >;
     type Passes = PassesService<Recorder>;
     type Partition = PartitionService<Recorder>;
     type Instruments = Recorder;
@@ -709,10 +714,11 @@ impl LoadPort for MatrixLoad {
                 CompareService::new(ryo_operators::FunctionItems::all(), rec.clone()),
                 rec.clone(),
             ),
-            typing: ryo_plan::TypingService::new(
+            typing: ryo_plan::factory::new(
                 CatalogService,
                 DescriptionService,
                 TermsService,
+                ryo_plan::factory::QuerySessions(rec.clone()),
                 rec.clone(),
             ),
             passes: PassesService::new(rec.clone()),

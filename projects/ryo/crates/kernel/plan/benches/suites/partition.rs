@@ -53,7 +53,13 @@ impl LowerEnv for UnpackEnv {
     type Operators = OperatorCatalogService<Off>;
     type Expand = <crate::fixtures::Environment<Off> as LowerEnv>::Expand;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Typing = ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, Off>;
+    type Typing = ryo_plan::TypingService<
+        CatalogService,
+        DescriptionService,
+        TermsService,
+        ryo_plan::factory::QuerySessions<Off>,
+        Off,
+    >;
     type Passes = PassesService<Off>;
     type Partition = ReplayPartition;
     type Instruments = Off;
@@ -68,7 +74,13 @@ fn unpack_partitions(inputs: &CorpusInputs, results: Vec<PartitionedRule>) -> Pl
         operators: operators.clone(),
         expand: crate::fixtures::build_expansion(CatalogService, operators, Off),
         kind_check: ryo_plan::KindCheckService::new(CatalogService, compare, Off),
-        typing: ryo_plan::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
+        typing: ryo_plan::factory::new(
+            CatalogService,
+            DescriptionService,
+            TermsService,
+            ryo_plan::factory::QuerySessions(Off),
+            Off,
+        ),
         passes: PassesService::new(Off),
         partition: ReplayPartition {
             queue: Mutex::new(results.into()),

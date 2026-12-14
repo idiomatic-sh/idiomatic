@@ -1,15 +1,15 @@
 //! Unit tests for grouping, ordering, semantic rendering, and span projection typing.
 
+use super::interface::GroupingServicePort as _;
 use crate::cases::{check_query, typing_state};
-use crate::typing::concepts::grouping::service::{BoundsTypes, type_group_or_order};
-use crate::typing::concepts::select::service::SelectTypes;
+use crate::typing::concepts::select::interface::SelectServicePort as _;
 use crate::typing::types::OpName;
 use ryo_ryoql::Expression;
 
 #[test]
 fn typing_operators_validates_group_count_and_span_bounds() {
     let log = crate::cases::TestEventLog::default();
-    let owner = BoundsTypes::new(&log);
+    let owner = super::factory::new(&log);
     let point = "ryo_plan::typing::concepts::grouping::service::type_span_bounds";
     let checked = check_query(
         "let n = select id, file, span from \"syntax-tree\";\n\
@@ -21,7 +21,7 @@ fn typing_operators_validates_group_count_and_span_bounds() {
     let Expression::Select(select) = &checked.linked.steps[0].expression else {
         panic!("expected select");
     };
-    let first = SelectTypes::new(&instrumentation::Off)
+    let first = crate::factory::select(&instrumentation::Off)
         .type_select(&state, &checked.linked.steps[0].name, select)
         .expect("select");
     state.steps.push(first);
@@ -45,13 +45,14 @@ fn typing_operators_validates_group_count_and_span_bounds() {
     let Expression::Call(group_call) = &checked.linked.steps[2].expression else {
         panic!("expected group-count");
     };
-    let third = type_group_or_order(
-        &state,
-        &checked.linked.steps[2].name,
-        OpName("group-count"),
-        group_call,
-    )
-    .expect("group-count");
+    let third = owner
+        .type_group_or_order(
+            &state,
+            &checked.linked.steps[2].name,
+            OpName("group-count"),
+            group_call,
+        )
+        .expect("group-count");
     let names: Vec<&str> = third.fields.iter().map(|col| col.name.as_ref()).collect();
     assert_eq!(names, vec!["file", "cnt"]);
     assert_eq!(crate::cases::count_enters(&log.events(), point), 1);

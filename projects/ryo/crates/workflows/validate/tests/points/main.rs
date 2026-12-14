@@ -161,8 +161,13 @@ impl LowerEnv for PointLowerEnv {
         InnerOff,
     >;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<InnerOff>, InnerOff>;
-    type Typing =
-        ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, InnerOff>;
+    type Typing = ryo_plan::TypingService<
+        CatalogService,
+        DescriptionService,
+        TermsService,
+        ryo_plan::factory::QuerySessions<InnerOff>,
+        InnerOff,
+    >;
     type Passes = PassesService<InnerOff>;
     type Partition = PartitionService<InnerOff>;
     type Instruments = InnerOff;
@@ -356,10 +361,11 @@ fn point_lower() -> LowerService<PointLowerEnv> {
             CompareService::new(ryo_operators::FunctionItems::all(), InnerOff),
             InnerOff,
         ),
-        typing: ryo_plan::TypingService::new(
+        typing: ryo_plan::factory::new(
             CatalogService,
             DescriptionService,
             TermsService,
+            ryo_plan::factory::QuerySessions(InnerOff),
             InnerOff,
         ),
         passes: PassesService::new(InnerOff),

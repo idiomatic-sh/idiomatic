@@ -235,17 +235,24 @@ pub(crate) struct ClosedWordSet {
 }
 
 /// Mutable state for typing one [`CheckedQuery`].
-pub(crate) struct TypingState<'a> {
+#[derive(Debug)]
+pub struct TypingState<'a> {
     /// Checked query being typed.
-    pub query: &'a CheckedQuery,
+    pub(crate) query: &'a CheckedQuery,
     /// Pre-resolved catalog relations referenced by `query`.
-    pub catalog_steps: HashMap<RelationName, TypedStep>,
+    pub(crate) catalog_steps: HashMap<RelationName, TypedStep>,
     /// Pre-resolved closed vocabulary sets referenced by `catalog_steps`.
-    pub closed_words: HashMap<WordBlock, ClosedWordSet>,
+    pub(crate) closed_words: HashMap<WordBlock, ClosedWordSet>,
     /// Typed steps pushed so far (hosted declarations first, then query steps).
-    pub steps: Vec<TypedStep>,
+    pub(crate) steps: Vec<TypedStep>,
     /// Historical typed step counter (hosted + statements).
-    pub step_count: TypedStepCount,
+    pub(crate) step_count: TypedStepCount,
     /// Current statement span.
-    pub span: QuerySpan,
+    pub(crate) span: QuerySpan,
+}
+
+impl AsRef<CheckedQuery> for TypingState<'_> {
+    fn as_ref(&self) -> &CheckedQuery {
+        self.query
+    }
 }

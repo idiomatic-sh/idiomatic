@@ -149,3 +149,79 @@ fn assert_recorded_plan_events(events: &[Event]) {
         .collect();
     assert_eq!(judge_outcomes, vec!["accepted", "refused"]);
 }
+
+#[test]
+fn caller_selects_the_statement_session_and_its_recorder() {
+    use ryo_plan::factory::{QuerySessions, new};
+    use ryo_plan::typing::interface::{StatementTypingServicePort, TypingSessionsServicePort};
+    use ryo_plan::typing::types::TypingState;
+    use ryo_plan::{LocatedFault, TypedQuery, Typing as _, TypingError};
+    use ryo_relations::{CatalogService, DescriptionService, TermsService};
+    use ryo_ryoql::Attribution;
+
+    struct RefuseOutput;
+    struct RefusingSessions;
+
+    impl TypingSessionsServicePort for RefusingSessions {
+        fn session(&self) -> impl StatementTypingServicePort {
+            RefuseOutput
+        }
+    }
+
+    impl StatementTypingServicePort for RefuseOutput {
+        fn run_typing(&self, state: &mut TypingState<'_>) -> Result<TypedQuery, Box<LocatedFault>> {
+            Err(Box::new(LocatedFault {
+                origin: Attribution::Unlocated,
+                error: TypingError::KindMismatch {
+                    span: state.as_ref().linked.emit.span,
+                },
+            }))
+        }
+    }
+
+    let query = check_query(
+        "let n = select id, file, span from \"syntax-tree\";\nemit n subject file key(span);",
+    );
+    let outer = EventLog::default();
+    let inner = EventLog::default();
+    let standard = new(
+        CatalogService,
+        DescriptionService,
+        TermsService,
+        QuerySessions(inner.clone()),
+        outer.clone(),
+    );
+    let alternate = new(
+        CatalogService,
+        DescriptionService,
+        TermsService,
+        RefusingSessions,
+        outer.clone(),
+    );
+    let typed = standard.check(&query).expect("standard statement checker");
+    let headings: Vec<&str> = typed.headings.iter().map(AsRef::as_ref).collect();
+    assert_eq!(headings, ["id", "file", "span"]);
+    assert_eq!(u64::from(typed.steps), 1);
+    let events = inner.events();
+    assert!(events.contains(&Event::Enter(String::from(
+        "ryo_plan::typing::concepts::checks::service::output_headings"
+    ))));
+    let fault = alternate
+        .check(&query)
+        .expect_err("replacement checker rejects the same query");
+    assert_eq!(
+        fault.error,
+        TypingError::KindMismatch {
+            span: query.linked.emit.span
+        }
+    );
+    assert_eq!(inner.events(), events);
+    assert_eq!(
+        outer
+            .events()
+            .iter()
+            .filter(|event| matches!(event,Event::Enter(name) if name=="plan.typing"))
+            .count(),
+        2
+    );
+}

@@ -325,10 +325,11 @@ fn real_lower_for_test() -> ryo_plan::LowerService<TestEnv> {
             ryo_operators::CompareService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),
-        typing: ryo_plan::TypingService::new(
+        typing: ryo_plan::factory::new(
             CatalogService,
             ryo_relations::DescriptionService,
             ryo_relations::TermsService,
+            ryo_plan::factory::QuerySessions(Off),
             Off,
         ),
         passes: ryo_plan::passes::service::PassesService::new(Off),

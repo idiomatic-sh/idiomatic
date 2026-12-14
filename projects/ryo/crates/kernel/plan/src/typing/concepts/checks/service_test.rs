@@ -1,5 +1,6 @@
 //! Unit tests for typing argument lookup, column checks, and scope helpers.
 
+use super::interface::ChecksServicePort as _;
 use crate::typing::concepts::checks::service::{
     ensure_new_column, find_column, has_file_or_node, open_col,
 };
@@ -31,10 +32,9 @@ fn typing_arguments_checks_columns_and_duplicates() {
 
 #[test]
 fn output_checks_preserve_field_order_and_require_subject_and_every_key() {
-    use crate::typing::concepts::checks::service::OutputChecks;
     use ryo_table::ColumnName;
     let log = crate::cases::TestEventLog::default();
-    let owner = OutputChecks::new(&log);
+    let owner = super::factory::new(&log);
     let point = "ryo_plan::typing::concepts::checks::service::output_headings";
     let fields = [
         open_col(ArgWord(String::from("id")), CellKind::Node),

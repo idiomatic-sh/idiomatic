@@ -53,7 +53,13 @@ where
         I,
     >;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, I>;
-    type Typing = ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, I>;
+    type Typing = ryo_plan::TypingService<
+        CatalogService,
+        DescriptionService,
+        TermsService,
+        ryo_plan::factory::QuerySessions<I>,
+        I,
+    >;
     type Passes = PassesService<Off>;
     type Partition = PartitionService<Off>;
     type Instruments = I;
@@ -97,10 +103,11 @@ where
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
             instruments.clone(),
         ),
-        typing: ryo_plan::TypingService::new(
+        typing: ryo_plan::factory::new(
             CatalogService,
             DescriptionService,
             TermsService,
+            ryo_plan::factory::QuerySessions(instruments.clone()),
             instruments.clone(),
         ),
         passes: PassesService::new(Off),

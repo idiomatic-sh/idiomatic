@@ -134,7 +134,13 @@ impl LowerEnv for RealTestEnv {
         Off,
     >;
     type KindCheck = KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Typing = TypingService<CatalogService, DescriptionService, TermsService, Off>;
+    type Typing = TypingService<
+        CatalogService,
+        DescriptionService,
+        TermsService,
+        ryo_plan::factory::QuerySessions<Off>,
+        Off,
+    >;
     type Passes = PassesService<Off>;
     type Partition = PartitionService<Off>;
     type Instruments = Off;
@@ -192,7 +198,13 @@ impl CountingRealLoad {
                 ExpansionService::new(CatalogService, operators, arguments, calls, Off)
             },
             kind_check: KindCheckService::new(CatalogService, compare.clone(), Off),
-            typing: TypingService::new(CatalogService, DescriptionService, TermsService, Off),
+            typing: ryo_plan::factory::new(
+                CatalogService,
+                DescriptionService,
+                TermsService,
+                ryo_plan::factory::QuerySessions(Off),
+                Off,
+            ),
             passes: PassesService::new(Off),
             partition: PartitionService::new(Off),
             instruments: Off,

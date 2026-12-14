@@ -1,13 +1,13 @@
 //! Typing for `select`, two-source `join`, and fragment relation contracts.
 
+use super::interface::SelectServicePort;
 use crate::lower::types::WrittenText;
 use crate::typing::concepts::checks::service::{
     alias_text, kinds_equal_compatible, resolve_col_ref,
 };
-use crate::typing::concepts::conditions::service::{ConditionTypes, type_applied, type_operand};
-use crate::typing::concepts::resolve::service::{
-    SourceTypes, find_step, resolve_relation_step, step_identity,
-};
+use crate::typing::concepts::conditions::interface::ConditionsServicePort;
+use crate::typing::concepts::resolve::interface::ResolveServicePort;
+use crate::typing::concepts::resolve::service::{find_step, resolve_relation_step, step_identity};
 use crate::typing::constants::{
     MSG_RETURNED_STEP_MISSING, TYPE_FILE, TYPE_FLAG, TYPE_INTEGER, TYPE_NODE, TYPE_NUMBER,
     TYPE_SPAN, TYPE_SYMBOL, TYPE_TEXT,
@@ -28,29 +28,133 @@ use ryo_ryoql::{
 };
 use ryo_table::{CellKind, ColumnName};
 
-/// Resolve select inputs, filter validity and projected column types.
+/// Validate selects and the schemas at fragment boundaries.
 #[derive(Debug)]
-pub(crate) struct SelectTypes<'i, I> {
+pub(super) struct SelectService<'i, I, S, C> {
     /// Shared with the typing service.
     instruments: &'i I,
     /// Resolve a select source to its complete typed schema.
-    sources: SourceTypes<'i, I>,
+    sources: S,
     /// Check all filters of a select against its resolved inputs.
-    conditions: ConditionTypes<'i, I>,
+    conditions: C,
 }
 
-impl<'i, I: Instruments> SelectTypes<'i, I> {
-    /// Bind type checking to the selected instruments.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
+impl<'i, I: Instruments, S: ResolveServicePort, C: ConditionsServicePort>
+    SelectService<'i, I, S, C>
+{
+    /// Bind the query's recorder and direct dependencies.
+    pub(super) const fn new(instruments: &'i I, sources: S, conditions: C) -> Self {
         Self {
-            conditions: ConditionTypes::new(instruments),
-            sources: SourceTypes::new(instruments),
             instruments,
+            sources,
+            conditions,
         }
     }
 
+    /// Preserve native edges only for an unprojected single source.
+    fn type_single_source(
+        &self,
+        state: &TypingState<'_>,
+        name: &StepName,
+        select: &Select,
+        left: &TypedStep,
+    ) -> Result<TypedStep, TypingError> {
+        self.conditions
+            .check_conditions(state, &select.filters, &left.fields, &[], &[])?;
+        let fields = self.project_select(state, &select.columns, &left.fields, &[], &[])?;
+        let native_edges = if left.native_edges == NativeEdges::Native
+            && matches!(select.columns, Columns::Every)
+        {
+            NativeEdges::Native
+        } else {
+            NativeEdges::Other
+        };
+        Ok(TypedStep {
+            name: Some(name.clone()),
+            fields,
+            scope: left.scope,
+            native_edges,
+        })
+    }
+
+    /// Type projected select items (including computed scalar functions).
+    fn project_select(
+        &self,
+        state: &TypingState<'_>,
+        columns: &Columns,
+        fields: &[ColumnDescription],
+        sides: &[SideColumn<'_>],
+        known_aliases: &[JoinSideAlias<'_>],
+    ) -> Result<Vec<ColumnDescription>, TypingError> {
+        match columns {
+            Columns::Every => Ok(fields.to_vec()),
+            Columns::Listed(listed) => {
+                let mut out = Vec::with_capacity(listed.len());
+                for item in listed {
+                    match &item.column {
+                        SelectedValue::Column(col_ref) => {
+                            let mut col =
+                                resolve_col_ref(state.span, col_ref, fields, sides, known_aliases)?
+                                    .clone();
+                            if let Renaming::Renamed(rename) = &item.rename {
+                                col.name = rename.clone();
+                            }
+                            out.push(col);
+                        }
+                        SelectedValue::Applied(applied) => {
+                            let _kind = self.conditions.type_applied(
+                                state,
+                                applied,
+                                fields,
+                                sides,
+                                known_aliases,
+                            )?;
+                            let col_name = match &item.rename {
+                                Renaming::Renamed(rename) => rename.clone(),
+                                Renaming::Unchanged => ColumnName::from(String::new()),
+                            };
+                            out.push(ColumnDescription {
+                                name: col_name,
+                                kind: CellKind::Symbol,
+                                words: Vocabulary::Open,
+                            });
+                        }
+                        SelectedValue::Constant(operand) => {
+                            let kind = match self.conditions.type_operand(
+                                state,
+                                operand,
+                                fields,
+                                sides,
+                                known_aliases,
+                            )? {
+                                OperandKind::Number
+                                | OperandKind::Parameter(ParameterType::Number) => CellKind::Number,
+                                OperandKind::Column(cell_kind) => cell_kind,
+                                OperandKind::Text | OperandKind::Parameter(_) => CellKind::Symbol,
+                            };
+                            let col_name = match &item.rename {
+                                Renaming::Renamed(rename) => rename.clone(),
+                                Renaming::Unchanged => ColumnName::from(String::new()),
+                            };
+                            out.push(ColumnDescription {
+                                name: col_name,
+                                kind,
+                                words: Vocabulary::Open,
+                            });
+                        }
+                    }
+                }
+                Ok(out)
+            }
+        }
+    }
+}
+
+impl<I: Instruments, S: ResolveServicePort, C: ConditionsServicePort> SelectServicePort
+    for SelectService<'_, I, S, C>
+{
     /// Type a `Select` expression (single source or 2-way `Join`).
-    pub(crate) fn type_select(
+    fn type_select(
         &self,
         state: &TypingState<'_>,
         name: &StepName,
@@ -60,29 +164,7 @@ impl<'i, I: Instruments> SelectTypes<'i, I> {
         self.instruments.measure(point, || {
             let left = self.sources.resolve_source(state, &select.from)?;
             match &select.join {
-                Joining::Alone => {
-                    self.conditions.check_conditions(
-                        state,
-                        &select.filters,
-                        &left.fields,
-                        &[],
-                        &[],
-                    )?;
-                    let fields = project_select(state, &select.columns, &left.fields, &[], &[])?;
-                    let native_edges = if left.native_edges == NativeEdges::Native
-                        && matches!(select.columns, Columns::Every)
-                    {
-                        NativeEdges::Native
-                    } else {
-                        NativeEdges::Other
-                    };
-                    Ok(TypedStep {
-                        name: Some(name.clone()),
-                        fields,
-                        scope: left.scope,
-                        native_edges,
-                    })
-                }
+                Joining::Alone => self.type_single_source(state, name, select, &left),
                 Joining::Joined(join) => {
                     let right = self.sources.resolve_source(state, &join.source)?;
                     let left_alias = alias_text(&select.from.alias);
@@ -137,8 +219,13 @@ impl<'i, I: Instruments> SelectTypes<'i, I> {
                         &sides,
                         &known_aliases,
                     )?;
-                    let fields =
-                        project_select(state, &select.columns, &combined, &sides, &known_aliases)?;
+                    let fields = self.project_select(
+                        state,
+                        &select.columns,
+                        &combined,
+                        &sides,
+                        &known_aliases,
+                    )?;
                     let scope = if left.scope == StepScope::PerFile
                         && right.scope == StepScope::PerFile
                         && (has_anchored_key || has_span_key)
@@ -157,79 +244,18 @@ impl<'i, I: Instruments> SelectTypes<'i, I> {
             }
         })
     }
-}
 
-/// Type projected select items (including computed scalar functions).
-fn project_select(
-    state: &TypingState<'_>,
-    columns: &Columns,
-    fields: &[ColumnDescription],
-    sides: &[SideColumn<'_>],
-    known_aliases: &[JoinSideAlias<'_>],
-) -> Result<Vec<ColumnDescription>, TypingError> {
-    match columns {
-        Columns::Every => Ok(fields.to_vec()),
-        Columns::Listed(listed) => {
-            let mut out = Vec::with_capacity(listed.len());
-            for item in listed {
-                match &item.column {
-                    SelectedValue::Column(col_ref) => {
-                        let mut col =
-                            resolve_col_ref(state.span, col_ref, fields, sides, known_aliases)?
-                                .clone();
-                        if let Renaming::Renamed(rename) = &item.rename {
-                            col.name = rename.clone();
-                        }
-                        out.push(col);
-                    }
-                    SelectedValue::Applied(applied) => {
-                        let _kind = type_applied(state, applied, fields, sides, known_aliases)?;
-                        let col_name = match &item.rename {
-                            Renaming::Renamed(rename) => rename.clone(),
-                            Renaming::Unchanged => ColumnName::from(String::new()),
-                        };
-                        out.push(ColumnDescription {
-                            name: col_name,
-                            kind: CellKind::Symbol,
-                            words: Vocabulary::Open,
-                        });
-                    }
-                    SelectedValue::Constant(operand) => {
-                        let kind =
-                            match type_operand(state, operand, fields, sides, known_aliases)? {
-                                OperandKind::Number
-                                | OperandKind::Parameter(ParameterType::Number) => CellKind::Number,
-                                OperandKind::Column(cell_kind) => cell_kind,
-                                OperandKind::Text | OperandKind::Parameter(_) => CellKind::Symbol,
-                            };
-                        let col_name = match &item.rename {
-                            Renaming::Renamed(rename) => rename.clone(),
-                            Renaming::Unchanged => ColumnName::from(String::new()),
-                        };
-                        out.push(ColumnDescription {
-                            name: col_name,
-                            kind,
-                            words: Vocabulary::Open,
-                        });
-                    }
-                }
-            }
-            Ok(out)
-        }
-    }
-}
-
-/// Check fragment input contracts before a fragment's first expanded step.
-pub(crate) fn check_fragment_inputs(
-    state: &TypingState<'_>,
-    contract: &FragmentContract,
-) -> Result<(), TypingError> {
-    for input in &contract.inputs {
-        let mut origin = contract.origin.clone();
-        origin.span = input.span;
-        let input_name: &str = written_name_text(&input.name).into();
-        let source_step =
-            match &input.value {
+    /// Check fragment input contracts before a fragment's first expanded step.
+    fn check_fragment_inputs(
+        &self,
+        state: &TypingState<'_>,
+        contract: &FragmentContract,
+    ) -> Result<(), TypingError> {
+        for input in &contract.inputs {
+            let mut origin = contract.origin.clone();
+            origin.span = input.span;
+            let input_name: &str = written_name_text(&input.name).into();
+            let source_step = match &input.value {
                 ArgumentValue::Text(rel) => {
                     let rel_name: &str = written_literal_text(rel).into();
                     resolve_relation_step(state, RelationLookupKey(rel_name), input.span).map_err(
@@ -265,28 +291,30 @@ pub(crate) fn check_fragment_inputs(
                     });
                 }
             };
-        check_relation_signature(&source_step.fields, &input.relation, origin)?;
+            check_relation_signature(&source_step.fields, &input.relation, origin)?;
+        }
+        Ok(())
     }
-    Ok(())
-}
 
-/// Check fragment output contract after the fragment's result step.
-pub(crate) fn check_fragment_output(
-    state: &TypingState<'_>,
-    contract: &FragmentContract,
-) -> Result<(), TypingError> {
-    let fields = state
-        .steps
-        .iter()
-        .find_map(|step| {
-            let name = step.name.as_ref()?;
-            (step_identity(name) == Some(contract.result)).then_some(step.fields.as_slice())
-        })
-        .ok_or_else(|| TypingError::FragmentContract {
-            message: WrittenText::from(MSG_RETURNED_STEP_MISSING.to_owned()),
-            origin: Box::new(contract.origin.clone()),
-        })?;
-    check_relation_signature(fields, &contract.output, contract.origin.clone())
+    /// Check fragment output contract after the fragment's result step.
+    fn check_fragment_output(
+        &self,
+        state: &TypingState<'_>,
+        contract: &FragmentContract,
+    ) -> Result<(), TypingError> {
+        let fields = state
+            .steps
+            .iter()
+            .find_map(|step| {
+                let name = step.name.as_ref()?;
+                (step_identity(name) == Some(contract.result)).then_some(step.fields.as_slice())
+            })
+            .ok_or_else(|| TypingError::FragmentContract {
+                message: WrittenText::from(MSG_RETURNED_STEP_MISSING.to_owned()),
+                origin: Box::new(contract.origin.clone()),
+            })?;
+        check_relation_signature(fields, &contract.output, contract.origin.clone())
+    }
 }
 
 /// Check a relation signature against actual typed columns.

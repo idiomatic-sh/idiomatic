@@ -1,14 +1,14 @@
 //! Unit tests for regex-backed `source-matches` and `replace` typing.
 
+use super::interface::PatternsServicePort as _;
 use crate::cases::{check_query, typing_state};
-use crate::typing::concepts::patterns::service::ReplaceTypes;
-use crate::typing::concepts::select::service::SelectTypes;
+use crate::typing::concepts::select::interface::SelectServicePort as _;
 use ryo_ryoql::Expression;
 
 #[test]
 fn type_replace_accepts_valid_regex_and_refuses_invalid_regex() {
     let log = crate::cases::TestEventLog::default();
-    let owner = ReplaceTypes::new(&log);
+    let owner = super::factory::new(&log);
     let point = "ryo_plan::typing::concepts::patterns::service::type_replace";
     let ok = check_query(
         "let n = select id, text, file, span from \"syntax-tree\";\n\
@@ -19,7 +19,7 @@ fn type_replace_accepts_valid_regex_and_refuses_invalid_regex() {
     let Expression::Select(select) = &ok.linked.steps[0].expression else {
         panic!("expected select");
     };
-    let first = SelectTypes::new(&instrumentation::Off)
+    let first = crate::factory::select(&instrumentation::Off)
         .type_select(&ok_state, &ok.linked.steps[0].name, select)
         .expect("select");
     ok_state.steps.push(first);
@@ -39,7 +39,7 @@ fn type_replace_accepts_valid_regex_and_refuses_invalid_regex() {
     let Expression::Select(bad_select) = &bad.linked.steps[0].expression else {
         panic!("expected select");
     };
-    let bad_first = SelectTypes::new(&instrumentation::Off)
+    let bad_first = crate::factory::select(&instrumentation::Off)
         .type_select(&bad_state, &bad.linked.steps[0].name, bad_select)
         .expect("select");
     bad_state.steps.push(bad_first);

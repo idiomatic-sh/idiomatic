@@ -71,7 +71,13 @@ impl LowerEnv for BenchLowerEnv {
         Off,
     >;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Typing = ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, Off>;
+    type Typing = ryo_plan::TypingService<
+        CatalogService,
+        DescriptionService,
+        TermsService,
+        ryo_plan::factory::QuerySessions<Off>,
+        Off,
+    >;
     type Passes = PassesService<Off>;
     type Partition = PartitionService<Off>;
     type Instruments = Off;
@@ -112,7 +118,13 @@ pub(crate) fn build_lower() -> LowerService<BenchLowerEnv> {
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),
-        typing: ryo_plan::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
+        typing: ryo_plan::factory::new(
+            CatalogService,
+            DescriptionService,
+            TermsService,
+            ryo_plan::factory::QuerySessions(Off),
+            Off,
+        ),
         passes: PassesService::new(Off),
         partition: PartitionService::new(Off),
         instruments: Off,

@@ -158,10 +158,11 @@ where
             CompareService::new(ryo_operators::FunctionItems::all(), kit.clone()),
             kit.clone(),
         ),
-        typing: ryo_plan::TypingService::new(
+        typing: ryo_plan::factory::new(
             CatalogReader::new(CatalogService, kit.clone()),
             DescriptionReader::new(DescriptionService, kit.clone()),
             VocabularyReader::new(kit.clone()),
+            ryo_plan::factory::QuerySessions(kit.clone()),
             kit.clone(),
         ),
         passes: PassesService::new(kit.clone()),
@@ -225,6 +226,7 @@ impl<K: Instruments> LowerEnv for SdkLowerEnv<K> {
         CatalogReader<CatalogService, K>,
         DescriptionReader<DescriptionService, K>,
         VocabularyReader<K>,
+        ryo_plan::factory::QuerySessions<K>,
         K,
     >;
     type Passes = PassesService<K>;

@@ -1,5 +1,6 @@
 //! Typing for table reshaping operators: `project`, `extend`, `rows`, `rank`, `words`, `prefixes`, `capture`, `subtree-class`.
 
+use super::interface::ReshapeServicePort;
 use crate::expansion::constants::{
     ARG_CAPTURES, ARG_COLUMN, ARG_COLUMNS, ARG_FROM, ARG_LABELS, ARG_LEAVES, ARG_OUTPUT, ARG_PATH,
     ARG_PATTERN, ARG_RELATION, ARG_SETS, ARG_TEXT, ARG_VALUES, ARG_WORD, OP_CAPTURE, OP_EXTEND,
@@ -21,21 +22,23 @@ use ryo_ryoql::syntax::service::{argument_name_text, written_parameter_text};
 use ryo_ryoql::{ArgumentValue, Call, ParameterType, StepName};
 use ryo_table::{CellKind, Count};
 
-/// Derive column types and order for table reshaping operators.
+/// Derive the output schema for a table reshaping call.
 #[derive(Debug)]
-pub(crate) struct ReshapeTypes<'i, I> {
+pub(super) struct ReshapeService<'i, I> {
     /// Shared with the typing service.
     instruments: &'i I,
 }
 
-impl<'i, I: Instruments> ReshapeTypes<'i, I> {
-    /// Bind type checking to the selected instruments.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
+impl<'i, I: Instruments> ReshapeService<'i, I> {
+    /// Bind the query's recorder and direct dependencies.
+    pub(super) const fn new(instruments: &'i I) -> Self {
         Self { instruments }
     }
+}
 
+impl<I: Instruments> ReshapeServicePort for ReshapeService<'_, I> {
     /// Type `project`, `extend`, `rows`, `rank`, `words`, `prefixes`, `capture`, `subtree-class`.
-    pub(crate) fn type_reshape(
+    fn type_reshape(
         &self,
         state: &TypingState<'_>,
         name: &StepName,

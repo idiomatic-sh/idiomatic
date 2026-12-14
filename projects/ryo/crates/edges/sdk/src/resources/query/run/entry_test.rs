@@ -930,10 +930,11 @@ fn check_headings_spec_parity() -> RunVerdict {
                 CompareService::new(ryo_operators::FunctionItems::all(), kit),
                 kit,
             ),
-            typing: ryo_plan::TypingService::new(
+            typing: ryo_plan::factory::new(
                 CatalogReader::new(CatalogService, kit),
                 DescriptionReader::new(DescriptionService, kit),
                 ryo_relations::terms::service::VocabularyReader::new(kit),
+                ryo_plan::factory::QuerySessions(kit),
                 kit,
             ),
             passes: PassesService::new(kit),

@@ -122,8 +122,13 @@ impl LowerEnv for AllocLowerEnv {
         AllocOff,
     >;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<AllocOff>, AllocOff>;
-    type Typing =
-        ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, AllocOff>;
+    type Typing = ryo_plan::TypingService<
+        CatalogService,
+        DescriptionService,
+        TermsService,
+        ryo_plan::factory::QuerySessions<AllocOff>,
+        AllocOff,
+    >;
     type Passes = PassesService<AllocOff>;
     type Partition = PartitionService<AllocOff>;
     type Instruments = AllocOff;
@@ -274,10 +279,11 @@ fn build_alloc_lower() -> LowerService<AllocLowerEnv> {
             CompareService::new(ryo_operators::FunctionItems::all(), AllocOff),
             AllocOff,
         ),
-        typing: ryo_plan::TypingService::new(
+        typing: ryo_plan::factory::new(
             CatalogService,
             DescriptionService,
             TermsService,
+            ryo_plan::factory::QuerySessions(AllocOff),
             AllocOff,
         ),
         passes: PassesService::new(AllocOff),

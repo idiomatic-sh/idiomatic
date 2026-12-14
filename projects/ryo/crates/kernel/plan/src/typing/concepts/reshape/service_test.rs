@@ -1,15 +1,15 @@
 //! Unit tests for table reshaping operator typing (`project`, `extend`, `rows`, `capture`).
 
+use super::interface::ReshapeServicePort as _;
 use crate::cases::{check_query, typing_state};
-use crate::typing::concepts::reshape::service::ReshapeTypes;
-use crate::typing::concepts::select::service::SelectTypes;
+use crate::typing::concepts::select::interface::SelectServicePort as _;
 use crate::typing::types::OpName;
 use ryo_ryoql::Expression;
 
 #[test]
 fn type_reshape_validates_extend_and_project_columns() {
     let log = crate::cases::TestEventLog::default();
-    let owner = ReshapeTypes::new(&log);
+    let owner = super::factory::new(&log);
     let point = "ryo_plan::typing::concepts::reshape::service::type_reshape";
     let checked = check_query(
         "let n = select id, file, span from \"syntax-tree\";\n\
@@ -21,7 +21,7 @@ fn type_reshape_validates_extend_and_project_columns() {
     let Expression::Select(select) = &checked.linked.steps[0].expression else {
         panic!("expected select");
     };
-    let first = SelectTypes::new(&instrumentation::Off)
+    let first = crate::factory::select(&instrumentation::Off)
         .type_select(&state, &checked.linked.steps[0].name, select)
         .expect("select");
     state.steps.push(first);

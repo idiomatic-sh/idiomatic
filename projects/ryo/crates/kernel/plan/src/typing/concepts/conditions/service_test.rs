@@ -1,8 +1,8 @@
 //! Unit tests for filter conditions, scalar operand typing, and vocabulary checks.
 
+use super::interface::ConditionsServicePort as _;
 use crate::cases::{check_query, typing_state};
 use crate::typing::concepts::checks::service::open_col;
-use crate::typing::concepts::conditions::service::ConditionTypes;
 use crate::typing::types::ArgWord;
 use ryo_ryoql::Expression;
 use ryo_table::CellKind;
@@ -10,7 +10,7 @@ use ryo_table::CellKind;
 #[test]
 fn check_conditions_accepts_text_equality_and_refuses_kind_mismatch() {
     let log = crate::cases::TestEventLog::default();
-    let owner = ConditionTypes::new(&log);
+    let owner = super::factory::new(&log);
     let point = "ryo_plan::typing::concepts::conditions::service::check_conditions";
     let fields = vec![open_col(ArgWord(String::from("kind")), CellKind::Symbol)];
     let ok = check_query(

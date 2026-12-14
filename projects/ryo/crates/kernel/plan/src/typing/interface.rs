@@ -13,3 +13,22 @@ pub trait Typing: Send + Sync {
     /// fails typed validation.
     fn check(&self, query: &CheckedQuery) -> Result<TypedQuery, Box<LocatedFault>>;
 }
+
+/// Bind a fresh statement checker for a single query.
+pub trait TypingSessionsServicePort: Send + Sync {
+    /// Share the caller's instrumentation across all checks in the session.
+    fn session(&self) -> impl StatementTypingServicePort;
+}
+
+/// Check the program in declaration order against prepared catalog and vocabulary data.
+pub trait StatementTypingServicePort {
+    /// Extend the state with every valid step and validate the output headings.
+    ///
+    /// # Errors
+    ///
+    /// Return the first invalid statement or output with its source location.
+    fn run_typing(
+        &self,
+        state: &mut crate::typing::types::TypingState<'_>,
+    ) -> Result<TypedQuery, Box<LocatedFault>>;
+}

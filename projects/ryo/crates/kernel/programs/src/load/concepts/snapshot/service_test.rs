@@ -18,8 +18,7 @@ use ryo_operators::{
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{
-    BindingNumber, BindingSlice, KindCheckService, LowerParts, LowerService, RuleRole,
-    TypingService, WorkerRule,
+    BindingNumber, BindingSlice, KindCheckService, LowerParts, LowerService, RuleRole, WorkerRule,
 };
 use ryo_relations::{CatalogService, DescriptionService, TermsService};
 use ryo_ryoql::syntax::service::query_module_catalog_try_new;
@@ -63,7 +62,13 @@ fn real_services() -> (LoadService<RealLoadEnv>, BindService<RealBindEnv>) {
         operators: operators.clone(),
         expand: crate::cases::expansion(operators.clone(), Off),
         kind_check: KindCheckService::new(CatalogService, compare.clone(), Off),
-        typing: TypingService::new(CatalogService, DescriptionService, TermsService, Off),
+        typing: ryo_plan::factory::new(
+            CatalogService,
+            DescriptionService,
+            TermsService,
+            ryo_plan::factory::QuerySessions(Off),
+            Off,
+        ),
         passes: PassesService::new(Off),
         partition: PartitionService::new(Off),
         instruments: Off,
@@ -73,7 +78,13 @@ fn real_services() -> (LoadService<RealLoadEnv>, BindService<RealBindEnv>) {
         operators: operators.clone(),
         expand: crate::cases::expansion(operators, Off),
         kind_check: KindCheckService::new(CatalogService, compare.clone(), Off),
-        typing: TypingService::new(CatalogService, DescriptionService, TermsService, Off),
+        typing: ryo_plan::factory::new(
+            CatalogService,
+            DescriptionService,
+            TermsService,
+            ryo_plan::factory::QuerySessions(Off),
+            Off,
+        ),
         passes: PassesService::new(Off),
         partition: PartitionService::new(Off),
         instruments: Off,

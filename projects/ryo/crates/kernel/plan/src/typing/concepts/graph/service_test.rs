@@ -1,14 +1,14 @@
 //! Unit tests for graph and tree axis operator typing.
 
+use super::interface::GraphServicePort as _;
 use crate::cases::{check_query, typing_state};
-use crate::typing::concepts::graph::service::AxisTypes;
-use crate::typing::concepts::select::service::SelectTypes;
+use crate::typing::concepts::select::interface::SelectServicePort as _;
 use ryo_ryoql::Expression;
 
 #[test]
 fn type_axis_produces_related_column_for_ancestor_axis() {
     let log = crate::cases::TestEventLog::default();
-    let owner = AxisTypes::new(&log);
+    let owner = super::factory::new(&log);
     let point = "ryo_plan::typing::concepts::graph::service::type_axis";
     let checked = check_query(
         "let nodes = select id, file, span from \"syntax-tree\";\n\
@@ -21,7 +21,7 @@ fn type_axis_produces_related_column_for_ancestor_axis() {
         let Expression::Select(select) = &step.expression else {
             panic!("expected select");
         };
-        let typed = SelectTypes::new(&instrumentation::Off)
+        let typed = crate::factory::select(&instrumentation::Off)
             .type_select(&state, &step.name, select)
             .expect("select");
         state.steps.push(typed);

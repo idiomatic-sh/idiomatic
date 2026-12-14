@@ -123,8 +123,13 @@ impl LowerEnv for BddLowerEnv {
     >;
     type KindCheck =
         ryo_plan::KindCheckService<CatalogService, CompareService<BddInstruments>, BddInstruments>;
-    type Typing =
-        ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, BddInstruments>;
+    type Typing = ryo_plan::TypingService<
+        CatalogService,
+        DescriptionService,
+        TermsService,
+        ryo_plan::factory::QuerySessions<BddInstruments>,
+        BddInstruments,
+    >;
     type Passes = PassesService<BddInstruments>;
     type Partition = PartitionService<BddInstruments>;
     type Instruments = BddInstruments;
@@ -184,10 +189,11 @@ fn bdd_lower_service() -> LowerService<BddLowerEnv> {
             CompareService::new(ryo_operators::FunctionItems::all(), BddInstruments),
             BddInstruments,
         ),
-        typing: ryo_plan::TypingService::new(
+        typing: ryo_plan::factory::new(
             CatalogService,
             DescriptionService,
             TermsService,
+            ryo_plan::factory::QuerySessions(BddInstruments),
             BddInstruments,
         ),
         passes: PassesService::new(BddInstruments),

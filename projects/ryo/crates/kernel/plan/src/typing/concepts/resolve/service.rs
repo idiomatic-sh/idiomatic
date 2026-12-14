@@ -1,5 +1,6 @@
 //! Resolution of steps, catalog/named/hosted/observation relations, and relation-valued call inputs.
 
+use super::interface::ResolveServicePort;
 use crate::lower::types::WrittenText;
 use crate::typing::concepts::checks::service::{bad_arg, find_arg};
 use crate::typing::errors::TypingError;
@@ -117,21 +118,23 @@ pub(crate) fn resolve_relation_step(
     })
 }
 
-/// Resolve a select source to its complete typed schema.
+/// Resolve a select source to its typed schema.
 #[derive(Debug)]
-pub(crate) struct SourceTypes<'i, I> {
+pub(super) struct ResolveService<'i, I> {
     /// Shared with the typing service.
     instruments: &'i I,
 }
 
-impl<'i, I: Instruments> SourceTypes<'i, I> {
-    /// Bind type checking to the selected instruments.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
+impl<'i, I: Instruments> ResolveService<'i, I> {
+    /// Bind the query's recorder and direct dependencies.
+    pub(super) const fn new(instruments: &'i I) -> Self {
         Self { instruments }
     }
+}
 
+impl<I: Instruments> ResolveServicePort for ResolveService<'_, I> {
     /// Resolve a [`QuerySource`] into a [`TypedStep`].
-    pub(crate) fn resolve_source(
+    fn resolve_source(
         &self,
         state: &TypingState<'_>,
         source: &QuerySource,

@@ -665,7 +665,13 @@ impl LowerEnv for ParityLowerEnv {
         Off,
     >;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Typing = ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, Off>;
+    type Typing = ryo_plan::TypingService<
+        CatalogService,
+        DescriptionService,
+        TermsService,
+        ryo_plan::factory::QuerySessions<Off>,
+        Off,
+    >;
     type Passes = PassesService<Off>;
     type Partition = PartitionService<Off>;
     type Instruments = Off;
@@ -693,10 +699,11 @@ fn lower_service(instruments: Off) -> LowerService<ParityLowerEnv> {
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
             instruments,
         ),
-        typing: ryo_plan::TypingService::new(
+        typing: ryo_plan::factory::new(
             CatalogService,
             DescriptionService,
             TermsService,
+            ryo_plan::factory::QuerySessions(instruments),
             instruments,
         ),
         passes: PassesService::new(Off),
