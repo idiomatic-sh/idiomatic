@@ -265,7 +265,7 @@ where
             assert_eq!(bound.read(&request(text.as_bytes())), Ok(()));
             assert_eq!(
                 bound.read(&request(b"fn main() {}")),
-                Err(WalkError::Unsupported)
+                Err(WalkError::Library)
             );
         }
         let built = ryo_language::finished(&mut writer);

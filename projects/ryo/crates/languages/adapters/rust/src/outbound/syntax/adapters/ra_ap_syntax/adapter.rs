@@ -94,7 +94,7 @@ impl<'a, 'tree, I>
 impl<I: Instruments> SyntaxReadServicePort for SyntaxRaApSyntaxReader<'_, '_, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         // A second file needs a fresh writer. Reusing this binding would append a second root.
-        let worker = self.worker.take().ok_or(WalkError::Unsupported)?;
+        let worker = self.worker.take().ok_or(WalkError::Library)?;
         let mark = worker
             .passes
             .instruments

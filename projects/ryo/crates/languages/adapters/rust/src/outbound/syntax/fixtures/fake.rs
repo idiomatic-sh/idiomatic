@@ -48,7 +48,7 @@ impl<'a, 'tree, I>
 
 impl<I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, '_, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
-        let worker = self.worker.take().ok_or(WalkError::Unsupported)?;
+        let worker = self.worker.take().ok_or(WalkError::Library)?;
         let text: &[u8] = request.source.into();
         let tree = worker
             .0
