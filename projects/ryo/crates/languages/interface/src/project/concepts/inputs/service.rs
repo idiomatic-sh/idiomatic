@@ -33,14 +33,16 @@ where
     }
 }
 
-impl<I, F, C, S, Files, Context> super::interface::ProjectInputsServicePort
+impl<I, F, C, S, Files, Context, Index> super::interface::ProjectInputsServicePort
     for ProjectInputsService<I, F, C, S>
 where
     I: Instruments,
     F: FnOnce(I) -> Files,
     C: FnOnce(I) -> Context,
+    S: FnOnce(I) -> Index,
     Files: FilesServicePort + Send + Sync + 'static,
     Context: ProjectContextServicePort + Send + Sync + 'static,
+    Index: crate::author::concepts::shapes::interface::ShapesServicePort + Send + Sync + 'static,
 {
     fn files(self) -> impl FilesServicePort + Send + Sync + 'static {
         self.kit.clone().measure_leaf(
@@ -63,15 +65,7 @@ where
             || (self.context)(self.kit),
         )
     }
-}
 
-impl<I, F, C, S, Index> super::interface::ShapeInputsServicePort
-    for ProjectInputsService<I, F, C, S>
-where
-    I: Instruments,
-    S: FnOnce(I) -> Index,
-    Index: crate::author::concepts::shapes::interface::ShapesServicePort + Send + Sync + 'static,
-{
     fn shapes(
         self,
     ) -> impl crate::author::concepts::shapes::interface::ShapesServicePort + Send + Sync + 'static

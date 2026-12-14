@@ -38,7 +38,7 @@ use crate::outbound::pattern_matching::factory::globset;
 use crate::outbound::repository::factory::native;
 use crate::types::{RustProjectInputs, RustSyntaxInputs};
 use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::{Instruments, RootPath, ShapeInputsServicePort as _};
+use ryo_language::{Instruments, ProjectInputsServicePort as _, RootPath};
 
 /// Select preorder traversal for a Rust worker.
 pub(crate) fn file_view(

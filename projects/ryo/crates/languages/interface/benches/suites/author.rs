@@ -12,8 +12,9 @@ use ryo_language::{
     NameNote, NameText, Names as _, Noted, Notes as _, ObservedEntries, ObservedEntryState, Offset,
     PlaceLookup, Position, PreparedShapes, PrimaryFileRole, ProjectContextServicePort as _,
     ProjectInputsServicePort as _, PropertyId, ReportText, RetainedKeyIndex, ShapeClass,
-    ShapeExtent, ShapeIndex, ShapeStep, ShapeWord, Shapes as _, SourcePath, SymbolTable as _,
-    SymbolText, Symbols, TableBuilder, TargetReach, Targets as _, Trees as _, WrittenTarget,
+    ShapeExtent, ShapeIndex, ShapeStep, ShapeWord, Shapes as _, ShapesServicePort as _, SourcePath,
+    SymbolTable as _, SymbolText, Symbols, TableBuilder, TargetReach, Targets as _, Trees as _,
+    WrittenTarget,
 };
 use ryo_language::{Dictionaries as _, DictionaryFactory};
 use ryo_relations::cells::types::{Name, PlaceNumber, TextHash};
@@ -621,8 +622,6 @@ impl ReplayCase<RecordingKit> for DiagnosticsReplay {
     }
 }
 
-use ryo_language::{ShapeInputsServicePort as _, ShapesServicePort as _};
-
 /// Build the cold shape index of the largest complete captured event stream.
 pub(crate) struct ShapeReplay<const SELECT: bool = false>;
 impl<const SELECT: bool> ReplayCase<RecordingKit> for ShapeReplay<SELECT> {
@@ -642,16 +641,13 @@ impl<const SELECT: bool> ReplayCase<RecordingKit> for ShapeReplay<SELECT> {
         let (file, expected) = crate::language_capture::shape_input(capture)?;
         let mut elements = Elements::default();
         populate_file(&mut elements, &mut Symbols::default(), &file);
+        let point = if SELECT {
+            "ryo_language::project::concepts::inputs::service::ProjectInputsService.shapes"
+        } else {
+            "language.shapes.index"
+        };
         Ok(Preparation {
-            prepared: (
-                elements,
-                ShapeIndex::default(),
-                kit.at_point(if SELECT {
-                    "ryo_language::project::concepts::inputs::service::ProjectInputsService.shapes"
-                } else {
-                    "language.shapes.index"
-                }),
-            ),
+            prepared: (elements, ShapeIndex::default(), kit.at_point(point)),
             expected,
         })
     }

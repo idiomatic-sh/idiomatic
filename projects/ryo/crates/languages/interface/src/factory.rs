@@ -6,12 +6,11 @@ use crate::author::concepts::{files, project_context, shapes};
 use crate::project::interface::{ProjectEntryServicePort, ProjectUseCase};
 use crate::walk::interface::WalkProviderServicePort;
 use crate::{
-    Instruments, LinkedProject, NumberedWalk, ProjectInputsServicePort, ShapeInputsServicePort,
-    WalkFactoryServicePort,
+    Instruments, LinkedProject, NumberedWalk, ProjectInputsServicePort, WalkFactoryServicePort,
 };
 
 /// Select one production input for a project or syntax worker.
-pub fn new<I>(kit: I) -> impl ProjectInputsServicePort + ShapeInputsServicePort
+pub fn new<I>(kit: I) -> impl ProjectInputsServicePort
 where
     I: Instruments,
 {

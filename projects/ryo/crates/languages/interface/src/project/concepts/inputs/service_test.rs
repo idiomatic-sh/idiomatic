@@ -2,7 +2,7 @@
 
 #[test]
 fn selecting_one_project_input_never_constructs_its_sibling() {
-    use super::interface::{ProjectInputsServicePort as _, ShapeInputsServicePort as _};
+    use super::interface::ProjectInputsServicePort as _;
     use crate::author::concepts::{files, project_context, shapes};
     use instrumentation::Off;
     use std::cell::Cell;
@@ -42,7 +42,7 @@ fn selecting_one_project_input_never_constructs_its_sibling() {
 }
 
 #[test]
-fn selected_inputs_classify_manifests_and_resolve_observed_paths() {
+fn selected_services_classify_manifests_resolve_observations_and_index_syntax() {
     use crate::author::concepts::{files, project_context, shapes};
     use instrumentation::Off;
 
@@ -70,10 +70,9 @@ fn selected_inputs_classify_manifests_and_resolve_observed_paths() {
 
 /// Each selection consumes its own binding and yields a usable project input.
 fn check(
-    classifier: impl super::interface::ProjectInputsServicePort
-    + super::interface::ShapeInputsServicePort,
+    classifier: impl super::interface::ProjectInputsServicePort,
     observations: impl super::interface::ProjectInputsServicePort,
-    syntax: impl super::interface::ShapeInputsServicePort,
+    syntax: impl super::interface::ProjectInputsServicePort,
 ) {
     use crate::author::concepts::files::interface::FilesServicePort as _;
     use crate::author::concepts::project_context::interface::ProjectContextServicePort as _;
@@ -82,19 +81,8 @@ fn check(
         PrimaryFileRole, SourcePath,
     };
 
-    use crate::{
-        Builders as _, ByteSlice, Elements, ShapeExtent, ShapeIndex, ShapeStep,
-        ShapesServicePort as _, Symbols,
-    };
-    let mut elements = Elements::default();
-    let mut symbols = Symbols::default();
-    let mut builder = crate::BuildersService.table_builder(
-        &mut elements,
-        &mut symbols,
-        ByteSlice::from(&b"x"[..]),
-    );
-    crate::BuildersService.enter_node(&mut builder, 1_u16.into(), 0_u32.into());
-    crate::BuildersService.leave_node(&mut builder, 1_u32.into());
+    use crate::{ShapeExtent, ShapeIndex, ShapeStep, ShapesServicePort as _};
+    let elements = root_elements();
     let index = ShapeIndex::default();
     assert_eq!(
         syntax
@@ -137,4 +125,19 @@ impl PartialEq<RootClass> for crate::PreparedShapes<'_> {
         let root = Position::from(0_u32);
         crate::ShapesService.shape_class_at(classes, root) == ShapeClass::Class(root)
     }
+}
+
+/// Build a single root independently of the selected shape implementation.
+fn root_elements() -> crate::Elements {
+    use crate::{Builders as _, ByteSlice, Elements, Symbols};
+    let mut elements = Elements::default();
+    let mut symbols = Symbols::default();
+    let mut builder = crate::BuildersService.table_builder(
+        &mut elements,
+        &mut symbols,
+        ByteSlice::from(&b"x"[..]),
+    );
+    crate::BuildersService.enter_node(&mut builder, 1_u16.into(), 0_u32.into());
+    crate::BuildersService.leave_node(&mut builder, 1_u32.into());
+    elements
 }

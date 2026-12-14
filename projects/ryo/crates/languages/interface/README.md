@@ -13,7 +13,7 @@ use ryo_language::{
 };
 use ryo_language::{
     FilesServicePort, ProjectContextServicePort, ProjectDependencies,
-    ProjectInputsServicePort, Recognition, ShapeInputsServicePort, ShapesServicePort, SourcePath,
+    ProjectInputsServicePort, Recognition, ShapesServicePort, SourcePath,
 };
 
 fn shape_index<I: Instruments>(kit: I) -> impl ShapesServicePort + Send + Sync + 'static {

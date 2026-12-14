@@ -9,7 +9,7 @@ use crate::outbound::syntax::fixtures::script::table_of;
 use crate::outbound::syntax::fixtures::trees::tree_of;
 use ryo_language::{ByteSlice, FileId, Tree};
 use ryo_language::{
-    Position, PreparedShapes, ShapeClass, ShapeInputsServicePort as _, Shapes as _,
+    Position, PreparedShapes, ProjectInputsServicePort as _, ShapeClass, Shapes as _,
 };
 use std::sync::atomic::Ordering;
 

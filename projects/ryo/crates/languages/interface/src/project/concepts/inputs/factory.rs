@@ -1,6 +1,6 @@
 //! Bind the selected constructors without constructing an unused sibling.
 
-use super::interface::{ProjectInputsServicePort, ShapeInputsServicePort};
+use super::interface::ProjectInputsServicePort;
 use super::service::ProjectInputsService;
 use crate::author::concepts::files::interface::FilesServicePort;
 use crate::author::concepts::project_context::interface::ProjectContextServicePort;
@@ -12,7 +12,7 @@ pub(crate) fn new<I, F, C, S>(
     files: impl FnOnce(I) -> F,
     context: impl FnOnce(I) -> C,
     shapes: impl FnOnce(I) -> S,
-) -> impl ProjectInputsServicePort + ShapeInputsServicePort
+) -> impl ProjectInputsServicePort
 where
     I: Instruments,
     F: FilesServicePort + Send + Sync + 'static,

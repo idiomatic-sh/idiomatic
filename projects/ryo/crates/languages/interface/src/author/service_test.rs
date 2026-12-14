@@ -26,7 +26,7 @@ use super::types::{
     SourcePath,
 };
 use crate::{Dictionaries as _, DictionaryFactory};
-use crate::{ShapeInputsServicePort as _, Shapes as _, ShapesServicePort as _};
+use crate::{ProjectInputsServicePort as _, Shapes as _, ShapesServicePort as _};
 use ryo_relations::terms::types::Symbol;
 use ryo_table::{CellWord, NameText, Offset, Position};
 use ryo_tree::KindBits;
