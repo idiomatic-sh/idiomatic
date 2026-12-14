@@ -361,10 +361,7 @@ impl<T: JudgeTarget> ReplayCase<ryo_replay::RecordingKit> for JudgeReplay<T> {
 }
 
 /// Measure [`LowerService::lower`] per pack across `size` iterations.
-pub(crate) fn lower(
-    bencher: divan::Bencher<'_, '_>,
-    size: u16,
-) -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) fn lower(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
     let inputs = default_inputs()?;
     let planner = service(Off);
     bencher.bench_local(|| {
@@ -382,10 +379,7 @@ pub(crate) fn lower(
 }
 
 /// Measure [`LowerService::logical`] per merge across `size` iterations.
-pub(crate) fn logical(
-    bencher: divan::Bencher<'_, '_>,
-    size: u16,
-) -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) fn logical(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
     let inputs = default_inputs()?;
     let planner = service(Off);
     let plan = planner.lower(LowerRequest {
@@ -412,10 +406,7 @@ pub(crate) fn logical(
 }
 
 /// Measure [`LowerService::judge`] across `size` checked queries.
-pub(crate) fn judge(
-    bencher: divan::Bencher<'_, '_>,
-    size: u16,
-) -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) fn judge(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
     let inputs = default_inputs()?;
     let checked = check_queries(&inputs.requests)?;
     let planner = service(Off);

@@ -88,7 +88,7 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.finish()
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> io::Result<()> {
     let args: Vec<_> = std::env::args()
         .skip(1)
         .filter(|arg| arg != "--bench")
@@ -96,7 +96,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     match args.as_slice() {
         [flag, count] if flag == "--divan-samples" => {
             divan::Divan::default()
-                .sample_count(count.parse()?)
+                .sample_count(count.parse::<u32>().map_err(io::Error::other)?)
                 .run_benches();
         }
         [flag] if flag == "--stock-worker" => {
@@ -106,7 +106,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let program = std::env::current_exe()?.canonicalize()?;
             let reference = std::path::Path::new(reference).canonicalize()?;
             if reference == program {
-                return Err(io::Error::other("choose a separate reference bench").into());
+                return Err(io::Error::other("choose a separate reference bench"));
             }
             writeln!(
                 io::stdout().lock(),
@@ -124,15 +124,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             paired::comparison::qualify(SUBJECTS, SIZE, &reference, &program, &receipt)?;
         }
         [flag, ..] if flag == "--compare-growth" || flag.starts_with("--compare-growth=") => {
-            return Err(io::Error::other("--compare-growth needs one reference bench path").into());
+            return Err(io::Error::other(
+                "--compare-growth needs one reference bench path",
+            ));
         }
-        [flag, count] if flag == "--sample-count" => growth(count.parse()?)?,
+        [flag, count] if flag == "--sample-count" => {
+            growth(count.parse::<u32>().map_err(io::Error::other)?)?;
+        }
         [] => {
             let cases = replay().map_err(io::Error::other);
             let measurements = growth(3);
             cases.and(measurements)?;
         }
-        _ => replay()?,
+        _ => replay().map_err(io::Error::other)?,
     }
     Ok(())
 }

@@ -191,9 +191,8 @@ fn fault_messages_preserve_external_diagnostics() {
         (OperatorFault::Withheld(7.into()), "withheld input 7"),
     ];
     for (fault, expected) in cases {
-        let diagnostic: &dyn std::error::Error = &fault;
-        assert_eq!(diagnostic.to_string(), expected);
-        assert!(diagnostic.source().is_none());
+        assert_eq!(fault.to_string(), expected);
+        assert!(std::error::Error::source(&fault).is_none());
     }
 }
 

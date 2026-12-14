@@ -32,8 +32,8 @@ fn lower_value_wrappers_round_trip() {
         match err {
             RuleIdSchemaError::Blank => {}
         }
-        let dyn_err: &dyn std::error::Error = &err;
-        assert_eq!(dyn_err.to_string(), "a rule id is not blank");
+        assert!(std::error::Error::source(&err).is_none());
+        assert_eq!(err.to_string(), "a rule id is not blank");
     }
 
     let subject = EmitSubject::from(String::from("file"));

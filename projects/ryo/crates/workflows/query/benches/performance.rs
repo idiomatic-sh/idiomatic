@@ -278,7 +278,7 @@ fn growth(samples: u32) -> io::Result<()> {
     ryo_replay::report::write(SUBJECTS, &table, u32::from(BASE_INPUTS), &mut output)
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> io::Result<()> {
     let args: Vec<String> = std::env::args()
         .skip(1)
         .filter(|arg| arg != "--bench")
@@ -286,7 +286,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     match args.as_slice() {
         [flag, count] if flag == "--divan-samples" => {
             divan::Divan::default()
-                .sample_count(count.parse()?)
+                .sample_count(count.parse::<u32>().map_err(io::Error::other)?)
                 .run_benches();
         }
         [flag] if flag == "--stock-worker" => {
@@ -298,14 +298,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             )?;
         }
         [flag, count] if flag == "--growth" || flag == "--sample-count" => {
-            growth(count.parse()?)?;
+            growth(count.parse::<u32>().map_err(io::Error::other)?)?;
         }
         [] => {
             let cases = replay().map_err(io::Error::other);
             let measurements = growth(3_u32);
             cases.and(measurements)?;
         }
-        _ => replay()?,
+        _ => replay().map_err(io::Error::other)?,
     }
     Ok(())
 }

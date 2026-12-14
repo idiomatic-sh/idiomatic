@@ -227,10 +227,7 @@ where
 }
 
 /// Measure [`PartitionService::cut`] across `size` rule cuts.
-pub(crate) fn partition_cut(
-    bencher: divan::Bencher<'_, '_>,
-    size: u16,
-) -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) fn partition_cut(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
     let inputs = default_inputs()?;
     let captured = capture_steps(&inputs)?;
     let partition = PartitionService::new(Off);

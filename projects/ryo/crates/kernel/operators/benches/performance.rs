@@ -17,13 +17,14 @@ mod ordered_current;
 #[path = "archive/sources/ordered-study.rs.in"]
 mod ordered_study;
 mod suites;
+use std::io;
 
 /// Restore and check the measured service and hot-operator boundaries.
-fn replay() -> Result<(), Box<dyn std::error::Error>> {
+fn replay() -> Result<(), ReplayError> {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let run_dir = manifest_dir.join("tests/fixtures/run");
     let kernels_dir = manifest_dir.join("tests/fixtures/kernels");
-    let mut suite = ryo_replay::Suite::from_env(std::io::stdout())?;
+    let mut suite = ryo_replay::Suite::from_env(io::stdout())?;
     projection::function_file::register(&mut suite)?;
     let scalar_manifest =
         ryo_replay::Capture::manifest(&manifest_dir.join("tests/fixtures/compare/affix"));
@@ -94,8 +95,7 @@ fn replay() -> Result<(), Box<dyn std::error::Error>> {
         &ryo_replay::Capture::manifest(&kernels_dir.join("band")),
     )?;
     suite.run::<run::IsolatedReplay<kernels::BandReplay, run::Projection>>(&band)?;
-    suite.finish()?;
-    Ok(())
+    suite.finish()
 }
 
 #[path = "suites/compare.rs"]
@@ -147,7 +147,7 @@ benchmarks!(
     run::run_as_of_excluding,
 );
 /// Collect all required native Divan observations and verify their roster.
-fn growth(count: u32) -> std::io::Result<()> {
+fn growth(count: u32) -> io::Result<()> {
     use std::{
         io::Write as _,
         process::{Command, Stdio},
@@ -158,18 +158,15 @@ fn growth(count: u32) -> std::io::Result<()> {
         .stderr(Stdio::inherit())
         .output()?;
     if !table.status.success() {
-        return Err(std::io::Error::other(format!(
-            "Divan exited {}",
-            table.status
-        )));
+        return Err(io::Error::other(format!("Divan exited {}", table.status)));
     }
-    let rows = String::from_utf8(table.stdout).map_err(std::io::Error::other)?;
-    let mut out = std::io::stdout().lock();
+    let rows = String::from_utf8(table.stdout).map_err(io::Error::other)?;
+    let mut out = io::stdout().lock();
     out.write_all(rows.as_bytes())?;
     let subjects = [SERVICE_SUBJECTS, KERNEL_SUBJECTS].concat();
     ryo_replay::report::write(&subjects, &rows, SIZE, &mut out)
 }
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> io::Result<()> {
     let args = std::env::args()
         .skip(1)
         .filter(|arg| arg != "--bench")
@@ -179,14 +176,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ordered_current::study(&ordered_study::Study::parse(&args)?)?;
         }
         [flag, count] if flag == "--divan-samples" => divan::Divan::default()
-            .sample_count(count.parse()?)
+            .sample_count(count.parse::<u32>().map_err(io::Error::other)?)
             .run_benches(),
-        [flag, count] if flag == "--sample-count" => growth(count.parse()?)?,
+        [flag, count] if flag == "--sample-count" => {
+            growth(count.parse::<u32>().map_err(io::Error::other)?)?;
+        }
         [] => {
-            replay()?;
+            replay().map_err(io::Error::other)?;
             growth(3)?;
         }
-        _ => replay()?,
+        _ => replay().map_err(io::Error::other)?,
     }
     Ok(())
 }

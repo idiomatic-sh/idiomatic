@@ -35,8 +35,8 @@ pub trait PackTables {
     ) -> Result<Self::Packed, TableError>;
 }
 
-/// The store's contract: what a table is to every caller. Implemented by outbound/store; callers are generic over
-/// `S: Tables`, never `dyn`, so the store is fixed at build time and per-cell reads cost no indirect call.
+/// The table contract implemented by storage adapters. Callers use `S: Tables` so the compiler
+/// can specialize per-cell reads for the selected store.
 ///
 /// `the_layout_cannot_be_reached`
 ///
@@ -239,7 +239,7 @@ pub trait AnswerWrite {
     /// Publishes the packed rows with their locations.
     fn finish(self) -> Self::Table;
 }
-/// A fill: the one `dyn` sink, crossed twice per column, because the language boundary cannot be generic.
+/// Column sink that lends spare storage to a filler and accepts its completed columns.
 pub trait TableFill {
     /// Takes ownership of a cleared spare vector so the filler can reuse its capacity.
     fn take(&mut self) -> Vec<CellWord>;

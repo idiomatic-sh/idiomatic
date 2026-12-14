@@ -18,8 +18,8 @@ macro_rules! admissions {
 }
 each_relation!(admissions);
 
-/// One relation's declaration, implemented only by this crate's items (sealed); a language is generic over it, never
-/// `dyn`, so writing a row is monomorphic.
+/// One relation's declaration, sealed to this crate's items. Languages write rows through
+/// a generic item so the compiler can specialize each writer.
 pub trait RelationsItem: Sized + 'static
 where
     CatalogMembership: From<[Self; 0]>,

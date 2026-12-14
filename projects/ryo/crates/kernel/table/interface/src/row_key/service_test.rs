@@ -55,27 +55,27 @@ fn an_inline_key_compares_and_hashes_as_its_cells() {
 
 #[test]
 fn owned_and_borrowed_keys_match_the_raw_fx_hash() {
+    fn fx_hash<T>(value: &T) -> u64
+    where
+        T: Hash + ?Sized,
+    {
+        let mut hash = FxHasher::default();
+        value.hash(&mut hash);
+        hash.finish()
+    }
+
     let raw = [11_u64, 22, 33, 44, 55, 66];
     let words = raw.map(CellWord::from);
     for size in 0..=words.len() {
         let cells = words.get(..size).expect("prefix in range");
         let key = row_key::from_cells(cells);
-        let fx_hash = |write: &dyn Fn(&mut FxHasher)| {
-            let mut hash = FxHasher::default();
-            write(&mut hash);
-            hash.finish()
-        };
-        let raw_hash = fx_hash(&|hasher| raw[..size].hash(hasher));
+        let raw_hash = fx_hash(&raw[..size]);
         assert_eq!(
-            fx_hash(&|hasher| cells.hash(hasher)),
+            fx_hash(cells),
             raw_hash,
             "borrowed words hash as their raw words"
         );
-        assert_eq!(
-            fx_hash(&|hasher| key.hash(hasher)),
-            raw_hash,
-            "owned key hashes as raw words"
-        );
+        assert_eq!(fx_hash(&key), raw_hash, "owned key hashes as raw words");
     }
 }
 

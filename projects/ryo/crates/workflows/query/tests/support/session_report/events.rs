@@ -1,10 +1,7 @@
 //! Record the structured tracing events visible to a caller during a session report.
-use std::fmt::Debug;
 use std::sync::{Arc, Mutex};
-use tracing::{
-    Event, Subscriber,
-    field::{Field, Visit},
-};
+use tracing::{Event, Subscriber};
+use tracing_subscriber::fmt::format::{FormatFields as _, Writer, debug_fn};
 use tracing_subscriber::{Layer, layer::Context, prelude::*};
 
 #[derive(Clone, Default)]
@@ -28,27 +25,23 @@ impl Events {
     }
 }
 
-#[derive(Default)]
-/// Stable field rendering independent of the subscriber formatter and timestamp.
-struct Fields(Vec<String>);
-
-impl Visit for Fields {
-    fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
-        self.0.push(format!("{}={value:?}", field.name()));
-    }
-}
-
 impl<S: Subscriber> Layer<S> for Events {
     fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
-        let mut fields = Fields::default();
-        event.record(&mut fields);
-        fields.0.sort_unstable();
+        // Format each field independently of the subscriber's timestamps and presentation.
+        let mut rendered = String::new();
+        let formatter =
+            debug_fn(|writer, field, value| writeln!(writer, "{}={value:?}", field.name()));
+        formatter
+            .format_fields(Writer::new(&mut rendered), event)
+            .expect("write fields into a string");
+        let mut fields: Vec<_> = rendered.lines().collect();
+        fields.sort_unstable();
         let metadata = event.metadata();
         let value = format!(
             "{}\t{}\t{}",
             metadata.level(),
             metadata.target(),
-            fields.0.join("\t")
+            fields.join("\t")
         );
         self.0
             .lock()

@@ -679,9 +679,12 @@ where
 }
 
 /// Share the real memory store so the observer can read exactly what the pipeline kept.
-struct ObservedStore(Arc<dyn CachePort>);
+struct ObservedStore<C>(Arc<C>);
 
-impl CachePort for ObservedStore {
+impl<C> CachePort for ObservedStore<C>
+where
+    C: CachePort,
+{
     fn persistence(&self) -> CachePersistence {
         self.0.persistence()
     }
@@ -698,7 +701,7 @@ fn observed_scope<I>(fixture: &CorpusFixture, kit: I) -> Result<(Vec<String>, St
 where
     I: Instruments,
 {
-    let cache: Arc<dyn CachePort> = Arc::new(memory_cache(kit.clone()));
+    let cache = Arc::new(memory_cache(kit.clone()));
     let service =
         PipelineService::<ReplayPipelineEnv<_, _, _, _, _, _, _, _>>::new(PipelineParts {
             scan: ReplayScan::default(),

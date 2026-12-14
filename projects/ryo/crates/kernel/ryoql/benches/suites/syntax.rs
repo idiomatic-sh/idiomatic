@@ -109,10 +109,7 @@ pub(crate) fn record_root(
 }
 
 /// Measure the public syntax read operation per original input.
-pub(crate) fn syntax_read(
-    bencher: divan::Bencher<'_, '_>,
-    size: u16,
-) -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) fn syntax_read(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
     let docs = fixtures()?;
     let service = syntax();
     bencher.bench_local(|| {
@@ -124,10 +121,7 @@ pub(crate) fn syntax_read(
 }
 
 /// Measure the public syntax root operation per original input.
-pub(crate) fn syntax_root(
-    bencher: divan::Bencher<'_, '_>,
-    size: u16,
-) -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) fn syntax_root(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
     let docs = fixtures()?;
     let service = syntax();
     bencher.bench_local(|| {
@@ -142,10 +136,12 @@ pub(crate) fn syntax_root(
 pub(crate) fn syntax_fragment(
     bencher: divan::Bencher<'_, '_>,
     size: u16,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<(), ReplayError> {
     let docs = fixtures()?;
     let service = syntax();
-    let first = docs.first().ok_or("missing LOG009")?;
+    let first = docs
+        .first()
+        .ok_or_else(|| ReplayError::new("missing LOG009"))?;
     let inputs = sources(modules(&first.text)).collect::<Vec<_>>();
     assert_eq!(
         inputs.len(),
@@ -162,10 +158,7 @@ pub(crate) fn syntax_fragment(
 }
 
 /// Measure the public syntax bundle operation per original input.
-pub(crate) fn syntax_bundle(
-    bencher: divan::Bencher<'_, '_>,
-    size: u16,
-) -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) fn syntax_bundle(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
     let docs = fixtures()?;
     let service = syntax();
     bencher.bench_local(|| {

@@ -293,10 +293,7 @@ pub(crate) fn matches_rows(
 }
 
 /// Measure the public check operation per original input.
-pub(crate) fn check(
-    bencher: divan::Bencher<'_, '_>,
-    size: u16,
-) -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) fn check(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
     let docs = fixtures()?;
     let checker = checker(Off);
     bencher
@@ -316,10 +313,7 @@ pub(crate) fn check(
 }
 
 /// Measure the public check parsed operation per original input.
-pub(crate) fn check_parsed(
-    bencher: divan::Bencher<'_, '_>,
-    size: u16,
-) -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) fn check_parsed(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
     let docs = fixtures()?;
     let checker = checker(Off);
     let parser = ParseService::new(syntax(), Off);
@@ -348,15 +342,13 @@ pub(crate) fn check_parsed(
 }
 
 /// Measure the public check locate operation per original input.
-pub(crate) fn check_locate(
-    bencher: divan::Bencher<'_, '_>,
-    size: u16,
-) -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) fn check_locate(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
     let checker = checker(Off);
     let docs = fixtures()?
         .into_iter()
         .map(|doc| checker.check(doc))
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| ReplayError::new(error.to_string()))?;
     bencher.bench_local(|| {
         for doc in docs.iter().cycle().take(usize::from(size)) {
             let _observed = black_box(checker.locate(black_box(doc), black_box("comment".into())));
@@ -366,15 +358,13 @@ pub(crate) fn check_locate(
 }
 
 /// Measure the public check summary operation per original input.
-pub(crate) fn check_summary(
-    bencher: divan::Bencher<'_, '_>,
-    size: u16,
-) -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) fn check_summary(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
     let checker = checker(Off);
     let docs = fixtures()?
         .into_iter()
         .map(|doc| checker.check(doc))
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| ReplayError::new(error.to_string()))?;
     bencher.bench_local(|| {
         for doc in docs.iter().cycle().take(usize::from(size)) {
             let _observed = black_box(checker.summary(black_box(doc)));

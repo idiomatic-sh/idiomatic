@@ -79,10 +79,7 @@ impl<I: Instruments> ReplayCase<I> for ParseReplay<I> {
 }
 
 /// Measure the public parse modules operation per original input.
-pub(crate) fn parse_modules(
-    bencher: divan::Bencher<'_, '_>,
-    size: u16,
-) -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) fn parse_modules(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
     let docs = fixtures()?;
     let parser = ParseService::new(syntax(), Off);
     bencher.bench_local(|| {
@@ -94,10 +91,7 @@ pub(crate) fn parse_modules(
 }
 
 /// Measure the public parse rules operation per original input.
-pub(crate) fn parse_rules(
-    bencher: divan::Bencher<'_, '_>,
-    size: u16,
-) -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) fn parse_rules(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
     let docs = fixtures()?;
     let parser = ParseService::new(syntax(), Off);
     let rules = docs

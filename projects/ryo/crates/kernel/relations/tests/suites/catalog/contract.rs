@@ -2,18 +2,22 @@
 use ryo_relations::{
     Catalog as _, CatalogService, Description as _, DescriptionService, RelationLookup,
 };
-use ryo_replay::Capture;
+use ryo_replay::{Capture, ReplayError};
 use std::path::Path;
 
 #[test]
-fn captured_catalog_columns_match() -> Result<(), Box<dyn std::error::Error>> {
+fn captured_catalog_columns_match() -> Result<(), ReplayError> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/catalog/django");
     let capture = Capture::load(&Capture::manifest(&root))?;
-    let requests = str::from_utf8(capture.file("requests.capture")?)?;
-    let expected = str::from_utf8(capture.file("columns.capture")?)?;
+    let read = |name: &str| {
+        str::from_utf8(capture.file(name)?)
+            .map_err(|error| ReplayError::new(format!("{name}: {error}")))
+    };
+    let requests = read("requests.capture")?;
+    let expected = read("columns.capture")?;
+    let descriptors = read("descriptors.capture")?;
     assert_eq!(requests.lines().count(), 1024);
     assert_eq!(requests.lines().count(), expected.lines().count());
-    let descriptors = str::from_utf8(capture.file("descriptors.capture")?)?;
     assert_eq!(requests.lines().count(), descriptors.lines().count());
     for ((name, columns), descriptor) in requests
         .lines()
@@ -21,7 +25,9 @@ fn captured_catalog_columns_match() -> Result<(), Box<dyn std::error::Error>> {
         .zip(descriptors.lines())
     {
         let RelationLookup::Found(relation) = CatalogService.relation_named(name.into()) else {
-            return Err(format!("missing captured relation {name}").into());
+            return Err(ReplayError::new(format!(
+                "missing captured relation {name}"
+            )));
         };
         assert_eq!(<&str>::from(CatalogService.name(relation)), name);
         assert_eq!(

@@ -30,6 +30,7 @@ use std::process::{Command, Stdio};
 
 use instrumentation::Off;
 use ryo_relations::{KindVocabularies, KindVocabulary, KindWord, LanguageName};
+use ryo_replay::ReplayError;
 use ryo_ryoql::{QueryView, RyoQlQuery};
 use ryo_validate::ValidateRequest;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
@@ -52,20 +53,18 @@ const GROWTH_KINDS: &[&str] = &[
 ];
 
 /// Measure [`ValidateUseCaseImpl::validate`] across `size` distinct queries for paired N/4N growth.
-fn validate_growth(
-    bencher: divan::Bencher<'_, '_>,
-    size: u16,
-) -> Result<(), Box<dyn std::error::Error>> {
+fn validate_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
     let mut template_requests = Vec::with_capacity(usize::from(size));
     for index in 0..usize::from(size) {
         let kind = GROWTH_KINDS
             .get(index % GROWTH_KINDS.len())
             .copied()
-            .ok_or("GROWTH_KINDS is non-empty")?;
+            .ok_or_else(|| ReplayError::new("GROWTH_KINDS is non-empty"))?;
         let source = format!(
             "let nodes_{index} = select id, kind from \"syntax-tree\" where kind = \"{kind}\";\nemit nodes_{index} subject id key(id);",
         );
-        let query = RyoQlQuery::try_from(QueryView::from(source.as_str()))?;
+        let query = RyoQlQuery::try_from(QueryView::from(source.as_str()))
+            .map_err(|error| ReplayError::new(error.to_string()))?;
         template_requests.push(ValidateRequest {
             observations: Vec::new(),
             text: query,
@@ -121,7 +120,7 @@ fn validate(bencher: divan::Bencher<'_, '_>, size: u16) {
 }
 
 /// Run all validate replay cases across the standard four-corpus matrix.
-fn replay() -> Result<(), ryo_replay::ReplayError> {
+fn replay() -> Result<(), ReplayError> {
     let dir = subject_dir();
     let mut suite = ryo_replay::Suite::from_env(io::stdout())?;
     suite.run_corpus_matrix::<DeclarationReplay>(&dir)?;
@@ -159,7 +158,7 @@ fn growth(samples: u32) -> io::Result<()> {
     ryo_replay::report::write(SUBJECTS, &table, u32::from(BASE_INPUTS), &mut output)
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> io::Result<()> {
     let args: Vec<String> = std::env::args()
         .skip(1)
         .filter(|arg| arg != "--bench")
@@ -167,7 +166,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     match args.as_slice() {
         [flag, count] if flag == "--divan-samples" => {
             divan::Divan::default()
-                .sample_count(count.parse()?)
+                .sample_count(count.parse::<u32>().map_err(io::Error::other)?)
                 .run_benches();
         }
         [flag] if flag == "--stock-worker" => {
@@ -179,14 +178,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             )?;
         }
         [flag, count] if flag == "--growth" || flag == "--sample-count" => {
-            growth(count.parse()?)?;
+            growth(count.parse::<u32>().map_err(io::Error::other)?)?;
         }
         [] => {
             let cases = replay().map_err(io::Error::other);
             let measurements = growth(3_u32);
             cases.and(measurements)?;
         }
-        _ => replay()?,
+        _ => replay().map_err(io::Error::other)?,
     }
     Ok(())
 }

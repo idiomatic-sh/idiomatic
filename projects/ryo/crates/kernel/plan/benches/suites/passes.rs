@@ -294,10 +294,7 @@ where
 }
 
 /// Measure [`PassesService::mark`] on freshly cloned unmarked steps across `size` iterations.
-pub(crate) fn passes_mark(
-    bencher: divan::Bencher<'_, '_>,
-    size: u16,
-) -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) fn passes_mark(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
     let inputs = default_inputs()?;
     let captured = capture_steps(&inputs)?;
     let passes = PassesService::new(Off);
