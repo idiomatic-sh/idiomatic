@@ -28,7 +28,9 @@ include = ["constants.rs"]
 id = "named-values"
 scenario = "The operation owns a typed bound and a measurement name."
 given.files."constants.rs" = '''
+//! Stable bounds and observation names.
 use core::time::Duration;
+/// Maximum wait for a remote response.
 pub(super) const LIMIT: Duration = Duration::from_secs(30);
 pub(super) const POINT: &[u8] = b"read";
 '''

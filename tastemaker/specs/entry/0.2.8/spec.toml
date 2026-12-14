@@ -25,8 +25,8 @@ rules = [
   { rule = "idiomatic.arch/contract-operation-receiver@0.1.0", include = ["interface.rs"], description = "Every operation runs on the configured instance." },
   { rule = "idiomatic.arch/constructor-uses-inputs@0.1.2", include = ["entry.rs", "factory.rs"], description = "Bind the supplied collaborators in the operation constructor." },
   { rule = "idiomatic.arch/component-factory-shape@0.1.1", include = ["factory.rs"], params = { contracts = ["*EntryServicePort"] }, description = "Only one crate-visible constructor returning the opaque operation contract." },
-  { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["*.rs"], description = "Replace each named scaffold slot before shipping." },
-  { rule = "idiomatic.arch/orphan-rust-files@0.1.0", include = ["**"], description = "Every Rust file of the function is a module the crate reaches: a file its module file does not declare is never compiled." },
+  { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["*.rs", "fixtures/**/*.rs"], description = "Replace each named scaffold slot before shipping." },
+  { rule = "idiomatic.arch/orphan-rust-files@0.1.0", include = ["**"], exclude = ["**/tests/fixtures/**", "**/tests/ui/**"], description = "Every Rust file of the function is a module the crate reaches: a file its module file does not declare is never compiled." },
   { rule = "entry-names", include = ["entry.rs"], description = "An entry's function takes its request (none when the verb has no input) and returns Result<<Verb>Report, <Verb>Error>: a parameter, an answer ending Report and an error ending Error." },
   { rule = "idiomatic.arch/composition-wiring@0.1.0", include = ["composition.rs"], description = "Production builders supply replaceable dependencies; compose and its helpers wire only the supplied choices." },
   { rule = "idiomatic.arch/hollow-services@0.1.0", include = ["composition.rs"], description = "An edge's composition holds `Services` only with a service in it." },
@@ -3279,9 +3279,13 @@ given.files."src/resources/maps/locate/fixtures.rs" = "#![cfg(test)]\nmod path;"
 given.files."src/resources/maps/locate/fixtures/path.rs" = "pub(super) fn distance(x: i32, y: i32) -> i32 { x.abs() + y.abs() }"
 given.files."src/resources/maps/locate/fixtures/route/test.rs" = "#[test] fn distance() { assert_eq!(1 + 1, 2); }"
 given.files."src/resources/maps/locate/fixtures/route/waypoint.txt" = "pub fn choose() -> u32 { 1 }"
+given.files."src/resources/maps/locate/tests/fixtures/resolver.rs" = "pub fn resolve() -> u32 { 1 }"
+given.files."src/resources/maps/locate/tests/ui/client.rs" = "pub fn dispatch() -> u32 { 1 }"
 then.only = ["idiomatic.arch/entry#closed"]
 then.findings = [
   { rule = "idiomatic.arch/entry#closed", path = "src/resources/maps/locate/fixtures/path.rs" },
   { rule = "idiomatic.arch/entry#closed", path = "src/resources/maps/locate/fixtures/route/test.rs" },
   { rule = "idiomatic.arch/entry#closed", path = "src/resources/maps/locate/fixtures/route/waypoint.txt" },
+  { rule = "idiomatic.arch/entry#closed", path = "src/resources/maps/locate/tests/fixtures/resolver.rs" },
+  { rule = "idiomatic.arch/entry#closed", path = "src/resources/maps/locate/tests/ui/client.rs" },
 ]
